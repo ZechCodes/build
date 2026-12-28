@@ -27,7 +27,7 @@ await withLayoutPage(async ({ page, basePath }) => {
     const finished = [
       [161, "Chat composer keeps its draft across reloads", minutes(4), "b41c0e7a9d2f"],
       [160, "Agent rail: unread dot clears on focus", minutes(11), "9e03d1c77ab4"],
-      [158, "Board: drag a card between columns on touch", minutes(22), null],
+      [158, "Filter tasks by label on touch", minutes(22), null],
       [156, "Files explorer remembers expanded folders", minutes(48), "51aa8c0f3e62"],
       [154, "Git pane: stage a hunk from the diff", minutes(95), "0c7b2e19d4f8"],
       [150, "Landing: scroll cue settles still", minutes(9 * 60), "e2d94b61a0c3"],
@@ -52,7 +52,7 @@ await withLayoutPage(async ({ page, basePath }) => {
     await changes.greetBridge(call, { deviceId: "dev-1" });
     tasksPane.mountTasksPane(document.querySelector("#tasks"), {
       deviceId: "dev-1", projectId: "proj-1", projectName: "Build", projectKey: "dev-1|proj-1",
-      defaultView: "dashboard", feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: call,
+      feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: call,
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
   }, { ...hello, capabilities: [...hello.capabilities, "tasks.doneSinceLeft"] });

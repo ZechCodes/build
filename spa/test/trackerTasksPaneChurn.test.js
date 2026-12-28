@@ -29,7 +29,7 @@ const moved = { ...reviewing, status: "done" };
 
 let host, pane, answers, reads;
 const push = () => watchers.filter((one) => one.entity === PROJECT).forEach((one) => one.refresh());
-const needsYouTitles = () => [...host.querySelectorAll('[data-task-group="needsYou"] .task-title')]
+const needsYouTitles = () => [...host.querySelectorAll('[data-dashboard-section="needsYou"] .task-dashboard-title')]
   .map((one) => one.textContent);
 
 beforeEach(async () => {
@@ -50,7 +50,6 @@ beforeEach(async () => {
     projectId: PROJECT,
     projectName: "Build",
     projectKey: `${DEVICE}|${PROJECT}`,
-    defaultView: "list",
     callRpc: (method) => {
       if (method !== "tasks.list") return new Promise(() => {});
       reads += 1;

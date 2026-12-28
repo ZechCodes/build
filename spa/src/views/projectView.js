@@ -123,12 +123,12 @@ function switchTab(state, tab) {
   writeTabHash(state);
 }
 
-/** The hash this page is standing at, kept in step with the tab and the view
+/** The hash this page is standing at, kept in step with the tab
  *  without a navigation. A reload lands back on what is on screen. */
 function writeTabHash(state) {
   // The tab is always named on the route; it is the URL that leaves the default
   // out (core/router.js `projectTabPath`).
-  const route = carryChatPlace({ ...state.route, ...placeOfTab(state.tab), view: state.view }, App.route);
+  const route = carryChatPlace({ ...state.route, ...placeOfTab(state.tab) }, App.route);
   if (state.tab === CHANGES_TAB) Object.assign(route, state.changesRoute);
   state.route = route;
   App.route = route;
@@ -269,11 +269,6 @@ function mountTasks(state, pane) {
     refreshCatalog: () => state.context.refreshModelCatalog(),
     feed: () => state.feed,
     navigate: go,
-    view: state.view,
-    onViewChange: (view) => {
-      state.view = view;
-      writeTabHash(state);
-    },
   });
   pane.insertAdjacentHTML("afterbegin", `<section class="project-workspace-empty" aria-labelledby="project-workspace-empty-title" hidden>
     <div>
@@ -315,7 +310,7 @@ export async function renderProject({ isCurrent } = {}) {
   const state = {
     route, context, disposed: false, selection: shellSelection(),
     page: projectPageModel(null, route),
-    tab: tabOf(route), view: route.view || "dashboard", feed: null, tasks: null, rail: null,
+    tab: tabOf(route), feed: null, tasks: null, rail: null,
     files: null, filesSignature: null, filesRoots: [], projectPage: null, switching: false, projectSources,
     changes: null, changesHost: null, changesRoute: { sourceId: route.sourceId, commit: route.commit },
   };

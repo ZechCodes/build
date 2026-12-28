@@ -39,10 +39,10 @@ async function overflowMarks(page) {
   return texts.flatMap((text, index) => text === "+" ? [`+${texts[index + 1]}`] : []);
 }
 
-describe.each([["board", 320], ["board", 390], ["board", 1280], ["dashboard", 320], ["dashboard", 1280]])("on a %s at %ipx", (view, width) => {
+describe.each([320, 390, 1280])("on the dashboard at %ipx", (width) => {
   it("lines the three rows up, on one line each with whole labels", async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await mountProgress(page, basePath, { view, tasks: [progressTask(1, "Mixed rows", MIXED)] });
+      await mountProgress(page, basePath, { tasks: [progressTask(1, "Mixed rows", MIXED)] });
       const rows = await rowBoxes(page);
       expect(rows).toHaveLength(3);
       for (const key of ["icon", "count", "dashes", "labelEnd"]) expect(columnsOf(rows, key).size, key).toBe(1);
@@ -59,7 +59,7 @@ describe.each([["board", 320], ["board", 390], ["board", 1280], ["dashboard", 32
 it("draws every dash that fits and counts the rest, at any width", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const totals = [5, 15, 49, 50, 63, 999];
-    await mountProgress(page, basePath, { view: "dashboard",
+    await mountProgress(page, basePath, {
       tasks: totals.map((total) => progressTask(total, `${total} tasks`, { subtasks: progressOf({ done: 1, open: total - 1 }) })) });
     const totalsDrawn = await page.locator(".task-progress-count").evaluateAll((counts) => counts.map((one) => Number(one.textContent.split("/")[1])));
     expect([...totalsDrawn].sort((a, b) => a - b)).toEqual(totals);
@@ -90,7 +90,7 @@ it("pulses every dash in step, those drawn later included", async () => {
     await mountProgress(page, basePath, { tasks: [first] });
     await page.waitForTimeout(400);
     await page.evaluate((tasks) => window.__writeTasks(tasks), [first, progressTask(2, "Later", drawnWhole)]);
-    await page.locator('.task-card[data-task="t-2"] .task-progress').first().waitFor();
+    await page.locator('.task-dashboard-row[data-task="t-2"] .task-progress').first().waitFor();
     const starts = () => page.locator('[data-progress-state="under-way"]').evaluateAll((dashes) =>
       dashes.flatMap((dash) => dash.getAnimations().map((animation) => [animation.startTime, animation.effect.getTiming().duration])));
     await expect.poll(starts).toEqual(Array(10).fill([0, 1500]));
@@ -99,7 +99,7 @@ it("pulses every dash in step, those drawn later included", async () => {
 
 it("opens the task from a tap on a Dashboard row's progress", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await mountProgress(page, basePath, { view: "dashboard", tasks: [progressTask(1, "Mixed rows", MIXED)] });
+    await mountProgress(page, basePath, { tasks: [progressTask(1, "Mixed rows", MIXED)] });
     const href = await page.locator(".task-progress-label").first().evaluate((label) => label.closest("a").getAttribute("href"));
     expect(href).toContain("t-1");
   }, { width: 390, height: 800 });

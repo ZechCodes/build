@@ -15,7 +15,7 @@ import { isDoneSubtask, subtaskLists } from "./taskSubtaskSectionRender.js";
 import { createTaskWaitingOnActions } from "./taskWaitingOnActions.js";
 import { waitingOnEdges } from "./taskWaitingOnModel.js";
 import { readTaskWaitingOnSupport, taskWaitingOnSupportAddress } from "./taskWaitingOnSupport.js";
-import { createSubtaskPaneFeed } from "./trackerSubtaskPaneFeed.js";
+import { createTaskChildrenFeed } from "./trackerSubtaskPaneFeed.js";
 
 const listing = (rows, { note = "", more = null } = {}) => ({ rows, note, more });
 const edgeRows = (edges) => edges.map((edge) => ({ ...edge, id: edge.task_id }));
@@ -31,17 +31,15 @@ const subtasks = Object.freeze({
   id: "subtasks", label: "Sub-tasks", icon: ICON_LIST_TREE,
   count: ({ subtasks: counts }) => (counts?.required || 0) + (counts?.later_open || 0),
   open({ deviceId, projectId, taskId, onChange }) {
-    const feed = createSubtaskPaneFeed({ deviceId, projectId, onChange, onSave: () => {} });
+    const feed = createTaskChildrenFeed({ deviceId, projectId, taskId, onChange });
     let read = false, disposed = false;
-    feed.restore({ expandedCards: [taskId] });
-    feed.drawing([{ id: taskId }]);
     void feed.ready.then(() => {
       read = true;
       if (!disposed) onChange();
     });
     return {
       read() {
-        const rows = countedChildren(feed.children(taskId));
+        const rows = countedChildren(feed.children());
         return listing(rows, { note: read && !rows.length ? "Loading sub-tasks…" : "" });
       },
       dispose() { disposed = true; feed.dispose(); },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ATTENTION_REASONS,
-  attentionGroups,
+  taskAttentionById,
   attentionReasonLabel,
   hasUnreadInboxComment,
   taskAttention,
@@ -94,7 +94,9 @@ describe("Needs you", () => {
       const active = task("active", { watched: true, has_pending_asks: true });
       expect(watchedTaskReasons(one, cached, true)).toEqual([]);
       expect(unreadAsks(one, cached, true)).toEqual([]);
-      expect(attentionGroups([one, active], { askedOnly: true }).needsYou).toEqual([active]);
+      const attention = taskAttentionById([one, active], { askedOnly: true });
+      expect(attention.get(one.id).needsYou).toBe(false);
+      expect(attention.get(active.id).needsYou).toBe(true);
     },
   );
 
@@ -171,43 +173,24 @@ describe("Needs you", () => {
   });
 });
 
-describe("task list attention groups", () => {
-  it("puts assigned working agents first, Needs you second, and keeps source order within each group", () => {
-    const tasks = [
-      task("rest-1"),
-      task("needs-1", { status: "in_review" }),
-      task("working-1", { assignee: { kind: "agent", agent_id: "agent-1" } }),
-      task("rest-2"),
-      task("working-2", { assignee: { kind: "agent", agent_id: "agent-2" } }),
-      task("needs-2", { assignee: { kind: "user" } }),
-    ];
-    const feed = { items: [{ projectKey: PROJECT, agents: [
-      { id: "agent-1", working: true }, { id: "agent-2", working: true },
-    ] }] };
-    const groups = attentionGroups(tasks, { feed, projectKey: PROJECT });
-    expect(groups.working.map((one) => one.id)).toEqual(["working-1", "working-2"]);
-    expect(groups.needsYou.map((one) => one.id)).toEqual(["needs-1", "needs-2"]);
-    expect(groups.rest.map((one) => one.id)).toEqual(["rest-1", "rest-2"]);
-    expect(groups.attentionById.get("working-1").holdingAgent.agent.id).toBe("agent-1");
-  });
-
-  it("groups a task held by a known idle agent with the held ones, and leaves out unknown, user and Done holders", () => {
+describe("dashboard task attention", () => {
+  it("identifies known idle agents and leaves out unknown, user and Done holders", () => {
     const idle = task("idle", { assignee: { kind: "agent", agent_id: "agent-1" } });
     const unknown = task("unknown", { assignee: { kind: "agent", agent_id: "agent-9" } });
     const mine = task("mine", { assignee: { kind: "user" } });
     const done = task("done", { status: "done", assignee: { kind: "agent", agent_id: "agent-1" } });
     const feed = { items: [{ projectKey: PROJECT, agents: [{ id: "agent-1", working: false }] }] };
-    const groups = attentionGroups([idle, unknown, mine, done], { feed, projectKey: PROJECT });
-    expect(groups.working).toEqual([idle]);
-    expect(groups.attentionById.get("idle").holdingAgent).toMatchObject({ agent: { id: "agent-1" }, working: false });
-    expect(groups.attentionById.get("unknown").holdingAgent).toBeNull();
-    expect(groups.attentionById.get("done").holdingAgent).toBeNull();
+    const attention = taskAttentionById([idle, unknown, mine, done], { feed, projectKey: PROJECT });
+    expect(attention.get(mine.id).holdingAgent).toBeNull();
+    expect(attention.get("idle").holdingAgent).toMatchObject({ agent: { id: "agent-1" }, working: false });
+    expect(attention.get("unknown").holdingAgent).toBeNull();
+    expect(attention.get("done").holdingAgent).toBeNull();
   });
 
   it("does not borrow a working agent from another device's identically named project", () => {
     const one = task("one", { assignee: { kind: "agent", agent_id: "agent-1" } });
     const feed = { items: [{ projectKey: "device-2/proj-1", agents: [{ id: "agent-1", working: true }] }] };
-    expect(attentionGroups([one], { feed, projectKey: PROJECT }).rest).toEqual([one]);
+    expect(taskAttentionById([one], { feed, projectKey: PROJECT }).get(one.id).holdingAgent).toBeNull();
   });
 
   it("matches a project-agent assignment to the cached project owner's row", () => {
@@ -219,18 +202,15 @@ describe("task list attention groups", () => {
         { projectKey: PROJECT, entity_id: "run-project", agents: [{ id: "project-agent", working: true }] },
       ],
     };
-    const grouped = attentionGroups([one], { feed, projectKey: PROJECT });
-    expect(grouped.working).toEqual([one]);
-    expect(grouped.attentionById.get(one.id).holdingAgent.agent.id).toBe("project-agent");
+    const attention = taskAttentionById([one], { feed, projectKey: PROJECT });
+    expect(attention.get(one.id).holdingAgent.agent.id).toBe("project-agent");
   });
 
   it("retains every reason when a working task also needs the user's look", () => {
     const one = task("one", { status: "in_review", assignee: { kind: "agent", agent_id: "agent-1" } });
     const feed = { items: [{ projectKey: PROJECT, agents: [{ id: "agent-1", working: true }] }] };
-    const grouped = attentionGroups([one], { feed, projectKey: PROJECT });
-    expect(grouped.working).toEqual([one]);
-    expect(grouped.needsYou).toEqual([]);
-    expect(grouped.attentionById.get(one.id).reasons).toEqual([ATTENTION_REASONS.inReview]);
+    const attention = taskAttentionById([one], { feed, projectKey: PROJECT });
+    expect(attention.get(one.id).reasons).toEqual([ATTENTION_REASONS.inReview]);
   });
 });
 
@@ -241,17 +221,17 @@ describe("Needs you by the narrow rule (#144)", () => {
     const one = task("created-question", { watched: true });
     const created = { type: "event", id: "te-02", kind: "created", actor: { kind: "agent" }, mentions_user: true };
     const cached = detail(one, [created]);
-    const groups = () => attentionGroups([one], {
+    const attention = () => taskAttentionById([one], {
       projectKey: PROJECT, detailById: new Map([[one.id, cached]]), askedOnly: true,
     });
     expect(unreadAsks(one, cached, true)).toEqual([created]);
     expect(watchedTaskReasons(one, cached, true)).toEqual([ATTENTION_REASONS.inbox]);
-    expect(groups().needsYou).toEqual([one]);
-    expect(groups().attentionById.get(one.id).reason).toBe(ATTENTION_REASONS.inbox);
+    expect(attention().get(one.id).needsYou).toBe(true);
+    expect(attention().get(one.id).reason).toBe(ATTENTION_REASONS.inbox);
 
     one.read_through = "te-02";
     expect(watchedTaskReasons(one, cached, true)).toEqual([]);
-    expect(groups().needsYou).toEqual([]);
+    expect(attention().get(one.id).needsYou).toBe(false);
   });
 
   it("leaves the In review column out, and keeps a task assigned to the user", () => {
@@ -287,8 +267,8 @@ describe("Needs you by the narrow rule (#144)", () => {
       expect(taskAttention(one, { detail: asked, inboxRow, askedOnly: true }).reasons).toEqual([ATTENTION_REASONS.inbox]);
     }
     const feed = { items: [inbox(one.id, { unread: 0 })] };
-    expect(attentionGroups([one], { feed, projectKey: PROJECT, detailById: new Map([[one.id, asked]]), askedOnly: true })
-      .needsYou).toEqual([one]);
+    expect(taskAttentionById([one], { feed, projectKey: PROJECT, detailById: new Map([[one.id, asked]]), askedOnly: true })
+      .get(one.id).needsYou).toBe(true);
     // Not watched: not the user's business, and a board row from before Stop
     // watching does not say otherwise. The cached task is the watch.
     const unwatched = { ...one, watched: false };
@@ -296,9 +276,9 @@ describe("Needs you by the narrow rule (#144)", () => {
       expect(taskAttention(unwatched, { detail: detail(unwatched, asked.timeline), inboxRow, askedOnly: true }).reasons)
         .toEqual([]);
     }
-    expect(attentionGroups([unwatched], {
+    expect(taskAttentionById([unwatched], {
       feed, projectKey: PROJECT, detailById: new Map([[one.id, detail(unwatched, asked.timeline)]]), askedOnly: true,
-    }).needsYou).toEqual([]);
+    }).get(one.id).needsYou).toBe(false);
   });
 
   it("stops counting a question once it is read", () => {
@@ -310,8 +290,8 @@ describe("Needs you by the narrow rule (#144)", () => {
     const one = task("older", { watched: true, status: "in_review", read_through: "te-01" });
     const chatter = detail(one, [comment("tc-02", "agent", "Rebased on main.")]);
     expect(watchedTaskReasons(one, chatter)).toEqual([ATTENTION_REASONS.inReview, ATTENTION_REASONS.inbox]);
-    expect(attentionGroups([one], { detailById: new Map([[one.id, chatter]]) }).needsYou).toEqual([one]);
-    expect(attentionGroups([one], { detailById: new Map([[one.id, chatter]]), askedOnly: true }).needsYou).toEqual([]);
+    expect(taskAttentionById([one], { detailById: new Map([[one.id, chatter]]) }).get(one.id).needsYou).toBe(true);
+    expect(taskAttentionById([one], { detailById: new Map([[one.id, chatter]]), askedOnly: true }).get(one.id).needsYou).toBe(false);
   });
 });
 
@@ -327,28 +307,27 @@ describe("project worker task holders (#536)", () => {
 
   it("uses the persisted pin for a legacy assignment while resolving a worker by exact id", () => {
     const stale = { projectKey: PROJECT, entity_id: "project-owner", agents: [{ ...pin, working: true }] };
-    const groups = attentionGroups([legacy, assigned], { feed: { projects: [project], items: [stale] }, projectKey: PROJECT });
-    expect(groups.attentionById.get(legacy.id).holdingAgent).toMatchObject({ agent: { id: pin.id }, working: false });
-    expect(groups.attentionById.get(assigned.id).holdingAgent).toMatchObject({ agent: { id: worker.id }, working: true });
+    const attention = taskAttentionById([legacy, assigned], { feed: { projects: [project], items: [stale] }, projectKey: PROJECT });
+    expect(attention.get(legacy.id).holdingAgent).toMatchObject({ agent: { id: pin.id }, working: false });
+    expect(attention.get(assigned.id).holdingAgent).toMatchObject({ agent: { id: worker.id }, working: true });
   });
 
   it("resolves a cached worker when there is no watched owner feed row", () => {
-    const groups = attentionGroups([assigned], { feed: { projects: [project], items: [] }, projectKey: PROJECT });
-    expect(groups.working).toEqual([assigned]);
-    expect(groups.attentionById.get(assigned.id).holdingAgent.row).toMatchObject({ entity_id: "project-owner" });
+    const attention = taskAttentionById([assigned], { feed: { projects: [project], items: [] }, projectKey: PROJECT });
+    expect(attention.get(assigned.id).holdingAgent.row).toMatchObject({ entity_id: "project-owner" });
   });
 
   it("does not substitute a worker when the persisted pin is missing", () => {
     const missingPin = { ...project, projectRoster: { ...project.projectRoster, agents: [worker] } };
-    const groups = attentionGroups([legacy], { feed: { projects: [missingPin], items: [] }, projectKey: PROJECT });
-    expect(groups.attentionById.get(legacy.id).holdingAgent).toBeNull();
+    const attention = taskAttentionById([legacy], { feed: { projects: [missingPin], items: [] }, projectKey: PROJECT });
+    expect(attention.get(legacy.id).holdingAgent).toBeNull();
   });
 
   it("keeps the legacy coordinator projection when worker support is absent", () => {
     const oldProject = { projectKey: PROJECT, entity_id: "project-owner" };
     const row = { projectKey: PROJECT, entity_id: "project-owner", agents: [pin] };
-    const groups = attentionGroups([legacy, assigned], { feed: { projects: [oldProject], items: [row] }, projectKey: PROJECT });
-    expect(groups.attentionById.get(legacy.id).holdingAgent.agent.id).toBe(pin.id);
-    expect(groups.attentionById.get(assigned.id).holdingAgent).toBeNull();
+    const attention = taskAttentionById([legacy, assigned], { feed: { projects: [oldProject], items: [row] }, projectKey: PROJECT });
+    expect(attention.get(legacy.id).holdingAgent.agent.id).toBe(pin.id);
+    expect(attention.get(assigned.id).holdingAgent).toBeNull();
   });
 });

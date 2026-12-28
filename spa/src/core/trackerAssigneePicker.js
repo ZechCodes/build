@@ -1,6 +1,6 @@
 // The assignee picker, as a modal.
 //
-// Opened from a list row, from a kanban card and from the task header —
+// Opened from a search result or from the task header —
 // one control, because "hand this to somebody" is one act wherever it is
 // reached from. The control itself is core/trackerAssigneeControl.js, shared
 // with the new-task form; this is the dialog around it: the note, the press,

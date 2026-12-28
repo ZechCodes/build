@@ -1,11 +1,4 @@
 /** @vitest-environment jsdom */
-// The Tasks tab, mounted: the list, the board, the filters, and the two moves
-// that change something.
-//
-// Cache-first — the project's whole list is on disk, so the tab paints before
-// the bridge is asked — and filter-as-param: every control is an `tasks.list`
-// param rather than a pass over what happens to be in hand.
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 const durable = vi.hoisted(() => ({ owns: false, wake: vi.fn(async () => []), release: vi.fn(), register: vi.fn() }));
@@ -118,7 +111,6 @@ const mount = async (over = {}, ready = flush) => {
     catalog: () => ({ providers: [] }),
     refreshCatalog: async () => ({ providers: [] }),
     feed: () => feed,
-    defaultView: "list",
     navigate: vi.fn(),
     ...over,
   });
@@ -183,18 +175,15 @@ const chooseFilter = async (name, value) => {
   await flush();
 };
 
-/** Clear one menu from inside it — the press in its own footer. */
-const clearMenu = async (name) => {
-  await openMenu(name);
-  menu(name).querySelector(".fmenu-clear").click();
-  await flush();
-};
 const titles = () => [...host.querySelectorAll(".task-title")].map((one) => one.textContent);
-const columnNames = () => [...host.querySelectorAll(".task-column-head h3")].map((one) => one.textContent);
-const cardsIn = (columnId) =>
-  [...host.querySelectorAll(`[data-column="${columnId}"] .task-card`)].map((card) => card.dataset.task);
+async function mountResults(options, ready) {
+  const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+  await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
+    () => ({ filters: { state: "open" } }));
+  return mount(options, ready);
+}
 
-it.each(["initial mount", "view change"])("reports unread display hydration failure and paints the %s frame", async (when) => {
+it.each(["initial mount", "filter change"])("reports unread display hydration failure and paints the %s frame", async (when) => {
   durable.owns = true;
   call = vi.fn(() => new Promise(() => {}));
   await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
@@ -202,9 +191,9 @@ it.each(["initial mount", "view change"])("reports unread display hydration fail
   if (when === "initial mount") {
     const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
     await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
-      () => ({ view: "board" }));
+      () => ({ filters: { state: "open" } }));
   } else {
-    await mount();
+    await mountResults();
     expect(titles()).toEqual(["Cached hydration task"]);
   }
   const failure = new Error("Unread display storage read failed");
@@ -216,8 +205,7 @@ it.each(["initial mount", "view change"])("reports unread display hydration fail
   let rejectHeld;
   const held = new Promise((_, reject) => { rejectHeld = reject; });
   const spy = vi.spyOn(cache, "readCachedMany").mockImplementation((addresses) => {
-    const expectedLength = when === "initial mount" ? 3 : 4;
-    if (!failedRead && addresses.length === expectedLength && addresses[0].kind === "task-content-generation") {
+    if (!failedRead && addresses.length === 4 && addresses[0].kind === "task-content-generation") {
       failedRead = true;
       return when === "initial mount" ? Promise.reject(failure) : held;
     }
@@ -226,11 +214,10 @@ it.each(["initial mount", "view change"])("reports unread display hydration fail
   try {
     if (when === "initial mount") await mount();
     else {
-      host.querySelector('[data-task-view="board"]').click();
+      await chooseFilter("status", "backlog");
       await vi.waitFor(() => expect(failedRead).toBe(true));
       await flush();
       expect(titles()).toEqual(["Cached hydration task"]);
-      expect(columnNames()).toEqual([]);
       rejectHeld(failure);
       await flush();
     }
@@ -238,8 +225,7 @@ it.each(["initial mount", "view change"])("reports unread display hydration fail
     expect(unhandled).toEqual([]);
     expect(notifyError).toHaveBeenCalledWith("Could not read this project's tasks", failure.message);
     expect(notifyError).toHaveBeenCalledTimes(1);
-    expect(columnNames()).toEqual([...columns().map((column) => column.name), "Closed"]);
-    expect(cardsIn("backlog")).toEqual(["cached-hydration"]);
+    expect(titles()).toEqual(["Cached hydration task"]);
   } finally {
     spy.mockRestore();
     process.off("unhandledRejection", noteUnhandled);
@@ -286,11 +272,11 @@ it("paints one engine-owned canonical query for Bug then bug mounts without a wh
   const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
   try {
     engine.track(scope); expect(await engine.catchUp(scope)).toBe(true);
-    await updateUiState(address, () => ({ view: "list", filters: { state: "open", label: "Bug" } }));
+    await updateUiState(address, () => ({ filters: { state: "open", label: "Bug" } }));
     await mount();
     expect(titles()).toEqual(["Engine alias task"]);
     pane.dispose(); pane = null; host.replaceChildren();
-    await updateUiState(address, () => ({ view: "list", filters: { state: "open", label: "bug" } }));
+    await updateUiState(address, () => ({ filters: { state: "open", label: "bug" } }));
     await mount();
     expect(titles()).toEqual(["Engine alias task"]);
     expect(await cache.readCached(trackerCache.tasksAddress("dev-1", "proj-1"))).toBeUndefined();
@@ -309,7 +295,7 @@ it.each(["Bug", "bug"])("paints a pre-upgrade raw Bug query offline for a saved 
     trackerCache.tasksRecord([task({ id: "legacy-bug", title: "Before upgrade cached Bug", labels: ["Bug"] })], columns(), 100));
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
   await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
-    () => ({ view: "list", filters: { state: "open", label } }));
+    () => ({ filters: { state: "open", label } }));
   await mount();
   expect(titles()).toEqual(["Before upgrade cached Bug"]);
   expect(call).not.toHaveBeenCalled();
@@ -327,7 +313,7 @@ it.each([false, true])("keeps a newer canonical query over a matching pre-upgrad
     trackerCache.tasksRecord(empty ? [] : [task({ id: "new-bug", title: "New canonical bug", labels: ["Bug"] })], columns(), 200));
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
   await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
-    () => ({ view: "list", filters: { state: "open", label: "Bug" } }));
+    () => ({ filters: { state: "open", label: "Bug" } }));
   await mount();
   expect(titles()).toEqual(empty ? [] : ["New canonical bug"]);
   expect((await trackerCache.readTasksQueryCached("dev-1", "proj-1", canonical)).value.read_order).toBe(200);
@@ -343,7 +329,7 @@ it("lets a canonical publication overtake an in-flight pre-upgrade raw query fal
     trackerCache.tasksRecord([task({ id: "held-bug", title: "Held legacy Bug", labels: ["Bug"] })], columns(), 100));
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
   await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
-    () => ({ view: "list", filters: { state: "open", label: "Bug" } }));
+    () => ({ filters: { state: "open", label: "Bug" } }));
   let release, waiting = false;
   const held = new Promise((resolve) => { release = resolve; });
   const read = trackerCache.readTasksQueryCached;
@@ -401,7 +387,7 @@ it("bounds legacy fallback storage scans, record attempts and concurrency while 
   try {
     const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
     await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
-      () => ({ view: "list", filters: { state: "open", label: canonical.label } }));
+      () => ({ filters: { state: "open", label: canonical.label } }));
     await vi.waitFor(() => expect(attempts.length).toBeGreaterThan(0));
     await vi.waitFor(() => expect(active).toBe(0));
     expect(scans).toEqual([{ count: 32, results: 32 }]);
@@ -423,7 +409,7 @@ it("leaves legacy matches beyond the bounded key window for normal canonical rec
   await mount();
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
   await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
-    () => ({ view: "list", filters: { state: "open", label: canonical.label } }));
+    () => ({ filters: { state: "open", label: canonical.label } }));
   await flush();
   expect(titles()).toEqual([]);
   expect(notifyError).not.toHaveBeenCalled();
@@ -436,7 +422,7 @@ it("leaves legacy matches beyond the bounded key window for normal canonical rec
 it.each(["query", "whole list"])("continues after rejected display hydration from the %s subscription", async (source) => {
   durable.owns = true;
   call = vi.fn(() => new Promise(() => {}));
-  await mount();
+  await mountResults();
   durable.wake.mockClear();
   expect(titles()).toEqual([]);
   const failure = new Error("Subscribed unread display read failed");
@@ -503,7 +489,7 @@ beforeEach(async () => {
       return {
         tasks: [
           task({ number: 12, id: "task-12", status: "in_progress", labels: ["bug"], assignee: { kind: "user" } }),
-          task({ number: 11, id: "task-11", title: "Board is unreadable on a phone", state: "closed", status: "done" }),
+          task({ number: 11, id: "task-11", title: "Improve layout on a phone", status: "ready" }),
         ],
       };
     }
@@ -525,7 +511,7 @@ describe("device-scoped waiting assignments from the pane", () => {
     await support.rememberTaskWaitingOnSupport("dev-1", { tasks: { waitingOn } });
   };
 
-  const openRealPicker = async (held, view, { holdDetail = false, holdList = false } = {}) => {
+  const openRealPicker = async (held, { holdDetail = false, holdList = false } = {}) => {
     const { fakeSession } = await import("./deviceSessionFixture.js");
     contexts = await import("../src/core/deviceContexts.js");
     support = await import("../src/core/taskWaitingOnSupport.js");
@@ -543,7 +529,7 @@ describe("device-scoped waiting assignments from the pane", () => {
     await greet(true);
     const actual = await vi.importActual("../src/core/trackerAssigneePicker.js");
     openAssigneePicker.mockImplementationOnce(actual.openAssigneePicker);
-    await mount({ view });
+    await mountResults();
     const assign = await painted((root) => root.querySelector(`[data-task="${held.id}"] [data-task-assign]`), host);
     assign.click();
     await flush();
@@ -557,9 +543,9 @@ describe("device-scoped waiting assignments from the pane", () => {
 
   afterEach(() => contexts?.resetDeviceContexts());
 
-  it.each(["list", "board"])("saves a blocked assignment from the %s on its capable device", async (view) => {
+  it("saves a blocked assignment from the result on its capable device", async () => {
     const held = task({ id: "task-waiting", dependencies: { blocked: true, waiting_on: [{ task_id: "prerequisite", resolved: false }] } });
-    await openRealPicker(held, view);
+    await openRealPicker(held);
     document.querySelector("[data-assign-go]").click();
     await flush();
     expect(listed("tasks.assign")).toEqual([["tasks.assign", {
@@ -569,10 +555,10 @@ describe("device-scoped waiting assignments from the pane", () => {
     expect(document.querySelector("#task-assign-scrim")).toBeNull();
   });
 
-  it.each(["list", "board"])("keeps the %s note and target after a cached reblock and downgraded greeting", async (view) => {
+  it("keeps the result note and target after a cached reblock and downgraded greeting", async () => {
     const held = task({ id: "task-reblocked", dependencies: { blocked: false, waiting_on: [] } });
     await trackerCache.writeTaskRecord("dev-1", "proj-1", held.id, { task: held, timeline: [] });
-    await openRealPicker(held, view);
+    await openRealPicker(held);
     await trackerCache.writeTaskRecord("dev-1", "proj-1", held.id, {
       task: { ...held, dependencies: { blocked: true, waiting_on: [{ task_id: "prerequisite", resolved: false }] } }, timeline: [],
     });
@@ -584,10 +570,10 @@ describe("device-scoped waiting assignments from the pane", () => {
     expect(document.querySelector("[data-assignee-select]").value).toBe("new_workspace");
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
-  it.each(["list", "board"])("keeps the %s draft after a list-first reblock while detail is pending", async (view) => {
+  it("keeps the result draft after a list-first reblock while detail is pending", async () => {
     const held = task({ id: "task-list-reblocked", dependencies: { blocked: false, waiting_on: [] } });
     await trackerCache.writeTaskRecord("dev-1", "proj-1", held.id, { task: held, timeline: [] });
-    await openRealPicker(held, view, { holdDetail: true });
+    await openRealPicker(held, { holdDetail: true });
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [{ ...held,
       updated_at: "2026-08-21T10:01:00Z",
       dependencies: { blocked: true, waiting_on: [{ task_id: "prerequisite", resolved: false }] },
@@ -602,10 +588,10 @@ describe("device-scoped waiting assignments from the pane", () => {
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
 
-  it.each(["list", "board"])("rechecks the %s assignment after a pending greeting and retains its reblocked draft", async (view) => {
+  it("rechecks the result assignment after a pending greeting and retains its reblocked draft", async () => {
     const held = task({ id: "task-regreeting-reblocked", dependencies: { blocked: false, waiting_on: [] } });
     await trackerCache.writeTaskRecord("dev-1", "proj-1", held.id, { task: held, timeline: [] });
-    await openRealPicker(held, view, { holdDetail: true });
+    await openRealPicker(held, { holdDetail: true });
     const authority = contexts.greetingInFlight(context);
     document.querySelector("[data-assign-go]").click();
     await vi.waitFor(() => expect(document.querySelector("[data-assign-go]").disabled).toBe(true));
@@ -622,14 +608,14 @@ describe("device-scoped waiting assignments from the pane", () => {
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
 
-  it.each(["list", "board"])("keeps the %s draft when a legacy refresh omits newer opened waiting facts", async (view) => {
+  it("keeps the result draft when a legacy refresh omits newer opened waiting facts", async () => {
     const ready = task({ id: "task-legacy-refresh", labels: ["bug"], dependencies: { blocked: false, waiting_on: [] } });
     const params = { project_id: "proj-1", state: "open", label: "bug" };
     await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", params, trackerCache.tasksRecord([ready], columns()));
     const blocked = { ...ready, updated_at: "2026-08-21T10:01:00Z",
       dependencies: { blocked: true, waiting_on: [{ task_id: "prerequisite", resolved: false }] } };
     await trackerCache.writeTaskRecord("dev-1", "proj-1", blocked.id, { task: blocked, timeline: [] });
-    await openRealPicker(blocked, view, { holdDetail: true });
+    await openRealPicker(blocked, { holdDetail: true });
     expect(openAssigneePicker.mock.lastCall[0].task).toMatchObject(blocked);
     await greet(false);
     const legacy = { ...blocked };
@@ -653,13 +639,13 @@ describe("device-scoped waiting assignments from the pane", () => {
     expect(document.querySelector(".create-error").textContent).toMatch(/downgraded.*update/i);
   });
 
-  it.each(["list", "board"])("keeps the %s draft after legacy writes replace every cached reblock replica", async (view) => {
+  it("keeps the result draft after legacy writes replace every cached reblock replica", async () => {
     const ready = task({ id: "task-legacy-refresh", labels: ["bug"], dependencies: { blocked: false, waiting_on: [] } });
     const params = { project_id: "proj-1", state: "open", label: "bug" };
     await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", params, trackerCache.tasksRecord([ready], columns()));
     const blocked = { ...ready, updated_at: "2026-08-21T10:01:00Z",
       dependencies: { blocked: true, waiting_on: [{ task_id: "prerequisite", resolved: false }] } };
-    await openRealPicker(ready, view, { holdDetail: true });
+    await openRealPicker(ready, { holdDetail: true });
     expect(openAssigneePicker.mock.lastCall[0].task).toMatchObject(ready);
     await trackerCache.writeTaskRecord("dev-1", "proj-1", blocked.id, { task: blocked, timeline: [] });
     await trackerCache.writeTasksRecord("dev-1", "proj-1", trackerCache.tasksRecord([blocked], columns()));
@@ -697,7 +683,7 @@ describe("painting before the bridge is asked", () => {
     // The cached paint lands before the RPC settles: the call is held open.
     let answer;
     call = vi.fn((method) => (method === "tasks.list" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({})));
-    await mount();
+    await mountResults();
     expect(titles()).toEqual(["From the cache"]);
     answer({ tasks: [task({ number: 12, id: "task-12", title: "From the bridge" })] });
     await flush();
@@ -705,13 +691,13 @@ describe("painting before the bridge is asked", () => {
   });
 
   it("says nothing at all for a project this device has never read", async () => {
-    await mount();
+    await mountResults();
     expect(notifyError).not.toHaveBeenCalled();
   });
 
   it("repaints from a query-cache write while the pulled payload is absent", async () => {
     call = vi.fn(() => new Promise(() => {}));
-    await mount();
+    await mountResults();
     expect(titles()).toEqual([]);
 
     await trackerCache.writeTasksQueryRecord(
@@ -744,7 +730,6 @@ describe("the Dashboard", () => {
       catalog: () => ({ providers: [] }),
       refreshCatalog: async () => ({ providers: [] }),
       feed: () => feed,
-      defaultView: "dashboard",
       navigate: vi.fn(),
     });
   };
@@ -763,9 +748,9 @@ describe("the Dashboard", () => {
     await cache.writeCached(thread, { items: [{ type: "message", data: { role: "agent", body: "Writing summary\nNext line" } }] });
     const activeFeed = { ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", working: true, conversation_id: "conv-1", name: "Writer" }] }] };
     call = vi.fn(() => new Promise(() => {}));
-    await mount({ feed: () => activeFeed, defaultView: undefined });
+    await mount({ feed: () => activeFeed });
 
-    expect(host.querySelector('[data-task-view="dashboard"]').getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector("[data-task-view]")).toBeNull();
     expect(clearPress()).toBeNull();
     expect(tabs().map((tab) => [tab.dataset.dashboardTab, tab.textContent.trim(), tab.getAttribute("aria-selected")]))
       .toEqual([
@@ -801,7 +786,7 @@ describe("the Dashboard", () => {
       ]));
     }
     call = vi.fn(() => new Promise(() => {}));
-    await mount({ defaultView: undefined });
+    await mount();
     await chooseTab("done");
     await vi.waitFor(() => expect(dashboardRows("done")).toHaveLength(4));
 
@@ -853,7 +838,7 @@ describe("the Dashboard", () => {
     ];
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: open, columns: columns() });
     call = vi.fn(() => new Promise(() => {}));
-    await mount({ defaultView: undefined });
+    await mount();
     await chooseTab("active");
     await vi.waitFor(() => expect(dashboardRows("active")).toEqual(["held"]));
 
@@ -927,7 +912,7 @@ describe("the Dashboard", () => {
     const activeFeed = { ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", working: true, conversation_id: "conv-1" }] }] };
     call = vi.fn(() => new Promise(() => {}));
     try {
-      await mount({ feed: () => activeFeed, defaultView: undefined });
+      await mount({ feed: () => activeFeed });
       await chooseTab("active");
       await vi.waitFor(() => expect(host.querySelector('[data-dashboard-section="active"] .task-dashboard-detail').textContent)
         .toMatch(/Porting @workspace:Elsewhere$/));
@@ -950,7 +935,7 @@ describe("the Dashboard", () => {
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [working, done], columns: columns() });
     const activeFeed = { ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", working: true, conversation_id: "conv-1" }] }] };
     call = vi.fn(() => new Promise(() => {}));
-    await mount({ feed: () => activeFeed, defaultView: undefined });
+    await mount({ feed: () => activeFeed });
     await chooseTab("active");
     expect(dashboardRows("active")).toEqual(["working"]);
 
@@ -996,7 +981,7 @@ describe("the Dashboard", () => {
       catalog: () => ({ providers: [] }),
       refreshCatalog: async () => ({ providers: [] }),
       feed: () => inboxFeed,
-      defaultView: undefined,
+
       navigate: vi.fn(),
     });
 
@@ -1070,50 +1055,14 @@ describe("the Dashboard", () => {
   });
 });
 
-describe("the list", () => {
-  it("groups cached working and review tasks ahead of the remaining rows and collapses each group", async () => {
-    const tasks = [
-      task({ id: "rest", number: 4, title: "Other work" }),
-      task({ id: "review", number: 3, title: "Review this", status: "in_review" }),
-      task({ id: "working", number: 2, title: "Agent is working", assignee: { kind: "agent", agent_id: "agent-1" } }),
-      task({ id: "mine", number: 1, title: "Assigned to me", assignee: { kind: "user" } }),
-    ];
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks, columns: columns() });
-    call = vi.fn(() => new Promise(() => {}));
-    const activeFeed = { ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", working: true }] }] };
-    await mount({ feed: () => activeFeed });
-
-    expect(titles()).toEqual(["Agent is working", "Review this", "Assigned to me", "Other work"]);
-    expect([...host.querySelectorAll(".task-group-heading")].map((one) => one.textContent.trim()))
-      .toEqual(["In progress with an agent1", "Needs you2", "Other tasks1"]);
-    host.querySelector('[data-task-group-toggle="working"]').click();
-    await vi.waitFor(() => expect(host.querySelector('[data-task-group="working"] .task-rows').hidden).toBe(true));
-    expect(host.querySelector('[data-task-group-toggle="working"]').getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("moves a row into Needs you after a real task-detail cache announcement", async () => {
-    const one = task({ id: "watched", number: 8, title: "Watched work", watched: true });
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [one], columns: columns() });
-    call = vi.fn(() => new Promise(() => {}));
-    const inboxFeed = { ...feed, items: [...feed.items, {
-      kind: "tracker_task", projectKey: PROJECT_KEY, task_id: one.id, unread: 1,
-    }] };
-    await mount({ feed: () => inboxFeed });
-    expect(host.querySelector('[data-task-group="rest"] [data-task="watched"]')).not.toBeNull();
-
-    await trackerCache.writeTaskRecord("dev-1", "proj-1", one.id, trackerCache.taskRecord(one, [{
-      type: "comment", id: "tc-02", author: { kind: "agent", agent_id: "agent-1" }, body: "Please take a look",
-    }]));
-    await vi.waitFor(() => expect(host.querySelector('[data-task-group="needsYou"] [data-task="watched"]')).not.toBeNull());
-  });
-
+describe("search results", () => {
   it("shows cached tasks a page at a time and appends the next page without a bridge answer", async () => {
     const tasks = Array.from({ length: 54 }, (_, index) => task({
       id: `task-${54 - index}`, number: 54 - index, title: `Cached ${54 - index}`,
     }));
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks, columns: columns() });
     call = vi.fn(() => new Promise(() => {}));
-    await mount();
+    await mountResults();
 
     expect(titles()).toHaveLength(25);
     expect(titles()[0]).toBe("Cached 54");
@@ -1133,7 +1082,7 @@ describe("the list", () => {
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks, columns: columns() });
     let answer;
     call = vi.fn((method) => method === "tasks.list" ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve({}));
-    await mount();
+    await mountResults();
     host.querySelector("[data-task-more]").click();
     await painted(() => titles().length === 30, host);
     answer({ tasks: [...tasks, task({ id: "task-31", number: 31, title: "New task" })] });
@@ -1143,12 +1092,12 @@ describe("the list", () => {
   });
 
   it("draws a row per task, newest number first", async () => {
-    await mount();
+    await mountResults();
     expect([...host.querySelectorAll(".task-number")].map((one) => one.textContent)).toEqual(["#12", "#11"]);
   });
 
   it("keeps the first line to the number, title, and attention slot on a quiet row", async () => {
-    await mount();
+    await mountResults();
     const line = host.querySelector(".task-row .task-row-open");
     expect([...line.children].map((one) => one.classList[0]))
       .toEqual(["task-number", "task-title", "task-row-attention"]);
@@ -1157,7 +1106,7 @@ describe("the list", () => {
   });
 
   it("puts the column, the age, the labels and the holder on the second", async () => {
-    await mount();
+    await mountResults();
     const facts = host.querySelector(".task-row .task-row-facts");
     // The labels are one group of muted words rather than a pill each (#45).
     expect([...facts.children].map((one) => one.classList[0]))
@@ -1167,10 +1116,8 @@ describe("the list", () => {
     expect(facts.querySelector(".task-assign").textContent.trim()).toBe("You");
   });
 
-  // The coloured state dot went with the dots (#28). The board card, the
-  // agent's entry and the task's own page still carry it.
   it("draws no state dot and no separators on a row", async () => {
-    await mount();
+    await mountResults();
     const rows = host.querySelectorAll(".task-row");
     expect([...rows].some((one) => one.querySelector(".task-state"))).toBe(false);
     expect([...rows].some((one) => one.querySelector(".task-sep"))).toBe(false);
@@ -1179,7 +1126,7 @@ describe("the list", () => {
   // An unheld row says nothing rather than saying "Unassigned" — but the press
   // is still there, offering the word it would act on.
   it("says nothing about an assignee nobody is, and still offers the press", async () => {
-    await mount();
+    await mountResults();
     const unheld = host.querySelectorAll(".task-row")[1];
     expect(unheld.textContent).not.toContain("Unassigned");
     expect(unheld.querySelector(".task-assignee")).toBeNull();
@@ -1187,16 +1134,11 @@ describe("the list", () => {
   });
 
   it("opens each row on that task's page, on the machine the project is on", async () => {
-    await mount();
+    await mountResults();
     expect(host.querySelector(".task-row-open").getAttribute("href"))
       .toBe("#/device/dev-1/project/proj-1/tasks/task-12");
   });
 
-  it("says nothing is here yet when the project has no tasks", async () => {
-    call = vi.fn(async () => ({ tasks: [] }));
-    await mount();
-    expect(host.querySelector(".task-empty h2").textContent).toBe("No tasks yet");
-  });
 });
 
 describe("the filters", () => {
@@ -1230,204 +1172,13 @@ describe("the filters", () => {
     await mount();
     await chooseFilter("status", "closed");
     await painted(holds(() => expect(host.querySelector(".task-empty").textContent)
-      .toContain("No task matches these filters")), host);
-  });
-});
-
-describe("the board", () => {
-  const board = async () => {
-    await mount({ view: "board" });
-  };
-
-  it("draws one column per column the project has, in their order", async () => {
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
-    await board();
-    expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done", "Closed"]);
-  });
-
-  // A column is what `status` says, not a filter somebody typed.
-  it("draws a column nothing stands in", async () => {
-    await board();
-    expect(cardsIn("ready")).toEqual([]);
-    expect(cardsIn("in_progress")).toEqual(["task-12"]);
-  });
-
-  it("uses the single status selector on the board", async () => {
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: [...columns(), { id: "closed", name: "Closed" }] });
-    await board();
-    expect(menu("state")).toBeNull();
-    call.mockClear();
-    await chooseFilter("status", "done");
-    await called(call, () => listed("tasks.list").some(([, params]) => params.status === "done"));
-    expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1", status: "done" });
-    expect(cardsIn("in_progress")).toEqual([]);
-  });
-
-  // Hover for a pointer, an info glyph for everything without one — the same
-  // words both ways, so a phone is not told less than a laptop.
-  it("says what each column means, on hover and behind a glyph", async () => {
-    await board();
-    const head = host.querySelector('[data-column="in_review"] .task-column-head');
-    expect(head.getAttribute("title")).toContain("Ready for review");
-    const why = head.querySelector(".task-column-why");
-    expect(why.open).toBe(false);
-    why.querySelector("summary").click();
-    expect(why.open).toBe(true);
-    expect(why.querySelector(".task-column-note").textContent)
-      .toContain("Ready for review");
-  });
-
-  it("puts the glyph on every column, empty ones included", async () => {
-    await board();
-    const columns = [...host.querySelectorAll(".task-column")];
-    expect(columns.length).toBeGreaterThan(1);
-    expect(columns.every((one) => one.querySelector(".task-column-why"))).toBe(true);
-  });
-
-  it("labels Done and Closed separately on the board", async () => {
-    await board();
-    const done = await painted((root) => root.querySelector('[data-column="done"] .task-state'), host);
-    expect(done.getAttribute("title")).toBe("Done");
-    expect(host.querySelector('[data-column="closed"] .task-column-head').getAttribute("title")).toContain("discarded");
-  });
-
-  it("switches between the two views", async () => {
-    await mount();
-    expect(host.querySelector(".task-board")).toBeNull();
-    host.querySelector('[data-task-view="board"]').click();
-    await flush();
-    expect(host.querySelector(".task-board")).not.toBeNull();
-    expect(host.querySelector(".task-rows")).toBeNull();
-  });
-});
-
-describe("moving a card", () => {
-  const mountCard = async () => {
-    const selector = '.task-card[data-task="task-12"]';
-    await mount({ view: "board" }, () => painted((root) => root.querySelector(selector), host));
-    return host.querySelector(selector);
-  };
-  const waitForMove = async (method = "tasks.update") => {
-    await called(call, () => listed(method).length > 0);
-    const moves = listed(method);
-    expect(moves).toHaveLength(1);
-    return moves[0][1];
-  };
-
-  const drop = (taskId, columnId) => {
-    const data = new Map([["text/plain", taskId]]);
-    host.querySelector(`[data-column-drop="${columnId}"]`).dispatchEvent(
-      Object.assign(new Event("drop", { bubbles: true }), {
-        preventDefault() {},
-        dataTransfer: { getData: (key) => data.get(key) },
-      }),
-    );
-  };
-
-  it("calls tasks.update with the new status, and only that", async () => {
-    await mountCard();
-    call.mockClear();
-    drop("task-12", "in_review");
-    expect(await waitForMove()).toEqual({ task_id: "task-12", status: "in_review" });
-  });
-
-  it.each([false, true])("moves a board card to Closed using the advertised protocol (%s)", async (canonical) => {
-    const advertised = canonical ? [...columns(), { id: "closed", name: "Closed" }] : columns();
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: advertised });
-    await mountCard();
-    call.mockClear();
-    drop("task-12", "closed");
-    const method = canonical ? "tasks.update" : "tasks.close";
-    expect(await waitForMove(method)).toEqual({ task_id: "task-12", ...(canonical ? { status: "closed" } : {}) });
-    await painted(holds(() => expect(cardsIn("closed")).toEqual(["task-12"])), host);
-    expect(cardsIn("done")).not.toContain("task-12");
-  });
-
-  // The card moves now and the column repaints from the push.
-  it("moves the card before the bridge has answered", async () => {
-    let settle;
-    const listAnswer = { tasks: [task({ number: 12, id: "task-12", status: "backlog" })] };
-    call = vi.fn((method) => {
-      if (method === "tasks.list") return Promise.resolve(listAnswer);
-      return new Promise((resolve) => { settle = resolve; });
-    });
-    await mountCard();
-    drop("task-12", "done");
-    await painted(holds(() => expect(cardsIn("done")).toEqual(["task-12"])), host);
-    await waitForMove();
-    settle({});
-    const updateIndex = call.mock.calls.findIndex(([method]) => method === "tasks.update");
-    await call.mock.results[updateIndex].value;
-  });
-
-  // A card that stayed put with no word is a card the reader will drag again.
-  it("puts a refused move back and says why", async () => {
-    const listAnswer = { tasks: [task({ number: 12, id: "task-12", status: "backlog" })] };
-    call = vi.fn(async (method) => {
-      if (method === "tasks.list") return listAnswer;
-      throw new Error("task is closed");
-    });
-    await mountCard();
-    drop("task-12", "done");
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not move this task", "task is closed"));
-    // The refusal follows the rollback write; its subscribed repaint follows later.
-    await painted(holds(() => expect(cardsIn("backlog")).toEqual(["task-12"])), host);
-    expect(cardsIn("backlog")).toEqual(["task-12"]);
-  });
-
-  it("keeps a successful reopen when the follow-up board move fails", async () => {
-    const original = task({ number: 12, id: "task-12", status: "ready", state: "closed" });
-    const reopened = { ...original, status: "backlog", state: "open" };
-    const refresh = Promise.withResolvers();
-    let moved = false;
-    call = vi.fn(async (method) => {
-      if (method === "tasks.list") return moved ? refresh.promise : { tasks: [original] };
-      if (method === "tasks.reopen") return { task: reopened };
-      if (method === "tasks.update") {
-        moved = true;
-        throw new Error("Choose a different column");
-      }
-      return {};
-    });
-    await mountCard();
-    call.mockClear();
-    drop(original.id, "in_progress");
-    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not move this task", "Choose a different column"));
-    await vi.waitFor(() => expect(listed("tasks.list")).toHaveLength(1));
-    try {
-      await vi.waitFor(() => expect(cardsIn("backlog")).toEqual([original.id]), { timeout: 3000 });
-      expect(cardsIn("closed")).toEqual([]);
-      expect(listed("tasks.close")).toEqual([]);
-    } finally {
-      refresh.resolve({ tasks: [reopened] });
-    }
-    await flush();
-    expect(cardsIn("backlog")).toEqual([original.id]);
-  });
-
-  // Dragging is one way to move a card; the arrow keys are the other.
-  it("moves a focused card with the arrow keys", async () => {
-    const card = await mountCard();
-    call.mockClear();
-    card.focus();
-    card.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    expect(await waitForMove()).toEqual({ task_id: "task-12", status: "in_review" });
-  });
-
-  it("stops at the ends rather than wrapping", async () => {
-    const listAnswer = { tasks: [task({ number: 12, id: "task-12", status: "backlog" })] };
-    call = vi.fn(async (method) => (method === "tasks.list" ? listAnswer : {}));
-    const card = await mountCard();
-    call.mockClear();
-    card.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
-    await flush();
-    expect(listed("tasks.update")).toEqual([]);
+      .toContain("No tasks match your search")), host);
   });
 });
 
 describe("the two presses", () => {
   it("opens the picker on a row, standing on that task's current assignee", async () => {
-    await mount();
+    await mountResults();
     host.querySelector("[data-task-assign]").click();
     await flush();
     const [given] = openAssigneePicker.mock.calls[0];
@@ -1435,7 +1186,7 @@ describe("the two presses", () => {
   });
 
   it("offers the project's agents to the picker, grouped by workspace", async () => {
-    await mount();
+    await mountResults();
     host.querySelector("[data-task-assign]").click();
     await flush();
     const [given] = openAssigneePicker.mock.calls[0];
@@ -1444,14 +1195,7 @@ describe("the two presses", () => {
     ]);
   });
 
-  it("opens the picker from a card too", async () => {
-    await mount({ view: "board" });
-    host.querySelector(".task-card [data-task-assign]").click();
-    await flush();
-    expect(openAssigneePicker).toHaveBeenCalled();
-  });
-
-  it.each(["list", "board"])("keeps the %s assignment press working when its cached destination disappears and returns", async (view) => {
+  it("keeps the result assignment press working when its cached destination disappears and returns", async () => {
     const workspace = { id: "ws-history", workspace_id: "ws-history", name: "History", projectKey: PROJECT_KEY };
     const localFeed = { workspaces: [workspace], items: [] };
     const held = task({
@@ -1461,7 +1205,7 @@ describe("the two presses", () => {
     });
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
     call = vi.fn(() => new Promise(() => {}));
-    await mount({ view, feed: () => localFeed });
+    await mountResults({ feed: () => localFeed });
 
     for (const available of [true, false, true]) {
       localFeed.workspaces = available ? [workspace] : [];
@@ -1487,17 +1231,17 @@ describe("the two presses", () => {
   // #57: filing happens IN the tab. No dialog, no navigation — the list the
   // task is being filed against stays on screen while it is written.
   it("opens the composer in place, above the list and over nothing", async () => {
-    await mount();
+    await mountResults();
     expect(composer()).toBeNull();
     await openComposer();
     expect(composer()).not.toBeNull();
     expect(document.querySelector(".modal, #task-new-scrim")).toBeNull();
-    expect(titles()).toEqual(["Kanban drag does not persist", "Board is unreadable on a phone"]);
+    expect(titles()).toEqual(["Kanban drag does not persist", "Improve layout on a phone"]);
     expect(document.activeElement).toBe(host.querySelector(".task-compose-title"));
   });
 
   it("files what was typed, as tasks.create params", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     typeIn(".task-compose-title", "Kanban drag");
     typeIn("#task-new-body", "It does not persist.");
@@ -1512,7 +1256,7 @@ describe("the two presses", () => {
   });
 
   it("shuts once it has filed, and leaves the list behind it", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     typeIn(".task-compose-title", "Kanban drag");
     await fileIt();
@@ -1520,7 +1264,7 @@ describe("the two presses", () => {
   });
 
   it("refuses an untitled task without asking the bridge", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     call.mockClear();
     await fileIt();
@@ -1532,7 +1276,7 @@ describe("the two presses", () => {
   // and answers ok, so the task is filed and nobody holds it. Assignment is
   // dispatch, so that is work the reader believes has started and has not.
   it("says when a filed task's assignee went nowhere", async () => {
-    await mount();
+    await mountResults();
     call.mockImplementation(async (method) =>
       method === "tasks.create" ? { task: task({ id: "task-1", number: 12, assignee: null }) } : { tasks: [] });
     await openComposer();
@@ -1549,7 +1293,7 @@ describe("the two presses", () => {
   // body — so a push that repaints the list cannot take away a form somebody
   // is typing into.
   it("keeps the composer, its text and its focus through a push", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     const title = typeIn(".task-compose-title", "Half written");
     title.focus();
@@ -1583,23 +1327,42 @@ describe("the two presses", () => {
 
   it("puts the new row in the list without rebuilding the rows around it", async () => {
     const row = '[data-task="task-12"]';
-    await mount({}, () => painted((root) => root.querySelector(row), host));
+    await mountResults({}, () => painted((root) => root.querySelector(row), host));
     const kept = host.querySelector(row);
     await fileWithTheReadHeldOpen();
-    expect(host.querySelector('[data-task-group="rest"] .task-title').textContent).toBe("Just filed");
+    expect(host.querySelector('.task-rows .task-title').textContent).toBe("Just filed");
     expect(host.querySelector('[data-task="task-12"]')).toBe(kept);
   });
 
   it("puts the focus on the row it just made", async () => {
-    await mount();
+    await mountResults();
     await fileWithTheReadHeldOpen();
     expect(document.activeElement.closest(".task-row")?.dataset.task).toBe("task-20");
+  });
+
+  it("leaves the search caret alone when a previously hidden new task matches", async () => {
+    await mount();
+    typeIn("[data-task-search]", "missing");
+    await flush();
+    await openComposer();
+    typeIn(".task-compose-title", "New title");
+    call.mockImplementation((method) => method === "tasks.create"
+      ? Promise.resolve({ task: task({ id: "task-21", number: 21, title: "New title" }) })
+      : new Promise(() => {}));
+    await fileIt();
+    const field = host.querySelector("[data-task-search]");
+    field.focus();
+    typeIn("[data-task-search]", "#21");
+    field.setSelectionRange(1, 2);
+    await vi.waitFor(() => expect(titles()).toEqual(["New title"]));
+    expect(document.activeElement).toBe(field);
+    expect([field.selectionStart, field.selectionEnd]).toEqual([1, 2]);
   });
 
   // Cancelling gives the keyboard back to the press that opened the form —
   // closing a focused subtree otherwise leaves the focus nowhere.
   it("gives the focus back to New task when nothing was filed", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     host.querySelector("[data-compose-cancel]").click();
     await flush();
@@ -1608,7 +1371,7 @@ describe("the two presses", () => {
   });
 
   it("opens one composer, however many times the press is pressed", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     typeIn(".task-compose-title", "Half written");
     await openComposer();
@@ -1627,7 +1390,7 @@ describe("the two presses", () => {
   };
 
   it("sends a dropped file to tasks.attach for this project, then files it with the task", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     call.mockImplementation(async (method) => {
       if (method === "tasks.attach") return { name: "shot.png", path: ".build/attachments/abc-shot.png", mime: "image/png", size: 3 };
@@ -1648,7 +1411,7 @@ describe("the two presses", () => {
   });
 
   it("offers the paperclip before the bridge announces file support", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     expect(host.querySelector(".composer-attach")).not.toBeNull();
 
@@ -1656,7 +1419,7 @@ describe("the two presses", () => {
     carriesAttachments = false;
     document.body.innerHTML = '<div id="pane"></div>';
     host = document.querySelector("#pane");
-    await mount();
+    await mountResults();
     await openComposer();
     expect(host.querySelector(".composer-attach")).not.toBeNull();
     expect(host.querySelector(".composer-tray")).not.toBeNull();
@@ -1666,7 +1429,7 @@ describe("the two presses", () => {
 
   it("keeps a task draft and explains a refused attachment plainly", async () => {
     carriesAttachments = false;
-    await mount();
+    await mountResults();
     await openComposer();
     typeIn(".task-compose-title", "Keep this task");
     typeIn("#task-new-body", "Keep this description");
@@ -1697,7 +1460,7 @@ describe("the two presses", () => {
   });
 
   it("does not file a ready attachment while another chip has failed", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     typeIn(".task-compose-title", "Keep both files");
     call.mockImplementation(async (method, params) => {
@@ -1732,7 +1495,7 @@ describe("the two presses", () => {
   // so filing with files on today's bridge answers ok with none. The
   // screenshot was usually the reason for filing, so that is said out loud.
   it("says when the files a bridge cannot carry went nowhere", async () => {
-    await mount();
+    await mountResults();
     await openComposer();
     call.mockImplementation(async (method) => {
       if (method === "tasks.attach") return { name: "shot.png", path: ".build/attachments/abc-shot.png", mime: "image/png", size: 3 };
@@ -1750,7 +1513,7 @@ describe("the two presses", () => {
   });
 
   it("says nothing of the sort when the assignee landed", async () => {
-    await mount();
+    await mountResults();
     call.mockImplementation(async (method) =>
       method === "tasks.create"
         ? { task: task({ id: "task-1", number: 12, assignee: { kind: "project_agent" } }) }
@@ -1766,9 +1529,9 @@ describe("the two presses", () => {
 describe("the filter bar, mounted once", () => {
   // #43. The bar is not redrawn — ever. Not on a push, not on a feed move, not
   // on a re-read that changes the list, not on a filter change, and not when
-  // switching to the board and back. The maintainer: "The inputs/selects
+  // moving between dashboard and results. The maintainer: "The inputs/selects
   // really shouldn't be redrawing ever."
-  // Every control on the bar: the four menus' presses and the Clear beside
+  // Every control on the bar: the three menus' presses and the Clear beside
   // them. The search boxes and rows inside a menu are mounted with it.
   const controls = () => [
     ...host.querySelectorAll(".task-filters .fmenu-press"),
@@ -1776,7 +1539,7 @@ describe("the filter bar, mounted once", () => {
   ];
 
   it("is the same DOM nodes through ten paints and a push", async () => {
-    await mount();
+    await mountResults();
     const before = controls();
     expect(before).toHaveLength(4); // three filters and the Clear press
     for (let i = 0; i < 5; i++) pane.feedMoved();
@@ -1809,7 +1572,7 @@ describe("the filter bar, mounted once", () => {
   // a query half typed into it and a row walked to, is state that lives in the
   // DOM — and a push about a task must not touch any of it (#43, #44).
   it("keeps an open menu open, searched and walked through a body repaint", async () => {
-    await mount();
+    await mountResults();
     await openMenu("label");
     const search = menu("label").querySelector(".fmenu-search");
     search.value = "bu";
@@ -1870,15 +1633,6 @@ describe("the filter bar, mounted once", () => {
       .toEqual(["status", "assignee", "label"]);
   });
 
-  it("survives a switch to the board and back", async () => {
-    await mount();
-    const before = controls();
-    host.querySelector('[data-task-view="board"]').click();
-    await flush();
-    host.querySelector('[data-task-view="list"]').click();
-    await flush();
-    expect(controls()).toEqual(before);
-  });
 });
 
 describe("the push", () => {
@@ -1897,7 +1651,7 @@ describe("the push", () => {
   // The rows are keyed, so a re-read that leaves a task where it was leaves
   // its row the element it was — and only the row that changed is written.
   it("keeps the rows a re-read did not change, and patches the one it did", async () => {
-    await mount();
+    await mountResults();
     const kept = host.querySelector('[data-task="task-11"]');
     const changed = host.querySelector('[data-task="task-12"]');
     call.mockImplementation(async (method) =>
@@ -1905,7 +1659,7 @@ describe("the push", () => {
         ? {
             tasks: [
               task({ number: 12, id: "task-12", title: "Renamed", status: "in_progress", labels: ["bug"], assignee: { kind: "user" } }),
-              task({ number: 11, id: "task-11", title: "Board is unreadable on a phone", state: "closed", status: "done" }),
+              task({ number: 11, id: "task-11", title: "Improve layout on a phone", status: "ready" }),
             ],
           }
         : {});
@@ -1947,8 +1701,6 @@ describe("the push", () => {
   });
 });
 
-// #24, the tab's half. The list and the board are two drawings of one read, so
-// both keep what they have when the session under them dies.
 describe("a read that fails because the session dropped", () => {
   const WENT = "your device went offline";
   const CACHED = [task({ number: 9, id: "task-9", title: "From the cache", status: "ready" })];
@@ -1964,7 +1716,7 @@ describe("a read that fails because the session dropped", () => {
   const withCache = async (message) => {
     await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: CACHED, columns: columns() });
     call = refusing(message);
-    await mount();
+    await mountResults();
   };
 
   it("keeps the cached list and says nothing", async () => {
@@ -1976,15 +1728,6 @@ describe("a read that fails because the session dropped", () => {
   it("marks when that list was read, while the machine is being reconnected to", async () => {
     await withCache(WENT);
     expect(note()).toContain("reconnecting");
-  });
-
-  // A board is the same read laid out differently, so it keeps its cards too.
-  it("keeps the board's cards just the same", async () => {
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: CACHED, columns: columns() });
-    call = refusing(WENT);
-    await mount({ view: "board" });
-    expect(cardsIn("ready")).toEqual(["task-9"]);
-    expect(notifyError).not.toHaveBeenCalled();
   });
 
   it("reads again when the machine is back, with nothing polled in between", async () => {
@@ -2037,7 +1780,7 @@ describe("legacy paged Closed filtering", () => {
     if (switchToDone) {
       await chooseFilter("status", "done");
       expect(titles()).toEqual(["Completed before bookkeeping"]);
-      const count = () => [...host.querySelectorAll(".task-group-count")].reduce((sum, node) => sum + Number(node.textContent), 0);
+      const count = () => host.querySelectorAll(".task-row").length;
       expect(count()).toBe(1);
       later.resolve({ tasks: [completed, discarded, rejected] });
       await flush();
@@ -2065,7 +1808,8 @@ it("keeps a merged legacy PR in Done after the bridge answers the selected filte
       .map((row) => refreshed ? { ...row, title: `${row.title} after refresh` } : row) };
   });
   await mount();
-  await painted(holds(() => expect(titles()).toEqual(["Merged review", "Completed task"])), host);
+  await chooseFilter("status", "open");
+  expect(titles()).toEqual([]);
   refreshed = true;
   call.mockClear();
   await chooseFilter("status", "done");
@@ -2074,7 +1818,7 @@ it("keeps a merged legacy PR in Done after the bridge answers the selected filte
   expect(listed("tasks.list").at(-1)[1]).toEqual({ project_id: "proj-1" });
 });
 
-it.each([null, "closed", ["closed"]])("selects Closed then Done from one status control (saved legacy filter: %j)", async (saved) => {
+it.each([null, "closed"])("selects Closed then Done from one status control (saved legacy filter: %j)", async (saved) => {
   const closed = task({ id: "discarded", title: "Discarded", status: "closed", state: "closed" });
   const done = task({ id: "completed", title: "Completed", status: "done" });
   const advertised = [...columns(), { id: "closed", name: "Closed" }];
@@ -2082,7 +1826,7 @@ it.each([null, "closed", ["closed"]])("selects Closed then Done from one status 
   if (saved) {
     const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
     const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
-    await updateUiState(address, () => ({ view: "list", filters: { state: saved }, stateFilterTouched: true }));
+    await updateUiState(address, () => ({ filters: { status: saved } }));
   }
   call = vi.fn(async (method, params) => {
     if (method !== "tasks.list") return {};
@@ -2108,7 +1852,7 @@ it.each([
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
   const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
   const oldRow = task({ state: filters.state, status: filters.status || "ready", title: "Cached from the previous selector" });
-  await updateUiState(address, () => ({ view: "list", filters, stateFilterTouched: true }));
+  await updateUiState(address, () => ({ filters: { status: filters.status || "closed" } }));
   await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", { project_id: "proj-1", ...filters },
     trackerCache.tasksRecord([oldRow], columns(), 120));
   call = vi.fn(() => new Promise(() => {}));
@@ -2120,7 +1864,7 @@ it("replaces the combined legacy Done preview with the live broad list", async (
   const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
   const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
   const filters = { state: "open", status: "done" };
-  await updateUiState(address, () => ({ view: "list", filters, stateFilterTouched: true }));
+  await updateUiState(address, () => ({ filters: { status: filters.status || "closed" } }));
   const oldRow = task({ id: "old-done", status: "done", title: "Cached Done task" });
   await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", { project_id: "proj-1", ...filters },
     trackerCache.tasksRecord([oldRow], columns(), 120));
@@ -2161,11 +1905,12 @@ describe("what the tab opens on", () => {
       return { tasks: [done, ...OPEN_AND_CLOSED].filter((row) => !params.state || row.state === params.state) };
     });
     await mount();
-    expect(titles()).toEqual(["Completed before bookkeeping", "Still open"]);
+    await chooseStatus("done");
+    expect(titles()).toEqual(["Completed before bookkeeping"]);
     expect(listed("tasks.list")[0][1]).toEqual({ project_id: "proj-1" });
   });
 
-  it("offers Any status and Closed through the same selector", async () => {
+  it("offers Open and Closed through the same selector", async () => {
     call = listing();
     await mount();
     await openMenu("status");
@@ -2173,8 +1918,8 @@ describe("what the tab opens on", () => {
       "", "open", "backlog", "ready", "in_progress", "in_review", "done", "closed",
     ]);
 
-    await chooseStatus("");
-    await painted(holds(() => expect(titles()).toEqual(["Still open", "Finished with"])), host);
+    await chooseStatus("open");
+    await painted(holds(() => expect(titles()).toEqual(["Still open"])), host);
 
     await chooseStatus("closed");
     await painted(holds(() => expect(titles()).toEqual(["Finished with"])), host);
@@ -2209,61 +1954,11 @@ describe("what the tab opens on", () => {
     await painted(holds(() => expect(clearPress()).not.toBeNull()), host);
   });
 
-  it("goes back to open tasks on Clear, not to everything", async () => {
-    call = listing();
-    await mount();
-    await chooseStatus("");
-    await painted(holds(() => expect(titles()).toEqual(["Still open", "Finished with"])), host);
-    clearPress().click();
-    await painted(holds(() => {
-      expect(titles()).toEqual(["Still open"]);
-      expect(clearPress()).toBeNull();
-    }), host);
-  });
-
-  // A project with nothing in it is at its first state, not looking at a
-  // filter that matched none.
-  it("still says the project is empty rather than blaming the filter", async () => {
-    call = vi.fn(async () => ({ tasks: [] }));
-    await mount();
-    expect(host.querySelector(".task-empty h2").textContent).toBe("No tasks yet");
-  });
 });
-
-
-describe("cached Backlog readiness headings (#563)", () => {
-  it("moves assigned and unassigned cards between headings without writing stored columns or labels", async () => {
-    const dependencies = { blocked: true, waiting_on: [{ task_id: "blocker", number: 12, title: "<img onerror=evil()>", resolved: false }] };
-    const blocked = task({ id: "blocked", number: 90, assignee: { kind: "user" }, dependencies, labels: ["kept"] });
-    const ready = task({ id: "ready", number: 89, dependencies: { blocked: false, waiting_on: [] } });
-    call = vi.fn(() => new Promise(() => {}));
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [ready, blocked], columns: columns() });
-    await mount({ view: "board" });
-    const groups = () => [...host.querySelectorAll('[data-column="backlog"] [data-backlog-group]')].map(g => [g.dataset.backlogGroup, [...g.querySelectorAll('[data-task]')].map(c => c.dataset.task)]);
-    expect(groups()).toEqual([["blocked", ["blocked"]], ["ready", ["ready"]]]);
-    expect(host.querySelector('[data-task="blocked"]').textContent).toContain("Waiting on #12");
-    expect(host.querySelector('[data-task="blocked"] img')).toBeNull();
-    expect(host.querySelector('[data-task="blocked"] .task-blocker-link')?.getAttribute("title")).toBe("<img onerror=evil()>");
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [ready, { ...blocked, dependencies: { ...dependencies, blocked: false } }], columns: columns() });
-    await flush();
-    expect(groups()).toEqual([["ready", ["blocked", "ready"]]]);
-    expect(listed("tasks.update")).toHaveLength(0);
-    const stored = (await trackerCache.readTasksCached("dev-1", "proj-1")).value.tasks;
-    expect(stored.find(t => t.id === "blocked")).toMatchObject({ status: "backlog", labels: ["kept"] });
-  });
-  it("still draws an empty Backlog column and hides its empty readiness headings", async () => {
-    call = vi.fn(() => new Promise(() => {}));
-    await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [], columns: columns() });
-    await mount({ view: "board" });
-    expect(host.querySelector('[data-column="backlog"]')).not.toBeNull();
-    expect(host.querySelectorAll('[data-backlog-group]')).toHaveLength(0);
-  });
-});
-
 
 describe("waiting assignment picker context (#564 integration)", () => {
   it("supplies the device and project to current-greeting-gated assignment actions", async () => {
-    await mount();
+    await mountResults();
     host.querySelector("[data-task-assign]").click();
     expect(openAssigneePicker.mock.calls.at(-1)[0]).toMatchObject({ deviceId: "dev-1", projectId: "proj-1" });
   });
@@ -2285,18 +1980,18 @@ it("durable ownership registers the query and prevents mounted legacy list write
   expect(durable.release).toHaveBeenCalled();
 });
 
-it.each(["group toggle", "show more", "dashboard tab"])("keeps the mounted durable query registered through a real %s UI-state save", async (interaction) => {
+it.each(["show more", "dashboard tab"])("keeps the mounted durable query registered through a real %s UI-state save", async (interaction) => {
   durable.owns = true;
   const tasks = Array.from({ length: 30 }, (_, index) => task({ id: `persisted-${index}`, number: 30 - index, title: `Saved task ${index}` }));
   await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks, columns: columns() });
   call = vi.fn(() => new Promise(() => {}));
-  await mount({ view: interaction === "dashboard tab" ? "dashboard" : "list" });
+  if (interaction === "dashboard tab") await mount();
+  else await mountResults();
   const registrations = durable.register.mock.calls.length, releases = durable.release.mock.calls.length;
   const { uiAddress } = await import("../src/core/localUiState.js");
   const { readUiRecord } = await import("../src/core/localUiStore.js");
   const address = uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" });
   const controls = {
-    "group toggle": { selector: '[data-task-group-toggle="rest"]', saved: (value) => value.collapsedGroups.includes("rest") },
     "show more": { selector: "[data-task-more]", saved: (value) => value.visibleCount === 50 },
     "dashboard tab": { selector: '[data-dashboard-tab="active"]', saved: (value) => value.dashboardTab === "active" },
   };
@@ -2319,28 +2014,13 @@ it("registers a changed durable query before releasing the previous mounted quer
   expect(durable.release).toHaveBeenCalledTimes(releases + 1);
   expect(durable.register.mock.invocationCallOrder.at(-1)).toBeLessThan(durable.release.mock.invocationCallOrder.at(-1));
 });
-it("repaints mounted board columns from a columns-only cache publication", async () => {
-  const held = task({ id: "held-board-task", status: "backlog" });
-  await trackerCache.writeTasksRecord("dev-1", "proj-1", { tasks: [held], columns: columns() });
-  call = vi.fn(() => new Promise(() => {}));
-  await mount({ view: "board" });
-  expect(columnNames()).toEqual(["Backlog", "Ready", "In progress", "In review", "Done", "Closed"]);
-  call.mockClear();
-  const { projectColumnsAddress } = await import("../src/core/projectColumnsCache.js");
-  await cache.writeCached(projectColumnsAddress("dev-1", "proj-1"), {
-    columns: [{ id: "custom", name: "New column" }, { id: "backlog", name: "Queued" }], columns_read_order: Date.now(),
-  });
-  await vi.waitFor(() => expect(columnNames()).toEqual(["New column", "Queued", "Closed"]), { timeout: 5000 });
-  expect(cardsIn("backlog")).toEqual([held.id]);
-  expect(listed("tasks.list")).toHaveLength(0);
-});
 it("keeps an offline filtered catalogue through columns-only updates without a whole-list record", async () => {
   durable.owns = true;
   const bug = task({ id: "cached-bug", number: 8, title: "Cached bug", status: "backlog", labels: ["bug"] });
   const docs = task({ id: "cached-docs", number: 7, title: "Cached docs", status: "backlog", labels: ["docs"] });
   await trackerCache.writeTasksQueryRecord("dev-1", "proj-1", { project_id: "proj-1", state: "open" },
     trackerCache.tasksRecord([bug, docs], columns(), 100));
-  await mount();
+  await mountResults();
   expect(titles()).toEqual(["Cached bug", "Cached docs"]);
   await openMenu("label");
   expect(menuLabels("label")).toContain("bug");
@@ -2357,15 +2037,67 @@ it("keeps an offline filtered catalogue through columns-only updates without a w
   await openMenu("label");
   expect(menuLabels("label")).toContain("bug");
   expect(menuLabels("label")).toContain("docs");
-  host.querySelector('[data-task-view="board"]').click();
-  await flush();
-  expect(columnNames()).toEqual(["New column", "Queued", "Closed"]);
-  expect(cardsIn("backlog")).toEqual([bug.id, docs.id]);
   await chooseFilter("label", "bug");
-  expect(cardsIn("backlog")).toEqual([bug.id]);
-  host.querySelector('[data-task-view="list"]').click();
-  await flush();
   expect(titles()).toEqual(["Cached bug"]);
   expect(await cache.readCanonicalCached(whole)).toBeUndefined();
   expect(call).not.toHaveBeenCalled();
+});
+
+describe("dashboard search", () => {
+  const search = (term) => typeIn("[data-task-search]", term);
+  const rows = [
+    task({ number: 739, id: "child", title: "Footer", labels: ["Layout"], body: "Compact navigation", links: { parent_task_id: "parent" } }),
+    task({ number: 740, id: "parent", title: "Parent", labels: ["Layout"] }),
+    task({ number: 741, id: "done", title: "Footer complete", status: "done" }),
+    task({ number: 742, id: "closed", title: "Footer closed", state: "closed" }),
+    task({ number: 743, id: "later", title: "Footer later", later: true }),
+  ];
+  beforeEach(async () => {
+    call = vi.fn(() => new Promise(() => {}));
+    await trackerCache.writeTasksRecord("dev-1", "proj-1", trackerCache.tasksRecord(rows, columns()));
+  });
+  it.each(["board", "list", "later"])("ignores the retired %s selection and its filters", async (view) => {
+    const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+    await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "proj-1", view: `tasks:${PROJECT_KEY}`, kind: "filters" }),
+      () => ({ view, filters: { state: "open" }, showSubtasks: true }));
+    await mount({ view });
+    expect(host.querySelector("[data-task-view], [data-task-show-subtasks]")).toBeNull();
+    expect(host.querySelector("[data-dashboard-tab]")).toBeTruthy();
+    expect(clearPress()).toBeNull();
+  });
+  it("searches cached rows without issuing reads per keystroke and restores search on return", async () => {
+    await mount();
+    const reads = listed("tasks.list").length;
+    for (const term of ["739", "#739", " fOoTeR ", "navigation"]) {
+      search(term);
+      await flush();
+      expect(titles()).toEqual(["Footer"]);
+    }
+    search("LAYout");
+    await flush();
+    expect(titles()).toEqual(["Parent", "Footer"]);
+    expect(listed("tasks.list")).toHaveLength(reads);
+    await chooseFilter("label", "Layout");
+    pane.dispose();
+    await mount();
+    expect(host.querySelector("[data-task-search]").value).toBe("LAYout");
+    expect(titles()).toEqual(["Parent", "Footer"]);
+    search("");
+    await flush();
+    expect(titles()).toEqual(["Parent", "Footer"]);
+    clearPress().click();
+    await flush();
+    expect(host.querySelector("[data-dashboard-tab]")).toBeTruthy();
+  });
+  it("accepts a status alone and keeps finished and later tasks out of open results", async () => {
+    const { rememberSubtaskSupport } = await import("../src/core/taskSubtaskSupport.js");
+    await rememberSubtaskSupport("dev-1", { tasks: { subtasks: true, listSubtasks: true } });
+    await mount();
+    for (const [status, expected] of [["open", ["Parent", "Footer"]], ["done", ["Footer complete"]],
+      ["closed", ["Footer closed"]], ["later", ["Footer later"]]]) {
+      await chooseFilter("status", status);
+      expect(titles()).toEqual(expected);
+    }
+    expect(listed("tasks.list").some(([, params]) => params.status === "later")).toBe(false);
+  });
 });

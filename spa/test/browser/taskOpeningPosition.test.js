@@ -21,7 +21,7 @@ const delayedConsoleSupport = {
   },
 };
 const taskOpeningModules = {
-  contexts: "src/core/deviceContexts.js",
+  theme: "src/core/theme.js", contexts: "src/core/deviceContexts.js", subtasks: "src/core/taskSubtaskSupport.js",
   events: "src/core/changeEvents.js",
   inboxShell: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js", tracker: "src/core/trackerCache.js",
   reviews: "src/core/taskReviewCache.js", reviewReads: "src/core/taskReviewReads.js",
@@ -243,8 +243,8 @@ async function openInboxTask(page) {
 it.each([
   { route: "inbox", unread: true },
   { route: "inbox", unread: false },
-  { route: "board", unread: true },
-  { route: "board", unread: false },
+  { route: "search", unread: true },
+  { route: "search", unread: false },
   { route: "direct reload", unread: true },
   { route: "direct reload", unread: false },
 ])("places the first visible cached task frame via $route (unread=$unread)", async ({ route, unread }) => {
@@ -258,13 +258,15 @@ it.each([
       await loadShell(page, basePath);
     }
     if (route === "inbox") await page.evaluate(startCachedShell, "#/inbox");
-    if (route === "board") {
+    if (route === "search") {
       await page.evaluate(startCachedShell, projectHash);
-      await page.getByRole("button", { name: "Board", exact: true }).click();
+      await page.locator('[data-filter-menu="status"] .fmenu-press').click();
+      await page.locator('[data-filter-menu="status"] [data-value="in_progress"]').click();
+      await page.locator("[data-task-search]").fill("#1200");
     }
     await observeTaskFrames(page);
     if (route === "direct reload") await page.evaluate(startCachedShell);
-    if (route === "board") await page.locator(".task-card-title").click();
+    if (route === "search") await page.locator(".task-row-open").click();
     if (route === "inbox") await openInboxTask(page);
     await page.locator("#comment-tc-30").waitFor();
     const first = await page.evaluate(() => window.__firstTaskFrame);
@@ -295,7 +297,108 @@ it.each([
     await page.locator("#comment-tc-32").waitFor();
     await frames(page);
     expect((await position(page)).scrollTop).toBe(readerTop);
+    if (route === "search") {
+      await page.goBack();
+      await page.locator(".task-row-open").waitFor();
+      expect(await page.locator("[data-task-search]").inputValue()).toBe("#1200");
+      expect(await page.locator('[data-filter-menu="status"] .fmenu-press').textContent()).toContain("In progress");
+    }
   }, route === "direct reload" ? { width: 430, height: 900, hasTouch: true } : {});
+}, 30_000);
+
+async function seedDashboard() {
+  const { tracker, subtasks, theme } = window.__layoutModules;
+  theme.applyTheme("light");
+  const deviceId = "task-opening-device", projectId = "task-opening-project";
+  const row = (number, title, extra = {}) => ({
+    number, id: `task-${number}`, project_id: projectId, title, status: "backlog", state: "open",
+    labels: [], updated_at: new Date(Date.now() - (739 - number) * 15 * 60_000).toISOString(), ...extra,
+  });
+  const tasks = [
+    row(738, "Check the mobile release notes", { labels: ["release"], status: "ready" }),
+    row(737, "Add a keyboard shortcut for task search", { later: true }),
+    row(736, "Preview release notes on the project page", { later: true, links: { parent_task_id: "task-731" } }),
+    row(735, "Keep the selected project after reload"),
+    row(734, "Verify release links", { links: { parent_task_id: "task-731" }, status: "in_progress" }),
+    row(733, "Update the installer", { labels: ["release"], status: "in_review", assignee: { kind: "user" } }),
+    row(732, "Archive the previous release", { status: "done" }),
+    row(731, "Prepare the desktop release", { status: "in_progress" }),
+    row(730, "Release the old installer", { state: "closed", status: "closed" }),
+  ];
+  await subtasks.rememberSubtaskSupport(deviceId, { tasks: { subtasks: true, listSubtasks: true } });
+  window.__renameTask = async (title) => {
+    tasks[0].title = title;
+    await tracker.writeTasksRecord(deviceId, projectId, { tasks, columns: [] });
+  };
+  await tracker.writeTasksRecord(deviceId, projectId, { tasks, columns: [] });
+}
+
+it.each([390, 1280])("searches cached tasks and keeps the current field or menu across repaints at %ipx", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await loadShell(page, basePath);
+    await page.evaluate(seedTask, { unread: false });
+    await page.evaluate(seedDashboard);
+    await page.evaluate(startCachedShell, projectHash);
+    const capture = async (name) => {
+      if (!process.env.BUILD_LAYOUT_SCREENSHOTS) return;
+      await page.mouse.move(0, 0);
+      for (const theme of ["light", "dark"]) {
+        await page.evaluate((theme) => window.__layoutModules.theme.applyTheme(theme), theme);
+        await frames(page);
+        await captureLayout(page, `${name}-${width}-${theme}.png`);
+      }
+    };
+    const search = page.locator("[data-task-search]");
+    const status = page.locator('[data-filter-menu="status"]');
+    const clear = page.locator("[data-task-filter-clear]");
+    const results = page.locator(".task-rows [data-task]");
+    const ids = () => results.evaluateAll((rows) => rows.map((row) => row.dataset.task).sort());
+    await page.locator('[data-dashboard-tab="backlog"]').click();
+    await page.locator('[data-later-row="task-736"]').waitFor();
+    expect(await page.locator("[data-task-view]").count()).toBe(0);
+    expect(await page.locator("[data-task-new]").isVisible()).toBe(true);
+    const later = page.locator('[data-later-row="task-736"]');
+    const title = await later.locator(".task-later-link").boundingBox();
+    const parent = await later.locator(".task-later-parent").boundingBox();
+    const queue = await later.getByRole("button").boundingBox();
+    expect(parent.y).toBeGreaterThanOrEqual(title.y + title.height);
+    expect(parent.x + parent.width).toBeLessThanOrEqual(queue.x);
+    expect(queue.x + queue.width).toBeCloseTo(title.x + title.width);
+    expect(parent.y + parent.height / 2).toBeCloseTo(queue.y + queue.height / 2, 0);
+    await capture("dashboard");
+
+    await status.locator(".fmenu-press").click();
+    await status.locator('[data-value="done"]').click();
+    await expect.poll(ids).toEqual(["task-732"]);
+    expect(await search.inputValue()).toBe("");
+    await clear.click();
+    await page.locator('[data-later-row="task-736"]').waitFor();
+
+    await search.fill("release");
+    await expect.poll(ids).toEqual(["task-731", "task-733", "task-734", "task-738"]);
+    await capture("results");
+    await search.evaluate((field) => field.setSelectionRange(2, 4));
+    await page.evaluate(() => window.__renameTask("Check desktop release notes"));
+    await results.getByText("Check desktop release notes").waitFor();
+    expect(await search.evaluate((field) => [field === document.activeElement, field.selectionStart, field.selectionEnd]))
+      .toEqual([true, 2, 4]);
+    await status.locator(".fmenu-press").click();
+    const menuField = status.getByRole("combobox");
+    await menuField.fill("lat");
+    await page.evaluate(() => window.__renameTask("Edit release notes"));
+    await results.getByText("Edit release notes").waitFor();
+    expect(await menuField.evaluate((field) => [field === document.activeElement, field.value])).toEqual([true, "lat"]);
+    await status.locator('[data-value="later"]').click();
+    await expect.poll(ids).toEqual(["task-736"]);
+
+    await search.fill("release calendar");
+    await page.locator(".task-empty").getByText(/No tasks match/).waitFor();
+    await capture("no-matches");
+    await clear.click();
+    await page.locator('[data-later-row="task-736"]').waitFor();
+    expect(await search.inputValue()).toBe("");
+  }, { width, height: 844 });
 }, 30_000);
 
 async function checkHeaderMenu(page, state, width, height) {

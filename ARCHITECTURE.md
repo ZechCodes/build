@@ -5803,7 +5803,7 @@ The coordinator's activity on a task comes from its timeline and its open
 descendants. User-held tasks stay outside the stall sweep. When every open
 child is held by the user or is itself waiting only on user-held work, the
 parent stays outside the sweep too. An independent open branch remains eligible.
-The board, task lines and page headers read the marker from their existing
+Task rows and page headers read the marker from their existing
 caches. It has no effect on the task column or unread state.
 
 Each project's coordinator gets one notice per sweep with the deepest
@@ -5850,10 +5850,9 @@ finished tasks, while allowing the user to check unresolved sends.
 
 `tasks.columns` advertises Closed. The SPA uses this to select canonical
 `tasks.update` writes and terminal list queries. On older bridges it uses the
-legacy close and reopen verbs and classifies broad list pages for Open and Done,
-Done, and Closed. It uses the task's own versioned PR summary to classify review
-outcomes in both full and compact reads. The board and list use one status
-selector with preserved saved choices. A current bridge's transient attention
+legacy close and reopen verbs and classifies broad list pages locally for
+Open, Done and Closed. It uses the task's own versioned PR summary to classify
+review outcomes in both full and compact reads. A current bridge's transient attention
 flag includes review notices and applies the reopening cutoff before the SPA
 decides what belongs in Needs you.
 
@@ -6182,7 +6181,7 @@ classification prefix.
 
 **SPA verdict loop (#973).** Cached `tasks.review.reject`, `tasks.review.author`
 and `tasks.review.verdictDelivery` flags independently gate the new surfaces.
-Rejected and Legacy review chips share the board/list/task/inbox renderers.
+Rejected and Legacy review chips share the search, task and Inbox renderers.
 Legacy chips use the compact `legacy_review` marker, with cached review metadata
 as a fallback for older bridges; ordinary tasks are never probed with review-get
 to discover their identity. The PR header names the author and deciding reviewer
@@ -9359,13 +9358,24 @@ Words written beside a staged secret are never sent without it.
   what the browser will not persist. Retrying on every authenticated capable
   greeting and sharing over the existing channel mitigate this limitation;
   there is no new channel or durable fallback.
-- **Sub-task board** (#1224). `taskSubtaskSupport.js` writes the per-device
-  `task-subtask-support` record (`subtasks`, `listSubtasks`) from each greeting
-  in `changeEvents.js`; it describes the latest greeting only. With
-  `listSubtasks`, Board and List show top-level tasks outside Later.
-  `trackerSubtaskPaneFeed.js` filters the cached whole list, so the wire
-  `top_level` selector is not used and the cached project scope stays one list.
-  A "Show sub-tasks" chrome toggle on Board and List brings children back.
+- **Tasks dashboard and search** (#739). Both project and workspace Tasks
+  mount `trackerTasksPane.js`. The workspace restricts the rows to tasks its
+  agents hold and links to All project tasks. The router ignores former layout
+  parameters. The pane ignores old UI records with a layout choice. It stores
+  the dashboard tab, term, filters and result count in a separate local UI
+  record for each project or workspace. Opening a result adds a history entry
+  so Back can restore this search.
+  `trackerPaneChrome.js` mounts the field, three filter menus and New task
+  once. Either a nonblank term or a filter replaces the dashboard with keyed
+  search results. Clearing both restores the selected dashboard tab. Status,
+  Assignee and Labels use the existing query cache and supported list selectors.
+  `trackerFilters.js` applies the term and Later locally. Typing never changes
+  the tracked scope or requests bodies. Search matches a task number with or
+  without `#`, or text in the title, labels or an already cached body. Results
+  include children. The default and explicit Open selections exclude Later,
+  Done and Closed. Each has a separate Status choice.
+- **Dashboard families** (#1224). `taskSubtaskSupport.js` stores the latest
+  greeting's `subtasks` and `listSubtasks` flags per device. With `listSubtasks`,
   `trackerDashboardModel.js` uses the whole cached project list to resolve
   selected children to their highest cached ancestor. A child whose parent
   is missing stays visible. The Dashboard counts each ancestor once per tab.
@@ -9374,26 +9384,15 @@ Words written beside a staged secret are never sent without it.
   Placement uses selected open descendants first and falls back to the
   project's cached open descendants.
   A parent appears in Done only when its own Done move is in the time window
-  and every cached descendant is finished. A top-level Later task appears
-  only in Needs you when it or a selected descendant needs the user. Needs
-  you links directly to each child that needs attention. Each link in Needs
-  you shows its own task's cached unread count. In the other Dashboard tabs,
+  and its required descendants are finished. Later children do not drive
+  active placement or child asks. Needs you links directly to each child
+  that needs attention. Each link in Needs you shows its own task's cached unread count. In the other Dashboard tabs,
   parent rows sum the selected family's cached unread. Progress comes from
   the parent's `subtasks` summary.
-  A parent's Board card draws the same `subtasks` counts
-  (`trackerSubtaskProgress.js` → `trackerSubtaskCardRender.js`): a progress bar
-  with "N of M", "Done · K left for later", a review count, a "Sub-tasks done"
-  hint and "1 question for you". Its Sub-tasks disclosure lists the children
-  from a scoped sync per open card (`parent_task_id` scope, newest 4 open
-  cards among those drawn) and falls back to the children in the project's
-  unfiltered cached record, never the pane's filtered list, so a cold paint
-  draws them before any pull. While the counts name children and neither
-  record has them, the list stays empty rather than saying "No sub-tasks
-  yet". The disclosure patches the card in place (other
-  cards keep their nodes and focus) and writes `showSubtasks`/`expandedCards`
-  to the pane's UI record at once. Without the capability (older bridge),
-  Board, List and Dashboard retain their flat task lists.
-- **Task progress rows.** Board cards and Dashboard rows draw up to three rows
+  Without scoped sub-task support the dashboard shows individual tasks.
+  The Sub-tasks panel in chat follows its parent's cached children through
+  `createTaskChildrenFeed` in `trackerSubtaskPaneFeed.js`.
+- **Task progress rows.** Dashboard rows draw up to three rows
   from the cached `progress`, in this order: Waiting on (`blockers`), Tasks
   (`subtasks`) and Blocking (`dependents`). `trackerTaskProgressRender.js`
   writes each as icon, counter, dashes and label. Those short labels belong to
@@ -9406,7 +9405,7 @@ Words written beside a staged secret are never sent without it.
   `styles/taskProgress.css`: a grid lines the columns up down the rows, the
   label never shrinks, and container queries hide the dashes that would be
   narrower than 4px and count them, with any beyond the wire's 50, in one `+N`.
-- **Sub-tasks on the task page and the Later tab** (#1228, #1433). The
+- **Sub-tasks on the task page and the Later section** (#1228, #1433). The
   task page holds one Sub-tasks strip (`taskSubtasksPage.js`, markup in
   `taskSubtaskSectionRender.js`). Its first line shows progress and Show all.
   Up to three asks follow, with the count of remaining asks on the first
@@ -9447,15 +9446,15 @@ Words written beside a staged secret are never sent without it.
   time, each number a link. A comment, another event, a different `later`, a new
   day, the Unread line or a revision divider ends the group. Only the drawing is
   grouped: the timeline's rows stay one per event, and the drawn line names
-  every row it stands for so read marks cover them all. The Tasks pane's Later
-  tab (`trackerLaterView.js`, `trackerLaterRender.js`) lists the project's
-  later items (`later`, open, not Done) newest first, each with its parent and
-  a Promote that uses the same actions. It reads the `later: true` scoped list
-  once that lands and the whole cached list before it. The scope is held only
-  while the tab is drawn. The tab is offered only on the project route, not on
-  a workspace's narrowed tab, and the filter bar is hidden on it. Without the
-  cached `tasks.subtasks` support, the section, the parent link and
-  the Later tab are not drawn, and a saved Later view paints the List.
+  every row it stands for so read marks cover them all.
+  The project's Backlog panel ends with Later when the cached bridge supports
+  sub-tasks and the current task list contains open Later items. These rows
+  are separate from Backlog. `trackerLaterRender.js` shows number and title,
+  then the immediate parent link when known and a right-aligned Queue button.
+  `trackerLaterView.js` calls the same optimistic Promote action. It disables
+  Queue while pending and shows a refusal after rollback. The action covers
+  both the whole list and the dashboard's unfiltered query, plus the parent
+  list when available. No separate Later subscription is needed.
 - **Task header and Task info** (#1432). `trackerTaskPage.js` mounts the
   shared header (`trackerTaskHeader.js`) on task and review pages. The
   issue number and status share a row with the level menu (Watch on a device
@@ -10660,8 +10659,8 @@ decides what is routine, and it logs out every held token in all other cases.
   enables a change subscription before refreshing authoritative policy and
   held agent records. Editors and menu changes belong to the next slice.
   `tasks.listSubtasks` is persisted by `taskSubtaskSupport.js` and read by the
-  tasks pane from cache: present, Board/List go top-level with sub-task
-  progress; absent or unknown, they stay flat (see Sub-task board).
+  Tasks pane from cache. It enables dashboard family rollups. The separate
+  `tasks.subtasks` flag enables Later and Queue.
   `tasks.waitingOn` is persisted by `taskWaitingOnSupport.js` for task-page
   Waiting on and Blocks controls, together with the highest support seen on
   that device. `taskWaitingOnActions.js` waits for the current greeting before
@@ -10674,7 +10673,7 @@ decides what is routine, and it logs out every held token in all other cases.
   in informed open tabs. Refusals include a retry or refresh hint alongside the
   update message. Evidence that never persisted has the page-lifetime residual
   described under Waiting-on capability history. A previously capable
-  device is downgraded: board/list and task-page new-workspace pickers refuse
+  device is downgraded: search and task-page new-workspace pickers refuse
   with an inline update message and retain note/selection without sending.
   Even a ready task is refused on that device; legacy writes can erase graph
   evidence, so task replicas cannot safely narrow the guard. Unassignment and
@@ -10687,7 +10686,7 @@ decides what is routine, and it logs out every held token in all other cases.
   retains all six round-8 legacy-erasure reproductions through the real picker.
   Successful responses update tracker detail and list replicas through
   `taskWaitingOnCache.js`. Edge add/remove requests another detail through the
-  task page's trailing reader. Board/list assignment also requests a detail
+  task page's trailing reader. Search result assignment also requests a detail
   through `trackerTaskDetailsFeed.js`'s bounded trailing reader: a partial
   response must not leave an old timeline current at a newer task version.
   The mutation fence rejects reads begun before the response; the replacement
@@ -10762,7 +10761,7 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Inbox | `spa/src/views/inbox.js`, `spa/src/core/inboxShell.js`, `spa/src/core/inboxView.js`, `spa/src/core/inbox.js` |
 | Side panel | `spa/src/core/layoutModel.js`, `layoutController.js`, `layoutMenu.js`, `conversationHost.js` and `spa/src/styles/layout.css`; the shade over a side that does not match in `mismatchShade.js` (+ `mismatchShadeModel.js`, `mismatchShadeRender.js`, `shadeCover.js`, `focusedSide.js`, `spa/src/styles/mismatchShade.css`) |
 | Agent conversation | `spa/src/core/shell.js`, `spa/src/core/agentRail.js` (+ `agentRailModel.js`; `awaitedAgent.js` holds a linked or just-made agent for up to 30 seconds until the cached roster names it, so a late roster cannot move the reader to another chat; `createdAgents.js` keeps the agent `agent.add` answered with until the roster names it, so its chat is usable at once; `awaitedComposer.js` is the composer of a linked agent no roster names yet, which takes a draft for that agent and sends nothing), `spa/src/core/chatRepository.js`, `spa/src/core/thread*.js` |
-| Tasks list, board, dashboard | `spa/src/views/projectView.js` → `spa/src/core/trackerTasksPane.js`; `trackerListRender.js`, `trackerBoardRender.js`, `trackerDashboardRender.js` in `spa/src/core/`; sub-tasks in `trackerSubtaskPaneFeed.js`, `trackerSubtaskCardRender.js`, `trackerSubtaskProgress.js` |
+| Tasks dashboard and search | `spa/src/views/projectView.js` and `spa/src/core/workspaceTasksTab.js` → `trackerTasksPane.js`, `trackerPaneChrome.js`, `trackerDashboardRender.js`, `trackerLaterRender.js`, `trackerFilters.js` and `trackerTasksBody.js` in `spa/src/core/` |
 | Task page | `spa/src/views/trackerTaskView.js` → `spa/src/core/trackerTaskPage.js` |
 | Alerts panel, bubbles and levels | `spa/src/core/alertPanel.js`, `attentionBubble.js`, `attentionLevel.js`; see [Alerts and levels](#alerts-and-levels-in-the-app) |
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |

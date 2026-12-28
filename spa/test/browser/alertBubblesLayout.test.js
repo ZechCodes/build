@@ -103,7 +103,7 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
       await store.loadAlerts([deviceId]);
       await tracker.writeTasksRecord(deviceId, PROJECT, tracker.tasksRecord([task], []));
       tasksPane.mountTasksPane(document.querySelector("#tasks"), { deviceId, projectId: PROJECT, projectName: PROJECT, projectKey,
-        defaultView: "dashboard", feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: () => new Promise(() => {}),
+        feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: () => new Promise(() => {}),
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {} });
     }, { alerts, PROJECT, task, mobile });
     const rows = page.locator('[data-dashboard-section="needsYou"] .task-dashboard-row');

@@ -15,7 +15,7 @@ const mutationSelectors = [
   "[data-review-retry-delivery]", "[data-review-retry]", "[data-review-recover]", "[data-review-draft-edit]", "[data-review-draft-remove]",
   "[data-pr-merge-source] select", "[data-review-controls] button", "[data-review-git-actions] button", "[data-review-close] button",
   "[data-task-waiting-on] button", "[data-task-waiting-on] select", "form button[type=submit]", ".composer-attach",
-  "[data-task-create]", "[data-task-new]", "[data-new-task]", "[data-task-edit]", "[data-task-delete]", "[data-file-save]",
+  "[data-later-queue]", "[data-task-create]", "[data-task-new]", "[data-new-task]", "[data-task-edit]", "[data-task-delete]", "[data-file-save]",
 ].join(",");
 
 function mutationControl(node) {
@@ -40,12 +40,10 @@ export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, a
   const locked = new Map();
   const hosts = [host, ...archiveMutationHosts.filter(Boolean)];
   const contains = control => hosts.some(root => root.contains(control));
-  const refuseBoard = event => {
-    if (!projectIsArchived(project)) return;
-    if (event.type !== "keydown" && Array.from(event.dataTransfer?.types || []).includes("Files")) { event.preventDefault(); event.stopImmediatePropagation(); return; }
-    if (!event.target.closest("[data-task], [data-column-drop]")) return;
-    if (event.type === "keydown" && !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
-    event.preventDefault(); event.stopImmediatePropagation();
+  const refuseFiles = event => {
+    if (!projectIsArchived(project) || !Array.from(event.dataTransfer?.types || []).includes("Files")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
   };
   const refuseEvent = event => {
     if (!projectIsArchived(project)) return;
@@ -53,7 +51,7 @@ export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, a
     if (target && contains(target)) { event.preventDefault(); event.stopImmediatePropagation(); }
   };
   for (const root of hosts) for (const event of ["click", "change", "submit"]) root.addEventListener(event, refuseEvent, true);
-  for (const event of ["dragstart", "drop", "keydown"]) host.addEventListener(event, refuseBoard, true);
+  for (const event of ["dragstart", "drop"]) host.addEventListener(event, refuseFiles, true);
   function lockControls() {
     for (const control of locked.keys()) if (!contains(control)) locked.delete(control);
     hosts.flatMap(root => [...root.querySelectorAll("button, input, select, textarea, [contenteditable], .pcx")]).forEach(control => {
@@ -141,6 +139,6 @@ export function mountArchivedProjectView(host, { deviceId, projectId, callRpc, a
         throw error;
       }
     },
-    dispose() { for (const event of ["dragstart", "drop", "keydown"]) host.removeEventListener(event, refuseBoard, true); for (const root of hosts) for (const event of ["click", "change", "submit"]) root.removeEventListener(event, refuseEvent, true); active = false; unsubscribe(); observer.disconnect(); host.removeAttribute("data-project-archive-state"); for (const control of locked.keys()) unlock(control); banner?.remove(); },
+    dispose() { for (const event of ["dragstart", "drop"]) host.removeEventListener(event, refuseFiles, true); for (const root of hosts) for (const event of ["click", "change", "submit"]) root.removeEventListener(event, refuseEvent, true); active = false; unsubscribe(); observer.disconnect(); host.removeAttribute("data-project-archive-state"); for (const control of locked.keys()) unlock(control); banner?.remove(); },
   };
 }

@@ -25,9 +25,9 @@ const moved = { ...reviewing, status: "done" };
 // has taken that list in.
 const onlyInTheWholeList = task({ id: "task-102", number: 102, title: "Menus", labels: ["whole-list"] });
 
-let host, pane, panes, answers, trackerCache, nextTaskRead;
+let host, pane, answers, trackerCache, nextTaskRead;
 
-const needsYouTitles = () => [...host.querySelectorAll('[data-task-group="needsYou"] .task-title')]
+const resultTitles = () => [...host.querySelectorAll(".task-row .task-title")]
   .map((one) => one.textContent);
 const labelsOffered = () => {
   const menu = host.querySelector('[data-filter-menu="label"]');
@@ -44,7 +44,6 @@ beforeEach(async () => {
   globalThis.indexedDB = new IDBFactory();
   globalThis.IDBKeyRange = IDBKeyRange;
   answers = [];
-  panes = [];
   document.body.innerHTML = '<div id="tasks"></div>';
   host = document.querySelector("#tasks");
   trackerCache = await import("../src/core/trackerCache.js");
@@ -54,80 +53,59 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  panes.forEach((one) => one.dispose());
+  pane?.dispose();
 });
 
-/** A pane on `target`, whose `tasks.list` reads wait in `asked` until the
- *  case answers them, and whose every other call never answers. */
-async function mountPane(target, view, asked) {
+// A status-only search reads its own cache record alongside the whole list.
+async function mount() {
+  const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+  const address = uiAddress({ deviceId: DEVICE, entityId: PROJECT, view: `tasks:${DEVICE}|${PROJECT}`, kind: "filters" });
+  await updateUiState(address, () => ({ filters: { status: "in_review" } }));
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
-  const mounted = mountTasksPane(target, {
+  pane = mountTasksPane(host, {
     deviceId: DEVICE,
     projectId: PROJECT,
     projectName: "Build",
     projectKey: `${DEVICE}|${PROJECT}`,
-    defaultView: view,
-    callRpc: (method) => (method === "tasks.list" ? new Promise((resolve) => asked.push(resolve)) : new Promise(() => {})),
+    callRpc: (method) => (method === "tasks.list" ? new Promise((resolve) => answers.push(resolve)) : new Promise(() => {})),
     catalog: () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }),
   });
-  panes.push(mounted);
-  await vi.waitFor(() => expect(asked).toHaveLength(1));
-  return mounted;
-}
-
-// The list view's default filter (open tasks) narrows the read, so the
-// tab's answer has a record of its own beside the whole list.
-async function mount() {
-  pane = await mountPane(host, "list", answers);
+  await vi.waitFor(() => expect(answers).toHaveLength(1));
+  await vi.waitFor(() => expect(resultTitles()).toEqual(["Wire 1.14.0"]));
 }
 
 it("keeps its filtered answer over a whole list asked before it that lands after it", async () => {
   const wholeAsked = await nextTaskRead(); // the background pass asks first
   await mount(); // then the tab asks
   answers[0]({ tasks: [moved] });
-  await vi.waitFor(() => expect(needsYouTitles()).toEqual([]));
+  await vi.waitFor(() => expect(resultTitles()).toEqual([]));
 
   await wholeListLands([reviewing, onlyInTheWholeList], wholeAsked);
 
   await vi.waitFor(() => expect(labelsOffered()).toContain("whole-list"));
-  expect(needsYouTitles()).toEqual([]);
+  expect(resultTitles()).toEqual([]);
 });
 
 it("takes a whole list asked after its filtered answer", async () => {
   await mount();
   answers[0]({ tasks: [reviewing] });
-  await vi.waitFor(() => expect(needsYouTitles()).toEqual(["Wire 1.14.0"]));
+  await vi.waitFor(() => expect(resultTitles()).toEqual(["Wire 1.14.0"]));
 
   await wholeListLands([moved, onlyInTheWholeList], await nextTaskRead());
 
-  await vi.waitFor(() => expect(needsYouTitles()).toEqual([]));
+  await vi.waitFor(() => expect(resultTitles()).toEqual([]));
 });
 
-// A card moved, or a task filed, is a list written here rather than read,
-// and it is newer than every read asked before it — even on a clock too coarse
-// to tell them apart (#129 review). Two panes on one project: the Dashboard's
-// unnarrowed answer, and a board whose own narrowed read is a different record.
-it("takes a card another pane moved over its own older answer, on a clock that does not move", async () => {
-  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-26T04:00:00Z"));
-  document.body.innerHTML = '<div id="dashboard"></div><div id="board"></div>';
-  const dashboard = document.querySelector("#dashboard");
-  const board = document.querySelector("#board");
-  const dashboardTitles = () => [...dashboard.querySelectorAll(".task-dashboard-title")].map((one) => one.textContent);
+it("takes a newer cached move over a pending search on a clock that does not move", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.now());
+  await mount();
+  await wholeListLands([moved], await nextTaskRead());
+  await vi.waitFor(() => expect(resultTitles()).toEqual([]));
 
-  await nextTaskRead(); // some read earlier in the same millisecond
-  const dashboardReads = [];
-  await mountPane(dashboard, "dashboard", dashboardReads);
-  dashboardReads[0]({ tasks: [reviewing] });
-  await vi.waitFor(() => expect(dashboardTitles()).toEqual(["Wire 1.14.0"]));
-
-  const boardReads = [];
-  await mountPane(board, "board", boardReads);
-  boardReads[0]({ tasks: [reviewing] });
-  const card = () => board.querySelector('.task-card[data-task="task-101"]');
-  await vi.waitFor(() => expect(card()?.dataset.status).toBe("in_review"));
-
-  card().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); // to Done
-
-  await vi.waitFor(() => expect(dashboardTitles()).toEqual([]));
+  const publication = vi.spyOn(trackerCache, "writeTaskListRecords");
+  answers[0]({ tasks: [reviewing] });
+  await vi.waitFor(() => expect(publication).toHaveBeenCalled());
+  await publication.mock.results[0].value;
+  expect(resultTitles()).toEqual([]);
 });

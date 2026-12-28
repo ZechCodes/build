@@ -96,7 +96,7 @@ afterEach(() => {
 
 function mount(target) {
   const options = { projectId, deviceId, projectKey: `${deviceId}|${projectId}`, taskId, callRpc: call,
-    defaultView: "list", view: "list", catalog: () => ({ providers: [] }), refreshCatalog: async () => ({}),
+    catalog: () => ({ providers: [] }), refreshCatalog: async () => ({}),
     feed: () => ({ workspaces: [], items: [] }), navigate: vi.fn() };
   mounted = target === "new_body" ? modules.pane.mountTasksPane(host, options) : modules.page.mountTaskPage(host, options);
 }
@@ -173,6 +173,7 @@ it("files a cache-backed pending task and replaces its local ID on acceptance", 
   const pending = await shown("[data-pending-task-create]");
   expect(pending.textContent).toContain("Secret filing");
   expect(pending.textContent).toContain(descriptor.name);
+  type(find("[data-task-search]"), params.title);
   result.resolve({ task: task({ id: "task-filed", project_id: projectId, title: params.title, secrets: [attached] }) });
   await shown('[data-task="task-filed"]');
   await vi.waitFor(() => expect(find("[data-pending-task-create]")).toBeNull());
@@ -371,6 +372,7 @@ it("retains an uncertain create across navigation and a downgraded greeting, the
   (await shown("[data-task-secret-retry]:not([hidden])")).click();
   await vi.waitFor(() => expect(writes("tasks.create")).toHaveLength(2));
   expect(writes("tasks.create")[1]).toEqual(params);
+  type(find("[data-task-search]"), params.title);
   result.resolve({ task: task({ id: "replayed-task", project_id: projectId, title: params.title, secrets: [attached] }) });
   await shown('[data-task="replayed-task"]');
   expect((await detail("replayed-task")).task.secrets).toEqual([attached]);

@@ -1,13 +1,13 @@
 // Hash routes for the three-panel shell. Project workspaces, named child
 // workspaces, branch views and task pages keep their existing route identities:
 //   #/inbox                                     — the landing surface
-//   #/project/<projectId>[?view=list|board]     — the project: its task tracker
+//   #/project/<projectId>                       — the project: its task tracker
 //   #/project/<projectId>/changes[?source=<id>&commit=<sha>] — original-source Git
 //   #/project/<projectId>/files[?source=<id>&path=<path>&line=<n>] — original-source files
 //   #/project/<projectId>/page/<pageId>         — a page the project's agents made (#410)
 //   #/project/<projectId>/settings[/<section>] — project settings
 //   #/project/<projectId>/workspaces            — an old link to its Workspaces settings
-//   #/project/<projectId>/tasks[?view=board]    — an alias for the tracker
+//   #/project/<projectId>/tasks                 — an alias for the tracker
 //   #/project/<projectId>/tasks/<taskId>[/c/<commentId>]
 //   #/project/<projectId>/tasks/<taskId>/review/r<N>/<all|since|commit/<sha>>[/<directory>/<path>]
 //   #/project/<projectId>/workspace/<id>[/directory/<sourceId>]/<tab>[?commit=<sha>]
@@ -61,14 +61,6 @@ const isTasksSegment = (segment) => segment === TASKS_TAB || segment === LEGACY_
 /// The project's workspaces had a tab of their own until they moved into its
 /// settings (#403). Links to it still open them; nothing writes it.
 const LEGACY_WORKSPACES_TAB = "workspaces";
-
-/// Which way the Tasks tab is laid out. Dashboard is the project's default;
-/// the workspace Tasks tab still opens on its list.
-const DASHBOARD_VIEW = "dashboard";
-const LIST_VIEW = "list";
-const BOARD_VIEW = "board";
-/// The project's Later list (#1228): project-wide, so a workspace has none.
-const LATER_VIEW = "later";
 
 const isTermTab = (segment) => /^term-\d+$/.test(segment || "");
 // Tab segments a pre-redesign URL could carry. They are not destinations any
@@ -271,10 +263,6 @@ const FILE_TAB_SURFACES = new Set(["branch", "workspace", "project"]);
 const AGENT_SURFACES = new Set(["workspace", "project", "trackerTask"]);
 export const supportsChatAgentRoute = route => AGENT_SURFACES.has(route.name);
 
-// The surfaces with a Tasks tab of their own: the project's whole tracker,
-// and the subset a workspace's agents hold (#29).
-const TASKS_SURFACES = new Set(["project", "workspace"]);
-
 const NAMED_CHAT_VIEWS = new Set(["secrets", "closed"]);
 /// A view is of one agent's chat. A link to any other view, the Agents overview
 /// that is gone (#448) among them, opens the page with its usual chat.
@@ -294,29 +282,15 @@ function railAgent(query) {
   return params.get("newAgent") === "1" ? { newAgent: true } : null;
 }
 
-/// A project URL omits Dashboard, while a workspace URL omits List. The other
-/// modes name themselves so a reload returns to the same layout.
-function tasksView(query, route) {
-  const view = query ? new URLSearchParams(query).get("view") : "";
-  if (view === BOARD_VIEW) return { view: BOARD_VIEW };
-  if (route.name === "project" && [LIST_VIEW, LATER_VIEW].includes(view)) return { view };
-  if (route.name === "workspace" && view === DASHBOARD_VIEW) return { view: DASHBOARD_VIEW };
-  return null;
-}
-
 /// Everything a surface reads off the query rather than off the path: where in
-/// a tab the reader is standing, whose conversation the rail is open on, and
-/// which way the Tasks tab is laid out. A surface that reads none gets null,
-/// and its route is left exactly as the path made it.
+/// a tab the reader is standing and whose conversation the rail is open on.
+/// A null result leaves the route as the path made it.
 function placeInSurface(route, query) {
   const agent = supportsChatAgentRoute(route) ? railAgent(query) : null;
   if (route.name === "trackerTask" && route.review) return { ...agent, review: { ...route.review, ...reviewRouteQuery(query) } };
   const place = FILE_TAB_SURFACES.has(route.name) && route.tab === "files" ? tabPlace(query) : null;
   const commit = commitPlace(route, query);
-  // Both Tasks faces read their layout; the project opens Dashboard and a
-  // named workspace opens List. Board is available on either face.
-  const view = TASKS_SURFACES.has(route.name) && route.tab === TASKS_TAB ? tasksView(query, route) : null;
-  const position = { ...place, ...agent, ...view, ...commit, ...projectSourcePlace(route, query),
+  const position = { ...place, ...agent, ...commit, ...projectSourcePlace(route, query),
     ...dashboardPlace(route, query) };
   return Object.keys(position).length ? position : null;
 }
@@ -537,15 +511,6 @@ export function sameChatHost(left, right) {
   return supportsChatAgentRoute(left) && left.name === right.name && host(left) === host(right);
 }
 
-/// The Tasks tab's layout, omitting its own default on each surface.
-const tasksViewPairs = (route, standing = TASKS_TAB) => {
-  if (route.tab !== standing) return [["view", ""]];
-  if (route.view === BOARD_VIEW) return [["view", BOARD_VIEW]];
-  if (route.name === "project" && [LIST_VIEW, LATER_VIEW].includes(route.view)) return [["view", route.view]];
-  if (route.name === "workspace" && route.view === DASHBOARD_VIEW) return [["view", DASHBOARD_VIEW]];
-  return [["view", ""]];
-};
-
 /// Tasks is the project default and writes no path. The checkout faces,
 /// settings and pages write their own names.
 function projectTabPath(route) {
@@ -608,7 +573,7 @@ const HASH_WRITERS = Object.freeze({
   // Tasks remains the ordinary project landing.
   project: (route) =>
     route.projectId
-      ? `${projectPrefix(route)}${projectTabPath(route)}${hashQuery([...railAgentPairs(route), ...tasksViewPairs(route), ...projectPlacePairs(route)])}`
+      ? `${projectPrefix(route)}${projectTabPath(route)}${hashQuery([...railAgentPairs(route), ...projectPlacePairs(route)])}`
       : null,
   // One task of the tracker, under the project it belongs to and never moves
   // between.
@@ -618,10 +583,8 @@ const HASH_WRITERS = Object.freeze({
     const tab = workspaceTab(route.tab);
     const tasks = tab === TASKS_TAB;
     const source = route.sourceId ? `/directory/${encode(route.sourceId)}` : "";
-    // One task open inside the tab, and the board when that is not the list
-    // it opens on — the same two things the project's own Tasks tab writes.
     const opened = tasks && route.taskId ? `/${encode(route.taskId)}` : "";
-    const place = tasks ? tasksViewPairs(route, TASKS_TAB)
+    const place = tasks ? []
       : tab === "changes" ? commitPlacePairs(route) : tabPlacePairs(route, tab);
     const query = hashQuery([...place, ...railAgentPairs(route)]);
     return `${projectPrefix(route)}/workspace/${encode(route.workspaceId)}${source}/${tab}${opened}${query}`;

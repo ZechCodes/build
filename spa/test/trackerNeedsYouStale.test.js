@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
-// #119: a task the background pass has pulled as Done must leave both
-// "Needs you" surfaces, even once the pane's own filtered answer has loaded.
+// #119: a task the background pass has pulled as Done must leave the
+// dashboard and an open search even after the pane’s own answer has loaded.
 // Real pane, real cache, real change watcher; the wire (`callRpc`) and the
 // machine's reachability are the only stand-ins.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,7 @@ const moved = { ...reviewing, status: "done", updated_at: "2026-09-23T21:25:59Z"
 
 let host, pane, answer, seededAt, trackerCache, mountTasksPane, resetChangeEvents;
 
-const needsYouTitles = () => [...host.querySelectorAll('[data-task-group="needsYou"] .task-title')]
+const resultTitles = () => [...host.querySelectorAll(".task-row .task-title")]
   .map((one) => one.textContent);
 const dashboardNeedsYouCount = () =>
   host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count')?.textContent;
@@ -27,11 +27,11 @@ const dashboardTitles = () => [...host.querySelectorAll(".task-dashboard-title")
 
 /** What each view says about #101 while it still needs the reader. */
 const VIEWS = {
-  list: {
-    shows: () => expect(needsYouTitles()).toEqual(["Wire 1.14.0"]),
+  search: {
+    shows: () => expect(resultTitles()).toEqual(["Wire 1.14.0"]),
     cleared: () => {
-      expect(needsYouTitles()).toEqual([]);
-      expect(host.querySelector('[data-task-group="needsYou"] .task-group-count')?.textContent).toBe("0");
+      expect(resultTitles()).toEqual([]);
+      expect(host.querySelector(".task-empty")).toBeTruthy();
     },
   },
   dashboard: {
@@ -52,17 +52,21 @@ const WAIT = { timeout: 5000 };
  *  Dashboard's) is also written as the whole list, and a pull that lands
  *  before that write would be overwritten by the older answer. */
 const mountReadSettled = (view) => vi.waitFor(async () => {
-  if (view === "list") return;
+  if (view === "search") return;
   expect(await trackerCache.tasksRecordAt(DEVICE, PROJECT)).toBeGreaterThan(seededAt);
 }, WAIT);
 
-const mount = (view) => {
+const mount = async (view) => {
+  if (view === "search") {
+    const { uiAddress, updateUiState } = await import("../src/core/localUiState.js");
+    const address = uiAddress({ deviceId: DEVICE, entityId: PROJECT, view: `tasks:${DEVICE}|${PROJECT}`, kind: "filters" });
+    await updateUiState(address, () => ({ filters: { status: "in_review" } }));
+  }
   pane = mountTasksPane(host, {
     deviceId: DEVICE,
     projectId: PROJECT,
     projectName: "Build",
     projectKey: `${DEVICE}|${PROJECT}`,
-    defaultView: view,
     callRpc: (method) => (method === "tasks.list" ? answer() : new Promise(() => {})),
     catalog: () => ({ providers: [] }),
     feed: () => ({ items: [], workspaces: [] }),
@@ -88,9 +92,9 @@ afterEach(() => {
   resetChangeEvents();
 });
 
-describe.each(Object.keys(VIEWS))("the %s view's Needs you", (view) => {
+describe.each(Object.keys(VIEWS))("the %s", (view) => {
   it("drops a task the next whole-list pull says is Done", async () => {
-    mount(view);
+    await mount(view);
     await vi.waitFor(VIEWS[view].shows, WAIT);
     await mountReadSettled(view);
 

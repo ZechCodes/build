@@ -1,10 +1,9 @@
 /** @vitest-environment jsdom */
 // #104: every watched task with unread wears a bubble wherever tasks are
-// listed — the list, the board and the dashboard — and an unwatched one never
+// listed — search results and the dashboard — and an unwatched one never
 // does.
 import { describe, expect, it } from "vitest";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
-import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { paintTaskDashboard } from "../src/core/trackerDashboardRender.js";
 import { columns, task } from "./trackerWireFixture.js";
 
@@ -40,17 +39,6 @@ describe("the list", () => {
   it("says what the pane counted, which reads the cached timeline", () => {
     const row = parse(taskRowHtml(watched, context({ unreadOf: () => 0 })));
     expect(row.querySelector(".task-unread")).toBeNull();
-  });
-});
-
-describe("the board", () => {
-  it("puts the bubble in the card's head", () => {
-    const card = parse(taskCardHtml(watched, context()));
-    expect(card.querySelector(".task-card-head .task-unread").textContent).toBe("3");
-  });
-
-  it("wears none for an unwatched task", () => {
-    expect(parse(taskCardHtml(unwatched, context())).querySelector(".task-unread")).toBeNull();
   });
 });
 

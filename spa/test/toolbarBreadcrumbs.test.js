@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { toolbarBreadcrumbs } from "../src/core/toolbarBreadcrumbs.js";
 import { hashFromRoute } from "../src/core/router.js";
 
-const workspace = { name: "workspace", deviceId: "device", projectId: "project", workspaceId: "child", tab: "tasks", taskId: "task", view: "board", agent: "agent" };
+const workspace = { name: "workspace", deviceId: "device", projectId: "project", workspaceId: "child", tab: "tasks", taskId: "task", agent: "agent" };
 describe("URL-owned toolbar ancestry", () => {
   it("keeps the workspace task collection and exact current link", () => {
     const hash = `${hashFromRoute(workspace)}&fixture=preserve`;

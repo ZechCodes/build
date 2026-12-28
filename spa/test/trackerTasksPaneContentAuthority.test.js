@@ -21,7 +21,7 @@ const DEVICE = "pane-content", PROJECT = "proj-1";
 const stamp = "2026-10-29T12:00:00.000900Z";
 const gate = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const row = (id, number) => task({ id, project_id: PROJECT, number, title: id, status: "ready", updated_at: stamp });
-let tracker, reads, content, pane, host, rpc, list, update, currentSession;
+let tracker, reads, content, pane, host, rpc, list, currentSession;
 
 beforeEach(async () => {
   vi.resetModules();
@@ -32,15 +32,15 @@ beforeEach(async () => {
   tracker = await import("../src/core/trackerCache.js");
   reads = await import("../src/core/taskReadOrder.js");
   content = await import("../src/core/taskContentAuthority.js");
-  list = gate(); update = gate();
-  rpc = vi.fn((method) => method === "tasks.list" ? list.promise : method === "tasks.update" ? update.promise : new Promise(() => {}));
+  list = gate();
+  rpc = vi.fn((method) => method === "tasks.list" ? list.promise : new Promise(() => {}));
 });
 afterEach(() => { pane?.dispose(); vi.restoreAllMocks(); });
 
-async function mount(view = "board") {
+async function mount() {
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(host, { deviceId: DEVICE, projectId: PROJECT, projectName: "Build", projectKey: `${DEVICE}|${PROJECT}`,
-    defaultView: view, callRpc: rpc, catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
+    callRpc: rpc, catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
   await vi.waitFor(() => expect(rpc.mock.calls.filter(([method]) => method === "tasks.list")).toHaveLength(1));
 }
 const cachedRows = async () => (await tracker.readTasksRecord(DEVICE, PROJECT)).tasks;
@@ -61,13 +61,6 @@ async function seed() {
   }
   return stored;
 }
-async function move() {
-  const card = () => host.querySelector('.task-card[data-task="moved"]');
-  await vi.waitFor(() => expect(card()?.dataset.status).toBe("ready"));
-  card().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-  await vi.waitFor(async () => expect((await cachedRow("moved")).status).toBe("in_progress"));
-}
-
 it("annotates actual pane whole-list wire rows with the pre-dispatch clock", async () => {
   await tracker.writeTasksRecord(DEVICE, PROJECT, tracker.tasksRecord([], columns()));
   await mount(); const boundary = await reads.nextTaskRead();
@@ -84,7 +77,7 @@ it("annotates actual pane whole-list wire rows with the pre-dispatch clock", asy
 
 it("captures both whole-list replica baselines before one unnarrowed pane RPC", async () => {
   await tracker.writeTasksRecord(DEVICE, PROJECT, tracker.tasksRecord([], columns()));
-  await mount("dashboard"); const boundary = await reads.nextTaskRead();
+  await mount(); const boundary = await reads.nextTaskRead();
   list.resolve({ tasks: [row("wire", 3)] });
   await vi.waitFor(async () => {
     for (const task of [await cachedRow("wire"), await queryRow("wire")]) {
@@ -109,31 +102,6 @@ it("rejects a whole-list publication when its captured session changes before th
   const params = rpc.mock.calls.find(([method]) => method === "tasks.list")[1];
   expect(await tracker.readTasksQueryRecord(DEVICE, PROJECT, params)).toBeNull();
   expect(await cachedRows()).toEqual([]);
-});
-
-it("retires only the moved task header provenance and preserves body and copied row observations", async () => {
-  const before = await seed(); await mount(); await move();
-  const moved = await cachedRow("moved"), untouched = await cachedRow("untouched");
-  expect(moved.__task_content_cache?.header).toBeUndefined();
-  expect(moved.__task_content_cache?.body).toEqual(before[0].__task_content_cache.body);
-  expect(untouched.__task_content_cache).toEqual(before[1].__task_content_cache);
-  expect((await queryRow("moved")).__task_content_cache?.header).toBeUndefined();
-  expect((await queryRow("moved")).__task_content_cache?.body).toEqual(before[0].__task_content_cache.body);
-  expect((await queryRow("untouched")).__task_content_cache).toEqual(before[1].__task_content_cache);
-  expect(rpc.mock.calls.filter(([method]) => method === "tasks.list")).toHaveLength(1);
-});
-
-it("retires only the restored task header on move undo instead of reviving its original provenance", async () => {
-  const before = await seed(); await mount(); await move();
-  // The optimistic cache can be visible before the move reaches its RPC.
-  await vi.waitFor(() => expect(rpc.mock.calls.filter(([method]) => method === "tasks.update")).toHaveLength(1));
-  update.reject(new Error("move refused"));
-  await vi.waitFor(async () => expect((await cachedRow("moved")).status).toBe("ready"));
-  expect((await cachedRow("moved")).__task_content_cache?.header).toBeUndefined();
-  expect((await cachedRow("moved")).__task_content_cache?.body).toEqual(before[0].__task_content_cache.body);
-  expect((await cachedRow("untouched")).__task_content_cache).toEqual(before[1].__task_content_cache);
-  expect((await queryRow("moved")).__task_content_cache?.header).toBeUndefined();
-  expect((await queryRow("moved")).__task_content_cache?.body).toEqual(before[0].__task_content_cache.body);
 });
 
 it("keeps copied rows provenance when a new task is cached without inventing observation authority at receipt", async () => {

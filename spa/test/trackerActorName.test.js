@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 import { actorName } from "../src/core/trackerLineWords.js";
 import { taskPageHtml } from "../src/core/trackerTaskRender.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
-import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { assigneeHtml } from "../src/core/trackerChips.js";
 import { noticeLineText } from "../src/core/trackerNoticeWords.js";
 
@@ -80,10 +79,6 @@ describe("the surfaces that print it", () => {
 
   it("names the assignee on a list row", () => {
     expect(text(taskRowHtml(task, { ...reading, columns, href: () => "#/x" }))).toContain("Build");
-  });
-
-  it("names the assignee on a board card", () => {
-    expect(text(taskCardHtml(task, { ...reading, columns, href: () => "#/x" }))).toContain("Build");
   });
 
   it("names the assignee on the task's own rail", () => {

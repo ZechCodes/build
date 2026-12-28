@@ -70,14 +70,14 @@ const reviewPage = ({ review, ...route }) => ({ page: "Review", view: review.vie
   commit: review.commit, file: review.path, line: review.line, owner: task(route) });
 
 const PROJECT_TABS = {
-  tasks: ({ view = "dashboard" }) => ({ page: "Tasks", view }),
+  tasks: () => ({ page: "Tasks", view: "dashboard" }),
   files: filesPage,
   changes: changesPage,
   settings: (route) => settingsPage(project(route), projectSettingsSection(route.section)),
   page: madePage,
 };
 const WORKSPACE_TABS = {
-  tasks: (route) => route.taskId ? taskPage(route) : { page: "Tasks", view: route.view ?? "list" },
+  tasks: (route) => route.taskId ? taskPage(route) : { page: "Tasks", view: "dashboard" },
   files: filesPage,
   changes: changesPage,
 };

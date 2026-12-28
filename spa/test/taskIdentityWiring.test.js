@@ -11,7 +11,6 @@ import { taskLinkRows } from "../src/core/trackerLinks.js";
 import { projectBadgeAt } from "../src/core/environmentIdentity.js";
 import { taskNoticeLineHtml } from "../src/core/trackerNotice.js";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
-import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 
 const DEVICE = "dev-1";
 const PROJECT = "proj-1";
@@ -214,14 +213,12 @@ describe("bridge identity through the task cache", () => {
     expect(host.querySelector(".thread-task-by").textContent).toContain("Fix drag");
   });
 
-  it("uses the task identity on list rows and board cards without a watched digest", () => {
-    for (const html of [taskRowHtml, taskCardHtml]) {
-      const host = document.createElement("div");
-      host.innerHTML = html(answer.result.task, { ...place, href: () => "#/task", projectName: "Build", columns: [] });
-      expect(host.querySelector(".task-assignee").textContent.replace(/\s+/g, " ").trim()).toBe("spa-flaky-tests · Fix drag");
-      expect(host.querySelector(".task-assignee .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
-      expect(host.querySelector(".task-assignee-link[href*='agent=']")).not.toBeNull();
-      expect(host.querySelector(".task-assign[data-task-assign]")).not.toBeNull();
-    }
+  it("uses the task identity on search results without a watched digest", () => {
+    const host = document.createElement("div");
+    host.innerHTML = taskRowHtml(answer.result.task, { ...place, href: () => "#/task", projectName: "Build", columns: [] });
+    expect(host.querySelector(".task-assignee").textContent.replace(/\s+/g, " ").trim()).toBe("spa-flaky-tests · Fix drag");
+    expect(host.querySelector(".task-assignee .rail-harness-icon")?.dataset.harnessIcon).toBe("codex_app_server");
+    expect(host.querySelector(".task-assignee-link[href*='agent=']")).not.toBeNull();
+    expect(host.querySelector(".task-assign[data-task-assign]")).not.toBeNull();
   });
 });

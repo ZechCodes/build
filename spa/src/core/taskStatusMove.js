@@ -1,9 +1,9 @@
-// Moving one task to another column from outside its board: from an Inbox row or
+// Moving one task to another column from an Inbox row or
 // by voice. It is read from the cached list, sent on its own device, and the
 // device's full answer is cached, which repaints every surface.
 
 import { captureTaskAction, dispatchTaskAction } from "./taskActionDispatch.js";
-import { writeTaskStatus } from "./trackerBoardModel.js";
+import { writeTaskStatus } from "./trackerStatusWrite.js";
 import { readTasksRecord } from "./trackerCache.js";
 
 /** `send(call)` makes a task's calls as one captured action. */

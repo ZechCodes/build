@@ -31,7 +31,7 @@ body {
    including fields nested in labels, disclosures and disabled containers. */
 :where(button, summary, [role="button"], [role="tab"], [role="menuitem"],
     [role="menuitemradio"], [role="option"], label:has(input),
-    .no-select, .tabs, .toolbar, .task-page-marks, .task-column-head,
+    .no-select, .tabs, .toolbar, .task-page-marks,
     .chip, .badge, .pill, .task-status, .task-page-labels,
     [role="tooltip"], .ln, .fsrc-ln),
 :where(button, summary, [role="button"], [role="tab"], [role="menuitem"],
@@ -127,8 +127,6 @@ body :is(button, a[href]:not(.markdown *, .task-comment-body *, .thread-body *, 
   cursor:default; opacity:.55;
 }
 :is(button, [role="button"], [role="tab"]):is(:disabled, [aria-disabled="true"]) * { cursor:inherit; }
-.task-card[draggable="true"] { cursor:grab; }
-.task-card[draggable="true"]:active { cursor:grabbing; }
 
 /* Ghostty selects its canvas itself; keep its editable host and gesture policy.
    The terminal key bar pans sideways while preserving terminal focus. */

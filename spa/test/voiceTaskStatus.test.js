@@ -11,7 +11,7 @@ import { App } from "../src/appState.js";
 import { deviceKey } from "../src/core/deviceKey.js";
 import * as trackerCache from "../src/core/trackerCache.js";
 import { readTasksRecord, writeTasksRecord } from "../src/core/trackerCache.js";
-import { movedTaskFields } from "../src/core/trackerBoardModel.js";
+import { movedTaskFields } from "../src/core/trackerStatusWrite.js";
 import { delivered, deliveredLater, namedAnswer } from "../src/core/voiceAgent/delivery.js";
 import { createRequestLimits } from "../src/core/voiceAgent/requestLimits.js";
 import * as settingsStore from "../src/core/voiceAgent/settings.js";

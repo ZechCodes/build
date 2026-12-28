@@ -466,7 +466,7 @@ const sourceFingerprintParts = {
   // #261, #297: only composer selectors changed; RPC call sites and params are unchanged.
   // #367: the lock that holds nothing also answers readOnly; the archive-fenced caller is unchanged.
   // #467: the lock forwards onArchiveChanged, a repaint; it still passes no callRpc, and the archive-fenced caller is unchanged.
-  "core/archivedProjectView.js": ["923b44b4", "66784620", "5a604be7", "0bf34105", "2ff6321e", "5c68c61e", "969035c2", "21a28515"],
+  "core/archivedProjectView.js": ["eb0dd93b", "e3502eeb", "dbede871", "c69f5a1e", "9d82a8aa", "b89d8d2d", "4d570a75", "a2c325e4"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -481,7 +481,7 @@ const sourceFingerprintParts = {
   // #1952: A stopped router no longer returns the focus after a late page draw. No RPC edge changed.
   // #448: an old agents overview link is rewritten to its page and asks the shell for the usual chat; no RPC, alias or producer edge changes.
   // #672: canonical device settings links and the way back to a project's row; no RPC edge changed.
-  "app.js": ["90ae6440", "5d6946d2", "56466df8", "fb6ca117", "158867e4", "412c72f5", "b7b96aa5", "d9551687"],
+  "app.js": ["743373f2", "0229340e", "36f4db15", "6c2d5e2d", "13c9d2e9", "2a712dcb", "bbf7853f", "43563245"],
   // #234: deviceFilter starts as an empty list of device IDs. It narrows cached lists and can default a creation target (see inboxView.js); no RPC method or producer, and the selected-device key is unchanged.
   // #275: Adds the standing page's own answer to a route change; no RPC edge changed.
   "appState.js": ["2c236b37", "99784c4d", "cfddc714", "7b0c1d80", "0f0ea3aa", "33c9d786", "141dffec", "341b1d36"],
@@ -849,7 +849,7 @@ const sourceFingerprintParts = {
   // #1892: Fence the optional task filing mutation with the existing task writes.
   // #425: tasks.set_level, alerts.answer and alerts.clear join the fenced writes; no dispatch changed.
   "core/taskMutationFence.js": ["1042013e", "6a6c680e", "4ed50c39", "6df81fdc", "7f94134b", "ef6f5d58", "92448b50", "c0de8043"],
-  "core/taskPaneSummaryReads.js": ["a3226182", "a508a8fe", "ac0930e3", "bde73016", "f98ac10c", "baf32ff1", "53e2aba9", "4a563c58"],
+  "core/taskPaneSummaryReads.js": ["8aa98b84", "c148e585", "dda27dad", "326e2d74", "3f1b881a", "79e8ea96", "e3fd396d", "7a123af7"],
   "core/taskReferenceLookups.js": ["d96512cb", "87a770a1", "4a0ecbe7", "c26db1f1", "e7ad9481", "284534db", "db18cad9", "3cc292af"],
   // #1949: Reviews go out as tasks.comment after a tasks.get read, or through the outbox; both are mapped.
   // #705: The voice preview shares the verdict formatter. The tasks.comment batch is unchanged.
@@ -869,7 +869,7 @@ const sourceFingerprintParts = {
   "core/taskReviewReclaim.js": ["39f9773b", "9fb74944", "f19e9d44", "8698c30d", "cbd907a0", "bde50825", "b8601ff9", "a2100184"],
   "core/taskReviewSupport.js": ["7662abfe", "2c9571c8", "e80a8333", "664118b2", "8979e6ea", "850fb345", "579648fd", "73103bee"],
   // #1228: Mark later / Promote / Detach (tasks.update) and Add sub-task (tasks.create); a refusal re-reads the cached lists and summary (no RPC).
-  "core/taskSubtaskActions.js": ["75058136", "d63007c4", "ddfeda68", "62923657", "a5991c43", "e5c672ad", "1bc565e7", "4a24f204"],
+  "core/taskSubtaskActions.js": ["9641ccf3", "f14e04d5", "761f38dc", "cbe7912b", "6e3ba3e1", "6c0f0a1c", "f21a404d", "5e09c264"],
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
   "core/taskView.js": ["a0d33122", "69f0e302", "f681ae3c", "89bdf6d1", "ae39e249", "7491c131", "606c31f4", "980f2674"],
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
@@ -881,7 +881,7 @@ const sourceFingerprintParts = {
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
   // #1228: the Sub-tasks section's placements and Add go through core/taskSubtaskActions.js (tasks.update, tasks.create).
   // #1432: Ordered metadata edits use tasks.update, tasks.close and tasks.reopen.
-  "core/taskMetadataEdits.js": ["a353dc74", "446a4fe7", "7573f7e2", "5c93bd6d", "f7a75442", "02c58db9", "d12a32ac", "0c71baa6"],
+  "core/taskMetadataEdits.js": ["5bc27b4d", "798754ad", "b208e678", "f87beb34", "da773e36", "47f2b0d3", "0ca44ca6", "503a4a0a"],
   // #254: the watch reply check moved to taskWatchAuthority.js; RPC call sites and params are unchanged.
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.
   // #367: comment secret controls moved to taskCommentSecrets.js, which gets the same archive-fenced callRpc.
@@ -896,15 +896,16 @@ const sourceFingerprintParts = {
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
   "core/trackerTaskPage.js": ["77f702e0", "ba48d5d1", "74a9e023", "5b99c511", "8dff9305", "4aafcf0b", "94d11197", "4a9ce435"],
-  // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
-  "core/trackerBoardModel.js": ["4d99e96b", "03d3028f", "520e43da", "051a7670", "96145e0b", "8c49bcfd", "855bac9a", "94d0624a"],
+  // #739: shared status writes moved out of the board. The same three methods remain.
+  "core/trackerStatusWrite.js": ["e9df40bb", "be5cdc02", "05e56244", "358c98c5", "8fb67fb7", "1750f6d7", "229c82ee", "44a4955f"],
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #577: keeps the progress dashes pulsing in step; RPC calls are unchanged.
-  "core/trackerTasksPane.js": ["019ca2d4", "096c7c88", "a1e6983c", "e30b7b30", "0a4c7a69", "2507f5f7", "f87ad84d", "23d8457d"],
+  // #739: result text and Later are local. No board move calls. Queue uses the existing placement action.
+  "core/trackerTasksPane.js": ["5dc1d876", "cef1aaa1", "8c8483e1", "9c809abb", "e57b68db", "d3c8c49b", "e5a300b8", "347bff8f"],
   // #673: literal transcription.settings, and transcription.configure with a mode when the
   // chosen device is off and the page has said so; otherwise hands that one device's caller to the job and the panel.
   // #689: watches the chosen transcriber's settings and supplies its caller for live audio.
@@ -1083,7 +1084,7 @@ const sourceFingerprintParts = {
   // #402: only the header comment changed.
   // #410: mounts a project page beside its other faces; it sends nothing itself.
   // #721: the page now receives workspace updates from the feed. RPC calls are unchanged.
-  "views/projectView.js": ["64ea2707", "4fcb7dcf", "dc4d022f", "27b729cb", "126aaff7", "86387525", "bb59247e", "c29c8667"],
+  "views/projectView.js": ["0ebbf670", "4ed5d1bc", "dcc5cf0a", "acfc3cf6", "0aa9e1b1", "42eaf9b2", "747e4c4e", "52431ef9"],
   // #403: moved from views/projectView.js. The same workspace.finish and workspace.reclaim calls, with workspace_id alone, still go through
   // the mounted archive boundary; size asks still go through core/workspaceSizes.js. No new method or param.
   // #425: rows show alert bubbles from the cache; no RPC edge changed.

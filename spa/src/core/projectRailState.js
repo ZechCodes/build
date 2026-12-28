@@ -31,7 +31,7 @@ function sourcePlace(route, tab) {
 function locationOf(route) {
   if (isPage(route)) return { tab: PAGE_TAB, pageId: route.pageId };
   const tab = FACES.has(route.tab) ? route.tab : "tasks";
-  if (tab === "tasks") return { tab, ...(route.view ? { view: route.view } : {}) };
+  if (tab === "tasks") return { tab };
   return sourcePlace(route, tab);
 }
 

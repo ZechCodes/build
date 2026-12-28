@@ -162,24 +162,15 @@ describe("routeFromHash", () => {
 
   // #29. The tab is the workspace's, not the checkout's: a directory never
   // scopes it, and a branch has no tasks tab at all.
-  it("parses the workspace tasks tab, its board and one task inside it", () => {
+  it("parses the workspace tasks tab, retired links and one task inside it", () => {
     expect(routeFromHash("#/device/d1/project/p/workspace/ws/tasks")).toEqual({
       name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks",
     });
     expect(routeFromHash("#/device/d1/project/p/workspace/ws/tasks?view=board")).toEqual({
-      name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks", view: "board",
+      name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks",
     });
     expect(routeFromHash("#/device/d1/project/p/workspace/ws/tasks/task-7")).toEqual({
       name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks", taskId: "task-7",
-    });
-  });
-
-  it("reads the project's Later list and no workspace's (#1228)", () => {
-    expect(routeFromHash("#/device/d1/project/p?view=later")).toEqual({
-      name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "later",
-    });
-    expect(routeFromHash("#/device/d1/project/p/workspace/ws/tasks?view=later")).toEqual({
-      name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks",
     });
   });
 
@@ -498,13 +489,13 @@ describe("hashFromRoute", () => {
       // inside it — all still `name: "workspace"`, which is what keeps the
       // shell's rail standing across the switch.
       { name: "workspace", projectId: "p", workspaceId: "ws", tab: "tasks" },
-      { name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks", view: "board" },
+      { name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks" },
       { name: "workspace", projectId: "p", workspaceId: "ws", tab: "tasks", taskId: "task-1" },
       { name: "workspace", projectId: "a b", workspaceId: "w/s", tab: "tasks", taskId: "task 1" },
       { name: "project", projectId: "p", tab: "tasks" },
       { name: "project", deviceId: "d1", projectId: "p", tab: "tasks" },
       // #1228: the project's Later list names itself; a workspace has none.
-      { name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "later" },
+      { name: "project", deviceId: "d1", projectId: "p", tab: "tasks" },
       { name: "project", projectId: "a b", tab: "tasks" },
       { name: "project", projectId: "p", tab: "settings", section: "workspaces" },
       { name: "project", deviceId: "d1", projectId: "a b", tab: "settings", section: "workspaces" },
@@ -796,12 +787,6 @@ describe("the project's Tasks tab and its Workspaces section", () => {
     expect(hashFromRoute(workRoute("#/project/p/tasks"))).toBe("#/project/p");
   });
 
-  it("carries the board on the default URL", () => {
-    const board = "#/device/d1/project/p?view=board";
-    expect(routeFromHash(board)).toEqual({ name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "board" });
-    expect(hashFromRoute(routeFromHash(board))).toBe(board);
-  });
-
   it("round-trips both on the machine the project is on", () => {
     for (const hash of ["#/device/d1/project/p", "#/device/d1/project/p/settings/workspaces"]) {
       expect([hash, hashFromRoute(routeFromHash(hash))]).toEqual([hash, hash]);
@@ -820,24 +805,12 @@ describe("the task tracker under a project", () => {
     });
   });
 
-  it("uses Dashboard as the project default and gives List and Board stable URLs", () => {
-    const board = "#/device/d1/project/p/tasks?view=board";
-    expect(routeFromHash(board)).toEqual({ name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "board" });
-    // …and writes back as the default tab's own URL (#46).
-    expect(hashFromRoute(routeFromHash(board))).toBe("#/device/d1/project/p?view=board");
-    expect(hashFromRoute({ name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "list" }))
-      .toBe("#/device/d1/project/p?view=list");
-    expect(routeFromHash("#/device/d1/project/p?view=list").view).toBe("list");
-    expect(hashFromRoute({ name: "project", deviceId: "d1", projectId: "p", tab: "tasks", view: "dashboard" }))
-      .toBe("#/device/d1/project/p");
-    expect(routeFromHash("#/device/d1/project/p?view=dashboard").view).toBeUndefined();
-  });
-
-  it("keeps List as the workspace Tasks default and links Dashboard explicitly", () => {
-    const base = "#/device/d1/project/p/workspace/ws/tasks";
-    expect(hashFromRoute({ name: "workspace", deviceId: "d1", projectId: "p", workspaceId: "ws", tab: "tasks", view: "list" })).toBe(base);
-    expect(routeFromHash(`${base}?view=dashboard`).view).toBe("dashboard");
-    expect(hashFromRoute(routeFromHash(`${base}?view=dashboard`))).toBe(`${base}?view=dashboard`);
+  it.each(["board", "list", "later", "dashboard"])("drops the former %s layout from Tasks links", (view) => {
+    for (const base of ["#/device/d1/project/p", "#/device/d1/project/p/workspace/ws/tasks"]) {
+      const route = routeFromHash(base);
+      expect(routeFromHash(`${base}?view=${view}`)).toEqual(route);
+      expect(hashFromRoute({ ...route, view })).toBe(base);
+    }
   });
 
   it("round-trips both, on the machine the project is on", () => {
@@ -873,10 +846,10 @@ describe("the task tracker under a project", () => {
   it("keeps the rail's agent beside the tab", () => {
     const hash = "#/device/d1/project/p/tasks?agent=agent-7&view=board";
     expect(routeFromHash(hash)).toEqual({
-      name: "project", deviceId: "d1", projectId: "p", tab: "tasks", agent: "agent-7", view: "board",
+      name: "project", deviceId: "d1", projectId: "p", tab: "tasks", agent: "agent-7",
     });
     // …and settles onto the default tab's own URL (#46).
-    expect(hashFromRoute(routeFromHash(hash))).toBe("#/device/d1/project/p?agent=agent-7&view=board");
+    expect(hashFromRoute(routeFromHash(hash))).toBe("#/device/d1/project/p?agent=agent-7");
   });
 });
 

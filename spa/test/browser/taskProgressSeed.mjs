@@ -20,15 +20,15 @@ export const progressTask = (number, title, progress, over = {}) => ({
   created_at: "2026-12-20T09:00:00Z", updated_at: "2026-12-20T09:00:00Z", ...over,
 });
 
-/** The project's tasks painted from the cache alone, as a board or a Dashboard. */
-export async function mountProgress(page, basePath, { tasks, view = "board", theme = "dark" }) {
+/** The project's tasks painted from the cache alone, in the dashboard. */
+export async function mountProgress(page, basePath, { tasks, theme = "dark" }) {
   await mountLayout(page, '<main id="tasks"></main>', {
     basePath, styles: `@import url("${basePath}src/styles/tasks.css"); body{display:block}`,
   });
   await loadBrowserModules(page, {
     cache: "src/core/trackerCache.js", support: "src/core/taskSubtaskSupport.js", tasksPane: "src/core/trackerTasksPane.js",
   }, basePath);
-  await page.evaluate(async ({ tasks, view, theme }) => {
+  await page.evaluate(async ({ tasks, theme }) => {
     const { cache, support, tasksPane } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
     const columns = [{ id: "in_progress", name: "In progress" }, { id: "done", name: "Done" }];
@@ -36,11 +36,11 @@ export async function mountProgress(page, basePath, { tasks, view = "board", the
     await window.__writeTasks(tasks);
     await support.rememberSubtaskSupport("dev-1", { tasks: { subtasks: true, listSubtasks: true } });
     window.__pane = tasksPane.mountTasksPane(document.querySelector("#tasks"), {
-      deviceId: "dev-1", projectId: "proj-1", projectKey: "dev-1/proj-1", view,
+      deviceId: "dev-1", projectId: "proj-1", projectKey: "dev-1/proj-1",
       feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: () => new Promise(() => {}),
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
-  }, { tasks, view, theme });
-  if (view === "dashboard") await page.locator('[data-dashboard-tab="active"]').click();
+  }, { tasks, theme });
+  await page.locator('[data-dashboard-tab="active"]').click();
   await page.locator(".task-progress").first().waitFor();
 }

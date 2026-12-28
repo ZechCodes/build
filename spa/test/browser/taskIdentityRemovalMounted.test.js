@@ -9,7 +9,7 @@ import { closeTaskInfo, openTaskInfo } from "./taskHeaderControls.mjs";
 // exercising the real agent.remove handler and subscription flush as well.
 const tracePath = process.env.BUILD_TASK_AGENT_REMOVAL_TRACE || new URL("../fixtures/taskAgentRemoval.json", import.meta.url);
 
-it("reconciles a real agent removal into mounted task, list and board identities while the workspace remains", async () => {
+it("reconciles a real agent removal into mounted task and search result identities while the workspace remains", async () => {
   const trace = JSON.parse(await readFile(tracePath, "utf8"));
   const task = trace.before.get.task;
   const removed = task.assignee.agent_id;
@@ -21,13 +21,13 @@ it("reconciles a real agent removal into mounted task, list and board identities
   const removedLink = linkFor(removed);
   const surfaces = [
     "#task .task-comment .task-entry-head", "#task .task-page-body", "#task-info-scrim .task-assignee-current",
-    `#list [data-task="${task.id}"]`, `#board [data-task="${task.id}"]`,
+    `#list [data-task="${task.id}"]`,
   ];
 
   await withLayoutPage(async ({ page, basePath }) => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await mountLayout(page, '<main id="task"></main><main id="list"></main><main id="board"></main>', {
+    await mountLayout(page, '<main id="task"></main><main id="list"></main>', {
       basePath, styles: `@import url("${basePath}src/styles/tasks.css"); body{display:block} main{margin:12px}`,
     });
     await loadBrowserModules(page, {
@@ -65,12 +65,13 @@ it("reconciles a real agent removal into mounted task, list and board identities
       const common = { deviceId, projectId, projectKey, feed: () => feed, callRpc,
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {} };
       replay.page = taskPage.mountTaskPage(document.querySelector("#task"), { ...common, taskId: task.id });
-      replay.list = tasksPane.mountTasksPane(document.querySelector("#list"), { ...common, view: "list" });
-      replay.board = tasksPane.mountTasksPane(document.querySelector("#board"), { ...common, view: "board" });
+      replay.list = tasksPane.mountTasksPane(document.querySelector("#list"), common);
       window.__removalReplay = replay;
       await changes.subscriptionsSettled();
     }, trace);
 
+    await page.locator("[data-task-search]").fill(`#${task.number}`);
+    await page.locator(".task-row").first().waitFor();
     await openTaskInfo(page, "#task");
     for (const surface of surfaces) {
       await page.locator(`${surface} ${removedLink}`).first().waitFor();
@@ -94,7 +95,7 @@ it("reconciles a real agent removal into mounted task, list and board identities
       surfaces.map((surface) => `${surface} ${removedLink}`),
     ), { timeout: 5_000 }).toEqual(surfaces.map(() => 0));
     expect(await page.locator(removedLink).count()).toBe(0);
-    for (const selector of ["#task .task-comment", `#list [data-task="${task.id}"]`, `#board [data-task="${task.id}"]`]) {
+    for (const selector of ["#task .task-comment", `#list [data-task="${task.id}"]`]) {
       expect(await page.locator(selector).textContent()).toContain(actorName);
       expect(await page.locator(selector).locator(`[data-harness-icon="${identity.provider}"]`).count()).toBeGreaterThan(0);
     }
@@ -117,18 +118,15 @@ it("reconciles a real agent removal into mounted task, list and board identities
     expect(reconciled.list).toMatchObject({ name: identity.name, provider: identity.provider, available: false });
     expect(reconciled.pulled).toContain("tasks.get");
     expect(reconciled.pulled).toContain("tasks.list");
-    for (const view of ["list", "board"]) {
-      await page.locator(`#${view} [data-task="${task.id}"] [data-task-assign]`).click();
-      const picker = page.locator("#task-assign-scrim [role='dialog']");
-      await picker.waitFor({ state: "visible", timeout: 5_000 });
-      await picker.locator("[data-assign-cancel]").click();
-      await picker.waitFor({ state: "detached" });
-    }
+    await page.locator(`#list [data-task="${task.id}"] [data-task-assign]`).click();
+    const picker = page.locator("#task-assign-scrim [role='dialog']");
+    await picker.waitFor({ state: "visible", timeout: 5_000 });
+    await picker.locator("[data-assign-cancel]").click();
+    await picker.waitFor({ state: "detached" });
     expect(errors).toEqual([]);
     await page.evaluate(() => {
       window.__removalReplay.page.dispose();
       window.__removalReplay.list.dispose();
-      window.__removalReplay.board.dispose();
       window.__layoutModules.changes.resetChangeEvents();
     });
   }, { plugins: [deviceShim] });

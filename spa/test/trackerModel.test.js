@@ -9,10 +9,8 @@ import {
   assigneeFromKey,
   assigneeKey,
   columnName,
-  columnNote,
   columnsOf,
   taskLinks,
-  priorityIsMarked,
   priorityLabel,
   sameAssignee,
   taskStatus,
@@ -60,13 +58,6 @@ describe("priorities", () => {
     expect(priorityLabel("urgent")).toBe("Urgent");
     expect(priorityLabel("none")).toBe("None");
     expect(priorityLabel("screaming")).toBe("None");
-  });
-
-  // A board where every card wears a chip says nothing with one.
-  it("marks only the priorities worth a chip", () => {
-    expect(["none", "low", "medium", "high", "urgent"].filter(priorityIsMarked)).toEqual([
-      "medium", "high", "urgent",
-    ]);
   });
 });
 
@@ -131,12 +122,5 @@ describe("a task's links", () => {
       workspace_ids: [], branches: ["build/x"], commits: [], conversation_ids: [], parent_task_id: null,
     });
     expect(taskLinks(null).workspace_ids).toEqual([]);
-  });
-});
-
-describe("what a column means", () => {
-  it("distinguishes Done and Closed", () => {
-    expect(columnNote(null, "done")).toBe("The work was completed.");
-    expect(columnNote(null, "closed")).toBe("The task was discarded without completing the work.");
   });
 });

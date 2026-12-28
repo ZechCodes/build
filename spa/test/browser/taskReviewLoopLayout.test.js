@@ -48,29 +48,31 @@ async function prepareLoop(page) {
   await page.waitForSelector("[data-review-delivery]");
 }
 
-async function mountRejectedBoard(page, basePath) {
+async function mountRejectedSearch(page, basePath) {
   await page.evaluate(() => window.__reviewTaskPage.dispose());
   await mountLayout(page, '<main id="tasks"></main>', {
-    basePath, styles: `@import url("${basePath}src/styles/tasks.css"); body{display:block} #tasks{margin:16px;min-width:0;max-width:none;padding:0}`,
+    basePath, preserveDocument: true, styles: `@import url("${basePath}src/styles/tasks.css"); body{display:block} #tasks{margin:16px;min-width:0;max-width:none;padding:0}`,
   });
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await loadBrowserModules(page, { pane: "src/core/trackerTasksPane.js", cache: "src/core/trackerCache.js", support: "src/core/taskReviewSupport.js" }, basePath);
   await page.evaluate(async ({ tasks, columns }) => {
     const { pane, cache, support } = window.__layoutModules;
-    await support.rememberReviewSupport("loop-board", { reviews: { reject: true, verdictDelivery: true } });
-    await cache.writeTasksRecord("loop-board", "p1", cache.tasksRecord(tasks, columns, 1));
+    await support.rememberReviewSupport("loop-search", { reviews: { reject: true, verdictDelivery: true } });
+    await cache.writeTasksRecord("loop-search", "p1", cache.tasksRecord(tasks, columns, 1));
     const unanswered = new Promise(() => {});
-    window.__loopBoard = pane.mountTasksPane(document.querySelector("#tasks"), {
-      deviceId: "loop-board", projectId: "p1", projectKey: "loop-board|p1", projectName: "Build",
-      defaultView: "board", feed: () => ({ projects: [], items: [], workspaces: [] }), callRpc: () => unanswered,
+    window.__loopPane = pane.mountTasksPane(document.querySelector("#tasks"), {
+      deviceId: "loop-search", projectId: "p1", projectKey: "loop-search|p1", projectName: "Build",
+      feed: () => ({ projects: [], items: [], workspaces: [] }), callRpc: () => unanswered,
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
   }, { tasks: [task({ id: "rejected-review", number: 973, title: "Review upload recovery", status: "done", review_summary: { task_id: "rejected-review", version: 3, status: "rejected" } })], columns: columns() });
+  await page.locator('[data-filter-menu="status"] .fmenu-press').click();
+  await page.locator('[data-filter-menu="status"] [data-value="closed"]').click();
   await page.locator('[data-task="rejected-review"] .task-review-summary').waitFor();
 }
 
 for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "phone", width: 390 }]) {
-  it(`renders cached review-loop facts, retry, new revision and Rejected board on ${label}`, async () => {
+  it(`renders cached review-loop facts, retry, new revision and Rejected search result on ${label}`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountVerdictReviewTask(page, basePath);
       await prepareLoop(page);
@@ -97,15 +99,14 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       expect(await page.locator('[data-review-range="since"]').getAttribute("aria-pressed")).toBe("true");
       expect(await page.locator("[data-review-snapshot]").inputValue()).toBe("revision-2");
       await captureLayout(page, `review-since-my-review-${label}.png`);
-      await mountRejectedBoard(page, basePath);
-      const card = page.locator('[data-task="rejected-review"]');
-      expect(await card.locator(".task-review-summary").textContent()).toContain("Rejected");
-      expect(await card.getAttribute("data-status")).toBe("closed");
-      expect(await page.locator('[data-column="closed"] [data-task="rejected-review"]').count()).toBe(1);
-      await card.scrollIntoViewIfNeeded();
+      await mountRejectedSearch(page, basePath);
+      const row = page.locator('[data-task="rejected-review"]');
+      expect(await row.locator(".task-review-summary").textContent()).toContain("Rejected");
+      expect(await row.locator(".task-status").textContent()).toBe("Closed");
+      await row.scrollIntoViewIfNeeded();
       await assertNoOverflow(page);
-      await captureLayout(page, `review-rejected-board-${label}.png`);
-      await page.evaluate(() => window.__loopBoard.dispose());
+      await captureLayout(page, `review-rejected-search-${label}.png`);
+      await page.evaluate(() => window.__loopPane.dispose());
     }, { width, height: 900, plugins: [deviceShim] });
   }, 90_000);
 }

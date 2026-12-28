@@ -2,7 +2,6 @@
 // #408: PR status is a saved review fact, independent of board organization.
 import { describe, expect, it } from "vitest";
 import { taskRowHtml } from "../src/core/trackerListRender.js";
-import { taskCardHtml } from "../src/core/trackerBoardRender.js";
 import { taskHeadHtml } from "../src/core/trackerTaskRender.js";
 import { inboxRowHtml } from "../src/core/inbox.js";
 import { watchedTaskEntries } from "../src/core/watchedTaskRows.js";
@@ -21,7 +20,6 @@ const watchedRow = (one, detail = null, options) => watchedTaskEntries([{
 }], options)[0];
 const renderers = {
   list: (one) => taskRowHtml(one, context),
-  board: (one) => taskCardHtml(one, context),
   head: taskHeadHtml,
   inbox: (one) => inboxRowHtml(watchedRow(one, null, { includeFinished: true })),
 };
@@ -62,7 +60,7 @@ it("retains the exact cached list summary through the watched-task row seam", ()
 
 it("retains Closed on a task moved to Done without claiming a merge", () => {
   const one = savedTask("closed", { status: "done", state: "closed" });
-  for (const render of [renderers.list, renderers.board, renderers.head]) {
+  for (const render of [renderers.list, renderers.head]) {
     const mark = parse(render(one)).querySelector(".task-review-summary");
     expect(mark?.textContent.trim()).toBe("Closed");
     expect(mark?.textContent).not.toContain("Merged");

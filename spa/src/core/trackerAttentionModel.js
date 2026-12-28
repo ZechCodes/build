@@ -1,4 +1,4 @@
-// The task list's attention groups, from records already in the cache.
+// Task attention, from records already in the cache.
 // Feed rows say which agents hold tasks, whether each is mid-turn, and which
 // watched tasks are in the user's inbox; a cached task detail supplies comments and the read mark.
 // This module neither reads the bridge nor decides when a cache record loads.
@@ -20,12 +20,6 @@ import { latestTaskMark } from "./trackerUnread.js";
 import { partialTimelineCount, timelineAskResolution, timelineNeedsCounters, timelineWasRead } from "./taskTimelineWindow.js";
 import { snoozeActive } from "./snooze.js";
 import { parentIdOf } from "./trackerSubtaskProgress.js";
-
-/** Tasks held by an agent the feed lists for this project, mid-turn or not
- *  and whatever its job, until they reach Done. The id predates the rule. */
-export const WORKING_GROUP = "working";
-export const NEEDS_YOU_GROUP = "needsYou";
-export const REST_GROUP = "rest";
 
 export const ATTENTION_REASONS = Object.freeze({
   inReview: "in_review",
@@ -249,8 +243,6 @@ const reasonsWithoutAlerts = (task, { detail = null, inboxRow = null, askedOnly 
   attentionReasonsOf(task, detail, inboxRow, askedOnly || usesStickyAsks(task), reviewSupport);
 
 /** One task's attention, with every reason available to a Dashboard row.
- *  A pending ask takes priority for list placement. Otherwise a known agent
- *  holding the task places it in Working, with its attention reasons retained.
  *  `alertsOf(task)`, given where the device's bridge keeps alerts, counts the
  *  open ones and replaces every other reason. */
 export function taskAttention(task, { knownAgents = new Map(), projectAgent = null, ...facts } = {}) {
@@ -263,16 +255,8 @@ const inboxRowsOf = (feed, projectKey) => new Map(itemsOf(feed)
   .filter((row) => row.projectKey === projectKey && row.kind === "tracker_task")
   .map((row) => [row.task_id, row]));
 
-function attentionGroupOf(task, attention, keepsAlerts) {
-  if (attention.needsYou && (keepsAlerts || task.has_pending_asks === true)) return NEEDS_YOU_GROUP;
-  return attention.holdingAgent ? WORKING_GROUP : attention.needsYou ? NEEDS_YOU_GROUP : REST_GROUP;
-}
-
-/** Stable partition of the list's existing order. `detailById` contains the
- *  cached `{task,timeline}` records, keyed by task id; it may be incomplete
- *  while a task page has never been opened. */
-export function attentionGroups(tasks, { feed = null, projectKey = "", detailById = new Map(), askedOnly = false, reviewSupport, alertsOf = null } = {}) {
-  const groups = { [WORKING_GROUP]: [], [NEEDS_YOU_GROUP]: [], [REST_GROUP]: [], attentionById: new Map() };
+export function taskAttentionById(tasks, { feed = null, projectKey = "", detailById = new Map(), askedOnly = false, reviewSupport, alertsOf = null } = {}) {
+  const attentionById = new Map();
   const knownAgents = knownAgentsOf(feed, projectKey);
   const projectAgent = projectAgentOf(feed, projectKey);
   const inboxRows = inboxRowsOf(feed, projectKey);
@@ -284,8 +268,7 @@ export function attentionGroups(tasks, { feed = null, projectKey = "", detailByI
       inboxRow: inboxRows.get(task.id),
       askedOnly, reviewSupport, alertsOf,
     });
-    groups.attentionById.set(task.id, attention);
-    groups[attentionGroupOf(task, attention, Boolean(alertsOf))].push(task);
+    attentionById.set(task.id, attention);
   }
-  return groups;
+  return attentionById;
 }

@@ -113,7 +113,7 @@ async function invalidateWithActualIncompleteAction() {
 async function mountPane() {
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(paneHost, { deviceId: scope.deviceId, projectId: scope.projectId,
-    projectKey: project.projectKey, projectName: project.name, defaultView: "list", callRpc: rpc,
+    projectKey: project.projectKey, projectName: project.name, callRpc: rpc,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
   await vi.waitFor(() => expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3"), WAIT);
 }
@@ -132,11 +132,11 @@ async function mountInboxComponent() {
 }
 
 describe("D5 actual consumer selection, original case 7 nonzero total", () => {
-  it("retains the mounted list's previously displayed 3 when an incomplete full action makes total authority UNKNOWN", async () => {
+  it("retains the dashboard's previously displayed 3 when an incomplete full action makes total authority UNKNOWN", async () => {
     await seedSelectedInputs();
     await mountPane();
     await invalidateWithActualIncompleteAction();
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe("After incomplete action"), WAIT);
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("After incomplete action"), WAIT);
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
   });
 
@@ -182,7 +182,7 @@ describe("D5 additional actual-owner controls before persistence and lineage imp
     const task = { ...await listedTask(), title: "Blind floor rewrite", watch_started_after: "te-90" };
     for (const field of ["unread_count", "unread_mentions", "unread_agent_comments"]) delete task[field];
     expect(await tracker.writeTasksRecord(scope.deviceId, scope.projectId, tracker.tasksRecord([task], columns()))).toBe(true);
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe("Blind floor rewrite"), WAIT);
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("Blind floor rewrite"), WAIT);
     expect((await listedTask()).watch_started_after).toBe("te-90");
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
   });
@@ -205,7 +205,7 @@ describe("D5 additional actual-owner controls before persistence and lineage imp
     expect(await value(noteAddress)).toEqual(prior);
     expect((await listedTask()).unread_count).toBe(3);
     await invalidateWithActualIncompleteAction();
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe("After incomplete action"), WAIT);
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("After incomplete action"), WAIT);
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
     expect(paneHost.querySelector(".error, .warn:not([hidden])")).toBeNull();
   });
@@ -221,10 +221,10 @@ describe("D5 additional actual-owner controls before persistence and lineage imp
     expect((await listedTask()).unread_count).toBe(3);
     await vi.waitFor(() => expect(paneHost.querySelector(".task-unread")?.textContent).toBe("2"), WAIT);
     await invalidateWithActualIncompleteAction();
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe("After incomplete action"), WAIT);
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("After incomplete action"), WAIT);
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("2");
     await publishCoveringTotal(0);
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe("Covering total 0"), WAIT);
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("Covering total 0"), WAIT);
     expect(paneHost.querySelector(".task-unread")).toBeNull();
     await publishCoveringTotal(5);
     await vi.waitFor(() => expect(paneHost.querySelector(".task-unread")?.textContent).toBe("5"), WAIT);
@@ -284,9 +284,9 @@ async function renderPersistAndLeave() {
 async function remountIncompletePane(title) {
   const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
   pane = mountTasksPane(paneHost, { deviceId: scope.deviceId, projectId: scope.projectId,
-    projectKey: project.projectKey, projectName: project.name, defaultView: "list", callRpc: rpc,
+    projectKey: project.projectKey, projectName: project.name, callRpc: rpc,
     catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
-  await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe(title), WAIT);
+  await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe(title), WAIT);
 }
 
 async function admittedLineage(watched, watchStartedAfter) {
@@ -326,7 +326,7 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
   it("keeps the current filter's badge without a notice when superseded hydration rejects", async () => {
     await renderPersistAndLeave();
     await tracker.writeTasksQueryRecord(scope.deviceId, scope.projectId,
-      { project_id: scope.projectId, state: "open" },
+      { project_id: scope.projectId },
       tracker.tasksRecord([full({ title: "Superseded filter A" })], columns(), 100));
     await tracker.writeTasksQueryRecord(scope.deviceId, scope.projectId,
       { project_id: scope.projectId, status: "ready" },
@@ -348,7 +348,7 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
     });
     const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
     pane = mountTasksPane(paneHost, { deviceId: scope.deviceId, projectId: scope.projectId,
-      projectKey: project.projectKey, projectName: project.name, defaultView: "list", callRpc: rpc,
+      projectKey: project.projectKey, projectName: project.name, callRpc: rpc,
       catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
     await vi.waitFor(() => expect(waiting).toBe(true), WAIT);
     const status = paneHost.querySelector('[data-filter-menu="status"]');
@@ -414,7 +414,7 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
     });
     const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
     pane = mountTasksPane(paneHost, { deviceId: scope.deviceId, projectId: scope.projectId,
-      projectKey: project.projectKey, projectName: project.name, defaultView: "list", callRpc: rpc,
+      projectKey: project.projectKey, projectName: project.name, callRpc: rpc,
       catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
     try {
       await vi.waitFor(() => expect(hydrations).toBe(1), WAIT);
@@ -430,12 +430,12 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
       paneHost.querySelector('[data-filter-menu="status"] .fmenu-press').click();
       await vi.waitFor(() => expect(paneHost.querySelector('[data-filter-menu="status"]').textContent)
         .toContain("Latest owner pending"), WAIT);
-      expect(paneHost.querySelector(".task-title")).toBeNull();
+      expect(paneHost.querySelector(".task-dashboard-title")).toBeNull();
     } finally {
       releasePane();
       releaseRefresh();
     }
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent)
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent)
       .toBe("Waiting for the latest owner hydration"), WAIT);
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
   });
@@ -462,7 +462,7 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
     });
     const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
     pane = mountTasksPane(paneHost, { deviceId: scope.deviceId, projectId: scope.projectId,
-      projectKey: project.projectKey, projectName: project.name, defaultView: "list", callRpc: rpc,
+      projectKey: project.projectKey, projectName: project.name, callRpc: rpc,
       catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
     try {
       await vi.waitFor(() => expect(waiting).toBe(true), WAIT);
@@ -473,11 +473,11 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
       paneHost.querySelector('[data-filter-menu="status"] .fmenu-press').click();
       await vi.waitFor(() => expect(paneHost.querySelector('[data-filter-menu="status"]').textContent)
         .toContain("Hydrated metadata"), WAIT);
-      expect(paneHost.querySelector(".task-title")).toBeNull();
+      expect(paneHost.querySelector(".task-dashboard-title")).toBeNull();
     } finally {
       release();
     }
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent)
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent)
       .toBe("Hydrating retained unread display"), WAIT);
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
   });
@@ -485,7 +485,9 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
   it("paints the current query when an obsolete query's display hydration is still held", async () => {
     await renderPersistAndLeave();
     await tracker.writeTasksQueryRecord(scope.deviceId, scope.projectId,
-      { project_id: scope.projectId, state: "open" }, tracker.tasksRecord([full()], columns(), 100));
+      { project_id: scope.projectId }, tracker.tasksRecord([full()], columns(), 100));
+    await tracker.writeTasksQueryRecord(scope.deviceId, scope.projectId,
+      { project_id: scope.projectId, status: "ready" }, tracker.tasksRecord([full()], columns(), 101));
     await cache.deleteCached([tracker.tasksAddress(scope.deviceId, scope.projectId)]);
     const read = cache.readCachedMany;
     let release;
@@ -502,13 +504,16 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
     });
     const { mountTasksPane } = await import("../src/core/trackerTasksPane.js");
     pane = mountTasksPane(paneHost, { deviceId: scope.deviceId, projectId: scope.projectId,
-      projectKey: project.projectKey, projectName: project.name, defaultView: "list", callRpc: rpc,
+      projectKey: project.projectKey, projectName: project.name, callRpc: rpc,
       catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }) });
     try {
       await vi.waitFor(() => expect(hydrations).toBe(1), WAIT);
-      paneHost.querySelector('[data-task-view="board"]').click();
+      const status = paneHost.querySelector('[data-filter-menu="status"]');
+      status.querySelector(".fmenu-press").click();
+      await vi.waitFor(() => expect(status.querySelector('[data-value="ready"]')).not.toBeNull(), WAIT);
+      status.querySelector('[data-value="ready"]').click();
       await vi.waitFor(() => expect(hydrations).toBeGreaterThan(1), WAIT);
-      await vi.waitFor(() => expect(paneHost.querySelector(".task-card-title")?.textContent)
+      await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent)
         .toBe("Before incomplete action"), WAIT);
       expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
     } finally {
@@ -534,18 +539,18 @@ describe("D5 unmounted admitted lineage versus blind paint", () => {
     });
     try {
       await tracker.writeTasksQueryRecord(scope.deviceId, scope.projectId,
-        { project_id: scope.projectId, state: "open" },
+        { project_id: scope.projectId },
         tracker.tasksRecord([full({ title: "Pending query display" })], columns(), 100));
       await vi.waitFor(() => expect(waiting).toBe(true), WAIT);
-      expect(paneHost.querySelector(".task-title")?.textContent).toBe("Before incomplete action");
+      expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("Before incomplete action");
       expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
       const status = paneHost.querySelector('[data-filter-menu="status"]');
       status.querySelector(".fmenu-press").click();
       await vi.waitFor(() => expect(status.querySelector('[data-value="done"]')).not.toBeNull(), WAIT);
       status.querySelector('[data-value="done"]').click();
-      await vi.waitFor(() => expect(paneHost.querySelector(".task-title")).toBeNull(), WAIT);
+      await vi.waitFor(() => expect(paneHost.querySelector(".task-empty")?.textContent).toContain("No tasks match"), WAIT);
       expect(await tracker.readTasksQueryCached(scope.deviceId, scope.projectId,
-        { project_id: scope.projectId, state: "open", status: "done" })).toBeNull();
+        { project_id: scope.projectId, status: "done" })).toBeNull();
     } finally {
       release();
     }
@@ -639,7 +644,7 @@ describe("D5 actual consumer choice and mounted retirement", () => {
     expect(taskUnreadCount(listed, detailed)).toBe(2);
     await vi.waitFor(() => expect(paneHost.querySelector(".task-unread")?.textContent).toBe("2"), WAIT);
     await invalidateWithActualIncompleteAction();
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe("After incomplete action"), WAIT);
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("After incomplete action"), WAIT);
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("2");
     await vi.waitFor(async () => expect((await displayedNote())?.task_unread_display?.["tasks-pane"]?.total).toBe(2), WAIT);
   });
@@ -801,7 +806,7 @@ describe("D5 real producer ordering, copies, partial updates and recovery", () =
   it("replaces both actually retained displays with genuine later covering zero and value", async () => {
     await bothActualSlots();
     await invalidateWithActualIncompleteAction();
-    await vi.waitFor(() => expect(paneHost.querySelector(".task-title")?.textContent).toBe("After incomplete action"), WAIT);
+    await vi.waitFor(() => expect(paneHost.querySelector(".task-dashboard-title")?.textContent).toBe("After incomplete action"), WAIT);
     await vi.waitFor(() => expect(inboxHost.querySelector(".stitle")?.textContent).toContain("After incomplete action"), WAIT);
     expect(paneHost.querySelector(".task-unread")?.textContent).toBe("3");
     expect(follower.entries()[0].unreadCount).toBe(3);

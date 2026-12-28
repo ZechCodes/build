@@ -4,11 +4,11 @@ import { expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 
-// A task page's Sub-tasks section and the Tasks pane's Later tab (#1228),
+// A task page's Sub-tasks section and the dashboard's Later section (#1228),
 // mounted in Chromium over the real cache, greeting authority and task code,
 // with a loopback fixture bridge answering in the page. Add, Mark later and
 // Promote keep every row node and the reader's field; a sub-task's page names
-// its parent; the Later tab lists the project's later items and promotes one.
+// its parent; the dashboard lets a reader queue a task for work.
 
 const shot = async (locator, name) => {
   const directory = process.env.BUILD_LAYOUT_SCREENSHOTS;
@@ -126,6 +126,7 @@ async function mountFixture(page, basePath, expanded = false, unread = "") {
       if (method === "tasks.get") return { task: structuredClone(detail(byId(params.task_id))), timeline: structuredClone(timelines[params.task_id] || []) };
       if (method === "tasks.list") return { tasks: structuredClone(listed(params)), columns };
       if (method === "tasks.update") {
+        if (fixture.holdUpdate) await new Promise((resolve, reject) => { fixture.refuse = reject; });
         const one = byId(params.task_id);
         if ("later" in params) one.later = params.later;
         if ("parent_task_id" in params) one.links.parent_task_id = params.parent_task_id;
@@ -193,9 +194,9 @@ async function mountFixture(page, basePath, expanded = false, unread = "") {
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate() {},
       });
     };
-    fixture.mountPane = (view = "later", filtered = false) => {
+    fixture.mountPane = (filtered = false) => {
       fixture.pane = window.__layoutModules.tasksPane.mountTasksPane(document.querySelector("#tasks"), {
-        deviceId, projectId, projectKey: `${deviceId}/${projectId}`, projectName: "Build", view,
+        deviceId, projectId, projectKey: `${deviceId}/${projectId}`, projectName: "Build",
         only: filtered ? (one) => !["nested", "c-44"].includes(one.id) : undefined,
         feed: () => ({ projects: [], workspaces: [], items: [] }), callRpc: context.rpc,
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate() {},
@@ -211,7 +212,7 @@ const callsOf = (page, method) => page.evaluate((name) => window.__fixture.calls
 async function openUnreadFixture(page, basePath, scenario) {
   page.setDefaultTimeout(8_000);
   await mountFixture(page, basePath, false, scenario);
-  await page.evaluate((filtered) => window.__fixture.mountPane("dashboard", filtered), scenario === "family");
+  await page.evaluate((filtered) => window.__fixture.mountPane(filtered), scenario === "family");
   await page.getByRole("tab", { name: /^Active/ }).click();
   const row = page.locator('#tasks [data-task="p-1"]');
   const link = row.locator(".task-dashboard-link");
@@ -356,35 +357,51 @@ it("names a sub-task's parent above its title", async () => {
   }, { plugins: [deviceShim] });
 }, 30_000);
 
-it("lists the project's later items on the Later tab and promotes one", async () => {
+it("queues a Later task optimistically, restores it on refusal and retries from Backlog", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.setViewportSize({ width: 1180, height: 640 });
+    page.setDefaultTimeout(5000);
     await mountFixture(page, basePath);
     await page.evaluate(() => window.__fixture.mountPane());
     const tab = page.locator("#tasks");
-    await tab.locator('[data-later-row="t-47"]').waitFor();
-    const ids = () => tab.locator("[data-later-row]").evaluateAll((rows) => rows.map((row) => row.dataset.laterRow));
+    await tab.locator('[data-dashboard-tab="backlog"]').click();
+    const later = tab.locator('[data-dashboard-section="backlog"] .task-later');
+    await later.waitFor();
+    const rows = later.locator("[data-later-row]");
+    const ids = () => rows.evaluateAll((rows) => rows.map((row) => row.dataset.laterRow));
     expect(await ids()).toEqual(["t-47", "t-46", "c-44"]);
-    expect(await tab.locator('[data-task-view="later"]').getAttribute("aria-pressed")).toBe("true");
-    expect(await tab.locator(".task-filters").isVisible()).toBe(false);
-    expect((await tab.locator('[data-later-row="c-44"] .task-later-parent').textContent()).replace(/\s+/g, " "))
-      .toContain("Sub-tasks on the task page");
-    await shot(tab, "later-tab.png");
-
-    await page.evaluate(() => document.querySelectorAll("#tasks [data-later-row]").forEach((row) => { row.__kept = true; }));
-    await tab.locator('[data-later-promote="t-46"]').click();
-    await tab.locator('[data-later-row="t-46"]').waitFor({ state: "detached" });
+    const parent = later.locator('[data-later-row="c-44"] .task-later-parent');
+    expect(await parent.textContent()).toContain("Sub-tasks on the task page");
+    expect(await parent.getAttribute("href")).toContain("p-1");
+    const queue = later.locator('[data-later-queue="t-46"]');
+    const promoted = tab.locator('.task-dashboard-row[data-task="t-46"]');
+    expect(await promoted.count()).toBe(0);
+    await page.evaluate(() => { window.__fixture.holdUpdate = true; });
+    // Check the pending control in the same turn, before the optimistic
+    // cache write removes the row from Later.
+    expect(await queue.evaluate((button) => {
+      button.click();
+      return button.disabled;
+    })).toBe(true);
+    await page.waitForFunction(() => Boolean(window.__fixture.refuse));
+    await promoted.waitFor();
     expect(await ids()).toEqual(["t-47", "c-44"]);
-    expect(await page.evaluate(() => [...document.querySelectorAll("#tasks [data-later-row]")].every((row) => row.__kept))).toBe(true);
-    expect(await callsOf(page, "tasks.update")).toEqual([{ task_id: "t-46", later: false }]);
-
-    await tab.locator('[data-task-view="board"]').click();
-    await tab.locator(".task-filters").waitFor({ state: "visible" });
-    const promotedCard = tab.locator('.task-card[data-task="t-46"]');
-    await promotedCard.waitFor({ state: "attached" });
-    expect(await promotedCard.count()).toBe(1);
+    await page.evaluate(() => {
+      window.__fixture.holdUpdate = false;
+      window.__fixture.refuse(new Error("Task is locked"));
+    });
+    await later.getByText(/Task is locked/).waitFor();
+    await queue.waitFor();
+    await promoted.waitFor({ state: "detached" });
+    await rows.evaluateAll((rows) => rows.forEach((row) => { row.__kept = true; }));
+    await queue.click();
+    await promoted.waitFor();
+    await queue.waitFor({ state: "detached" });
+    expect(await ids()).toEqual(["t-47", "c-44"]);
+    expect(await rows.evaluateAll((rows) => rows.every((row) => row.__kept))).toBe(true);
+    expect(await later.getByText(/Task is locked/).count()).toBe(0);
+    await expect.poll(() => callsOf(page, "tasks.update")).toEqual(Array(2).fill({ task_id: "t-46", later: false }));
     expect(errors).toEqual([]);
   }, { plugins: [deviceShim] });
 }, 30_000);

@@ -10,7 +10,7 @@ import { projectAgentEntries } from "../src/core/inboxProjectAgent.js";
 import { projectHeadHtml, projectsUnreadCount, workspaceProjectBlocks } from "../src/core/inboxProjects.js";
 import { taskUnreadTally } from "../src/core/taskUnread.js";
 import { watchedTaskEntries } from "../src/core/watchedTaskRows.js";
-import { attentionGroups } from "../src/core/trackerAttentionModel.js";
+import { taskAttention } from "../src/core/trackerAttentionModel.js";
 import { comment, event, task, taskDetail } from "./trackerWireFixture.js";
 
 const DEVICE = "dev-1";
@@ -108,7 +108,7 @@ describe("a fully read task assigned to the user", () => {
 
     const read = { ...unread, read_through: created.id, unread_count: 0 };
     const after = soloBadges(read, [created]);
-    expect(attentionGroups([read]).needsYou).toEqual([read]);
+    expect(taskAttention(read).needsYou).toBe(true);
     expect(after.taskRow).toMatchObject({ state: "inactive", unreadCount: 0 });
     expect(headUnread(after.block, false)).toBe(false);
     expect(headUnread(after.block, true)).toBe(false);
@@ -119,7 +119,7 @@ describe("a fully read task assigned to the user", () => {
     const { taskRow, block, top } = soloBadges(assignedToUser, [
       comment({ id: "tc-02", author: { kind: "agent", agent_id: "a1" } }),
     ]);
-    expect(attentionGroups([assignedToUser]).needsYou).toEqual([assignedToUser]);
+    expect(taskAttention(assignedToUser).needsYou).toBe(true);
     expect(taskRow).toMatchObject({ state: "inactive", unreadCount: 0 });
     expect(inboxRowHtml(taskRow)).not.toContain("inbox-status-dot");
     expect(headUnread(block, false)).toBe(false);
@@ -133,7 +133,7 @@ describe("a fully read task assigned to the user", () => {
     const { taskRow, block, top } = soloBadges(asking, [read,
       comment({ id: "tc-03", author: { kind: "agent", agent_id: "a1" } }),
     ]);
-    expect(attentionGroups([asking]).needsYou).toEqual([asking]);
+    expect(taskAttention(asking).needsYou).toBe(true);
     expect(taskRow.unreadCount).toBe(1);
     expect(headUnread(block, false)).toBe(false);
     expect(headUnread(block, true)).toBe(true);

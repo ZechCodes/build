@@ -2857,9 +2857,12 @@ it("keeps the cold whole-project cache current when only the mounted open query 
   const registry = await import("../src/core/scopedSyncRegistry.js");
   const host = document.createElement("div");
   document.body.append(host);
+  const { updateUiState, uiAddress } = await import("../src/core/localUiState.js");
+  await updateUiState(uiAddress({ deviceId: "dev-1", entityId: "p1", view: "tasks:dev-1|p1", kind: "filters" }),
+    () => ({ filters: { state: "open" } }));
   const pane = mountTasksPane(host, { projectId: "p1", projectName: "Project", deviceId: "dev-1", projectKey: "dev-1|p1",
     callRpc: (...args) => bridge.call(...args), feed: () => ({ workspaces: [], items: [] }),
-    catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: vi.fn(), defaultView: "list" });
+    catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: vi.fn() });
   try {
     expect((await read("p1", "tracker-tasks"))?.value).toBeUndefined();
     await vi.waitFor(() => expect(registry.trackedSyncScopes("dev-1").some(({ scope }) =>

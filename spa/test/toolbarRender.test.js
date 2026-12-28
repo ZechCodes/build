@@ -47,7 +47,7 @@ it("puts a stable actions button after the lock and keeps a direct device-qualif
 });
 
 it.each([
-  [{ ...workspace, tab: "tasks", taskId: "task", agent: "agent", view: "board" }, { ...workspace, tab: "tasks", agent: "agent", view: "board" }],
+  [{ ...workspace, tab: "tasks", taskId: "task", agent: "agent" }, { ...workspace, tab: "tasks", agent: "agent" }],
   [{ ...project, name: "trackerTask", taskId: "task" }, project],
 ])("leaves the task title to the heading and links back to the Tasks collection", (route, parent) => {
   const shown = show(route, { task: { number: 241, title: "Improve navigation" } });

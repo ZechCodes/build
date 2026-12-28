@@ -1,7 +1,6 @@
 // Capture the review images for #190 in a real Chromium against the production
 // app: every place a task wears its mark, now a checkbox where GitHub's circle
-// was — the workspace rail's Tasks face, the board's cards (empty, checked
-// and slashed, and a closed task in Done: checked, in the closed colour), and
+// was — the workspace rail's Tasks face, and
 // the head of a task's own page for each of the four — in
 // the dark theme and the light one. The inbox and the dashboard's Needs you are
 // captured beside them: their rows wear the row's unread dot, never a task mark.
@@ -153,13 +152,6 @@ async function expectCount(page, selector, count, what) {
   throw new Error(`${what}: ${got} of ${selector}, wanted ${count}`);
 }
 
-/** Two marks drawn in the same colour: open/closed, whatever the shape. */
-async function expectSameColour(page, first, second, what) {
-  const colour = (selector) => page.locator(selector).first().evaluate((node) => getComputedStyle(node).color);
-  const [a, b] = [await colour(first), await colour(second)];
-  if (a !== b) throw new Error(`${what}: ${a} and ${b}, wanted one colour`);
-}
-
 /** Every mark on the page is a checkbox, never the circle. */
 async function expectNoCircle(page, where) {
   const circles = await page.locator(".task-state svg circle, #dir-rail [data-tab=tasks] svg circle").count();
@@ -172,22 +164,6 @@ const settle = async (page) => {
 };
 
 for (const theme of ["dark", "light"]) {
-  // ---- the board: an empty box, a checked one and a slashed one -------------
-  await withLayoutPage(async ({ page, basePath }) => {
-    await open(page, basePath, theme, { hash: `#/device/${DEVICE}/project/p-1?view=board` });
-    await expectCount(page, ".task-card .task-state-open svg.lucide-square", 3, "open cards");
-    await expectCount(page, ".task-card .task-mark-done svg.lucide-square-check", 2, "done cards");
-    await expectCount(page, ".task-card .task-state-closed.task-mark-done", 1, "closed done card");
-    await expectSameColour(page, '[data-task="task-1"] .task-state', '[data-task="task-2"] .task-state', "closed cards");
-    await expectNoCircle(page, "board");
-    await settle(page);
-    await page.screenshot({ path: `${output}/board-${theme}.png` });
-    await page.locator('[data-task="task-3"]').first().screenshot({ path: `${output}/board-card-done-${theme}.png` });
-    await page.locator('[data-task="task-12"]').first().screenshot({ path: `${output}/board-card-open-${theme}.png` });
-    await page.locator('[data-task="task-2"]').first().screenshot({ path: `${output}/board-card-closed-${theme}.png` });
-    await page.locator('[data-task="task-1"]').first().screenshot({ path: `${output}/board-card-closed-done-${theme}.png` });
-  }, { width: 1280, height: 720, deviceScaleFactor: 2 });
-
   // ---- a task's own page, for each of the three ----------------------------
   const pages = [[12, "open", "Open"], [3, "done", "Open"], [1, "closed-done", "Closed"], [2, "closed", "Closed"]];
   for (const [number, mark, word] of pages) {

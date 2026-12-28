@@ -80,7 +80,7 @@ export async function mountBlockedTasks(page, basePath, { legacy = false, theme 
     };
     window.__blockedRail = railTasks.mountAgentTasks({ deviceId, projectId, onChanged: paintRail });
     window.__blockedPane = tasksPane.mountTasksPane(document.querySelector("#blocked-tasks"), { deviceId, projectId, projectName: "Build", projectKey,
-      defaultView: "dashboard", feed: () => feed, callRpc: call, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {} });
+      feed: () => feed, callRpc: call, catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {} });
     window.__blockedGreet = async () => {
       window.__blockedWireOpen = true;
       for (const resolve of pending.splice(0)) resolve();

@@ -17,16 +17,16 @@ const tasks = [
 ];
 const session = await openLayoutSession({ plugins: [deviceShim] });
 try {
-  for (const [view, width, height] of [["board", 320, 520], ["board", 390, 520], ["board", 1280, 520], ["dashboard", 320, 420], ["dashboard", 1280, 420]]) {
+  for (const width of [320, 390, 1280]) {
     for (const [theme, motion] of [["light", "no-preference"], ["dark", "no-preference"], ["light", "reduce"], ["dark", "reduce"]]) {
       if (motion === "reduce" && width !== 390) continue;
       await session.withPage(async ({ page, basePath }) => {
         await page.emulateMedia({ reducedMotion: motion });
-        await mountProgress(page, basePath, { tasks, view, theme });
-        const path = resolve(output, `${view}-${width}-${theme}${motion === "reduce" ? "-reduced-motion" : ""}.png`);
+        await mountProgress(page, basePath, { tasks, theme });
+        const path = resolve(output, `dashboard-${width}-${theme}${motion === "reduce" ? "-reduced-motion" : ""}.png`);
         await page.screenshot({ path });
         console.log(path);
-      }, { width, height, deviceScaleFactor: 2 });
+      }, { width, height: 520, deviceScaleFactor: 2 });
     }
   }
 } finally {

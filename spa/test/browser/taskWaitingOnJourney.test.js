@@ -8,13 +8,13 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ plugins: [deviceShim] }); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-for (const source of ["task-page", "list", "board"]) {
+for (const source of ["task-page", "search"]) {
   it.each(["done", "close"])(`${source} waiting assignment releases once after %s and updates Active/Backlog`, async (resolution) => {
     await session.withPage(async ({ page, basePath }) => {
       await mountWaitingJourney(page, basePath);
       if (source === "task-page") await page.locator('#task [data-task-assign]').click();
       else {
-        await page.locator(`#journey-dashboard [data-task-view="${source}"]`).click();
+        await page.locator("#journey-dashboard [data-task-search]").fill("#564");
         await page.locator('#journey-dashboard [data-task="task-waiting"] [data-task-assign]').click();
       }
       await page.locator('#task-assign-assignee').selectOption("new_workspace");
@@ -23,7 +23,7 @@ for (const source of ["task-page", "list", "board"]) {
       await page.locator('#task-assign-scrim').waitFor({ state: "detached" });
       expect(await page.evaluate(() => ({ provisions: window.__waiting.provisions, deliveries: window.__waiting.deliveries })))
         .toEqual({ provisions: [], deliveries: [] });
-      await page.locator('#journey-dashboard [data-task-view="dashboard"]').click();
+      if (source === "search") await page.locator("#journey-dashboard [data-task-filter-clear]").click();
       await page.locator('#journey-dashboard [data-dashboard-tab="active"]').click();
       await page.locator('#journey-dashboard [data-active-group="blocked"] [data-task="task-waiting"]').waitFor();
       await page.evaluate(async (resolution) => {

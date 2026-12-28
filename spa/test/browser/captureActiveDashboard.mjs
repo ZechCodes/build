@@ -50,7 +50,7 @@ for (const theme of ["dark", "light"]) {
       await changes.greetBridge(call, { deviceId: "dev-1" });
       tasksPane.mountTasksPane(document.querySelector("#tasks"), {
         deviceId: "dev-1", projectId: "proj-1", projectName: "Build", projectKey,
-        defaultView: "dashboard", feed: () => feed, callRpc: call,
+        feed: () => feed, callRpc: call,
         catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
       });
     }, { projectKey, tasks, feed });

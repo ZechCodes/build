@@ -3,8 +3,9 @@
 
 import { KEYED_LIST_ATTRIBUTE, patchInnerHtml } from "./domPatch.js";
 import { patchList } from "./patchList.js";
+import { laterSectionHtml, paintLaterList } from "./trackerLaterRender.js";
 import { subtaskAskRowsHtml } from "./taskSubtaskAskRender.js";
-import { subtaskProgressHtml } from "./trackerSubtaskCardRender.js";
+import { subtaskProgressHtml } from "./trackerSubtaskProgressRender.js";
 import { taskWaitingHtml } from "./trackerTaskReadinessRender.js";
 import { esc } from "./text.js";
 import { taskBubbleHtml, unreadBubbleHtml } from "./taskUnread.js";
@@ -41,7 +42,7 @@ const GROUP_ATTRIBUTES = { backlog: "data-backlog-group", active: "data-active-g
 
 function progressHtml(task, progress) {
   const content = subtaskProgressHtml(task, progress);
-  return content ? `<div class="task-dashboard-progress task-card-subtasks">${content}</div>` : "";
+  return content ? `<div class="task-dashboard-progress">${content}</div>` : "";
 }
 
 /** A row: the number and title, what the section says of it under them, and
@@ -104,7 +105,7 @@ function wireDashboardTabs(body, context) {
   });
 }
 
-function frameHtml({ shown, selected, sections, grouped }) {
+function frameHtml({ shown, selected, sections, grouped, later }) {
   const tabs = shown.map((section) => `<button type="button" class="task-dashboard-tab" role="tab"
     id="task-dashboard-tab-${section.id}" data-dashboard-tab="${section.id}"
     aria-controls="task-dashboard-panel" aria-selected="${section.id === selected.id}"
@@ -114,20 +115,27 @@ function frameHtml({ shown, selected, sections, grouped }) {
     <section class="task-dashboard-section${grouped ? " is-grouped" : ""}" id="task-dashboard-panel" role="tabpanel"
       data-dashboard-section="${selected.id}" aria-labelledby="task-dashboard-tab-${selected.id}">
       ${grouped ? `<div class="task-dashboard-groups" ${KEYED_LIST_ATTRIBUTE}></div>` : `<ul class="task-dashboard-list" ${KEYED_LIST_ATTRIBUTE}></ul>`}
-      ${sections[selected.id]?.length ? "" : `<p class="task-dashboard-empty">${selected.empty}</p>`}
+      ${sections[selected.id]?.length ? "<p hidden></p>" : `<p class="task-dashboard-empty">${selected.empty}</p>`}
+      ${later ? laterSectionHtml(later.error) : ""}
     </section>
   </div>`;
 }
 
-/** One selected section, from cached records only. The Dashboard's links are
- *  the same task routes as List and Board, including inside a workspace. */
+/** A workspace uses the same dashboard but leaves Later to the project. */
+function backlogLater(selected, sections, context) {
+  if (selected.id !== "backlog" || !sections.later?.length) return null;
+  return context.later?.available() ? context.later : null;
+}
+
 export function paintTaskDashboard(body, sections, context) {
   const shown = sectionsFor(context);
   const selected = shown.find((section) => section.id === context.dashboardTab) || shown[0];
   const entries = sections[selected.id] || [];
-  const groups = GROUP_ATTRIBUTES[selected.id] ? sections[`${selected.id}Groups`] : null;
+  const groups = sections[`${selected.id}Groups`];
   const grouped = Array.isArray(groups) && groups.length > 0 && entries.length > 0;
-  patchInnerHtml(body, frameHtml({ shown, selected, sections, grouped }));
+  const later = backlogLater(selected, sections, context);
+  patchInnerHtml(body, frameHtml({ shown, selected, sections, grouped, later }));
+  if (later) paintLaterList(body.querySelector(".task-later-rows"), sections.later, context);
   wireDashboardTabs(body, context);
   if (grouped) {
     paintGroups(body.querySelector(".task-dashboard-groups"), groups, context, selected.id);

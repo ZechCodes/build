@@ -81,6 +81,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/speech.py` | moved, then changed |
 | `service/split_number.py` | moved, unchanged |
 | `service/stand_ins.py` | moved, then changed |
+| `service/taken.py` | written for this folder |
 | `service/talk.py` | split out of `front.py` |
 | `service/tells.py` | moved, unchanged |
 | `service/test_asks_again.py` | written for this folder |
@@ -97,6 +98,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_doubt.py` | moved, then changed |
 | `service/test_ears.py` | moved, then changed |
 | `service/test_echo.py` | moved, then changed |
+| `service/test_every_word.py` | written for this folder |
 | `service/test_far.py` | moved, then changed |
 | `service/test_gaps.py` | moved, unchanged |
 | `service/test_hearing.py` | moved, then changed |
@@ -122,6 +124,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_serve.py` | written for this folder |
 | `service/test_several.py` | moved, then changed |
 | `service/test_split_number.py` | moved, unchanged |
+| `service/test_taken.py` | written for this folder |
 | `service/test_tells.py` | moved, then changed |
 | `service/test_unclear.py` | moved, unchanged |
 | `service/test_voice.py` | moved, then changed |

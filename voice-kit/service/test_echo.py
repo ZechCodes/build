@@ -43,6 +43,10 @@ class Now(unittest.TestCase):
 
     def test_the_beginning_of_a_name_is_not_an_answer(self): self.assertTrue(Echo().is_it("quarry maps lantern no", "You have Quarry Maps, Lantern Notes and Copper Ledger."))
 
+    def test_two_words_are_an_answer_and_not_the_beginning_of_a_name(self):
+        for heard, ours in (("lantern no", False), ("lantern not", False), ("lantern note", True)):
+            with self.subTest(heard): self.assertEqual(Echo().is_it(heard, "You have Quarry Maps, Lantern Notes and Copper Ledger."), ours)
+
     def test_an_answer_in_the_place_of_another_word(self): self.assertFalse(Echo().is_it("quarry maps lantern no", "You have Quarry Maps, Lantern Sync and Copper Ledger."))
 
     def test_each_letter_that_comes_in(self):
@@ -103,6 +107,10 @@ class Around(unittest.TestCase):
         self.assertEqual(self.own("tell bill's agent to run the tests kettle recipes kettle timer saffron", laptop, .8), "tell bill's agent to run the tests")
         self.assertEqual(self.own("the tower sending a message to bill's agent", "I'm sending a message to Bill's agent.", 1.0), "the tower")
 
+    def test_a_word_before_the_rest_of_ours_is_the_users(self):
+        """It isn't our first word, misheard."""
+        self.assertEqual(self.own("tell her to run it now you want that sent to paper mill", "Do you want that sent to Paper Mill?", 1.3), "tell her to run it now")
+
     def test_the_user_ends_with_words_of_ours(self):
         asked = "Should I tell the Build agent to run the tests?"
         for text, since in (("no only tell the build agent to run the tests", 3.0), ("yes the build agent to lint the tests", .8), ("yes run the tests", .5)):
@@ -134,7 +142,23 @@ class Users(unittest.TestCase):
 
     def test_a_misheard_word_in_the_middle_is_ours(self): self.assertEqual(Echo().users("shop builder is adding lift cards", self.PLAN), "")
 
-    def test_so_is_the_beginning_of_one(self): self.assertEqual(Echo().users("shop builder is adding gi", self.PLAN), "")
+    def test_a_word_at_the_end_that_has_only_begun_is_kept(self): self.assertEqual(Echo().users("shop builder is adding gi", self.PLAN), "gi")
+
+    def test_a_different_word_at_either_end_is_theirs(self):
+        for heard, users in (("shop builder is adding gift don't", "don't"), ("shop builder is adding gift close", "close"),
+                             ("close builder is adding gift cards", "close"), ("shop builder is adding lift cards", "")):
+            with self.subTest(heard): self.assertEqual(Echo().users(heard, self.PLAN), users)
+
+    def test_what_changes_everything_is_no_misheard_word(self):
+        """So nothing is cut off up to there, wherever it is."""
+        for word, kept in (("having", False), ("don't", True), ("do not", True), ("never", True), ("not", True), ("no", True), ("stop", True), ("cancel", True), ("wait", True)):
+            with self.subTest(word):
+                heard = REPLY.lower().rstrip(".").replace("adding", word)
+                self.assertEqual(Echo().is_it(heard, REPLY), not kept)
+                self.assertEqual(Echo().without(f"{heard} tell mira", REPLY, 0), f"{heard} tell mira" if kept else "tell mira")
+
+    def test_unless_voice_said_it(self):
+        self.assertEqual(Echo().users("shop builder does not add gift cards", "Shop builder does not add gift cards."), "")
 
     def test_while_nothing_is_listened_to_it_may_be_theirs(self):
         for heard, users in (("shop builder is don't gift cards", "don't"), ("shop builder is adding gift cards never", "never"), ("shop builder is adding gift cards", "")):
@@ -146,6 +170,11 @@ class Users(unittest.TestCase):
                 echo = Echo()
                 echo.came("shop builder is adding lift", self.PLAN)
                 self.assertEqual((echo.odd, echo.misheard(more, self.PLAN)), ("lift", ours))
+
+    def test_but_no_word_that_changes_everything(self):
+        echo = Echo()
+        echo.came("shop builder is adding don't", self.PLAN)
+        self.assertEqual((echo.odd, echo.misheard("cards", self.PLAN)), ("don't", ""))
 
 
 if __name__ == "__main__": unittest.main()

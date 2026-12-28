@@ -907,11 +907,11 @@ jobs:
         run: |
           verify() {
             curl -sf -o /dev/null https://getbuild.ing/healthz &&
-            curl -sf https://getbuild.ing/ | grep -q "Build: know what your coding agents need from you" &&
+            curl -sf https://getbuild.ing/ | grep -F "<title>Build — Build software from anywhere</title>" >/dev/null &&
             curl -sf -o /dev/null https://getbuild.ing/landing/generated/waitlist-boot.js &&
-            curl -sf -o /dev/null https://getbuild.ing/landing/assets/devices/laptop-low.glb &&
-            curl -sf -o /dev/null https://getbuild.ing/landing/assets/devices/scene-01-desktop.webp &&
-            curl -sf -o /dev/null https://getbuild.ing/landing/assets/screens/ui10-editor-macbook.webp &&
+            curl -sf -o /dev/null https://getbuild.ing/landing/generated/day.mp4 &&
+            curl -sf -o /dev/null https://getbuild.ing/landing/generated/day-phone.webp &&
+            curl -sf -o /dev/null https://getbuild.ing/landing/generated/app/review.webp &&
             curl -sf -o /dev/null https://getbuild.ing/docs &&
             curl -sf -o /dev/null https://getbuild.ing/privacy
           }

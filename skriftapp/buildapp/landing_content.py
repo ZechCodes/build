@@ -26,7 +26,7 @@ PRIVACY_PATH = "/privacy"
 
 _CONNECTION_PATHS = """<p>WebRTC encrypts traffic end to end between your app and bridge, including through TURN.</p>
   <p>For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.</p>
-  <p>Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. This option is planned.</p>"""
+  <p>Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>"""
 
 
 def load_content() -> dict[str, Any]:
@@ -65,9 +65,9 @@ def render_docs_body(public_base_url: str, *, build_channel: BuildChannel) -> st
   <h1>Build documentation</h1>
   <section id="setup" aria-labelledby="setup-title">
     <h2 id="setup-title">Set up a host</h2>
-    <p>Install the Build host on the macOS or Linux computer that holds your projects and runs your coding agents. The host installer is public.</p>
+    <p>Install the Build bridge on the computer that holds your projects and runs your coding agents. The bridge runs on Apple silicon and Intel Macs and on Linux (x86-64 or ARM64).</p>
     <p class="install-command"><code>{host_install_command}</code></p>
-    <p>The optional desktop client has a separate public installer:</p>
+    <p>The optional desktop app runs on Apple silicon Macs and on Linux (x86-64 or ARM64).</p>
     <p class="install-command"><code>{desktop_install_command}</code></p>
     <p>Installer downloads are public. Alpha access is required to pair and use a host. Sign in to the app, then pair the host using the code and fingerprint printed by the bridge.</p>
     <a class="primary-action" href="/app/">Open alpha setup</a>

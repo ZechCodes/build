@@ -1916,10 +1916,14 @@ fixed loopback port or a Unix socket. Before each probe and session the bridge
 checks that a socket and its folder belong to its account and are private, then
 verifies the connected peer's UID. Programs under the same account can still
 open it. A list reports names, opaque bindings and readiness observations.
-Discovery probes are opt-in and run at most two one-second checks at a time.
-Start checks the selected provider independently within its five-second setup
-budget. A refused registration invalidates admission while preserving its
-saved binding until the bridge observes removal or a valid endpoint change.
+Checked discovery has a three-second total budget and runs at most two
+one-second probes at a time. It returns completed observations alongside the
+last known state of the remaining services. Start checks the selected provider
+independently within its five-second setup budget. A refused registration
+invalidates admission while preserving its saved binding until the bridge
+observes removal or a valid endpoint change. A binding store fault preserves
+unchanged bindings already known to the running bridge. A new or changed
+service becomes selectable by binding after its association is saved.
 
 The Opening advertises Voice WSS and `voice.services.v1` only to an interactive
 owner with read and write scopes. An empty registry still advertises discovery.

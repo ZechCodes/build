@@ -103,3 +103,28 @@ fn malformed_registrations_only_log_a_fixed_warning() {
         "Voice service registration refused. Check the local voice configuration.\n"
     );
 }
+
+#[test]
+fn a_damaged_binding_store_only_logs_its_fixed_warning() {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let config = bridge("prod", home.path());
+    fs::create_dir_all(&config.state_root).unwrap();
+    let store = config.state_root.join("voice-bindings.json");
+    let marker = b"private-broken-store-marker";
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&store)
+        .unwrap()
+        .write_all(marker)
+        .unwrap();
+    assert_eq!(
+        production_log(home.path()),
+        "Voice service binding store refused. Check voice-bindings.json.\n"
+    );
+    assert_eq!(fs::read(store).unwrap(), marker);
+}

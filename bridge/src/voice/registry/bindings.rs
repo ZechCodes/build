@@ -28,18 +28,22 @@ pub(super) struct Refused;
 pub(super) struct Bindings {
     state_root: PathBuf,
     associations: BTreeMap<String, Association>,
+    /// IDs whose current association was read from or saved to the store.
+    durable: BTreeSet<String>,
     dirty: bool,
 }
 
 impl Bindings {
     pub(super) fn load(state_root: &Path) -> Result<Self, Refused> {
+        let associations = open_root(state_root)?
+            .as_ref()
+            .map(read_document)
+            .transpose()?
+            .unwrap_or_default();
         Ok(Self {
             state_root: state_root.to_owned(),
-            associations: open_root(state_root)?
-                .as_ref()
-                .map(read_document)
-                .transpose()?
-                .unwrap_or_default(),
+            durable: associations.keys().cloned().collect(),
+            associations,
             dirty: false,
         })
     }
@@ -62,8 +66,10 @@ impl Bindings {
             .iter()
             .filter(|(id, _)| !entries.contains_key(*id) && may_exist(id))
             .map(|(id, association)| (id.clone(), association.clone()));
-        let next = accepted.chain(unavailable).collect();
+        let next: BTreeMap<_, _> = accepted.chain(unavailable).collect();
         if self.associations != next {
+            self.durable
+                .retain(|id| self.associations.get(id) == next.get(id));
             self.associations = next;
             self.dirty = true;
         }
@@ -81,10 +87,21 @@ impl Bindings {
             write_document(&directory, &self.associations)?;
             self.dirty = false;
         }
-        Ok(entries
+        self.durable = self.associations.keys().cloned().collect();
+        Ok(self.available(entries))
+    }
+
+    /// A store fault can leave verified associations available while a new or
+    /// changed registration waits for its binding to be written.
+    pub(super) fn available(
+        &self,
+        entries: &BTreeMap<String, VoiceConfig>,
+    ) -> BTreeMap<String, Uuid> {
+        entries
             .keys()
+            .filter(|id| self.durable.contains(*id))
             .map(|id| (id.clone(), self.associations[id].binding))
-            .collect())
+            .collect()
     }
 }
 

@@ -284,6 +284,118 @@ async fn discovery_keeps_its_short_readiness_deadline() {
 }
 
 #[tokio::test]
+async fn checked_list_finishes_with_partial_observations_when_31_services_are_silent() {
+    let root = root();
+    let (fast, provider) = synthetic_provider_with_ready_delay(Duration::ZERO).await;
+    let silent = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    register(root.path(), "alpha", "Fast", fast);
+    for index in 0..31 {
+        register(
+            root.path(),
+            &format!("silent-{index:02}"),
+            "Silent",
+            silent_port,
+        );
+    }
+
+    let service = VoiceService::load(root.path());
+    let before = service.list("epoch", false).await;
+    let checked = timeout(Duration::from_secs(4), service.list("epoch", true))
+        .await
+        .expect("a checked list must finish within the client's four-second budget");
+    assert_eq!(bindings(&checked), bindings(&before));
+    assert!(checked.revision > before.revision);
+    assert_eq!(checked.services[0].state, ServiceState::Ready);
+    let silent_rows = &checked.services[1..];
+    assert!(silent_rows
+        .iter()
+        .any(|row| row.state == ServiceState::NotRunning));
+    assert_eq!(silent_rows.last().unwrap().state, ServiceState::Unchecked);
+    assert!(silent_rows.last().unwrap().checked_at.is_none());
+    provider.abort();
+    assert!(matches!(provider.await, Err(error) if error.is_cancelled()));
+}
+
+#[tokio::test]
+async fn a_binding_store_fault_keeps_unchanged_sessions_but_refuses_new_identities() {
+    for unsafe_mode in [false, true] {
+        let root = root();
+        register(root.path(), "alpha", "Alpha", 18371);
+        register(root.path(), "beta", "Beta", 18372);
+        legacy(root.path(), 18373);
+        let service = VoiceService::load(root.path());
+        let original = service.list("epoch", false).await;
+        let requests = original
+            .services
+            .iter()
+            .map(|row| destination(&row.id, &row.binding))
+            .collect::<Vec<_>>();
+        let active = requests
+            .iter()
+            .map(|request| service.select(Some(request), None).unwrap())
+            .collect::<Vec<_>>();
+        let store = root.path().join("voice-bindings.json");
+        let original_bytes = fs::read(&store).unwrap();
+        let (broken_bytes, broken_mode) = if unsafe_mode {
+            (original_bytes.as_slice(), 0o644)
+        } else {
+            (b"private-broken-store-marker".as_slice(), 0o600)
+        };
+        fs::write(&store, broken_bytes).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(broken_mode)).unwrap();
+
+        let during = service.list("epoch", false).await;
+        assert!(during.registration_error);
+        assert_eq!(bindings(&during), bindings(&original));
+        for (request, selection) in requests.iter().zip(&active) {
+            assert!(selection.ensure_current().is_ok());
+            assert!(service.select(Some(request), None).is_ok());
+        }
+
+        register(root.path(), "alpha", "Moved", 18374);
+        fs::remove_file(root.path().join("voice.d/beta.json")).unwrap();
+        let changed = service.list("epoch", false).await;
+        assert_eq!(bindings(&changed).as_slice(), &bindings(&original)[2..]);
+        for (request, selection) in requests[..2].iter().zip(&active[..2]) {
+            assert!(selection.ensure_current().is_err());
+            assert!(service.select(Some(request), None).is_err());
+        }
+        assert!(active[2].ensure_current().is_ok());
+        register(root.path(), "beta", "Beta", 18372);
+        register(root.path(), "gamma", "New", 18375);
+        assert_eq!(service.list("epoch", false).await, changed);
+        assert_eq!(fs::read(&store).unwrap(), broken_bytes);
+        assert_eq!(
+            fs::metadata(&store).unwrap().permissions().mode() & 0o777,
+            broken_mode
+        );
+
+        let cold = VoiceService::load(root.path())
+            .list("new-epoch", false)
+            .await;
+        assert!(cold.registration_error);
+        assert!(cold.services.is_empty());
+        assert_eq!(fs::read(&store).unwrap(), broken_bytes);
+
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&store, &original_bytes).unwrap();
+        let recovered = service.list("epoch", false).await;
+        assert!(!recovered.registration_error);
+        assert_eq!(recovered.services.len(), 4);
+        assert_eq!(recovered.services[3].binding, original.services[2].binding);
+        for request in &requests[..2] {
+            assert!(matches!(
+                service.select(Some(request), None),
+                Err(VoiceRefusal::DestinationChanged)
+            ));
+        }
+    }
+}
+
+#[tokio::test]
 async fn reloads_empty_and_partial_registries_and_pins_each_identity() {
     let root = root();
     let service = VoiceService::load(root.path());

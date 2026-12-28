@@ -619,11 +619,11 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const pageFiles = readJson(`${apiDirectory}history/verbs-3.80.json`);
     expect(pageFiles.api_version).toBe("3.80.0");
     expect(pageFiles.capabilities).toEqual(commentReads.capabilities);
-    const voice = readJson(`${apiDirectory}history/verbs-3.81.json`);
-    expect(voice.api_version).toBe("3.81.0");
+    const scopedVoice = readJson(`${apiDirectory}history/verbs-3.81.json`);
+    expect(scopedVoice.api_version).toBe("3.81.0");
     expect(manifest.api_version).toBe("3.82.0");
-    expect(manifest.verbs).toEqual(voice.verbs);
-    expect(manifest.capabilities).toEqual(voice.capabilities);
+    expect(manifest.verbs).toEqual(scopedVoice.verbs);
+    expect(manifest.capabilities).toEqual(scopedVoice.capabilities);
     expect(manifest.verbs).toEqual([...pageFiles.verbs, "voice.services.list"].sort());
     expect(manifest.capabilities).toEqual(pageFiles.capabilities);
     expect(hello.result.capabilities).toEqual([...manifest.capabilities, "alerts.snooze", "alerts.unsnooze"].sort());

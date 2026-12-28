@@ -197,6 +197,30 @@ async function expectIconSizes(icons, count) {
 const headerBoxes = head => head.locator(".inbox-title, .inbox-views label, button:visible")
   .evaluateAll(controls => controls.map(el => el.getBoundingClientRect().toJSON()));
 
+async function expectGroupingPill(views, mobile) {
+  const track = await views.boundingBox();
+  expect(track.height).toBe(mobile ? 26 : 22);
+  expect(track.width / 2).toBeGreaterThan(track.height);
+  const shape = await views.evaluate(el => {
+    const thumb = getComputedStyle(el, "::before");
+    return { trackRadius: parseFloat(getComputedStyle(el).borderRadius),
+      thumbRadius: parseFloat(thumb.borderRadius), inset: thumb.borderTopWidth };
+  });
+  expect(Math.min(shape.trackRadius, shape.thumbRadius)).toBeGreaterThanOrEqual(track.height / 2);
+  expect(shape.inset).toBe("2px");
+  for (const [index, label] of (await views.locator("label").all()).entries()) {
+    const icon = await label.locator("svg").boundingBox();
+    expect([icon.width, icon.height]).toEqual([14, 14]);
+    expect(icon.x + icon.width / 2).toBe(track.x + track.width * (index ? 0.75 : 0.25));
+    expect(icon.y + icon.height / 2).toBe(track.y + track.height / 2);
+    // The transparent area above and below the pill still takes a press.
+    expect(await label.evaluate(el => {
+      const { left, top, bottom, width } = el.getBoundingClientRect();
+      return [top + 1, bottom - 1].every(y => document.elementFromPoint(left + width / 2, y) === el.control);
+    })).toBe(true);
+  }
+}
+
 it.each([1280, 390, 360, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
   const mobile = width < 900;
   const controlGap = width <= 350 ? 2 : 4;
@@ -222,7 +246,8 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     expect(await status.isChecked()).toBe(true);
     expect(await project.isChecked()).toBe(false);
     expect(await head.locator(".inbox-title").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    const thumb = () => head.locator(".inbox-views").evaluate(el => {
+    const views = head.locator(".inbox-views");
+    const thumb = () => views.evaluate(el => {
       const style = getComputedStyle(el, "::before");
       return { property: style.transitionProperty, offset: new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).m41 };
     });
@@ -232,6 +257,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     const [title, byStatus, byProject, filterBox] = before;
     expect(byStatus.height).toBe(filterBox.height);
     expect(byProject.height).toBe(filterBox.height);
+    await expectGroupingPill(views, mobile);
     const bounds = await head.boundingBox();
     expect(title.left).toBeGreaterThanOrEqual(bounds.x);
     for (const [index, box] of before.entries()) {
@@ -247,6 +273,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     await build.locator(".conversation-heading").waitFor({ timeout: 5000 });
     expect(await project.isChecked()).toBe(true);
     expect(await project.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await views.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe("none");
     await expect.poll(async () => (await thumb()).offset).toBe(byStatus.width);
     expect(await head.locator(".inbox-title").innerText()).toBe("Inbox");
     expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");

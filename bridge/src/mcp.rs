@@ -306,8 +306,8 @@ pub enum BridgeAction {
         reason: Option<String>,
     },
     /// Every harness this bridge can run, with its models and efforts, and
-    /// which of them are installed here. The lookup an agent asked for a model
-    /// by name reads.
+    /// which of them are installed here. Dynamic offers, when present, carry
+    /// their own discovery and provider availability under dynamic_harnesses.
     ListHarnesses,
     /// Every project on this device. Router only.
     ListProjects,
@@ -5400,6 +5400,23 @@ mod tests {
             Some(BridgeAction::AddWorkspaceAgent { ref workspace_id, ref harness, model: None, effort: None, name: Some(ref name), .. })
                 if workspace_id == "ws-1" && harness.as_deref() == Some("codex") && name == "Flaky test fixer"
         ));
+    }
+
+    #[test]
+    fn subagent_arguments_preserve_a_dynamic_selection_across_the_mcp_boundary() {
+        let args = json!({
+            "workspace_id": "ws-1", "name": "Fixture agent",
+            "harness": "opencode", "model": "mock/org/mock:model", "effort": "meditative",
+        });
+        let action = project_call("add_workspace_agent", &args.to_string())
+            .action
+            .unwrap();
+        let encoded = serde_json::to_value(action).unwrap();
+        let decoded: BridgeAction = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), encoded);
+        for field in ["harness", "model", "effort"] {
+            assert_eq!(encoded[field], args[field]);
+        }
     }
 
     /// Nor does one say where a workspace is stored: that is the operator's to

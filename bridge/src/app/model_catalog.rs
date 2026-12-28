@@ -86,7 +86,7 @@ pub(in crate::app) fn harness_table_from(
             (role.wire_id().to_string(), json!(filled))
         })
         .collect::<serde_json::Map<_, _>>();
-    json!({
+    let mut table = json!({
         "harnesses": models::provider_catalogs_from(readings),
         "default_harness": default_harness,
         "roles": crate::models::AgentRole::ALL
@@ -99,7 +99,12 @@ pub(in crate::app) fn harness_table_from(
         "role_models": role_models,
         // And which model answers each role right now.
         "roles_in_effect": by_role,
-    })
+    });
+    let dynamic = readings.dynamic_catalog_snapshot();
+    if !dynamic.is_empty() {
+        table["dynamic_harnesses"] = json!(*dynamic);
+    }
+    table
 }
 
 fn role_model_from<'a>(

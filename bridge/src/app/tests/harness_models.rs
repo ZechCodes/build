@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn dynamic_catalog_is_an_explicit_models_list_opt_in() {
+    let (dir, repo) = init_repo();
+    let mut state = AppState::new(repo, dir.path().join("wt"), "main", true, "/tmp/m.sock")
+        .with_cli_readings(crate::harness::installed::Readings::inert());
+    let legacy = state.handle(req("models.list", json!({})));
+    assert_eq!(legacy["ok"], true);
+    assert!(legacy["result"].get("dynamic_harnesses").is_none());
+    assert_eq!(
+        state.handle(req("models.list", json!({"include_dynamic": false}))),
+        legacy
+    );
+    let mut opted_in = legacy;
+    opted_in["result"]["dynamic_harnesses"] = json!([]);
+    assert_eq!(
+        state.handle(req("models.list", json!({"include_dynamic": true}))),
+        opted_in
+    );
+    assert_eq!(
+        state.handle(req("models.list", json!({"include_dynamic": "true"})))["error_code"],
+        "invalid_params"
+    );
+    for harness in ["opencode", "pi_rpc"] {
+        let result = state.handle(req("settings.set", json!({"default_harness": harness})));
+        assert_eq!(result["ok"], false);
+    }
+    assert_eq!(
+        state.handle(req("models.list", json!({})))["result"]["default_provider"],
+        "claude_adk"
+    );
+}
+
+#[test]
 #[allow(clippy::cognitive_complexity)] // ratchet: models_list_serves_the_catalog_and_effort_levels is at 16, threshold 15 — bring it under, then remove
 fn models_list_serves_the_catalog_and_effort_levels() {
     let (dir, repo) = init_repo();

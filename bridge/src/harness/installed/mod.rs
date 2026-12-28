@@ -26,7 +26,10 @@ use arc_swap::ArcSwap;
 use semver::Version;
 use tokio::sync::watch;
 
-use crate::harness::{harness_for, Harness};
+use crate::harness::{
+    dynamic_catalog::{DynamicCatalog, DynamicOffer},
+    harness_for, Harness,
+};
 use crate::models::{AgentProvider, ModelChoice};
 
 mod catalog;
@@ -249,6 +252,7 @@ impl Drop for PendingCheck {
 pub struct Readings {
     entries: Mutex<HashMap<&'static str, Entry>>,
     catalog: ArcSwap<Vec<crate::models::ProviderCatalog>>,
+    dynamic_catalog: ArcSwap<DynamicCatalog>,
     ttl: Duration,
     schedule: Option<Scheduler>,
     now: Clock,
@@ -312,6 +316,7 @@ impl Readings {
         Arc::new(Self {
             entries: Mutex::new(HashMap::new()),
             catalog: ArcSwap::from_pointee(catalog::initial()),
+            dynamic_catalog: ArcSwap::from_pointee(DynamicCatalog::default()),
             ttl,
             schedule,
             now,
@@ -453,6 +458,28 @@ impl Readings {
     /// Published catalogs without a probe, filesystem observation or reader lock.
     pub fn catalog_snapshot(&self) -> Arc<Vec<crate::models::ProviderCatalog>> {
         self.catalog.load_full()
+    }
+
+    pub fn dynamic_catalog_snapshot(&self) -> Arc<DynamicCatalog> {
+        self.dynamic_catalog.load_full()
+    }
+
+    /// Publish a complete observation for one harness. Reads and validations
+    /// keep using their immutable snapshot while a producer replaces it.
+    /// Each adapter owns the ordering of observations for its harness.
+    pub fn publish_dynamic_offer(&self, offer: DynamicOffer) {
+        let offer = offer.sanitized();
+        let previous = self.dynamic_catalog.rcu(|catalog| {
+            if catalog.offer(offer.id) == Some(&offer) {
+                return Arc::clone(catalog);
+            }
+            let mut next = (**catalog).clone();
+            next.replace(offer.clone());
+            Arc::new(next)
+        });
+        if previous.offer(offer.id) != Some(&offer) {
+            self.changed.send_modify(|count| *count += 1);
+        }
     }
 
     /// A client was answered with the published catalog: ask again behind it

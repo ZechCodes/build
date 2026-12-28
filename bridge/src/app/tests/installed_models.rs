@@ -193,6 +193,46 @@ async fn next_models_changed(
 }
 
 #[tokio::test]
+async fn dynamic_catalog_uses_the_existing_push_and_harness_projection() {
+    let (dir, repo) = init_repo();
+    let readings = Readings::inert();
+    let state = qa_state(&repo, dir.path())
+        .with_cli_readings(readings.clone())
+        .shared();
+    let handler = AppState::handler(state.clone());
+    let (session, mut rx, key) = SessionSender::observable("dynamic-catalog");
+    handler.call(session.clone(), req("session.hello", json!({})));
+    let legacy = handler.call(session.clone(), req("models.list", json!({})));
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../fixtures/api/v1/models.list.json")).unwrap();
+    let offer: crate::harness::dynamic_catalog::DynamicOffer =
+        serde_json::from_value(fixture["dynamic_catalog"]["dynamic_harnesses"][0].clone()).unwrap();
+    readings.publish_dynamic_offer(offer.clone());
+    assert_eq!(
+        next_models_changed(&mut rx, &key, Duration::from_secs(5)).await,
+        Some(json!({"type": "models.changed", "bridge_epoch": session.bridge_epoch()}))
+    );
+    assert_eq!(
+        handler.call(session.clone(), req("models.list", json!({})))["result"],
+        legacy["result"]
+    );
+    let expanded = handler.call(
+        session,
+        req("models.list", json!({"include_dynamic": true})),
+    );
+    let expected = json!([offer]);
+    assert_eq!(expanded["result"]["dynamic_harnesses"], expected);
+    assert_eq!(
+        state.lock().unwrap().harness_table()["dynamic_harnesses"],
+        expected
+    );
+    let mut revisions = readings.changes();
+    revisions.mark_unchanged();
+    readings.publish_dynamic_offer(offer);
+    assert!(!revisions.has_changed().unwrap());
+}
+
+#[tokio::test]
 async fn a_greeted_session_hears_when_an_installed_cli_changes() {
     let (dir, repo) = init_repo();
     let clis = InstalledClis::leaked("2.1.280");

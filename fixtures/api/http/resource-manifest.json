@@ -1791,7 +1791,7 @@
       "requires_events": false,
       "contract": {
         "source": "bridge/src/api/v1/board.rs",
-        "params": "NoParams",
+        "params": "ModelsListParams",
         "result": "ModelsListResult"
       }
     },

@@ -131,7 +131,66 @@
     "capability": "models.audioInput",
     "note": "True on a model that a recording sent to its agent reaches as sound: the installed CLI lists it with audio input and Build has verified the route. Absent on every other model, whose agent is told the file's name and path only."
   },
+  "dynamic_catalog": {
+    "since": "3.82.0",
+    "capability": "models.dynamicCatalog",
+    "advertised": false,
+    "params": { "include_dynamic": true },
+    "http_accept": "application/json; build-model-catalog=dynamic",
+    "dynamic_harnesses": [
+      {
+        "id": "opencode",
+        "label": "OpenCode",
+        "discovery": { "state": "ready" },
+        "providers": [
+          {
+            "id": "mock",
+            "label": "Mock Provider",
+            "availability": "available",
+            "auth": "signed_in",
+            "models": [
+              {
+                "id": "mock/org/mock:model",
+                "label": "Mock Model",
+                "context_window": 128000,
+                "efforts": ["minimal", "meditative"]
+              },
+              { "id": "mock/plain", "label": "Plain Model", "efforts": [] }
+            ]
+          },
+          {
+            "id": "local",
+            "label": "Local or Free",
+            "availability": "available",
+            "auth": "not_required",
+            "models": [{ "id": "local/free", "label": "Free Model", "efforts": [] }]
+          },
+          {
+            "id": "private",
+            "label": "Private Provider",
+            "availability": "unavailable",
+            "auth": "signed_out",
+            "models": []
+          },
+          {
+            "id": "pending",
+            "label": "Pending Provider",
+            "availability": "unknown",
+            "auth": "unknown",
+            "models": []
+          }
+        ]
+      },
+      {
+        "id": "pi_rpc",
+        "label": "Pi",
+        "discovery": { "state": "error", "code": "timed_out" },
+        "providers": []
+      }
+    ]
+  },
   "errors": [
+    "invalid_params",
     "internal"
   ]
 }

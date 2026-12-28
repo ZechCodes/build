@@ -2517,7 +2517,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.81.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.82.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
+  The bridge withholds `models.dynamicCatalog` until a dynamic harness ships.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
   HTTPS Openings and greeted peers (#2042). The optional
   `voice_services_list` HTTP operation reads the local registry. Clients
@@ -6996,6 +6998,59 @@ snapshot's `refresh.completed` reaches `request` when that observation is in.
 The SPA routes the push per device whether or not change subscriptions are
 armed (`spa/src/core/harnessInventoryEvents.js`). Controls and evidence:
 `planning/v2/Harness Authentication Security Checklist.md`.
+
+#### Dynamic model catalog (#2059)
+
+A client checks for `models.dynamicCatalog` in the device greeting or HTTP
+Opening before requesting the extension. Pass `{"include_dynamic":true}` to
+`models.list`. On HTTPS, send
+`Accept: application/json; build-model-catalog=dynamic` on
+`GET /v1/models`. This exact header value requests the same extension.
+The reply is ordinary JSON. With opt-in the reply includes
+`dynamic_harnesses`, which is empty until a producer publishes an offer.
+With omission or `false`, the legacy catalog has the same fields as before.
+The HTTPS resource path, operation ID and JSON body rules stay the same.
+
+Each entry in `dynamic_harnesses` has `id` (`opencode` or `pi_rpc`),
+`label`, `discovery` and `providers`. Discovery is
+`{"state":"loading"}`, `{"state":"ready"}` or
+`{"state":"error","code":"timed_out"}`. Error codes are `unavailable`,
+`unsupported_version`, `timed_out` and `failed`. A provider has `id`,
+`label`, `availability` (`unknown`, `available`, `unavailable`),
+`auth` (`unknown`, `signed_in`, `signed_out`, `not_required`), and
+`models`. Use `not_required` for a free or local provider that needs no
+login. Each model has the exact `id` combining provider and model, a
+`label`, optional positive `context_window` in tokens, and that model's
+exact `efforts` array. An empty array offers no explicit effort.
+Provider and model labels are untrusted display text.
+
+The harness identity occupies the existing `provider` setting or MCP
+`harness` argument. The `model` field carries the full `provider/model`
+ID. Split it on the first slash, preserving case and the entire suffix,
+including any further slashes and colons. The fixture uses
+`mock/org/mock:model`. Each ID segment starts with an ASCII letter or digit.
+Provider and effort IDs also allow `-`, `.` and `_`. Model segments allow
+those characters plus `:` and `+`. Dynamic selection requires an exact model, ready
+discovery, an available provider and any explicit effort on that model.
+A known sign-out refuses selection. A refusal leaves the saved selection
+available for retry or change. The contract does not widen static model IDs.
+
+`harness::installed::Readings` owns the device snapshot. A producer
+publishes a complete observation for its harness, including any transition
+back to loading or an error. Producers order their own observations.
+The bridge bounds and deduplicates the allowlisted data at publication and
+uses the existing content-free `models.changed` invalidation. An identical
+sanitized observation sends no change. MCP `list_harnesses` adds the same
+`dynamic_harnesses` array when at least one observation exists.
+
+The wire and snapshot are exercised with synthetic offers. The adapter
+slices register and run each harness, supply bounded discovery and login
+observations, and connect selection validation to settings, role resolution
+and dispatch. The picker slice uses the advertised capability and opts in
+through its carrier. Terminal `pi` still uses its existing identity and
+startup. See the
+[dynamic catalog security checklist](planning/v2/Dynamic%20Model%20Catalog%20Security%20Checklist.md)
+for the publication bounds and evidence.
 
 ### Messages to agents
 

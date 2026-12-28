@@ -11716,7 +11716,7 @@
         "x-build-method": "models.list",
         "x-build-contract": {
           "source": "bridge/src/api/v1/board.rs",
-          "params": "NoParams",
+          "params": "ModelsListParams",
           "result": "ModelsListResult",
           "fixture": "fixtures/api/v1/models.list.json"
         },
@@ -19004,7 +19004,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.81.0",
+                        "api_version": "3.82.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",

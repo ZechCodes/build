@@ -166,7 +166,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
             SettingsSetParams,
             SettingsResult
         ),
-        v1_method!("models.list", models_list, NoParams, ModelsListResult),
+        v1_method!(
+            "models.list",
+            models_list,
+            ModelsListParams,
+            ModelsListResult
+        ),
         v1_method!("user.present", user_present, NoParams, UserPresent),
     ]
 }
@@ -177,6 +182,12 @@ pub fn methods() -> &'static [(&'static str, Handler)] {
 pub struct SetCompactionParams {
     pub project_id: String,
     pub compaction_thresholds: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct ModelsListParams {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_dynamic: bool,
 }
 
 /// What `user.present` answers: the user's session after the arrival, the
@@ -1228,6 +1239,8 @@ pub struct ModelsListResult {
     pub role_models: Vec<RoleModelView>,
     pub agent_modes: AgentModesView,
     pub providers: Vec<ProviderCatalog>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_harnesses: Option<Vec<crate::harness::dynamic_catalog::DynamicOffer>>,
 }
 
 // ----------------------------------------------------------------- codes ---
@@ -1464,9 +1477,9 @@ fn settings_set(
 
 fn models_list(
     app: &mut AppState,
-    _params: NoParams,
+    params: ModelsListParams,
 ) -> Result<Answer<ModelsListResult>, ApiError> {
-    let listed = app.models_list();
+    let listed = app.models_list(params.include_dynamic);
     app.models_were_listed();
     answer(Ok(listed))
 }

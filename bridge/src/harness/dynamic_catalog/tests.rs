@@ -1,0 +1,193 @@
+use super::*;
+use crate::harness::installed::Readings;
+use crate::models::{AgentProvider, ModelChoice};
+use serde_json::{json, Value};
+
+fn fixture_offers() -> Value {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../fixtures/api/v1/models.list.json")).unwrap();
+    fixture["dynamic_catalog"]["dynamic_harnesses"].clone()
+}
+
+#[test]
+fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
+    let id = "mock/org/mock:model";
+    let expected = DynamicModelId {
+        provider: "mock",
+        model: "org/mock:model",
+    };
+    assert_eq!(DynamicModelId::parse(id), Some(expected));
+    let long = format!("mock/org/{}", "M".repeat(MAX_ID - "mock/org/".len()));
+    assert_eq!(DynamicModelId::parse(&long).unwrap().model, &long[5..]);
+    assert_eq!(DynamicModelId::parse(&format!("{long}x")), None);
+    for invalid in [
+        "",
+        "mock",
+        "/model",
+        "mock/",
+        "mock//model",
+        "mock/../model",
+        "mock/-flag",
+        "mo:ck/model",
+        "mock/ model",
+        "mock/one/mödel",
+        "mock/model\n",
+        "mock/model?key",
+    ] {
+        assert_eq!(DynamicModelId::parse(invalid), None, "{invalid:?}");
+    }
+    for provider in AgentProvider::ALL {
+        for model in [id, &long] {
+            assert!(
+                ModelChoice {
+                    provider,
+                    model: Some(model.into()),
+                    effort: None
+                }
+                .validate()
+                .is_err(),
+                "{provider:?} accepted {model}"
+            );
+        }
+    }
+    assert!(AgentProvider::from_wire("opencode").is_none());
+    assert!(AgentProvider::from_wire("pi_rpc").is_none());
+}
+
+#[test]
+fn dynamic_catalog_distinguishes_missing_choices_from_effort_and_provider_state() {
+    use DynamicHarness::{OpenCode, PiRpc};
+    use SelectionError::*;
+
+    let readings = Readings::inert();
+    for offer in serde_json::from_value::<Vec<DynamicOffer>>(fixture_offers()).unwrap() {
+        readings.publish_dynamic_offer(offer);
+    }
+    let catalog = readings.dynamic_catalog_snapshot();
+    let model = "mock/org/mock:model";
+    let selection = |id, effort| catalog.validate_selection(OpenCode, id, effort);
+    assert_eq!(selection(model, Some("meditative")).unwrap().id, model);
+    assert_eq!(selection("local/free", None).unwrap().id, "local/free");
+    assert_eq!(selection("mock/missing", None), Err(MissingModel));
+    assert_eq!(selection("missing/provider-model", None), Err(MissingModel));
+    assert_eq!(
+        selection("mock/plain", Some("meditative")),
+        Err(InvalidEffort)
+    );
+    assert_eq!(selection(model, Some("MEDItative")), Err(InvalidEffort));
+    assert_eq!(selection(model, Some("--flag")), Err(InvalidEffort));
+    assert_eq!(selection("mock", None), Err(InvalidModel));
+    assert_eq!(selection("private/model", None), Err(SignedOut));
+    assert_eq!(selection("pending/model", None), Err(ProviderUnavailable));
+    assert_eq!(
+        catalog.validate_selection(PiRpc, model, None),
+        Err(DiscoveryUnavailable)
+    );
+
+    let mut pi = catalog.offer(OpenCode).unwrap().clone();
+    pi.id = PiRpc;
+    pi.discovery = Discovery::Loading;
+    readings.publish_dynamic_offer(pi.clone());
+    assert_eq!(
+        readings
+            .dynamic_catalog_snapshot()
+            .validate_selection(PiRpc, model, None),
+        Err(DiscoveryUnavailable)
+    );
+    pi.discovery = Discovery::Ready;
+    pi.providers[0].models[0].efforts = vec!["off".into()];
+    readings.publish_dynamic_offer(pi);
+    let ready = readings.dynamic_catalog_snapshot();
+    assert_eq!(
+        ready
+            .validate_selection(PiRpc, model, Some("off"))
+            .unwrap()
+            .id,
+        model
+    );
+    assert_eq!(
+        ready.validate_selection(PiRpc, model, Some("meditative")),
+        Err(InvalidEffort)
+    );
+
+    let mut next = catalog.offer(OpenCode).unwrap().clone();
+    next.providers[0].models.remove(0);
+    readings.publish_dynamic_offer(next);
+    let saved = (OpenCode, model, Some("meditative"));
+    assert_eq!(
+        readings
+            .dynamic_catalog_snapshot()
+            .validate_selection(saved.0, saved.1, saved.2),
+        Err(MissingModel),
+    );
+    assert_eq!(selection(saved.1, saved.2).unwrap().id, saved.1);
+}
+
+#[test]
+fn dynamic_catalog_exports_only_typed_metadata() {
+    let offers = fixture_offers();
+    let mut raw = offers[0].clone();
+    raw["settings"] = json!({"login": "fixture-config-sentinel"});
+    raw["providers"][0]["headers"] = json!({"authorization": "fixture-header-sentinel"});
+    raw["providers"][0]["models"][0]["token"] = json!("fixture-model-sentinel");
+    raw["providers"][0]["credentials"] = json!({"access": "fixture-auth-sentinel"});
+    let mut failed = offers[1].clone();
+    failed["discovery"]["message"] = json!("fixture-diagnostic-sentinel");
+    let readings = Readings::inert();
+    readings.publish_dynamic_offer(serde_json::from_value(raw).unwrap());
+    readings.publish_dynamic_offer(serde_json::from_value(failed).unwrap());
+    assert_eq!(json!(*readings.dynamic_catalog_snapshot()), offers);
+}
+
+#[test]
+fn dynamic_catalog_caps_rows_and_fields_and_drops_mismatched_ids() {
+    let make_model = |id: String| DynamicModel {
+        id,
+        label: "oversized".repeat(MAX_LABEL),
+        context_window: Some(MAX_CONTEXT_WINDOW + 1),
+        efforts: ["--flag".into(), "a".repeat(MAX_SHORT_ID + 1)]
+            .into_iter()
+            .chain((0..MAX_EFFORTS).map(|i| format!("effort-{i}")))
+            .collect(),
+    };
+    let make_provider = |id: String| DynamicProvider {
+        id,
+        label: "header\nlabel".into(),
+        availability: Availability::Available,
+        auth: Auth::NotRequired,
+        models: Vec::new(),
+    };
+    let mut first = make_provider("mock".into());
+    first.models = [
+        make_model("other/one".into()),
+        make_model("mock/model-0".into()),
+    ]
+    .into_iter()
+    .chain((0..MAX_MODELS + 1).map(|i| make_model(format!("mock/model-{i}"))))
+    .collect();
+    let mut providers = vec![first, make_provider("mock".into())];
+    providers.extend((0..MAX_PROVIDERS).map(|i| make_provider(format!("mock-{i}"))));
+    providers
+        .last_mut()
+        .unwrap()
+        .models
+        .push(make_model("mock-31/late".into()));
+    let sanitized = DynamicOffer {
+        id: DynamicHarness::OpenCode,
+        label: "untrusted label".into(),
+        discovery: Discovery::Ready,
+        providers,
+    }
+    .sanitized();
+    assert_eq!(sanitized.label, "OpenCode");
+    assert_eq!(sanitized.providers.len(), MAX_PROVIDERS - 1);
+    let provider = &sanitized.providers[0];
+    assert_eq!(provider.label, "mock");
+    assert_eq!(provider.models.len(), MAX_MODELS - 2);
+    let model = &provider.models[0];
+    assert_eq!(model.id, "mock/model-0");
+    assert_eq!(model.label, model.id);
+    assert_eq!(model.context_window, None);
+    assert_eq!(model.efforts.len(), MAX_EFFORTS - 2);
+    assert_eq!(model.efforts[0], "effort-0");
+}

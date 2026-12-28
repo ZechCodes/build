@@ -159,11 +159,19 @@ async function checkJourney(page, width) {
     const box = await link.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
       name + " fits the reading position at " + width);
+    if (name === "editor" && width > 760) {
+      const copy = await page.locator(".work-intro").boundingBox();
+      assert.ok(copy.x + copy.width < box.x, "keep workspace copy clear of the editor");
+    }
+    if (name === "terminal" && width === 390) {
+      assert.ok(box.width > 310, "zoom into the phone console for the test output");
+    }
     assert.ok(await link.evaluate(el => {
       const { x, y, width, height } = el.getBoundingClientRect();
       return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     }), name + " can be enlarged");
   }
+  assert.equal(await page.locator("[data-current]").count(), 1, "no previous chapter behind the question");
   await page.locator(".answer input:checked").press("ArrowLeft");
   await visit(page, 2.65);
   assert.ok(await page.locator(".answer input").first().isChecked(), "keep a manual selection");

@@ -16,11 +16,16 @@ export function journey(scene, signal, jump) {
   const voice = find(".conversation");
   const bench = find(".bench");
   const code = find(".code");
+  const signalRings = document.createElement("div");
+  signalRings.className = "signal";
+  signalRings.setAttribute("aria-hidden", "true");
+  stage.append(signalRings);
+  const rings = Array.from({ length: 3 }, () => signalRings.appendChild(document.createElement("i")));
   const wave = find(".wave");
   const bars = Array.from({ length: 51 }, () => wave.appendChild(document.createElement("i")));
   const lines = [...find(".exchange").children];
   const styled = new Set();
-  let phone, origin, last;
+  let phone, origin, last, magnification;
 
   function paint(el, transform, opacity = 1) {
     styled.add(el);
@@ -68,6 +73,9 @@ export function journey(scene, signal, jump) {
   function measure() {
     last = undefined;
     phone = stage.clientWidth <= 760;
+    const workspace = find(".workspace");
+    magnification = phone ? Math.min(1.27, .88 * stage.clientWidth / workspace.offsetWidth,
+      .93 * stage.clientHeight / workspace.offsetHeight) - 1 : 0;
     const panel = find(".dashboard");
     const top = find(".tasks").offsetTop + find(".tasks .screens").offsetTop;
     // The #208 row in the two native Tasks layouts.
@@ -105,13 +113,29 @@ export function journey(scene, signal, jump) {
     answer.style.setProperty("--sent", ease(p, 2.39, 2.56));
   }
 
+  // The sent answer ripples out into the microphone's waveform.
+  function echo(p) {
+    const travel = ease(p, 2.72, 3.23);
+    const x = phone ? -16 : 17;
+    const y = phone ? 36 : 29;
+    paint(signalRings, `translate3d(${x * (1 - travel)}vw,${y * (1 - travel)}svh,0)`,
+      ease(p, 2.72, 2.94) * (1 - ease(p, 3.16, 3.44)));
+    rings.forEach((ring, i) => {
+      const t = ramp(p, 2.72 + i * .061, 3.32 + i * .061);
+      ring.style.transform = `scale(${.04 + 3 * t})`;
+    });
+  }
+
   function speak(p) {
     const enter = ease(p, 2.78, 3.51);
     const exit = ease(p, 4.75, 5.32);
     const active = ramp(p, 3.44, 4.67) * 4;
-    paint(voice, `translateY(${(1 - enter) * 58 - exit * 67}%)`,
-      ease(p, 3.06, 3.48) * (1 - ease(p, 4.75, 5.13)));
-    paint(find(".sound"), `scale(${.42 + .58 * enter + .8 * exit})`);
+    paint(voice, `translateY(${(1 - enter) * 48 - exit * 28}%)`,
+      ease(p, 3.05, 3.48) * (1 - ease(p, 5.04, 5.32)));
+    paint(find(".voice-intro"), `translateY(${-100 * exit}%)`, 1 - ease(p, 4.75, 5.05));
+    paint(find(".aside"), "none", 1 - ease(p, 4.75, 4.96));
+    paint(find(".sound"), `scale(${.42 + .58 * enter + .47 * exit})`);
+    paint(find(".voice"), `scaleY(${1 - exit})`, 1 - ease(p, 4.82, 5.15));
     lines.forEach((line, i) => {
       const turn = Math.floor(i / 2);
       const spoken = ease(active, turn - .15, turn + .38);
@@ -131,8 +155,11 @@ export function journey(scene, signal, jump) {
     const pair = ease(p, 6.75, 7.08);
     const out = ease(p, 7.34, 8.04);
     paint(bench, `translateX(${-out * 100}%)`, ease(p, 5.05, 5.41));
+    const consoleZoom = ease(p, 5.7, 5.99) * (1 - pair);
+    if (phone) paint(find(".work-intro"), `translateY(${-110 * consoleZoom}%)`, 1 - consoleZoom);
+    else find(".work-intro").removeAttribute("style");
     paint(find(".workspace"), `translateY(${(1 - enter) * 65 - (phone ? 59 : 0) * pair}%)
-      scale(${.7 + enter * .3 - (phone ? .42 : 0) * pair})`, phone ? 1 - pair : 1);
+      scale(${.7 + enter * .3 + magnification * consoleZoom - (phone ? .42 : 0) * pair})`, phone ? 1 - pair : 1);
     find(".pair").style.pointerEvents = pair > .5 ? "" : "none";
     paint(find(".pair"), `translateY(${(1 - pair) * 48}%)`, pair);
     select(".workspace", p < 5.83 ? 0 : 1);
@@ -177,6 +204,8 @@ export function journey(scene, signal, jump) {
     }
     if (section(walk, p > .12 && p < 3.41)) trail(p);
     else row.style.opacity = 0;
+    signalRings.hidden = p < 2.72 || p > 3.44;
+    if (!signalRings.hidden) echo(p);
     if (section(voice, p > 2.78 && p < 5.32)) speak(p);
     if (section(bench, p > 4.8 && p < 8.04)) work(p);
     if (section(code, p > 7.35)) review(p);
@@ -184,6 +213,7 @@ export function journey(scene, signal, jump) {
 
   function clear() {
     wave.replaceChildren();
+    signalRings.remove();
     for (const el of [walk, voice, bench, code]) el.removeAttribute("data-current");
     for (const el of manual) el.removeAttribute("data-manual");
     for (const el of lines) el.removeAttribute("data-speaking");

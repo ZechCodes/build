@@ -50,3 +50,27 @@ it("leads to the invite waitlist and scopes connection privacy", () => {
   assert.match(html, /For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends/);
   assert.match(html, /Cloudflare can read your code, prompts and terminal traffic on this connection/);
 });
+
+it("ships the phone layouts and describes access on each platform", () => {
+  for (const name of ["board", "dashboard", "project", "review", "editor"]) {
+    assert.ok(html.includes(`/${name}-phone.webp`), name);
+  }
+  assert.match(html, /off by default/i);
+  assert.match(html, /Apple silicon/);
+  assert.match(html, /Intel/);
+  assert.match(html, /To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it\./);
+});
+
+it("keeps the first paint small and ships only the current homepage", () => {
+  const directory = new URL("generated/", landing);
+  for (const name of ["lab", "hero-boot.js", "film-boot.js"]) {
+    assert.equal(existsSync(new URL(name, directory)), false, name);
+  }
+  for (const [name, limit] of Object.entries({
+    "day-phone.webp": 60000, "day.webp": 100000,
+    "day-phone.mp4": 1800000, "day.mp4": 3000000,
+  })) {
+    const size = readFileSync(new URL(name, directory)).length;
+    assert.ok(size > 0 && size < limit, `${name} is ${size} bytes`);
+  }
+});

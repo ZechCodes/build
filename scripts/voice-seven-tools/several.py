@@ -72,11 +72,12 @@ def unique(agents):
 def without(agents, others): return [agent for agent in agents if not any(agent.is_one(one) for one in others)]
 
 
-def how_it_went(told, unsure, left, more=0):
+def how_it_went(told, unsure, left, more=0, declined=()):
     """`more`: how many others there are that Dory hasn't seen."""
-    if not told and not unsure: return "I haven't sent that to anyone yet."
+    if not told and not unsure and not declined: return "I haven't sent that to anyone yet."
     parts = [f"I've sent that to {listed(told) if len(told) <= MOST_NAMES else counted(len(told), 'agent')}."] if told else []
     if unsure: parts.append(f"I'm not sure whether it reached {listed(unsure, 'or')}.")
+    if declined: parts.append(f"You declined the message to {listed(declined)}.")
     if left: parts.append(f"I haven't told {listed(left, 'or') if len(left) + more <= MOST_NAMES else counted(len(left) + more, 'other')}.")
     return " ".join(parts)
 
@@ -197,6 +198,7 @@ class Several:
         if not ends and (not found or left or more): return False
         self.memory.news()
         self.say_itself(r, how_it_went(self.told(r), self.unsure(r), left, more))
+        r.summed_up = True
         return True
 
     def wanted_still(self, r): return [call for call in self.wanted() if call.request is r and not call.done]
@@ -211,6 +213,7 @@ class Several:
 
     def sum_up(self, r):
         """What Dory has left out, once it has finished: said if it said nothing after sending, or doesn't name those who are left."""
+        if r.summed_up: return
         told, (left, more) = self.told(r), self.left(r)
         said = " ".join(saying.text for saying in r.replies[-1].sayings) if r.replies else ""
         if said.endswith("?") or not told and not self.unsure(r): return

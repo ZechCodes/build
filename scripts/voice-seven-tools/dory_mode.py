@@ -22,6 +22,7 @@ from by_ear import Known
 from carry_on import CarryOn
 from chosen import Chosen
 from cut_off import Before, cut_off
+from declined import was_declined
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
@@ -41,6 +42,7 @@ from several import SHORTLY, Several
 from split_number import JoinsNumbers
 from taken import goes_on, new_in
 from transcript import words_of
+from turned_down import NO_MORE, TurnedDown
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
 from withdrawal import TakesBack, how_it_ended, is_unsure
@@ -124,6 +126,7 @@ class Request:
         self.refused = set()         # The calls that Dory was told it can't make.
         self.reminded = 0            # How many had been told when Dory was last reminded of the others.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
+        self.summed_up = False       # It has been said who was told and who wasn't.
         self.finished = False        # Nothing is left to do but to say the rest.
         self.carried = 0             # How often it went on after a noise.
         self.replies, self.took, self.doing = [], {"dory": 0.0, "tool": 0.0}, None
@@ -156,7 +159,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several, Settles):
+class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several, Settles, TurnedDown):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -594,7 +597,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
                 if calls: self.unwanted(r)
                 if not calls and not self.wanted(): break
                 await self.wait_for_news(r)
-                if self.ask_for_all(r) or self.told_all(r) or self.confirm(r, calls): break
+                if self.ask_for_all(r) or self.turned_down(r) or self.told_all(r) or self.confirm(r, calls): break
             else: self.say(r, NOT_FINISHED)
             if self.is_left_alone(r): return self.leave_alone(r)
             self.sum_up(r)
@@ -774,8 +777,8 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
     def confirmation(self, call): return call.done and call.outcome and D.confirmation(call.name, {**call.arguments, "for_task": self.for_task(call)}, call.outcome)
 
     def tell_news(self, r):
-        """What was approved a while after voice asked for it."""
-        sentence = len(r.news) == 1 and self.confirmation(r.news[0])
+        """What was approved or declined a while after voice asked for it."""
+        sentence = self.how_they_ended(r.news) if any(map(was_declined, r.news)) else len(r.news) == 1 and self.confirmation(r.news[0])
         return self.say_itself(r, sentence) if sentence else None
 
     # While the user waits
@@ -1180,6 +1183,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         """Sends or changes something, once: only for what the user said, and only when they have finished."""
         r = call.request
         if r.by_app or r.back or self.only_read_about(call): return {"error": "not_asked", "hint": "Nothing was done. Only do this when the user asks for it."}
+        if self.has_declined(r): return NO_MORE
         if self.may_be_others(r): return {"error": "not_asked", "hint": "Nothing was done, because that may have been somebody else."}
         if self.repeats(call):
             r.changed.add((tool, text))

@@ -24,6 +24,8 @@
       "alerts_answer",
       "alerts_clear",
       "alerts_list",
+      "alerts_snooze",
+      "alerts_unsnooze",
       "archived_list",
       "board_list",
       "branch_dispatch",
@@ -414,6 +416,46 @@
         "source": "bridge/src/api/v1/alerts.rs",
         "params": "AlertsListParams",
         "result": "AlertsListed"
+      }
+    },
+    {
+      "method": "alerts.snooze",
+      "operationId": "alerts_snooze",
+      "verb": "PUT",
+      "path": "/v1/alerts/{alert_id}/snooze",
+      "pathParams": [
+        "alert_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/alerts.rs",
+        "params": "AlertSnoozeParams",
+        "result": "AlertSnoozed"
+      }
+    },
+    {
+      "method": "alerts.unsnooze",
+      "operationId": "alerts_unsnooze",
+      "verb": "DELETE",
+      "path": "/v1/alerts/{alert_id}/snooze",
+      "pathParams": [
+        "alert_id"
+      ],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/alerts.rs",
+        "params": "AlertUnsnoozeParams",
+        "result": "AlertSnoozed"
       }
     },
     {

@@ -35,7 +35,14 @@ function controlsHtml(phone) {
       ${button("stop", "Stop voice", stopHtml)}
     </div></div>
     ${phone ? `<button type="button" class="voice-talk" data-voice-action="ptt-mode" hidden>${micIcon} Push to talk</button>
+      <p class="voice-talk-cue" hidden></p>
       <button type="button" class="voice-talk" data-voice-action="press-large" hidden>${micIcon} Hold to talk</button>` : ""}`;
+}
+
+/** Above the button, where a thumb on it doesn't cover the words. */
+function talkCue(state) {
+  if (!state.pressed) return "";
+  return state.opening ? "Wait…" : "Talk now";
 }
 
 const running = (state) => state.connection === "live" || state.connection === "opening";
@@ -93,6 +100,7 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
   const group = host.querySelector(".voice-controls");
   const bars = [...host.querySelectorAll(".voice-wave span")];
   const press = controls.press || controls["press-large"];
+  const cue = host.querySelector(".voice-talk-cue");
   const pressBinding = mountPressControl(press, controller);
   const click = (name, action) => controls[name].addEventListener("click", action);
   const firstControl = () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]"));
@@ -118,10 +126,12 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
       paintButtons(controls, state, phone);
       if (phone) {
         controls["ptt-mode"].hidden = !running(state) || ptt;
-        press.hidden = !running(state) || !ptt;
+        press.hidden = cue.hidden = !running(state) || !ptt;
+        if (cue.textContent !== talkCue(state)) cue.textContent = talkCue(state);
       }
       press.disabled = state.muted || state.connection !== "live";
-      press.dataset.pressed = String(state.pressed);
+      press.dataset.pressed = String(state.pressed && !state.opening);
+      active.dataset.opening = String(Boolean(state.opening));
       active.dataset.gated = String(state.mic === "muted");
       active.dataset.playing = String(state.playback === "playing" && state.outputLevel > 0);
       active.style.setProperty("--voice-input", level(state.inputLevel));

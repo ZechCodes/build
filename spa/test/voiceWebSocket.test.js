@@ -270,11 +270,52 @@ describe("Voice WSS", () => {
       f.stream.close();
     });
 
+    describe("when someone was speaking as the microphone opened", () => {
+      const opened = async () => {
+        const f = await timed();
+        f.stream.setInputGate(true, 0.4);
+        const sound = (block, missed = 0) =>
+          f.stream.sendAudio(new Uint8Array(1920), () => true, { at: 1635 + block * 40, end: 7 + block * 0.04, missed });
+        const starts = () => f.socket.sent.filter(({ start }) => start !== undefined).map(({ start }) => start);
+        return { ...f, sound, starts };
+      };
+
+      it("says when the sound starts, and counts what was discarded before it", async () => {
+        const { socket, sound, starts } = await opened();
+        expect(socket.sent.at(-1)).toMatchObject({ kind: "build.input_gate", open: true, at: 1635 });
+        [0, 0, 0.4, 0].forEach((missed, block) => sound(block, missed));
+        expect(starts()).toEqual([0, 960, 1920 + 9600, 2880 + 9600]);
+      });
+
+      it("counts it with the next sound when the first could not be sent", async () => {
+        const { stream, socket, sound, starts } = await opened();
+        sound(0);
+        socket.bufferedAmount = 13 * 1024;
+        sound(1, 0.4);
+        socket.bufferedAmount = 0;
+        sound(2);
+        expect(starts()).toEqual([0, 1920 + 9600]);
+        stream.close();
+      });
+
+      it("forgets it when the microphone closes before any more was sent", async () => {
+        const { stream, socket, sound, starts } = await opened();
+        socket.bufferedAmount = 13 * 1024;
+        sound(0, 0.4);
+        socket.bufferedAmount = 0;
+        stream.setInputGate(false);
+        stream.setInputGate(true, 0.4);
+        sound(1);
+        expect(starts()).toEqual([0]);
+        stream.close();
+      });
+    });
+
     it("sends an earlier bridge only what it knows", async () => {
       const f = fixture({ controls: true });
       const stream = await handshake(f);
       stream.setInputGate(true);
-      stream.sendAudio(new Uint8Array(1920), () => true, { at: 1000, end: 7 });
+      stream.sendAudio(new Uint8Array(1920), () => true, { at: 1000, end: 7, missed: 0.4 });
       stream.sendAudio(new Uint8Array(1920), () => true, { at: 1400, end: 7.4 });
       const [gate, first, second] = f.socket.sent;
       expect(f.socket.sent).toHaveLength(3);

@@ -67,6 +67,8 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
   let inputEnd = null;
   // The end of the last sound taken, or when the microphone opened, by the page's clock.
   let inputAt = null;
+  // Speech that was under way as the microphone opened, until the bridge is told.
+  let missedStart = 0;
   let clockId = 0;
   let rendered = { turn: 0, end: 0 };
   let serverRetiredTurn = 0;
@@ -90,12 +92,13 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     return samples;
   }
 
-  /** How much sound was left out between the last block sent and this one. */
-  function leftOut({ end }) {
+  /** How much sound to report as lost before this block. */
+  function leftOut({ end, missed = 0 }) {
+    missedStart += Math.round(missed * SAMPLE_RATE);
     inputEnd ??= end - BLOCK_SECONDS;
     const samples = Math.round((end - inputEnd) * SAMPLE_RATE) - BLOCK_SAMPLES;
     // Blocks end on the audio graph's own steps, up to 6 ms apart.
-    return samples < BLOCK_SAMPLES / 2 ? 0 : samples;
+    return missedStart + (samples < BLOCK_SAMPLES / 2 ? 0 : samples);
   }
 
   function followsLongUntoldGap(recorded) {
@@ -186,16 +189,21 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       const handedOff = send(soundFrame(pcm, start, recorded), current);
       if (handedOff === true) {
         inputNext = start + BLOCK_SAMPLES;
+        missedStart = 0;
         if (clock) inputEnd = recorded.end;
       }
       return handedOff !== false;
     },
-    setInputGate(open, send) {
+    /** An open microphone's sound starts after `wait` seconds. Only the page knows
+     * whether anyone spoke in them, and says so with the sound. */
+    setInputGate(open, wait, send) {
       if (!controls || inputOpen === open) return true;
       inputOpen = open;
       inputEnd = null;
-      inputAt = open ? pageTime() : null;
-      return send({ kind: "build.input_gate", open, ...(clock && { at: pageTime() }) });
+      missedStart = 0;
+      const at = pageTime() + Math.round(wait * 1000);
+      inputAt = open ? at : null;
+      return send({ kind: "build.input_gate", open, ...(clock && { at }) });
     },
     setHold(next, send) {
       if (!controls || held === next) return true;
@@ -317,7 +325,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   const handle = {
     sendAudio: (pcm, current = () => true, recorded) => !closed && state.sendAudio(pcm, send, current, recorded),
     consumed: (block, played, samples) => !closed && state.consumed(block, played, samples),
-    setInputGate: (open) => !closed && state.setInputGate(open, send),
+    setInputGate: (open, wait = 0) => !closed && state.setInputGate(open, wait, send),
     setHold: (held) => !closed && state.setHold(held, send),
     interrupt: () => !closed && state.interrupt(send),
     announce: (text) => !closed && state.announce(text, send),

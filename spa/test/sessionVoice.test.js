@@ -339,7 +339,7 @@ describe("spoken updates on a peer", () => {
       authority: { current: () => true, open: (opening) => session.openVoice({ ...opening, deviceId: DEVICE }) },
       startAudio: (audio) => {
         microphone = audio;
-        return { ready: Promise.resolve(), setCapture() {}, chime() {}, stop() {}, cut() {}, heardPrefix: () => 0, play: () => true };
+        return { ready: Promise.resolve(), openingDelay: () => 0, setCapture() {}, chime() {}, stop() {}, cut() {}, heardPrefix: () => 0, play: () => true };
       } }) });
     voice.setToolCallHandler(createBuildVoiceDispatch({ policy: () => policy, preview, report: vi.fn(), revision: () => 1,
       prepare: async () => ({ title: "Create a task", execute: (commit) => commit(effect) }) }), { tools: VOICE_TOOLS });

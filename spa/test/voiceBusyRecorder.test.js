@@ -20,7 +20,7 @@ beforeEach(async () => {
 });
 
 function gate(enabled, generation) {
-  recorder.port.onmessage({ data: { kind: "gate", enabled, generation } });
+  recorder.port.onmessage({ data: { kind: "gate", enabled, generation, wait: 0 } });
 }
 
 /** The microphone goes on for so long. A page that is free takes each block at once. */

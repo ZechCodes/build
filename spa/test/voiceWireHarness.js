@@ -122,7 +122,7 @@ export async function voice() {
     startAudio: ({ onHeard, onCapture }) => {
       heard = onHeard;
       microphone = onCapture;
-      return { ready: Promise.resolve(), setCapture() {}, chime() {}, play: () => true, cut() {}, heardPrefix: () => 0, stop() {} };
+      return { ready: Promise.resolve(), openingDelay: () => 0, setCapture() {}, chime() {}, play: () => true, cut() {}, heardPrefix: () => 0, stop() {} };
     } })), mountBuildVoiceTools({ id: "account", current: () => true }));
   voiceController.configure({ enabled: true, providerDeviceId: "beast" });
   await voiceController.start();
@@ -143,9 +143,9 @@ export function sound() {
   return {
     /** How much the page sent. */
     sent: () => sent,
-    async records(count, { speech = false } = {}) {
+    async records(count, { speech = false, missed } = {}) {
       for (let block = 0; block < count; block += 1) {
-        const recorded = await passes();
+        const recorded = { ...await passes(), ...(!block && { missed }) };
         if (speech) heard();
         microphone(new Uint8Array(1920), () => true, recorded);
         sent += 1;

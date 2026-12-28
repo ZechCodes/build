@@ -5,7 +5,7 @@ function fixture({ schema = async () => [], startingMap = async () => undefined,
   const calls = [];
   const audioReady = Promise.withResolvers();
   const audio = {
-    ready: audioReady.promise, setCapture: vi.fn((open) => calls.push(["capture", open])),
+    ready: audioReady.promise, openingDelay: () => 0.4, setCapture: vi.fn((open) => calls.push(["capture", open])),
     chime: vi.fn(), play: vi.fn(() => true), cut: vi.fn(), heardPrefix: vi.fn(() => 48), stop: vi.fn(),
   };
   const stream = {

@@ -50,7 +50,7 @@ async function checkLayout(page, width) {
   if (width <= 1920) assert.ok(Math.abs(frame.x + frame.width - width) < 1);
   assert.ok(frame.width <= 1440);
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
-  for (const pane of ["board", "project", "dashboard", "review", "editor"]) {
+  for (const pane of ["dashboard", "dashboard-review", "editor", "terminal", "review", "commented", "merged"]) {
     const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
   }
@@ -63,6 +63,25 @@ async function checkLayout(page, width) {
   assert.equal(await page.locator("h1").count(), 1);
   assert.equal(await page.locator('a[href="{{repository_url}}"]').count(), 0);
   assert.equal(await page.locator('a[href="https://github.com/ZechCodes/build"]').count(), 2);
+}
+
+async function checkStory(page) {
+  for (const group of await page.locator(".sequence").all()) {
+    const steps = group.locator("input");
+    const height = await group.evaluate(el => el.offsetHeight);
+    await steps.first().focus();
+    for (const step of await steps.all()) {
+      if (!(await step.isChecked())) await page.keyboard.press("ArrowRight");
+      assert.ok(await step.isChecked());
+      await group.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+      assert.equal(await group.evaluate(el => el.offsetHeight), height);
+      const shown = group.locator(".capture:visible");
+      assert.equal(await shown.count(), 1);
+      assert.ok(await shown.evaluate((link, name) =>
+        link.classList.contains(name) && link.href === link.querySelector("img").currentSrc,
+      await step.inputValue()));
+    }
+  }
 }
 
 async function checkFilm(width) {
@@ -92,8 +111,7 @@ async function checkFilm(width) {
   await toggle.scrollIntoViewIfNeeded();
   await toggle.press("Enter");
   await page.getByRole("button", { name: "Pause film" }).waitFor();
-  await page.locator(".views input:checked").press("ArrowRight");
-  assert.ok(await page.locator(".editor").isVisible());
+  await checkStory(page);
   await page.waitForFunction(() => document.querySelector("video").paused);
   assert.deepEqual(errors, []);
   await page.close();
@@ -101,6 +119,7 @@ async function checkFilm(width) {
 
 async function checkPoster(mode) {
   const { page, errors, media } = await open(390, mode);
+  if (mode !== "static") await checkStory(page);
   await page.locator("#privacy-summary summary").press("Enter");
   assert.ok(await page.locator("#privacy-summary p").first().isVisible());
   assert.deepEqual(media, ["day-phone.webp"], mode);

@@ -90,6 +90,7 @@
 .task-review-more-body { position: absolute; right: 0; top: 100%; width: min(540px, calc(100vw - 56px), 100cqw); max-height: 70vh; overflow: auto; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 16px; box-shadow: 0 6px 24px var(--shadow); }
 .task-review-navigation { grid-column: 1; grid-row: 2; min-width: 0; }
 .task-review-centre { grid-column: 2; grid-row: 2; min-width: 0; }
+.task-review-standalone-feedback { grid-column: 2; min-width: 0; }
 .task-review-comments { grid-column: 3; grid-row: 2; min-width: 0; border-left: 1px solid var(--line); padding-left: 14px; overflow-wrap: anywhere; }
 .task-review-comments h2, .task-review-navigation h2 { margin: 0 0 12px; font-size: 13px; color: var(--secondary); }
 .task-review-comments .task-timeline { margin-top: 0; }
@@ -113,33 +114,50 @@
   background: var(--selected); color: var(--selected-text); border-color: var(--selected-border);
 }
 .task-review-views .btn:focus-visible { outline-offset: -2px; }
-
-
-@media (max-width: 640px) {
-  .task-page.review-task-template, .task-review { grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .task-review-header { grid-column: 1; grid-row: 1; }
-  .task-review-title h1 { font-size: 19px; }
-  .task-review-header { gap: 6px; padding-bottom: 8px; }
-  .task-review-head { gap: 4px; flex: 1 1 0; }
-  .task-review-head label { flex: 1; }
-  .task-review-head select { height: 44px; font-size: 12px; padding-left: 6px; --select-arrow-room: 20px; --select-chevron-inset: 6px; }
-  .task-review-head .btn, .task-review-more > summary { padding: 0; height: 44px; min-width: 44px; }
-  .task-review-more > summary { padding: 11px 8px; }
-  .task-review-head .btn span { display: none; }
-  .task-review-head .task-review-summary { padding-inline: 6px; }
-  /* The floating actions dispatch to the header controls. Standalone reviews still need their header. */
-  .review-task-template:has(~ .task-comment-dock [data-task-comment-review]:not([hidden])) [data-review-verdict-host] { display: none; }
-  [data-review-verdict-host] { flex-basis: 100%; order: 2; }
-  .task-review-phone-commits, .task-review-sheet-close, .task-review-comments-tab { display: inline-flex; }
-  .task-review-centre { grid-column: 1; grid-row: 2; }
+@media (max-width: 920px) {
+  .task-review-phone-commits, .task-review-sheet-close { display: inline-flex; }
   .task-review-navigation { display: none; }
   .task-review-sheet-open .task-review-navigation { display: block; position: fixed; inset: 10vh 12px 12px; z-index: 30; background: var(--panel, var(--bg)); padding: 16px; border: 1px solid var(--line); border-radius: 12px; overflow: auto; box-shadow: 0 0 0 100vmax var(--scrim); }
   .task-review-sheet-close { margin-bottom: 14px; }
+}
+@media (640px < width <= 920px) {
+  .task-page.review-task-template { grid-template-columns: minmax(0, 1fr) minmax(220px, 34%); }
+  .task-review { grid-template-columns: minmax(0, 1fr); }
+  .task-review-centre, .task-review-standalone-feedback { grid-column: 1; }
+  .task-review-comments { grid-column: 2; }
+  .task-review-head { flex-basis: 100%; }
+  .task-review-head label { margin-right: auto; }
+  [data-review-verdict-host] { margin-left: 0; }
+}
+@media (max-width: 640px) {
+  .task-page.review-task-template, .task-review { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .task-review-header { grid-column: 1; grid-row: 1; gap: 6px; padding-bottom: 8px; }
+  .task-review-title h1 { font-size: 19px; }
+  .task-review-head { display: contents; }
+  .task-review-head label { flex: 1 0 max(80px, 100% - 216px); }
+  .task-review-header-facts { flex: 1 0 75%; column-gap: 8px; }
+  .task-review-head .task-review-summary { order: 1; padding-inline: 6px; }
+  .task-review-head select { height: 44px; font-size: 12px; padding-left: 6px; --select-arrow-room: 20px; --select-chevron-inset: 6px; }
+  .task-review-head selectedcontent span { display: none; }
+  .task-review-head .btn, .task-review-more > summary { padding: 0; height: 44px; min-width: 44px; }
+  .task-review-more > summary { padding: 11px 8px; }
+  .task-review-head [data-review-reviewer] span { display: none; }
+  .task-review-head .task-review-phone-commits { padding: 0 8px; }
+  .task-review-head .task-review-phone-commits svg { display: none; }
+  /* The floating actions dispatch to the header controls. Standalone reviews still need their header. */
+  .review-task-template:has(~ .task-comment-dock [data-task-comment-review]:not([hidden])) [data-review-verdict-host] { display: none; }
+  [data-review-verdict-host] { flex-basis: 100%; order: 2; }
+  .task-review-comments-tab { display: inline-flex; }
+  .task-review-centre { grid-column: 1; grid-row: 2; }
   .task-review-comments { display: none; grid-column: 1; grid-row: 3; border-left: 0; padding-left: 0; }
   [data-review-view="comments"].review-task-template .task-review-comments { display: block; }
   [data-review-view="comments"].review-task-template [data-review-content] { display: none; }
-  .task-review-views { flex-wrap: nowrap; }
   .task-review-views .btn { flex: 1; min-height: 44px; padding-inline: 4px; }
+}
+
+@media (max-width: 365px) {
+  .task-review-head .task-review-phone-commits svg { display: block; }
+  .task-review-head .task-review-phone-commits span { display: none; }
 }
 
 .task-review-comment-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 5px; }
@@ -162,7 +180,6 @@
 @media (max-width:640px) {
   .review-task-template .task-review-comments { grid-row:5; }
 }
-.task-review-standalone-feedback { grid-column: 2; min-width: 0; }
 
 /* A first review arriving over task history keeps the reader's existing
    column until they choose a review view. Narrowing that live prose into the
@@ -180,7 +197,6 @@
 .task-review-pending { font-size: 13px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-bottom: 20px; background: var(--panel, var(--bg)); }
 .task-review-pending h3 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
 .task-review-pending [data-review-draft-revision] { float: right; margin: 0; font-size: 12px; color: var(--secondary); }
-.task-review-pending .create-label { margin-top: 12px; }
 .task-review-pending [data-review-submit-status]:empty { display: none; }
 .task-review-pending [data-review-summary] { min-height: 72px; font: 14px/1.5 var(--sans); }
 
@@ -189,7 +205,7 @@
 .task-review-pending li { border-top: 1px solid var(--line); padding: 10px 0; }
 .task-review-pending li p { white-space: pre-wrap; margin: 6px 0; font-size: 12px; }
 .task-review-draft-jump { border: 0; padding: 0; background: transparent; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
-.task-review-pending .create-label { display: grid; gap: 6px; }
+.task-review-pending .create-label { margin-top: 12px; display: grid; gap: 6px; }
 .task-review-pending textarea, .task-review-inline-composer textarea { box-sizing: border-box; width: 100%; min-width: 0; resize: vertical; user-select: text; -webkit-user-select: text; }
 .task-review-pending [data-review-comment-batch] { margin-top: 8px; }
 .task-review-inline-composer { padding: 14px; min-width: 0; max-width: 100%; box-sizing: border-box; background: var(--panel, var(--bg)); border: 1px solid var(--accent); border-radius: 6px; font: 13px var(--sans, sans-serif); white-space: normal; }

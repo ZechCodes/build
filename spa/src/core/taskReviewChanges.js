@@ -77,7 +77,7 @@ function fileBodyHtml(file, body, commentable, context) {
   if (!parsed) return `<p class="task-review-note">${body.read_error ? esc(body.read_error) : body.loading ? "Loading patch…" : "No text diff for this file."}</p>`;
   const rows = lineActions(parsed, commentable, { ...context, path: file.path });
   const failure = body.read_error ? `<p class="task-review-error" role="alert">${esc(body.read_error)}</p>` : "";
-  return `${commentable ? sinceHint({ ...context, path: file.path }) : ""}<div class="task-review-diff-scroll"><table><tbody>${rows}</tbody></table></div>${failure}`;
+  return `${commentable ? sinceHint({ ...context, path: file.path }) : ""}<div class="task-review-diff-scroll"><table class="fsrc"><tbody>${rows}</tbody></table></div>${failure}`;
 }
 
 function fileHeaderHtml(file, body, viewed) {
@@ -86,7 +86,7 @@ function fileHeaderHtml(file, body, viewed) {
   const count = `<span class="task-review-count">+${Number(file.additions ?? 0)} −${Number(file.deletions ?? 0)}</span>`;
   const markLabel = viewed ? "Viewed" : "Mark viewed";
   const mark = `<button type="button" class="btn" data-review-viewed aria-pressed="${viewed}" aria-label="${viewed ? "Mark unread" : markLabel}"${file.content_key ? "" : " disabled"}>${markLabel}</button>`;
-  return `<div class="task-review-file-head"><button type="button" class="btn" data-review-expand aria-expanded="${Boolean(body?.open)}">${ICON_CHEVRON_RIGHT}<span>${path}</span></button><span class="task-review-file-status">${status}</span>${count}${mark}<button type="button" class="btn" data-open-file="${path}" aria-label="Open ${path} in Files">Open in Files</button></div>`;
+  return `<div class="task-review-file-head"><button type="button" class="btn" data-review-expand aria-expanded="${Boolean(body?.open)}">${ICON_CHEVRON_RIGHT}<span>${path.replaceAll("/", "/<wbr>")}</span></button><span class="task-review-file-status">${status}</span>${count}${mark}<button type="button" class="btn" data-open-file="${path}" aria-label="Open ${path} in Files">Open in Files</button></div>`;
 }
 
 function fileHtml(file, body, viewed, commentable, context) {

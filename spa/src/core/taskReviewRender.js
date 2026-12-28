@@ -44,8 +44,8 @@ const revisionTime = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
-const snapshotPickerHtml = (review, snapshot) => `<label><span class="sr-only">Revision</span><select data-review-snapshot aria-label="Revision">${review.snapshots.map((row) =>
-  `<option value="${esc(row.id)}"${row.id === snapshot.id ? " selected" : ""}>Revision ${row.number} of ${review.snapshots.at(-1).number} · ${esc(revisionTime(row.created_at))}</option>`).join("")}</select></label>`;
+const snapshotPickerHtml = (review, snapshot) => `<label><span class="sr-only">Revision</span><select data-review-snapshot aria-label="Revision"><button type="button"><selectedcontent></selectedcontent></button>${review.snapshots.map((row) =>
+  `<option value="${esc(row.id)}"${row.id === snapshot.id ? " selected" : ""}>Revision ${row.number} of ${review.snapshots.at(-1).number}<span> · ${esc(revisionTime(row.created_at))}</span></option>`).join("")}</select></label>`;
 const shortBranch = (ref = "") => ref.replace(/^refs\/heads\//, "");
 
 export function reviewAuthorLabel(review, task = {}, support = {}) {

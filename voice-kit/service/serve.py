@@ -45,7 +45,7 @@ class Service:
         """Starts the helpers, again if one dies, and waits for the chat server whenever it is gone."""
         while True:
             try: await self.one_life()
-            except Exception as e: self.note("helpers_failed", kind=type(e).__name__)
+            except Exception as e: self.note("helpers_failed", kind=type(e).__name__, **(await self.helpers.gone() if self.helpers else {}))
             finally: await self.drop_helpers()
             await asyncio.sleep(AGAIN)
 

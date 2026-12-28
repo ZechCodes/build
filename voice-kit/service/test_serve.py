@@ -19,6 +19,7 @@ class Helpers(stand_ins.Helpers):
 
     async def start(self): pass
     async def stop(self): self.stopped = True
+    async def gone(self): return {"ears": 134}
     async def answers(self): return self.chat.is_set()
 
     async def meet(self):
@@ -123,6 +124,7 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ws.close_code, 1011)
         await self.until(self.ready)
         self.assertEqual((len(self.all), self.all[0].stopped), (2, True))
+        self.assertEqual([one["ears"] for one in self.events() if one["event"] == "helpers_failed"], [134])
 
     async def test_a_chat_server_that_refuses_is_asked_again_and_the_log_has_no_words(self):
         opened = self.open_helpers

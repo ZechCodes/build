@@ -19,6 +19,10 @@ class Install(OneComputer):
         self.assertEqual((self.folder / "current/nemotron.nemo").resolve(), self.base / "models/ears.nemo")
         self.assertFalse((self.folder / "cache").exists())
 
+    def test_other_work_doesnt_take_the_processor_from_voice(self):
+        self.works("install", "desk")
+        self.assertIn("\nCPUWeight=2000\n", self.unit.read_text())
+
     def test_build_is_told_only_when_it_is_ready(self):
         self.kit("broken")
         self.patch(mock.patch("installer.registration.add", side_effect=AssertionError("too early")))

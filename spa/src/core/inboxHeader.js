@@ -12,9 +12,10 @@ import { createInboxFilterPanel } from "./inboxFilterPanel.js";
 import { newIcon } from "./newIcon.js";
 import { mountInboxAdd } from "./inboxGroupView.js";
 import { ICON_FILTER } from "./inboxIcons.js";
+import { createInboxTitleMotion } from "./inboxTitleMotion.js";
 import { inboxMotion } from "./inboxMotion.js";
 
-const TITLE = '<h2 class="inbox-title"></h2>';
+const TITLE = '<h2 class="inbox-title"><span></span></h2>';
 const GROUPINGS = {
   inbox: { title: "Inbox", label: "Group by status", icon: ICON_INBOX },
   projects: { title: "Projects", label: "Group by project", icon: ICON_FOLDERS },
@@ -87,9 +88,13 @@ export function createInboxHeader({ host, page = document, create, mountSearch =
   const add = addAnchor(page);
   row.replaceChildren(build(page, VIEWS + TITLE + FILTER + (mountSearch ? SEARCH : "")));
   if (host) row.append(add, build(page, SLOT));
-  const title = row.querySelector(".inbox-title");
+  const paintTitle = createInboxTitleMotion(row.querySelector(".inbox-title"));
+  let requested = null;
   const views = row.querySelectorAll(".inbox-views input");
-  for (const view of views) view.addEventListener("change", () => onGrouping?.(view.value));
+  for (const view of views) view.addEventListener("change", () => {
+    requested = view.value;
+    onGrouping?.(view.value);
+  });
   const filterButton = row.querySelector("[data-inbox-filter-open]");
   const badge = filterButton.querySelector(".inbox-filter-count");
   const filters = createInboxFilterPanel({ button: filterButton, onChange: onFilter, onReset });
@@ -124,7 +129,10 @@ export function createInboxHeader({ host, page = document, create, mountSearch =
     stand(list, visible);
     if (!visible) closeMenus();
     paintCount(activeCount);
-    if (title.textContent !== GROUPINGS[face].title) title.textContent = GROUPINGS[face].title;
+    // A cache repaint can precede the write for a local press.
+    const switching = requested === face;
+    if (switching) requested = null;
+    paintTitle(GROUPINGS[face].title, switching ? (face === "projects" ? 1 : -1) : 0);
     for (const view of views) view.checked = view.value === face;
     filters.paint(menu);
     paintCreation?.(face, workspace);

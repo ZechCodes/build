@@ -2579,10 +2579,11 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .thread-comment-card { min-width:0; overflow:visible; border-radius:0; background:transparent; }
 .thread-body { padding:0; min-width:0; color:var(--text, var(--ink)); font-size:14px; line-height:1.65; }
 /* The message an alert led to: a moment's mark, as on a task's comment. */
-.thread-message-target { border-radius:8px; outline:2px solid var(--accent); outline-offset:6px;
+.thread-message-target { border-radius:8px; outline:2px solid var(--accent); outline-offset:6px; }
+.thread-message-target, .thread-message-target > .thread-speaker::before {
   animation:thread-message-arrival var(--motion-slow) var(--ease-out); }
 @keyframes thread-message-arrival { from { background:var(--accent-soft); } }
-@media (prefers-reduced-motion: reduce) { .thread-message-target { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .thread-message-target, .thread-message-target > .thread-speaker::before { animation:none; } }
 /* A row landing at the tail while the reader watches (core/chatArrival.js).
    Opacity only: the row fades in where it stands, so it never overlaps a
    neighbour and nothing being read moves. Not filled, so nothing is left on
@@ -2590,9 +2591,41 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-enter { animation:chat-enter var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 @keyframes chat-enter { from { opacity:0; } }
 @media (prefers-reduced-motion: reduce) { .chat-enter { animation:none; } }
-/* The icon shares the heading row. The body and its actions use both columns. */
+/* Alert answers use a grid. In a message, the entire speaker line moves together. */
 .chat-msg { display:grid; grid-template-columns:16px minmax(0, 1fr); column-gap:6px; }
 .chat-msg > * { grid-column:1 / -1; min-width:0; }
+.thread-comment.chat-msg { display:flex; flex-direction:column; --message-background:var(--chat); }
+.thread-speaker { display:flex; align-items:center; gap:6px; }
+.thread-speaker > :is(.chat-avatar, .chat-issue-icon) { flex:none; }
+.thread-speaker > :is(.chat-msg-head, .thread-from) { flex:1; }
+/* The message bounds its own glass. The rail already pads for the heading
+   and reserves space for activity even while hidden. Replace only that
+   reservation with the visible layer height. */
+.task-comment-card > .task-entry-head, .rail-body .thread-speaker {
+  position:sticky; z-index:3;
+}
+.task-comment-card > .task-entry-head, .rail-body .thread-speaker::before {
+  background:var(--message-background);
+  background:color-mix(in srgb, var(--message-background) var(--chat-glass-opacity), transparent);
+  -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur));
+}
+.rail-body .thread-speaker {
+  top:calc(var(--rail-activity-extra) - var(--rail-top-gap));
+  margin-top:-10px; padding-top:10px;
+  container-type:scroll-state;
+}
+.rail-body .thread-speaker::before {
+  content:""; position:absolute; z-index:-1; inset:0; pointer-events:none;
+}
+/* While pinned, carry the glass up behind the floating pill. At rest,
+   leave the preceding message and the first line below the name clear. */
+@container scroll-state(stuck: top) {
+  .rail-body .thread-speaker::before {
+    top:calc(0px - min(var(--rail-activity-height, 0px), var(--rail-activity-room, 0px)));
+    inset-inline:calc(0px - var(--thread-rail-inset, 0px)) calc(0px - var(--thread-end-inset));
+    bottom:-4px;
+  }
+}
 .chat-msg > :is(.chat-avatar, .chat-issue-icon) { grid-column:1; grid-row:1; align-self:center; }
 .chat-avatar { display:grid; place-items:center; width:16px; height:16px; overflow:hidden;
   border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
@@ -2610,7 +2643,8 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   margin-inline:calc(-1 * var(--user-row-start-inset)) calc(-1 * var(--thread-end-inset));
   padding-block:10px 8px;
   padding-inline:var(--user-row-start-inset) var(--thread-end-inset);
-  background:color-mix(in srgb, var(--mint) 12%, var(--chat));
+  --message-background:color-mix(in srgb, var(--mint) 12%, var(--chat));
+  background:var(--message-background);
 }
 .chat-msg.user > .thread-comment-card { margin-inline:-6px; padding:4px 6px; }
 /* An agent that wrote in from the project: a squared initial. */
@@ -2625,7 +2659,7 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-time { flex:none; color:var(--secondary, var(--ink2)); font-size:12px; font-variant-numeric:tabular-nums; }
 /* A speaker going on (core/thread.js `continuesRunAt`) is not named again:
    the face and the head are dropped and the words close up under the last. */
-.chat-msg.thread-continues > :is(.chat-avatar, .chat-msg-head) { display:none; }
+.chat-msg.thread-continues > .thread-speaker { display:none; }
 .thread-timeline > .chat-msg.thread-continues { margin-top:calc(8px - var(--thread-gap)); }
 /* Reserve the hit area plus space for card paint and wide Markdown content.
    The sticky anchor uses the scroller's content width, inside its scrollbar. */

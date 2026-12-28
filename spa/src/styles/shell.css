@@ -840,8 +840,11 @@
    Android honour it; Safari ignores the property and loses nothing.) */
 .rail-body { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-anchor:none;
   --rail-top:calc(var(--surface-head) + var(--rail-activity-room, 0px));
-  padding:calc(var(--rail-top) + 14px) 20px calc(18px + var(--rail-composer-clearance, 0px));
-  scroll-padding-top:var(--rail-top);
+  --rail-top-gap:14px;
+  padding:calc(var(--rail-top) + var(--rail-top-gap)) 20px calc(18px + var(--rail-composer-clearance, 0px));
+  --rail-activity-extra:calc(var(--rail-activity-height, 0px) - var(--rail-activity-room, 0px));
+  /* An expanded panel also needs clearance on a jump. */
+  scroll-padding-top:calc(var(--rail-top) + max(0px, var(--rail-activity-extra)));
   scroll-padding-bottom:var(--rail-composer-clearance, 0px); }
 /* What the agent is doing (core/agentActivity.js) hangs under the head and
    takes no room in the column. The conversation starts below its pill whether
@@ -855,15 +858,19 @@
    column rather than under the glass head, so the body below it starts after
    it instead of scrolling beneath the head. The harness's own sentence is
    behind the press. */
-.usage-limit-banners { flex:none; margin-top:var(--surface-head); }
+/* The project update notice also takes a row below the floating head.
+   Only the first in-flow banner needs to clear it. */
+.rail-head + :is(.usage-limit-banners, .rail-project-agents-update) { margin-top:var(--surface-head); }
+.usage-limit-banners { flex:none; }
+.rail-project-agents-update { margin:0; padding:1em var(--chat-inline-inset); }
 .usage-limit-banner { background:var(--amber-bg); color:var(--amber);
   padding:8px 16px; font-size:12.5px; }
 .usage-limit-banner summary { cursor:pointer; list-style:none; }
 .usage-limit-banner summary::-webkit-details-marker { display:none; }
 .usage-limit-said { margin:6px 0 0; color:var(--ink2); overflow-wrap:anywhere; }
-.usage-limit-banners ~ .floating-panels { margin:0; }
-.usage-limit-banners ~ .rail-body { --rail-top:var(--rail-activity-room, 0px); }
-.usage-limit-banners ~ .rail-body-tui { margin-top:0; }
+:is(.usage-limit-banners, .rail-project-agents-update) ~ .floating-panels { margin:0; }
+:is(.usage-limit-banners, .rail-project-agents-update) ~ .rail-body { --rail-top:var(--rail-activity-room, 0px); }
+:is(.usage-limit-banners, .rail-project-agents-update) ~ .rail-body-tui { margin-top:0; }
 /* The PTY takes the whole panel: no padding, no scrolling of its own — the
    terminal is its own viewport, and the pane sizes it to this box. The
    composer is gone in TUI mode, so this row is the whole column below the

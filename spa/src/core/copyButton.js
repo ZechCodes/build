@@ -65,8 +65,7 @@ const replyButtonHtml = (id, review = false) => {
 export const commentReplyButtonHtml = (row, context, review = false) =>
   row.pending || context.taskFinished || context.readOnly || context.readOnlyReview ? "" : replyButtonHtml(row.key, review);
 
-// Float the buttons together so their targets stay beside one another when
-// the pair is raised into the speaker's line. Each helper escapes its input.
+// Keep the pair together in a header or floated beside a continuation.
 export const messageButtonsHtml = (markdown, replyId) => replyId
   ? `<div class="message-actions">${messageCopyButtonHtml(markdown)}${replyButtonHtml(replyId)}</div>`
   : messageCopyButtonHtml(markdown);

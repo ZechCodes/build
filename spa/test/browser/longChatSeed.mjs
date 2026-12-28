@@ -11,7 +11,7 @@ export const LAYOUTS = [
 
 /** A conversation of `total` messages the user spoke in every `every`th of,
  *  with agents' and Build's messages between, and only the newest 20 held. */
-async function seedLongChat({ total, every, start = 1, capable = true, failing = 0, slow = 0, alerts = null, messages = {}, replies = null }) {
+async function seedLongChat({ total, every, start = 1, capable = true, projectWorkers = false, failing = 0, slow = 0, alerts = null, messages = {}, replies = null }) {
   const { app: { App }, rail: { mountAgentRail }, cache: { writeCached, mergeCachedAtomically }, events: { greetBridge }, feed: { startFeed } } = window.__layoutModules;
   // This fixture mounts only the rail. Mirror inboxShell.syncOpener on
   // the docked desktop panel, where the global opener is hidden.
@@ -34,7 +34,8 @@ async function seedLongChat({ total, every, start = 1, capable = true, failing =
   App.devices = [{ id: deviceId, name: "Fixture computer" }];
   App.selectedDeviceId = deviceId;
   await greetBridge(async () => ({ api_version: capable ? "3.70.0" : "3.69.0",
-    capabilities: ["threads.leanActivity", ...(replies ? ["thread.replies"] : []), ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
+    capabilities: ["threads.leanActivity", ...(projectWorkers ? ["agents.projectWorkers"] : []),
+      ...(replies ? ["thread.replies"] : []), ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
   const writeRow = () => writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
     kind: "project", entity_id: entityId, run_id: entityId, project_id: projectId,
     agents: [{ id: agentId, ordinal: 1, topic: replies ? "Project search" : "Long history", provider: "claude_adk", state: "idle", working: false,

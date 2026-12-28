@@ -2,7 +2,6 @@ import { expect, it } from "vitest";
 import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 import { LAYOUTS, mountLongChat } from "./longChatSeed.mjs";
 
-const copy = { copy: "src/core/copyControls.js" };
 const session = await useLayoutSession();
 const body = "The conversation should keep the speaker and the message controls together as the reader scrolls.\n\n".repeat(24);
 const replies = {
@@ -20,23 +19,27 @@ function scrollIntoMessage(row, distance) {
 function checkHead(row) {
   const box = (el) => el.getBoundingClientRect();
   const bar = document.querySelector("[data-floating-panels-bar]");
-  const edge = Math.max(box(document.querySelector(".rail-head")).bottom, bar?.getBoundingClientRect().bottom ?? 0);
+  const edge = Math.max(box(document.querySelector(".rail-head")).bottom, box(row.closest(".rail-body")).top, box(bar).bottom);
   const parts = [...row.querySelectorAll(".chat-avatar, .chat-author, .chat-time, .message-copy svg:first-child, .message-reply svg")];
   return parts.map((part) => {
     const rect = box(part);
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-    return { offset: y - edge, visible: row.contains(document.elementFromPoint(x, y)) };
+    const hit = document.elementFromPoint(x, y);
+    return { offset: y - edge, visible: (part.closest("button") || part).contains(hit) };
   });
 }
 
 for (const { layout, size } of LAYOUTS) {
   it(`pins only the current speaker and their actions in a ${layout} chat`, async () => {
     await session.withPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(5000);
       await page.emulateMedia({ reducedMotion: "reduce" });
-      await mountLongChat(page, basePath, { total: 10, every: 10, replies });
+      // Exercise the older bridge's extra project notice on the phone.
+      await mountLongChat(page, basePath, { total: 10, every: 10, replies, projectWorkers: layout === "desktop" });
       const message = (n) => page.locator(`.thread-message[data-sequence="${n}"]`);
       const agent = message(2), grouped = message(3), user = message(4);
       await agent.locator(".message-reply").waitFor();
+      expect(await page.locator(".rail-project-agents-update").isVisible()).toBe(layout === "phone");
       await page.locator("#rail-body").dispatchEvent("wheel");
       const expectPinned = async (row, count) => {
         const parts = await row.evaluate(checkHead);
@@ -65,9 +68,21 @@ for (const { layout, size } of LAYOUTS) {
         if (await pill.getAttribute("aria-expanded") !== String(expanded)) await pill.click();
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         await expectPinned(agent, 5);
+        if (expanded) {
+          await page.locator("#rail-body").evaluate(el => {
+            window.__landed = new Promise(done => el.addEventListener("scrollend", () => done(), { once: true }));
+          });
+          await page.locator('.thread-user-tick[data-key="4"]').click();
+          await page.evaluate(() => window.__landed);
+          const firstLine = await user.locator(".thread-body").boundingBox();
+          const speaker = await user.locator(".chat-msg-head").boundingBox();
+          await expectPinned(user, 4);
+          expect(firstLine.y).toBeGreaterThanOrEqual(speaker.y + speaker.height);
+          await agent.evaluate(scrollIntoMessage, 360);
+        }
       }
 
-      await loadBrowserModules(page, copy, basePath);
+      await loadBrowserModules(page, { copy: "src/core/copyControls.js" }, basePath);
       await page.evaluate(() => window.__layoutModules.copy.installCopyControls(document, {
         clipboard: () => ({ writeText: async (text) => { window.__copied = text; } }),
       }));

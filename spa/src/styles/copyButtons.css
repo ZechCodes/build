@@ -1,7 +1,7 @@
 /* Copy, and wrap for code: the small buttons on what a message holds
    (core/copyButton.js). Each has a place of its own, so none lies on the words:
    a code block's stand in the bar over it, a task comment's in its head, and a
-   quote's or a message's is floated for the text to run round. They keep that
+   message's in its speaker line. Quotes and continuations float theirs. They keep that
    place while unseen, so nothing moves when they appear.
 
    It is the icon that lines up with the edge of what it copies, not the button
@@ -37,16 +37,9 @@
    that would keep a nested quote from running under it. */
 :is(.md-quote, .md-alert)::after { content:""; display:block; clear:both; }
 
-/* A message's stands level with its speaker's name, over the first line. A
-   message going on under the last one has no name, and its words make room. */
+/* Only messages without a header float their controls beside the words. */
 .thread-message .message-copy { float:right; margin:0 calc(-1 * var(--copy-button-air)) 0 6px; }
 .thread-message .message-copy + * { margin-top:0; }
-.chat-msg.agent:not(.thread-continues) > .thread-comment-card > .message-copy {
-  margin-top:calc(0px - var(--copy-button-size));
-}
-.chat-msg.agent > .chat-msg-head { padding-inline-end:27px; }
-.chat-msg.from-agent > .thread-comment-card > .message-copy { margin:6px 6px 0; }
-
 .task-entry-head > .message-copy { margin-block:-3px; margin-inline-start:auto; }
 .task-entry-head > .message-copy:last-child { margin-inline-end:calc(-1 * var(--copy-button-air)); }
 .task-entry-head > .message-copy ~ .task-comment-reply { margin-left:0; }
@@ -60,38 +53,28 @@
   /* The block cuts off what passes its edge, so its bar gives up the room. */
   .md-code-bar { padding-inline-end:0; }
   :is(.md-quote, .md-alert) > .copy-button.md-quote-copy { margin-block:-10px 0; }
-  /* The room for a finger is taken from the gap above, so the icon keeps to the
-     name's line and the target stays off the first line of the words. */
-  .chat-msg.agent:not(.thread-continues) > .thread-comment-card > .message-copy { padding-top:24px; }
   .chat-msg.agent.thread-continues > .thread-comment-card > .message-copy { margin-top:-8px; }
-  .chat-msg.agent > .chat-msg-head { padding-inline-end:40px; }
-  .chat-msg.from-agent > .thread-comment-card > .message-copy { margin:0; }
-
 }
 
-/* Float the pair as one unit, including where it rises into the speaker's
-   line. Two independently raised floats would overlap. */
 .thread-message .message-actions {
   --copy-button-size:24px; --copy-button-air:5px;
   display:flex; float:right; margin:0 calc(-1 * var(--copy-button-air)) 0 6px;
 }
 .thread-message .message-actions > .message-copy { margin:0; }
 .thread-message .message-actions + * { margin-top:0; }
-.chat-msg:not(.from-agent, .thread-continues) > .thread-comment-card > .message-actions {
-  margin-top:calc(0px - var(--copy-button-size));
+/* Keep the 20px speaker line. The extra hit area extends into the gap
+   above it, clear of the words and any tappable quote below. */
+.thread-speaker > :is(.message-actions, .message-copy) {
+  margin:calc(20px - var(--copy-button-size)) calc(-1 * var(--copy-button-air)) 0 0;
 }
-.chat-msg:has(.message-actions) > .chat-msg-head { padding-inline-end:52px; }
-.chat-msg.from-agent > .thread-comment-card > .message-actions { margin:6px 6px 0; }
+.thread-speaker :is(.message-copy, .message-reply) { padding-top:calc(var(--copy-button-size) - 20px); }
 .task-entry-head > .message-reply:not(.task-comment-reply) { margin-block:-3px; margin-inline-start:auto; }
 .task-entry-head > .message-reply:last-child { margin-inline-end:calc(-1 * var(--copy-button-air)); }
 .task-entry-head > .message-copy + .message-reply:not(.task-comment-reply) { margin-inline-start:-6px; }
 .message-reply:focus-visible { outline:2px solid var(--accent); }
 @media (any-pointer:coarse) {
   .thread-message .message-actions { --copy-button-size:44px; --copy-button-air:12px; }
-  .chat-msg:not(.from-agent, .thread-continues) > .thread-comment-card > .message-actions > button { padding-top:24px; }
   .chat-msg.thread-continues > .thread-comment-card > .message-actions { margin-top:-8px; }
-  .chat-msg:has(.message-actions) > .chat-msg-head { padding-inline-end:84px; }
-  .chat-msg.from-agent > .thread-comment-card > .message-actions { margin:0; }
   /* Use the card's top padding and the gap before the body. Keep both
      hit areas clear of the first line, including a tappable quote. */
   .task-entry-head > :is(.message-copy, .message-reply) {

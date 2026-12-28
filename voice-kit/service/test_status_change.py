@@ -2,6 +2,7 @@
 import unittest
 from unittest import mock
 
+import dory_words as D
 from stand_ins import AGENT, NOTHING_OPEN, Conversation
 
 MIRA, KITE = {**AGENT, "id": "agent-2", "name": "Mira"}, {**AGENT, "id": "agent-3", "name": "Kite maker"}
@@ -67,6 +68,17 @@ class AtOnce(InAConversation):
         await self.ask("Close tasks 62 and 63.")
         self.assertEqual(self.sent(), [{"to": "Closed", "task": "#62"}, {"to": "Closed", "task": "#63"}])
         self.assertEqual(len(self.said()), 1)
+
+    async def test_words_whose_beginning_may_be_missing_are_asked_for_again(self):
+        """ "Don't close task 62" may have been said. Build says so first; words right after voice's question are refused by voice itself."""
+        self.helpers.replies["Yes"] = "Yes to what?"
+        self.answers["change_task_status"] = {"error": "part_not_heard", "hint": "Nothing was changed."}
+        await self.ask("Close all of Mira's tasks.")
+        self.assertEqual((len(self.sent()), self.said()), (1, [D.HEARD_IN_PART]))
+        await self.ask("Close task 62.")
+        self.assertEqual((len(self.sent()), self.said()), (1, [D.HEARD_IN_PART] * 2))
+        await self.ask("Yes, do it.")
+        self.assertEqual((len(self.sent()), self.said()[2:]), (1, ["Yes to what?"]))
 
     async def test_the_others_are_left_alone_after_one_whose_end_is_unknown(self):
         self.answers["change_task_status"] = {"status": "unknown"}

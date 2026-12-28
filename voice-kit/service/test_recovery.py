@@ -1,5 +1,5 @@
 """What the bridge makes of the start of speech that voice reports, after an update and after lost sound: `python -m unittest test_recovery`."""
-import base64, unittest
+import asyncio, base64, unittest
 
 import dory_words as D
 from stand_ins import LOUD, SOFT, Conversation
@@ -72,6 +72,10 @@ class Recovery(Conversation):
         self.lost_at = self.position
         self.bridge.lose(self.position)
 
+    async def request(self, before=1600):
+        await self.sound(before)
+        await self.words("Tell Paper Mill to run the tests.")
+
     def sent(self): return [why for name, why in self.bridge.calls if name == "send_instruction"]
     def starts(self): return [m["audio_start_ms"] for m in self.app if m["type"] == "input_audio_buffer.speech_started"]
 
@@ -96,10 +100,6 @@ class AfterAnUpdate(Recovery):
 
 class AfterALoss(Recovery):
     """"Don't tell Paper Mill to run the tests" loses its first word."""
-
-    async def request(self, before=1600):
-        await self.sound(before)
-        await self.words("Tell Paper Mill to run the tests.")
 
     async def refused_once(self, quiet=1400, before=1600):
         """The first request changes nothing, voice asks for it again, and then it is whole."""
@@ -170,10 +170,10 @@ class AfterALoss(Recovery):
         self.lose()
         await self.request()
         await self.request(400)
-        self.assertEqual(self.sent(), [{"incomplete"}] * 2)
+        self.assertEqual((self.sent(), self.helpers.spoken), ([{"incomplete"}], [D.HEARD_IN_PART] * 2))
         await self.quiet(1400)
         await self.request()
-        self.assertEqual(self.sent()[2:], [set()])
+        self.assertEqual(self.sent()[1:], [set()])
 
     async def test_a_yes_afterwards_does_not_send_what_was_heard_in_part(self):
         self.replies["Yes"] = "Yes to what?"
@@ -193,17 +193,88 @@ class AfterALoss(Recovery):
         await self.quiet(200)
         await self.mode.from_app({"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()})
         await self.until(lambda: self.count("cut_off"))
-        self.asked = self.count("answered")
         self.lose()
         await self.quiet(4000)
         await self.sound(1600)
-        await self.words("run the tests.")
+        self.helpers.listener("run the tests.", True)
+        await self.until(self.sent)  # The half sentence can be answered as well by now, so an answer alone proves nothing.
         self.assertEqual(self.sent(), [{"incomplete"}])
 
     async def test_a_loss_in_a_silence_costs_nothing(self):
         await self.quiet(4000)
         self.lose()
         await self.quiet(1600)
+        await self.request()
+        self.assertEqual(self.sent(), [set()])
+
+
+class AfterParakeetFellBehind(Recovery):
+    """ "Don't" was among the sound that this computer dropped, so the bridge knows of no loss. Voice asks for all of it again."""
+
+    async def fall_behind(self, block=SOFT):
+        await self.sound(4000, block)
+        await self.sound(320)
+        self.helpers.behind = 5.12
+        await self.until(lambda: self.count("fell_behind"))
+        await self.sound(1600)
+        await self.sound(400, block)
+        self.helpers.heard, self.helpers.behind = 100, .3
+        self.listening = self.helpers.starts
+
+    def late(self, words, ended):
+        """What Parakeet makes of sound from before. `Helpers` drops it once it has begun to listen anew."""
+        if self.helpers.starts == self.listening: self.helpers.listener(words, ended)
+
+    async def asked_again(self):
+        """Until the question can be heard."""
+        await self.until(lambda: not self.mode.hearing.lost and any(saying.text == D.MISSED for saying in self.mode.voice.lately))
+
+    async def test_what_was_said_before_voice_asked_does_nothing_however_late_its_words_come(self):
+        for ended in (False, True):
+            with self.subTest(ended=ended):
+                self.notes.clear()
+                await self.fall_behind()
+                await self.asked_again()
+                self.late("Tell Paper Mill to run the tests.", ended)
+                await self.until(lambda: not self.mode.voice.busy)
+                self.late("Tell Paper Mill to run the tests.", ended)
+                await asyncio.sleep(.8)
+                self.assertEqual((self.sent(), self.count("request")), ([], 0))
+                self.mode.voice.lately.clear()
+
+    async def test_nor_if_they_come_while_the_question_is_being_made(self):
+        speak = self.helpers.speak
+        def slowly(text):
+            sound = speak(text)
+            sound.first = .4
+            return sound
+        self.helpers.speak = slowly
+        await self.fall_behind()
+        await self.until(lambda: D.MISSED in self.helpers.spoken)
+        self.late("Tell Paper Mill to run the tests.", True)
+        await self.asked_again()
+        await asyncio.sleep(.8)
+        self.assertEqual((self.sent(), self.count("request"), self.helpers.spoken), ([], 0, [D.MISSED]))
+
+    async def test_the_request_works_once_it_is_said_again_also_where_it_is_never_quiet(self):
+        for block in (SOFT, LOUD):
+            with self.subTest(quiet=block is SOFT):
+                self.notes.clear()
+                self.mode.voice.lately.clear()
+                self.asked = 0
+                await self.fall_behind(block)
+                await self.asked_again()
+                await self.sound(2000, block)
+                await self.request()
+                self.assertEqual(self.sent()[-1:], [set()])
+                self.bridge.calls.clear()
+
+    async def test_words_that_were_begun_before_the_question_change_nothing_and_are_asked_for_again(self):
+        await self.fall_behind()
+        await self.asked_again()
+        await self.request(400)
+        self.assertEqual((self.sent(), self.helpers.spoken), ([], [D.MISSED, D.HEARD_IN_PART]))
+        await self.quiet(1400)
         await self.request()
         self.assertEqual(self.sent(), [set()])
 

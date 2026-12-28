@@ -307,6 +307,138 @@ class TheUsersFiles(Careful):
         self.fails("is for this service alone", "install", "desk")
 
 
+    def test_a_link_in_the_place_of_a_service(self):
+        """Whatever it leads to is another service, or not a service."""
+        self.works("install", "desk")
+        lab = self.folder.with_name("lab")
+        lab.symlink_to(self.folder)
+        shutil.copy(self.settings, self.settings.with_name("lab.toml"))
+        before = self.files()
+        for command in (("install",), ("update",), ("back",), ("remove",), ("remove", "--even-if-talking"), ("doctor",)):
+            with self.subTest(command):
+                self.fails("is a link", command[0], "lab", *command[1:])
+                self.assertEqual(self.files(), before)
+        self.works("doctor", "desk")
+
+    def test_a_link_in_the_place_of_the_versions(self):
+        self.works("install", "desk")
+        elsewhere = self.base / "elsewhere"
+        for name in ("versions", "parts"):
+            (self.folder / name).rename(elsewhere)
+            (self.folder / name).symlink_to(elsewhere)
+            before = self.files(self.base / "data", elsewhere)
+            for command in ("update", "back", "remove", "doctor"): self.fails("is a link", command, "desk")
+            self.assertEqual(self.files(self.base / "data", elsewhere), before)
+            (self.folder / name).unlink()
+            elsewhere.rename(self.folder / name)
+
+    def test_files_with_names_that_begin_like_unfinished_ones(self):
+        self.works("install", "desk")
+        theirs = [path.with_name(f".{path.name}.voice-kit-{end}") for path in (self.entry, self.unit, self.folder / "voice-kit.json", self.folder / "current") for end in ("backup", "0123456789abcdef.old", "0123")]
+        for one in theirs: one.write_text("mine")
+        ours = self.entry.with_name(".desk.json.voice-kit-0123456789abcdef")
+        ours.touch()
+        self.assertIn("is still there too", self.works("remove", "desk"))
+        self.assertEqual(([one.read_text() for one in theirs], ours.exists()), (["mine"] * len(theirs), False))
+
+    def test_nothing_of_the_users_is_where_systemd_cleans_up(self):
+        """It takes the folder with the socket away whenever the service stops, also if the service has a port."""
+        own = self.runtime / "build-voice-desk"
+        own.mkdir()
+        shutil.copy(self.settings, own / "desk.toml")
+        self.fails("is for this service alone", "install", "desk", "--config", str(own / "desk.toml"))
+        (self.base / "link").symlink_to(own)
+        self.fails("is for this service alone", "install", "desk", "--config", str(self.base / "link/desk.toml"))
+        models = self.base / "models"
+        for text in (self.plain.replace(f"{models}/ears.nemo", f"{own}/ears.nemo"), self.plain.replace(f"{models}/english", f"{own}/english"), f'{self.plain}[prompts]\nfile = "{own}/mine.json"\n'):
+            self.set(text)
+            self.fails("is for this service alone", "install", "desk")
+        self.use_port(free_port())
+        self.assertIn("--  Address", self.fails("is used by something else", "doctor", "desk"))
+        self.fails("is used by something else", "install", "desk")
+        self.assertEqual(os.listdir(own), ["desk.toml"])
+
+    def test_a_file_that_the_user_put_there_later(self):
+        mine = self.runtime / "build-voice-desk/mine.txt"
+        for port in (None, free_port()):
+            self.set(self.plain)
+            if port: self.use_port(port)
+            self.works("install", "desk")
+            mine.write_text("mine")
+            for command in ("update", "back", "remove"):
+                if command == "back": self.assertNotEqual(self.run_kit("back", "desk")[0], 0)   # There may be nothing to go back to.
+                else: self.fails("mine.txt", command, "desk")
+                self.assertEqual(mine.read_text(), "mine")
+            mine.unlink()
+            self.works("remove", "desk")
+
+
+class SomebodyCameMeanwhile(Careful):
+    """The new version was ready, so somebody could begin to talk with it. Then the last steps fail."""
+
+    def setUp(self):
+        super().setUp()
+        self.put = registration.put
+
+    def cut_off(self): return [one for one in (self.base / "systemctl.log").read_text().splitlines() if one.split()[2] in ("restart", "stop")][self.commands:]
+
+    def comes(self, then):
+        """From the moment that the service is ready. What systemd was asked until then is as usual."""
+        def put(*_):
+            self.commands = 0
+            self.commands = len(self.cut_off())
+            then()
+            full()
+        return mock.patch.object(registration, "put", put)
+
+    def goes_on(self, then, why):
+        with self.comes(then): said = self.fails("No space left", "update", "desk")
+        self.assertIn(why, said)
+        self.assertIn("voice-kit update desk", said)
+        self.assertEqual((self.cut_off(), self.service.kit, len(os.listdir(self.folder / "versions"))), ([], "2.0", 2))
+
+    def test_it_goes_on_and_can_be_put_right_later(self):
+        self.works("install", "desk")
+        self.kit("2.0")
+        def talk(): self.service.talking = True
+        self.goes_on(talk, "Somebody is talking")
+        self.fails("Somebody is talking", "update", "desk")
+        self.service.talking = False
+        self.works("update", "desk")
+        self.works("doctor", "desk")
+        self.assertEqual(self.in_use()[:2], ("2.0", "2.0"))
+
+    def test_when_nobody_knows(self):
+        self.works("install", "desk")
+        self.kit("2.0")
+        self.patch(mock.patch.object(running, "UNSURE", .2))
+        def silent(): self.service.name = "?"
+        self.goes_on(silent, "somebody may be talking")
+        self.service.name = "desk"
+        self.works("update", "desk")
+
+    def test_one_that_answers_a_moment_later_isnt_unsure(self):
+        """As a version that ends and starts over and over."""
+        self.works("install", "desk")
+        self.kit("2.0")
+        ask, asked = running.ask, []
+        def slow(*about, **more):
+            if self.service.kit == "2.0": asked.append(about)
+            if 0 < len(asked) < 4: raise ConnectionRefusedError
+            return ask(*about, **more)
+        with mock.patch.object(running, "ask", slow), self.comes(asked.clear), mock.patch.object(running, "PAUSE", .01): self.fails("No space left", "update", "desk")
+        self.assertEqual((self.service.kit, len(os.listdir(self.folder / "versions"))), ("1.0", 1))
+
+    def test_an_install(self):
+        with mock.patch.object(place.Place, "point", full), mock.patch.object(running, "wait_until_ready", lambda _: setattr(self.service, "talking", True)):
+            said = self.fails("No space left", "install", "desk")
+        self.assertIn("voice-kit remove desk", said)
+        self.assertEqual(self.service.kit, "1.0")
+        self.service.talking = False
+        self.works("remove", "desk")
+        self.assertFalse(self.folder.exists() or self.unit.exists() or self.entry.exists())
+
+
 class TheFolderOfAllServices(Careful):
     def setUp(self):
         super().setUp()

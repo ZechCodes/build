@@ -142,6 +142,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `test_chat.py` | written for this folder |
 | `test_commands.py` | written for this folder |
 | `test_docs.py` | written for this folder |
+| `test_registration.py` | written for this folder |
 | `test_settings.py` | written for this folder |
 | `test_setup_notes.py` | written for this folder |
 | `voice-kit` | written for this folder |

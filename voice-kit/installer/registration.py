@@ -5,16 +5,19 @@ The bridge takes no service at all from a folder that others can use, or that ho
 import json, os, stat
 
 from . import versions
-from .place import drop_halves, drop_if_empty, write
+from .place import BRIDGES, drop_halves, drop_if_empty, write
+from .settings import NAME
 from .trouble import REGISTER, Trouble
 
 SERVICES, ENTRIES = 32, 128   # What the bridge takes. Entries are files of any kind, unfinished ones too.
+LARGEST = 4096   # Bytes in one file.
 
 
 def file(place, bridge=None): return (bridge or place.bridge) / "voice.d" / f"{place.id}.json"
 
 
-def content(version): return {"version": 1, "name": versions.about(version)["name"], "adapter": "edgeinstant", **versions.where(version)}
+def name_of(version): return versions.about(version)["name"]
+def content(version): return {"version": 1, "name": name_of(version), "adapter": "edgeinstant", **versions.where(version)}
 
 
 # The folder
@@ -45,22 +48,52 @@ def check_new(place, bridge, at):
     check_folder(bridge)
     if file(place, bridge).exists(follow_symlinks=False): raise Trouble(f'Build already has another service "{place.id}". Choose another name for this one.', REGISTER)
     check_room(place, bridge)
-    for one in others_in(place, bridge):
-        if at and at.items() <= (parsed(one) or {}).items(): raise Trouble(f"The service in {one} has the same address. Choose another one for this service.", REGISTER)
+    if at: check_address(place, bridge, at)
+
+
+# Its address
+def check_address(place, bridge, at):
+    """Is it for this service alone? A service that is stopped has its address still, and so has one of the other bridge on this computer."""
+    own = file(place, bridge.resolve())
+    for root in {one.resolve() for one in (bridge, *BRIDGES.values())}:
+        for one in (*others_in(place, root), file(place, root)):
+            if one != own and same_address(parsed(one), at): raise shared(one)
+        if at != {"socket": str(place.socket)} and of_older_bridge(root / "voice.json", at): raise shared(root / "voice.json")
+
+
+def same_address(found, at): return bool(found) and all(key in found and plain(found[key]) == plain(value) for key, value in at.items())
+def plain(value): return os.path.realpath(value) if isinstance(value, str) else value
+
+
+def of_older_bridge(path, at):
+    """Older bridges know one service, from a file that can be turned off. If it has our own socket, the user made it for this service, as in SETUP.md."""
+    found = parsed(path)
+    return same_address(found, at) and found.get("enabled") is True
+
+
+def shared(path): return Trouble(f"The service in {path} has the same address. Choose another one for this service, or delete that file if you don't use it.", REGISTER)
 
 
 # The file
 def parsed(path):
-    """What a plain file holds. None if it is anything else."""
-    try: found = json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else None
+    """What a plain file holds. None if it is anything else, or says something twice."""
+    try: found = json.loads(path.read_text(), object_pairs_hook=once) if path.is_file() and not path.is_symlink() else None
     except (OSError, ValueError): return None
     return found if isinstance(found, dict) else None
+
+
+def once(pairs):
+    if len(dict(pairs)) < len(pairs): raise ValueError("a name is there twice")
+    return dict(pairs)
+
+
+def as_text(about): return json.dumps(about, sort_keys=True)   # For Python alone, 1 and true are the same.
 
 
 def leads_to(place, *made):
     """Is it as we made it for one of these? The user may have changed the name."""
     found = parsed(file(place))
-    return bool(found) and any({**found, "name": ""} == {**content(one), "name": ""} for one in made)
+    return bool(found) and "name" in found and any(as_text({**found, "name": ""}) == as_text({**content(one), "name": ""}) for one in made)
 
 
 def is_ours(place): return leads_to(place, *place.whole())
@@ -71,19 +104,53 @@ def is_free(place):
     return not file(place).exists(follow_symlinks=False) or is_ours(place)
 
 
-def check_put(place, version):
-    """Before anything is changed: can the file lead to this version? False if it does already."""
-    check_folder(place.bridge)
-    if not is_free(place): raise Trouble(f"{file(place)} isn't as voice-kit made it, so it stays as it is.", REGISTER)
-    if parsed(file(place)) == content(version): return False
-    check_room(place, place.bridge)
+def held(place):
+    """What is in it, whatever that is."""
+    try: return file(place).read_bytes()
+    except OSError: return None
+
+
+# Whether Build takes it, whoever made it
+def is_name(name): return isinstance(name, str) and bool(NAME.fullmatch(name))
+def is_private(about): return about.st_uid == os.getuid() and stat.S_IMODE(about.st_mode) in (0o600, 0o400)
+
+
+def check_file(place):
+    path, again = file(place), f"Run: voice-kit update {place.id}"
+    about = os.stat(path, follow_symlinks=False)
+    if about.st_nlink != 1: raise Trouble(f"Build doesn't take {path}: it has to be a file without a second name. {again}", REGISTER)
+    if not is_private(about): raise Trouble(f"Build doesn't take {path}: it has to be yours alone. Run: chmod 600 '{path}'", REGISTER)
+    if about.st_size > LARGEST: raise Trouble(f"Build doesn't take {path}: it can have {LARGEST} bytes at most. {again}", REGISTER)
+    if not is_name(parsed(path)["name"]): raise Trouble(f"Build doesn't take {path}: the name in it can have 64 letters, digits, spaces, dots, dashes and underscores. {again}", REGISTER)
+
+
+# Writing it
+def wanted(place, version):
+    """What it should say. A name that the user gave it there stays."""
+    name = parsed(file(place))["name"] if is_ours(place) else None
+    return {**content(version), "name": name} if is_name(name) and name not in map(name_of, place.whole()) else content(version)
+
+
+def is_right(place, version):
+    if parsed(file(place)) != wanted(place, version): return False
+    try: check_file(place)
+    except Trouble: return False
     return True
 
 
+def check_put(place, version):
+    """Before anything is changed: can the file lead to this version, and to no other service?"""
+    check_folder(place.bridge)
+    if not is_free(place): raise Trouble(f"{file(place)} isn't as voice-kit made it, so it stays as it is.", REGISTER)
+    check_address(place, place.bridge, versions.where(version))
+    if not is_right(place, version): check_room(place, place.bridge)
+
+
 def put(place, version):
-    if not check_put(place, version): return
+    check_put(place, version)
+    if is_right(place, version): return
     file(place).parent.mkdir(mode=0o700, exist_ok=True)
-    write(file(place), json.dumps(content(version)) + "\n")
+    write(file(place), json.dumps(wanted(place, version)) + "\n")
 
 
 def remove(place):
@@ -96,10 +163,9 @@ def remove(place):
 
 
 def check(place):
-    """Does Build know the version in use?"""
+    """Does Build know the version in use, and take its file?"""
     check_folder(place.bridge)
     check_room(place, place.bridge, spare=0)
     if not leads_to(place, place.installed()): raise Trouble(f"Build doesn't know this service: {file(place)} is missing, or leads elsewhere.", REGISTER)
-    about = os.stat(file(place), follow_symlinks=False)
-    if about.st_uid != os.getuid() or stat.S_IMODE(about.st_mode) not in (0o600, 0o400) or about.st_nlink != 1:
-        raise Trouble(f"Build doesn't take {file(place)}: it has to be a file of yours alone, without a second name. Run: chmod 600 '{file(place)}'", REGISTER)
+    check_file(place)
+    check_address(place, place.bridge, versions.where(place.installed()))

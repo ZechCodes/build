@@ -7,6 +7,8 @@ from .place import drop_halves, write
 from .trouble import COMPUTER, SETTINGS, WRONG, Trouble
 
 LONGEST = 300   # Seconds until it is ready. Nemotron takes 30 to 70.
+UNSURE = 10     # Seconds in which it may answer after all.
+PAUSE = .5
 STILL = {"helpers": "what hears and what speaks don't start", "chat": "the chat server isn't there, or refuses what it is asked"}
 
 
@@ -56,11 +58,17 @@ def drop(place):
 def check_address(place, at):
     """Before it is started there: does anything else use this port or socket?"""
     here = runs(place)
-    if here and at == address(place): return
-    if "port" in at: check_port(at["port"])
-    # systemd makes the folder while the service runs, and takes away all that is in it.
-    elif (place.socket if here else place.socket.parent).exists(follow_symlinks=False):
-        raise Trouble(f"{place.socket.parent} is used by something else. Choose another name for this service.", SETTINGS)
+    if here: check_own_folder(place)
+    # systemd makes it for a service with a port too.
+    elif place.socket.parent.exists(follow_symlinks=False): raise Trouble(f"{place.socket.parent} is used by something else. Choose another name for this service.", SETTINGS)
+    if "port" in at and not (here and at == address(place)): check_port(at["port"])
+
+
+def check_own_folder(place):
+    """systemd takes it away with all that is in it when the service stops."""
+    folder = place.socket.parent
+    for one in folder.iterdir() if folder.is_dir() else ():
+        if one != place.socket or "port" in address(place): raise Trouble(f"{one} isn't voice-kit's, and would be deleted when the service stops. Move it elsewhere first.", SETTINGS)
 
 
 def check_port(port):
@@ -88,8 +96,11 @@ def state(place):
 def busy(): return Trouble("Somebody is talking with it. Try again when the conversation is over.", WRONG)
 
 
+class Unsure(Trouble): pass
+
+
 def unsure(place):
-    return Trouble(f"The service runs but doesn't answer, so somebody may be talking with it. If you know that nobody is, stop it first: systemctl --user stop {place.unit_name}. "
+    return Unsure(f"The service runs but doesn't answer, so somebody may be talking with it. If you know that nobody is, stop it first: systemctl --user stop {place.unit_name}. "
                    f"Or remove it whatever it does: voice-kit remove {place.id} --even-if-talking", WRONG)
 
 
@@ -109,11 +120,21 @@ def rest(place):
     except OSError: raise unsure(place) from None
 
 
+def rest_after_failure(place):
+    """As `rest`, for a version that may not have come far. One that never listened for longer than a moment can't be in a conversation."""
+    until = time.monotonic() + UNSURE
+    while True:
+        try: return rest(place)
+        except Unsure:
+            if time.monotonic() >= until: raise
+        time.sleep(PAUSE)
+
+
 def wait_until_ready(place):
     until, now = time.monotonic() + LONGEST, None
     while time.monotonic() < until:
         now = state(place) or now
         if now and now["ready"]: return
-        time.sleep(.5)
+        time.sleep(PAUSE)
     why = STILL.get(now["waits_for"], "nobody knows why") if now else "it doesn't start"
     raise Trouble(f"The service isn't ready after {LONGEST:.0f} seconds: {why}.", WRONG)

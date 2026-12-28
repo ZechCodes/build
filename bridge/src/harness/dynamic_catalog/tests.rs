@@ -30,9 +30,23 @@ fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
     let parsed = DynamicModelId::parse(alias).unwrap();
     assert_eq!(parsed.provider, "openrouter");
     assert_eq!(parsed.model, "~anthropic/claude-fable-latest");
+    for model in [
+        "@cf/meta/llama-4-scout-17b-16e-instruct",
+        "publishers/anthropic/models/claude-sonnet-4@20250514",
+        "~~name/~-flag/~../~/nested/-version",
+        r#"repo/v2?key=%2f#ref!$;'\"<>+[](){}"#,
+        "日本語/Cafe\u{301}/é/🧪",
+    ] {
+        let id = format!("mock/{model}");
+        assert_eq!(DynamicModelId::parse(&id).unwrap().model, model);
+    }
     let long = format!("mock/org/{}", "M".repeat(MAX_ID - "mock/org/".len()));
     assert_eq!(DynamicModelId::parse(&long).unwrap().model, &long[5..]);
     assert_eq!(DynamicModelId::parse(&format!("{long}x")), None);
+    let multibyte = format!("mock/{}x", "é".repeat(253));
+    assert_eq!(multibyte.len(), MAX_ID);
+    assert!(DynamicModelId::parse(&multibyte).is_some());
+    assert!(DynamicModelId::parse(&format!("{multibyte}é")).is_none());
     for invalid in [
         "",
         "mock",
@@ -41,20 +55,37 @@ fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
         "mock//model",
         "mock/../model",
         "mock/-flag",
-        "mock/~-flag",
-        "mock/~../model",
-        "mock/~/model",
-        "mock/~~name",
+        "mock/.",
+        "mock/one/..",
+        "mock/one/.",
+        "mock/one/",
         "mo:ck/model",
         "mock/ model",
-        "mock/one/mödel",
         "mock/model\n",
-        "mock/model?key",
+        "mock/mo\u{7f}del",
+        "mock/mo\u{85}del",
+        "mock/mo\u{a0}del",
+        "mock/mo\u{2003}del",
+        "mock/mo\u{2028}del",
+        "mock/mo\u{061c}del",
+        "mock/mo\u{200f}del",
+        "mock/mo\u{202e}del",
+        "mock/mo\u{2066}del",
     ] {
         assert_eq!(DynamicModelId::parse(invalid), None, "{invalid:?}");
     }
+}
+
+#[test]
+fn dynamic_catalog_validation_keeps_static_model_ids_scoped() {
+    let long = format!("mock/org/{}", "M".repeat(MAX_ID - "mock/org/".len()));
+    let dynamic_ids = [
+        "mock/org/mock:model",
+        long.as_str(),
+        "openrouter/~anthropic/claude-fable-latest",
+    ];
     for provider in AgentProvider::ALL {
-        for model in [id, &long, alias] {
+        for model in dynamic_ids {
             assert!(
                 ModelChoice {
                     provider,
@@ -92,6 +123,69 @@ fn dynamic_catalog_distinguishes_missing_choices_from_effort_and_provider_state(
     assert_eq!(selection("mock", None), Err(InvalidModel));
     assert_eq!(selection("private/model", None), Err(SignedOut));
     assert_eq!(selection("pending/model", None), Err(ProviderUnavailable));
+}
+
+#[test]
+fn dynamic_catalog_partial_offer_keeps_saved_choices_unresolved_until_a_complete_read() {
+    use DynamicHarness::OpenCode;
+    use SelectionError::*;
+
+    let readings = fixture_readings();
+    let mut offer = fixture_offers()[0].clone();
+    let exact = "mock/Publishers/claude@20250514/Cafe\u{301}";
+    let vertex = "google-vertex-anthropic/claude-sonnet-4@20250514";
+    offer["providers"][0]["models"][0]["id"] = json!(exact);
+    offer["providers"].as_array_mut().unwrap().push(json!({
+        "id": "google-vertex-anthropic", "label": "Vertex AI",
+        "availability": "available", "auth": "signed_in",
+        "models": [{"id": vertex, "label": "Dated Vertex model", "efforts": ["high"]}],
+    }));
+    readings.publish_dynamic_offer(serde_json::from_value(offer.clone()).unwrap());
+
+    let mut partial = offer.clone();
+    partial["providers"][0]["models"][1]["id"] = json!("mock/flag-like/../invalid");
+    readings.publish_dynamic_offer(serde_json::from_value(partial).unwrap());
+
+    let catalog = readings.dynamic_catalog_snapshot();
+    let select = |id, effort| catalog.validate_selection(OpenCode, id, effort);
+    assert_eq!(select(exact, Some("meditative")).unwrap().id, exact);
+    assert_eq!(select(exact, Some("MEDItative")), Err(InvalidEffort));
+    assert_eq!(select(vertex, Some("high")).unwrap().id, vertex);
+    assert_eq!(select(vertex, Some("meditative")), Err(InvalidEffort));
+    for id in [
+        "mock/plain",
+        "mock/publishers/claude@20250514/Cafe\u{301}",
+        "mock/Publishers/claude@20250514/Café",
+        "absent/model",
+    ] {
+        assert_eq!(select(id, None), Err(IncompleteCatalog));
+    }
+    assert_eq!(select("private/model", None), Err(SignedOut));
+    assert_eq!(select("pending/model", None), Err(ProviderUnavailable));
+    assert_eq!(select("mock/../model", None), Err(InvalidModel));
+
+    offer["providers"][0]["models"]
+        .as_array_mut()
+        .unwrap()
+        .remove(1);
+    readings.publish_dynamic_offer(serde_json::from_value(offer).unwrap());
+    let complete = readings.dynamic_catalog_snapshot();
+    for id in ["mock/plain", "absent/model"] {
+        assert_eq!(
+            complete.validate_selection(OpenCode, id, None),
+            Err(MissingModel)
+        );
+    }
+    assert_eq!(
+        complete
+            .validate_selection(OpenCode, exact, Some("meditative"))
+            .unwrap()
+            .id,
+        exact
+    );
+    assert!(json!(complete.offer(OpenCode))
+        .get("dropped_models")
+        .is_none());
 }
 
 #[test]
@@ -219,9 +313,15 @@ fn dynamic_catalog_bounds_metadata_and_drops_mismatched_or_duplicate_rows() {
     .chain((0..3).map(|i| make_model(format!("mock/model-{i}"))))
     .collect();
     let mut providers = vec![
-        make_provider("-bad".into()),
+        DynamicProvider {
+            models: vec![make_model("-bad/private-row".into())],
+            ..make_provider("-bad".into())
+        },
         first,
-        make_provider("mock".into()),
+        DynamicProvider {
+            models: vec![make_model("mock/duplicate-provider-row".into())],
+            ..make_provider("mock".into())
+        },
     ];
     providers.extend((0..40).map(|i| make_provider(format!("mock-{i}"))));
     providers
@@ -233,9 +333,14 @@ fn dynamic_catalog_bounds_metadata_and_drops_mismatched_or_duplicate_rows() {
         id: DynamicHarness::OpenCode,
         label: "untrusted label".into(),
         discovery: Discovery::Ready,
+        dropped_models: 0,
         providers,
     }
     .sanitized();
+    let wire = json!(sanitized);
+    assert_eq!(wire["dropped_models"], 4);
+    assert!(!wire.to_string().contains("private-row"));
+    assert!(!wire.to_string().contains("duplicate-provider-row"));
     assert_eq!(sanitized.label, "OpenCode");
     assert_eq!(sanitized.providers.len(), 41);
     assert_eq!(sanitized.providers[40].models[0].id, "mock-39/late");
@@ -249,4 +354,80 @@ fn dynamic_catalog_bounds_metadata_and_drops_mismatched_or_duplicate_rows() {
     assert_eq!(model.efforts.len(), 20);
     assert_eq!(model.efforts[0], "effort-0");
     assert_eq!(model.efforts[19], "effort-19");
+}
+
+#[test]
+fn dynamic_catalog_fallback_label_ends_at_a_utf8_boundary() {
+    let id = format!("mock/{}", "🧪".repeat(40));
+    let mut model = DynamicModel {
+        id: id.clone(),
+        label: "界".repeat(MAX_LABEL),
+        context_window: None,
+        efforts: Vec::new(),
+    };
+    model.sanitize();
+    assert_eq!(model.id, id);
+    assert_eq!(model.label, format!("mock/{}", "🧪".repeat(30)));
+}
+
+#[test]
+#[ignore = "requires ID-only captures from Pi 1.4.0 and OpenCode 2.6.7"]
+fn dynamic_catalog_preserves_the_installed_tool_corpora() {
+    use std::collections::BTreeMap;
+
+    let mut losses = Vec::new();
+    for (file, harness, expected_models, expected_providers) in [
+        ("pi.ids", DynamicHarness::PiRpc, 1599, 41),
+        ("opencode.ids", DynamicHarness::OpenCode, 10, 1),
+    ] {
+        let root = std::env::var_os("BUILD_MODEL_ID_CORPORA").unwrap();
+        let ids = std::fs::read_to_string(std::path::Path::new(&root).join(file)).unwrap();
+        let mut by_provider = BTreeMap::<&str, Vec<Value>>::new();
+        for id in ids.lines() {
+            let (provider, _) = id.split_once('/').unwrap();
+            by_provider.entry(provider).or_default().push(json!({
+                "id": id, "label": id, "efforts": [],
+            }));
+        }
+        assert_eq!(ids.lines().count(), expected_models);
+        assert_eq!(by_provider.len(), expected_providers);
+        let providers: Vec<_> = by_provider
+            .into_iter()
+            .map(|(provider, models)| {
+                json!({
+                    "id": provider, "label": provider, "availability": "available",
+                    "auth": "not_required", "models": models,
+                })
+            })
+            .collect();
+        let offer = serde_json::from_value(json!({
+            "id": harness, "label": "", "discovery": {"state": "ready"}, "providers": providers,
+        }))
+        .unwrap();
+        let readings = Readings::inert();
+        readings.publish_dynamic_offer(offer);
+        let catalog = readings.dynamic_catalog_snapshot();
+        let published = catalog.offer(harness).unwrap();
+        let retained = published
+            .providers
+            .iter()
+            .map(|row| row.models.len())
+            .sum::<usize>();
+        eprintln!("{harness:?}: {retained}/{expected_models} models retained");
+        if retained != expected_models {
+            losses.push((harness, expected_models - retained));
+            continue;
+        }
+        assert!(json!(published).get("dropped_models").is_none());
+        for id in ids.lines() {
+            let (provider, model) = id.split_once('/').unwrap();
+            let parsed = DynamicModelId::parse(id).unwrap();
+            assert_eq!((parsed.provider, parsed.model), (provider, model));
+            assert_eq!(
+                catalog.validate_selection(harness, id, None).unwrap().id,
+                id
+            );
+        }
+    }
+    assert!(losses.is_empty(), "dropped rows: {losses:?}");
 }

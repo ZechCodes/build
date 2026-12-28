@@ -308,6 +308,7 @@ pub enum BridgeAction {
     /// Every harness this bridge can run, with its models and efforts, and
     /// which of them are installed here. Dynamic offers, when present, carry
     /// their own discovery and provider availability under dynamic_harnesses.
+    /// A positive dropped_models count leaves absent choices unresolved.
     ListHarnesses,
     /// Every project on this device. Router only.
     ListProjects,
@@ -5406,7 +5407,7 @@ mod tests {
     fn subagent_arguments_preserve_a_dynamic_selection_across_the_mcp_boundary() {
         let args = json!({
             "workspace_id": "ws-1", "name": "Fixture agent",
-            "harness": "opencode", "model": "mock/org/mock:model", "effort": "meditative",
+            "harness": "opencode", "model": "mock/@org/répertoire/model@20250514", "effort": "meditative",
         });
         let action = project_call("add_workspace_agent", &args.to_string())
             .action

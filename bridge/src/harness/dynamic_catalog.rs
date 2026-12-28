@@ -89,6 +89,9 @@ pub struct DynamicOffer {
     pub id: DynamicHarness,
     pub label: String,
     pub discovery: Discovery,
+    /// Model rows omitted while preparing this offer for publication.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dropped_models: usize,
     pub providers: Vec<DynamicProvider>,
 }
 
@@ -96,12 +99,16 @@ impl DynamicOffer {
     pub(super) fn sanitized(mut self) -> Self {
         self.label = self.id.label().into();
         let mut seen = HashSet::new();
-        self.providers = self
-            .providers
-            .into_iter()
-            .filter(|row| short_id(&row.id) && seen.insert(row.id.clone()))
-            .map(DynamicProvider::sanitized)
-            .collect();
+        self.providers.retain_mut(|row| {
+            let keep = short_id(&row.id) && seen.insert(row.id.clone());
+            let dropped = if keep {
+                row.sanitize()
+            } else {
+                row.models.len()
+            };
+            self.dropped_models = self.dropped_models.saturating_add(dropped);
+            keep
+        });
         self.providers.shrink_to_fit();
         let overflow = Discovery::Error {
             code: DiscoveryError::CatalogTooLarge,
@@ -110,10 +117,23 @@ impl DynamicOffer {
             || serde_json::to_writer(SerializedBudget(MAX_OFFER_BYTES), &self).is_err()
         {
             self.discovery = overflow;
+            self.dropped_models = 0;
             self.providers = Vec::new();
         }
         self
     }
+
+    fn absent_model_error(&self) -> SelectionError {
+        if self.dropped_models == 0 {
+            SelectionError::MissingModel
+        } else {
+            SelectionError::IncompleteCatalog
+        }
+    }
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 /// Count compact JSON as it is written, including escapes and multi-byte text.
@@ -135,25 +155,25 @@ impl Write for SerializedBudget {
 }
 
 impl DynamicProvider {
-    fn sanitized(mut self) -> Self {
+    fn sanitize(&mut self) -> usize {
         clean_label(&mut self.label, &self.id);
         let mut seen = HashSet::new();
-        self.models = self
-            .models
-            .into_iter()
-            .filter(|model| {
-                DynamicModelId::parse(&model.id).is_some_and(|id| id.provider == self.id)
-                    && seen.insert(model.id.clone())
-            })
-            .map(DynamicModel::sanitized)
-            .collect();
+        let model_count = self.models.len();
+        self.models.retain_mut(|model| {
+            let keep = DynamicModelId::parse(&model.id).is_some_and(|id| id.provider == self.id)
+                && seen.insert(model.id.clone());
+            if keep {
+                model.sanitize();
+            }
+            keep
+        });
         self.models.shrink_to_fit();
-        self
+        model_count - self.models.len()
     }
 }
 
 impl DynamicModel {
-    fn sanitized(mut self) -> Self {
+    fn sanitize(&mut self) {
         clean_label(&mut self.label, &self.id);
         self.context_window = self
             .context_window
@@ -162,7 +182,6 @@ impl DynamicModel {
         self.efforts
             .retain(|effort| short_id(effort) && seen.insert(effort.clone()));
         self.efforts.shrink_to_fit();
-        self
     }
 }
 
@@ -171,24 +190,24 @@ fn clean_label(label: &mut String, id: &str) {
     if trimmed.is_empty()
         || trimmed.len() > MAX_LABEL
         || trimmed.chars().any(|ch| {
-            ch.is_control()
-                || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            ch.is_control() || is_bidi_control(ch) || matches!(ch, '\u{2028}' | '\u{2029}')
         })
     {
-        *label = id[..id.len().min(MAX_LABEL)].into();
+        *label = id[..id.floor_char_boundary(MAX_LABEL)].into();
     } else if trimmed.len() != label.len() {
         *label = trimmed.into();
     }
 }
 
-fn short_id(id: &str) -> bool {
-    id.len() <= MAX_SHORT_ID && id_segment(id, |ch| matches!(ch, b'-' | b'.' | b'_'))
+fn is_bidi_control(ch: char) -> bool {
+    matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn id_segment(id: &str, punctuation: impl Fn(u8) -> bool) -> bool {
+fn short_id(id: &str) -> bool {
     let mut bytes = id.bytes();
-    bytes.next().is_some_and(|ch| ch.is_ascii_alphanumeric())
-        && bytes.all(|ch| ch.is_ascii_alphanumeric() || punctuation(ch))
+    id.len() <= MAX_SHORT_ID
+        && bytes.next().is_some_and(|ch| ch.is_ascii_alphanumeric())
+        && bytes.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, b'-' | b'.' | b'_'))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -204,10 +223,11 @@ impl<'a> DynamicModelId<'a> {
         }
         let (provider, model) = id.split_once('/')?;
         (short_id(provider)
-            && model.split('/').all(|segment| {
-                let name = segment.strip_prefix('~').unwrap_or(segment);
-                id_segment(name, |ch| matches!(ch, b'-' | b'.' | b'_' | b':' | b'+'))
-            }))
+            && !model.starts_with('-')
+            && !model
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control() || is_bidi_control(ch))
+            && !model.split('/').any(|part| matches!(part, "" | "." | "..")))
         .then_some(Self { provider, model })
     }
 }
@@ -256,7 +276,7 @@ impl DynamicCatalog {
             .providers
             .iter()
             .find(|row| row.id == parsed.provider)
-            .ok_or(SelectionError::MissingModel)?;
+            .ok_or_else(|| offer.absent_model_error())?;
         if provider.auth == Auth::SignedOut {
             return Err(SelectionError::SignedOut);
         }
@@ -267,7 +287,7 @@ impl DynamicCatalog {
             .models
             .iter()
             .find(|row| row.id == id)
-            .ok_or(SelectionError::MissingModel)?;
+            .ok_or_else(|| offer.absent_model_error())?;
         if effort.is_some_and(|effort| !model.efforts.iter().any(|allowed| allowed == effort)) {
             return Err(SelectionError::InvalidEffort);
         }
@@ -287,6 +307,8 @@ pub enum SelectionError {
     ProviderUnavailable,
     #[error("Sign in to this provider on the device or choose a different model.")]
     SignedOut,
+    #[error("Model discovery omitted some models. Retry discovery or choose a different model.")]
+    IncompleteCatalog,
     #[error("The selected model is missing. Retry discovery or choose a different model.")]
     MissingModel,
     #[error("The selected model does not offer this effort.")]

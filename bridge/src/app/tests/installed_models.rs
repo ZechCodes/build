@@ -218,7 +218,7 @@ async fn dynamic_catalog_uses_the_existing_push_and_harness_projection() {
         legacy["result"]
     );
     let expanded = handler.call(
-        session,
+        session.clone(),
         req("models.list", json!({"include_dynamic": true})),
     );
     let expected = json!([offer]);
@@ -229,8 +229,32 @@ async fn dynamic_catalog_uses_the_existing_push_and_harness_projection() {
     );
     let mut revisions = readings.changes();
     revisions.mark_unchanged();
-    readings.publish_dynamic_offer(offer);
+    readings.publish_dynamic_offer(offer.clone());
     assert!(!revisions.has_changed().unwrap());
+
+    let mut partial = offer;
+    partial.providers[0].models.push(DynamicModel {
+        id: "mock/../unrepresentable".into(),
+        label: "private fixture metadata".into(),
+        context_window: None,
+        efforts: Vec::new(),
+    });
+    readings.publish_dynamic_offer(partial);
+    assert!(revisions.has_changed().unwrap());
+    let mut expected_partial = expected;
+    expected_partial[0]["dropped_models"] = json!(1);
+    let expanded = handler.call(
+        session.clone(),
+        req("models.list", json!({"include_dynamic": true})),
+    );
+    assert_eq!(expanded["result"]["dynamic_harnesses"], expected_partial);
+    assert_eq!(
+        handler.call(
+            session,
+            req("models.list", json!({"include_dynamic": false}))
+        )["result"],
+        legacy["result"]
+    );
 }
 
 fn dynamic_catalog_fixture() -> Value {
@@ -324,6 +348,12 @@ fn dynamic_catalog_overflow_replaces_one_offer_until_discovery_recovers() {
             context_window: None,
             efforts: Vec::new(),
         }));
+    oversized.providers[0].models.push(DynamicModel {
+        id: "bad/../fixture".into(),
+        label: "Discarded fixture".into(),
+        context_window: None,
+        efforts: Vec::new(),
+    });
     readings.publish_dynamic_offer(oversized);
     assert_dynamic_projection(&mut app, json!([open, fixture["oversized_offer"]]));
     let overflow = readings.dynamic_catalog_snapshot();

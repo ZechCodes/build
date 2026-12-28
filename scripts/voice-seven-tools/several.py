@@ -8,7 +8,7 @@ from typing import NamedTuple
 
 import whom
 from build_side import NOUNS, identity, letters
-from dory_words import claims, counted
+from dory_words import claims, counted, promises
 from which import in_speech
 from withdrawal import is_unsure, was_done
 
@@ -19,6 +19,9 @@ BUSY, IDLE = re.compile(r"\b(?:working|busy|running|active)\b", re.I), re.compil
 DEPENDS = re.compile(r"\b(?:if|when|unless|while|who\w*|that|which|ones?)\b", re.I)
 WHETHER, WHICH = re.compile(r"\b(?:should|shall|may|can) I\b|\b(?:would you like|do you want) me to\b", re.I), re.compile(r"\b(?:which|who\w*|what|or)\b", re.I)
 WHICH_ONE = re.compile(r"\bwhich (?:one|of them|agent|robot)s?\b", re.I)
+# "What should I say?" and "What would you like them to know?", but not "What should I do?".
+ASKS_WHAT = re.compile(r"\bwhat (?:[a-z]+ )?(?:(?:should|shall|can|could|may|(?:would|do) you (?:like|want)|you want|you'd like|to)\b[\w' -]{0,30}?\b(?:say|tell|send|ask|write|pass on)"
+                       r"|(?:should|(?:would|do) you (?:like|want)) (?:it|them|they|each|all)\b[\w' ]{0,20}?\b(?:do|know|hear))\b|\bwhat(?:'s| is| should be) (?:the|your) message\b(?! (?:about|from))", re.I)
 NARROWER = re.compile(r"\b(?:on|with|about|for|by|who\w*|that|which|having|doing)\b", re.I)     # "The agents on the payment page": the list may hold more than those.
 TOLD = re.compile(r"\b(?:told|asked|informed|notified|messaged|let|(?:sent|passed|forwarded)\b.*? to)\b(.*?)(?=\b(?:that|to|if|about|know|with|for)\b|$)")    # Whom, in "I've told them to stop."
 THE_END = ("declined", "denied", "interrupted", "request_limit")   # After these nobody else is told.
@@ -135,6 +138,27 @@ class Several:
         """What Dory hears when it has sent nothing, once it has seen who they are; None before that."""
         who = self.group(r) and self.not_told_yet(r)
         return who and f"[Nothing has been sent yet. {who}{'' if NARROWER.search(self.group(r)) else " Don't ask whether to."}]"
+
+    def has_said_what(self, r):
+        """What Dory hears when it has asked for a message that the user has given."""
+        who = self.group(r) and self.not_told_yet(r) or "Call send now. If you don't know who it is for, look it up or ask."
+        return f"[Nothing has been sent yet. The user has already said what the message is, so don't ask for it. {who}]"
+
+    def asks_for_message(self, r, sentence):
+        """Does it ask "What should I say?" though the user has said it? If Dory asks once more, it may."""
+        return bool(ASKS_WHAT.search(sentence)) and not (r.corrected or r.sends or r.back or r.by_app) and whom.says_what(r.text)
+
+    def waits(self, r, reply, sentence):
+        """Must it be clear first that no question comes after it? Between "I'll tell both of them." and "What should I say?" nobody was told."""
+        return bool(reply.waiting) or promises(sentence) and not r.sends
+
+    def without_promises(self, r, reply):
+        reply.waiting = [sentence for sentence in reply.waiting if not promises(sentence)]
+        self.say_waiting(r, reply)
+
+    def say_waiting(self, r, reply):
+        waiting, reply.waiting = reply.waiting, []
+        reply.sayings += [self.say(r, sentence, reply) for sentence in waiting]
 
     def asks_for_nothing(self, r, sentence):
         """Does it ask "Should I send that to each of them?" or "Which one?" though the user has just said that it's for all of them?"""

@@ -106,6 +106,8 @@ class Pieces:
         """Is this the beginning of something to be said?"""
         return len(self.rest.split()) > 1 and not BEGINS.match(self.rest.lstrip()) and not raw_text.waits(self.rest.lstrip())
 
+    def is_call(self): return bool(BEGINS.match(self.rest.lstrip()))
+
     def next(self):
         self.rest = self.rest.lstrip()
         if BEGINS.match(self.rest): return self.taken("call", self.rest.split("\n", 1))

@@ -2,7 +2,7 @@ import unittest
 
 from build_side import Side
 from dory_words import promises
-from several import Agent, group, how_it_went, says_told, who_for
+from several import ASKS_WHAT, Agent, group, how_it_went, says_told, who_for
 from stand_ins import Conversation
 
 ROWS = [{"id": f"agent-{n}", "name": name, "project": "Pear", "device": "Workshop", "status": status}
@@ -46,6 +46,12 @@ class Words(unittest.TestCase):
         for sentence in ("Frame robot is idle, so I'll ask it to help.", "I will now tell both.", "Let me ask its project agent what's left.", "I'm going to send that to each of them."): self.assertTrue(promises(sentence), sentence)
         for sentence in ("I'll let you know.", "I'll tell you when it's done.", "Say who it's for and I'll send it.", "If you like, I'll ask it.", "I'll send it once you approve it.", "Should I ask it?", "Let me ask again with offset 8.", "Let me check their details.", "It says it will tell them."):
             self.assertFalse(promises(sentence), sentence)
+
+
+    def test_asking_for_the_message(self):
+        for sentence in ("What should I say?", "What would you like me to tell them?", "What message should I send?", "What do you want to say to them?", "Just tell me what to say.", "What should it say?", "What's the message?",
+                         "What would you like them to know?", "What should they do?", "What exactly should I ask Mira?"): self.assertTrue(ASKS_WHAT.search(sentence), sentence)
+        for sentence in ("What should I do?", "What would you like to do?", "What did Mira say?", "What's the message from Mira?", "Which one should I tell?", "What is it called?"): self.assertFalse(ASKS_WHAT.search(sentence), sentence)
 
 
 class InAConversation(Conversation):
@@ -134,6 +140,39 @@ class InAConversation(Conversation):
 
     async def test_the_user_isnt_asked_whether_to(self): await self.is_not_asked("Should I send that to each one?")
     async def test_the_user_isnt_asked_which_of_all(self): await self.is_not_asked("Which agent would you like me to tell? Paper Mill, Shop sign or Hourly rain?")
+
+    async def test_the_user_isnt_asked_for_what_they_have_said(self):
+        for request in (TELL_ALL, "Tell every working agent on the footer in Pear that I'm out."):
+            for asks in ("I'll tell all three. What should I say?", "What would you like me to tell them?", "I'll tell them all. There are three. Just tell me what to say."):
+                with self.subTest(request, asks=asks):
+                    self.replies |= {request: SEARCH, "Result of search": asks, "already said what": "\n".join(map(send, ("Paper Mill", "Shop sign", "Hourly rain")))}
+                    before, heard = len(self.told()), len(self.helpers.spoken)
+                    await self.ask(request)
+                    self.assertEqual((len(self.told()) - before, [one for one in self.helpers.spoken[heard:] if one != "There are three."]), (3, [SENT_TO_ALL]))
+
+    async def test_one_agent_that_isnt_named(self):
+        self.replies |= {"Tell it": "I'll tell it. What should I say?", "already said what": send("Paper Mill")}
+        await self.ask("Tell it to stop.")
+        self.assertEqual((self.told(), self.helpers.spoken), (["Paper Mill"], ["I've sent that to Paper Mill."]))
+
+    async def test_a_message_that_is_missing_is_asked_for(self):
+        """Before the question nobody is said to be told."""
+        for request in ("Send a message to all the working agents.", "Tell every working agent something.", "Tell every working agent about it.", "Tell every working agent to stop. No, not that."):
+            with self.subTest(request):
+                self.replies |= {request: SEARCH, "Result of search": "I'll tell all three. What should I say?"}
+                heard = len(self.helpers.spoken)
+                await self.ask(request)
+                self.assertEqual((self.told(), self.helpers.spoken[heard:], self.count("corrected")), ([], ["What should I say?"], 0))
+
+    async def test_it_may_ask_once_more(self):
+        self.replies |= {"Result of search": "What should I say?", "already said what": "I'll tell them. What should I say, exactly?"}
+        await self.ask(TELL_ALL)
+        self.assertEqual((self.told(), self.helpers.spoken), ([], ["What should I say, exactly?"]))
+
+    async def test_a_promise_before_the_call_is_said(self):
+        self.replies |= {"Tell it": f"I'll tell it. One moment.\n{send('Paper Mill')}"}
+        await self.ask("Tell it to stop.")
+        self.assertEqual(self.helpers.spoken, ["I'll tell it.", "One moment.", "I've sent that to Paper Mill."])
 
     async def test_a_promise_to_tell_somebody_isnt_taken_for_done(self):
         self.replies |= {"Which project": SEARCH, "Result of search": "Pear has the most. Let me ask its project agent what's left.", "Yes.": 'send("Paper Mill", "What is left?")'}

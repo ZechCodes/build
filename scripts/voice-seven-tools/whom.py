@@ -23,6 +23,10 @@ ASKED_FOR = r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:s
 NO_MESSAGE = re.compile(rf"{ASKED_FOR} to "
                         r"(?!.*\b(?:that|saying|say|about|ask|asking|telling)\b)(?P<to>[\w'-]+(?: [\w'-]+){0,2})\W*", re.I)
 
+# "Tell them to do it" leaves open what, and after "no, wait" the message may be another one.
+SAYS_LITTLE = set("a about again all also and ask asking do does for how i if in it just know of on please same say saying so something tell telling that the them these thing things this those to us what whether you".split())
+TAKEN_BACK = re.compile(r"\b(?:no|nope|nah|not that|wait|hang on|hold on|actually|sorry|oops|i mean|i meant|never ?mind|forget|cancel|scratch|instead)\b", re.I)
+
 # Just a name, as in "To Mira." It can't be told from a message, so it only counts as the answer to a question, once the user has said what to send.
 ONLY_A_NAME = re.compile(r"(?:(?:to|for|it's|it is) )?(?!.*\b(?:yes|yeah|no|not|okay|ok|sure|this|that|these|those|it|them|him|her|me|us|one|ones|first|second|third|last|other|on|both|all"
                          r"|thanks|right|please|never|stop)\b)(?P<name>[\w'-]+(?: [\w'-]+){0,2})\W*", re.I)
@@ -66,6 +70,15 @@ def given(found): return next(filter(None, found.groupdict().values()), "") if f
 
 
 def is_message(words): return bool(MESSAGE.match(in_line(words)))
+
+
+def says_what(words):
+    """Do these words ask for a message and say what is in it?"""
+    line = in_line(words)
+    first = MESSAGE.match(line)
+    asked = [*filter(None, [first]), *AND_TELL.finditer(line, first.end() if first else 0)]
+    messages = [line[one.end(one.lastgroup):] for one in asked]
+    return any(set(folded(message).split()) - SAYS_LITTLE and not TAKEN_BACK.search(message) for message in messages)
 
 
 def only_wants_one(words):

@@ -133,9 +133,10 @@ class Request:
 
 
 class Reply:
-    """What Dory wrote: sentences and calls. `held`: what is wrong with each sentence that isn't said. `ours`: Dory didn't write it. `raw`: how often it wrote what is for no one's ears."""
+    """What Dory wrote: sentences and calls. `held`: what is wrong with each sentence that isn't said. `ours`: Dory didn't write it. `raw`: how often it wrote what is for no one's ears.
+    `waiting`: what is only said once it's clear that no question comes after it."""
 
-    def __init__(self, message): self.message, self.sayings, self.lines, self.held, self.ours, self.raw = message, [], [], [], False, 0
+    def __init__(self, message): self.message, self.sayings, self.lines, self.held, self.ours, self.raw, self.waiting = message, [], [], [], False, 0, []
 
     def put(self, words=None):
         """Writes it down: what was said, or only the words of it that were heard."""
@@ -792,7 +793,9 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         r.now_doing("dory")
         def take(found):
             for kind, piece in found:
-                if kind == "call": calls.append(self.call(r, reply, piece))
+                if kind == "call":
+                    self.say_waiting(r, reply)
+                    calls.append(self.call(r, reply, piece))
                 elif kind == "raw": reply.raw += 1
                 else: self.say_reply(r, reply, piece)
         try:
@@ -800,12 +803,14 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
                 if kind == "text":
                     wrote += what
                     take(pieces.add(what))
-                    r.answering = pieces.is_sentence()
+                    if pieces.is_call(): self.say_waiting(r, reply)
+                    r.answering = pieces.is_sentence() or bool(reply.waiting)
                 else:
                     r.read += what.get("prompt_n", 0)
                     r.written += what.get("predicted_n", 0)
         finally: self.words("wrote", text=wrote)
         take(pieces.last())
+        self.say_waiting(r, reply)
         self.writing, r.answering = None, False
         if reply.raw: self.note("raw_text", times=reply.raw)
         if not reply.put(): self.memory.remove(reply.message)
@@ -840,8 +845,8 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             return False
         self.note("corrected", why=why)
         r.corrected = why
-        own = NOT_READABLE if why == "raw" else self.nobody_told(r) if why == "unsent" else None     # Not for a profile to change.
-        self.memory.add("user", own or self.memory.profile.note(why.replace("_", "-")))
+        own = {"raw": lambda r: NOT_READABLE, "unsent": self.nobody_told, "asked_what": self.has_said_what}.get(why, lambda r: None)     # Not for a profile to change.
+        self.memory.add("user", own(r) or self.memory.profile.note(why.replace("_", "-")))
         return True
 
     def leave(self, r, reply):
@@ -873,6 +878,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
         if self.more_than_true(r, sentence): return "claimed"
         if self.asks_for_nothing(r, sentence): return "unsent"
+        if self.asks_for_message(r, sentence): return "asked_what"
         if not self.did_change(r) and not r.by_app and D.claims(sentence) and (
                 D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         if self.unclear.one_too_many(r, sentence): return "asked_again"
@@ -910,10 +916,13 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
         if not sentence: return
-        given_up = next((why for why in ("gave_up", "unsent") if why in reply.held), None)  # What it says after that belongs to it.
-        if why := given_up or self.not_to_say(r, sentence):
+        given_up = next((why for why in ("gave_up", "unsent", "asked_what") if why in reply.held), None)  # What it says after that belongs to it.
+        why = given_up or self.not_to_say(r, sentence)
+        if why or sentence.endswith("?"): self.without_promises(r, reply)
+        if why:
             reply.held.append(why)
             self.words("held_back", why=why, text=sentence)
+        elif self.waits(r, reply, sentence): reply.waiting.append(sentence)
         else: reply.sayings.append(self.say(r, sentence, reply))
 
     def sounded(self, r, now):

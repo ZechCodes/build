@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 /// The feature a client checks before it shows alerts and levels.
 pub const ALERTS_CAPABILITY: &str = "alerts.v1";
 
-/// Everything the capability turns on, withheld with it, in manifest order.
+/// The original alerts and levels verbs, in manifest order.
 pub const ALERT_METHODS: [&str; 5] = [
     "alerts.answer",
     "alerts.clear",

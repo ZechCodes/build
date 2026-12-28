@@ -338,8 +338,10 @@ fn stored_alert_snoozes_follow_the_shared_clock_cases() {
         let snooze = Snooze::requested(until, requested_at).unwrap();
         let mut world = World::new();
         world.agent("agent-2", None, AttentionLevel::Messages);
-        let mut draft = ask();
-        draft.kind = kind;
+        let draft = match kind {
+            AlertKind::Ask => ask(),
+            AlertKind::Update => update(),
+        };
         let alert = world.raise(in_thread("agent-2", by("agent-2"), draft));
         assert_eq!(alert.state, AlertState::Open);
         assert_eq!(alert.holder, AlertHolder::User);

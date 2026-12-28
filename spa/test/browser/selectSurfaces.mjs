@@ -10,11 +10,13 @@ export const SELECT_SOURCES = {
   "core/agentRolesPanel.js": "device settings",
   "core/captureDecision.js": "task controls",
   "core/composeView.js": "compose",
+  "core/composerSettings.js": "dynamic model picker",
   "core/createWorkspaceEnvironmentDraft.js": "new environment",
   "core/createWorkspaceWizardRender.js": "task controls / new environment / workspace advanced folders",
   "core/createWorkspaceLegacy.js": "task controls",
   "core/defaultHarness.js": "device settings",
   "core/diffSort.js": "task controls",
+  "core/dynamicModelPicker.js": "dynamic model picker",
   "core/harnessDefaults.js": "local settings / workspace settings",
   "core/httpTransportControls.js": "device settings",
   "core/inboxCreate.js": "groupedInbox.test.js / project picker",
@@ -52,6 +54,7 @@ export const SELECT_SURFACES = [
   { name: "new environment", selectors: ["#create-environment-device", "#create-environment-isolation"] },
   { name: "workspace advanced folders", selectors: ["#create-work-isolation", "[data-create-advanced][open]"] },
   { name: "compose", selectors: ["#compose-project", "#compose-choice-provider", "#compose-choice-model", "#compose-choice-effort"] },
+  { name: "dynamic model picker", selectors: ["#composer-dynamic-model", "#composer-dynamic-effort"] },
   { name: "workspace settings", selectors: ["#wsdiradd", "#wsdefprovider", "[data-harness-model]", "[data-harness-effort]"] },
   { name: "environment settings", selectors: ["#esisolation"] },
   { name: "project settings", selectors: ['[data-isolation="select"]'] },
@@ -82,6 +85,7 @@ const modules = {
   defaults: "src/core/harnessDefaults.js", taskInfo: "src/core/trackerTaskInfo.js", assignee: "src/core/trackerAssigneeControl.js",
   capture: "src/core/captureDecision.js", create: "src/core/createWorkspaceWizard.js", legacyCreate: "src/core/createWorkspaceLegacy.js", sort: "src/core/diffSort.js",
   compose: "src/core/composeView.js", workspace: "src/sheets/workspaceSettings.js", newRepo: "src/sheets/newRepo.js",
+  composerSettings: "src/core/composerSettings.js", providers: "src/core/providerCatalog.js", dynamicFixture: "test/dynamicModelFixture.js",
   environment: "src/sheets/environmentSettings.js", environmentCache: "src/core/environmentCache.js", environmentSupport: "src/core/environmentSupport.js",
   project: "src/sheets/projectSettings.js", reviewEntry: "src/core/workspaceReviewEntry.js", tracker: "src/core/trackerCache.js",
   review: "src/core/taskReviewPage.js", reviewSupport: "src/core/taskReviewSupport.js", reviewCache: "src/core/taskReviewCache.js",
@@ -197,6 +201,15 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
     m.compose.initCompose();
     m.compose.openCompose();
     disposers.push(() => m.compose.closeCompose());
+  }
+  if (name === "dynamic model picker") {
+    const offered = m.providers.normalizeModelCatalog({ ...m.dynamicFixture.dynamicModelReply(), dynamic_catalog_supported: true });
+    root.innerHTML = '<div style="position:fixed;left:16px;bottom:16px"></div>';
+    const slot = root.firstElementChild;
+    const control = m.composerSettings.mountComposerSettings(slot, { onChoose: () => {} });
+    control.set(offered, "opencode", { provider: "opencode", model: m.dynamicFixture.exactModel, effort: "big" });
+    slot.querySelector("button").click();
+    disposers.push(control.dispose);
   }
   if (name === "secret composer") {
     const modal = m.secretUi.openSecretModal({ stage: async () => ({ secret_id: "select-secret" }) });

@@ -438,11 +438,11 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         orchard, bicycle, here = {"project": "Orchard", "environment": "Desk"}, {"project": "Red Bicycle", "environment": "Desk"}, {"project": "Orchard", "environment": "Rack"}
         self.answers = {"find_tasks": [tasks(*[("Ready", orchard)] * 10, ("Done", bicycle), ("In review", bicycle))]}
         result = await self.side.do("search", {"kind": "task", "status": "unfinished"})
-        self.assertEqual((result["tasks_in_each_project"], len(result["rows"])), ({"Red Bicycle": 1, "Orchard": 10}, 8))
+        self.assertEqual((result["open_tasks_in_each_project"], len(result["rows"])), ({"Red Bicycle": 1, "Orchard": 10}, 8))
         self.answers["find_tasks"] = [tasks(("Ready", orchard), ("Ready", here), ("Ready", here))]
-        self.assertEqual((await self.side.do("search", {"kind": "task", "status": "unfinished"}))["tasks_in_each_project"], {"Orchard on Desk on Laptop": 1, "Orchard on Rack on Laptop": 2})
+        self.assertEqual((await self.side.do("search", {"kind": "task", "status": "unfinished"}))["open_tasks_in_each_project"], {"Orchard on Desk on Laptop": 1, "Orchard on Rack on Laptop": 2})
         self.answers["find_tasks"] = [tasks(("Ready", orchard), ("Ready", orchard), ("Done", bicycle))]
-        self.assertNotIn("tasks_in_each_project", await self.side.do("search", {"kind": "task", "status": "unfinished"}))
+        self.assertNotIn("open_tasks_in_each_project", await self.side.do("search", {"kind": "task", "status": "unfinished"}))
 
     async def test_too_many_tasks_to_sort_out_come_as_build_gives_them(self):
         def page(at): return {**found(*(row(f"task-{n:04}", f"Task {n}", status="Done") for n in range(at, at + 20))), "total": 90, "next_offset": at + 20}

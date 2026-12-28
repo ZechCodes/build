@@ -244,11 +244,11 @@ def shared_places(answer):
 
 
 def in_each_project(rows):
-    """How many of the tasks each project has, the fewest first, if there are several projects. Dory miscounts a long list."""
+    """How many of these open tasks each project has, the fewest first, if there are several projects. Dory miscounts a long list."""
     counts = collections.Counter(tuple(row.get(key) for key in WIDE) for row in rows)
     names = collections.Counter(place[0] for place in counts)
     each = {place[0] if names[place[0]] == 1 else " on ".join(filter(None, place)): count for place, count in reversed(counts.most_common())}
-    return {"tasks_in_each_project": each} if len(each) > 1 else {}
+    return {"open_tasks_in_each_project": each} if len(each) > 1 else {}
 
 
 def without_code(answer):

@@ -18,6 +18,14 @@
 #inbox-header { container:inbox-head / inline-size; }
 .inbox-title { flex:1; min-width:0; margin:0 0 0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   font-size:14px; font-weight:650; color:var(--text, var(--ink)); }
+/* The plain word sizes and names the heading even while the two rows roll.
+   Leave room for the descender and the soft edge at the top and bottom. */
+.inbox-title:has(.inbox-title-roll) { position:relative; overflow:clip; overflow-clip-margin:4px; }
+.inbox-title-word:not(:only-child) { opacity:0; }
+.inbox-title-roll { position:absolute; inset:0; display:grid; pointer-events:none; user-select:none; }
+.inbox-title-roll > span { grid-area:1/1; }
+.inbox-title-roll [data-letter] { display:inline-block; }
+.inbox-title-roll [data-letter]::before { content:attr(data-letter); }
 .inbox-toolbar { flex:none; display:flex; align-items:center; gap:4px;
   padding:8px 10px 0 calc(10px + env(safe-area-inset-left, 0px)); }
 
@@ -198,7 +206,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
 /* Control changes only. Group travel is measured in core/inboxMotion.js, and
    nothing here plays at first paint or on a cache update. */
 @media (prefers-reduced-motion:no-preference) {
-  .inbox-views::before { transition:transform var(--motion-fast) var(--motion-ease); }
+  .inbox-views::before { transition:transform calc(var(--motion-panel) + var(--motion-fast)) cubic-bezier(.38,.1,.32,1.12); }
   .conversation-heading-label > svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
   .conversation-row [data-conversation-key], [data-inbox-group]::before, .conversation-mark-read, .inbox-tool {
     transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),

@@ -30,6 +30,10 @@ place of Layout on a phone.
 Place the grouping toggle at the left edge of the Inbox header, immediately
 before the heading. Use **Inbox** when grouping by status and **Projects**
 when grouping by project. The panel's accessible name stays **Inbox**.
+Keep one heading and update its accessible name immediately. Roll the
+title letter by letter when the user switches, reversing from the current
+position if they switch back. Skip the roll on first paint, preference
+restoration, cache redraws and when reduced motion is on.
 Align the other tools to the right.
 Keep both icons visible, with a filled thumb behind the selected icon. Label
 them **Group by status** (inbox) and **Group by project** (folders). Default

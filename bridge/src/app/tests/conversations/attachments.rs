@@ -417,3 +417,37 @@ fn attachment_admission_refreshes_old_files_before_durable_publication() {
         );
     }
 }
+
+#[test]
+fn checkout_staging_never_follows_links_or_recreates_a_removed_checkout() {
+    use crate::app::conversations::prepare_attachment_checkout;
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    let build = checkout.join(".build");
+    let home = build.join("attachments");
+    assert!(prepare_attachment_checkout(&home).is_err());
+    assert!(!checkout.exists());
+
+    let other = root.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::create_dir(&checkout).unwrap();
+    symlink(&other, &build).unwrap();
+    assert!(prepare_attachment_checkout(&home).is_err());
+    assert!(!other.join("attachments").exists());
+
+    std::fs::remove_file(&build).unwrap();
+    std::fs::create_dir(&build).unwrap();
+    let ignore = build.join(".gitignore");
+    let target = other.join("notes");
+    std::fs::write(&target, b"untouched").unwrap();
+    symlink(&target, &ignore).unwrap();
+    assert!(prepare_attachment_checkout(&home).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"untouched");
+    std::fs::remove_file(&ignore).unwrap();
+    std::fs::write(&ignore, b"mcp.json").unwrap();
+    prepare_attachment_checkout(&home).unwrap();
+    prepare_attachment_checkout(&home).unwrap();
+    assert_eq!(std::fs::read(&ignore).unwrap(), b"mcp.json\nattachments/\n");
+}

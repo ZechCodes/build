@@ -32,7 +32,8 @@
 use super::AppState;
 use crate::api::ApiError;
 use crate::app::conversations::{
-    sanitize_attachment_name, AttachmentAuthor, ATTACHMENTS_PER_MESSAGE_MAX,
+    prepare_attachment_checkout, sanitize_attachment_name, AttachmentAuthor, ATTACHMENTS_DIR,
+    ATTACHMENTS_PER_MESSAGE_MAX,
 };
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::AgentSender;
@@ -71,7 +72,7 @@ struct Batch {
 }
 
 struct StagedCopy {
-    home: PathBuf,
+    root: PathBuf,
     staged: StagedFile,
     clone_primary: bool,
     size: u64,
@@ -224,7 +225,7 @@ impl AgentFiles {
             let _admission = crate::store::attachment_admission();
             let mut copies = batch.copies.lock().unwrap();
             for copy in copies.iter() {
-                copy.staged.validate_parent(&copy.home).map_err(reason)?;
+                copy.staged.validate_parent(&copy.root).map_err(reason)?;
             }
             for mut copy in copies.drain(..) {
                 copy.staged.finish(copy.size).map_err(reason)?;
@@ -285,7 +286,7 @@ impl Source {
     ) -> Result<Vec<StagedCopy>, String> {
         let mut copies = Vec::new();
         for home in homes {
-            let copy = StagedCopy::create(home, self.size, ledger, copies.first())?;
+            let copy = StagedCopy::create(&home, local, self.size, ledger, copies.first())?;
             copies.push(copy);
         }
         let hash = self.stream(&mut copies, buffer)?;
@@ -357,15 +358,24 @@ impl Source {
 
 impl StagedCopy {
     fn create(
-        home: PathBuf,
+        home: &Path,
+        local: &Path,
         size: u64,
         ledger: &StagingLedger,
         primary: Option<&Self>,
     ) -> Result<Self, String> {
-        std::fs::create_dir_all(&home)
-            .map_err(|e| format!("cannot create the attachments folder: {e}"))?;
+        let (root, parent) = if home == local {
+            std::fs::create_dir_all(home)
+                .map_err(|e| format!("cannot create the attachments folder: {e}"))?;
+            (home, "")
+        } else {
+            (
+                prepare_attachment_checkout(home).map_err(reason)?,
+                ATTACHMENTS_DIR,
+            )
+        };
         let id = uuid::Uuid::new_v4().to_string();
-        let mut staged = Destination::open(&home, "", &id)
+        let mut staged = Destination::open(root, parent, &id)
             .and_then(|destination| destination.stage(&id, true, ledger))
             .map_err(reason)?;
         let clone_primary = match primary {
@@ -376,7 +386,7 @@ impl StagedCopy {
             .reserve(if clone_primary { 0 } else { size })
             .map_err(reason)?;
         Ok(Self {
-            home,
+            root: root.to_owned(),
             staged,
             clone_primary,
             size,

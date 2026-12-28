@@ -31,7 +31,8 @@ pub(in crate::app) use attachments::{read_thread_attachment, AttachmentHomes};
 // The tracker files the same kind of object under the same rules, so it reads
 // them from here rather than keeping a second copy of what an attachment is.
 pub(in crate::app) use attachments::{
-    sanitize_attachment_name, write_attachment, ATTACHMENTS_PER_MESSAGE_MAX,
+    prepare_attachment_checkout, sanitize_attachment_name, write_attachment, ATTACHMENTS_DIR,
+    ATTACHMENTS_PER_MESSAGE_MAX,
 };
 pub(in crate::app) use inputs::{
     append_user_thread_messages, apply_thread_action, optional_operation_id, parse_thread_inputs,

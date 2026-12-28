@@ -99,26 +99,75 @@ pub(in crate::app) fn write_attachment(
         .map_err(|e| format!("cannot write {stored_name}: {e}"))
 }
 
-/// Keep a worktree's attachments out of every diff and every commit.
-///
-/// `.build/.gitignore` already exists to hold `mcp.json` back from the agent's
-/// own `git add -A`; conversation attachments need exactly the same protection
-/// for the same reason, and appending is idempotent so a worktree scaffolded by
-/// an older build picks the rule up the first time a file is attached to it.
-pub(in crate::app) fn ensure_attachments_ignored(
-    build_dir: &std::path::Path,
-) -> std::io::Result<()> {
-    let ignore = build_dir.join(".gitignore");
-    let existing = std::fs::read_to_string(&ignore).unwrap_or_default();
-    if existing.lines().any(|line| line.trim() == "attachments/") {
+/// Treat the existing checkout as a boundary. Create only its two attachment
+/// directories. Never recreate a removed checkout while a copy is in flight.
+pub(in crate::app) fn prepare_attachment_checkout(
+    home: &std::path::Path,
+) -> Result<&std::path::Path, crate::api::ApiError> {
+    let root = home
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| crate::api::ApiError::invalid_params("missing attachment checkout"))?;
+    prepare_directories(root).map_err(|e| {
+        crate::api::ApiError::internal(format!(
+            "Cannot prepare the attachment folder or its git ignore rule: {e}"
+        ))
+    })?;
+    Ok(root)
+}
+
+fn prepare_directories(root: &std::path::Path) -> std::io::Result<()> {
+    use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
+    use rustix::io::Errno;
+
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let checkout = open(root, directory, Mode::empty())?;
+    let child = |parent: &std::os::fd::OwnedFd, name: &str| match mkdirat(parent, name, Mode::RWXU)
+    {
+        Ok(()) | Err(Errno::EXIST) => openat(parent, name, directory, Mode::empty()),
+        Err(error) => Err(error),
+    };
+    let build = child(&checkout, ".build")?;
+    child(&build, "attachments")?;
+    let flags = OFlags::RDWR
+        | OFlags::APPEND
+        | OFlags::CREATE
+        | OFlags::CLOEXEC
+        | OFlags::NOFOLLOW
+        | OFlags::NONBLOCK;
+    let file = openat(&build, ".gitignore", flags, Mode::RUSR | Mode::WUSR)?;
+    ensure_attachments_ignored(file.into())
+}
+
+/// Append one line without replacing any existing rules. A checkout may hold
+/// an arbitrary object under this name, so bound the read and require a file.
+fn ensure_attachments_ignored(mut file: std::fs::File) -> std::io::Result<()> {
+    use std::io::{Error, Write};
+    use std::os::unix::fs::MetadataExt;
+    const MAX_IGNORE_BYTES: u64 = 1 << 20;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(Error::other(
+            ".build/.gitignore must be a regular file without links",
+        ));
+    }
+    let mut existing = Vec::new();
+    (&file)
+        .take(MAX_IGNORE_BYTES + 1)
+        .read_to_end(&mut existing)?;
+    if existing.len() as u64 > MAX_IGNORE_BYTES {
+        return Err(Error::other(".build/.gitignore exceeds 1 MiB"));
+    }
+    if existing
+        .split(|b| *b == b'\n')
+        .any(|line| line.trim_ascii() == b"attachments/")
+    {
         return Ok(());
     }
-    let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
+    if !existing.is_empty() && !existing.ends_with(b"\n") {
+        file.write_all(b"\n")?;
     }
-    updated.push_str("attachments/\n");
-    std::fs::write(&ignore, updated)
+    file.write_all(b"attachments/\n")
 }
 
 /// Extension-based mime hint for `fs.read` previews (spec §4.3's pinned
@@ -352,6 +401,8 @@ impl AppState {
         let homes = self.attachment_homes(&address.entity_id)?;
         if let Some(worktree_home) = &homes.worktree {
             self.refuse_writers_while_reserved(worktree_home)?;
+            prepare_attachment_checkout(worktree_home)
+                .map_err(|error| error.message().to_owned())?;
         }
         write_attachment(&homes.local, stored, content)?;
         if let Some(worktree_home) = &homes.worktree {
@@ -368,14 +419,6 @@ impl AppState {
         let homes = self.attachment_homes(&address.entity_id)?;
         let wire_path = match &homes.worktree {
             Some(worktree_home) => {
-                // The agent's own `git add -A` runs in this tree, and so does
-                // the diff the human reviews. Conversation is neither.
-                ensure_attachments_ignored(
-                    worktree_home
-                        .parent()
-                        .expect("a worktree home is always .build/attachments"),
-                )
-                .map_err(|e| format!("cannot keep attachments out of git: {e}"))?;
                 if self
                     .attachments_root_for_reader_elsewhere(&address.entity_id)
                     .is_some()

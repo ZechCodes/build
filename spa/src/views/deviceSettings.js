@@ -103,7 +103,8 @@ function mountDevice(root, device, { onDeviceDeactivated, registerDispose = (dis
   mountDeactivateDevice(root, { id, deviceName, isActive, release });
   const callRpc = connection.call;
   const compaction = mountScopedCompactionEditor(root, { scope: "device", prefix: "device-compaction", deviceId: id, callRpc });
-  const panels = bridgePanels(root, { device, deviceName, callRpc });
+  const loadCatalog = () => connection.whenOpen(() => knownDeviceContext(id).modelCatalog());
+  const panels = bridgePanels(root, { device, deviceName, callRpc, loadCatalog });
   const webhooks = mountDeviceWebhooks(root.querySelector("#device-webhooks-panel"), id);
   stops.push(
     mountProjectList(root, id),
@@ -198,7 +199,7 @@ function showName(root, name) {
 
 /** The panels the bridge owns. Standing them up again starts them from what the
  *  machine says now, not from the last connection's refusal. */
-function bridgePanels(root, { device, deviceName, callRpc }) {
+function bridgePanels(root, { device, deviceName, callRpc, loadCatalog }) {
   const updatesHost = root.querySelector("#device-updates-panel");
   let stops = [];
   const dispose = () => {
@@ -209,7 +210,7 @@ function bridgePanels(root, { device, deviceName, callRpc }) {
     dispose();
     stops = [
       mountBridgeUpdatePanel(updatesHost, { deviceId: device.id, callRpc }),
-      standUpDevicePanels({ bridgeHost: root.querySelector("#device-bridge-panels"), callRpc, device, deviceName }),
+      standUpDevicePanels({ bridgeHost: root.querySelector("#device-bridge-panels"), callRpc, device, deviceName, loadCatalog }),
     ];
   };
   return { standUp, dispose };

@@ -79,13 +79,14 @@ export function settingsConnection(deviceId, { refusal, onLost }) {
     return opened;
   };
 
-  /** A question asked while the machine is still being reached waits for it. */
-  const call = async (...asked) => {
+  /** A read requested by a panel waits for this opening to land. */
+  const whenOpen = async (run) => {
     const mine = attempt;
     if (!session) await opening;
     if (mine !== attempt || !session) throw new Error(refusal());
-    return session.call(...asked);
+    return run(session);
   };
+  const call = (...asked) => whenOpen((opened) => opened.call(...asked));
 
   /** Whether the connection standing now is still the one standing later. */
   const holding = () => {
@@ -93,5 +94,5 @@ export function settingsConnection(deviceId, { refusal, onLost }) {
     return () => mine === attempt;
   };
 
-  return { open, close, call, holding, isUp: () => Boolean(session) };
+  return { open, close, call, whenOpen, holding, isUp: () => Boolean(session) };
 }

@@ -76,7 +76,7 @@ import { renderDeviceSettings } from "../src/views/deviceSettings.js";
 import { mountConnectionStatus, unmountConnectionStatus } from "../src/connectionStatus.js";
 import { readCachedDevices } from "../src/devices.js";
 import { DEVICES_ADDRESS, readCached, wipeCache, writeCached } from "../src/core/localCache.js";
-import { deviceSettingsAddress } from "../src/core/settingsRecords.js";
+import { deviceModelsAddress, deviceSettingsAddress } from "../src/core/settingsRecords.js";
 import { bridgeUpdateAddress, bridgeUpdateStatus } from "../src/core/bridgeUpdates.js";
 import { dispatchChangeEvent } from "../src/core/changeEvents.js";
 import { readCalls, readInventory, rememberWebhookSupport, writeCallsPage, writeInventoryPage } from "../src/core/webhookCache.js";
@@ -115,6 +115,25 @@ const UPDATE = {
 };
 
 let session;
+
+function mockDeviceCatalogs() {
+  const reads = new WeakMap();
+  knownDeviceContext.mockImplementation((deviceId) => ({
+    async modelCatalog() {
+      const opening = openSession.mock.calls.findLastIndex(([id]) => id === deviceId);
+      const connection = await openSession.mock.results[opening]?.value;
+      if (!connection) return null;
+      if (!reads.has(connection)) {
+        reads.set(connection, connection.call("models.list").then(async (catalog) => {
+          await writeCached(deviceModelsAddress(deviceId), catalog);
+          return catalog;
+        }));
+      }
+      return reads.get(connection);
+    },
+  }));
+}
+
 beforeEach(async () => {
   vi.clearAllMocks();
   await wipeCache();
@@ -137,6 +156,7 @@ beforeEach(async () => {
     close: vi.fn(),
   };
   openSession.mockResolvedValue(session);
+  mockDeviceCatalogs();
   refreshModelCatalog.mockResolvedValue({});
   confirmAction.mockResolvedValue(false);
   contextFor.mockImplementation((deviceId) => (deviceId === "other" ? { refreshModelCatalog } : null));

@@ -1071,7 +1071,7 @@ const sourceFingerprintParts = {
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
   // #1960: Says it is connecting while the page waits for its machine; methods are unchanged.
   // #672: stands the Projects category; its own calls are unchanged.
-  "views/deviceSettings.js": ["558fdef0", "95771f0a", "2358496f", "1aac5b71", "ccc22655", "dc8f0832", "758c60ac", "6441681b"],
+  "views/deviceSettings.js": ["3d619828", "9ec54325", "538ad48b", "f68cf04c", "c4ac956f", "74732a4b", "93a765ca", "605825b8"],
   // #672: forwards the shared project list's existing project.list and project.create to the device's own context, as the overview did.
   "views/deviceSettings/projects.js": ["41847da0", "a7b521bb", "0ae5caa3", "4f8e18d5", "52384030", "d0e3fe49", "04ef5a49", "131d1a15"],
   // #275: The existing settings.set projects_dir write, moved from views/deviceSettings.js.
@@ -1079,7 +1079,7 @@ const sourceFingerprintParts = {
   "views/deviceSettings/projectsFolder.js": ["00d621bf", "9ff94981", "9f0b49b0", "4fc24926", "3e078518", "5b552aee", "bc94ceba", "12d565ed"],
   // #275: Forwards the page's existing calls to its own opening, moved from views/deviceSettings.js.
   // #1960: The opening waits for a machine that cannot answer yet; what is forwarded is unchanged.
-  "views/deviceSettings/settingsConnection.js": ["5400b24e", "bad63a36", "4115748a", "64461276", "046e716f", "18f3e2ee", "1aa0f07c", "9fef064f"],
+  "views/deviceSettings/settingsConnection.js": ["2a8639b1", "9e9d3f43", "c452a8db", "ddaa300a", "636f1f8f", "83b71084", "5932e72e", "9516cf70"],
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["c75f5124", "da3671ff", "f95a1de8", "0e7ac11f", "d253bf81", "6bfcc8d9", "4e21f2bb", "c7fe7bef"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
@@ -1567,9 +1567,9 @@ const dynamicSites = {
   "views/deviceSettings/projects.js": [
     ") . rpc ( ... asked )"
   ],
-  // #275: the settings page's own session; its callers name mapped settings methods.
+  // #2060: the active settings opening forwards its existing mapped calls. The catalog still uses models.list through its device context.
   "views/deviceSettings/settingsConnection.js": [
-    "session . call ( ... asked )"
+    "opened . call ( ... asked )"
   ],
   "views/projectChanges.js": [
     "projectChangesRpc ( context )"

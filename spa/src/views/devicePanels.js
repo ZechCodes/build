@@ -5,7 +5,7 @@
 // are, and the category each is under, is a list, so adding another is a line
 // here and no page learns the order by hand.
 
-import { contextFor, knownDeviceContext } from "../core/deviceContexts.js";
+import { contextFor } from "../core/deviceContexts.js";
 import { agentModesPanelHtml, mountAgentModes } from "../core/agentModes.js";
 import { defaultHarnessPanelHtml, mountDefaultHarness } from "../core/defaultHarness.js";
 import { isolationPanelHtml, mountDeviceIsolation } from "../core/isolation.js";
@@ -53,10 +53,10 @@ export const devicePanelHostsHtml = () =>
  * `bridgeHost` holds. `deviceName` answers with the current label, which can
  * change while the page stays open.
  */
-export function standUpDevicePanels({ bridgeHost, callRpc, device, deviceName = () => device.name }) {
+export function standUpDevicePanels({ bridgeHost, callRpc, device, deviceName = () => device.name, loadCatalog }) {
   const hosts = [...bridgeHost.children];
   const options = { callRpc, deviceId: device.id, deviceName, onSaved: () => refreshAccountCatalog(device.id),
-    loadCatalog: () => knownDeviceContext(device.id).modelCatalog(),
+    loadCatalog,
   };
   BRIDGE_PANELS.forEach((panel, index) => { hosts[index].innerHTML = panel.html(); });
   void Promise.allSettled(BRIDGE_PANELS.map((panel, index) => panel.mount(hosts[index], options)));

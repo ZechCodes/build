@@ -506,6 +506,12 @@ input.mini {
 input[aria-invalid="true"]:has(+ .agent-name-note) { border-color:var(--red); }
 .task-compose-title { font-weight:550; }
 .task-compose-title::placeholder { font-weight:400; }
+/* The search label frames the icon and field together, including on focus. */
+.task-search input {
+  color:var(--ink); background:transparent; border:0; padding:7px 0; font:inherit; outline:none;
+}
+.task-search input:focus { box-shadow:none; outline:none; }
+.task-search input::placeholder { color:var(--ink2); }
 /* The glass composer wears the field frame on its panel. */
 .composer textarea { --input-field-bg:var(--bg); padding:13px 14px; }
 .composer-glass textarea {

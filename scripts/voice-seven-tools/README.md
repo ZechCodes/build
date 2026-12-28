@@ -66,10 +66,14 @@ was before. Sound without any words is taken for noise after 2.2 seconds, or aft
 is talking stays a guess, so a wrong one must do no harm:
 
 - Was it certainly quiet, with nothing taken for noise since the room was last as quiet? Then what the user begins at least a second after
-  the question began is new. Anything else that they say is dropped, and voice asks again after their next pause.
-- Otherwise nothing is used until the question is over, at least 4.1 seconds have passed since it began, and there were no words for 2.2
-  seconds. If the user was still talking after its end, voice asks once more. What comes after such a pause was heard from its beginning,
-  so it can't be the rest of a sentence that the question cut in two. In a room that is never quiet, an answer during the question is lost.
+  the question began, and 4 seconds after they last said something, is new. Anything else that they say is dropped, and voice asks again
+  after their next pause.
+- Otherwise nothing is used until the question is over, at least 4.1 seconds have passed since it began, there were no words of the user's
+  for 4 seconds, and the recogniser has ended the text that they are in. If the user was still talking after the question, voice asks once
+  more. What comes after such a pause was heard from its beginning, so it can't be the rest of a sentence that the question cut in two. In a
+  room that is never quiet, an answer during the question is lost.
+- A television may keep the recogniser from ever ending its text. So after 20 seconds voice asks all the same and the recogniser begins
+  afresh. That question counts as an uncertain one.
 - A question that was cut short doesn't count.
 
 Two things can't be noticed:
@@ -77,6 +81,12 @@ Two things can't be noticed:
 - Speech so soft that it is no louder than a quiet room and hasn't given a single word yet.
 - A sentence that ends in words of the question while the question is said, such as "say it again". Those are taken for the question's own
   echo, so the sentence may seem to have stopped earlier than it did.
+
+Words of the user's are never dropped from the beginning of a request, because the rest of "don't tell Mira to stop" is the opposite. Only
+words that a request used, or that are certainly voice's own echo, are skipped. A different word inside the echo is one that was misheard.
+Different words before or after it are the user's: they, and an "okay" that led to nothing, begin what is said in the next 4 seconds, and
+are dropped without a sound if nothing follows. Now and then such a word is a misheard one of voice's after all, and then stands in front of
+the next request.
 
 The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
 reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it

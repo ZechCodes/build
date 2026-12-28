@@ -55,6 +55,7 @@ class Recovery(Conversation):
         self.bridge, self.position, self.next_at = Bridge(), 0, 0
         await super().asyncSetUp()
         for module, name, value in self.before: setattr(module, name, value)
+        self.helpers.lengths = {D.MISSED: 5.0, D.HEARD_IN_PART: 3.0}
         self.replies |= {"Delete": "I've asked.", "An update": 'read("Paper Mill", "messages")', "Tell Paper Mill": 'send("Paper Mill", "Run the tests.")',
                          "Result of": "Fine."}
         self.answers["send_instruction"] = lambda _: REFUSED if "incomplete" in self.sent()[-1] else {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
@@ -74,12 +75,12 @@ class Recovery(Conversation):
     async def quiet(self, milliseconds): await self.sound(milliseconds, SOFT)
 
     async def until(self, true, most=20.0):
-        """While voice listens to nothing it counts in seconds of sound, so there must be some."""
+        """While voice listens to nothing, or asks something, it counts in seconds of sound, so there must be some."""
         end = time.monotonic() + most
         while not true():
             self.assertLess(time.monotonic(), end, (self.notes, self.helpers.spoken))
             if self.running.done(): self.running.result()
-            await (self.quiet(BLOCK) if self.mode.hearing.lost else asyncio.sleep(.005))
+            await (self.quiet(BLOCK) if self.mode.hearing.lost or self.mode.voice.playing else asyncio.sleep(.005))
 
     async def words(self, words):
         """The words arrive, and all that comes of them is waited for."""
@@ -208,10 +209,12 @@ class AfterALoss(Recovery):
     async def test_words_that_come_too_soon_to_be_an_answer_are_refused_as_well(self):
         await self.quiet(3000)
         self.lose()
+        lengths, self.helpers.lengths = self.helpers.lengths, {}
         await self.request()
+        self.helpers.lengths = lengths
         await self.goes_on_when_voice_asks("Tell Paper Mill to run the tests.")
         self.assertEqual((self.sent(), self.said()), ([{"incomplete"}], [D.HEARD_IN_PART] * 2))
-        await self.quiet(1400)
+        await self.quiet(3000)
         await self.request()
         self.assertEqual(self.sent()[1:], [set()])
 
@@ -345,7 +348,6 @@ class WhileTheUserTalks(Recovery):
     async def about_to_ask(self, block=SOFT):
         """What was said is lost, and the question has no sound yet."""
         self.slowly(.6)
-        self.helpers.lasts = 5.0
         await self.quiet(4800)
         await self.sound(320)
         self.helpers.behind = 5.12

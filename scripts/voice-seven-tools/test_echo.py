@@ -121,4 +121,31 @@ class Around(unittest.TestCase):
     def test_nothing_was_said(self): self.assertEqual(self.own("tell builds agent to run the tests", ""), "tell builds agent to run the tests")
 
 
+class Users(unittest.TestCase):
+    """The user's words right before or after ours. Only what is certainly ours may be dropped."""
+    PLAN = "Relay fixer has two hundred and twelve tests. Shop builder is adding gift cards."
+
+    def test_before_or_after_ours(self):
+        for heard, users in (("shop builder is adding gift cards don't", "don't"), ("never shop builder is adding gift cards", "never"),
+                             ("please don't relay fixer has 212 tests", "please don't"), ("relay fixer has two hundred and twelve tests close", "close"),
+                             ("okay relay fixer has 212 tests do not", "okay do not"),
+                             ("shop builder is adding gift cards fix two hundred and twelve", "fix two hundred and twelve"), ("shop builder is adding gift cards", "")):
+            with self.subTest(heard): self.assertEqual(Echo().users(heard, self.PLAN), users)
+
+    def test_a_misheard_word_in_the_middle_is_ours(self): self.assertEqual(Echo().users("shop builder is adding lift cards", self.PLAN), "")
+
+    def test_so_is_the_beginning_of_one(self): self.assertEqual(Echo().users("shop builder is adding gi", self.PLAN), "")
+
+    def test_while_nothing_is_listened_to_it_may_be_theirs(self):
+        for heard, users in (("shop builder is don't gift cards", "don't"), ("shop builder is adding gift cards never", "never"), ("shop builder is adding gift cards", "")):
+            with self.subTest(heard): self.assertEqual(Echo().different(heard, self.PLAN), users)
+
+    def test_a_misheard_word_is_ours_after_all_once_voice_is_heard_going_on(self):
+        for more, ours in (("cards", "lift"), ("tell mira to stop", "")):
+            with self.subTest(more):
+                echo = Echo()
+                echo.came("shop builder is adding lift", self.PLAN)
+                self.assertEqual((echo.odd, echo.misheard(more, self.PLAN)), ("lift", ours))
+
+
 if __name__ == "__main__": unittest.main()

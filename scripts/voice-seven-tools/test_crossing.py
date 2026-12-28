@@ -38,7 +38,7 @@ class Speaker:
 
 
 class Crossing(Recovery):
-    room, lasts = ROOM, 5.0   # `lasts`: seconds that the question does.
+    room = ROOM
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -49,16 +49,19 @@ class Crossing(Recovery):
 
     async def block(self, speaker=None):
         """.04 seconds of the room and, if there is one, of somebody talking."""
-        room = self.room * (self.noise.uniform(.5, 1) if self.room > ROOM else 1)
-        level = (room ** 2 + (speaker.level(self.now()) if speaker else 0) ** 2) ** .5
-        await self.sound(BLOCK, dict(LOUD, audio=base64.b64encode(round(level * 32768).to_bytes(2, "little") * 960).decode()))
-        if self.helpers.starts != self.listening: self.listening, self.since, self.written = self.helpers.starts, self.now(), ""
-        self.helpers.heard, self.helpers.span = 1 + round(24_000 * (self.now() - self.since)), self.now() - self.since
+        await self.sounds(speaker)
         words = speaker.heard(self.now(), self.since) if speaker else ""
         if words != self.written:
             self.written = words
             self.helpers.listener(words, words.endswith("."))
             if words.endswith("."): self.written, self.since = "", self.now()
+
+    async def sounds(self, speaker):
+        room = self.room * (self.noise.uniform(.5, 1) if self.room > ROOM else 1)
+        level = (room ** 2 + (speaker.level(self.now()) if speaker else 0) ** 2) ** .5
+        await self.sound(BLOCK, dict(LOUD, audio=base64.b64encode(round(level * 32768).to_bytes(2, "little") * 960).decode()))
+        if self.helpers.starts != self.listening: self.listening, self.since, self.written = self.helpers.starts, self.now(), ""
+        self.helpers.heard, self.helpers.span = 1 + round(24_000 * (self.now() - self.since)), self.now() - self.since
 
     async def says(self, speaker):
         while self.now() < speaker.ends + speaker.first: await self.block(speaker)
@@ -78,7 +81,6 @@ class Crossing(Recovery):
         await self.sound(320)
         self.helpers.behind = 5.12
         await self.until_quiet(lambda: D.MISSED in self.helpers.spoken)
-        self.helpers.lasts = self.lasts
         await self.says(Speaker(SENTENCE, self.now() + 3, loud, first, knocks))
         for _ in range(65): await self.block()
         self.assertEqual(self.sent(), [])
@@ -110,7 +112,7 @@ class Deaf(Crossing):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         talk = self.mode.hearing.talk
-        talk.goes_on = talk.is_quiet = lambda *_: False
+        talk.goes_on, talk.quiet_for = lambda *_: False, lambda *_: 0
 
 
 class EveryMix(unittest.TestCase):

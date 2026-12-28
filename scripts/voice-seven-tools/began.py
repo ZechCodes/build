@@ -67,9 +67,9 @@ class Talk:
         elif self.since is not None and (without_words(self.rose_at) >= no_words or without_words(self.began_at) >= LONGEST): self.is_noise()
         return self.since is not None or now - self.words_at < quiet
 
-    def is_quiet(self, late, quiet):
-        """Is it certain that nobody has talked for so long?"""
-        return self.quiet_room is None and time.monotonic() - late - max(self.loud_at, self.words_at) >= quiet
+    def quiet_for(self, late):
+        """For how many seconds nobody has talked; 0 if that isn't certain."""
+        return max(0, time.monotonic() - late - max(self.loud_at, self.words_at)) if self.quiet_room is None else 0
 
     def over(self):
         """So far it was only our own voice."""
@@ -86,6 +86,7 @@ class Began:
         self.earliest = self.before = None   # Milliseconds: for the words since the last request was taken, and for those that were taken then.
         self.halved = False                  # May those words be the rest of something that was begun before voice asked again?
         self.asked = None                    # Milliseconds, seconds of sound that Parakeet had been given, and the time, when voice asked again.
+        self.pause = PAUSE                   # Seconds after that in which there was no voice, so that nobody was in the middle of a sentence.
         self.is_over = False                 # Has all that was begun before been dropped already?
 
     @property
@@ -100,8 +101,8 @@ class Began:
 
     def is_new(self, place, since):
         """Did the user begin after voice asked? Words that come too soon after the voice aren't its first."""
-        if since is None or place < since + SOONEST: return place >= self.asked[1] + LATEST
-        return since >= self.asked[1] + PAUSE
+        if since is None or place < since + SOONEST: return place >= self.asked[1] + max(LATEST, self.pause)
+        return since >= self.asked[1] + self.pause
 
     def go_on(self):
         """They are the rest of what was taken last."""
@@ -109,7 +110,9 @@ class Began:
 
     def take(self): self.before, self.earliest, self.halved = self.earliest, None, False
 
-    def ask_again(self, milliseconds, place): self.asked, self.is_over = (milliseconds, place, time.monotonic()), False
+    def ask_again(self, milliseconds, place, pause):
+        """`pause`: for how many more seconds the user may go on with what they were saying."""
+        self.asked, self.is_over, self.pause = (milliseconds, place, time.monotonic()), False, max(PAUSE, pause)
 
     def came_late(self, place):
         """Much sound came at once, so some of it may have been said before voice asked."""

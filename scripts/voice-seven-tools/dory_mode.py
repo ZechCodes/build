@@ -21,7 +21,7 @@ from build_side import CHANGES, Side, letters, only_row, places, unknown
 from by_ear import Known
 from carry_on import CarryOn
 from chosen import Chosen
-from cut_off import cut_off
+from cut_off import Before, cut_off
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
@@ -87,6 +87,7 @@ class Request:
 
     def __init__(self, raw="", text="", by_app=False, own=""):
         self.raw, self.text, self.by_app, self.own = raw, text, by_app, own   # `own`: `raw` without our own voice.
+        self.kept = ""               # What the user said right before or after our own voice since then.
         self.alike = []              # The agents that it may be for, if the name was misheard and fits several.
         self.before = ""             # What the user said before that.
         self.answers = False         # The last thing said was a question.
@@ -203,7 +204,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
     async def close(self):
         self.helpers.leave()
         r = self.current
-        if not (r and r.open and r.raw == self.hearing.text): self.throw_away(self.hearing.text, "conversation_ended")
+        if not (r and r.open and r.raw == self.hearing.text): self.throw_away(self.hearing.fresh, "conversation_ended")
         if self.hearing.closed_at: self.opened(time.monotonic() - self.hearing.closed_at)
         self.note("listened", words=self.hearing.words, behind=round(self.lag.worst, 1), losses=self.lag.losses,
                   **self.hearing.near.facts())
@@ -313,7 +314,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if talking or self.voice.busy: self.note("ready", notes=False, **facts)
         else: self.play_notes(chime.RISING, "ready", notes=True, **facts)
 
-    def on_words(self, words, ended): self.hearing.on_words(words, ended, own=self.is_question(words))
+    def on_words(self, words, ended): self.hearing.on_words(words, ended, self.not_the_question)
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
@@ -379,23 +380,33 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if not more or self.may_answer(more) or not self.is_echo(more): return text
         if self.hearing.paused():
             r.raw = text
-            self.ignore("echo", more)
+            self.ignore("echo", more, r)
         return r.raw
 
     def without_echo(self, raw, old):
         """The user's words in this, if some of it is our own voice."""
         more = added(raw, old.raw) if old and old.open else ""
         own = self.echo.without(more or raw, self.voice.maybe_said(), self.since_voice())
-        return f"{old.own} {own}" if more else own
+        return " ".join(filter(None, (old.own, old.kept, own))) if more else own
 
-    def ignore(self, why, text=None):
-        text = self.hearing.take() if text is None else text
-        if why == "echo":
-            self.echo.came(text, self.voice.maybe_said())
-            self.hearing.talk.over()
-        self.note("not_taken", why=why, words=len(text.split()))
+    def ignore(self, why, text=None, r=None):
+        """`text`: our own voice after the request `r`, or a word that was said over a reply. Words of the user's among them are kept for what
+        they say next."""
+        heard = self.hearing.fresh if text is None else text
+        users, ours = self.from_echo(heard) if why == "echo" else (heard if why == "aside" else "", "")
+        if r: r.kept = Before(r.kept).without(ours).then(users, 0).words
+        else: self.hearing.skip(users, ours, why == "aside")
+        self.note("not_taken", why=why, words=len(heard.split()), kept=len(users.split()))
         self.over = False
-        self.throw_away(text, why)
+        self.throw_away(heard, why)
+
+    def from_echo(self, text):
+        """What the user said right before or after it, and those words after the last one that were ours."""
+        spoken = self.voice.maybe_said()
+        ours = self.echo.misheard(text, spoken)
+        self.echo.came(text, spoken)
+        self.hearing.talk.over()
+        return self.echo.users(text, spoken), ours
 
     def throw_away(self, text, why):
         """Writes down what was heard and not used."""
@@ -419,18 +430,18 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def tell_talking(self, text):
         """The app is told when the user talks, so it knows what they asked for themselves."""
-        r = self.current
-        talking = bool(text) and not (r and r.open and r.raw == text) and not D.ASIDE.fullmatch(text) and not self.is_echo(text)
+        r, new = self.current, self.hearing.only_new(text)
+        talking = bool(text) and not (r and r.open and r.raw == text) and not D.ASIDE.fullmatch(new) and not self.is_echo(new)
         if talking == self.talking: return
         if talking and not (r and r.open): self.look()
         self.talking, at = talking, self.hearing.began.at if talking else max(1, self.hearing.milliseconds - 500)
         self.start(self.line.tell({"type": f"input_audio_buffer.speech_{'started' if talking else 'stopped'}", f"audio_{'start' if talking else 'end'}_ms": at}))
 
     def talked_over(self, text):
-        paused = self.hearing.paused()
+        paused, text = self.hearing.paused(), self.hearing.only_new(text)
         if self.is_echo(text): return self.ignore("echo") if paused and not self.may_answer(text) else None
         if D.ASIDE.fullmatch(text):
-            if paused: self.held = self.hearing.take()
+            if paused: self.held = self.hearing.skip(text, aside=True)
             return
         # One word may be the beginning of another or a misheard one of ours, so it is given a moment.
         if not paused and self.echo.may_be_one(text, self.voice.maybe_said()): return
@@ -440,8 +451,9 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def consider(self, text):
         if self.cutting and not self.cutting.done(): return
-        if self.is_echo(text): return self.ignore("echo")
-        short = D.HUMS.fullmatch(text) or D.ASIDE.fullmatch(text) and "thank" not in text.lower()
+        new = self.hearing.only_new(text)
+        if self.is_echo(new): return self.ignore("echo")
+        short = D.HUMS.fullmatch(new) or D.ASIDE.fullmatch(new) and "thank" not in new.lower()
         if short and not self.asked(): return self.ignore("aside") if self.hearing.sure() else None
         self.begin(text)
 
@@ -543,8 +555,10 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         """Something has been heard or sent, so the next words are a new request."""
         if r.open:
             r.open, self.came_of = False, "dealt_with"
+            users = " ".join(filter(None, (r.kept, added(self.hearing.text, r.raw))))   # What came just now isn't in the request.
             self.hearing.take()
             r.peak = self.hearing.peak
+            if users: self.hearing.skip(users)
 
     async def work(self, r):
         try:
@@ -943,6 +957,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def sounded(self, r, now):
         self.close_request(r)
+        self.hearing.forget_asides()
         if r.carried: self.prefix = ""   # They hear the rest after all.
         if not r.heard_at:
             r.now_doing(None)

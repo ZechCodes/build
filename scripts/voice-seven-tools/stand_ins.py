@@ -68,6 +68,7 @@ class Helpers:
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
         self.chosen, self.kept = profile, []
         self.lasts, self.thinks, self.aside_thinks, self.says_aside = .1, .01, .01, "I'm looking that up."
+        self.lengths = {}   # The sentences that last longer than that.
 
     async def profile(self): return self.chosen
     async def remember(self, devices): self.kept.append(devices)
@@ -85,7 +86,7 @@ class Helpers:
 
     def speak(self, text):
         self.spoken.append(text)
-        return Sound(self.lasts)
+        return Sound(self.lengths.get(text, self.lasts))
 
     def favour(self, names): self.favoured = names
 

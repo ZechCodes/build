@@ -45,9 +45,9 @@ impl Catalog {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Model {
     id: String,
+    #[serde(rename = "providerID")]
     provider_id: String,
     name: String,
     enabled: bool,
@@ -66,10 +66,10 @@ struct Variant {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Provider {
     id: String,
     name: String,
+    #[serde(rename = "integrationID")]
     integration_id: Option<String>,
     activation: Option<String>,
 }

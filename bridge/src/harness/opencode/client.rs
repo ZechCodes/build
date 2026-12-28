@@ -43,9 +43,9 @@ struct PluginState {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct Permission {
     id: String,
+    #[serde(rename = "sessionID")]
     session_id: String,
 }
 

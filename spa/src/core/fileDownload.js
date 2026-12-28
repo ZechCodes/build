@@ -6,7 +6,6 @@ import { bytesOfBase64 } from "./bodyPages.js";
 import { mediaBodyOfBlob } from "./mediaBlob.js";
 
 const PAGE_BYTES = 1048576;
-const positiveSize = (size) => Number.isSafeInteger(size) && size > 0;
 const incomplete = () => new Error("The file changed or could not be read completely. Try downloading again.");
 
 function spanContinues(span, offset, previous) {
@@ -23,42 +22,49 @@ function checkedPage(file, offset, previous) {
   return { bytes, span };
 }
 
-function pageReader(callRpc, params, size) {
-  let previous;
+async function readPage(callRpc, params, offset, previous) {
+  const file = await callRpc("fs.read", { ...params, range: { offset, bytes: PAGE_BYTES } }, { priority: "background" });
+  const page = checkedPage(file, offset, previous);
+  if (!page.span.version) throw incomplete();
+  return { ...page, mime: file.mime };
+}
+
+function pageReader(callRpc, params, first) {
+  let previous = first.span;
   return async (offset) => {
-    const file = await callRpc("fs.read", { ...params, range: { offset, bytes: PAGE_BYTES } }, { priority: "background" });
-    const { bytes, span } = checkedPage(file, offset, previous);
-    if (span.total !== size || !span.version) throw incomplete();
+    if (offset === 0) return first.bytes;
+    const { bytes, span } = await readPage(callRpc, params, offset, previous);
     previous = span;
     return bytes;
   };
 }
 
-/** Keep the existing Blob handoff for small downloads and older browsers. */
-async function smallFile(first, read) {
-  if (!first.truncated) return new Blob([bytesOfBase64(first.content_b64)], { type: first.mime });
+async function smallFile(size, read, mime) {
   const pieces = [];
-  let offset = 0;
-  while (offset < first.size) {
+  for (let offset = 0; offset < size;) {
     const bytes = await read(offset);
     pieces.push(bytes);
     offset += bytes.length;
   }
-  return new Blob(pieces, { type: first.mime });
+  return new Blob(pieces, { type: mime });
 }
 
-/** Save the complete scoped file, never a preview's truncated bytes. Reads
- * stay outside the viewer so a download cannot disturb its selection/cache. */
+/** A paged download must start with a range. An unranged fs.read can
+ * return a legacy 32 MiB media preview even for a much larger video. */
 export async function downloadFile({ callRpc, scope = {}, path, deviceId }) {
   const params = { ...scope, path };
   const name = safeDownloadName(path);
-  const first = await callRpc("fs.read", params);
-  if (first.truncated && !positiveSize(first.size)) throw incomplete();
-  const large = first.size > ATTACHMENT_BODY_MAX_BYTES;
-  if ((first.truncated || large) && !bridgeCapabilities(deviceId)?.bodies?.pages) {
-    throw new Error("Update the bridge to download this entire file.");
+  if (!bridgeCapabilities(deviceId)?.bodies?.pages) {
+    const file = await callRpc("fs.read", params);
+    if (file.truncated || file.size > ATTACHMENT_BODY_MAX_BYTES) {
+      throw new Error("Update the bridge to download this entire file.");
+    }
+    const blob = new Blob([bytesOfBase64(file.content_b64)], { type: file.mime });
+    return saveMediaBody(mediaBodyOfBlob(blob), name);
   }
-  const read = pageReader(callRpc, params, first.size);
-  if (large) return streamDownload(name, first.size, read);
-  saveMediaBody(mediaBodyOfBlob(await smallFile(first, read)), name);
+  const first = await readPage(callRpc, params, 0);
+  const size = first.span.total;
+  const read = pageReader(callRpc, params, first);
+  if (size > ATTACHMENT_BODY_MAX_BYTES) return streamDownload(name, size, read);
+  saveMediaBody(mediaBodyOfBlob(await smallFile(size, read, first.mime)), name);
 }

@@ -58,9 +58,11 @@ describe("one GiB attachments", () => {
       ? { content_b64: btoa("abc"), range: { offset: range.offset, end: range.offset + 3, total: size, version: range.offset ? "b" : "a" } }
       : { size, truncated: true });
     await downloadFile({ callRpc, path: name, deviceId: "dev" });
+    expect(callRpc.mock.calls[0][1].range).toEqual({ offset: 0, bytes: 1048576 });
     expect(streamDownload).toHaveBeenCalledWith(name, size, expect.any(Function));
     const read = streamDownload.mock.calls[0][2];
     expect([...await read(0)]).toEqual([97, 98, 99]);
+    expect(callRpc).toHaveBeenCalledTimes(1);
     await expect(read(3)).rejects.toThrow(/changed/);
   });
 });

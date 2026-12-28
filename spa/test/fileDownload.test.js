@@ -18,11 +18,11 @@ describe("file downloads", () => {
     createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:download");
   });
   it("saves binary bytes under the file name and preserves the scoped RPC", async () => {
-    const rpc = vi.fn().mockResolvedValue(answer([0, 255, 128, 13]));
+    const rpc = vi.fn().mockResolvedValue(page([0, 255, 128, 13], 0, 4));
     let link;
     click.mockImplementation(function () { link = { name: this.download, href: this.href }; });
     await downloadFile({ callRpc: rpc, scope: { project_id: "p", source_id: "s" }, path: "dir/data.bin", deviceId: "d" });
-    expect(rpc).toHaveBeenCalledWith("fs.read", { project_id: "p", source_id: "s", path: "dir/data.bin" });
+    expect(rpc).toHaveBeenCalledWith("fs.read", { project_id: "p", source_id: "s", path: "dir/data.bin", range: { offset: 0, bytes: 1048576 } }, { priority: "background" });
     expect(link).toEqual({ name: "data.bin", href: "blob:download" });
     expect(createUrl.mock.calls[0][0].size).toBe(4);
     const bytes = await new Promise((resolve) => {
@@ -33,12 +33,12 @@ describe("file downloads", () => {
     expect(bytes).toEqual([0, 255, 128, 13]);
     expect(document.querySelector("a[download]")).toBeNull();
   });
-  it("rereads a truncated file in contiguous versioned pages", async () => {
-    const rpc = vi.fn().mockResolvedValueOnce(answer([0], { truncated: true, size: 4 }))
+  it("reads a file in contiguous versioned pages", async () => {
+    const rpc = vi.fn()
       .mockResolvedValueOnce(page([0, 255], 0, 4)).mockResolvedValueOnce(page([128, 13], 2, 4));
     await downloadFile({ callRpc: rpc, scope: { workspace_id: "w" }, path: "data.bin", deviceId: "d" });
-    expect(rpc.mock.calls[1][1].range).toEqual({ offset: 0, bytes: 1048576 });
-    expect(rpc.mock.calls[2][1].range.offset).toBe(2);
+    expect(rpc.mock.calls[0][1].range).toEqual({ offset: 0, bytes: 1048576 });
+    expect(rpc.mock.calls[1][1].range.offset).toBe(2);
     expect(createUrl.mock.calls[0][0].size).toBe(4);
     const bytes = await new Promise((resolve) => {
       const reader = new FileReader();
@@ -62,7 +62,7 @@ describe("file downloads", () => {
     page([3, 4], 1, 4),
     page([], 2, 4),
   ])("refuses changed or incomplete pages", async (last) => {
-    const rpc = vi.fn().mockResolvedValueOnce(answer([1], { truncated: true }))
+    const rpc = vi.fn()
       .mockResolvedValueOnce(page([1, 2], 0, 4)).mockResolvedValueOnce(last);
     await expect(downloadFile({ callRpc: rpc, path: "a", deviceId: "d" })).rejects.toThrow();
     expect(click).not.toHaveBeenCalled();

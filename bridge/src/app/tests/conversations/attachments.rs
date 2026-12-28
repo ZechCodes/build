@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::ATTACHMENT_READ_CHUNK_BYTES;
 
 // ---- thread.attach: files sent with a conversation message -------------
 
@@ -298,8 +299,8 @@ fn assert_attachment_first_piece(reply: &Value, complete: &[u8]) -> Vec<u8> {
     assert_eq!(reply["result"]["size"], complete.len());
     assert_eq!(reply["result"]["offset"], 0);
     let piece = b64decode(reply["result"]["content_b64"].as_str().unwrap()).unwrap();
-    assert_eq!(piece.len() as u64, ATTACHMENT_MAX_BYTES);
-    assert!(piece == complete[..ATTACHMENT_MAX_BYTES as usize]);
+    assert_eq!(piece.len() as u64, ATTACHMENT_READ_CHUNK_BYTES);
+    assert!(piece == complete[..ATTACHMENT_READ_CHUNK_BYTES as usize]);
     piece
 }
 
@@ -309,7 +310,7 @@ fn thread_attachment_pages_are_bounded_and_cover_the_last_byte() {
     let mut state = qa_state(&repo, dir.path());
     let (_, run_id) = planned_run_in_review(&mut state, "page a recording");
     let path = ".build/attachments/recording.webm";
-    let bytes: Vec<u8> = (0..ATTACHMENT_MAX_BYTES as usize + 13)
+    let bytes: Vec<u8> = (0..ATTACHMENT_READ_CHUNK_BYTES as usize + 13)
         .map(|index| (index % 251) as u8)
         .collect();
     let target = state.runs[&run_id].worktree.path.join(path);
@@ -334,11 +335,11 @@ fn thread_attachment_pages_are_bounded_and_cover_the_last_byte() {
     let capped = read(&mut state, 0, Some(u64::MAX));
     assert_attachment_first_piece(&capped, &bytes);
 
-    let last = read(&mut state, ATTACHMENT_MAX_BYTES, Some(u64::MAX));
+    let last = read(&mut state, ATTACHMENT_READ_CHUNK_BYTES, Some(u64::MAX));
     assert_eq!(last["ok"], true, "{last:?}");
-    assert_eq!(last["result"]["offset"], ATTACHMENT_MAX_BYTES);
+    assert_eq!(last["result"]["offset"], ATTACHMENT_READ_CHUNK_BYTES);
     let last_bytes = b64decode(last["result"]["content_b64"].as_str().unwrap()).unwrap();
-    assert_eq!(last_bytes, bytes[ATTACHMENT_MAX_BYTES as usize..]);
+    assert_eq!(last_bytes, bytes[ATTACHMENT_READ_CHUNK_BYTES as usize..]);
     assert!(
         [unranged_bytes, last_bytes].concat() == bytes,
         "the default piece and ranged continuation cover every byte"

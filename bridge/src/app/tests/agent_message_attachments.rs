@@ -3,6 +3,7 @@ use super::project_agent::{added_project, items, project_agent, rooted};
 use super::tracker_agent_files::ANY_FILES;
 use super::tracker_tools::coding_agent;
 use super::*;
+use crate::app::ATTACHMENT_READ_CHUNK_BYTES;
 use crate::mcp::{DoneServer, McpSurface};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nchat screenshot";
@@ -218,7 +219,7 @@ fn any_regular_files_are_posted_and_sent_with_their_names_and_bytes() {
 fn a_large_binary_in_chat_reads_back_in_pages() {
     let mut scene = scene();
     let mut bytes = b"PK\x03\x04\x14\0\0\0".to_vec();
-    bytes.extend((0..ATTACHMENT_MAX_BYTES).map(|at| (at % 251) as u8));
+    bytes.extend((0..ATTACHMENT_READ_CHUNK_BYTES).map(|at| (at % 251) as u8));
     let source = scene.made("build output.zip", &bytes);
     scene.post(json!([{ "path":source }])).unwrap();
     let messages = items(&mut scene.state, &scene.who.0, &scene.who.1);
@@ -521,7 +522,7 @@ fn a_refused_agent_target_does_not_copy_its_files() {
 fn a_large_agent_chat_recording_reads_in_transport_sized_pieces() {
     let mut scene = scene();
     let mut bytes = b"\x1a\x45\xdf\xa3webm".to_vec();
-    bytes.resize(ATTACHMENT_MAX_BYTES as usize + 37, 42);
+    bytes.resize(ATTACHMENT_READ_CHUNK_BYTES as usize + 37, 42);
     let source = scene.made("recording.webm", &bytes);
     scene.post(json!([{ "path":source }])).unwrap();
     let outgoing = items(&mut scene.state, &scene.who.0, &scene.who.1)
@@ -536,7 +537,7 @@ fn a_large_agent_chat_recording_reads_in_transport_sized_pieces() {
     assert_eq!(read["ok"], true, "{read:?}");
     assert_eq!(read["result"]["size"], bytes.len());
     let head = crate::encoding::b64decode(read["result"]["content_b64"].as_str().unwrap()).unwrap();
-    assert_eq!(head.len() as u64, ATTACHMENT_MAX_BYTES);
+    assert_eq!(head.len() as u64, ATTACHMENT_READ_CHUNK_BYTES);
     let rest = scene.state.handle(req(
         "thread.attachment",
         json!({"entity_id":scene.who.0,"agent_id":scene.who.1,"path":path,"offset":head.len()}),
@@ -588,7 +589,7 @@ fn malformed_chat_file_arguments_never_reach_the_daemon_on_either_surface() {
 #[test]
 fn agent_attachment_chat_wire_probe() {
     let mut scene = scene();
-    let size = ATTACHMENT_MAX_BYTES as usize + 123_123;
+    let size = ATTACHMENT_READ_CHUNK_BYTES as usize + 123_123;
     let bytes: Vec<u8> = b"Build attachment probe: complete log evidence.\n"
         .iter()
         .copied()
@@ -628,7 +629,7 @@ fn agent_attachment_chat_wire_probe() {
         crate::encoding::b64decode(default_reply["result"]["content_b64"].as_str().unwrap())
             .unwrap()
             .len() as u64,
-        ATTACHMENT_MAX_BYTES
+        ATTACHMENT_READ_CHUNK_BYTES
     );
     let mut ranged_replies = Vec::new();
     let mut reconstructed = Vec::new();

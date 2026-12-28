@@ -200,7 +200,7 @@ it.each([1440, 390])("keeps projects in registration order as messages arrive at
     await groupInboxBy(page, "projects");
     expect(await filter.getAttribute("aria-expanded")).toBe("false");
     expect(await filter.locator(".inbox-filter-count").isVisible()).toBe(false);
-    expect(await page.locator("#inbox-header .inbox-title").textContent()).toBe("Inbox");
+    expect(await page.locator("#inbox-header .inbox-title").textContent()).toBe("Projects");
 
     const keys = () => list.locator("[data-inbox-group]").evaluateAll(nodes => nodes.map(node => node.dataset.inboxGroup));
     const order = devices.map(device => `project:${device.id}/build`);

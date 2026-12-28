@@ -102,9 +102,27 @@ it("fits the grouping toggle and Layout beside native controls in the narrowest 
     const header = page.locator("#inbox-header");
     const bounds = await header.boundingBox();
     expect(bounds.width).toBe(272);
-    expect((await header.getByRole("radio", { name: "Group by status" }).boundingBox()).x).toBeGreaterThanOrEqual(84);
+    expect((await header.locator(".inbox-views").boundingBox()).x).toBe(84);
+    expect(await header.locator(".inbox-title").isVisible()).toBe(false);
     const layout = await header.locator("[data-layout-menu]").boundingBox();
     expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+
+    // A dock with 226px free after the native controls and padding would
+    // fit Inbox alone. Wait until either title fits before showing it.
+    await page.setViewportSize({ width: 1524, height: 800 });
+    await frames(page);
+    expect(await header.locator(".inbox-title").isVisible()).toBe(false);
+    await page.setViewportSize({ width: 1572, height: 800 });
+    await frames(page);
+    const title = header.getByRole("heading", { name: "Projects" });
+    expect(await title.isVisible()).toBe(true);
+    expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    // Without the overlay, the narrowest dock fits the full heading.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await changeWindowControls(page, { visible: false });
+    expect(await title.isVisible()).toBe(true);
+    expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
 
@@ -142,7 +160,7 @@ it("drags empty bars and keeps all controls, their children and portalled menus 
     await (await openCenteredSearch(page)).fill("Docs");
     expect(await searchInput(page).inputValue()).toBe("Docs");
     const drags = await page.evaluate(() => [...document.querySelectorAll(
-      '.toolbar :is(button, a, input, select, textarea), .toolbar :is(button, a) *, .inbox-head button, .inbox-head button *, .rail-head button, .rail-head button *, #inbox-open *, .global-search-dialog, .global-search-dialog *',
+      '.toolbar :is(button, a, input, select, textarea), .toolbar :is(button, a) *, .inbox-views, .inbox-views *, .inbox-head button, .inbox-head button *, .rail-head button, .rail-head button *, #inbox-open *, .global-search-dialog, .global-search-dialog *',
     )].map((element) => ({ tag: element.tagName, drag: getComputedStyle(element).webkitAppRegion })));
     expect(drags.length).toBeGreaterThan(12);
     expect(await page.locator("#conversation-host .rail-head button").count()).toBeGreaterThan(1);
@@ -264,11 +282,14 @@ it("keeps header controls clear of native buttons while the layout changes, and 
         do {
           await new Promise(requestAnimationFrame);
           paddingValues.push(parseFloat(getComputedStyle(document.querySelector(".toolbar")).paddingLeft));
-          for (const element of document.querySelectorAll('.inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
+          for (const element of document.querySelectorAll('.inbox-views input, .inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
-            if (rect.width && rect.height && style.visibility === "visible" && rect.left < 84 && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
-              hits.push(element.id || element.className);
+            // Compare the pill's nearest pixel while the card scales back
+            // to its dock. Allow one pixel in motion and none at rest.
+            const overlaps = element.name === "inbox-view" ? Math.round(rect.left) < 83 : rect.left < 84;
+            if (rect.width && rect.height && style.visibility === "visible" && overlaps && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
+              hits.push(element.id || element.className || element.name);
             }
           }
         } while (performance.now() < until);
@@ -277,9 +298,31 @@ it("keeps header controls clear of native buttons while the layout changes, and 
     });
     expect(animation.layouts).toEqual(["workspace", "one", "workspace", "one"]);
     expect(animation.overlaps).toEqual([]);
+    expect((await windowControlsGeometry(page)).firstInbox.x).toBe(84);
     expect(animation.paddingValues.some((padding) => padding > 1 && padding < 121)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
+
+it("keeps grouping clear of native controls while entering and leaving a conversation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWindowControls(page, basePath, { layout: "one" });
+    const left = await page.evaluate(async () => {
+      const pill = document.querySelector(".inbox-views");
+      let min = pill.getBoundingClientRect().left;
+      for (const face of ["detail", "list"]) {
+        window.__layoutModules.layout.revealFace(face);
+        const end = performance.now() + 300;
+        do {
+          await new Promise(requestAnimationFrame);
+          if (getComputedStyle(pill).visibility === "visible") min = Math.min(min, pill.getBoundingClientRect().left);
+        } while (performance.now() < end);
+      }
+      return min;
+    });
+    expect(left).toBeGreaterThanOrEqual(83);
+    expect((await windowControlsGeometry(page)).firstInbox.x).toBe(84);
+  }, { width: 1280, height: 800 });
+});
 
 // The pin's own slide kept the outgoing docked header dressed until it had
 // left. A layout change has no such stage: the panel is the floating card from

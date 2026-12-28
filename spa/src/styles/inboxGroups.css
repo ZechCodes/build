@@ -16,9 +16,8 @@
 
 /* The title takes the space before the tools. */
 #inbox-header { container:inbox-head / inline-size; }
-.inbox-title { display:flex; align-items:center; gap:8px; min-width:0; margin-right:auto;
+.inbox-title { flex:1; min-width:0; margin:0 0 0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   font-size:14px; font-weight:650; color:var(--text, var(--ink)); }
-#inbox-header .inbox-title { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .inbox-toolbar { flex:none; display:flex; align-items:center; gap:4px;
   padding:8px 10px 0 calc(10px + env(safe-area-inset-left, 0px)); }
 
@@ -226,9 +225,20 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
    desktop window controls reserve part of the header. Keep the full height. */
 @media (pointer:coarse) and (width > 900px) {
   @container inbox-head (width < 310px) {
-    #inbox-header :is(.inbox-views label, .inbox-tool, #inbox-add .caret) { width:32px; min-width:32px; }
+    .inbox-views label { width:32px; }
+  }
+  @container inbox-head (width < 320px) {
+    #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:32px; min-width:32px; }
     .inbox-divider { display:none; }
   }
+}
+/* Leave room for Projects at full size in the 272px dock. The header
+   queries its own content width, so halve its 4px gaps on the tools. */
+@container inbox-head (250px <= width < 280px) {
+  .inbox-divider { display:none; }
+  .inbox-title { margin-left:2px; }
+  #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:28px; min-width:28px; }
+  #inbox-header :is(.inbox-tool, #inbox-add, [data-inbox-layout-slot]) { margin-left:-2px; }
 }
 @container inbox-head (width < 250px) {
   /* Keep the thumb wider than tall inside each 24px target. */
@@ -236,7 +246,8 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
   #inbox-header :is(.inbox-views label, .inbox-tool, #inbox-add .caret) { width:24px; min-width:24px; }
   .inbox-divider { display:none; }
 }
-@container inbox-head (width < 206px) {
+/* Reserve 64px for either word after the compact controls and gaps. */
+@container inbox-head (width < 236px) {
   #inbox-header .inbox-title { display:none; }
-  .inbox-views { margin-left:auto; }
+  .inbox-views { margin-right:auto; }
 }

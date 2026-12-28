@@ -44,7 +44,8 @@ function readInbox() {
     open: document.body.classList.contains("panel-open"),
     face: document.body.dataset.panelFace,
     panel: box("#side-panel"), rail: box("#inbox-rail"),
-    header: box("#inbox-header .inbox-title"),
+    grouping: box("#inbox-header .inbox-views"),
+    title: box("#inbox-header .inbox-title"),
     end: Math.max(...[...document.querySelector("#inbox-rail").children].map((part) => part.getBoundingClientRect().bottom)),
     edges: [[0, 0], [right, 0], [0, bottom], [right, bottom], [right, bottom / 2], [right / 2, 0], [right / 2, bottom]]
       .map(([x, y]) => inPanel(x, y)),
@@ -83,8 +84,10 @@ for (const size of PHONES) for (const hasTouch of [true, false]) {
       expect(last.width).toBeGreaterThanOrEqual(hasTouch ? 34 : 28);
       expect(last.height).toBeGreaterThanOrEqual(hasTouch ? 40 : 28);
       for (const [index, tool] of inbox.tools.entries()) if (index) expect(tool.left).toBeGreaterThanOrEqual(inbox.tools[index - 1].right);
-      expect(inbox.header.right).toBeLessThanOrEqual(inbox.tools[0].left);
-      expect(inbox.header.width).toBeGreaterThan(30);
+      expect(inbox.grouping.left).toBe(10);
+      expect(inbox.grouping.right).toBeLessThan(inbox.title.left);
+      expect(inbox.title.right).toBeLessThanOrEqual(inbox.tools[0].left);
+      expect(inbox.title.width).toBeGreaterThan(30);
 
       // Resting on the X opens nothing; pressing it only closes.
       await close.hover();
@@ -163,8 +166,10 @@ for (const size of PHONES) {
       await captureLayout(page, `phone-inbox-${size.width}-safe-area.png`);
       expect(inbox).toMatchObject(FULL_SCREEN);
       expect(inbox.rail).toMatchObject({ left: 0, top: 0, ...size });
-      expect(inbox.header.top).toBeGreaterThanOrEqual(INSETS.top);
-      expect(inbox.header.top).toBeLessThanOrEqual(INSETS.top + 24);
+      for (const { top } of [inbox.grouping, inbox.title]) {
+        expect(top).toBeGreaterThanOrEqual(INSETS.top);
+        expect(top).toBeLessThanOrEqual(INSETS.top + 24);
+      }
       expect(size.height - INSETS.bottom - inbox.end).toBeGreaterThanOrEqual(0);
       expect(size.height - INSETS.bottom - inbox.end).toBeLessThanOrEqual(10);
       // The inset is cleared once, by the rail: the groups resting on it add none.

@@ -194,7 +194,7 @@ async function expectIconSizes(icons, count) {
   for (const { width, height, due } of sizes) expect([width, height]).toEqual([due, due]);
 }
 
-const headerBoxes = head => head.locator(".inbox-title, .inbox-views label, button:visible")
+const headerBoxes = head => head.locator(".inbox-views label, .inbox-title, button:visible")
   .evaluateAll(controls => controls.map(el => el.getBoundingClientRect().toJSON()));
 
 async function expectGroupingPill(views, mobile) {
@@ -223,7 +223,6 @@ async function expectGroupingPill(views, mobile) {
 
 it.each([1280, 390, 360, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
   const mobile = width < 900;
-  const controlGap = width <= 350 ? 2 : 4;
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile);
     const head = page.locator("#inbox-header");
@@ -241,11 +240,13 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     }
     const build = list.locator('[data-inbox-group="project:device/Build"]');
     expect(await rail.getByRole("button", { name: "Settings" }).count()).toBe(0);
-    expect(await head.locator(".inbox-title").innerText()).toBe("Inbox");
+    const heading = head.getByRole("heading", { level: 2 });
+    expect(await heading.isVisible()).toBe(true);
+    expect(await heading.innerText()).toBe("Inbox");
     expect(await search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
     expect(await status.isChecked()).toBe(true);
     expect(await project.isChecked()).toBe(false);
-    expect(await head.locator(".inbox-title").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const views = head.locator(".inbox-views");
     const thumb = () => views.evaluate(el => {
       const style = getComputedStyle(el, "::before");
@@ -253,13 +254,15 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     });
     expect(await thumb()).toEqual({ property: mobile ? "none" : "transform", offset: 0 });
     const before = await headerBoxes(head);
-    expect(before).toHaveLength(7); // title, two choices, filter, search, add, layout or close
-    const [title, byStatus, byProject, filterBox] = before;
+    expect(before).toHaveLength(7); // two choices, title, filter, search, add, layout or close
+    const [byStatus, byProject, title, filterBox] = before;
     expect(byStatus.height).toBe(filterBox.height);
     expect(byProject.height).toBe(filterBox.height);
     await expectGroupingPill(views, mobile);
     const bounds = await head.boundingBox();
-    expect(title.left).toBeGreaterThanOrEqual(bounds.x);
+    const controlGap = bounds.width <= 350 ? 2 : 4;
+    expect(byStatus.left).toBe(bounds.x + 10);
+    if (bounds.width >= 360) expect(title.left - byProject.right).toBe(8);
     for (const [index, box] of before.entries()) {
       expect(box.right).toBeLessThanOrEqual(before[index + 1]?.left ?? bounds.x + bounds.width);
       expect(box.y + box.height / 2).toBeCloseTo(filterBox.y + filterBox.height / 2, 0);
@@ -275,7 +278,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     expect(await project.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await views.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe("none");
     await expect.poll(async () => (await thumb()).offset).toBe(byStatus.width);
-    expect(await head.locator(".inbox-title").innerText()).toBe("Inbox");
+    expect(await heading.innerText()).toBe("Projects");
     expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");
     expect(await headerBoxes(head)).toEqual(before);
     await page.keyboard.press("Tab");
@@ -335,10 +338,13 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     await create.waitFor({ state: "detached" });
     expect(await add.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await filter.locator(".inbox-filter-count").isVisible()).toBe(true);
+    expect(await heading.innerText()).toBe("Projects");
+    expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await headerBoxes(head)).toEqual(before);
     await project.press("ArrowLeft");
     await expect.poll(() => list.getAttribute("data-view")).toBe("inbox");
     expect(await status.isChecked()).toBe(true);
+    expect(await heading.innerText()).toBe("Inbox");
     expect(await headerBoxes(head)).toEqual(before);
     await openAndCloseSearch(page, search);
     expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12 · Ready", "Build · Project"]);

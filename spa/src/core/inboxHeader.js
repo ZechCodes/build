@@ -1,4 +1,4 @@
-// The shared list header: title, grouping, filter, search and creation, with
+// The shared list header: grouping, title, filter, search and creation, with
 // a slot the shell fills with its layout menu (#1667). Filter and Search open
 // panels over the top of the list (core/inboxPanel.js).
 //
@@ -14,10 +14,10 @@ import { mountInboxAdd } from "./inboxGroupView.js";
 import { ICON_FILTER } from "./inboxIcons.js";
 import { inboxMotion } from "./inboxMotion.js";
 
-const TITLE = '<span class="inbox-title">Inbox</span>';
+const TITLE = '<h2 class="inbox-title"></h2>';
 const GROUPINGS = {
-  inbox: { label: "Group by status", icon: ICON_INBOX },
-  projects: { label: "Group by project", icon: ICON_FOLDERS },
+  inbox: { title: "Inbox", label: "Group by status", icon: ICON_INBOX },
+  projects: { title: "Projects", label: "Group by project", icon: ICON_FOLDERS },
 };
 const VIEWS = `<div class="inbox-views" role="radiogroup" aria-label="Group inbox by">
   ${RAIL_VIEWS.map((view) => {
@@ -85,8 +85,9 @@ function mountCreation(add, host, create) {
 export function createInboxHeader({ host, page = document, create, mountSearch = null, onFilter, onReset, onGrouping }) {
   const row = host || Object.assign(page.createElement("div"), { className: "inbox-toolbar" });
   const add = addAnchor(page);
-  row.replaceChildren(build(page, TITLE + VIEWS + FILTER + (mountSearch ? SEARCH : "")));
+  row.replaceChildren(build(page, VIEWS + TITLE + FILTER + (mountSearch ? SEARCH : "")));
   if (host) row.append(add, build(page, SLOT));
+  const title = row.querySelector(".inbox-title");
   const views = row.querySelectorAll(".inbox-views input");
   for (const view of views) view.addEventListener("change", () => onGrouping?.(view.value));
   const filterButton = row.querySelector("[data-inbox-filter-open]");
@@ -123,6 +124,7 @@ export function createInboxHeader({ host, page = document, create, mountSearch =
     stand(list, visible);
     if (!visible) closeMenus();
     paintCount(activeCount);
+    if (title.textContent !== GROUPINGS[face].title) title.textContent = GROUPINGS[face].title;
     for (const view of views) view.checked = view.value === face;
     filters.paint(menu);
     paintCreation?.(face, workspace);

@@ -11047,8 +11047,10 @@ Retry takes a new snapshot using the filters and cached details then in
 effect. It can include activity received between clicks. Switching filters
 clears the previous selection's retry notice.
 
-The Inbox header (`inboxHeader.js`) has a grouping toggle immediately left of
-Filter. The inbox icon groups by status and the folders icon groups by project.
+The Inbox header (`inboxHeader.js`) starts with the grouping toggle followed
+by an HTML heading. The inbox icon groups by status under **Inbox**. The
+folders icon groups by project under **Projects**. The panel's accessible
+name stays **Inbox** in both views. The other tools stay on the right.
 `chooseView` in `inboxShell.js` saves the choice as `inbox` (the default) or
 `projects` in the existing Inbox view preference.
 

@@ -99,3 +99,16 @@ it("keeps the first paint small and ships only the current homepage", () => {
     assert.ok(size > 0 && size < limit, `${name} is ${size} bytes`);
   }
 });
+
+it("keeps the film in the hero and ships no retired scene pictures", () => {
+  for (const name of ["walk", "cafe"]) {
+    for (const suffix of ["", "-phone"]) {
+      const path = `generated/${name}${suffix}.webp`;
+      assert.ok(!html.includes(path), path);
+      assert.ok(!existsSync(new URL(path, landing)), path);
+    }
+  }
+  assert.doesNotMatch(html, /At the café/);
+  assert.match(html, /A question/);
+  assert.match(html, /Merge the change/);
+});

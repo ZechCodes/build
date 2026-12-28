@@ -115,13 +115,13 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
 
 :root { --chapter: clamp(72px, 9vw, 152px); }
 .chapter, .practical-container { padding-block: var(--chapter); }
-.brief, .voice-intro, .faq, .bench {
+.voice-intro, .faq, .bench {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: clamp(36px, 5vw, 88px);
 }
-.assignments span, dt {
+dt {
   font: 500 12px/1.45 var(--mono);
   letter-spacing: .065em;
   text-transform: uppercase;
@@ -134,7 +134,7 @@ small {
   font-weight: 500;
   color: var(--green);
 }
-.brief h2, .landscape h2, .conversation h2, .cafe h2 { font-size: clamp(48px, 5.6vw, 94px); }
+.brief h2, .trail-intro h2, .conversation h2, .review-intro h2 { font-size: clamp(48px, 5.6vw, 94px); }
 h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max-width: 27em; }
 .capture {
   display: block;
@@ -146,49 +146,6 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
 }
 .capture img { width: 100%; height: auto; }
 
-.brief { padding-block: var(--chapter); grid-template-columns: 43% 1fr; gap: 8%; }
-.assignments { list-style: none; margin: 44px 0 0; padding: 0; }
-.assignments li {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  border-top: 1px solid var(--line);
-  padding-block: 17px;
-  font-size: clamp(14px, 1.24vw, 18px);
-  letter-spacing: -.03em;
-}
-.assignments b { font-size: .84em; font-weight: 500; margin-left: auto; white-space: nowrap; }
-.timber {
-  position: relative;
-  isolation: isolate;
-  display: grid;
-  justify-items: center;
-  padding-block: 10%;
-  background: #ece8e3;
-}
-.desk {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: left;
-}
-.project { width: min(64%, 390px); }
-.timber::after, .landscape::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  background: repeating-linear-gradient(90deg, white 0 15px, transparent 15px 22px) 0 0 / 100% 2px;
-  mask-image: repeating-linear-gradient(0deg, black 0 2px, transparent 2px 8px);
-  width: 27%;
-  height: 58px;
-  bottom: 6%;
-  right: 5%;
-  clip-path: polygon(0 45%, 30% 45%, 30% 22%, 65% 22%, 65% 0, 100% 0, 100% 54%, 65% 54%, 65% 80%, 30% 80%, 30% 100%, 0 100%);
-}
 .overview { margin-bottom: var(--chapter); }
 .overview p { max-width: 44em; }
 .sequence { min-width: 0; border: none; }
@@ -220,28 +177,20 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
 }
 .tasks { margin-top: 32px; }
 .tasks .steps { justify-content: end; }
-.walk, .code { max-width: 1920px; margin-inline: auto; --inset: max(7%, (100% - 1380px) / 2); }
-.landscape, .cafe { position: relative; isolation: isolate; }
-.scene { position: absolute; inset: 0; z-index: -1; }
-.scene img { width: 100%; height: 100%; object-fit: cover; }
-.landscape { aspect-ratio: 1.95; background: #243521; color: white; padding: 7% var(--inset); }
-.landscape small { color: white; }
-.landscape::after { inset: 48% auto auto 0; width: 13%; height: min(4vw, 58px); }
-.landscape .scene { mask-image: linear-gradient(90deg, #0004, #0008 43%, black 64%); }
-.decision {
-  position: relative;
-  margin-inline: var(--inset);
+.walk, .code { margin-inline: var(--edge); }
+.walk {
   display: grid;
-  grid-template-columns: 48% 1fr;
-  gap: 5%;
+  grid-template-columns: 45% minmax(0, 1fr);
+  gap: 34px 6%;
   align-items: end;
 }
-.answer { margin: -43% auto 0; width: 80%; max-width: 410px; }
+.decision { display: contents; }
+.choice { align-self: start; }
+.answer { grid-area: 1 / 2 / 3; width: 100%; max-width: 430px; margin: auto; }
 .answer .steps { justify-content: center; }
-.answer .steps label:not(:has(:checked)), .changes .steps label:not(:has(:checked)) { background: #ffffffed; }
 .answer .steps label:hover, .changes .steps label:hover { box-shadow: 0 0 0 2px var(--green); }
 .decision h3 { font-size: clamp(32px, 3.5vw, 58px); }
-.decision > div { margin-bottom: 7%; }
+
 .conversation { padding-block: var(--chapter); }
 .exchange {
   display: grid;
@@ -250,7 +199,7 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
   gap: 18px 24px;
   margin: 0;
 }
-.exchange dd { margin: 0; font-size: clamp(20px, 1.8vw, 30px); line-height: 1.27; letter-spacing: -.04em; }
+.exchange dd { text-wrap: balance; margin: 0; font-size: clamp(20px, 1.8vw, 30px); line-height: 1.27; letter-spacing: -.04em; }
 .exchange dd:nth-of-type(even) { color: var(--copy); }
 .sound { position: relative; isolation: isolate; margin-block: 56px 26px; padding-inline: var(--edge); }
 .sound::before, .sound::after {
@@ -274,17 +223,12 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
 .workspace { grid-row: span 2; align-self: center; }
 .devices { max-width: 318px; }
 .pair p { margin-top: 20px; font-size: 16px; }
-.cafe {
-  padding: 7% var(--inset) 16%;
-  min-height: min(48vw, 920px);
-  display: grid;
-  align-items: center;
-}
-.cafe .scene { mask-image: linear-gradient(90deg, #0003, #0008 34%, black 56%); }
-.cafe > div { width: 55%; }
-.cafe h2 { font-size: clamp(46px, 5vw, 84px); }
-.cafe p { max-width: 22em; }
-.changes { position: relative; margin: -10% var(--inset) 0; }
+.review-intro { margin-bottom: 42px; }
+.review-intro > div { display: grid; grid-template-columns: 53% 1fr; align-items: center; }
+.review-intro small { grid-column: 1 / -1; }
+.review-intro h2 { font-size: clamp(46px, 5vw, 84px); }
+.review-intro p { margin-top: 0; }
+.changes { position: relative; }
 .changes .capture:not(.merged) { padding: 2%; }
 .faq { align-items: start; }
 details { border-bottom: 1px solid var(--line); padding-block: 22px; }
@@ -311,12 +255,9 @@ footer .brand { font-size: 22px; }
   .day { width: 82%; }
   .tools { gap: 16px; }
   .steps label { padding-inline: 12px; font-size: 14px; }
-  .answer { width: 91%; }
-  .landscape::after { display: none; }
-  .assignments li { gap: 8px; }
   .bench { grid-template-columns: 37% minmax(0, 1fr); }
-  .cafe h2 { font-size: 4.95vw; }
-  .cafe p { max-width: 19em; }
+  .review-intro h2 { font-size: 4.95vw; }
+  .review-intro p { max-width: 19em; }
 }
 @media (max-width: 760px) {
   :root { --edge: 6vw; }
@@ -335,28 +276,17 @@ footer .brand { font-size: 22px; }
   .day { width: 100%; aspect-ratio: 6 / 7; }
   .frames { mask-image: none; }
   .day button { right: 16px; bottom: 16px; }
-  .brief, .voice-intro, .bench, .faq { grid-template-columns: minmax(0, 1fr); }
-  h2, .cafe h2 { font-size: clamp(34px, 9vw, 56px); }
-  .brief h2, .landscape h2, .conversation h2 { font-size: min(11.5vw, 62px); }
+  .voice-intro, .bench, .faq { grid-template-columns: minmax(0, 1fr); }
+  h2, .review-intro h2 { font-size: clamp(34px, 9vw, 56px); }
+  .brief h2, .trail-intro h2, .conversation h2 { font-size: min(11.5vw, 62px); }
   small { margin-bottom: 16px; }
   h2 + p, .decision p { margin-top: 16px; }
-  .brief { gap: 24px; }
-  .assignments { margin-top: 26px; }
-  .assignments li { gap: 8px; padding-block: 13px; }
-  .assignments span { font-size: 11px; }
-  .timber { margin-inline: calc(-1 * var(--edge)); }
-  .timber::after { height: 34px; right: 1%; }
-  .project { width: min(79%, 350px); }
   .tasks, .answer, .workspace, .pair, .changes { width: 100%; max-width: 430px; margin-inline: auto; }
   .tasks .steps, .changes .steps { justify-content: center; }
   .steps { gap: 4px; margin-bottom: 16px; }
   .steps label { padding: 12px clamp(11px, 3.5vw, 18px); font-size: 14px; }
-  .walk, .code { --inset: var(--edge); }
-  .landscape { aspect-ratio: 6/7; display: flex; flex-direction: column; justify-content: end; padding-bottom: 23%; }
-  .landscape .scene { mask-image: linear-gradient(black 25%, #0004 65%, #0003); }
-  .decision { display: flex; flex-direction: column; align-items: stretch; }
-  .answer { margin-top: -15%; }
-  .decision > div { margin: 32px 0 0; }
+  .walk { display: flex; flex-direction: column; align-items: stretch; gap: 26px; }
+  .answer { order: 1; }
   .exchange { gap: 14px; }
   .exchange dd { font-size: 20px; }
   .sound { margin-block: 26px 22px; padding-top: 80px; }
@@ -365,12 +295,8 @@ footer .brand { font-size: 22px; }
   .bench { gap: 32px; }
   .workspace { grid-row: auto; }
   .devices { margin-inline: auto; }
-  .cafe { display: flex; flex-direction: column; padding: 0; }
-  .cafe > div { width: auto; margin: 0 var(--inset) 30px; }
-  .cafe .scene { position: static; order: 1; mask-image: none; }
-  .cafe .scene img { aspect-ratio: 1.2; height: auto; }
-  .changes { width: calc(100% - 2 * var(--edge)); margin-top: 24px; }
-  .changes .steps label:not(:has(:checked)) { background: #f1f4f1; }
+  .review-intro > div { display: block; }
+  .review-intro p { margin-top: 16px; max-width: none; }
   .changes .capture:not(.merged) { padding: 0; }
   .waitlist-form { flex-direction: column; max-width: 360px; }
   .waitlist-input { width: 100%; }

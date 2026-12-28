@@ -2635,7 +2635,7 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 /* The badge is a filled square already, and takes the whole slot. */
 .chat-avatar:has(.identity-badge) { border:0; border-radius:3px; background:none; }
 .chat-avatar.is-user { background:var(--mint); border-color:var(--mint); color:var(--on-mint); }
-/* Paint through both gutters and keep the grid at the shared text edge. The
+/* Paint through both gutters and keep the speaker at the shared text edge. The
    block inset keeps the head and the delivery line off the tint's edges. The
    card under it already pads 4px, so the delivery line sits 12px off the foot,
    matching the air the head's 20px line leaves above the name (#1718). */

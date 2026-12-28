@@ -11652,13 +11652,17 @@ status is asked for again each second while an install runs.
 
 ### Message headers in agent and project chats
 
-`thread.js` keeps the avatar, speaker, time and available actions together in
-`.thread-speaker`. Each message bounds its sticky header, which pins
-against the conversation panel. Grouped messages keep their actions beside
-the text. `agentActivity.js` checks which speaker meets the panel edge and
-leaves one line above the floating activity layer. With activity visible, jumps
-allow for both the layer and a preceding speaker that may still be pinned.
-The transcript keeps its reserved space and scroll position.
+`chatSpeakerHtml` in `chatPresentation.js` wraps the header of each authored
+row, including projected answers and messages sent between agents. The
+message bounds its sticky `.thread-speaker` against the conversation panel.
+`agentActivity.js` samples that edge to identify the current speaker. When
+a continuation reaches it, the repeated name shares the body's grid cell
+and the existing buttons keep their place in the text flow as they pin.
+The activity layer and jump targets leave room for a pinned speaker.
+
+Task chat uses its own `.task-entry-head` for comments and answers. Its
+related tasks panel follows the visible author at the transcript edge.
+Task detail pages keep their own header offset.
 
 ### Message replies (#693)
 

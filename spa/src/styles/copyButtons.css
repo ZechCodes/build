@@ -56,8 +56,8 @@
   .chat-msg.agent.thread-continues > .thread-comment-card > .message-copy { margin-top:-8px; }
 }
 
+.thread-message { --copy-button-size:24px; --copy-button-air:5px; }
 .thread-message .message-actions {
-  --copy-button-size:24px; --copy-button-air:5px;
   display:flex; float:right; margin:0 calc(-1 * var(--copy-button-air)) 0 6px;
 }
 .thread-message .message-actions > .message-copy { margin:0; }
@@ -73,7 +73,7 @@
 .task-entry-head > .message-copy + .message-reply:not(.task-comment-reply) { margin-inline-start:-6px; }
 .message-reply:focus-visible { outline:2px solid var(--accent); }
 @media (any-pointer:coarse) {
-  .thread-message .message-actions { --copy-button-size:44px; --copy-button-air:12px; }
+  .thread-message { --copy-button-size:44px; --copy-button-air:12px; }
   .chat-msg.thread-continues > .thread-comment-card > .message-actions { margin-top:-8px; }
   /* Use the card's top padding and the gap before the body. Keep both
      hit areas clear of the first line, including a tappable quote. */
@@ -87,6 +87,7 @@
 
 /* Continuations keep the same controls and float footprint as they pin.
    Align the icons with the 20px line under the speaker's 10px top inset. */
+.thread-continues > .thread-speaker[data-pinned] { padding-inline-end:calc(2 * var(--copy-button-size)); }
 .thread-continues > .thread-speaker[data-pinned] + .thread-comment-card > :is(.message-copy, .message-actions) {
   position:sticky; z-index:4; top:calc(var(--speaker-top) + 30px - var(--copy-button-size));
 }

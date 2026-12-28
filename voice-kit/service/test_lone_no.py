@@ -204,7 +204,11 @@ class AroundTheAnswer(unittest.TestCase):
 
     def test_what_begins_after_it_is_a_request_of_its_own(self):
         """Voice answers about 1.5 s after the "don't". Nemotron writes a word .3 to .8 s after it began, so sometimes before it has ended."""
-        self.assertEqual(set(self.sweep(moments(5, .5)[4:], (.28, .48, .7, .9))), {"sent"})
+        self.assertEqual(set(self.sweep(moments(5, .5)[5:], (.28, .48, .7, .9))), {"sent"})
+
+    def test_but_nobody_begins_one_because_of_it_at_once(self):
+        """The later the "don't" is written, the later voice answers: here about .7 and .3 s before the user goes on."""
+        self.assertEqual([self.outcome(2, writes) for writes in (.28, .7)], [(True, "sent"), (True, "asked")])
 
     def test_in_noise_voice_asks_for_that_again_for_a_while(self):
         """A voice from before the answer may be hidden there."""
@@ -309,6 +313,9 @@ class Belongs(unittest.TestCase):
     def test_words_without_a_voice_may_be_either(self): self.assertEqual(self.verdict(at=5.8), N.UNCLEAR)
     def test_or_too_soon_after_it(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.1), N.UNCLEAR)
     def test_or_when_it_rose_with_the_answer(self): self.assertEqual(self.verdict((4.1, 6.0), at=5.8), N.UNCLEAR)
+    def test_or_sooner_than_somebody_can_have_heard_it(self):
+        self.assertEqual([self.verdict((begins, 6.0), at=5.8) for begins in (4.55, 4.65)], [N.UNCLEAR, N.NEW])
+
     def test_or_when_there_was_one_before_and_after(self): self.assertEqual(self.verdict((3.0, 3.4), (5.0, 6.0), at=5.8), N.UNCLEAR)
     def test_or_when_the_dont_was_two_sounds(self): self.assertEqual(self.verdict((.2, .5), (5.0, 6.0), at=5.8), N.UNCLEAR)
     def test_the_dont_may_be_written_before_its_sound_ends(self):
@@ -326,7 +333,7 @@ class Belongs(unittest.TestCase):
     def test_or_in_sound_that_may_have_been_on_its_way(self):
         """At most as much as came too much since, or as had come sooner at another time."""
         for how in {"late": 4.5}, {"under_way": (.4, 0)}, {"under_way": (0, .4)}:
-            with self.subTest(how): self.assertEqual([self.verdict((begins, 6.0), at=5.8, **how) for begins in (4.55, 4.65)], [N.UNCLEAR, N.NEW])
+            with self.subTest(how): self.assertEqual([self.verdict((begins, 6.0), at=5.8, **how) for begins in (4.95, 5.05)], [N.UNCLEAR, N.NEW])
 
     def test_also_when_the_words_come_much_later(self):
         self.assertEqual([self.verdict((3.0, 3.4), (4.3, 9.0), at=8.2, under_way=(way, way)) for way in (0, .4)], [N.NEW, N.UNCLEAR])

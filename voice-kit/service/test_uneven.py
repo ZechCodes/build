@@ -1,10 +1,11 @@
 """The microphone's sound comes in frames of any size, on time, late or many at once: `python -m unittest test_uneven`.
 
 Voice asks something, the user says "don't" and goes on just before or just after voice has answered that. How the network cuts the sound
-must never decide whether the "don't" belongs to the rest.
+must never decide whether the "don't" belongs to the rest. Nor must a steady delay, which can't be seen from the sound.
 """
-import asyncio, base64, collections, random, time, unittest
+import asyncio, base64, collections, itertools, random, time, unittest
 
+from lag import REMEMBERED
 from stand_ins import in_a_moment
 from test_crossing import BEGINS, REPEAT, SENTENCE, Speaker
 from test_lone_no import A_QUESTION, Hesitates
@@ -14,6 +15,7 @@ SIZES = 20, 40, 40, 60, 100, 200, 500, 1000   # Milliseconds in a frame.
 BRIDGES = SIZES[:3]                           # Build's bridge sends no larger ones.
 BUNCH = 12                                    # At most as many frames come at once.
 MILLISECOND = 48                              # Bytes.
+START, REOPENED, LONG_AGO = "from the start", "since the microphone was opened again", "for longer than voice remembers"
 
 
 def on_time(pick): return 0, 1
@@ -83,10 +85,29 @@ class Unevenly(Hesitates):
         return self.answered_at is None or rest.begins < self.answered_at, "sent" if self.sent_now() else "one" if self.is_one() else "asked" if self.asked_again() else "nothing"
 
 
-def outcome(line, writes=.5, **when):
+class Steadily(Unevenly):
+    """All sound comes equally late."""
+    from_when = START
+
+    async def before_it(self, what):
+        if self.from_when == START: self.line = self.steady
+        if self.from_when == LONG_AGO:
+            await self.for_seconds(2)
+            self.line = self.steady
+            await self.for_seconds(REMEMBERED + 2)
+        await super().before_it(what)
+        if self.from_when == REOPENED:
+            for opened in (False, True): await self.mode.from_app({"type": "edgeinstant.input.gate", "open": opened})
+
+    async def goes_on(self, line, **when):
+        self.steady = line
+        return await super().goes_on(line, **when)
+
+
+def outcome(line, writes=.5, kind=Unevenly, from_when=START, **when):
     async def talk():
-        it = Unevenly()
-        it.writes = writes
+        it = kind()
+        it.writes, it.from_when = writes, from_when
         await it.asyncSetUp()
         try: return await it.goes_on(line, **when)
         finally: await it.asyncTearDown()
@@ -103,14 +124,24 @@ class InAnyOrder(unittest.TestCase):
                 if before: self.assertNotEqual(found, "sent")
 
     def test_an_ordinary_request_is_carried_out_without_a_question(self):
-        """...when it comes on time. Between larger frames, a second without sound can look like a pause in it."""
+        """...when it comes on time, and no sooner than somebody can have heard the answer. Between larger frames, a second without sound can look
+        like a pause in it."""
         for seed in range(24):
             pick = random.Random(seed)
-            after, writes, sizes = pick.uniform(.5, 3), pick.choice((.28, .5, .8)), SIZES if seed % 2 else SIZES[:-1]
+            after, writes, sizes = pick.uniform(.7, 3), pick.choice((.28, .5, .8)), SIZES if seed % 2 else SIZES[:-1]
             with self.subTest(seed=seed, after=after, writes=writes):
                 before, found = outcome(Line(seed, [on_time], sizes), writes, after=after)
                 self.assertFalse(before)
                 self.assertIn(found, ("sent", "nothing") if seed % 2 else ("sent",))
+
+
+class EquallyLate(unittest.TestCase):
+    def test_what_had_begun_before_the_answer_is_never_sent_without_the_dont(self):
+        for from_when, delay, pause in itertools.product((START, REOPENED, LONG_AGO), (.36, .4), (1.4, 1.44, 1.48, 1.52, 1.56)):
+            with self.subTest(from_when, delay=delay, pause=pause):
+                line = Line(1, [lambda _: (delay - .00001, 1)], [40])   # Rounding must not make it a frame more.
+                before, found = outcome(line, kind=Steadily, from_when=from_when, pause=pause)
+                if before: self.assertIn(found, ("one", "asked"))
 
 
 if __name__ == "__main__": unittest.main()

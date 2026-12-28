@@ -24,6 +24,7 @@ LONGER = .25    # ...and this much longer for each word around it.
 TAIL = .2       # Seconds for which the sound of a "don't" may go on after it was written...
 OURS = .5       # ...and that of our own voice after the "don't" has stopped it.
 AT_ONCE = .2    # ...it is noticed this soon, in seconds. Elsewhere it may take a word or two (`PAUSE`).
+HEARD = .6      # Nobody hears an answer and begins a new request because of it sooner than this. A steady delay can't be seen in the sound.
 
 
 def is_lone(words): return bool(LONE.fullmatch(words.strip(" .,!?…")))
@@ -66,9 +67,9 @@ class Kept:
         if place < self.ends: return REST
         begun = [burst.begins - self.ends for burst in self.talk.bursts if burst.begins >= self.ends]
         after = any(begins <= place - self.ends - SOONEST for begins in begun)
-        late = 0 if self.answered_at is None else max(self.late, self.arrival.late(self.lead))
+        late, heard = (0, 0) if self.answered_at is None else (max(self.late, self.arrival.late(self.lead)), HEARD)
         if place >= self.ends + late + GOES_ON: return NEW if after or not self.more_before() else UNCLEAR
-        soon = late + (PAUSE if self.talk.hides(SOFT) else AT_ONCE)
+        soon = late + max(heard, PAUSE if self.talk.hides(SOFT) else AT_ONCE)
         if any(begins < soon for begins in begun): return UNCLEAR
         if self.more_before(): return UNCLEAR if after else REST
         return NEW if after and self.certain and self.talk.certain else UNCLEAR

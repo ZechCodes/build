@@ -70,6 +70,28 @@ async function inspect(row) {
   };
 }
 
+// Follow the quote through pinning and the end of the answer. Only the
+// speaker can stop moving or leave with the row. The body never jumps.
+async function answerHandoff(row) {
+  const scroller = row.closest(".rail-body");
+  const box = el => el.getBoundingClientRect();
+  const edge = box(document.querySelector(".rail-head")).bottom;
+  const quote = row.querySelector(".reply-quote");
+  const head = row.querySelector(".thread-speaker");
+  const end = row.offsetHeight;
+  const positions = [];
+  for (const distance of [-20, -11, -9, 0, 20, end - 40, end - 20, end + 1]) {
+    scroller.scrollTop += box(row).top - edge + distance;
+    await new Promise(requestAnimationFrame);
+    positions.push({
+      quote: box(quote).top + scroller.scrollTop,
+      top: box(head).top - edge, bottom: box(head).bottom - edge,
+      inside: box(head).bottom <= box(row).bottom + 1,
+    });
+  }
+  return positions;
+}
+
 for (const { layout, size } of LAYOUTS) {
   it.each(["dark", "light"])(`keeps every ${layout} %s chat author above the activity pill`, async theme => {
     await session.withPage(async ({ page, basePath }) => {
@@ -110,6 +132,11 @@ for (const { layout, size } of LAYOUTS) {
           });
         }
         expect(await message(12).locator(".chat-author").isVisible()).toBe(false);
+        const positions = await answer(2).evaluate(answerHandoff);
+        expect(positions.every(p => p.inside && Math.abs(p.quote - positions[0].quote) < 1)).toBe(true);
+        expect(positions[0].top).toBeGreaterThan(0);
+        expect(positions.slice(2, 6).every(p => Math.abs(p.top) < 1)).toBe(true);
+        expect(positions.at(-1).bottom).toBeLessThan(1);
       }
     }, { ...size, hasTouch: layout === "phone" });
   }, 40_000);

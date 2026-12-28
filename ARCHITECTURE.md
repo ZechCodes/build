@@ -2101,8 +2101,13 @@ such as "this task" that only point. The whole value has to read one of these
 ways. No word is ever taken out of it to make it fit, because what is left could
 be another task's name. `oneTask.js` collects the tasks that all these readings
 lead to. One is changed, several are a question, and near names are only
-offered. A number alone is only ever a task's number, never a title. Whatever
-was said of the task must still be true when it is sent. Voice looks through the
+offered. The task on screen is collected in the same way, so "open task" is a
+question while another task is called "Open". A number alone is only ever a
+task's number, never a title. A number after a "#" binds, wherever it stands:
+no task of another number is taken, whichever way it was found. Every project
+that the words can mean has its list read, and nothing is changed while one of
+them can't be. Only a separate `project` rules the others out. Whatever was said
+of the task must still be true when it is sent. Voice looks through the
 tasks of 120 projects at once, among them the one on screen and the one that was
 named. With more projects than that, a title needs its project. The app then
 reads that project's whole list from its device (`wholeTaskList.js`), because
@@ -2134,7 +2139,9 @@ where voice may look things up without asking, and while their device is shared.
 Otherwise the answer has counts and general reasons, and never the bridge's own
 words, which may hold a title. An answer can wait for its room or for other
 calls, so which of the two the model gets is settled when it is delivered
-(`delivery.js`). `changed` needs the bridge's answer to show the new status. An
+(`delivery.js`). A refusal's reason goes the same way: once a device it is about
+isn't shared any more, the model hears the same error with a general reason,
+which names no agent, project or device. `changed` needs the bridge's answer to show the new status. An
 older bridge reopens a closed task first: the move goes on only when its answer
 has the task's status and shows it open, and the answer still says it was
 reopened when the move then fails. "This task" follows the rule for the open

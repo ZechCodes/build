@@ -1,5 +1,5 @@
 import { sharesDevices } from "./context.js";
-import { delivered, namedAnswer } from "./delivery.js";
+import { delivered, isNamed, namedAnswer } from "./delivery.js";
 import { watchLateChange } from "./lateChange.js";
 import { SHORT_BYTES, onItsOwn } from "./listAnswers.js";
 import { voiceToolOnlyReads } from "./permissionRows.js";
@@ -7,20 +7,19 @@ import { refused } from "./refusals.js";
 import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
-/** Names go to the model only where it may look things up without asking, and
- * `from` devices that are still shared. A plan's `packed` refuses with as many of
- * them as there is room for. */
-async function refusalOf(plan, gate, fit = onItsOwn) {
-  if (!plan?.choices) return plan || refusal("unavailable");
-  const { choices, onShared, from = [], ...answer } = plan.packed ? await fit(plan.packed) : plan;
-  if (!choices.length) return answer;
-  const shared = await gate.dispatch("get_context", (settings) => {
-    if (!sharesDevices(from, settings)) return null;
-    onShared?.();
-    return choices;
-  });
-  return shared.status === "ran" && shared.value ? namedAnswer({ ...answer, choices }, () => answer, from) : answer;
+/** Names go to the model only where it may look things up without asking. A
+ * plan's `packed` refuses with as many of them as there is room for, and `from`
+ * are the devices they came from, for when the answer is delivered. */
+async function refusalFrom(plan, gate, fit = onItsOwn) {
+  const { choices = [], onShared, from = [], ...answer } = plan.packed ? await fit(plan.packed) : plan;
+  const withoutChoices = namedAnswer(answer, () => answer, from);
+  if (!choices.length) return withoutChoices;
+  const shared = await gate.dispatch("get_context", () => { onShared?.(); return choices; });
+  return shared.status === "ran" ? namedAnswer({ ...answer, choices: shared.value }, () => answer, from) : withoutChoices;
 }
+
+/** A plan that can't be carried out, as an answer. */
+const refusalOf = (plan, ...rest) => isNamed(plan) ? plan : refusalFrom(plan ?? refusal("unavailable"), ...rest);
 
 /** What the user approves of a lookup: the words they read, and the exact thing. */
 const APPROVED = ["title", "target", "identity"];
@@ -106,10 +105,10 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const current = () => lifetime.isCurrent() && revision() === held;
     const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt };
     const gate = policy(current);
-    /** Whether an answer may name what Build found, by the same rule as `refusalOf`. */
-    const mayName = async (from) => {
-      const { status, value } = await gate.dispatch("get_context", (settings) => sharesDevices(from, settings));
-      return status === "ran" && value;
+    /** What decides which names an answer may have, by the same rules as `refusalOf`. */
+    const rules = {
+      mayLookUp: async () => (await gate.check("get_context")).choice === "always",
+      isShared: async (from) => { const { settings } = await gate.check(call.name); return Boolean(settings) && sharesDevices(from, settings); },
     };
     joinAlike(call, args, owned);
     const initial = await gate.check(call.name);
@@ -117,10 +116,10 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const planNow = () => prepare(call.name, args, initial.settings, owned);
     const plan = await planNow();
     if (!current()) return refusal("stale");
-    if (!plan?.execute && !plan?.confirm) return delivered(await refusalOf(plan, gate, owned.fit), mayName);
+    if (!plan?.execute && !plan?.confirm) return delivered(await refusalOf(plan, gate, owned.fit), rules);
     const execute = (tell) => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned,
       fit: tell ? tellingFit(tell, owned.fit) : owned.fit });
-    return delivered(await (plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute()), mayName);
+    return delivered(await (plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute()), rules);
   };
 }
 

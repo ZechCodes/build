@@ -3,6 +3,7 @@
 // tasks fit it, and changes those and no others.
 
 import { isFinished, taskStatus } from "../trackerModel.js";
+import { isNamed } from "./delivery.js";
 import { SHORT_BYTES, onItsOwn } from "./listAnswers.js";
 import { oneTask, projectNamed } from "./oneTask.js";
 import { refused } from "./refusals.js";
@@ -142,7 +143,13 @@ async function changePlan({ held, fitting, still, target }, to, directory, lifet
   return plan;
 }
 
+/** A refusal can name whatever voice was told of, and so is about all of its devices. */
 export async function statusChangePlan(args, directory, lifetime, account) {
+  const plan = await planOf(args, directory, lifetime, account);
+  return plan.error && !isNamed(plan) ? { ...plan, from: directory.devices.map(({ id }) => id) } : plan;
+}
+
+async function planOf(args, directory, lifetime, account) {
   const tasks = await (args.task ? namedOne : describedTasks)(args, directory, lifetime);
   if (tasks.refusal) return tasks.refusal;
   const to = columnNamed(args.to, tasks.held.columns);

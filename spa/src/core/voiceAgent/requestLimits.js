@@ -1,4 +1,4 @@
-import { namedAnswer, nameless, namesFrom } from "./delivery.js";
+import { deliveredLater, namedAnswer, nameless, namesFrom } from "./delivery.js";
 
 /** What voice may do for one request, which lasts from the user speaking or
  * pressing to talk until they next do. A model can repeat itself without end, so
@@ -179,7 +179,7 @@ export function createRequestLimits({ onStop }) {
       if (!request.keepsBeingRefused()) return value;
       await othersFinish(request);
       // That can take a while, and the user may have stopped lookups since.
-      if (!request.keepsBeingRefused()) return nameless(value);
+      if (!request.keepsBeingRefused()) return deliveredLater(value);
       request.stopped ??= "refusals";
     }
     return stop(request, call, round);

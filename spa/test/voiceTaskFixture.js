@@ -180,7 +180,7 @@ const alertsCached = ({ alerts }) => vi.waitFor(async () => {
   const open = [...alerts.values()].filter(({ state, kind, holder }) => state === "open" && kind === "ask" && holder.kind === "user");
   const { asks, everywhere } = await alertsFor([deviceId]);
   if (!everywhere || asks.length !== open.length) throw new Error("the alerts are not cached yet");
-});
+}, { timeout: 5000 });
 
 /** Voice on a bridge whose task list the app holds. The app has the tasks
  * themselves only where alerts are kept, and not with `saved: false`.

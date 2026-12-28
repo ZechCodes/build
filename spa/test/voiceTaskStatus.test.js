@@ -832,6 +832,13 @@ it.each(["9 9", "1.2", "Garden 2", "Task 2 of 9"])("takes \"%s\" for the task of
   expect(await change({ to: "Done", task: `${title}x` })).toMatchObject({ error: "no_exact_match" });
 });
 
+it.each([["9 9", "Room 99"], ["1.2", "Room 12"]])("never takes the numbers %s for the one in \"%s\"", async (numbers, title) => {
+  const server = board([{ number: 1, title, status: "backlog" }]);
+  const change = await voice(server);
+  expect(await change({ to: "Done", task: `Room ${numbers}` })).toMatchObject({ error: "no_exact_match" });
+  expect(server.moves).toEqual([]);
+});
+
 /** Here "2 garden" is a number beside a part of the project's name. */
 it.each([["2 garden", 2, "Paint the fence"], ["task 2 garden", 2, "Paint the fence"], ["2 garden", 1, "2"]])("in the project Garden 2, never takes \"%s\" for #%s %s", async (task, number, title) => {
   voiceFeed().projects[0].name = "Garden 2";
@@ -849,7 +856,7 @@ it.each(["#2", "2", "task 2", "Task #2", "number 2", "task2", "\uFF12", "# 2", "
   expect(movedTasks(server)).toEqual([2]);
 });
 
-it.each([["Build Relay 2", "backlog"], ["#2 Oil the hinges", "backlog"]])("asks which task \"%s\" is, when a number and a title both fit", async (task) => {
+it.each(["Build Relay 2", "task Build Relay 2", "the task Build Relay 2", "#2 Oil the hinges"])("asks which task \"%s\" is, when a number and a title both fit", async (task) => {
   const server = board([...TASKS, { number: 7, title: "Build Relay 2", status: "backlog" }]);
   const change = await voice(server);
   expect(await change({ to: "Done", task })).toMatchObject({ error: "ambiguous" });
@@ -877,6 +884,74 @@ it("offers the task of that number in another project, but changes nothing", asy
   expect(server.moves).toEqual([]);
   expect(await change({ to: "Done", task: "#21 in Orchard" })).toMatchObject({ changed: 1, project: "Orchard" });
   expect(movedTasks(server)).toEqual([21]);
+});
+
+it.each([
+  ["#2 release checklist", "ambiguous"], ["task #2 release checklist", "ambiguous"], ["the task #2 release checklist", "ambiguous"],
+  ["task #99 in Build Relay", "no_such_number"], ["Rust#99", "no_such_number"],
+])("never lets \"%s\" change a task of another number", async (said, error) => {
+  const server = board([{ number: 1, title: "#2 release checklist", status: "backlog" }, { number: 2, title: "Oil the hinges", status: "backlog" },
+    { number: 3, title: "99 in Build Relay", status: "backlog" }, { number: 4, title: "Rust#99", status: "backlog" }]);
+  const change = await voice(server);
+  for (const project of [undefined, "Build Relay"]) {
+    expect(await change({ to: "Done", task: said, ...(project && { project }) })).toMatchObject({ error });
+  }
+  expect(server.moves).toEqual([]);
+});
+
+it("asks when words after a \"#\" and a number are all of that task's title only together with them", async () => {
+  const server = board([{ number: 2, title: "#2 release checklist", status: "backlog" }]);
+  const change = await voice(server);
+  expect(await change({ to: "Done", task: "#2 release checklist" })).toMatchObject({ error: "ambiguous", choices: [{}] });
+  expect(server.moves).toEqual([]);
+  expect(await change({ to: "Done", task: "#2" })).toMatchObject({ changed: 1 });
+});
+
+it("asks which task when a title that seems to name a project is one there too", async () => {
+  addOrchard();
+  const title = "Review in Orchard";
+  const server = board([...TASKS, { number: 7, title, status: "backlog" }, { ...PEAR, title }]);
+  const change = await voice(server);
+  openPage(1);
+  expect(await change({ to: "Done", task: title })).toMatchObject({ error: "ambiguous", choices: [{}, {}] });
+  expect(server.moves).toEqual([]);
+  expect(await change({ to: "Done", task: title, project: "Build Relay" })).toMatchObject({ changed: 1 });
+  expect(movedTasks(server)).toEqual([7]);
+});
+
+/* ---- a list that can't be read ---- */
+
+it("changes nothing while a task that may be meant is on a list that can't be read", async () => {
+  addOrchard();
+  const server = board([...TASKS, { number: 7, title: "Review in Orchard", status: "backlog" }, { ...PEAR, title: "Review" }]);
+  const change = await voice(server, { held: only(1, 2) });
+  openPage(1);
+  const list = server.operations["tasks.list"];
+  const failFor = (projectId) => { server.operations["tasks.list"] = async (params) => {
+    if (params.project_id === projectId) throw new Error("unavailable");
+    return list(params);
+  }; };
+  for (const [projectId, name] of [["relay", "Build Relay"], ["orchard", "Orchard"]]) {
+    failFor(projectId);
+    expect(await change({ to: "Done", task: "Review in Orchard" })).toMatchObject({ error: "task_list_not_read", hint: expect.stringContaining(name) });
+  }
+  expect(server.moves).toEqual([]);
+  failFor("relay");
+  expect(await change({ to: "Done", task: "Review", project: "Orchard" })).toMatchObject({ changed: 1 });
+  expect(movedTasks(server)).toEqual([21]);
+});
+
+it("changes nothing in a project the words name while the open one may hold that title, and isn't sure", async () => {
+  addOrchard();
+  const server = board([...TASKS, { number: 7, title: "Review in Orchard", status: "backlog" }, { ...PEAR, title: "Review" }]);
+  const change = await voice(server, { held: only(1, 2) });
+  openPage(1);
+  const spokenSince = performance.now();
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  App.route = { name: "project", deviceId, projectId: "orchard" };
+  window.dispatchEvent(new Event("hashchange"));
+  expect(await change({ to: "Done", task: "Review in Orchard" }, { spokenSince })).toMatchObject({ error: "open_project_changed", choices: [{}, {}] });
+  expect(server.moves).toEqual([]);
 });
 
 /* ---- words that only point ---- */
@@ -908,12 +983,15 @@ it("changes the open task only where it is said to be", async () => {
   expect(movedTasks(server)).toEqual([5]);
 });
 
-it("asks which task when one is called \"Open\" and another is open", async () => {
+it.each(["Open", "open task", "the open task", "Open in Build Relay"])("asks which task \"%s\" is when one has that title and another is open", async (said) => {
   const server = board([...TASKS, { number: 7, title: "Open", status: "backlog" }]);
   const change = await voice(server);
   openPage(5);
-  expect(await change({ to: "Done", task: "Open" })).toMatchObject({ error: "ambiguous", choices: [{}, {}] });
+  expect(await change({ to: "Done", task: said })).toMatchObject({ error: "ambiguous", choices: [{}, {}] });
   expect(server.moves).toEqual([]);
+  openPage(7);
+  expect(await change({ to: "Done", task: said })).toMatchObject({ changed: 1 });
+  expect(movedTasks(server)).toEqual([7]);
 });
 
 /* ---- more projects than voice looks through ---- */
@@ -980,6 +1058,7 @@ it.each([["its title", "Oil the hinges", []], ["its title and project", "Oil the
 const PRIVATE = [{ number: 1, title: "Private title", status: "backlog", assignee: heldBy(ANA) },
   { number: 2, title: "Private fence", status: "backlog", assignee: heldBy(ANA) },
   { number: 3, title: "Private review", status: "in_review", assignee: heldBy(ANA), review_summary: { task_id: "task-3", mode: "pull_request", status: "open" } }];
+const PLACES = /Build Relay|Ana|Elsewhere|Private/u;
 const OF_ANA = { status: "Backlog", agent: "Ana", project: "Build Relay" };
 
 it.each(["ask", "never"].flatMap((lookup) => [
@@ -1074,27 +1153,61 @@ it.each(STOPS)("names no task when the same is asked for again after %s", async 
   held.go();
   const said = await again;
   expect(said).toMatchObject({ repeated: true, first_result: { changed: 1 } });
-  expect(JSON.stringify(said)).not.toMatch(/private/iu);
+  expect(JSON.stringify(said)).not.toMatch(stop === stopSharing ? PLACES : /private/iu);
 });
 
-it.each(STOPS)("names no choice once %s while other calls finish", async (_, stop) => {
+it.each(STOPS.flatMap(([when, stop]) => [[when, "a title", stop, { task: "Private titel" }],
+  [when, "a description", stop, { ...OF_ANA, status: "In progress" }]]))("names no choice once %s while other calls finish, for %s", async (when, _, stop, args) => {
   shareFromElsewhere();
   const run = await inOneRequest(board([...PRIVATE, { number: 4, title: "Private fence", status: "backlog" }]));
   const [arrived, go] = [Promise.withResolvers(), Promise.withResolvers()];
   const working = run.limits.run({ id: "other", responseId: "other" }, () => go.promise);
   for (const round of [1, 2]) await run.limits.run({ id: round, responseId: round }, async () => ({ error: "unavailable" }));
-  const call = { id: "last", responseId: 3, name: "change_task_status", arguments: { to: "Done", task: "Private titel" }, spokenSince: performance.now() };
+  const call = { id: "last", responseId: 3, name: "change_task_status", arguments: { to: "Done", ...args }, spokenSince: performance.now() };
   const answer = run.limits.run(call, async (request) => {
     const said = await run.handler({ ...call, request }, steadyCall());
     arrived.resolve(said);
     return said;
   });
-  expect((await arrived.promise).choices).not.toHaveLength(0);
+  expect(JSON.stringify(await arrived.promise)).toMatch(/Private title|Build Relay/u);
   stop();
   go.resolve({ status: "looked_up" });
   await working;
-  expect(JSON.stringify(await answer)).not.toMatch(/private/iu);
+  expect(JSON.stringify(await answer)).not.toMatch(stop === stopSharing ? PLACES : /private/iu);
 });
+
+/** Each kind of refusal whose reason names an agent, a project or a device. */
+const NAMING = [
+  ["no_task_fits", { ...OF_ANA, status: "In progress" }],
+  ["no_such_number", { task: "#99", project: "Build Relay" }],
+  ["status_not_changed", { task: "#3" }],
+  ["unknown_status", { ...OF_ANA, status: "Shipped" }],
+  ["task_list_not_read", { task: "#1", project: "Build Relay" }],
+];
+
+it.each(NAMING)("says why %s only while its device is shared", async (error, args) => {
+  const stopped = async (stop) => {
+    const server = board(PRIVATE);
+    shareFromElsewhere();
+    const change = await voice(server);
+    const list = server.operations["tasks.list"];
+    server.operations["tasks.list"] = async (params) => {
+      stop();
+      if (error === "task_list_not_read") throw new Error("unavailable");
+      return list(params);
+    };
+    return change({ ...args, to: "Done" });
+  };
+  expect((await stopped(() => {})).error).toBe(error);
+  const said = await stopped(stopSharing);
+  expect(said).toMatchObject({ error, hint: expect.stringMatching(/reason is left out/u) });
+  expect(JSON.stringify(said)).not.toMatch(PLACES);
+});
+
+it.each([["a question", { task: "Private titel" }], ["a change", OF_ANA]])(
+  "names no place in %s once its device is no longer shared", async (_, args) => {
+    expect(JSON.stringify(await heardAfter(stopSharing, PRIVATE, args))).not.toMatch(PLACES);
+  });
 
 /* ---- the same call again, cut short ---- */
 

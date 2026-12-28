@@ -63,7 +63,7 @@ function numbersAfterTask(words, places) {
 
 const asking = (readings) => readings.map((reading) => ({ ...reading, asks: true }));
 
-/** Every way to read words that don't point and aren't a number alone. */
+/** Every way to read words that aren't a number alone. */
 function readingsOf(words, places) {
   const titles = [...titlesIn(words).map((title) => ({ title })),
     ...placedIn(words, places).flatMap(({ rest, project }) => titlesIn(rest).map((title) => ({ title, project })))];
@@ -75,23 +75,31 @@ function readingsOf(words, places) {
 }
 
 const isPointing = (words) => words.some((word) => POINTING.has(word)) && words.every((word) => word === "the" || POINTING.has(word));
+/** "It" and "that one" may be something they spoke of, so those are nothing on screen. */
+const isAtScreen = (words) => pointedKinds(words.join(" "), ["tasks"]).length > 0;
 
-/** `{ points }` for words that only point, or for none, with whether that is at the screen
- * and the `project` it is said to be in. Otherwise the `readings`: each says the
- * `number`, `title` and `project` that the task must have, and one that `asks`
- * only tells that another task may be meant. */
+/** The words that only point, with the project they are said to be in. */
+const pointingIn = (words, places) => [{ rest: words }, ...placedIn(words, places)].filter(({ rest }) => isPointing(rest));
+
+/** The number after the first "#", whatever stands before or after it. */
+const SIGNED = /# ?(\p{N}+)/u;
+
+/** `{ readings, points, signed }`. Each reading says the `number`, `title` and
+ * `project` that the task must have, or that it is the one `onScreen`. One that
+ * `asks` only tells that another task may be meant, and what `points` leads to
+ * no title for certain. The task must have the number that was `signed`. */
 export function taskWords(value, projectNames) {
-  if (!folded(value)) return { points: { onScreen: false } };
   const words = wordsOf(value);
-  const places = new Set(projectNames.map(nameKey));
-  const pointing = [{ rest: words }, ...placedIn(words, places)].find(({ rest }) => isPointing(rest));
-  if (pointing) {
-    const onScreen = pointedKinds(pointing.rest.join(" "), ["tasks"]).length > 0;
-    return { points: { onScreen, project: pointing.project } };
-  }
   const number = numberIn(words);
-  if (number) return { readings: [{ number }] };
-  return { readings: words.length ? readingsOf(words, places) : [{ title: nameKey(value) }] };
+  const signed = SIGNED.exec(words.join(" "))?.[1];
+  if (number) return { signed, readings: [{ number }] };
+  if (!words.length) return { points: !folded(value), readings: folded(value) ? [{ title: nameKey(value) }] : [] };
+  const places = new Set(projectNames.map(nameKey));
+  const readings = readingsOf(words, places);
+  const pointing = pointingIn(words, places);
+  if (!pointing.length) return { signed, readings };
+  const onScreen = pointing.filter(({ rest }) => isAtScreen(rest)).map(({ project }) => ({ onScreen: true, project }));
+  return { signed, points: true, readings: [...onScreen, ...asking(readings)] };
 }
 
 /** Whether a task has the number and the title that a reading asks for. */

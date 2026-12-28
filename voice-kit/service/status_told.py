@@ -1,0 +1,98 @@
+"""What is said after tasks were to get another status. The numbers and names are Build's, never Dory's.
+
+Build answers with how many it changed, how many had the status already and how many it couldn't change, and lists those that went wrong first.
+"""
+import re
+
+from build_side import ONLY_ONE
+from which import in_speech
+
+PLACES = {"Backlog": "in the backlog", "Ready": "ready", "In progress": "in progress", "In review": "in review", "Done": "done", "Closed": "closed"}
+NAMED_AT_MOST = 3        # Of the tasks that were changed. More are only counted.
+LETTERS_AT_MOST = 150    # That much of their titles together.
+SPOKEN = {"no_task_fits", "task_is_not_that", "task_list_not_loaded", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
+# Dory says that tasks have got another status.
+CLAIM = re.compile(r"^(?:closed|moved|marked)\b|\bI(?:['’]ve| have)?(?: just| now| already| also)* (?:closed|moved|marked|changed|set|put|cancell?ed|updated)\b"
+                   r"|\b(?:has|have) (?:now |all |just |already )*been (?:closed|moved|marked|changed|set|cancell?ed|updated)\b|\b(?:is|are) now (?:closed|done|in|on)\b", re.I)
+PART = re.compile(r"\b(agent|project|task)s?\b", re.I)
+
+
+def listed(names): return f"{', '.join(names[:-1])} and {names[-1]}" if len(names) > 1 else "".join(names)
+
+
+def count(number): return "one task" if number == 1 else f"{number} tasks"
+
+
+def part_of(result):
+    """Which part of what was asked for Build doesn't know, or has several of."""
+    found = PART.search(str(result.get("hint", "")))
+    return found[1].lower() if found else "agent"
+
+
+def whose(given, result):
+    """ "3 tasks that Mira had in Pear": the words after the number."""
+    agent, project = in_speech(str(result.get("agent") or given.get("agent") or "")), result.get("project")
+    had = "" if not agent or agent == "anyone" else f" that {'no agent' if agent == 'nobody' else agent} had"
+    return had + (f" in {in_speech(project)}" if project else "")
+
+
+def done(what, to): return f"I closed {what}." if to == "Closed" else f"I marked {what} as done." if to == "Done" else f"I moved {what} to {to}."
+
+
+def names_of(result, outcome): return [str(task["task"]) for task in result.get("tasks") or [] if task.get("outcome") == outcome]
+
+
+def named(result, outcome, number):
+    """The titles of all of them, if they are few and short enough to hear."""
+    names = names_of(result, outcome)
+    return names if len(names) == number <= NAMED_AT_MOST and sum(map(len, names)) <= LETTERS_AT_MOST else []
+
+
+def changed(given, result):
+    number, names = result["changed"], named(result, "changed", result["changed"])
+    if number == 1 and names: return done(names[0], result["to"])
+    if given.get("task"): return done(listed(names) or count(number), result["to"])
+    return done(count(number) + whose(given, result), result["to"])[:-1] + (f": {listed(names)}." if names else ".")
+
+
+def already(result):
+    number, where = result["already_there"], PLACES.get(result["to"], f"in {result['to']}")
+    names = named(result, "already_there", number)
+    return f"{listed(names) or count(number).capitalize()} {'was' if number == 1 else 'were'} already {where}."
+
+
+def failed(result):
+    """Each one that couldn't be changed, with the reason, if there are few."""
+    number, wrong = result["failed"], [task for task in result.get("tasks") or [] if task.get("outcome") == "failed"]
+    reasons = {str(task.get("reason", "")).strip() for task in wrong}
+    names = named(result, "failed", number)
+    which = listed(names) or count(number)
+    return f"I couldn't change {which}." + (f" {reasons.pop()}" if len(reasons) == 1 and "" not in reasons else "")
+
+
+def unsure(result):
+    number = result["unknown"]
+    return f"I'm not sure whether {listed(named(result, 'unknown', number)) or count(number)} {'was' if number == 1 else 'were'} changed. The task list will show it."
+
+
+def outcome(given, result):
+    """Everything that Build says came of it."""
+    said = (("changed", lambda: changed(given, result)), ("already_there", lambda: already(result)), ("failed", lambda: failed(result)), ("unknown", lambda: unsure(result)))
+    return " ".join(sentence() for key, sentence in said if result.get(key))
+
+
+def told(given, result):
+    """The sentence for an answer of Build; None if Dory should put it in words."""
+    error = result.get("error")
+    if not error or result.get("tasks"): return outcome(given, result) or None
+    if error == "unknown_status" and result.get("choices"): return f"Nothing was changed, because there is no such status. You can say {listed([str(one) for one in result['choices']])}."
+    if error == "no_exact_match": return not_found(given, result)
+    return result.get("hint") if error in SPOKEN else None
+
+
+def not_found(given, result):
+    part, choices = part_of(result), result.get("choices") or []
+    name = str(given.get(part, ""))
+    if not name or name == ONLY_ONE: return None
+    what = f"{'an' if part == 'agent' else 'a'} {part}"
+    return f"I haven't changed anything, because I can't find {what} called {name}. " + (f"Do you mean {in_speech(choices[0]['name'])}?" if len(choices) == 1 else "What is it called?")

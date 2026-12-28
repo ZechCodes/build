@@ -11,7 +11,8 @@ import asyncio, re
 from build_side import UNSURE
 
 ENDED = {"send_instruction": ("Your message was already sent.", "I haven't sent your message."), "create_task": ("The task was already filed.", "I haven't filed the task."),
-         "answer_request": ("Your answer was already given.", "I haven't given that answer."), "submit_verdict": ("Your verdict was already given.", "I haven't given the verdict.")}
+         "answer_request": ("Your answer was already given.", "I haven't given that answer."), "submit_verdict": ("Your verdict was already given.", "I haven't given the verdict."),
+         "change_task_status": ("The tasks were already changed.", "I haven't changed any task.")}
 TAKEN_OFF = {"error": "interrupted", "hint": "It was not done: it is off the screen, because the user spoke before they had approved it. They know that. Call it again only if they still want it."}
 AS_WELL = re.compile(r"\b(also|as well|too)\b", re.I)
 INSTEAD = re.compile(r"^((oh|okay|ok|well|sorry)\W+)*(no|nope|actually|instead|i mean|i meant|wait|sorry|make (it|that)|change (it|that))\b|\binstead\b", re.I)

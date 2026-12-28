@@ -19,7 +19,7 @@ class DoryModeTest(Conversation):
     # Turns
     async def test_the_app_hears_its_own_settings_back(self):
         sent = [m["session"] for m in self.app if m["type"] == "session.updated"][-1]
-        self.assertEqual((len(sent["tools"]), sent["tool_choice"]), (18, "auto"))
+        self.assertEqual((len(sent["tools"]), sent["tool_choice"]), (19, "auto"))
         self.assertTrue(sent["instructions"].startswith("theirs"))
 
     async def test_noise_without_words_starts_nothing(self):
@@ -368,10 +368,10 @@ class DoryModeTest(Conversation):
         self.assertEqual((self.called(), self.helpers.spoken), ([], ["Sorry, I can't look that up."]))
 
     async def test_dory_is_told_which_arguments_there_are(self):
-        self.replies |= {"Which tasks": 'search("task", assignee="Quill")', "The only ones it has are kind, status, place": "I can't look that up."}
+        self.replies |= {"Which tasks": 'search("task", label="Quill")', "The only ones it has are kind, status, place": "I can't look that up."}
         await self.ask("Which tasks is Quill on?")
         self.assertEqual((self.called(), self.helpers.spoken), ([], ["I can't look that up."]))
-        self.assertEqual(self.facts("unreadable"), [{"tool": "search", "arguments": ["assignee"]}])
+        self.assertEqual(self.facts("unreadable"), [{"tool": "search", "arguments": ["label"]}])
 
     async def test_the_log_says_why_nothing_was_called_without_any_words(self):
         self.replies |= {"Let them": "Who should I tell?", "without calling": "Who should I tell?", "How are": "Fine, thanks.", "Result of": "It is working."}
@@ -387,12 +387,12 @@ class DoryModeTest(Conversation):
         self.assertEqual(len(self.facts("no_call")), 3)
 
     async def test_a_refused_call_is_written_twice_at_most(self):
-        for line in ('search("task", assignee="Quill")', "say(why, not)"):
+        for line in ('search("task", label="Quill")', "say(why, not)"):
             with self.subTest(line):
                 self.helpers.spoken, self.replies["Which tasks"], self.replies["Nothing was done"] = [], line, line
                 await self.ask("Which tasks is Quill on?")
                 self.assertEqual((self.facts("answered")[-1]["runs"], self.helpers.spoken), (2, [D.STUCK]))
-        self.assertEqual(self.facts("unreadable"), 2 * [{"tool": "search", "arguments": ["assignee"]}] + 2 * [{"tool": "say", "arguments": None}])
+        self.assertEqual(self.facts("unreadable"), 2 * [{"tool": "search", "arguments": ["label"]}] + 2 * [{"tool": "say", "arguments": None}])
 
     # Changes
     def message(self):
@@ -1194,7 +1194,7 @@ class Calls(unittest.TestCase):
 
     def test_what_cannot_be_read(self):
         for line, why in {
-            'search("task", assignee="Quill")': "no argument assignee. The only ones it has are kind, status, place, words, offset", 'search("task", words="a", title="b")': "words twice",
+            'search("task", label="Quill")': "no argument label. The only ones it has are kind, status, place, words, offset", 'search("task", words="a", title="b")': "words twice",
             'read("Quill", "messages", 5)': "at most 2 arguments: name, what", 'search("task", status="done)': "double quotes",
         }.items():
             self.assertIsNone(parse(line)[2], line)

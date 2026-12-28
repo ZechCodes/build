@@ -1,0 +1,162 @@
+"""Another status for tasks, in a conversation: `python -m unittest test_status_change`."""
+import unittest
+
+from stand_ins import AGENT, NOTHING_OPEN, Conversation
+
+MIRA, KITE = {**AGENT, "id": "agent-2", "name": "Mira"}, {**AGENT, "id": "agent-3", "name": "Kite maker"}
+OPEN = {"agent": "anyone", "status": "unfinished"}   # What Build is told of all the tasks when neither was said.
+
+
+def moved(to="Closed", number=2, **more):
+    return {"status": "status_changed", "to": to, "changed": number, "already_there": 0, "failed": 0, "unknown": 0, "tasks": [{"task": f"Task {n}", "outcome": "changed"} for n in range(1, number + 1)], **more}
+
+
+class InAConversation(Conversation):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.answers["list_agents"] = {"rows": [AGENT, MIRA, KITE], "total": 3}
+        self.answers["change_task_status"] = lambda given: moved(given["to"], 1 if "task" in given else 2, **({"agent": given["agent"]} if given.get("agent", "anyone") not in ("anyone", "nobody") else {}))
+        self.helpers.replies["joke"] = "No."
+        if self.warm:
+            await self.ask("Tell me a joke.")   # The names of the agents are known from the first request on.
+            await self.until(lambda: "Mira" in self.helpers.favoured)
+            self.helpers.spoken.clear()
+
+    warm = True
+
+    def sent(self): return [given for name, given in self.called() if name == "change_task_status"]
+    def said(self): return self.helpers.spoken
+
+
+class AtOnce(InAConversation):
+    """What the words say completely is done without Dory, who has no reply for them here."""
+
+    async def test_what_the_user_said_is_what_build_gets(self):
+        for words, given in (
+                ("Close task 62.", {"to": "Closed", "task": "#62"}),
+                ("Close all tasks for Mira in Pear.", {**OPEN, "to": "Closed", "agent": "Mira", "project": "Pear"}),
+                ("Move Mira's in review tasks to done.", {"to": "Done", "agent": "Mira", "status": "In review"}),
+                ("Close the backlog in Plum.", {**OPEN, "to": "Closed", "status": "Backlog", "project": "Plum"}),
+                ("Close everything nobody has in Pear.", {**OPEN, "to": "Closed", "agent": "nobody", "project": "Pear"})):
+            with self.subTest(words):
+                before = len(self.sent())
+                await self.ask(words)
+                self.assertEqual(self.sent()[before:], [given])
+
+    async def test_the_task_on_the_screen(self):
+        self.answers["get_context"] = {**NOTHING_OPEN, "task": {"id": "task-9", "name": "Fix the gate", "number": 62, "project": "Pear"}, "workspace_area": {"kind": "task", "name": "Fix the gate"}}
+        await self.ask("Close this task.")
+        self.assertEqual(len(self.sent()), 1, self.said())
+        self.assertIn(self.sent()[0]["task"], ("this task", "task-9", "#62"))
+
+    async def test_no_task_is_on_the_screen(self):
+        await self.ask("Close this task.")
+        self.assertEqual((self.sent(), self.said()), ([], ["I see no task open on your screen. Which task do you mean?"]))
+
+    async def test_what_is_said_is_what_build_answered(self):
+        self.answers["change_task_status"] = moved(number=5, agent="Mira", tasks=[], already_there=1, failed=1)
+        await self.ask("Close all of Mira's tasks.")
+        said = " ".join(self.said())
+        self.assertIn("I closed 5 tasks", said)
+        self.assertIn("One task was already closed.", said)
+        self.assertIn("I couldn't change one task.", said)
+
+    async def test_several_numbers_are_changed_one_by_one(self):
+        self.answers["change_task_status"] = lambda given: moved(number=1, tasks=[{"task": f"Task {given['task']}", "outcome": "changed"}])
+        await self.ask("Close tasks 62 and 63.")
+        self.assertEqual(self.sent(), [{"to": "Closed", "task": "#62"}, {"to": "Closed", "task": "#63"}])
+        self.assertEqual(len(self.said()), 1)
+
+    async def test_the_others_are_left_alone_after_one_whose_end_is_unknown(self):
+        self.answers["change_task_status"] = {"status": "unknown"}
+        await self.ask("Close tasks 62 and 63.")
+        self.assertEqual(self.sent(), [{"to": "Closed", "task": "#62"}])
+        self.assertIn("not sure", " ".join(self.said()))
+        self.assertIn("I couldn't change", " ".join(self.said()))
+
+
+class FirstThing(InAConversation):
+    warm = False
+
+    async def test_before_any_agent_is_known(self):
+        await self.ask("Close all tasks for Mira in Pear.")
+        self.assertEqual([{**given, "agent": ""} for given in self.sent()], [{**OPEN, "to": "Closed", "agent": "", "project": "Pear"}])
+
+
+class AsksFirst(InAConversation):
+    async def test_which_project(self):
+        await self.ask("Close all the tasks in the backlog.")
+        self.assertEqual((self.sent(), self.said()), ([], ["In which project?"]))
+        await self.ask("Plum.")
+        self.assertEqual(self.sent(), [{**OPEN, "to": "Closed", "status": "Backlog", "project": "Plum"}])
+
+    async def test_an_agent_that_build_doesnt_know(self):
+        self.answers["change_task_status"] = lambda given: moved() if given["agent"] == "agent-3" else {"error": "no_exact_match", "hint": "No agent has that name. Ask which agent they mean, by name.", "choices": [KITE]}
+        await self.ask("Close all tasks for the kite agent in Pear.")
+        self.assertIn("Do you mean Kite maker?", " ".join(self.said()))
+        self.assertEqual([given["agent"] for given in self.sent()], ["kite agent"])
+        await self.ask("Yes.")
+        self.assertEqual(self.sent()[1:], [{**OPEN, "to": "Closed", "agent": "agent-3", "project": "Pear"}])
+
+    async def test_two_agents_with_the_name(self):
+        two = [{**MIRA, "id": f"agent-{n}", "project": project} for n, project in ((2, "Pear"), (4, "Quince"))]
+        self.answers["change_task_status"] = lambda given: moved() if given["agent"] in ("agent-2", "agent-4") else {"error": "ambiguous", "hint": "More than one matches. Ask which agent they mean.", "choices": two}
+        self.answers["list_agents"] = {"rows": [AGENT, *two], "total": 3}
+        await self.ask("Close all of the Mira agent's tasks.")
+        self.assertTrue(self.said()[-1].endswith("?"), self.said())
+        self.assertEqual([given for given in self.sent() if given["agent"] in ("agent-2", "agent-4")], [])
+        await self.ask("The one in Quince.")
+        self.assertEqual(self.sent()[-1]["agent"], "agent-4")
+
+
+class DorysCalls(InAConversation):
+    async def test_a_word_that_isnt_understood_changes_nothing(self):
+        self.helpers.replies |= {"Close all the purple": 'change("Closed", project="Pear")', "[Result": "What do you mean by purple?"}
+        await self.ask("Close all the purple tasks in Pear.")
+        self.assertEqual(self.sent(), [])
+        self.assertIn("purple", " ".join(self.said()))
+
+    async def test_a_status_that_dory_left_out_is_put_back(self):
+        self.helpers.replies |= {"Close all of": 'change("Closed", agent="Mira")\nsend("Paper Mill", "Mira\'s reviews are closed.")', "[Result of send": "I told Paper Mill."}
+        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
+        await self.ask("Close all of Mira's tasks in review and tell Paper Mill that Mira's reviews are closed.")
+        self.assertEqual(self.sent(), [{"to": "Closed", "agent": "Mira", "status": "In review"}])
+
+    async def test_nobody_asked_for_it(self):
+        self.helpers.replies |= {"What does Mira": 'change("Closed", agent="Mira")', "[Result": "Mira has two tasks."}
+        await self.ask("What does Mira have to do?")
+        self.assertEqual(self.sent(), [])
+
+    async def test_an_agent_that_is_told_to_close_its_tasks_gets_a_message(self):
+        self.helpers.replies |= {"Tell Mira to close": 'send("Mira", "Close all of your tasks.")'}
+        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Mira"}}
+        await self.ask("Tell Mira to close all of its tasks.")
+        self.assertEqual((self.sent(), self.changes()), ([], ["send_instruction"]))
+
+    async def test_dory_cant_turn_a_message_into_a_change(self):
+        self.helpers.replies |= {"Tell Mira to close": 'change("Closed", agent="Mira")', "[Result": "Should I tell Mira?"}
+        await self.ask("Tell Mira to close all of its tasks.")
+        self.assertEqual(self.sent(), [])
+
+    async def test_the_same_list_isnt_looked_up_twice(self):
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "name": "Paint the gate", "status": "Ready"}], "total": 1}
+        self.helpers.replies |= {"Which of Mira": 'search("task", agent="Mira")', "[Result": ['search("task", agent="Mira")', "Mira has Paint the gate."]}
+        await self.ask("Which of Mira's tasks is about a gate?")
+        self.assertEqual(len([one for one in self.called() if one[0] == "find_tasks"]), 1, self.called())
+
+
+class SpokenOf(InAConversation):
+    async def test_those_are_the_ones_of_the_list_before(self):
+        self.answers["find_tasks"] = {"rows": [{"id": f"task-{n}", "name": name, "status": "In review"} for n, name in enumerate(("Paint the gate", "Oil the hinge"))], "total": 2}
+        self.helpers.replies |= {"Which tasks of Mira": 'search("task", agent="Mira", status="In review")', "[Result": "Mira has two in review."}
+        await self.ask("Which tasks of Mira are in review?")
+        await self.ask("Close those.")
+        self.assertEqual(self.sent(), [{"to": "Closed", "agent": "Mira", "status": "In review"}])
+
+    async def test_with_nothing_before_nothing_is_changed(self):
+        self.helpers.replies |= {"Close those": 'change("Closed", agent="Mira")', "[Result": "Which tasks do you mean?"}
+        await self.ask("Close those.")
+        self.assertEqual((self.sent(), self.said()[-1]), ([], "Which tasks do you mean?"))
+
+
+if __name__ == "__main__": unittest.main()

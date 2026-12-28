@@ -2,7 +2,7 @@
 import json, re
 
 import wording as W
-import whom
+import status_told, status_words, whom
 from build_side import MORE, MOST_ROWS, identity
 from which import in_speech, question
 
@@ -186,7 +186,7 @@ CONFIRMED = {
 
 
 # Who or what is asked for again when Build has nothing by the name.
-UNKNOWN = {"send_message": ("agent", "an agent"), "open": ("name", "anything")}
+UNKNOWN = {"send_message": ("agent", "an agent"), "open": ("name", "anything"), "change_status": ("agent", "an agent")}
 STUCK = "Sorry, I couldn't work out how to do that. Could you say it another way?"
 NO_MORE = "Sorry, that didn't work. Please say it again."
 MISSED = "Sorry, this computer is busy and I couldn't keep up, so I missed that. Please say it again."
@@ -246,7 +246,7 @@ def for_dory(result):
     return result
 
 
-TOO_LATE = {"send_message": "It was already sent."}  # What was done can't be taken back.
+TOO_LATE = {"send_message": "It was already sent.", "change_status": "It was already changed."}  # What was done can't be taken back.
 
 
 def confirmation(tool, given, result):
@@ -254,12 +254,13 @@ def confirmation(tool, given, result):
     if result.get("error") == "not_heard": return NOT_HEARD
     if result.get("error") == "request_limit": return NO_MORE
     if result.get("error") == "ambiguous": return question(result.get("choices") or [])
+    if tool == "change_status": return status_told.told(given, result)
     if result.get("error") == "no_exact_match" and tool in UNKNOWN: return whom.not_found(given[UNKNOWN[tool][0]], result.get("choices") or [], UNKNOWN[tool][1])
     done = "error" not in result and result.get("note") is None and CONFIRMED.get((tool, result.get("status")))
     return done(given, result) if done else None
 
 
-def wants_change(words): return bool(CHANGES.search(NO_CHANGE.sub(" ", words)))
+def wants_change(words): return bool(CHANGES.search(NO_CHANGE.sub(" ", words))) or status_words.asks(words)
 
 
 def is_clear(words):
@@ -277,7 +278,7 @@ def promises(sentence):
     return bool(PROMISES.search(sentence) or DOING.search(sentence)) and not WAITS.search(sentence)
 
 
-def claims(sentence): return bool(CLAIMS.search(sentence)) and not DENIES.search(sentence) and not sentence.endswith("?")
+def claims(sentence): return bool(CLAIMS.search(sentence) or status_told.CLAIM.search(sentence)) and not DENIES.search(sentence) and not sentence.endswith("?")
 
 
 def folded(words): return re.findall(r"[\w']+", words.lower())

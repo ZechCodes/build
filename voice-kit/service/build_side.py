@@ -1,4 +1,4 @@
-"""Seven plain tools, and the rules that turn a call of one into calls of Build's own 18.
+"""Seven plain tools and `change_status`, and the rules that turn a call of one into calls of Build's own 19.
 
     side = Side(use)                 # use(tool, arguments) calls one of Build's tools and returns its answer
     side.learn(instructions)         # the bridge's instructions, which list the user's devices, environments and projects
@@ -53,24 +53,28 @@ ANSWER = tool("answer_request", "Give the user's answer to a request.", ["name",
 VERDICT = tool("submit_verdict", "Approve or reject a task's review.", ["task", "verdict"],
     task=text("ID, #number or title."), verdict=one_of("What the user decided.", "approve", "reject"))
 SEVEN = [SEARCH, READ, OPEN, SEND, FILE, ANSWER, VERDICT]
+# What can't be left out. `change_status` isn't among the seven: only Dory has it, because its mode checks each call against the user's words.
+NEEDED = {**{one["name"]: one["parameters"]["required"] for one in SEVEN}, "change_status": ["to"]}
 
-# Build's tools that each of the seven can't do without.
+# Build's tools that each tool can't do without.
 NEEDS = {"search": {"list_agents"}, "read": {"status"}, "open": {"navigate"}, "send_message": {"send_instruction"},
-         "create_task": {"create_task"}, "answer_request": {"answer_request"}, "submit_verdict": {"submit_verdict", "read_review"}}
+         "create_task": {"create_task"}, "answer_request": {"answer_request"}, "submit_verdict": {"submit_verdict", "read_review"},
+         "change_status": {"change_task_status", "find_tasks"}}
 # Build's tools that do something. Nothing more is asked of Build after one of these has worked.
-CHANGES = {"send_instruction", "create_task", "answer_request", "submit_verdict"}
+CHANGES = {"send_instruction", "create_task", "answer_request", "submit_verdict", "change_task_status"}
 
 # What nobody knows once a change has been dropped, and where the user can see it.
 UNSURE = {"send_instruction": ("the message was sent", "the agent's chat"), "create_task": ("the task was filed", "the task list"),
-          "answer_request": ("the answer was given", "the question's page"), "submit_verdict": ("the verdict was given", "the task's page")}
+          "answer_request": ("the answer was given", "the question's page"), "submit_verdict": ("the verdict was given", "the task's page"),
+          "change_task_status": ("the tasks were changed", "the task list")}
 # Where the thing that a tool is for may be called by a task's number and title at once, and whether the title alone will do.
-CALLED = {"read": ("name", True), "open": ("name", True), "answer_request": ("name", False), "submit_verdict": ("task", False)}
+CALLED = {"read": ("name", True), "open": ("name", True), "answer_request": ("name", False), "submit_verdict": ("task", False), "change_status": ("task", False)}
 
 # How each kind is listed: Build's tool, the places it can be in from narrow to wide, and what else narrows it.
 WIDE = ("project", "environment", "device")
 LISTS = {"device": ("list_devices", (), ()), "environment": ("list_environments", ("device",), ()),
          "project": ("list_projects", WIDE[1:], ("query",)), "workspace": ("list_workspaces", WIDE, ("query",)),
-         "agent": ("list_agents", WIDE, ("query", "status")), "task": ("find_tasks", WIDE, ("query", "status")),
+         "agent": ("list_agents", WIDE, ("query", "status")), "task": ("find_tasks", WIDE, ("query", "status", "agent")),
          "request": ("list_requests", WIDE, ())}
 STATUS = {"agent": {"in progress": "working"}, "task": {"working": "in progress"}}
 INSIDE = {"device": "environment", "environment": "project"}
@@ -81,6 +85,11 @@ NUMBERED = re.compile(r"#(\d+)[ :.,-]+(.+)")
 # "The project agent on Harbor", "Harbor's agent" and "Harbor agent": the agent that every project has.
 PROJECT_AGENT = re.compile(r"(?:project )?agent (?:for|on|in|of|at|from|with) (.+)|(.+?)(?:'s)? (?:project )?agent((?: (?:on|in|at|from) .+)?)")
 WITH_PLACE = re.compile(r"(.+) (?:on|in|at|from) (.+)")
+NOT_A_TITLE = re.compile(r"#?\d+|(?:this|the current|the open) task")
+SEVERAL_NUMBERS = re.compile(r"#?\d+(?:(?:,| and|, and) #?\d+)+")
+STOPPED = {"interrupted", "not_asked", "already_done", "not_heard", "cut_off", "not_known"}
+ONLY_ONE = "the only task"   # For "Mira's task", which is meant for one, whatever it is called.
+FINISHED = {"Done", "Closed"}
 IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request)-[a-z0-9]+")
 
 NO_DESCRIPTION = "Filed with a title only. It has no description."
@@ -92,7 +101,7 @@ MOST_TEXTS = 3
 TITLE_BYTES = 192
 MORE = re.compile(r"\d+ more not shown\. Ask again with offset \d+\. ?")
 OWN_NAMES = {"get_context": "read", "status": "read", "read_task": "read", "read_review": "read", "recent_messages": "read",
-             "navigate": "open", "open_request": "open", "send_instruction": "send_message",
+             "navigate": "open", "open_request": "open", "send_instruction": "send_message", "change_task_status": "change_status",
              **{lister: "search" for lister, _, _ in LISTS.values()}}
 OWN_NAME = re.compile(r"\b(" + "|".join(name for name in OWN_NAMES if name != "status") + r")\b")
 
@@ -182,8 +191,7 @@ def tidy(arguments):
 
 def missing(name, arguments):
     """The arguments that are needed and were not given."""
-    needed = next(t for t in SEVEN if t["name"] == name)["parameters"]["required"]
-    return [argument for argument in needed if argument not in arguments]
+    return [argument for argument in NEEDED[name] if argument not in arguments]
 
 
 # What the model is told
@@ -239,6 +247,21 @@ def brief(answer, offset=0, whole=False):
     return {k: in_own_names(v) if k in ("hint", "note") else v for k, v in answer.items()}
 
 
+def together(answers, tasks, to):
+    """One answer for several tasks that were named one by one. Those without an answer weren't tried."""
+    whole = {"status": "status_changed", "to": next((answer["to"] for answer in answers if "to" in answer), to), "changed": 0, "already_there": 0, "failed": 0, "unknown": 0, "tasks": []}
+    for number, task in enumerate(tasks):
+        answer = answers[number] if number < len(answers) else {"error": "not_tried", "hint": "I didn't try it."}
+        if "error" not in answer:
+            for key in ("changed", "already_there", "failed", "unknown"): whole[key] += answer.get(key) or 0
+            whole["tasks"] += answer.get("tasks") or []
+            continue
+        ended = "unknown" if answer["error"] == "not_known" else "failed"
+        whole[ended] += 1
+        whole["tasks"].append({"task": f"task {task.lstrip('#')}", "outcome": ended, "reason": str(answer.get("hint", "")).removeprefix("Nothing was changed. ")})
+    return whole if whole["failed"] < len(whole["tasks"]) else {**whole, "error": "status_not_changed"}
+
+
 class Side:
     several = staticmethod(lambda name: False)  # Whether several of the user's agents sound like a name, so that none is picked.
     whole = False  # Whether the user wants all of a list, not only the first few.
@@ -268,7 +291,7 @@ class Side:
         return remembered
 
     async def do(self, name, arguments, said=None):
-        """What one of the seven tools finds or does, as a short answer for the model."""
+        """What one of the tools finds or does, as a short answer for the model."""
         if name not in NEEDS:
             return {"error": "invalid_arguments", "hint": "There is no such tool."}
         given = tidy(arguments)
@@ -430,7 +453,8 @@ class Side:
         if place and not words and kind == "project" and self.is_place(place, ["project"]) and not self.is_place(place, within):
             place, words = None, place
         status = STATUS.get(kind, {}).get(given.get("status"), given.get("status"))
-        wanted = {key: value for key, value in (("query", words), ("status", status)) if value and key in narrowing}
+        agent = given.get("agent") and (self.project_agent(given["agent"], by_project=False) or given["agent"])
+        wanted = {key: value for key, value in (("query", words), ("status", status), ("agent", agent)) if value and key in narrowing}
         if "offset" in given:
             wanted["offset"] = given["offset"]
         where = self.where(place, within)
@@ -544,6 +568,43 @@ class Side:
         wanted = {"title": title, "body": body} if body != title else {"title": title}
         answer = await self.use("create_task", {**wanted, **({"project": given["project"]} if "project" in given else {})})
         return {key: value for key, value in answer.items() if value != NO_DESCRIPTION}
+
+    async def change_status(self, given, _=None):
+        """Build takes one task at a time. After one that was never sent, or whose end isn't known, the others are left alone."""
+        tasks = re.findall(r"#?\d+", given.get("task", "")) if SEVERAL_NUMBERS.fullmatch(given.get("task", "")) else []
+        if not tasks: return await self.change_status_of(dict(given))
+        answers = []
+        for task in tasks:
+            answers.append(await self.change_status_of({**given, "task": task}))
+            if answers[-1].get("error") in STOPPED: break
+        return answers[0] if answers[0].get("error") in STOPPED - {"not_known"} else together(answers, tasks, given.get("to"))
+
+    async def change_status_of(self, given):
+        """One task that isn't called by its number or ID is looked for first, because Build only takes its whole title."""
+        if "agent" in given: given["agent"] = self.project_agent(given["agent"], by_project=False) or given["agent"]
+        answer = await self.status_changed(given)
+        same = [choice for choice in answer.get("choices") or [] if unknown(answer) and letters(choice["name"]) == letters(given.get("agent", ""))]
+        return await self.status_changed({**given, "agent": same[0]["id"]}) if len(same) == 1 else answer
+
+    async def status_changed(self, given):
+        task = given.get("task")
+        if task and not identity(task) and not NOT_A_TITLE.fullmatch(folded(task)):
+            fitting = await self.tasks_called(task, given)
+            if "error" in fitting: return fitting
+            given = {**given, "task": fitting["id"]}
+        return await self.use("change_task_status", given)
+
+    async def tasks_called(self, title, given):
+        """The only task with these words in its title; a question if there are several. One that is finished counts if no other has them."""
+        wanted = {key: given[key] for key in ("project", "agent", "status") if key in given}
+        answer = await self.use("find_tasks", wanted if title == ONLY_ONE else {**wanted, "query": title})
+        if "error" in answer: return answer
+        rows = answer.get("rows") or []
+        exact = [row for row in rows if folded(row["name"]) == folded(title)]
+        rows = exact or [row for row in rows if row.get("status") not in FINISHED] or rows
+        if len(rows) == 1 and (exact or not answer.get("next_offset")): return {"id": rows[0]["id"]}
+        if rows: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks fit. Ask which one.", "choices": rows}
+        return {"id": title} if title != ONLY_ONE else {"error": "no_task_fits", "hint": "Nothing was changed. There is no such task."}
 
     async def answer_request(self, given, _):
         return await self.use("answer_request", {"request": given["name"], "text": given["answer"]})

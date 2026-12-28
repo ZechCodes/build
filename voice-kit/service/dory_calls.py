@@ -21,7 +21,7 @@ def also(**names): return {other: name for name, others in names.items() for oth
 
 
 FORMS = {
-    "search": Form("search", ("kind", "status", "place", "words", "offset"), also(place="device environment project workspace", words="name title query text")),
+    "search": Form("search", ("kind", "status", "place", "words", "offset", "agent"), also(agent="who assignee owner", place="device environment project workspace", words="name title query text")),
     "read": Form("read", ("name", "what"), also(name="agent task project request title")),
     "open": Form("open", ("name", "kind"), also(name="agent task project request page title")),
     "send": Form("send_message", ("agent", "message"), also(agent="to name", message="text words")),
@@ -29,6 +29,7 @@ FORMS = {
     "answer": Form("answer_request", ("name", "answer"), also(name="request")),
     "approve": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "approve"}),
     "reject": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "reject"}),
+    "change": Form("change_status", ("to", "task", "agent", "status", "project"), also(to="new_status", task="name title number tasks", agent="who assignee owner", status="now from", project="place")),
     "say": Form("say", ("text",)),
 }
 BEGINS = re.compile(rf"({'|'.join(FORMS)})\(")

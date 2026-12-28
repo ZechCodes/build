@@ -14,6 +14,7 @@ import chime
 import dory_words as D
 import hearing as H
 import raw_text
+import status_change
 import whom
 import wording as W
 from build_side import CHANGES, Side, letters, only_row, places, unknown
@@ -38,6 +39,8 @@ from pointing import Pointing
 from settles import SETTLE, Settles
 from several import SHORTLY, Several
 from split_number import JoinsNumbers
+from status_change import StatusChange
+from status_told import part_of
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
 from withdrawal import TakesBack, how_it_ended, is_unsure
@@ -71,8 +74,13 @@ WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, beca
 
 
 # The argument of each tool that says which thing it is for.
-OF_AN_AGENT = ("read", "open", "send_message")   # They may be about an agent.
-NAMED = {"search": "place", "read": "name", "open": "name", "send_message": "agent", "create_task": "project", "answer_request": "name", "submit_verdict": "task"}
+OF_AN_AGENT = ("read", "open", "send_message", "change_status")   # They may be about an agent.
+NAMED = {"search": "place", "read": "name", "open": "name", "send_message": "agent", "create_task": "project", "answer_request": "name", "submit_verdict": "task", "change_status": "agent"}
+
+
+def named_by(call):
+    """The argument that the answer of Build is about. A change of status may be for an agent, a project or a task."""
+    return part_of(call.outcome or {}) if call.name == status_change.TOOL else NAMED[call.name]
 
 
 def about_an_agent(call):
@@ -117,6 +125,7 @@ class Request:
         self.to_ask = None           # The question to read out before an answer to it can count.
         self.refused = set()         # The calls that Dory was told it can't make.
         self.reminded = 0            # How many had been told when Dory was last reminded of the others.
+        self.status_told = False     # Voice has said by itself how a change of status ended.
         self.runs, self.calls, self.says, self.read, self.written = 0, 0, 0, 0, 0
         self.finished = False        # Nothing is left to do but to say the rest.
         self.carried = 0             # How often it went on after a noise.
@@ -150,7 +159,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several, Settles):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several, StatusChange, Settles):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -607,6 +616,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def at_once(self, r):
         """One call that is clear from the words."""
         if asked := self.which_number(r): return asked
+        if asked := self.change_statuses(r): return asked
         if wanted := D.to_open(r.text): return self.call_for(r, f"open({', '.join(map(json.dumps, wanted.values()))})")
         if asked := whom.asked_about(r.text, self.side): return self.call_for(r, written("read", asked))
         if wanted := whom.asked_to_find(r.text): return self.call_for(r, written("search", wanted))
@@ -660,7 +670,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         """ "On Goblin" says which of several things the last call was for. It is made again for that one, but "not Goblin" never picks what is changed."""
         last = self.memory.calls and self.memory.calls[-1]
         if not last or not last.outcome or last.outcome.get("error") != "ambiguous": return None
-        choices, wanted = last.outcome.get("choices") or [], NAMED[last.name]
+        choices, wanted = last.outcome.get("choices") or [], named_by(last)
         r.unsettled = last if last.change and undecided(r.text) else None
         if r.unsettled and not last.passed and question(choices) and about(choices, r.text): return self.say_itself(r, question(choices))
         last.passed = last.passed or not (picked(choices, r.text) or about(choices, r.text))
@@ -678,9 +688,9 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         """ "Yes", or "No, Relay fixer", after Build knew nothing by the name that something was for."""
         last = self.memory.calls and self.memory.calls[-1]
         if not last or not r.answers or not last.outcome or last.outcome.get("error") != "no_exact_match" or last.name not in D.UNKNOWN or not self.just_before(last): return None
-        wanted, offered = NAMED[last.name], last.outcome.get("choices") or []
+        wanted, offered = named_by(last), last.outcome.get("choices") or []
         meant = next((row for row in offered if whom.YES.fullmatch(r.text) or letters(row["name"]) == letters(r.text)), None) if len(offered) == 1 else None
-        if last.change and whom.only_a_place(r.text, self.side): return self.say_itself(r, "I haven't sent it, because I don't know which agent you mean.")
+        if last.change and whom.only_a_place(r.text, self.side): return self.say_itself(r, f"I haven't {'changed anything' if last.name == status_change.TOOL else 'sent it'}, because I don't know which {wanted if last.name == status_change.TOOL else 'agent'} you mean.")
         name = meant["name"] if meant else whom.instead(r.text, self.side)
         return self.call_for(r, written(last.name, {**last.arguments, wanted: name}), {**last.arguments, wanted: meant["id"] if meant else name}) if name else None
 
@@ -726,10 +736,11 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def confirm(self, r, calls):
         """If the request was one thing and Build says that it is done, that is said at once."""
+        calls = self.one_change(r, calls)
         if len(calls) != 1 or len(self.wanted()) != 1: return False
         call = calls[0]
         if self.group(r) and self.told(r): return False
-        if D.AND_MORE.search(r.text) and call.outcome and "error" not in call.outcome: return False
+        if D.AND_MORE.search(r.text) and call.name != status_change.TOOL and call.outcome and "error" not in call.outcome: return False
         sentence = self.confirmation(call)
         if not sentence: return False
         self.memory.news()
@@ -917,7 +928,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
-        if not sentence: return
+        if not sentence or self.says_status(r, sentence): return
         given_up = next((why for why in ("gave_up", "unsent", "asked_what", "unsettled") if why in reply.held), None)  # What it says after that belongs to it.
         why = given_up or self.not_to_say(r, sentence)
         if why or sentence.endswith("?"): self.without_promises(r, reply)
@@ -961,7 +972,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         first = not r.tried
         r.tried, r.sends = r.tried or tool != "say", r.sends or tool == "send_message"
         if arguments and not exactly:
-            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.as_asked, self.only_the_message): put_right(r, call)
+            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.as_asked, self.by_same_search, self.only_the_message, self.by_status): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
             for put_right in (self.by_task, self.by_screen, self.by_question, self.by_words, self.by_loudness): put_right(r, call)   # The IDs aren't for Dory.
@@ -1023,7 +1034,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def still_ambiguous(call):
         """The user has only ruled out or asked about some of those that a change may be for, so Dory mustn't pick one."""
         before = call.request.unsettled
-        same = before and call.name == before.name and about(before.outcome["choices"], str((call.arguments or {}).get(NAMED[call.name], "")))
+        same = before and call.name == before.name and about(before.outcome["choices"], str((call.arguments or {}).get(named_by(before), "")))
         return before.outcome if same else None
 
     def by_project(self, r, call):
@@ -1063,6 +1074,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if one := self.of_the_list(call, result): result = await side.do(call.name, {**call.arguments, "agent": one})
         if unknown(result): result = await self.by_sound(call, side, name) or self.near(call, name, result)
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
+        result = self.tell_with_more(call, result)
         call.outcome = result
         if "error" not in result:
             call.request.did = True
@@ -1091,7 +1103,9 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def near(self, call, name, result):
         """What an unknown name may have been meant for. The app adds names that are nothing like it."""
-        alike = self.known.meant(name) if call.name in OF_AN_AGENT else []
+        part = part_of(result) if call.name == status_change.TOOL else ""
+        if part and part != "agent": name = str(call.arguments.get(part, ""))
+        alike = self.known.meant(name) if call.name in OF_AN_AGENT and part in ("", "agent") else []
         if len(alike) > 1 and question(alike): return {"error": "ambiguous", "choices": alike}
         if alike: return {**result, "choices": alike[:1]}
         choices = result.get("choices") or []

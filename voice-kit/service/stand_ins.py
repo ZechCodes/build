@@ -13,7 +13,7 @@ from prompts import STANDARD
 MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
                    {"name": "Attic", "environments": [{"name": "Loft", "projects": ["Quince"]}]}]}
 TOOLS = ["list_devices", "list_environments", "list_projects", "list_workspaces", "list_agents", "find_tasks", "list_requests", "status", "read_task",
-         "read_review", "recent_messages", "navigate", "open_request", "send_instruction", "create_task", "answer_request", "submit_verdict", "get_context"]
+         "read_review", "recent_messages", "navigate", "open_request", "send_instruction", "create_task", "answer_request", "submit_verdict", "get_context", "change_task_status"]
 LOUD = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x00\x20" * 960).decode()}
 SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x00" * 960).decode()}  # .04 s of a quiet room.
 MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
@@ -201,6 +201,6 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
     def called(self):
         """What was called for a request, without what is fetched for each one."""
         return [call for call in self.fetched() if call[0] != "get_context" and call != NAMES]
-    def changes(self): return [name for name, _ in self.called() if name in ("send_instruction", "create_task", "answer_request", "submit_verdict")]
+    def changes(self): return [name for name, _ in self.called() if name in ("send_instruction", "create_task", "answer_request", "submit_verdict", "change_task_status")]
     def last_read(self): return self.helpers.read[-1][-1]["content"]
     def remembered(self): return "\n".join(m["content"] for m in self.mode.memory.messages)

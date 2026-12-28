@@ -330,13 +330,58 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
                 result = await self.check("read", {"name": "Finder", "what": "messages"}, ("recent_messages", {"agent": "Finder"}), ("status", {"name": "this project"}))
                 self.assertEqual(result["error"], "ambiguous")
 
+    # Changing a status
+    async def test_all_that_fit_are_for_build_to_find(self):
+        done = {"status": "status_changed", "to": "Closed", "changed": 3}
+        self.answers = {"change_task_status": [done]}
+        given = {"to": "Closed", "agent": "Mira", "status": "unfinished", "project": "Garden"}
+        self.assertEqual(await self.check("change_status", given, ("change_task_status", given)), done)
+        await self.check("change_status", {"to": "Closed", "agent": "Orchard's agent"}, ("change_task_status", {"to": "Closed", "agent": "Project agent for Orchard"}))
+
+    async def test_a_status_is_changed_by_number_or_for_the_open_task(self):
+        for task in ("#212", "212", "this task", "task-ab12"):
+            with self.subTest(task): await self.check("change_status", {"to": "Done", "task": task}, ("change_task_status", {"to": "Done", "task": task}))
+
+    async def test_a_task_called_by_a_part_of_its_title_is_found_first(self):
+        fix = row("task-0001", "Fix the soup recipe", status="Backlog")
+        look = ("find_tasks", {"project": "Garden", "query": "soup"})
+        given = {"to": "Closed", "task": "soup", "project": "Garden"}
+        for rows in ([fix], [fix, row("task-0002", "Cook the soup", status="Done")]):
+            self.answers = {"find_tasks": [found(*rows)]}
+            await self.check("change_status", given, look, ("change_task_status", {**given, "task": "task-0001"}))
+        self.answers = {"find_tasks": [found(fix, row("task-0003", "Soup", status="Backlog"))]}
+        await self.check("change_status", given, look, ("change_task_status", {**given, "task": "task-0003"}))   # The whole title.
+        self.answers = {"find_tasks": [found(fix, row("task-0002", "Cook the soup", status="In review"))]}
+        self.assertEqual((await self.check("change_status", given, look))["error"], "ambiguous")
+        self.answers = {"change_task_status": [no_match()]}
+        self.assertEqual((await self.check("change_status", given, look, ("change_task_status", given)))["error"], "no_exact_match")
+
+    async def test_the_only_task_of_an_agent(self):
+        given, look = {"to": "Closed", "task": "the only task", "agent": "Mira"}, ("find_tasks", {"agent": "Mira"})
+        one, two = row("task-0001", "Fix the soup recipe", status="Backlog"), row("task-0002", "Cook the soup", status="In review")
+        self.answers = {"find_tasks": [found(one)]}
+        await self.check("change_status", given, look, ("change_task_status", {**given, "task": "task-0001"}))
+        for rows, error in (([one, two], "ambiguous"), ([], "no_task_fits")):
+            self.answers = {"find_tasks": [found(*rows)]}
+            self.assertEqual((await self.check("change_status", given, look))["error"], error)
+
+    async def test_only_the_same_letters_make_an_agent_the_same(self):
+        given = {"to": "Closed", "agent": "Shopbuilder"}
+        for name, calls in (("Shop builder", [given, {**given, "agent": "agent-0001"}]), ("Shop tidier", [given])):
+            self.answers = {"change_task_status": [no_match(row("agent-0001", name))]}
+            await self.check("change_status", given, *(("change_task_status", call) for call in calls))
+
+    async def test_tasks_of_an_agent_are_listed(self):
+        await self.check("search", {"kind": "task", "agent": "Mira", "status": "in review"}, ("find_tasks", {"status": "in review", "agent": "Mira"}))
+        await self.check("search", {"kind": "task", "agent": "Orchard's agent"}, ("find_tasks", {"agent": "Project agent for Orchard"}))
+
     async def test_hints_name_the_seven_tools(self):
         self.answers = {"answer_request": [{"error": "request_ended", "hint": "Use list_requests, then use read_task with its ID."}]}
         result = await self.side.do("answer_request", {"name": "Gate", "answer": "Yes"})
         self.assertEqual(result["hint"], "Use search, then use read with its ID.")
 
     async def test_every_tool_is_done_and_every_need_is_a_tool_of_build(self):
-        self.assertEqual({t["name"] for t in SEVEN}, set(NEEDS))
+        self.assertEqual({t["name"] for t in SEVEN} | {"change_status"}, set(NEEDS))
         for tool in SEVEN:
             self.assertTrue(callable(getattr(self.side, tool["name"])))
         self.assertEqual((await self.side.do("banana", {}))["error"], "invalid_arguments")

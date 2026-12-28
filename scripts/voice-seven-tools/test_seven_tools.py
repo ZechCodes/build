@@ -3,7 +3,7 @@ import asyncio, json, unittest
 
 import shared  # noqa: F401 (says where the kit is)
 import seven_tools
-from build_side import NEEDS, SEVEN
+from build_side import SEVEN
 
 BUILD = [{"type": "function", "name": name, "description": "Build's own.", "parameters": {"type": "object"}} for name in (
     "get_context", "list_devices", "list_environments", "list_projects", "list_workspaces", "list_agents", "find_tasks", "status", "read_task",
@@ -97,7 +97,7 @@ class ModeTest(unittest.IsolatedAsyncioTestCase):
     async def test_only_what_build_offers_is_offered(self):
         some = [t for t in BUILD if t["name"] not in ("send_instruction", "list_requests")]
         await self.mode.from_app({"type": "session.update", "session": {"tools": some, "tool_choice": "auto"}})
-        self.assertEqual({t["name"] for t in self.model[-1]["session"]["tools"]}, set(NEEDS) - {"send_message"})
+        self.assertEqual({t["name"] for t in self.model[-1]["session"]["tools"]}, {t["name"] for t in SEVEN} - {"send_message"})
         await self.begin()
         call = await self.call("search", kind="request")
         self.assertEqual((self.built(), self.told()[call]["error"]), ([], "unavailable"))

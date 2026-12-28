@@ -5,7 +5,7 @@ import prompts as P
 
 FILE = json.loads((P.HERE / "profiles/standard.json").read_text())
 # What Dory was given before there were profiles. If you change Standard on purpose, put the new hash here.
-AS_BEFORE = "b5d8e356f77dbbffc54270d2ca0ca7c8b7035e6f8ebee9ed496d8f05975d1a6a"
+AS_BEFORE = "76b70b6e7c7f2756b4225c0b210e62c6c1ecbaa1d42cac34d64478d4f4ca96e4"
 EVERY_NOTE = [
     ("working", {"seconds": 3}), ("promised", {}), ("unsent", {}), ("claimed", {}), ("unopened", {}), ("gave-up", {}), ("asked-for-id", {}),
     ("update", {"update": "Pear is done."}), ("interrupted", {"last": "the tests pass"}), ("unheard", {}), ("while-working", {"aside": "I'm looking."}), ("started", {"called": "search"})]

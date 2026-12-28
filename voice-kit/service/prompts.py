@@ -21,8 +21,8 @@ MOST_TOKENS = 4_000       # Of everything in a profile. Standard has 2,352.
 CONTEXT, SPARE = 8_192, 1_000  # Tokens that Dory can hold in each of its places, and what the user's devices and Dory's answer may take of them.
 CHARACTERS = 3.7          # To a token, in what is found in Build. Plain English has more.
 MOST_ROOM = 16_000        # Characters of a conversation before the oldest part is forgotten.
-TOOLS = {"search": "kind, status, place, words, offset", "read": "name, what", "open": "name, kind", "send": "agent, message", "create": "task, project",
-         "answer": "request, answer", "approve": "task", "reject": "task", "say": "text"}
+TOOLS = {"search": "kind, status, place, words, offset, agent", "read": "name, what", "open": "name, kind", "send": "agent, message", "create": "task, project",
+         "answer": "request, answer", "approve": "task", "reject": "task", "change": "to, task, agent, status, project", "say": "text"}
 # The notes, each with the word that it can't do without.
 NOTES = {"working": None, "working-approval": None, "promised": None, "unsent": None, "claimed": None, "unopened": None, "gave-up": None, "asked-for-id": None,
          "update": "update", "interrupted": "last", "unheard": None, "while-working": "aside", "started": "called", "moved-on": None}

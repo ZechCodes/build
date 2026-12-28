@@ -37,7 +37,8 @@ class StatusToldTest(unittest.TestCase):
             (BULK, {"error": "unknown_status", "choices": ["Backlog", "Closed"]}, "Nothing was changed, because there is no such status. You can say Backlog and Closed."),
             (BULK, {"error": "no_exact_match", "hint": "No agent has that name."}, "I haven't changed anything, because I can't find an agent called Mira. What is it called?"),
             (BULK, {"error": "no_exact_match", "hint": "No project has that name.", "choices": [{"name": "Peach"}]}, "I haven't changed anything, because I can't find a project called Pear. Do you mean Peach?"),
-            (BULK, {"error": "ambiguous", "hint": "More than one matches."}, None))
+            (BULK, {"error": "ambiguous", "hint": "More than one matches."}, "I haven't changed anything yet. Which agent do you mean?"),
+            (BULK, {"error": "ambiguous", "hint": "More than one matches.", "choices": [{"name": "Mira", "project": "Pear"}, {"name": "Mira", "project": "Plum"}]}, "I haven't changed anything yet. Do you mean Mira in Pear or in Plum?"))
 
     def test_without_the_titles(self):
         """Voice may not look things up unasked, so Build only says how many."""

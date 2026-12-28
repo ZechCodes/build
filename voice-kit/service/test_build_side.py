@@ -342,19 +342,33 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         for task in ("#212", "212", "this task", "task-ab12"):
             with self.subTest(task): await self.check("change_status", {"to": "Done", "task": task}, ("change_task_status", {"to": "Done", "task": task}))
 
-    async def test_a_task_called_by_a_part_of_its_title_is_found_first(self):
-        fix = row("task-0001", "Fix the soup recipe", status="Backlog")
-        look = ("find_tasks", {"project": "Garden", "query": "soup"})
+    async def test_a_task_called_by_its_title_is_found_first(self):
+        fix, look = row("task-0001", "Soup", status="Backlog"), ("find_tasks", {"project": "Garden", "query": "soup"})
         given = {"to": "Closed", "task": "soup", "project": "Garden"}
         for rows in ([fix], [fix, row("task-0002", "Cook the soup", status="Done")]):
             self.answers = {"find_tasks": [found(*rows)]}
-            await self.check("change_status", given, look, ("change_task_status", {**given, "task": "Fix the soup recipe"}))
-        self.answers = {"find_tasks": [found(fix, row("task-0003", "Soup", status="Backlog"))]}
-        await self.check("change_status", given, look, ("change_task_status", {**given, "task": "Soup"}))   # The whole title.
-        self.answers = {"find_tasks": [found(fix, row("task-0002", "Cook the soup", status="In review"))]}
+            await self.check("change_status", given, look, ("change_task_status", {**given, "task": "Soup"}))
+        self.answers = {"find_tasks": [found(fix, row("task-0003", "Soup", status="In review"))]}
         self.assertEqual((await self.check("change_status", given, look))["error"], "ambiguous")
         self.answers = {"change_task_status": [no_match()]}
         self.assertEqual((await self.check("change_status", given, look, ("change_task_status", given)))["error"], "no_exact_match")
+
+    async def test_a_part_of_a_title_is_only_asked_about(self):
+        given, look = {"to": "Closed", "task": "soup", "project": "Garden"}, ("find_tasks", {"project": "Garden", "query": "soup"})
+        for names in (["Fix the soup recipe"], ["Fix the soup recipe", "Cook the soup"]):
+            self.answers = {"find_tasks": [found(*(row(f"task-000{n}", name, status="Backlog") for n, name in enumerate(names)))]}
+            answer = await self.check("change_status", given, look)
+            self.assertEqual((answer["error"], [one["name"] for one in answer["choices"]]), ("no_exact_match", names))
+
+    async def test_the_project_may_be_a_part_of_the_title(self):
+        """ "Close the task called Log in in Garden" is "Log in" there or "Log in in Garden" somewhere. If there are both, voice asks."""
+        short, long = row("task-0001", "Log in", status="Backlog"), row("task-0002", "Log in in Garden", status="Backlog")
+        given = {"to": "Closed", "task": "Log in", "project": "Garden"}
+        looks = ("find_tasks", {"project": "Garden", "query": "Log in"}), ("find_tasks", {"query": "Log in in Garden"})
+        for answers, change in (([found(short), found()], given), ([found(), found(long)], {"to": "Closed", "task": "Log in in Garden"}), ([found(short), found(long)], None)):
+            self.answers = {"find_tasks": answers}
+            answer = await self.check("change_status", {**given, "whole": "Log in in Garden"}, *looks, *([("change_task_status", change)] if change else []))
+            if not change: self.assertEqual(answer["error"], "ambiguous")
 
     async def test_a_number_in_a_title_may_be_written_as_a_word(self):
         """What was heard is written in figures, before anybody knows that it is a title."""
@@ -362,16 +376,16 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(heard):
                 look = [("find_tasks", {"project": "Garden", "query": words}) for words in (heard, title)]
                 given = {"to": "Closed", "task": heard, "project": "Garden"}
-                self.answers = {"find_tasks": [found(), found(row("task-0001", f"Clear {title}", status="Backlog"))]}
-                await self.check("change_status", given, *look, ("change_task_status", {**given, "task": f"Clear {title}"}))
+                self.answers = {"find_tasks": [found(), found(row("task-0001", title.capitalize(), status="Backlog"))]}
+                await self.check("change_status", given, *look, ("change_task_status", {**given, "task": title.capitalize()}))
 
     async def test_a_title_that_build_would_not_know_as_one(self):
-        """A title is given to Build whole, so that it can see to it that the task is in the open project. A long one is cut in lists, and "99" is a number."""
-        for name in ("Fix the soup " * 10, "99"):
+        """A title is given to Build whole, so that it can see to it that the task is in the open project. A long one is cut in lists, and "this task" is the open one."""
+        for name, said in (("Fix the soup " * 10, ("Fix the soup " * 10).strip()), ("This task", "this-task")):
             for project in ({}, {"project": "Garden"}):
                 with self.subTest(name, project=project):
                     self.answers = {"find_tasks": [found(row("task-0001", name, status="Backlog"))]}
-                    given, look = {"to": "Closed", "task": "soup", **project}, ("find_tasks", {**project, "query": "soup"})
+                    given, look = {"to": "Closed", "task": said, **project}, ("find_tasks", {**project, "query": said})
                     if project: await self.check("change_status", given, look, ("change_task_status", {**given, "task": "task-0001"}))
                     else: self.assertEqual((await self.check("change_status", given, look))["error"], "missing_target")
 
@@ -384,7 +398,7 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((whole["changed"], whole["unknown"], whole["project"], whole["reason"], "error" in whole), (1, 1, "Garden", "It was reopened.", False))
         self.answers = {"change_task_status": [closed(), elsewhere]}
         whole = await self.side.do("change_status", both)
-        self.assertEqual((whole["changed"], whole["failed"], whole["tasks"][0]["reason"]), (1, 1, "It isn't in the project open on your screen."))
+        self.assertEqual((whole["changed"], whole["failed"], whole["tasks"][1]["reason"]), (1, 1, "It isn't in the project open on your screen."))
         self.answers = {"change_task_status": [elsewhere, closed()]}
         self.assertEqual((await self.side.do("change_status", both))["error"], "task_not_in_open_project")
 
@@ -398,20 +412,10 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         self.answers = {"change_task_status": [{"status": "already_done", "repeated": True, "first_result": {"error": "missing_target", "hint": hint}}]}
         self.assertEqual((await self.side.do("change_status", given))["first_result"]["error"], "not_shared")
 
-    async def test_the_only_task_of_an_agent(self):
-        given, look = {"to": "Closed", "task": "the only task", "agent": "Mira"}, ("find_tasks", {"agent": "Mira"})
-        one, two = row("task-0001", "Fix the soup recipe", status="Backlog"), row("task-0002", "Cook the soup", status="In review")
-        self.answers = {"find_tasks": [found(one)]}
-        await self.check("change_status", given, look, ("change_task_status", {**given, "task": "task-0001"}))
-        for rows, error in (([one, two], "ambiguous"), ([], "no_task_fits")):
-            self.answers = {"find_tasks": [found(*rows)]}
-            self.assertEqual((await self.check("change_status", given, look))["error"], error)
-
-    async def test_only_the_same_letters_make_an_agent_the_same(self):
+    async def test_an_agent_is_never_replaced_by_one_with_a_similar_name(self):
         given = {"to": "Closed", "agent": "Shopbuilder"}
-        for name, calls in (("Shop builder", [given, {**given, "agent": "agent-0001"}]), ("Shop tidier", [given])):
-            self.answers = {"change_task_status": [no_match(row("agent-0001", name))]}
-            await self.check("change_status", given, *(("change_task_status", call) for call in calls))
+        self.answers = {"change_task_status": [no_match(row("agent-0001", "Shop builder"))]}
+        self.assertEqual((await self.check("change_status", given, ("change_task_status", given)))["error"], "no_exact_match")
 
     async def test_tasks_of_an_agent_are_listed(self):
         await self.check("search", {"kind": "task", "agent": "Mira", "status": "in review"}, ("find_tasks", {"status": "in review", "agent": "Mira"}))

@@ -258,8 +258,8 @@ def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
     if result.get("error") == "not_heard": return NOT_HEARD
     if result.get("error") == "request_limit": return NO_MORE
-    if result.get("error") == "ambiguous": return question(result.get("choices") or [])
     if tool == "change_status": return status_told.told(given, result)
+    if result.get("error") == "ambiguous": return question(result.get("choices") or [])
     if result.get("error") == "no_exact_match" and tool in UNKNOWN: return whom.not_found(given[UNKNOWN[tool][0]], result.get("choices") or [], UNKNOWN[tool][1])
     done = "error" not in result and result.get("note") is None and CONFIRMED.get((tool, result.get("status")))
     return done(given, result) if done else None

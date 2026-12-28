@@ -94,7 +94,6 @@ SEVERAL_NUMBERS = re.compile(r"#?\d+(?:(?:,| and|, and) #?\d+)+")
 NO_PROJECT = {"task_not_in_open_project", "missing_target"}   # Build doesn't know which project a task is in.
 STOPPED = {"interrupted", "not_shared", "not_asked", "already_done", "not_heard", "cut_off", "not_known", *NO_PROJECT}
 REASON_LEFT_OUT = "The reason is left out,"   # What Build says instead of its reason about a device that voice may not use any more.
-ONLY_ONE = "the only task"   # For "Mira's task", which is meant for one, whatever it is called.
 FINISHED = {"Done", "Closed"}
 UNFINISHED = "unfinished"   # Every other status. Build changes such tasks by this word, but its lists have none for them.
 WITH_FINISHED = "The total counts finished tasks too. Each row says its status."
@@ -270,26 +269,50 @@ def brief(answer, offset=0, whole=False):
     return {k: in_own_names(v) if k in ("hint", "note") else v for k, v in answer.items()}
 
 
+# Refusals of a change of status whose reason is written for the user.
+FOR_THE_USER = {"no_task_fits", "not_shared", "no_such_number", "task_is_not_that", "task_list_not_read", "task_not_there", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
+LEFT_ALONE = {"not_tried", "interrupted", "declined", "denied", "cut_off", "not_heard"}
+COUNTED = ("changed", "already_there", "failed", "unknown", "not_tried")
 WHY = {**dict.fromkeys(NO_PROJECT, "It isn't in the project open on your screen."), "no_such_number": "Its project has no task with that number."}   # In an answer about several.
+
+
+def first_answer(answer):
+    """What came of it, if this only says that it was done before."""
+    return answer.get("first_result") or {"error": "not_known"} if answer.get("repeated") else answer
+
+
+def ended(answer):
+    """How it ended for one task that gives no count of its own."""
+    error = answer.get("error")
+    return "not_tried" if error in LEFT_ALONE else "failed" if error and error != "not_known" else "unknown"
+
+
+def why(answer):
+    """The reason for the user; none if Build wrote it only for Dory."""
+    error = answer.get("error")
+    return WHY.get(error) or (re.sub(r"^Nothing was changed\. |\s*\bAsk .*", "", str(answer.get("hint", ""))) if error in FOR_THE_USER else "")
 
 
 def together(answers, tasks, to):
     """One answer for several tasks that were named one by one. Those without an answer weren't tried."""
-    whole = {"status": "status_changed", "to": next((answer["to"] for answer in answers if "to" in answer), to), "changed": 0, "already_there": 0, "failed": 0, "unknown": 0, "tasks": []}
+    answers = [first_answer(answer) for answer in answers]
+    whole = {"status": "status_changed", "to": next((answer["to"] for answer in answers if "to" in answer), to), **dict.fromkeys(COUNTED, 0), "tasks": []}
     places, reasons = {str(answer.get("project", "")) for answer in answers}, []
     if len(places) == 1 and "" not in places: whole["project"] = places.pop()
     for number, task in enumerate(tasks):
-        answer = answers[number] if number < len(answers) else {"error": "not_tried", "hint": "I didn't try it."}
-        if "error" not in answer:
-            for key in ("changed", "already_there", "failed", "unknown"): whole[key] += answer.get(key) or 0
-            whole["tasks"] += answer.get("tasks") or []
+        answer = answers[number] if number < len(answers) else {"error": "not_tried"}
+        if any(answer.get(key) for key in COUNTED):
+            for key in COUNTED: whole[key] += answer.get(key) or 0
+            whole["tasks"] += answer.get("tasks") or [{"task": f"task {task.lstrip('#')}", "outcome": key} for key in COUNTED if answer.get(key) == 1]
             reasons.append(answer.get("reason"))
             continue
-        ended = "unknown" if answer["error"] == "not_known" else "failed"
-        whole[ended] += 1
-        whole["tasks"].append({"task": f"task {task.lstrip('#')}", "outcome": ended, "reason": WHY.get(answer["error"]) or str(answer.get("hint", "")).removeprefix("Nothing was changed. ")})
+        whole[ended(answer)] += 1
+        whole["tasks"].append({"task": f"task {task.lstrip('#')}", "outcome": ended(answer), "reason": why(answer)})
     if said := " ".join(dict.fromkeys(filter(None, reasons))): whole["reason"] = said
     return whole if whole["changed"] or whole["already_there"] or whole["unknown"] else {**whole, "error": "status_not_changed"}
+
+
+def titled(name): return " ".join(re.sub(r"(?<=\w)-(?=\w)", " ", folded(name)).split())
 
 
 class Side:
@@ -612,48 +635,47 @@ class Side:
     async def change_status(self, given, _=None):
         """Build takes one task at a time. After one that was never sent, or whose end isn't known, the others are left alone."""
         tasks = re.findall(r"#?\d+", given.get("task", "")) if SEVERAL_NUMBERS.fullmatch(given.get("task", "")) else []
-        if not tasks: return await self.change_status_of(dict(given))
+        if not tasks: return await self.change_status_of(given)
         answers = []
         for task in tasks:
             answers.append(await self.change_status_of({**given, "task": task}))
-            if answers[-1].get("error") in STOPPED: break
+            if answers[-1].get("error") in STOPPED or first_answer(answers[-1]).get("unknown"): break
         return answers[0] if answers[0].get("error") in STOPPED - {"not_known"} else together(answers, tasks, given.get("to"))
 
     async def change_status_of(self, given):
         """One task that isn't called by its number or ID is looked for first, because Build only takes its whole title."""
+        whole, given = given.get("whole", "").splitlines(), {key: value for key, value in given.items() if key != "whole"}
         if "agent" in given: given["agent"] = self.project_agent(given["agent"], by_project=False) or given["agent"]
-        answer = await self.status_changed(given)
-        same = [choice for choice in answer.get("choices") or [] if unknown(answer) and letters(choice["name"]) == letters(given.get("agent", ""))]
-        return await self.status_changed({**given, "agent": same[0]["id"]}) if len(same) == 1 else answer
-
-    async def status_changed(self, given):
         task = given.get("task")
         if task and not identity(task) and not NOT_A_TITLE.fullmatch(folded(task)):
-            fitting = await self.tasks_called(task, given)
-            if "error" in fitting: return fitting
-            given = {**given, "task": fitting["task"]}
+            given = await self.task_called(given, whole)
+            if "error" in given: return given
         return await self.use("change_task_status", given)
 
-    async def tasks_called(self, title, given):
-        """The only task with these words in its title; a question if there are several. One that is finished counts if no other has them."""
-        wanted = {key: given[key] for key in ("project", "agent", "status") if key in given}
-        for words in dict.fromkeys((title, spelled(title))):
-            answer = await self.use("find_tasks", wanted if title == ONLY_ONE else {**wanted, "query": words})
-            if "error" in answer: return answer
-            if rows := answer.get("rows") or []: break
-        exact = [row for row in rows if folded(row["name"]) == folded(words)]
-        rows = exact or [row for row in rows if row.get("status") not in FINISHED] or rows
-        if len(rows) == 1 and (exact or not answer.get("next_offset")): return self.as_titled(rows[0], title, "project" in given)
-        if rows: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks fit. Ask which one.", "choices": rows}
-        return {"task": title} if title != ONLY_ONE else {"error": "no_task_fits", "hint": "Nothing was changed. There is no such task."}
+    async def task_called(self, given, whole):
+        """The change for the only task that has this title. `whole`: what the title may be instead, if the project that was named is part of it.
+        Titles that are only like it are asked about."""
+        exact, near, more = {}, {}, False
+        for title, wanted in [(given["task"], given), *((title, {key: value for key, value in given.items() if key != "project"}) for title in whole)]:
+            for words in dict.fromkeys((title, spelled(title))):
+                answer = await self.use("find_tasks", {**{key: wanted[key] for key in ("project", "agent", "status") if key in wanted}, "query": words})
+                if "error" in answer: return answer
+                more = more or bool(answer.get("next_offset"))
+                for row in answer.get("rows") or []: (exact if titled(row["name"]) == titled(words) else near)[row["id"]] = row, wanted
+        if len(exact) == 1:
+            (row, wanted), = exact.values()
+            return self.as_titled(row, wanted, more)
+        if exact: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks fit. Ask which one.", "choices": [row for row, _ in exact.values()]}
+        if near: return {"error": "no_exact_match", "hint": "Nothing was changed. No task has that title. Ask which task they mean.", "choices": [row for row, _ in near.values()]}
+        return given
 
     @staticmethod
-    def as_titled(row, title, placed):
-        """Its whole title, because Build then sees to it that the task is in the open project and still has that title. Its ID if it wasn't called by a title."""
+    def as_titled(row, given, more):
+        """Its whole title, because Build then sees to it that the task is in the open project, still has that title and is the only one. Its ID if Build would take that title for something else."""
         name = row["name"]
-        if title == ONLY_ONE: return {"task": row["id"]}
-        if len(name.encode()) < CUT_FROM and not identity(name) and not NOT_A_TITLE.fullmatch(folded(name)): return {"task": name}
-        return {"task": row["id"]} if placed else {"error": "missing_target", "hint": "Nothing was changed. Ask which project the task is in."}
+        if len(name.encode()) < CUT_FROM and not identity(name) and not NOT_A_TITLE.fullmatch(folded(name)): return {**given, "task": name}
+        if more: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks may have that title. Ask which one.", "choices": []}
+        return {**given, "task": row["id"]} if "project" in given else {"error": "missing_target", "hint": "Nothing was changed. Ask which project the task is in."}
 
     async def answer_request(self, given, _):
         return await self.use("answer_request", {"request": given["name"], "text": given["answer"]})

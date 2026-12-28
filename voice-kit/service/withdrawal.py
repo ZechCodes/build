@@ -8,6 +8,7 @@ With a bridge that drops the calls itself (`line.keeps` is False) none of this h
 """
 import asyncio, re
 
+import status_told
 from build_side import UNSURE
 
 ENDED = {"send_instruction": ("Your message was already sent.", "I haven't sent your message."), "create_task": ("The task was already filed.", "I haven't filed the task."),
@@ -35,6 +36,7 @@ def was_done(call): return bool(call.outcome) and "error" not in call.outcome
 def in_a_sentence(call):
     """How it ended, for the user."""
     done, not_done = ENDED[call.sent_as]
+    if call.sent_as == "change_task_status" and (told := status_told.each({}, call.outcome or {})): return told
     if was_done(call): return done
     if (call.outcome or {}).get("error", "not_known") != "not_known": return not_done
     what, where = UNSURE[call.sent_as]
@@ -92,7 +94,7 @@ class TakesBack:
         """The one before is taken off the screen if this one is for the same request. True if there was one."""
         if not self.line.keeps: return False
         same = lambda one: one.arguments == call.arguments or self.changes_mind(r) and not r.answers
-        older = self.withdraw([one for one in self.on_screen() if one.name == call.name and same(one)])
+        older = self.withdraw([one for one in self.on_screen() if one is not call and one.name == call.name and same(one)])
         for one in older: one.wanted = False   # Dory needn't say more about it.
         await self.ended(older)
         self.tell_ended(r, older, only_done=True)

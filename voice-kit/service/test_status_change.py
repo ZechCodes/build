@@ -1,6 +1,5 @@
 """Another status for tasks, in a conversation: `python -m unittest test_status_change`."""
 import asyncio, unittest
-from unittest import mock
 
 import dory_words as D
 from stand_ins import AGENT, NOTHING_OPEN, SOFT, Conversation
@@ -97,7 +96,7 @@ class AtOnce(InAConversation):
         await self.ask("Close tasks 62 and 63.")
         self.assertEqual(self.sent(), [{"to": "Closed", "task": "#62"}])
         self.assertIn("not sure", " ".join(self.said()))
-        self.assertIn("I couldn't change", " ".join(self.said()))
+        self.assertIn("I haven't changed task 63.", " ".join(self.said()))
 
 
 class FirstThing(InAConversation):
@@ -139,12 +138,10 @@ class AsksFirst(InAConversation):
         self.assertEqual(self.sent(), [{**OPEN, "to": "Closed", "status": "Backlog", "project": "Plum"}])
 
     async def test_an_agent_that_build_doesnt_know(self):
-        self.answers["change_task_status"] = lambda given: moved() if given["agent"] == "agent-3" else {"error": "no_exact_match", "hint": "No agent has that name. Ask which agent they mean, by name.", "choices": [KITE]}
         await self.ask("Close all tasks for the kite agent in Pear.")
-        self.assertIn("Do you mean Kite maker?", " ".join(self.said()))
-        self.assertEqual([given["agent"] for given in self.sent()], ["kite agent"])
+        self.assertEqual((self.sent(), self.said()), ([], ["I haven't changed anything, because I can't find an agent called kite. Do you mean Kite maker?"]))
         await self.ask("Yes.")
-        self.assertEqual(self.sent()[1:], [{**OPEN, "to": "Closed", "agent": "agent-3", "project": "Pear"}])
+        self.assertEqual(self.sent(), [{**OPEN, "to": "Closed", "agent": "Kite maker", "project": "Pear"}])
 
     async def test_two_agents_with_the_name(self):
         two = [{**MIRA, "id": f"agent-{n}", "project": project} for n, project in ((2, "Pear"), (4, "Quince"))]
@@ -178,6 +175,14 @@ class WhichProject(InAConversation):
         await self.ask("Close task 62.")
         await self.ask("Pear.")
         self.assertEqual(self.sent()[1:], [{"to": "Closed", "task": "#62", "project": "Pear"}])
+
+    async def test_another_task_was_opened_before_the_answer(self):
+        self.there("Plum")
+        await self.ask("Close task 62.")
+        self.answers["get_context"] = {**NOTHING_OPEN, "task": {"id": "task-9", "name": "Fix the gate", "number": 63, "project": "Pear"}, "workspace_area": {"kind": "task", "name": "Fix the gate"}}
+        self.helpers.replies["Yes."] = "What would you like?"
+        await self.ask("Yes.")
+        self.assertEqual(len(self.sent()), 1)
 
     async def test_nothing_is_open(self):
         self.answers["change_task_status"] = lambda given: moved(number=1) if "project" in given else {"error": "missing_target", "hint": "Nothing says which project. Ask which project they mean, by name."}
@@ -245,19 +250,6 @@ class WhichProject(InAConversation):
         await self.ask("Plum.")
         self.assertEqual(len(self.sent()), 1)
 
-    async def test_it_stays_in_its_project(self):
-        self.answers["change_task_status"] = lambda given: moved(given["to"], 1, project="Plum", tasks=[{"task": "#62 Fix the gate", "outcome": "changed"}])
-        await self.ask("Close task 62 in Plum.")
-        await self.ask("Move it to in review.")
-        self.assertEqual(self.sent()[1:], [{"to": "In review", "task": "#62", "project": "Plum"}])
-
-    async def test_it_is_the_task_that_was_open_then(self):
-        self.answers["get_context"] = {**NOTHING_OPEN, "task": {"id": "task-9", "name": "Fix the gate", "number": 62, "project": "Pear"}, "workspace_area": {"kind": "task", "name": "Fix the gate"}}
-        self.answers["change_task_status"] = lambda given: moved(given["to"], 1, project="Pear", tasks=[{"task": "#62 Fix the gate", "outcome": "changed"}])
-        await self.ask("Close this task.")
-        await self.ask("Move it to in review.")
-        self.assertEqual(self.sent()[1:], [{"to": "In review", "task": "#62", "project": "Pear"}])
-
 
 class DorysCalls(InAConversation):
     async def test_a_word_that_isnt_understood_changes_nothing(self):
@@ -266,11 +258,10 @@ class DorysCalls(InAConversation):
         self.assertEqual(self.sent(), [])
         self.assertIn("purple", " ".join(self.said()))
 
-    async def test_a_status_that_dory_left_out_is_put_back(self):
-        self.helpers.replies |= {"Close all of": 'change("Closed", agent="Mira")\nsend("Paper Mill", "Mira\'s reviews are closed.")', "[Result of send": "I told Paper Mill."}
-        self.answers["send_instruction"] = {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
+    async def test_a_change_with_something_else_is_left_to_the_user(self):
+        self.helpers.replies |= {"Close all of": 'change("Closed", agent="Mira")', "[Result": "Nothing was changed. Please say only that."}
         await self.ask("Close all of Mira's tasks in review and tell Paper Mill that Mira's reviews are closed.")
-        self.assertEqual(self.sent(), [{"to": "Closed", "agent": "Mira", "status": "In review"}])
+        self.assertEqual(self.sent(), [])
 
     async def test_nobody_asked_for_it(self):
         self.helpers.replies |= {"What does Mira": 'change("Closed", agent="Mira")', "[Result": "Mira has two tasks."}
@@ -333,30 +324,92 @@ class DorysCalls(InAConversation):
 
 
 class SpokenOf(InAConversation):
-    async def test_those_are_the_ones_of_the_list_before(self):
+    """ "It" and "those" could stand for too much, so voice asks which task."""
+
+    async def test_with_a_list_or_a_task_before_it(self):
         self.answers["find_tasks"] = {"rows": [{"id": f"task-{n}", "name": name, "status": "In review"} for n, name in enumerate(("Paint the gate", "Oil the hinge"))], "total": 2}
         self.helpers.replies |= {"Which tasks of Mira": 'search("task", agent="Mira", status="In review")', "[Result": "Mira has two in review."}
-        await self.ask("Which tasks of Mira are in review?")
-        await self.ask("Close those.")
-        self.assertEqual(self.sent(), [{"to": "Closed", "agent": "Mira", "status": "In review"}])
+        for before, words in (("Which tasks of Mira are in review?", "Close those."), ("Close task 62 in Plum.", "Move it to in review.")):
+            with self.subTest(words):
+                await self.ask(before)
+                sent = len(self.sent())
+                await self.ask(words)
+                self.assertEqual((len(self.sent()), self.said()[-1]), (sent, "Which task do you mean?"))
 
-    async def test_with_nothing_before_nothing_is_changed(self):
-        self.helpers.replies |= {"Close those": 'change("Closed", agent="Mira")', "[Result": "Which tasks do you mean?"}
-        await self.ask("Close those.")
-        self.assertEqual((self.sent(), self.said()[-1]), ([], "Which tasks do you mean?"))
+    async def test_the_answer_names_it(self):
+        await self.ask("Close it.")
+        await self.ask("Task 62 in Plum.")
+        self.assertEqual(self.sent(), [{"to": "Closed", "task": "#62", "project": "Plum"}])
 
-    async def close_it(self, front, lately):
-        """ "Close it", with a chat and a task's page open."""
-        self.answers["get_context"] = {**NOTHING_OPEN, "in_front": front, "agent": MIRA, "chat_panel": {"shows": "agent_chat", "name": "Mira"},
-                                       "task": {"id": "task-9", "name": "Fix the gate", "number": 62, "project": "Pear"}, "workspace_area": {"kind": "task", "name": "Fix the gate"}}
-        self.helpers.replies |= {"Close it": 'change("Closed")', "[Result": "Which task do you mean?"}
-        with mock.patch("status_change.LATELY", 60.0 if lately else -1.0): await self.ask("Close it.")
-        return self.sent()
+    async def test_whatever_is_open(self):
+        for front in ("workspace", "chat", "both"):
+            with self.subTest(front):
+                self.answers["get_context"] = {**NOTHING_OPEN, "in_front": front, "agent": MIRA, "chat_panel": {"shows": "agent_chat", "name": "Mira"},
+                                               "task": {"id": "task-9", "name": "Fix the gate", "number": 62, "project": "Pear"}, "workspace_area": {"kind": "task", "name": "Fix the gate"}}
+                await self.ask("Close it.")
+                self.assertEqual((self.sent(), self.said()[-1]), ([], "Which task do you mean?"))
 
-    async def test_it_is_the_task_in_front_of_them(self): self.assertEqual(await self.close_it("workspace", lately=False), [{"to": "Closed", "task": "this task"}])
-    async def test_it_can_be_anything_that_was_just_spoken_of(self): self.assertEqual(await self.close_it("workspace", lately=True), [])
-    async def test_it_is_no_task_while_a_chat_is_in_front(self): self.assertEqual(await self.close_it("chat", lately=False), [])
-    async def test_it_is_not_clear_next_to_a_chat(self): self.assertEqual(await self.close_it("both", lately=False), [])
+
+class WhatCameOfIt(InAConversation):
+    """Each task's own outcome is told, also when the user takes it back."""
+
+    async def begin(self, words, tasks):
+        """The words are heard, and the first task waits for its answer."""
+        self.answers["change_task_status"] = None
+        await self.hear(words, True)
+        await self.until(self.sent)
+        self.assertEqual(self.sent()[0]["task"], tasks)
+        return next(iter(self.pending))
+
+    async def test_all_are_changed(self):
+        first = await self.begin("Close tasks 41 and 42 in Pear.", "#41")
+        self.answers["change_task_status"] = lambda given: moved(number=1, tasks=[{"task": f"{given['task']} Gate", "outcome": "changed"}])
+        await self.answer(first, moved(number=1, tasks=[{"task": "#41 Fence", "outcome": "changed"}]))
+        await self.until(self.said)
+        self.assertEqual([given["task"] for given in self.sent()], ["#41", "#42"])
+        self.assertRegex(self.said()[0], "I closed .*Fence and .*Gate")
+
+    async def test_never_mind_while_the_first_one_is_changed(self):
+        first = await self.begin("Close tasks 41 and 42 in Pear.", "#41")
+        await self.hear("Never mind.", True)
+        await self.answer(first, moved(number=1, tasks=[{"task": "#41 Fence", "outcome": "changed"}]))
+        await self.until(self.said)
+        await asyncio.sleep(.3)
+        self.assertEqual(len(self.sent()), 1)
+        self.assertEqual(self.said()[-1], "I closed #41 Fence. I haven't changed task 42.")
+
+    async def test_another_request_leaves_the_rest_alone(self):
+        first = await self.begin("Close tasks 41 and 42 in Pear.", "#41")
+        await self.hear("Tell me a joke.", True)
+        await self.until(lambda: "No." in self.said())
+        await self.answer(first, moved(number=1, tasks=[{"task": "#41 Fence", "outcome": "changed"}]))
+        await self.until(lambda: len(self.said()) == 2)
+        self.assertEqual((len(self.sent()), self.said()[-1]), (1, "I closed #41 Fence. I haven't changed task 42."))
+
+    async def test_never_mind_after_some_were_changed(self):
+        outcome = {"#41": moved(number=1, tasks=[{"task": "#41 Fence", "outcome": "changed"}]), "#42": {"status": "status_changed", "to": "Closed", "already_there": 1, "tasks": [{"task": "#42 Gate", "outcome": "already_there"}]}, "#43": {"status": "unknown"}}
+        self.answers["change_task_status"] = lambda given: outcome[given["task"]]
+        await self.ask("Close tasks 41, 42, 43 and 44 in Pear.")
+        await self.ask("Never mind.")
+        for said in self.said():
+            for told in ("I closed", "Fence", "already", "Gate", "I'm not sure whether task 43", "I haven't changed task 44."): self.assertIn(told, said)
+
+    async def test_never_mind_after_one_whose_end_is_unknown(self):
+        for answer in ({"status": "unknown"}, {"status": "already_done", "repeated": True, "first_result": {"status": "unknown", "unknown": 1}}, {"status": "already_done", "repeated": True}):
+            with self.subTest(answer):
+                self.said().clear()
+                self.answers["change_task_status"] = answer
+                await self.ask("Close task 41 in Pear.")
+                await self.ask("Never mind.")
+                self.assertEqual(len(self.said()), 2)
+                for said in self.said():
+                    self.assertIn("not sure", said)
+                    self.assertNotRegex(said, "already|Tell the user|Ask ")
+
+
+# A newer bridge leaves the calls to the voice program, an older one drops them when a reply is stopped. Everything holds with both.
+for case in InAConversation.__subclasses__(): globals()[f"{case.__name__}WithOwnCalls"] = type(f"{case.__name__}WithOwnCalls", (case,), {"owns": True, "__module__": __name__})
+del case   # Or it would be found a second time.
 
 
 if __name__ == "__main__": unittest.main()

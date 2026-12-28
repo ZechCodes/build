@@ -4,13 +4,12 @@ Build answers with how many it changed, how many had the status already and how 
 """
 import re
 
-from build_side import ONLY_ONE
-from which import in_speech
+from build_side import FOR_THE_USER, UNFINISHED
+from which import in_speech, question
 
 PLACES = {"Backlog": "in the backlog", "Ready": "ready", "In progress": "in progress", "In review": "in review", "Done": "done", "Closed": "closed"}
 NAMED_AT_MOST = 3        # Of the tasks that were changed. More are only counted.
 LETTERS_AT_MOST = 150    # That much of their titles together.
-SPOKEN = {"no_task_fits", "not_shared", "no_such_number", "task_is_not_that", "task_list_not_read", "task_not_there", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
 OTHER_PROJECT = "I haven't changed anything, because that task isn't in the project open on your screen. "
 WHICH_PROJECT = "In which project?"
 NO_TASK_OPEN = "I see no task open on your screen. Which task do you mean?"
@@ -85,10 +84,22 @@ def unsure(result):
     return NOT_SURE.format(what=f"{listed(named(result, 'unknown', number)) or count(number)} {'was' if number == 1 else 'were'}") + (reason(result, "unknown") if result.get("tasks") or not result.get("failed") else "")
 
 
+def left_alone(result):
+    number = result["not_tried"]
+    return f"I haven't changed {listed(named(result, 'not_tried', number)) or count(number)}."
+
+
 def outcome(given, result):
     """Everything that Build says came of it."""
-    said = (("changed", lambda: changed(given, result)), ("already_there", lambda: already(result)), ("failed", lambda: failed(result)), ("unknown", lambda: unsure(result)))
+    said = (("changed", lambda: changed(given, result)), ("already_there", lambda: already(result)), ("failed", lambda: failed(result)), ("unknown", lambda: unsure(result)),
+            ("not_tried", lambda: left_alone(result)))
     return " ".join(sentence() for key, sentence in said if result.get(key))
+
+
+def each(given, result):
+    """What came of each task; None if the answer doesn't say so."""
+    if result.get("repeated"): return told(given, result)
+    return outcome(given, result) or None
 
 
 def told(given, result):
@@ -97,11 +108,13 @@ def told(given, result):
     error = result.get("error")
     if not error or result.get("tasks") or error == "status_not_changed" and not result.get("hint"): return outcome(given, result) or None
     if error in TURNED_DOWN: return TURNED_DOWN[error]
+    if error == "not_known": return NOT_SURE.format(what="that was")
     if error == "task_not_in_open_project": return OTHER_PROJECT + in_that_project(projects_of(result), "Which project is it in?")
     if error == "missing_target" and given.get("task"): return WHICH_PROJECT if lacks_project(result) else NO_TASK_OPEN
     if error == "unknown_status" and result.get("choices"): return f"Nothing was changed, because there is no such status. You can say {listed([str(one) for one in result['choices']])}."
     if error == "no_exact_match": return not_found(given, result)
-    return TO_DORY.sub(r"Which \1 do you mean?", str(result["hint"])) if error in SPOKEN and result.get("hint") else None
+    if error == "ambiguous": return f"I haven't changed anything yet. {question(result.get('choices') or []) or f'Which {part_of(result)} do you mean?'}"
+    return TO_DORY.sub(r"Which \1 do you mean?", str(result["hint"])) if error in FOR_THE_USER and result.get("hint") else None
 
 
 def lacks_project(result):
@@ -122,6 +135,16 @@ def in_that_project(projects, otherwise=WHICH_PROJECT, several=False):
 def not_found(given, result):
     part, choices = part_of(result), result.get("choices") or []
     name = str(given.get(part, ""))
-    if not name or name == ONLY_ONE: return None
+    if not name: return None
     what = f"{'an' if part == 'agent' else 'a'} {part}"
     return f"I haven't changed anything, because I can't find {what} called {name}. " + (f"Do you mean {in_speech(choices[0]['name'])}?" if len(choices) == 1 else "What is it called?")
+
+
+def in_words(meaning):
+    """What a change would do, as the user might have asked for it."""
+    whose = f"of {in_speech(meaning.agent)}'s " if meaning.agent and meaning.agent != "nobody" else ""
+    tasks = f"all {whose}{'' if meaning.status in ('', UNFINISHED) else meaning.status.lower() + ' '}tasks{' without an agent' if meaning.agent == 'nobody' else ''}"
+    numbers = [task[1:] for task in meaning.task if task.startswith("#")]
+    if meaning.task: tasks = f"task{'s' if len(numbers) > 1 else ''} {listed(numbers)}" if numbers else meaning.task[0] if meaning.task[0] == "this task" else f"the task called {meaning.task[0]}"
+    what = f"{tasks} in {in_speech(meaning.project)}" if meaning.project else tasks
+    return f"close {what}" if meaning.to == "Closed" else f"mark {what} as done" if meaning.to == "Done" else f"move {what} to {meaning.to.lower()}"

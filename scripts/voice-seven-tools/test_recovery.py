@@ -400,6 +400,14 @@ class WhileTheUserTalks(Recovery):
         await self.live(3000, SOFT)
         self.assertEqual((self.sent(), self.said().count(D.MISSED)), ([set()], 1))
 
+    async def test_nor_when_it_goes_on_after_a_word_of_the_users(self):
+        await self.about_to_ask()
+        self.helpers.lasts = 5.0
+        while not self.asked_again(): await self.live(BLOCK, SOFT)
+        await self.live(2600, words={1600: ("Sorry, this computer is busy don't", True), 2200: ("and I", True)})
+        await self.live(1000, SOFT)
+        self.assertEqual((self.count("not_taken"), self.count("halved"), self.count("request")), (2, 0, 0))
+
     async def noise(self, block):
         await self.about_to_ask(block)
         await self.live(1400, block)

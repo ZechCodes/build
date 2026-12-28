@@ -4,7 +4,7 @@ The echo is dropped, but only words that are ours may go with it: "don't ... tel
 """
 import asyncio, itertools, random, unittest
 
-from stand_ins import in_a_moment
+from stand_ins import Conversation, in_a_moment
 from test_one_text import A_WORD, BEGINS, Hesitant, OneText, Speaker
 from test_crossing import ROOM
 
@@ -91,6 +91,66 @@ class WordsOfTheUsers(unittest.TestCase):
 
     def test_are_never_dropped_with_the_echo(self):
         for mix in random.Random(1).sample(MIXES, 40): self.check(*mix)
+
+
+class Kept(Conversation):
+    """Words that voice didn't use wait for what the user says next, and only the user's own do."""
+    REPLY = "There are twenty agents. I can see eight so far."
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.replies |= {"agents": self.REPLY, "": "Fine."}
+
+    def heard(self): return [facts["text"] for event, facts in self.kept if event == "heard"]
+
+    async def is_not_taken(self, words, count):
+        await self.hear(words, True)
+        await self.until(lambda: self.count("not_taken") == count)
+
+    async def is_a_request(self, words, whole):
+        before = len(self.heard())
+        await self.hear(words, True)
+        await self.until(lambda: len(self.heard()) > before)
+        self.assertEqual(self.heard()[-1], whole)
+
+    async def test_an_okay_may_begin_a_sentence(self):
+        await self.is_not_taken("Okay.", 1)
+        await self.is_a_request("Tell Mira to stop.", "Okay. Tell Mira to stop.")
+
+    async def test_but_not_once_voice_has_said_something(self):
+        await self.is_not_taken("Okay.", 1)
+        self.mode.updates.append("Mira is done.")
+        await self.until(lambda: self.count("answered"))
+        await self.is_a_request("Tell Mira to stop.", "Tell Mira to stop.")
+
+    async def test_the_rest_of_an_echo_is_no_request_because_a_word_was_kept(self):
+        await self.ask("How many agents are there?")
+        await self.is_not_taken("there are twenty agents don't", 1)
+        await self.is_not_taken("I can see eight", 2)
+        await self.is_a_request("Tell Mira to stop.", "Don't Tell Mira to stop.")
+
+    async def test_a_misheard_word_of_ours_is_not_kept_once_voice_is_heard_going_on(self):
+        self.replies["agents"], self.helpers.lasts = "There are twenty agents and I can see eight so far.", 2.0
+        await self.hear("How many agents are there?", True)
+        await self.until(self.playing)
+        await asyncio.sleep(1.4)
+        await self.is_not_taken("there are twenty agents and I can sea", 1)
+        await self.until(lambda: not self.mode.voice.busy)
+        await self.is_not_taken("eight so far", 2)
+        await self.until(lambda: self.count("answered"))
+        await self.is_a_request("Tell Mira to stop.", "Tell Mira to stop.")
+
+    async def test_a_word_after_an_echo_in_the_middle_of_a_request_belongs_to_it(self):
+        """Dory is still thinking about what they said over the last answer."""
+        await self.ask("How many agents are there?")
+        self.helpers.thinks = 60
+        await self.hear("What is new?")
+        await self.until(lambda: len(self.heard()) == 2)
+        await self.hear("What is new? I can see eight so far don't")
+        await self.until(lambda: self.count("not_taken"))
+        await self.hear("What is new? I can see eight so far don't tell Mira to stop.", True)
+        await self.until(lambda: len(self.heard()) == 3)
+        self.assertEqual(self.heard()[-1], "What is new? don't tell Mira to stop.")
 
 
 if __name__ == "__main__": unittest.main()

@@ -205,12 +205,7 @@
     {
       "id": "working",
       "title": "After 2 seconds of waiting",
-      "text": "The user has been waiting for {seconds} seconds. Tell them in one short sentence what you are doing right now.{more}"
-    },
-    {
-      "id": "working-approval",
-      "title": "When waiting for approval",
-      "text": " It may be waiting for the user to approve it on the screen."
+      "text": "The user has been waiting for {seconds} seconds. Tell them in one short sentence what you are doing right now."
     },
     {
       "id": "promised",

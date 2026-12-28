@@ -53,7 +53,7 @@ from who_has import WhoHas
 
 TICK = .04
 NUDGE = 1.3         # Seconds of silence after the end of a request before Dory is asked to say something, which is heard at about two...
-NUDGE_SENT = .3     # ...or after something was sent, if Build hasn't confirmed it by then (the user may have to approve it)...
+NUDGE_SENT = .3     # ...or after something was sent, if Build hasn't confirmed it by then...
 NUDGE_AGAIN = 20.0  # ...and before it is asked again.
 LONG_LIST = 700     # How much Dory may write when it names all of a list.
 RUNS = 8            # How often Dory may go on in one request.
@@ -65,7 +65,7 @@ QUESTION = 20.0     # How long a short answer still belongs to a question.
 WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
 
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a tool nor say that something is done.
-MOMENT = "One moment."    # Said instead, if Dory names something from its examples or says again what it said last time.
+MOMENT = "One moment."    # Said instead, if Dory names something from its examples, says again what it said last time, or says that a change is up to the user.
 STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "raw": D.STUCK, "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
 NOBODY_YET = "I haven't sent that to anyone yet. Who should I tell first?"
 NOT_YET, NOT_FINISHED = "I haven't sent that yet. Should I?", "Sorry, I couldn't finish that."
@@ -806,13 +806,13 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if now - silent_since < (NUDGE_AGAIN if said else NUDGE): return
         if any(now - call.sent_at < NUDGE_SENT for call in changes): return
         r.nudges += 1
-        r.aside = self.start(self.say_aside(r, self.memory.profile.added("working-approval") if changes else ""))
+        r.aside = self.start(self.say_aside(r, bool(changes)))
 
-    async def say_aside(self, r, more):
+    async def say_aside(self, r, changing):
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
         begun = time.monotonic()
-        text = self.on_its_way(r) or await self.write_aside(r, more, begun)
-        if text != raw_text.readable(text) or self.not_changing(text): text = MOMENT
+        text = self.on_its_way(r) or await self.write_aside(r, begun)
+        if text != raw_text.readable(text) or self.not_changing(text) or changing and W.UP_TO_USER.search(text): text = MOMENT
         used = text.endswith(".") and not self.voice.busy and self.voice.ended_at < begun and not self.was_refused(r)  # A short answer may be over by now.
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
@@ -833,9 +833,9 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
     def drop_meanwhile(self, r):
         if r.meanwhile and self.was_refused(r) and self.voice.drop(r.meanwhile): self.memory.aside = ""
 
-    async def write_aside(self, r, more, begun):
+    async def write_aside(self, r, begun):
         text = ""
-        waiting = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)), more=more)}
+        waiting = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)))}
         async for kind, what in self.helpers.write([*self.memory.to_send_before(self.writing and self.writing.message), waiting], ASIDE, 30, grammar=ONE_SENTENCE):
             if self.voice.busy: break
             if kind == "text": text += what

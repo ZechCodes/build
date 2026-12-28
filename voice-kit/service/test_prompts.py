@@ -5,7 +5,7 @@ import prompts as P
 
 FILE = json.loads((P.HERE / "profiles/standard.json").read_text())
 # What Dory was given before there were profiles. If you change Standard on purpose, put the new hash here.
-AS_BEFORE = "76b70b6e7c7f2756b4225c0b210e62c6c1ecbaa1d42cac34d64478d4f4ca96e4"
+AS_BEFORE = "1d5bdfd90a10910baff410163e93ac6902d05b90779c8f186fa2d73f7ad34c46"
 EVERY_NOTE = [
     ("working", {"seconds": 3}), ("promised", {}), ("unsent", {}), ("claimed", {}), ("unopened", {}), ("gave-up", {}), ("asked-for-id", {}),
     ("update", {"update": "Pear is done."}), ("interrupted", {"last": "the tests pass"}), ("unheard", {}), ("while-working", {"aside": "I'm looking."}), ("started", {"called": "search"})]
@@ -28,7 +28,6 @@ def text_of(file, section, id):
 class StandardTest(unittest.TestCase):
     def test_dory_is_given_exactly_what_it_was_before_there_were_profiles(self):
         it, notes = P.STANDARD, [P.STANDARD.note(id, **words) for id, words in EVERY_NOTE]
-        notes.insert(1, it.note("working", more=it.added("working-approval"), seconds=3))
         given = [it.rules, *(f"{m['role']}: {m['content']}" for m in it.shown), *notes, f"[Result of read: {{}}{it.added('moved-on')}]"]
         self.assertEqual(hashlib.sha256("\0".join(given).encode()).hexdigest(), AS_BEFORE)
 

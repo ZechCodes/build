@@ -54,5 +54,7 @@ TAKEN_BACK = re.compile(r"(\bnever ?mind|\bforget (it|that|about (it|that))|\bsc
 # It said that it would look something up.
 DOING = "opening|sending|telling|asking|creating|filing|adding|getting|finding|fetching|searching|approving|rejecting|answering|pulling up"
 PROMISED = re.compile(rf"(?:^|[.!?] )(?:{DOING})\b|\b(?:let me|i'll|i will|i'm going to|checking|looking|one (?:moment|second|sec)|just a|hang on|hold on|on it|i(?:'m| am) (?:{DOING}))\b", re.I)
+# A change is up to the user. Build doesn't tell voice whether a dialog is open, so voice can't know that.
+UP_TO_USER = re.compile(r"\bapprov(?!ing)|\bconfirm|\bpermission|\bwait(?:ing)?\b", re.I)
 # What Build's word for a change that was made means to the user.
 DONE = {"queued": "The message was sent.", "delivered": "The message was sent.", "filed": "The task was filed.", "answered": "The answer was given."}

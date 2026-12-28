@@ -24,9 +24,9 @@ MOST_ROOM = 16_000        # Characters of a conversation before the oldest part 
 TOOLS = {"search": "kind, status, place, words, offset, agent", "read": "name, what", "open": "name, kind", "send": "agent, message", "create": "task, project",
          "answer": "request, answer", "approve": "task", "reject": "task", "change": "to, task, agent, status, project", "say": "text"}
 # The notes, each with the word that it can't do without.
-NOTES = {"working": None, "working-approval": None, "promised": None, "unsent": None, "claimed": None, "unopened": None, "gave-up": None, "asked-for-id": None,
+NOTES = {"working": None, "promised": None, "unsent": None, "claimed": None, "unopened": None, "gave-up": None, "asked-for-id": None,
          "update": "update", "interrupted": "last", "unheard": None, "while-working": "aside", "started": "called", "moved-on": None}
-ADDED = {"working-approval", "moved-on"}   # These follow another text, and may be empty.
+ADDED = {"moved-on"}   # These follow another text, and may be empty.
 NO_TEXT = re.compile("[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 MARKS = re.compile(r"<\|[^|\s]*\|>|</?(?:think|tool_call|tool_response)>")   # Dory would take them for the end of a message.
 ONE_LINE = ("id", "title", "name")
@@ -52,7 +52,7 @@ class Profile:
 
     def note(self, id, **words):
         """What Dory is told in the middle of a conversation."""
-        words = {"more": "", **words}
+        words = {"more": "", **words}   # Older profiles have {more} in "working".
         return f"[{re.sub(r'{(\w+)}', lambda m: str(words.get(m[1], m[0])), self.notes[id])}]"
 
     def added(self, id): return f" {self.notes[id]}" if self.notes[id] else ""

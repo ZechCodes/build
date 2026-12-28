@@ -574,12 +574,44 @@ class DoryModeTest(Conversation):
         await self.until(lambda: self.count("aside_written"))
         self.assertEqual((self.helpers.spoken, self.facts("aside_written")[0]["used"]), (["Paper Mill is."], False))
 
-    async def test_a_message_that_waits_for_approval_is_announced(self):
+    async def test_a_message_that_build_is_slow_to_confirm_is_announced(self):
         self.message()
         self.takes = .8
         await self.ask("Tell Paper Mill to run the tests.")
         self.assertEqual(self.helpers.spoken, ["I'm looking that up.", "I've sent that to Paper Mill."])
-        self.assertIn("approve it", self.helpers.asides[0][0][-1]["content"])
+        self.assertNotIn("approve", self.helpers.asides[0][0][-1]["content"], "Voice can't see whether a dialog is open.")
+
+    WAITS = "I'm waiting for you to approve it.", "I'm sending it once you've confirmed.", "I'm asking for your permission.", "I'm still waiting for your approval."
+
+    async def test_voice_does_not_say_that_a_change_waits_for_the_user(self):
+        self.message()
+        self.answers["change_task_status"] = {"status": "status_changed", "to": "Closed", "changed": 1, "already_there": 0, "failed": 0, "unknown": 0, "tasks": [{"task": "Task 62", "outcome": "changed"}]}
+        self.takes = .8
+        for words in ("Tell Paper Mill to run the tests.", "Close task 62."):
+            for self.helpers.says_aside in self.WAITS:
+                with self.subTest(words, aside=self.helpers.says_aside):
+                    self.helpers.spoken.clear()
+                    await self.ask(words)
+                    self.assertEqual((self.helpers.spoken[0], len(self.helpers.spoken)), ("One moment.", 2))
+
+    async def test_a_lookup_about_approvals_is_announced(self):
+        self.replies |= {"What is waiting": 'search("request")', "Result of search": "Nothing."}
+        self.answers["list_requests"], self.takes = {"rows": [], "total": 0}, .9
+        for self.helpers.says_aside in ("I'm looking up what is waiting for your approval.", "I'm checking which requests you have to approve."):
+            with self.subTest(self.helpers.says_aside):
+                self.helpers.spoken.clear()
+                await self.ask("What is waiting for me to approve?")
+                self.assertEqual(self.helpers.spoken[0], self.helpers.says_aside)
+
+    async def test_an_older_profile_does_not_make_voice_say_it_either(self):
+        def older(file):
+            text_of(file, "notes", "working")["text"] = "Say what you are doing.{more}"
+            file["notes"].append({"id": "working-approval", "title": "", "text": "It may be waiting for approval."})
+        self.mode.memory.profile = read(changed(older))
+        self.message()
+        self.takes = .8
+        await self.ask("Tell Paper Mill to run the tests.")
+        self.assertEqual(self.helpers.asides[0][0][-1]["content"], "[Say what you are doing.]")
 
     # Interruptions
     async def begin_reply(self):

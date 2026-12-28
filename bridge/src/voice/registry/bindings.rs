@@ -44,21 +44,25 @@ impl Bindings {
         })
     }
 
-    /// Remember observed identity changes even if publication fails. A file
-    /// returning during an I/O failure must not inherit its retired binding.
+    /// Keep bindings for files that may still exist, even if their entries are
+    /// unavailable. Remember confirmed removals even if publication fails.
     pub(super) fn reconcile(
         &mut self,
         entries: &BTreeMap<String, VoiceConfig>,
+        may_exist: impl Fn(&str) -> bool,
     ) -> Result<BTreeMap<String, Uuid>, Refused> {
-        let next = entries
+        let accepted = entries.iter().map(|(id, config)| {
+            (
+                id.clone(),
+                Association::for_endpoint(&config.endpoint, self.associations.get(id)),
+            )
+        });
+        let unavailable = self
+            .associations
             .iter()
-            .map(|(id, config)| {
-                (
-                    id.clone(),
-                    Association::for_endpoint(&config.endpoint, self.associations.get(id)),
-                )
-            })
-            .collect();
+            .filter(|(id, _)| !entries.contains_key(*id) && may_exist(id))
+            .map(|(id, association)| (id.clone(), association.clone()));
+        let next = accepted.chain(unavailable).collect();
         if self.associations != next {
             self.associations = next;
             self.dirty = true;
@@ -77,10 +81,9 @@ impl Bindings {
             write_document(&directory, &self.associations)?;
             self.dirty = false;
         }
-        Ok(self
-            .associations
-            .iter()
-            .map(|(id, association)| (id.clone(), association.binding))
+        Ok(entries
+            .keys()
+            .map(|id| (id.clone(), self.associations[id].binding))
             .collect())
     }
 }

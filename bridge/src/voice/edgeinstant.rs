@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 
 use super::abilities::Abilities;
 use super::announcement::{Announcement, Prompting};
-use super::endpoint::{Endpoint, ProviderStream, Readiness};
+use super::endpoint::{Endpoint, ProviderStream};
 use super::heard::Heard;
 use super::missed::Missed;
 use super::passed_over::{Ignored, PassedOver};
@@ -132,18 +132,17 @@ pub(super) async fn connect(
     endpoint: &Endpoint,
     tools: ToolDefinitions,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
-    connect_bound(endpoint, tools, &Readiness::default(), || true).await
+    connect_bound(endpoint, tools, || true).await
 }
 
 pub(super) async fn connect_bound(
     endpoint: &Endpoint,
     tools: ToolDefinitions,
-    readiness: &Readiness,
     is_live: impl Fn() -> bool,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
     let setup = async {
         require_live(&is_live)?;
-        readiness.check(endpoint, &is_live).await?.require_ready()?;
+        endpoint.readiness().await.require_ready()?;
         require_live(&is_live)?;
         configure(endpoint, tools, is_live).await
     };

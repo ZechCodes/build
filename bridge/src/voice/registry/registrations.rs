@@ -1,6 +1,6 @@
 //! Strict, descriptor-relative reads of channel-local voice registrations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, CString};
 use std::fs::{File, Metadata};
 use std::io::Read;
@@ -27,6 +27,15 @@ const READ_FLAGS: OFlags = OFlags::RDONLY
 pub(super) struct Scan {
     pub(super) entries: BTreeMap<String, VoiceConfig>,
     pub(super) registration_error: bool,
+    /// A complete directory listing, including files we refused to open or
+    /// parse. A failed scan cannot establish that any file was removed.
+    present: Option<BTreeSet<String>>,
+}
+
+impl Scan {
+    pub(super) fn may_contain(&self, id: &str) -> bool {
+        self.present.as_ref().is_none_or(|ids| ids.contains(id))
+    }
 }
 
 struct Refused;
@@ -44,7 +53,12 @@ fn read_directory(state_root: &Path) -> Result<Scan, Refused> {
         READ_FLAGS | OFlags::DIRECTORY,
         Mode::empty(),
     ) {
-        Err(Errno::NOENT) => return Ok(Scan::default()),
+        Err(Errno::NOENT) => {
+            return Ok(Scan {
+                present: Some(BTreeSet::new()),
+                ..Scan::default()
+            });
+        }
         result => File::from(result.map_err(|_| Refused)?),
     };
     let owner = rustix::process::geteuid().as_raw();
@@ -53,14 +67,21 @@ fn read_directory(state_root: &Path) -> Result<Scan, Refused> {
     }
 
     let mut snapshot = Scan::default();
+    let mut present = BTreeSet::new();
     for name in candidates(&directory)? {
+        let Some(id) = registration_id(&name) else {
+            snapshot.registration_error = true;
+            continue;
+        };
+        present.insert(id.to_owned());
         match read_registration(&directory, &name, owner) {
-            Ok((id, config)) => {
-                snapshot.entries.insert(id, config);
+            Ok(config) => {
+                snapshot.entries.insert(id.to_owned(), config);
             }
             Err(Refused) => snapshot.registration_error = true,
         }
     }
+    snapshot.present = Some(present);
     Ok(snapshot)
 }
 
@@ -90,17 +111,19 @@ fn candidates(directory: &File) -> Result<Vec<CString>, Refused> {
     Ok(names)
 }
 
-fn read_registration(
-    directory: &File,
-    filename: &CStr,
-    owner: u32,
-) -> Result<(String, VoiceConfig), Refused> {
-    let id = filename
+fn registration_id(filename: &CStr) -> Option<&str> {
+    filename
         .to_str()
         .ok()
         .and_then(|name| name.strip_suffix(".json"))
         .filter(|id| *id != "legacy" && valid_id(id))
-        .ok_or(Refused)?;
+}
+
+fn read_registration(
+    directory: &File,
+    filename: &CStr,
+    owner: u32,
+) -> Result<VoiceConfig, Refused> {
     let file = File::from(
         fs::openat(directory, filename, READ_FLAGS, Mode::empty()).map_err(|_| Refused)?,
     );
@@ -111,8 +134,7 @@ fn read_registration(
     file.take(MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| Refused)?;
-    let config = parse_registration(&bytes)?;
-    Ok((id.to_owned(), config))
+    parse_registration(&bytes)
 }
 
 fn private_directory(metadata: &Metadata, owner: u32) -> bool {

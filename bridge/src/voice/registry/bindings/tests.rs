@@ -15,7 +15,10 @@ fn a_missing_state_root_is_quiet_while_the_registry_is_empty() {
     let home = tempdir().unwrap();
     let root = home.path().join("missing");
     let mut store = Bindings::load(&root).unwrap();
-    assert!(store.reconcile(&BTreeMap::new()).unwrap().is_empty());
+    assert!(store
+        .reconcile(&BTreeMap::new(), |_| false)
+        .unwrap()
+        .is_empty());
     assert!(!root.exists());
 }
 
@@ -26,13 +29,19 @@ fn a_restored_state_root_does_not_restore_bindings_retired_while_it_was_missing(
     fs::create_dir(&root).unwrap();
     let entries = BTreeMap::from([("desk".into(), voice("Desk", Endpoint::Port(18741)))]);
     let mut store = Bindings::load(&root).unwrap();
-    let first = store.reconcile(&entries).unwrap();
+    let first = store.reconcile(&entries, |_| false).unwrap();
 
     let archived = home.path().join("archived");
     fs::rename(&root, &archived).unwrap();
-    assert!(store.reconcile(&BTreeMap::new()).unwrap().is_empty());
+    assert!(store
+        .reconcile(&BTreeMap::new(), |_| false)
+        .unwrap()
+        .is_empty());
     fs::rename(archived, &root).unwrap();
-    assert_ne!(store.reconcile(&entries).unwrap()["desk"], first["desk"]);
+    assert_ne!(
+        store.reconcile(&entries, |_| false).unwrap()["desk"],
+        first["desk"]
+    );
 }
 
 #[test]
@@ -44,7 +53,7 @@ fn uses_independent_canonical_bindings_across_restarts_and_renames() {
         ("legacy".into(), voice("Old", Endpoint::Port(18742))),
     ]);
     let mut store = Bindings::load(root.path()).unwrap();
-    let bindings = store.reconcile(&entries).unwrap();
+    let bindings = store.reconcile(&entries, |_| false).unwrap();
     assert_eq!(bindings.len(), 3);
     assert_ne!(bindings["desk"], bindings["lab"]);
     assert_ne!(bindings["desk"], bindings["legacy"]);
@@ -58,7 +67,7 @@ fn uses_independent_canonical_bindings_across_restarts_and_renames() {
     );
     entries.get_mut("desk").unwrap().model = "New Name".into();
     let mut store = Bindings::load(root.path()).unwrap();
-    assert_eq!(store.reconcile(&entries).unwrap(), bindings);
+    assert_eq!(store.reconcile(&entries, |_| false).unwrap(), bindings);
 }
 
 #[test]
@@ -69,18 +78,21 @@ fn endpoint_changes_and_observed_removals_rotate_independently() {
         ("lab".into(), voice("Lab", Endpoint::Port(18742))),
     ]);
     let mut store = Bindings::load(root.path()).unwrap();
-    let initial = store.reconcile(&entries).unwrap();
+    let initial = store.reconcile(&entries, |_| false).unwrap();
     entries.get_mut("desk").unwrap().endpoint = Endpoint::Port(18743);
-    let moved = store.reconcile(&entries).unwrap();
+    let moved = store.reconcile(&entries, |_| false).unwrap();
     assert_ne!(moved["desk"], initial["desk"]);
     assert_eq!(moved["lab"], initial["lab"]);
 
     let desk = entries.remove("desk").unwrap();
-    assert!(!store.reconcile(&entries).unwrap().contains_key("desk"));
+    assert!(!store
+        .reconcile(&entries, |_| false)
+        .unwrap()
+        .contains_key("desk"));
     drop(store);
     entries.insert("desk".into(), desk);
     let mut store = Bindings::load(root.path()).unwrap();
-    let restored = store.reconcile(&entries).unwrap();
+    let restored = store.reconcile(&entries, |_| false).unwrap();
     assert_ne!(restored["desk"], moved["desk"]);
     assert_eq!(restored["lab"], initial["lab"]);
 }
@@ -90,21 +102,21 @@ fn an_observed_removal_during_a_write_failure_cannot_restore_its_old_binding() {
     let root = tempdir().unwrap();
     let mut entries = BTreeMap::from([("desk".into(), voice("Desk", Endpoint::Port(18741)))]);
     let mut store = Bindings::load(root.path()).unwrap();
-    let first = store.reconcile(&entries).unwrap();
+    let first = store.reconcile(&entries, |_| false).unwrap();
     let path = root.path().join(FILE_NAME);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
-    assert!(store.reconcile(&entries).is_err());
+    assert!(store.reconcile(&entries, |_| false).is_err());
     let desk = entries.remove("desk").unwrap();
-    assert!(store.reconcile(&entries).is_err());
+    assert!(store.reconcile(&entries, |_| false).is_err());
     entries.insert("desk".into(), desk);
-    assert!(store.reconcile(&entries).is_err());
+    assert!(store.reconcile(&entries, |_| false).is_err());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-    let restored = store.reconcile(&entries).unwrap();
+    let restored = store.reconcile(&entries, |_| false).unwrap();
     assert_ne!(restored["desk"], first["desk"]);
     assert_eq!(
         Bindings::load(root.path())
             .unwrap()
-            .reconcile(&entries)
+            .reconcile(&entries, |_| false)
             .unwrap(),
         restored
     );
@@ -116,7 +128,7 @@ fn rejects_non_private_and_invalid_store() {
     let entries = BTreeMap::from([("desk".into(), voice("Desk", Endpoint::Port(18741)))]);
     Bindings::load(root.path())
         .unwrap()
-        .reconcile(&entries)
+        .reconcile(&entries, |_| false)
         .unwrap();
     let path = root.path().join(FILE_NAME);
     let bytes = fs::read(&path).unwrap();
@@ -144,14 +156,14 @@ fn equivalent_socket_spellings_keep_the_same_binding() {
     )]);
     let first = Bindings::load(root.path())
         .unwrap()
-        .reconcile(&entries)
+        .reconcile(&entries, |_| false)
         .unwrap();
     entries.get_mut("desk").unwrap().endpoint =
         Endpoint::Socket("/run//user/1000/./desk/service.sock".into());
     assert_eq!(
         Bindings::load(root.path())
             .unwrap()
-            .reconcile(&entries)
+            .reconcile(&entries, |_| false)
             .unwrap(),
         first
     );

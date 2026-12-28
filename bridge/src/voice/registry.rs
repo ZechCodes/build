@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use self::bindings::Bindings;
 use self::selection::Generation;
-use super::config::VoiceConfig;
+use super::config::{LegacyRegistration, VoiceConfig};
 use super::endpoint::{Endpoint, Readiness};
 use crate::api::v1::voice_services::{
     ListResult, ServiceRow, ServiceState, TransportKind, SCOPED_CAPABILITIES,
@@ -36,7 +36,7 @@ pub(super) struct Registry {
     files: Option<Arc<AsyncMutex<Files>>>,
     snapshot: Arc<Mutex<Snapshot>>,
     checking: AsyncMutex<()>,
-    pub(super) readiness: Readiness,
+    readiness: Readiness,
 }
 
 struct Files {
@@ -227,21 +227,27 @@ impl Registry {
 
 impl Files {
     fn refresh(&mut self, snapshot: &Mutex<Snapshot>) {
-        let scan = registrations::scan(&self.root);
-        let mut configs = scan.entries;
-        let legacy_error = match VoiceConfig::read(&self.root) {
-            Ok(Some(legacy)) => {
-                configs.insert(LEGACY.into(), legacy);
-                false
+        let mut scan = registrations::scan(&self.root);
+        let (legacy_present, legacy_error) = match VoiceConfig::read(&self.root) {
+            Ok(LegacyRegistration::Enabled(legacy)) => {
+                scan.entries.insert(LEGACY.into(), legacy);
+                (true, false)
             }
-            Ok(None) => false,
-            Err(_) => true,
+            Ok(LegacyRegistration::Disabled) => (true, false),
+            Ok(LegacyRegistration::Missing) => (false, false),
+            Err(_) => (true, true),
         };
-        let bindings = self.reconcile(&configs);
+        let bindings = self.reconcile(&scan.entries, |id| {
+            if id == LEGACY {
+                legacy_present
+            } else {
+                scan.may_contain(id)
+            }
+        });
         let registry_error = scan.registration_error || bindings.is_none();
         self.log_refusals(legacy_error, registry_error);
         snapshot.lock().unwrap().replace(
-            configs,
+            scan.entries,
             bindings.unwrap_or_default(),
             legacy_error || registry_error,
         );
@@ -250,11 +256,12 @@ impl Files {
     fn reconcile(
         &mut self,
         configs: &BTreeMap<String, VoiceConfig>,
+        may_exist: impl Fn(&str) -> bool,
     ) -> Option<BTreeMap<String, Uuid>> {
         if self.bindings.is_none() {
             self.bindings = Bindings::load(&self.root).ok();
         }
-        self.bindings.as_mut()?.reconcile(configs).ok()
+        self.bindings.as_mut()?.reconcile(configs, may_exist).ok()
     }
 
     fn log_refusals(&mut self, legacy: bool, registry: bool) {

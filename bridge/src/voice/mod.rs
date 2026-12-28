@@ -315,7 +315,7 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
         // A tab can Stop while the provider is still opening. Drop the
         // upstream handshake and free its permit as soon as the socket ends.
         _ = peer.socket.next() => return Err(Failure::Closed),
-        result = edgeinstant::connect_bound(&selection.endpoint, tools, &registry.readiness, || {
+        result = edgeinstant::connect_bound(&selection.endpoint, tools, || {
             is_live() && selection.ensure_current().is_ok()
         }) => result,
     };

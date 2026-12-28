@@ -218,10 +218,10 @@ export function mountProjectAgentPicker(host, options = {}) {
     const label = selected.effort ? `${model} · ${selected.effort}` : model;
     const harness = providerId ? providerLabel(providerId) : "Default harness";
     const fullLabel = `${harness} · ${label}`;
-    const showHarness = NAMED_HARNESSES.has(providerId);
-    const hiddenHarness = showHarness ? "" : `<span class="sr-only">${esc(harness)} </span>`;
-    const visibleLabel = esc(showHarness ? fullLabel : label);
-    value.innerHTML = `${harnessIconHtml(providerId)}${hiddenHarness}<span title="${visibleLabel}">${visibleLabel}</span>`;
+    const content = NAMED_HARNESSES.has(providerId)
+      ? `<span title="${esc(fullLabel)}">${esc(fullLabel)}</span>`
+      : `<span class="sr-only">${esc(harness)} </span><span title="${esc(label)}">${esc(label)}</span>`;
+    value.innerHTML = `${harnessIconHtml(providerId)}${content}`;
     trigger.title = fullLabel;
   }
 

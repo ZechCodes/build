@@ -177,10 +177,10 @@ export function journey(scene, signal, jump) {
     paint(code, `translateX(${100 * (1 - arrive)}%)`, 1);
     const group = find(".changes");
     paint(group, `translateY(${(1 - read) * 16}%) scale(${.83 + .17 * read})`);
-    // Draw the saved-map hunk one whole line at a time, then expand the
-    // comment at line 18. These bounds belong to the current review captures.
+    // Start at the deletion and reveal whole rows in the capture's native pixels.
     const lines = Math.floor(7 * ramp(p, 8.25, 9.3));
-    group.style.setProperty("--diff", (phone ? 49.9 + lines * 4.035 : 34.45 + lines * 5) + "%");
+    const edge = phone ? (451 + lines * 64) / 1140 : (262 + lines * 40) / 920;
+    group.style.setProperty("--diff", edge * 100 + "%");
     select(".changes", p < 9.71 ? 0 : p < 10.24 ? 1 : 2);
     group.style.setProperty("--comment", ease(p, 9.71, 9.91));
     group.style.setProperty("--merge", merge);

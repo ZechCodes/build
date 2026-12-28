@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 import hearing as H
-from began import Began
+from began import ONSET, RISING, Began, Onset
 
 
 class BeganTest(unittest.TestCase):
@@ -72,6 +72,35 @@ class BeganTest(unittest.TestCase):
         self.assertLess(say("tell mira to stop"), 0)
         for _ in range(26): hear(.04)
         self.assertEqual(say("tell mira to stop"), 40)
+
+
+class OnsetTest(unittest.TestCase):
+    """Blocks of .04 s, given by how loud they are."""
+
+    def heard(self, *louds, late=0):
+        """At which blocks a voice may have begun a moment ago."""
+        onset, found = Onset(), []
+        with mock.patch("began.time.monotonic") as clock:
+            for block, loud in enumerate(louds):
+                clock.return_value = 100 + block * .04
+                onset.hear(loud)
+                if onset.lately(late): found.append(block)
+        return found
+
+    def test_a_voice_counts_for_a_second(self):
+        found = self.heard(*[.002] * 50, *[.1] * 100)
+        self.assertEqual((found[0], len(found)), (50, round(ONSET / .04) + RISING))
+
+    def test_so_does_one_over_noise_and_one_that_begins_softly(self):
+        self.assertEqual(self.heard(*[.03] * 50, *[.1] * 5)[0], 50)
+        self.assertEqual(self.heard(*[.002] * 50, .0035, .006, .012, .025)[0], 51)
+
+    def test_words_that_come_late_leave_it_as_much_longer(self):
+        self.assertEqual(len(self.heard(*[.002] * 50, *[.1] * 100, late=1)) - len(self.heard(*[.002] * 50, *[.1] * 100)), 25)
+
+    def test_steady_noise_and_a_quiet_room_never_do(self):
+        self.assertEqual(self.heard(*[.1, .07, .12, .09] * 100), [])
+        self.assertEqual(self.heard(*[.001, .0004, .0029, .001] * 100), [])
 
 
 if __name__ == "__main__": unittest.main()

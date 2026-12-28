@@ -1,7 +1,7 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
 import time
 
-from began import Began
+from began import Began, Onset
 from cut_off import begins_anew
 from far import Far, marked, users
 from lag import USUAL
@@ -40,7 +40,7 @@ class Hearing:
         self.loud_at = self.noise_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
         self.bytes = self.words = 0
         self.passed = self.audible = 0   # Bytes that Parakeet was given, and up to where there was sound in them that it takes in.
-        self.began = Began()
+        self.began, self.onset = Began(), Onset()
 
     @property
     def text(self): return f"{self.resumed} {self.fresh}" if self.goes_on else self.fresh
@@ -78,6 +78,7 @@ class Hearing:
         passed, ago = self.near.hear(sound, alone)
         self.far.hear(alone)
         loud = loudness(sound)
+        self.onset.hear(loud)
         if loud > NOISE: self.noise_at = time.monotonic()
         if self.is_talking(loud, ago): self.loud_at = time.monotonic() - (ago or 0)
         self.pass_on(passed)
@@ -172,14 +173,18 @@ class Hearing:
         self.began.take()
         return text
 
+    def lose(self):
+        """What the user is saying, and all that they say until voice asks for it again, isn't used."""
+        self.take()
+        self.lost = True
+
     def missed(self, seconds):
         """Parakeet begins again after the last seconds of sound. True when there was any that it would have taken in, however soft."""
         self.said += self.partial
         self.partial, self.heard, self.spent = [], [], 0
         if self.passed - self.audible >= (seconds + 1) * SECOND: return False
-        self.began.take()
-        self.lost, self.said, self.ended, self.words_at = True, [], False, time.monotonic()
-        self.unfinished, self.resumed = ("", 0.0), ""
+        self.lose()
+        self.words_at = time.monotonic()
         return True
 
     # Timing. Where Parakeet is late, its words are still to come, so it has not been quiet for as long as it seems.
@@ -198,6 +203,10 @@ class Hearing:
     def finished(self):
         """The same after a mute: some phones give pure silence in the middle of a sentence, and then the user goes on."""
         return self.quiet() >= QUIET and self.no_words() >= SETTLED or self.no_words() >= QUIET_WORDS
+
+    def talking(self):
+        """Is the user in the middle of saying something, or may they have begun to, so that voice must not ask them anything?"""
+        return not self.finished() or self.onset.lately(self.late())
 
     def last_sound(self):
         """When the user stopped talking, as well as it is known."""

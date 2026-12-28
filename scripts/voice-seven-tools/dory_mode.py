@@ -177,6 +177,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         self.came_of = None     # What became of the words before this mute.
         self.update, self.updates, self.spare = "", [], {}
         self.refused_at = -math.inf  # When the page last let a request go no further.
+        self.repeat = None      # What the user is told when they are asked for all of it again, and the request that it belongs to.
         self.tasks, self.failed = set(), None
         helpers.listen(self.on_words)
 
@@ -320,14 +321,21 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         self.note("fell_behind", seconds=round(seconds, 1), dropped=lost)
         if not lost: return
         self.throw_away(text, "fell_behind")
+        self.repeat = D.MISSED, None
         self.held, r = "", self.current
         if r: r.not_all_heard = True
         if r and r.open: self.drop(r)
 
     def say_missed(self):
-        """Once Parakeet hears again and the user has finished, they are asked for it again. What is heard until they are is lost as well."""
-        if self.lag.lost_at or not self.hearing.finished() or self.voice.busy: return
-        self.voice.say(D.MISSED, first=lambda _: self.hearing.ask_again())
+        """The user is asked for all of it again, but never while they talk: the question would cut what they say in two, and the rest of
+        "don't send it" would be a request of its own. So what is heard until the question's first sound is lost as well."""
+        def may_not(): return self.lag.lost_at or self.hearing.talking()
+        async def hold():
+            while may_not(): await asyncio.sleep(TICK)
+            self.hearing.ask_again()
+        if may_not() or self.voice.busy: return
+        text, r = self.repeat
+        self.voice.say(text, first=lambda at: r and self.sounded(r, at), hold=hold)
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
@@ -425,7 +433,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             self.stop_work()
         if text and self.hearing.paused() and not (r and r.open and not r.stale): return self.consider(text)
         if r and r.open and not r.stale and self.hearing.closed and self.hearing.finished() and self.cut_off(r): return self.drop_cut_off(r)
-        if not self.voice.busy: self.when_silent(text)
+        if not self.voice.busy and not self.hearing.lost: self.when_silent(text)
         self.nudge()
 
     def tell_talking(self, text):
@@ -580,7 +588,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             if self.is_left_alone(r): return self.leave_alone(r)
             self.sum_up(r)
             r.finished = True
-            while self.voice.busy: await asyncio.sleep(TICK)
+            while self.voice.busy or self.hearing.lost: await asyncio.sleep(TICK)
             await self.line.release()
             self.reading = self.start(self.read_ahead(ASIDE))
         finally: self.report(r)
@@ -593,8 +601,11 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if "part_not_heard" not in errors or any(call.change and not error for call, error in zip(calls, errors)): return False
         self.forget(r)
         r.in_part, r.text = True, r.before
+        if self.is_left_alone(r): return True
         self.words("by_code", text=D.HEARD_IN_PART)
-        self.say(r, D.HEARD_IN_PART)
+        self.close_request(r)
+        self.hearing.lose()
+        self.repeat = D.HEARD_IN_PART, r
         return True
 
     def stuck(self, r, calls):
@@ -924,7 +935,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     # Talking
     def may_speak(self, r):
         text = self.hearing.text
-        if r is not self.current or r.stale: return False
+        if r is not self.current or r.stale or self.hearing.lost and self.hearing.talking(): return False
         if r.open: return text == r.raw and self.hearing.sure() and not (self.hearing.closed and self.cut_off(r))
         return not text or self.hearing.only_far or bool(D.ASIDE.fullmatch(text))
 
@@ -952,7 +963,6 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def sounded(self, r, now):
         self.close_request(r)
-        if r.in_part: self.hearing.ask_again()
         if r.carried: self.prefix = ""   # They hear the rest after all.
         if not r.heard_at:
             r.now_doing(None)

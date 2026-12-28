@@ -63,7 +63,8 @@ class BeganTest(unittest.TestCase):
         ears.start_again.assert_called_once()
         self.assertEqual(hearing.near.kept, [])
 
-    def test_sound_that_came_late_may_be_from_before_voice_asked(self):
+    @mock.patch("began.time.monotonic", return_value=100)   # Real time counts here, so a busy computer must add none.
+    def test_sound_that_came_late_may_be_from_before_voice_asked(self, _):
         ears = mock.Mock(behind=0, span=9)
         hearing = H.Hearing(ears)
         def hear(seconds, loud=b"\x00\x20"): hearing.on_sound(loud * round(seconds * 24_000))

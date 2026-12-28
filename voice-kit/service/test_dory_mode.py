@@ -719,6 +719,17 @@ class DoryModeTest(Conversation):
         await self.until(lambda: self.count("answered"))
         self.assertEqual((self.helpers.spoken[1:], len(self.facts("request")), self.facts("not_taken")[0]["words"]), (["Paper Mill is."], 1, 6))
 
+    async def test_a_request_that_is_written_differently_beside_our_words_is_changed(self):
+        """Our last reply comes back late, right after a request that nothing has come of yet."""
+        self.replies |= {"How many": "You have three of them now.", "Who is working": 'search("agent", status="working")', "Result of search": "Nobody."}
+        self.answers["list_agents"], E.LATEST = None, 60
+        await self.ask("How many?")
+        await self.hear("who is working on version 1")
+        await self.until(lambda: self.count("request") == 2)
+        await self.hear("who is working on version 1.2 you have three of them now", True)
+        await self.until(lambda: self.count("request") == 3 or self.facts("not_taken"))
+        self.assertEqual(self.mode.current.own, "who is working on version 1.2")
+
     async def test_our_words_before_the_users_are_not_part_of_the_request(self):
         self.replies |= {"How many": "You have three of them now.", "Who is working": "Nobody."}
         E.LATEST = 60

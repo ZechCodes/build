@@ -6,6 +6,7 @@ from cut_off import Before
 from far import Far, marked, users
 from lag import USUAL
 from near import SOUND, Near, loudest, loudness
+from taken import count
 
 LOUD = .01          # Sound above this is taken as somebody talking.
 NOISE = .04         # Above this the app may stop a reply. It is measured a little differently there.
@@ -141,6 +142,7 @@ class Hearing:
         them aren't what voice is saying."""
         now, before = time.monotonic(), self.fresh
         if words and words != in_line(self.heard): self.talk.words()
+        self.count_again(words.split())
         self.heard = marked(words.split(), self.far.is_it(self.late()), now, self.heard)
         if self.lost: self.drop(now, users(words))
         self.partial = self.heard[self.spent:]
@@ -150,6 +152,12 @@ class Hearing:
             if self.only_far or not self.partial or not self.partial[-1].far: self.ended = bool(self.text)
             self.said += self.partial
             self.heard, self.partial, self.spent, self.unused, self.dropped_before = [], [], 0, "", self.dropped_at
+
+    def count_again(self, words):
+        """The used words may be written differently now. If the last one was kept and has only now been said to its end, so is what was kept."""
+        used = [word.text for word in self.heard[:self.spent]]
+        self.spent = count(used, words)
+        if used and self.spent == len(used): self.before = self.before.ends_in(used[-1], words[self.spent - 1])
 
     def drop(self, now, users):
         """A word of the user's may turn out to be a misheard one of voice's, once more of them have come."""

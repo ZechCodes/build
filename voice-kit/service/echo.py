@@ -6,7 +6,9 @@ from by_ear import sound
 from wording import TENS, UNITS, figures
 
 NUMBERS = (*UNITS, *TENS, "hundred", "thousand")
-ANSWERS = {"no", "not", "yes", "nope", "yeah", "stop", "wait", "cancel"}  # A user begins with one of these. What is played doesn't change into it.
+# These change what the user wants. So they are never taken for a misheard word of ours, wherever they are. ("Do not" has one of them in it.)
+ANSWERS = {"no", "not", "don't", "never", "nope", "yes", "yeah", "stop", "wait", "cancel"}
+NEVER = 1000     # So much that no stretch of ours with such a word in it is taken for an echo.
 WRONG = .2       # This share of the words may be different, when there are at least MANY of them.
 MANY = 5
 OTHERS = 3       # So many different words together at the end are the user's.
@@ -28,22 +30,26 @@ def sentences(spoken): return re.split(r"(?<=[.!?:…])\s+", spoken.strip())
 @functools.lru_cache(4096)
 def alike(word, other):
     """Parakeet writes "sink" for "Sync" and "corey" for "Quarry"."""
-    return word == other or len(sound(word)) > 1 and sound(word) == sound(other)
+    return word == other or word not in ANSWERS and len(sound(word)) > 1 and sound(word) == sound(other)
 
 
-def compare(words, spoken, row, same):
-    """After each of the words: how many differ from what was spoken up to each of its words. "Tailbills" is "tail bills"."""
+def compare(words, spoken, row, same, edges=1):
+    """After each of the words: how many differ from what was spoken up to each of its words. "Tailbills" is "tail bills". `edges`: how much it
+    counts if the first or the last one does."""
     for n, word in enumerate(words, 1):
-        before, row = row, [n]
+        odd = edges if n in (1, len(words)) else NEVER if word in ANSWERS else 1
+        before, row = row, [row[0] + odd]
         for at, other in enumerate(spoken, 1):
             joined = at > 1 and alike(word, spoken[at - 2] + other)
-            row.append(min(before[at - 1] + (not same(n, word, other)), before[at] + 1, row[-1] + 1, before[at - 2] if joined else n))
+            row.append(min(before[at - 1] + (0 if same(n, word, other) else odd), before[at] + odd, row[-1] + 1, before[at - 2] if joined else row[-1] + 1))
         yield row
 
 
 def anywhere(words, spoken, begun=True):
-    """The words next to the stretch of `spoken` that is most like them. `begun`: the last one may only have begun."""
-    return compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or len(words) > 1 and (alike(word, other) or begun and n == len(words) and other.startswith(word)))
+    """The words next to the stretch of `spoken` that is most like them. `begun`: the last one may only have begun. "Lantern no" may be the
+    beginning of "Lantern Notes"."""
+    def has_begun(n, word, other): return begun and n == len(words) > (FEW if word in ANSWERS else 1) and other.startswith(word)
+    return compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or len(words) > 1 and alike(word, other) or has_begun(n, word, other))
 
 
 def where(words, spoken):
@@ -60,12 +66,11 @@ def ends_in_others(words, spoken):
 
 
 def odd_ones(words, spoken):
-    """How many words are before and after those that were spoken. A different word between them is a misheard one, and the last one may be the
-    beginning of one of ours."""
-    wrong = [0, *map(min, anywhere(words, spoken))]
+    """How many words are before and after those that were spoken. Only a different word between them is a misheard one."""
+    wrong = [0, *map(min, anywhere(words, spoken, begun=False))]
     after = next(n for n in range(len(words) + 1) if n == len(words) or wrong[-1 - n] == wrong[-2 - n])
     words, before = words[:len(words) - after], 0
-    while before < len(words) - 1 and where(words[before + 1:], spoken)[0] < wrong[len(words)] - before: before += 1
+    while before < len(words) - 1 and where(words[before + 1:], spoken)[0] < where(words[before:], spoken)[0]: before += 1
     return before, after
 
 
@@ -76,14 +81,9 @@ def first_of(words, written, count):
 
 
 def wrong_in(words, others):
-    """How many of the words differ, from the first to the last."""
-    *_, row = compare(words, others, list(range(len(others) + 1)), lambda n, word, other: alike(word, other))
+    """How many of the words differ. The first and the last one must not: they may be the user's, right before or after ours."""
+    *_, row = compare(words, others, list(range(len(others) + 1)), lambda n, word, other: alike(word, other), edges=NEVER)
     return row[-1]
-
-
-def added(text, before):
-    """The words that have come after these, if they are still the same."""
-    return text[len(before) + 1:] if text.startswith(before + " ") else ""
 
 
 def without_a_number(words):
@@ -98,13 +98,7 @@ class Echo:
     def is_it(self, text, spoken, since=None):
         """`since`: how long ago the voice ended; None while it is playing."""
         words, said = words_of(text), words_of(spoken)
-        if self.has_an_answer(words, said): return False
         return self.matches(words, said, spoken, since) or since is None and len(words) > FEW and self.matches(without_a_number(words), said, spoken, since)
-
-    def has_an_answer(self, words, said):
-        """Words that only a user says. "Lantern no" may be the beginning of "Lantern Notes", though."""
-        begun = len(words) > FEW and said and said[where(words, said)[1] - 1].startswith(words[-1])
-        return any(word in ANSWERS and word not in said for word in (words[:-1] if begun else words))
 
     def may_be_one(self, text, spoken):
         """While the voice is playing: is only the last word odd? What comes next will tell. "Eight's total" is how "agents total" came in."""
@@ -179,4 +173,5 @@ class Echo:
     def misheard(self, text, spoken):
         """The words after the last echo, if this one begins where one of ours for each of them would have ended. So they were ours."""
         words, at = words_of(text), self.until
-        return self.odd if self.odd and self.spoken == words_of(spoken) and self.spoken[at:at + 1] == words[:1] else ""
+        ours = self.odd and not ANSWERS & {*words_of(self.odd)} and self.spoken == words_of(spoken) and self.spoken[at:at + 1] == words[:1]
+        return self.odd if ours else ""

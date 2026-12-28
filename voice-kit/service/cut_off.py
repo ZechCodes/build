@@ -42,6 +42,11 @@ class Before:
         """`last`: words at the end that weren't the user's after all."""
         return dataclasses.replace(self, words=self.words.removesuffix(last).rstrip()) if last else self
 
+    def ends_in(self, last, now):
+        """The last word is written differently `now`."""
+        words = self.words.split()
+        return dataclasses.replace(self, words=" ".join([*words[:-1], now])) if words[-1:] == [last] != [now] else self
+
 
 def begins_anew(before, words):
     """Do these words start again, rather than finish the sentence that broke off?"""

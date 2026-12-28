@@ -55,6 +55,7 @@ skipped without it. `test_recovery.py` has the two tests for what must not go wr
 again, and when sound was lost, the words around the gap never change anything ("don't" may have been in it).
 `test_one_text.py` and `test_beside_echo.py` make sure that no request begins behind a word of the user's that was dropped, neither when voice
 asks again nor when its own voice comes back through a loudspeaker.
+`test_every_word.py` gives every word that the user says a place to end up: in a request, or voice has asked for all of it again.
 
 ## Changing a package
 

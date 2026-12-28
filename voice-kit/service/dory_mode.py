@@ -27,7 +27,7 @@ from dory_helpers import ASIDE, MAIN
 from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
-from echo import Echo, added
+from echo import Echo
 from hearing import Hearing
 from lag import Lag
 from line import Line
@@ -43,6 +43,7 @@ from split_number import JoinsNumbers
 from status_change import StatusChange
 from status_told import CLAIM, part_of
 from status_words import may_ask
+from taken import goes_on, new_in
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
 from withdrawal import TakesBack, how_it_ended, is_unsure
@@ -386,7 +387,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
     def new_words(self):
         """What was heard. Our own words after a request that is being dealt with don't count as more of it."""
         text, r = self.hearing.text, self.current
-        more = added(text, r.raw) if r and r.open and not r.stale else ""
+        more = goes_on(text, r.raw) if r and r.open and not r.stale else ""
         if not more or self.may_answer(more) or not self.is_echo(more): return text
         if self.hearing.paused():
             r.raw = text
@@ -395,7 +396,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def without_echo(self, raw, old):
         """The user's words in this, if some of it is our own voice."""
-        more = added(raw, old.raw) if old and old.open else ""
+        more = goes_on(raw, old.raw) if old and old.open else ""
         own = self.echo.without(more or raw, self.voice.maybe_said(), self.since_voice())
         return " ".join(filter(None, (old.own, old.kept, own))) if more else own
 
@@ -565,7 +566,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         """Something has been heard or sent, so the next words are a new request."""
         if r.open:
             r.open, self.came_of = False, "dealt_with"
-            users = " ".join(filter(None, (r.kept, added(self.hearing.text, r.raw))))   # What came just now isn't in the request.
+            users = " ".join(filter(None, (r.kept, new_in(self.hearing.text, r.raw))))   # What came just now isn't in the request.
             self.hearing.take()
             r.peak = self.hearing.peak
             if users: self.hearing.skip(users)

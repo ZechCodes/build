@@ -38,7 +38,7 @@ In `voice-kit/service`:
   from the user's own words, `raw_text.py` finds what Dory wrote that no user should hear, such as marks of its own or a result it made
   up, `several.py` keeps count of who was told when a message is for several agents, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
   what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,
-  `cut_off.py` tells whether words stop in the middle of a phrase, `began.py` when the user began to speak at the earliest, `asks_again.py` asks for all of it again when some was lost, `lag.py` watches how far Parakeet is behind, and `line.py`
+  `cut_off.py` tells whether words stop in the middle of a phrase, `began.py` when the user began to speak at the earliest, `asks_again.py` asks for all of it again when some was lost, `taken.py` which of the recognized words a request has used, `lag.py` watches how far Parakeet is behind, and `line.py`
   is the bridge's side of the conversation. `near.py` holds back a TV or people further off once it
   knows how loud both are, `far.py` marks words that are too quiet for the user until then, `overheard.py` leaves a request
   alone that has only such words, `echo.py` tells voice's own words
@@ -86,6 +86,17 @@ Two things can't be noticed:
 - Speech so soft that it is no louder than a quiet room and hasn't given a single word yet.
 - A sentence that ends in words of the question while the question is said, such as "say it again". Those are taken for the question's own
   echo, so the sentence may seem to have stopped earlier than it did.
+
+Every word that the recognizer writes goes to one place: into a request, to what is kept for the next request, away because it is voice's own,
+or away with all the rest when voice asks again. A word that fits none of these is kept, because the rest of "don't tell Mira to stop" is the
+opposite.
+
+- Voice's own words end where the last one is the same or sounds the same. A different word is a misheard one of voice's only between two that
+  match, and "don't", "never", "stop" and the others in `ANSWERS` (`echo.py`) never are.
+- A request takes a number of words. All after them belong to the next one, however the recognizer writes the earlier ones by then: "1" may
+  have become "1.2". If the words can't be told apart, all from the first different one on are kept.
+- Kept words, and an "okay" that led to nothing, begin what is said in the next 4 seconds, and are dropped without a sound if nothing
+  follows. Now and then such a word is a misheard one of voice's after all, and then stands in front of the next request.
 
 The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
 reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it

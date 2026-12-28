@@ -107,9 +107,20 @@ it("fits the grouping toggle and Layout beside native controls in the narrowest 
     const layout = await header.locator("[data-layout-menu]").boundingBox();
     expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
 
-    // Without the overlay, the same dock fits the full heading.
-    await changeWindowControls(page, { visible: false });
+    // A dock with 226px free after the native controls and padding would
+    // fit Inbox alone. Wait until either title fits before showing it.
+    await page.setViewportSize({ width: 1524, height: 800 });
+    await frames(page);
+    expect(await header.locator(".inbox-title").isVisible()).toBe(false);
+    await page.setViewportSize({ width: 1572, height: 800 });
+    await frames(page);
     const title = header.getByRole("heading", { name: "Projects" });
+    expect(await title.isVisible()).toBe(true);
+    expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+    // Without the overlay, the narrowest dock fits the full heading.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await changeWindowControls(page, { visible: false });
     expect(await title.isVisible()).toBe(true);
     expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }, { width: 1280, height: 800 });

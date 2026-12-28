@@ -27,10 +27,13 @@ the existing title and conversation details. When the list and chat share
 one panel again, restore Back and the chat Layout button, with Close in
 place of Layout on a phone.
 
-Place a single grouping toggle immediately left of Filter in the Inbox
-header. Keep both icons visible, with a filled thumb behind the selected
-icon. Label them **Group by status** (inbox) and **Group by project**
-(folders). Default to Status and remember the choice across sessions.
+Place the grouping toggle at the left edge of the Inbox header, immediately
+before the heading. Use **Inbox** when grouping by status and **Projects**
+when grouping by project. The panel's accessible name stays **Inbox**.
+Align the other tools to the right.
+Keep both icons visible, with a filled thumb behind the selected icon. Label
+them **Group by status** (inbox) and **Group by project** (folders). Default
+to Status and remember the choice across sessions.
 
 Opening Filter focuses Projects. Show Projects, Type and Devices in one
 row when they fit. On narrow panels, put Projects above Type and Devices.

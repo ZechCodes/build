@@ -95,10 +95,10 @@
    conversations (core/conversationHost.js): it is a pane, not a control, and
    the head inside it is a bar like the others. `:where` keeps the rule's
    weight where it was. */
-:root[data-window-controls-overlay] :is(button, a[href], input, select, textarea, summary,
+:root[data-window-controls-overlay] :is(button, a[href], input, select, textarea, summary, .inbox-views,
     [role="button"], [role="menu"], [role="menuitem"], [tabindex]:where(:not(#conversation-host)),
     [contenteditable="true"], .tbmenu, .splitmenu, [role="dialog"]),
-:root[data-window-controls-overlay] :is(button, a[href], summary, [role="button"], [role="menu"],
+:root[data-window-controls-overlay] :is(button, a[href], summary, .inbox-views, [role="button"], [role="menu"],
     [role="menuitem"], [tabindex]:where(:not(#conversation-host)), [contenteditable="true"], .tbmenu, .splitmenu, [role="dialog"]) * {
   -webkit-app-region:no-drag;
 }

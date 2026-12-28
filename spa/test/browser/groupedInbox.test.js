@@ -223,7 +223,6 @@ async function expectGroupingPill(views, mobile) {
 
 it.each([1280, 390, 360, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
   const mobile = width < 900;
-  const controlGap = width <= 350 ? 2 : 4;
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, mobile);
     const head = page.locator("#inbox-header");
@@ -261,6 +260,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     expect(byProject.height).toBe(filterBox.height);
     await expectGroupingPill(views, mobile);
     const bounds = await head.boundingBox();
+    const controlGap = bounds.width <= 350 ? 2 : 4;
     expect(byStatus.left).toBe(bounds.x + 10);
     if (bounds.width >= 360) expect(title.left - byProject.right).toBe(8);
     for (const [index, box] of before.entries()) {

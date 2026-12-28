@@ -52,7 +52,9 @@ export const PATCH_RECORD_KIND = "patch";
 /** The record one task attachment's bytes are kept under, by path. */
 export const ATTACHMENT_RECORD_KIND = "attachment";
 
-/** The largest attachment body kept as one record: one bridge read's worth,
- *  which is every file a user can upload. An agent's longer recording is kept
- *  as page records instead (#95, core/bodyPages.js). */
+/** The largest attachment kept as one record or read to paint a thumbnail. */
 export const ATTACHMENT_BODY_MAX_BYTES = 5 * 1_048_576;
+
+/** Before chunked uploads, an agent's 50 MiB recording was the largest
+ * complete attachment a reader could request and hold as pages (#95). */
+export const ATTACHMENT_PAGED_MAX_BYTES = 50 * 1_048_576;

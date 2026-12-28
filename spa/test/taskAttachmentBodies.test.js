@@ -264,3 +264,12 @@ describe("a task page's attachment bodies", () => {
     held.dispose();
   });
 });
+
+it("refuses to assemble or cache oversized attachments even if the descriptor was stale", async () => {
+  const call = vi.fn(async (_, { offset }) => ({ size: 1_073_741_824, offset, content_b64: offset ? "" : b64("ab") }));
+  const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+  await expect(held.load("/store/huge.jpg")).rejects.toThrow(/too large/);
+  expect(call).toHaveBeenCalledOnce();
+  expect(await localCache.readCached(address("/store/huge.jpg"))).toBeUndefined();
+  held.dispose();
+});

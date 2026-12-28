@@ -52,6 +52,11 @@ describe("file downloads", () => {
     await expect(downloadFile({ callRpc: vi.fn().mockResolvedValue(answer([1], { truncated: true })), path: "a" })).rejects.toThrow(/Update the bridge/);
     expect(click).not.toHaveBeenCalled();
   });
+  it("refuses a truncated result without a valid size before handing off a download", async () => {
+    const rpc = vi.fn().mockResolvedValue(answer([1], { truncated: true, size: undefined }));
+    await expect(downloadFile({ callRpc: rpc, path: "data" })).rejects.toThrow(/completely/);
+    expect(click).not.toHaveBeenCalled();
+  });
   it.each([
     page([3, 4], 2, 4, "changed"),
     page([3, 4], 1, 4),

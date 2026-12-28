@@ -1,3 +1,4 @@
+import { ATTACHMENT_PAGED_MAX_BYTES } from "./cacheThresholds.js";
 import { bytesOfBase64 } from "./bodyPages.js";
 import { threadGenerationParam } from "./threadSync.js";
 import { requestPriorityFields } from "./readRequests.js";
@@ -40,6 +41,7 @@ async function readFirstPage(load, path, canPage) {
  *  goes on. A bridge without ranges answers the whole file either way. */
 export async function readThreadAttachment(load, path, canPage, { firstPart = false } = {}) {
   const { first, size } = await readFirstPage(load, path, canPage);
+  if (!firstPart && size > ATTACHMENT_PAGED_MAX_BYTES) throw new Error("This attachment is too large to preview.");
   const pages = [];
   let offset = 0;
   let answer = first;
@@ -55,9 +57,12 @@ export async function readThreadAttachment(load, path, canPage, { firstPart = fa
 }
 
 export function fetchThreadAttachment(call, entityId, path, canPage, identity = {}, how = {}) {
-  return readThreadAttachment((name, offset, length) => call("thread.attachment", {
+  const load = (name, offset, length) => call("thread.attachment", {
     entity_id: entityId, path: name, ...threadGenerationParam(identity.threadId),
     ...(identity.agentId ? { agent_id: identity.agentId, conversation_id: identity.conversationId } : {}),
     ...(offset === undefined ? {} : { offset, length }),
-  }, requestPriorityFields("background")), path, canPage, how);
+  }, requestPriorityFields("background"));
+  if (how.downloadOffset === 0 && !canPage) return load(path);
+  if (how.downloadOffset !== undefined) return load(path, how.downloadOffset, THREAD_ATTACHMENT_PAGE_BYTES);
+  return readThreadAttachment(load, path, canPage, how);
 }

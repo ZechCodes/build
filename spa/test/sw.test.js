@@ -227,3 +227,28 @@ describe("service worker notificationclick deep-linking", () => {
     }
   });
 });
+
+describe("the service worker download route", () => {
+  it("leaves all app resources alone and hands no bytes to a different origin or scope", async () => {
+    const { self, handlers } = loadWorker();
+    self.registration.scope = "https://example.test/app/";
+    const port = { postMessage: vi.fn() };
+    for (const url of ["https://other.test/app/", "https://example.test/not-app/"]) {
+      handlers.message({ data: { type: "build.download", name: "report.zip", size: 3 }, ports: [port], source: { url } });
+    }
+    expect(port.postMessage).not.toHaveBeenCalled();
+    const respondWith = vi.fn();
+    for (const url of ["https://example.test/app/", "https://example.test/app/static/a.js", "https://other.test/app/.download/test"]) {
+      handlers.fetch({ request: { url }, respondWith });
+    }
+    expect(respondWith).not.toHaveBeenCalled();
+  });
+
+  it("cannot navigate away from the draft for a stale download", async () => {
+    const { self, handlers } = loadWorker();
+    self.registration.scope = "https://example.test/app/";
+    const respondWith = vi.fn();
+    handlers.fetch({ request: { url: self.registration.scope + ".download/stale", mode: "navigate" }, respondWith });
+    expect(respondWith.mock.calls[0][0].status).toBe(204);
+  });
+});

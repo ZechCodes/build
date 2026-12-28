@@ -77,3 +77,10 @@ describe("thread attachment pages", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 });
+
+it("stops at the first response if a stale descriptor understated a huge attachment", async () => {
+  const load = vi.fn(async (_path, offset) => ({ size: 1_073_741_824, offset, content_b64: offset ? "" : "YWI=" }));
+  await expect(readThreadAttachment(load, "huge.jpg", true)).rejects.toThrow(/too large/);
+  expect(load).toHaveBeenCalledOnce();
+  expect(await readThreadAttachment(load, "huge.txt", true, { firstPart: true })).toMatchObject({ partial: true });
+});

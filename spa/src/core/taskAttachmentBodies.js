@@ -3,7 +3,7 @@
 
 import { createCachedBodies } from "./cachedBodies.js";
 import { bytePagesOf, dropBodyPages } from "./bodyPages.js";
-import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_RECORD_KIND } from "./cacheThresholds.js";
+import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_PAGED_MAX_BYTES, ATTACHMENT_RECORD_KIND } from "./cacheThresholds.js";
 import { cachedAddresses, deleteCached, readCached, readCachedMany, recordWriteOf, writeCached } from "./localCache.js";
 
 /** Bound the storage of large videos across a device and within each task.
@@ -95,6 +95,7 @@ function partAt(answer, held, size) {
 export async function readAttachmentPages(read) {
   const first = await read(0);
   const size = Number(first?.size) || 0;
+  if (size > ATTACHMENT_PAGED_MAX_BYTES) throw new Error("This attachment is too large to preview.");
   const pieces = [];
   let answer = first;
   let held = 0;
@@ -183,7 +184,8 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
   return {
     /** `fresh` asks the wire again past a copy already kept, for a Retry.
      *  `firstPart` is enough of a large file to start reading it. */
-    async load(path, { fresh = false, firstPart = false } = {}) {
+    async load(path, { fresh = false, firstPart = false, downloadOffset } = {}) {
+      if (downloadOffset !== undefined) return readRange(path, downloadOffset);
       if (firstPart) return firstPartOf(path, fresh);
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;

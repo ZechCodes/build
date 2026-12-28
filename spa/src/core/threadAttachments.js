@@ -4,7 +4,8 @@
 // kept in the surface's states (core/attachmentStates.js), and the tile is
 // redrawn from there: the same markup the next repaint will ask for.
 
-import { revealForKeyboard, wireDownloadChip } from "./attachmentDownload.js";
+import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
+import { downloadAttachment, revealForKeyboard, wireDownloadChip } from "./attachmentDownload.js";
 import { attachmentOfChip, attachmentOfTile, attachmentTileHtml, OPENS_PREVIEW } from "./attachmentTiles.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { patchElement } from "./domPatch.js";
@@ -54,6 +55,7 @@ const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(pa
 export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow } = {}) {
   if (!root) return;
   const attachmentFor = reading(states, load);
+  const downloads = { read: attachmentFor, load, active: states.active };
   const figuresOf = (path) => [...root.querySelectorAll(FIGURE)].filter((figure) => attachmentOfTile(figure).path === path);
 
   const wireRetry = (figure) => {
@@ -166,6 +168,7 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     const { name, size } = figure ? attachmentOfTile(figure) : attachmentOfChip(preview);
     return {
       trigger: preview, path, kind, name, size,
+      download: size > ATTACHMENT_BODY_MAX_BYTES ? () => downloadAttachment(downloads, { path, name, size }) : null,
       released: () => states.attachmentReleased(path),
       source: async (how) => {
         if (how?.fresh) [path, firstPartOf(path)].forEach(states.retryAttachment);
@@ -199,6 +202,6 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
 
   root.querySelectorAll("button.thread-attachment").forEach((chip) => {
     if (chip.matches(OPENS_PREVIEW)) chip.onfocus = revealForKeyboard;
-    else wireDownloadChip(chip, { read: attachmentFor, active: states.active });
+    else wireDownloadChip(chip, downloads);
   });
 }

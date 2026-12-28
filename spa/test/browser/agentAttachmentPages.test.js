@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { BRIDGE_FIXTURE_TEST_MS, runBridgeProbe } from "../bridgeFixture.js";
+import { downloadWorker, useDownloadWorker } from "./downloadWorker.mjs";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { mountPagedAgentAttachments } from "./agentAttachmentPagesSeed.mjs";
 import { parts, settled } from "./attachmentPreviewSeed.mjs";
@@ -13,7 +14,7 @@ const LARGE_BYTES = 5 * PAGE_BYTES + 123123;
 const CAPPED_READS = [undefined, 5 * PAGE_BYTES];
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 let session;
-beforeAll(async () => { session = await openLayoutSession(); });
+beforeAll(async () => { session = await openLayoutSession({ plugins: [downloadWorker] }); });
 afterAll(async () => { await session?.close(); });
 
 function fileReplies(bytes, name, mime) {
@@ -54,6 +55,7 @@ async function verifyDownload(page, file, { opened, saved }) {
   expect(await readOffsets(page, file.path)).toEqual(opened);
   // The start is not kept as the file.
   expect(await heldMedia(page, file.path)).toBeNull();
+  await useDownloadWorker(page);
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     dialog.getByRole("button", { name: `Download ${file.name}` }).click(),
@@ -62,7 +64,7 @@ async function verifyDownload(page, file, { opened, saved }) {
   const bytes = await buffer(await download.createReadStream());
   expect(bytes.length).toBe(file.size);
   expect(sha256(bytes)).toBe(file.sha256);
-  expect(await heldMedia(page, file.path)).toMatchObject({ size: file.size, sha256: file.sha256 });
+  expect(await heldMedia(page, file.path)).toBeNull();
   expect(await readOffsets(page, file.path)).toEqual([...opened, ...saved]);
 }
 
@@ -83,10 +85,9 @@ it.each([true, false])("reconstructs full image, video and download bytes above 
   }] } };
   await session.withPage(async ({ page, basePath }) => {
     await mountPagedAgentAttachments(page, basePath, payload, canPage);
-    await page.waitForFunction(() => {
-      const image = document.querySelector(".thread-attachment-image");
-      return image?.complete && image.naturalWidth > 0;
-    });
+    // Neither the image nor the video is fetched just to show the message.
+    expect(await readOffsets(page, files[0].path)).toEqual([]);
+    expect(await readOffsets(page, files[1].path)).toEqual([]);
     await page.getByRole("button", { name: "Open large-preview.png" }).click();
     await page.waitForFunction(() => document.querySelector(".thread-lightbox img")?.naturalWidth > 0);
     expect(await heldMedia(page, files[0].path)).toEqual({ size: files[0].size, mime: files[0].mime, sha256: files[0].sha256 });

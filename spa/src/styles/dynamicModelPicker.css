@@ -11,11 +11,6 @@ dynamic-model-picker select {
   box-sizing: border-box;
 }
 
-dynamic-model-picker input[type="search"] {
-  min-height: 2.25rem;
-  font-size: 16px;
-}
-
 dynamic-model-picker [role="status"] {
   overflow-wrap: anywhere;
 }

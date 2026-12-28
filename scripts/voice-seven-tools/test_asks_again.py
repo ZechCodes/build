@@ -1,9 +1,11 @@
 """Voice asks for all of it again without being certain that nobody talks: `python -m unittest test_asks_again`."""
 import asyncio, unittest
+from unittest import mock
 
 import dory_words as D
-from asks_again import ENDLESS
+from asks_again import ENDLESS, AsksAgain
 from began import LONGEST
+from echo import Echo
 from hearing import GOES_ON
 from test_crossing import LOUDLY, REPEAT, SENTENCE, Crossing, Speaker
 
@@ -177,6 +179,14 @@ class Unsure(Crossing):
         self.assertEqual(self.facts("asked_again"), [{"certain": False}])
         await self.listens()
         await self.repeat()
+
+
+class BesideTheQuestion(unittest.TestCase):
+    def test_words_of_the_user_among_ours_are_theirs(self):
+        voice = mock.Mock(question=mock.Mock(text=D.MISSED), echo=Echo())
+        for heard, users in (("sorry this computer is busy and i couldn't keep up", ""), ("sorry this computer is busy and i couldn't stop", "stop"),
+                             ("sorry this computer is close and i couldn't keep up", "close"), ("tell mira to run the tests", "tell mira to run the tests")):
+            with self.subTest(heard): self.assertEqual(AsksAgain.not_the_question(voice, heard), users)
 
 
 if __name__ == "__main__": unittest.main()

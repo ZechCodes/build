@@ -87,6 +87,28 @@ class Mutes(unittest.TestCase):
                 self.assertEqual((self.hearing.text, self.hearing.only_new(self.hearing.text)), (whole, "tell mira to stop"))
                 self.assertEqual((self.hearing.take(), self.hearing.text), (whole, ""))
 
+    def test_the_used_words_written_differently_are_still_the_used_ones(self):
+        for used, now in (("in version 1", "in version 1.2"), ("new to day", "new today"), ("new today", "new to day"), ("what is new", "what is new?")):
+            with self.subTest(now):
+                self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+                self.hearing.on_words(used, False)
+                self.hearing.take()
+                self.hearing.on_words(f"{now} don't", False)
+                self.hearing.on_words(f"{now} don't tell mira", True)
+                self.assertEqual(self.hearing.text, "don't tell mira")
+
+    def test_the_last_kept_word_is_said_to_its_end(self):
+        self.hearing.on_words("the shop is open do", False)
+        self.hearing.skip("do")
+        self.hearing.on_words("the shop is open does mira know", True)
+        self.assertEqual(self.hearing.text, "does mira know")
+
+    def test_or_was_another_word(self):
+        self.hearing.on_words("the shop is open do", False)
+        self.hearing.skip("do")
+        self.hearing.on_words("the shop is open don't tell mira", True)
+        self.assertEqual(self.hearing.text, "do don't tell mira")
+
     def test_a_word_of_ours_does_not(self):
         self.hearing.on_words("the shop is hopen", False)
         self.hearing.skip("hopen")

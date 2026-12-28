@@ -7,6 +7,7 @@ BULK = {"to": "Closed", "agent": "Mira", "status": "unfinished", "project": "Pea
 
 
 def answer(to="Closed", **more): return {"status": "status_changed", "to": to, "changed": 0, "already_there": 0, "failed": 0, "unknown": 0, "tasks": [], **more}
+def bare(*to, **more): return {key: value for key, value in answer(*to, **more).items() if key != "tasks"}
 def tasks(outcome, *names, **more): return [{"task": name, "outcome": outcome, **more} for name in names]
 
 
@@ -37,6 +38,32 @@ class StatusToldTest(unittest.TestCase):
             (BULK, {"error": "no_exact_match", "hint": "No agent has that name."}, "I haven't changed anything, because I can't find an agent called Mira. What is it called?"),
             (BULK, {"error": "no_exact_match", "hint": "No project has that name.", "choices": [{"name": "Peach"}]}, "I haven't changed anything, because I can't find a project called Pear. Do you mean Peach?"),
             (BULK, {"error": "ambiguous", "hint": "More than one matches."}, None))
+
+    def test_without_the_titles(self):
+        """Voice may not look things up unasked, so Build only says how many."""
+        note = {"note": "Which tasks is left out."}
+        self.says(
+            ({"to": "Closed", "task": "#62"}, bare(changed=1, **note), "I closed one task."),
+            (BULK, bare(changed=3, failed=2, project="Pear", reason="Voice stopped before this one.", **note), "I closed 3 tasks that Mira had in Pear. I couldn't change 2 tasks. Voice stopped before this one."),
+            (BULK, bare(failed=1, unknown=1, reason="It is no longer in that project.", **note), "I couldn't change one task. It is no longer in that project. I'm not sure whether one task was changed. The task list will show it."),
+            ({"to": "Done", "task": "#62"}, bare("Done", unknown=1, reason="It was reopened."), "I'm not sure whether one task was changed. The task list will show it. It was reopened."))
+
+    def test_a_task_that_was_reopened_and_then_lost(self):
+        lost = answer("Done", unknown=1, tasks=tasks("unknown", "Paint the gate", reason="It was reopened."))
+        self.says(({"to": "Done", "task": "#62"}, lost, "I'm not sure whether Paint the gate was changed. The task list will show it. It was reopened."))
+
+    def test_a_task_that_isnt_in_the_open_project(self):
+        given, start = {"to": "Closed", "task": "#62"}, "I haven't changed anything, because that task isn't in the project open on your screen. "
+        elsewhere = lambda *projects: {"error": "task_not_in_open_project", "hint": "Ask which project.", "choices": [{"name": "Paint the gate", "project": project} for project in projects]}
+        self.says((given, elsewhere("Plum"), start + "Do you mean the one in Plum?"), (given, elsewhere("Plum", "Quince"), start + "Which project is it in?"), (given, elsewhere(), start + "Which project is it in?"),
+                  (given, {"error": "missing_target", "hint": "Nothing says which project. Ask which project they mean, by name."}, "In which project?"))
+
+    def test_a_task_that_build_doesnt_find(self):
+        given, unknown = {"to": "Closed", "task": "#62"}, {"error": "no_such_number", "hint": "No task in Pear has the number 62, so nothing was changed. Ask which task they mean."}
+        self.says((given, unknown, "No task in Pear has the number 62, so nothing was changed. Which task do you mean?"),
+                  ({"to": "Closed", "task": "this task"}, {"error": "missing_target", "hint": "Nothing says which task. Ask which task they mean, by name."}, "I see no task open on your screen. Which task do you mean?"),
+                  ({"to": "Closed", "task": "this task"}, {"error": "open_task_changed", "hint": "The open task changed after the user began speaking, so nothing was changed. Ask which task they mean, then use its ID."},
+                   "The open task changed after the user began speaking, so nothing was changed. Which task do you mean?"))
 
     def test_what_was_done_before_is_told_as_it_ended(self):
         first = answer(changed=1, tasks=tasks("changed", "Paint the gate"))

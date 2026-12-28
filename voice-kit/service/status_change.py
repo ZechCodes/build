@@ -15,13 +15,14 @@ from dory_memory import plain
 
 TOOL = "change_status"
 NAMES_WAIT = .5   # Seconds.
-WHICH_PROJECT, WHICH_TASKS = "In which project?", "Which tasks do you mean?"
+WHICH_TASKS = "Which tasks do you mean?"
 NOT_ASKED = "Nothing was changed, because the user didn't ask for another status in these words. If they want an agent to do it, send that agent a message."
 NOT_CLEAR = "Nothing was changed, because it isn't clear what the user means by \"{rest}\". It is no agent, project or status that Build knows. Ask them what they mean by it, in one short question."
 ONCE = "This was already done for this request. Don't do it again."
 HEARD = "The user has just been told how this ended. Say nothing more about it. Go on with what else they asked for."
 SAME_LIST = "You have looked this up already. The answer is above. Use it, or tell the user what is missing."
 LATELY = 60.0        # Seconds in which "it" can still be about what was said before.
+NUMBER = re.compile(r"#(\d+)\b")
 ONLY_IT = re.compile(r"\bit\b", re.I)
 WHOSE = re.compile(r"\b(?:its|their|his|her) ", re.I)
 
@@ -33,9 +34,19 @@ def described(tasks_from):
     return {key: value for key, value in (("agent", given.get("agent")), ("status", given.get("status")), ("project", given.get("place"))) if value}
 
 
+def numbered(call):
+    """The number and the project of each task that a call listed, read, filed or changed."""
+    answer = call.outcome or {}
+    place = (answer.get("filed_in") or {}).get("project") or answer.get("project")
+    rows = [*(answer.get("rows") or [answer]), *(answer.get("choices") or [])]
+    found = [(str(row["number"]), row.get("project") or place) for row in rows if row.get("number")]
+    titles = [NUMBER.match(str(task.get("task", ""))) for task in answer.get("tasks") or []] if call.name == TOOL else []
+    return [(number, project) for number, project in [*found, *((title[1], place) for title in titles if title)] if project]
+
+
 class StatusChange:
     """The part of a conversation that changes the status of tasks."""
-    unplaced = None    # The request that lacked only a project, and what it asked for.
+    unplaced = None    # The request that lacked only a project, what it asked for, and the project that voice offered.
 
     async def know_names(self, r):
         """The first words of a conversation come before the names of the agents, and "whatever Mira still has" needs them."""
@@ -45,14 +56,13 @@ class StatusChange:
 
     def change_statuses(self, r):
         """What is clear from the words is done without asking Dory."""
-        change = self.placed(r) or self.status_asked(r, r.text)
+        if given := self.placed(r): return self.call_for(r, written(TOOL, given), given)
+        change = self.status_asked(r, r.text)
         if not change or change.rest or S.asks_more(r.text): return None
         if change.spoken_of:
             meant = self.spoken_of(r, change)
             return self.call_for(r, written(TOOL, self.for_aloud(meant)), meant) if meant else None
-        if change.lacks_project:
-            self.unplaced = r, change
-            return self.say_itself(r, WHICH_PROJECT)
+        if asks := self.asks_project(r, change): return self.say_itself(r, asks)
         return self.call_for(r, written(TOOL, change.given()), change.given())
 
     def status_asked(self, r, words):
@@ -61,10 +71,32 @@ class StatusChange:
         return S.understood(words, {row["name"] for row in self.known.agents}, projects)
 
     def placed(self, r):
-        """ "Orchard" or "this one" after voice asked in which project."""
+        """ "Orchard", "this one" or "yes" after voice asked in which project."""
         if not self.unplaced or not r.answers or self.unplaced[0].message not in self.memory.requests[-2:-1]: return None
-        project = S.project_in(r.text, {place["name"] for place in self.side.places if place["kind"] == "project"})
-        return self.unplaced[1]._replace(project=project) if project else None
+        _, given, offered = self.unplaced
+        project = offered if whom.YES.fullmatch(r.text) else S.project_in(r.text, {place["name"] for place in self.side.places if place["kind"] == "project"})
+        return {**given, "project": project} if project else None
+
+    def asks_project(self, r, change):
+        """The question for a change that lacks its project; None if it lacks nothing. The answer completes it."""
+        elsewhere = self.heard_elsewhere(r, change)
+        if not change.lacks_project and not elsewhere: return None
+        return self.lacks_place(r, change.given(), elsewhere)
+
+    def lacks_place(self, r, given, projects):
+        self.unplaced = r, given, projects[0] if len(projects) == 1 else None
+        return T.in_that_project(projects, several="," in given.get("task", ""))
+
+    def heard_elsewhere(self, r, change):
+        """The other projects that these numbers were last spoken of in. For Build, a number means a task of the project that is open."""
+        if change.project: return []
+        here = ((r.screen and r.screen.row("project")) or {}).get("name")
+        last = {project for task in change.tasks for project in self.last_places(task.lstrip("#")) or [here]}
+        return sorted(filter(None, last)) if last - {here} else []
+
+    def last_places(self, number):
+        """The projects of the tasks with this number that the last call to speak of any had."""
+        return next(filter(None, ([project for one, project in numbered(call) if one == number] for call in reversed(self.memory.calls))), [])
 
     def spoken_of(self, r, change):
         """ "Those", "it" and "their tasks": the task or the list that the request before was about, or the agent."""
@@ -80,7 +112,7 @@ class StatusChange:
             return None if clash or not S.MANY.search(r.text) and "next_offset" in last.outcome else self.whole(change, {**listed, **said})
         if WHOSE.search(r.text): return self.whole(change, {**said, "agent": self.agent_of_last(last)}) if self.agent_of_last(last) and not change.agent else None
         task = self.task_of_last(last)
-        return {"to": change.to, "task": task, **said} if task and not S.MANY.search(r.text) else None
+        return {"to": change.to, **task, **said} if task and not S.MANY.search(r.text) else None
 
     def task_on_screen(self, r, change):
         """ "Close it" with a task open in front of them, and nothing said lately that it could be about."""
@@ -97,11 +129,11 @@ class StatusChange:
     def agent_of_last(self, last): return self.name_in(last) if last.name == "send_message" or last.name == "read" and "messages" in last.outcome else ""
 
     def task_of_last(self, last):
-        """The task that was read, opened, filed or changed."""
-        if last.name == "create_task": return f"#{last.outcome['number']}" if last.outcome.get("number") else None
-        if last.name == TOOL: return last.arguments.get("task") or last.outcome["tasks"][0]["task"] if len(last.outcome.get("tasks") or []) == 1 else None
-        ids = [last.outcome.get("id"), last.arguments.get("name")]
-        return next((one for one in ids if one and identity(one) == "task"), None)
+        """The task that was read, opened, filed or changed: its ID, or its number and the project it is in, because another one may be open by now."""
+        ids = [last.outcome.get("id"), last.arguments.get("task" if last.name == TOOL else "name")]
+        if one := next((one for one in ids if one and identity(one) == "task"), None): return {"task": one}
+        only = numbered(last) if last.name in ("create_task", TOOL) else []
+        return {"task": f"#{only[0][0]}", "project": only[0][1]} if len(only) == 1 else None
 
     def for_aloud(self, given): return {key: self.side.names.get(value, value) for key, value in given.items()}
 
@@ -115,9 +147,7 @@ class StatusChange:
         elif change.spoken_of:
             if meant := self.spoken_of(r, change): call.arguments = meant
             else: self.refuse(call, "not_clear", f"Nothing was changed. Ask the user: {WHICH_TASKS}")
-        elif change.lacks_project:
-            self.unplaced = r, change
-            self.refuse(call, "not_clear", f"Nothing was changed. Ask the user: {WHICH_PROJECT}")
+        elif asks := self.asks_project(r, change): self.refuse(call, "not_clear", f"Nothing was changed. Ask the user: {asks}")
         else: call.arguments = change.given()
 
     def refuse(self, call, why, hint):
@@ -131,6 +161,8 @@ class StatusChange:
 
     def tell_with_more(self, call, result):
         """If something else is still to be done, the user hears how this one ended, and Dory is told that they did."""
+        if call.name == TOOL and T.lacks_project(result) and call.arguments.get("task") and "project" not in call.arguments:
+            self.lacks_place(call.request, call.arguments, T.projects_of(result))
         sentence = call.name == TOOL and S.asks_more(call.request.text) and T.told(call.arguments, result)
         if not sentence: return result
         self.say(call.request, sentence)

@@ -88,8 +88,10 @@ NUMBERED = re.compile(r"#(\d+)[ :.,-]+(.+)")
 PROJECT_AGENT = re.compile(r"(?:project )?agent (?:for|on|in|of|at|from|with) (.+)|(.+?)(?:'s)? (?:project )?agent((?: (?:on|in|at|from) .+)?)")
 WITH_PLACE = re.compile(r"(.+) (?:on|in|at|from) (.+)")
 NOT_A_TITLE = re.compile(r"#?\d+|(?:this|the current|the open) task")
+CUT_FROM = 117       # Bytes. Build cuts a longer title in its lists.
 SEVERAL_NUMBERS = re.compile(r"#?\d+(?:(?:,| and|, and) #?\d+)+")
-STOPPED = {"interrupted", "not_asked", "already_done", "not_heard", "cut_off", "not_known"}
+NO_PROJECT = {"task_not_in_open_project", "missing_target"}   # Build doesn't know which project a task is in.
+STOPPED = {"interrupted", "not_asked", "already_done", "not_heard", "cut_off", "not_known", *NO_PROJECT}
 ONLY_ONE = "the only task"   # For "Mira's task", which is meant for one, whatever it is called.
 FINISHED = {"Done", "Closed"}
 IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request)-[a-z0-9]+")
@@ -249,19 +251,26 @@ def brief(answer, offset=0, whole=False):
     return {k: in_own_names(v) if k in ("hint", "note") else v for k, v in answer.items()}
 
 
+WHY = {**dict.fromkeys(NO_PROJECT, "It isn't in the project open on your screen."), "no_such_number": "Its project has no task with that number."}   # In an answer about several.
+
+
 def together(answers, tasks, to):
     """One answer for several tasks that were named one by one. Those without an answer weren't tried."""
     whole = {"status": "status_changed", "to": next((answer["to"] for answer in answers if "to" in answer), to), "changed": 0, "already_there": 0, "failed": 0, "unknown": 0, "tasks": []}
+    places, reasons = {str(answer.get("project", "")) for answer in answers}, []
+    if len(places) == 1 and "" not in places: whole["project"] = places.pop()
     for number, task in enumerate(tasks):
         answer = answers[number] if number < len(answers) else {"error": "not_tried", "hint": "I didn't try it."}
         if "error" not in answer:
             for key in ("changed", "already_there", "failed", "unknown"): whole[key] += answer.get(key) or 0
             whole["tasks"] += answer.get("tasks") or []
+            reasons.append(answer.get("reason"))
             continue
         ended = "unknown" if answer["error"] == "not_known" else "failed"
         whole[ended] += 1
-        whole["tasks"].append({"task": f"task {task.lstrip('#')}", "outcome": ended, "reason": str(answer.get("hint", "")).removeprefix("Nothing was changed. ")})
-    return whole if whole["failed"] < len(whole["tasks"]) else {**whole, "error": "status_not_changed"}
+        whole["tasks"].append({"task": f"task {task.lstrip('#')}", "outcome": ended, "reason": WHY.get(answer["error"]) or str(answer.get("hint", "")).removeprefix("Nothing was changed. ")})
+    if said := " ".join(dict.fromkeys(filter(None, reasons))): whole["reason"] = said
+    return whole if whole["changed"] or whole["already_there"] or whole["unknown"] else {**whole, "error": "status_not_changed"}
 
 
 class Side:
@@ -593,7 +602,7 @@ class Side:
         if task and not identity(task) and not NOT_A_TITLE.fullmatch(folded(task)):
             fitting = await self.tasks_called(task, given)
             if "error" in fitting: return fitting
-            given = {**given, "task": fitting["id"]}
+            given = {**given, "task": fitting["task"]}
         return await self.use("change_task_status", given)
 
     async def tasks_called(self, title, given):
@@ -605,9 +614,17 @@ class Side:
             if rows := answer.get("rows") or []: break
         exact = [row for row in rows if folded(row["name"]) == folded(words)]
         rows = exact or [row for row in rows if row.get("status") not in FINISHED] or rows
-        if len(rows) == 1 and (exact or not answer.get("next_offset")): return {"id": rows[0]["id"]}
+        if len(rows) == 1 and (exact or not answer.get("next_offset")): return self.as_titled(rows[0], title, "project" in given)
         if rows: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks fit. Ask which one.", "choices": rows}
-        return {"id": title} if title != ONLY_ONE else {"error": "no_task_fits", "hint": "Nothing was changed. There is no such task."}
+        return {"task": title} if title != ONLY_ONE else {"error": "no_task_fits", "hint": "Nothing was changed. There is no such task."}
+
+    @staticmethod
+    def as_titled(row, title, placed):
+        """Its whole title, because Build then sees to it that the task is in the open project and still has that title. Its ID if it wasn't called by a title."""
+        name = row["name"]
+        if title == ONLY_ONE: return {"task": row["id"]}
+        if len(name.encode()) < CUT_FROM and not identity(name) and not NOT_A_TITLE.fullmatch(folded(name)): return {"task": name}
+        return {"task": row["id"]} if placed else {"error": "missing_target", "hint": "Nothing was changed. Ask which project the task is in."}
 
     async def answer_request(self, given, _):
         return await self.use("answer_request", {"request": given["name"], "text": given["answer"]})

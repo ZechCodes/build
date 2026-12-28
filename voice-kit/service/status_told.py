@@ -10,7 +10,11 @@ from which import in_speech
 PLACES = {"Backlog": "in the backlog", "Ready": "ready", "In progress": "in progress", "In review": "in review", "Done": "done", "Closed": "closed"}
 NAMED_AT_MOST = 3        # Of the tasks that were changed. More are only counted.
 LETTERS_AT_MOST = 150    # That much of their titles together.
-SPOKEN = {"no_task_fits", "task_is_not_that", "task_list_not_read", "task_not_there", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
+SPOKEN = {"no_task_fits", "no_such_number", "task_is_not_that", "task_list_not_read", "task_not_there", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
+OTHER_PROJECT = "I haven't changed anything, because that task isn't in the project open on your screen. "
+WHICH_PROJECT = "In which project?"
+NO_TASK_OPEN = "I see no task open on your screen. Which task do you mean?"
+TO_DORY = re.compile(r"Ask which (\w+) they mean\b.*", re.S)   # What a reason of Build ends with if the user has to say more.
 NOT_SURE = "I'm not sure whether {what} changed. The task list will show it."
 # Dory says that tasks have got another status.
 CLAIM = re.compile(r"^(?:closed|moved|marked)\b|\bI(?:['’]ve| have)?(?: just| now| already| also)* (?:closed|moved|marked|changed|set|put|cancell?ed|updated)\b"
@@ -63,18 +67,21 @@ def already(result):
     return f"{listed(names) or count(number).capitalize()} {'was' if number == 1 else 'were'} already {where}."
 
 
+def reason(result, outcome):
+    """The one reason there was for all that ended this way. Without the titles, Build only says why at all."""
+    reasons = {str(task.get("reason", "")).strip() for task in result.get("tasks") or [] if task.get("outcome") == outcome} or {str(result.get("reason", "")).strip()}
+    return f" {reasons.pop()}" if len(reasons) == 1 and "" not in reasons else ""
+
+
 def failed(result):
     """Each one that couldn't be changed, with the reason, if there are few."""
-    number, wrong = result["failed"], [task for task in result.get("tasks") or [] if task.get("outcome") == "failed"]
-    reasons = {str(task.get("reason", "")).strip() for task in wrong}
-    names = named(result, "failed", number)
-    which = listed(names) or count(number)
-    return f"I couldn't change {which}." + (f" {reasons.pop()}" if len(reasons) == 1 and "" not in reasons else "")
+    number = result["failed"]
+    return f"I couldn't change {listed(named(result, 'failed', number)) or count(number)}." + reason(result, "failed")
 
 
 def unsure(result):
     number = result["unknown"]
-    return NOT_SURE.format(what=f"{listed(named(result, 'unknown', number)) or count(number)} {'was' if number == 1 else 'were'}")
+    return NOT_SURE.format(what=f"{listed(named(result, 'unknown', number)) or count(number)} {'was' if number == 1 else 'were'}") + (reason(result, "unknown") if result.get("tasks") or not result.get("failed") else "")
 
 
 def outcome(given, result):
@@ -87,10 +94,27 @@ def told(given, result):
     """The sentence for an answer of Build; None if Dory should put it in words."""
     if result.get("repeated"): return told(given, result["first_result"]) if result.get("first_result") else NOT_SURE.format(what="that was")
     error = result.get("error")
-    if not error or result.get("tasks"): return outcome(given, result) or None
+    if not error or result.get("tasks") or error == "status_not_changed" and not result.get("hint"): return outcome(given, result) or None
+    if error == "task_not_in_open_project": return OTHER_PROJECT + in_that_project(projects_of(result), "Which project is it in?")
+    if error == "missing_target" and given.get("task"): return WHICH_PROJECT if lacks_project(result) else NO_TASK_OPEN
     if error == "unknown_status" and result.get("choices"): return f"Nothing was changed, because there is no such status. You can say {listed([str(one) for one in result['choices']])}."
     if error == "no_exact_match": return not_found(given, result)
-    return result.get("hint") if error in SPOKEN else None
+    return TO_DORY.sub(r"Which \1 do you mean?", str(result["hint"])) if error in SPOKEN and result.get("hint") else None
+
+
+def lacks_project(result):
+    """Whether Build could change the task if it knew the project it is in."""
+    return result.get("error") == "task_not_in_open_project" or result.get("error") == "missing_target" and part_of(result) == "project"
+
+
+def projects_of(result):
+    """The projects of the tasks that Build offers instead."""
+    return list(dict.fromkeys(str(choice["project"]) for choice in result.get("choices") or [] if choice.get("project")))
+
+
+def in_that_project(projects, otherwise=WHICH_PROJECT, several=False):
+    """Asks whether it is the only other project there is, or which one it is."""
+    return f"Do you mean the one{'s' if several else ''} in {in_speech(projects[0])}?" if len(projects) == 1 else otherwise
 
 
 def not_found(given, result):

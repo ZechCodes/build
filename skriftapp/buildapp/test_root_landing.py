@@ -122,6 +122,7 @@ GENERATED_MEDIA_TYPES = (
     ("generated/_astro/index.Dd5lpgnm.js", "text/javascript"),
     ("generated/_astro/index.CngaKg5u.css", "text/css"),
     ("generated/waitlist-boot.js", "text/javascript"),
+    ("generated/day.mp4", "video/mp4"),
 )
 
 

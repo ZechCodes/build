@@ -65,6 +65,7 @@ LANDING_MEDIA_TYPES = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".webp": "image/webp",
+    ".mp4": "video/mp4",
     ".glb": "model/gltf-binary",
     ".json": "application/json",
     ".ico": "image/x-icon",

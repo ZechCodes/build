@@ -7011,7 +7011,8 @@ With omission or `false`, the legacy catalog has the same fields as before.
 The HTTPS resource path, operation ID and JSON body rules stay the same.
 
 Each entry in `dynamic_harnesses` has `id` (`opencode` or `pi_rpc`),
-`label`, `discovery` and `providers`. Discovery is
+`label`, `discovery`, `providers` and an optional `dropped_models` count.
+An omitted count means zero. Discovery is
 `{"state":"loading"}`, `{"state":"ready"}` or
 `{"state":"error","code":"timed_out"}`. Error codes are `unavailable`,
 `unsupported_version`, `timed_out`, `failed` and `catalog_too_large`.
@@ -7021,31 +7022,43 @@ A provider has `id`, `label`, `availability` (`unknown`, `available`, `unavailab
 login. Each model has the exact `id` combining provider and model, a
 `label`, optional positive `context_window` in tokens, and that model's
 exact `efforts` array. An empty array offers no explicit effort.
-Provider and model labels are untrusted display text.
+Provider and model IDs and labels are untrusted display text.
 
 The harness identity occupies the existing `provider` setting or MCP
 `harness` argument. The `model` field carries the full `provider/model`
 ID. Split it on the first slash, preserving case and the entire suffix.
-Provider, effort and model segments start with an ASCII letter or digit
-and also allow `-`, `.` and `_`. A model segment can start with one `~`
-before its first letter or digit and can contain `:` and `+`.
-The fixtures cover `mock/org/mock:model`, `openrouter/~anthropic/claude-fable-latest`
-and the late entry `openrouter/openai/gpt-5.6-terra`.
+Provider and effort tokens are up to 64 bytes. They start with an ASCII
+letter or digit and also allow `-`, `.` and `_`. The full ID is up to 512
+bytes. Its model suffix is the tool's exact ID, with printable non-whitespace
+Unicode and punctuation such as `@cf/meta/...`, `claude@20250514` and
+`~anthropic/...`. The suffix cannot start with `-` or contain empty, `.`
+or `..` path components, whitespace, controls or directional formatting
+characters. Carry it to the tool as one argument or JSON value. Preserve
+the original bytes and avoid shell interpolation. Static model validation
+has its own rules.
+
 Dynamic selection requires an exact model, ready discovery, an available
-provider and any explicit effort on that model.
-A known sign-out refuses selection. A refusal leaves the saved selection
-available for retry or change. The contract does not widen static model IDs.
+provider and any explicit effort on that model. In a ready offer with
+`dropped_models > 0`, a missing model or provider leaves the saved choice
+unresolved. Choices still listed retain their own efforts. Known sign-out
+and unavailable-provider states keep their specific errors. The next
+complete ready offer can establish a removal. A refusal leaves the saved
+selection available for retry or change.
 
 `harness::installed::Readings` owns the device snapshot. A producer
 publishes a complete observation for its harness, including any transition
 back to loading or an error. Producers order their own observations.
 The bridge sanitizes and deduplicates the allowlisted data at publication.
-Each harness gets 512 KiB of compact UTF-8 JSON, including escaped bytes.
+The offer counts omitted model rows, including models in invalid or duplicate
+provider rows. It publishes only the count for those rows. An unsafe or
+oversized display label falls back to the validated ID clipped on a UTF-8
+character boundary. Each harness gets 512 KiB of compact UTF-8 JSON,
+including escaped bytes.
 Two full offers fit in 1 MiB before array framing and the existing fields,
 within the 8 MiB HTTPS and RTC limits. An oversized observation replaces
 its harness's offer with `{"state":"error","code":"catalog_too_large"}`
-and an empty `providers` array. Selection on that harness returns a distinct
-size error so callers can keep the saved ID. The next complete observation
+and an empty `providers` array, omitting `dropped_models`. Selection on that
+harness returns a distinct size error so callers can keep the saved ID. The next complete observation
 replaces the error. The bridge uses the existing content-free
 `models.changed` invalidation. An identical sanitized observation sends
 no change. MCP `list_harnesses` adds the same

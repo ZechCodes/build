@@ -370,6 +370,30 @@ async fn mcp_guardfree_update_refusal_precedes_auth_and_app_wait() {
     held::group(&fixture, requests, || drop(connections)).await;
 }
 
+#[tokio::test]
+async fn mcp_harness_catalogue_reports_the_partial_offer() {
+    let fixture = Fixture::new();
+    let action = BridgeAction::ListHarnesses;
+    let before = fixture.reply(fixture.frame(action.clone())).await;
+    assert_eq!(before["ok"], true);
+    assert!(before["result"].get("dynamic_harnesses").is_none());
+
+    let wire: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/api/v1/models.list.json"
+    ))
+    .unwrap();
+    let partial = &wire["dynamic_catalog"]["partial_offer"];
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .cli_readings
+        .publish_dynamic_offer(serde_json::from_value(partial.clone()).unwrap());
+    let answer = fixture.reply(fixture.frame(action)).await;
+    assert_eq!(answer["ok"], true);
+    assert_eq!(answer["result"]["dynamic_harnesses"], json!([partial]));
+}
+
 #[test]
 fn mcp_guardfree_harness_catalogue_does_not_probe_executables_under_either_guard() {
     use crate::harness::installed::executable::probe_counts;

@@ -3350,6 +3350,12 @@ fn dynamic_catalog_has_an_additive_wire_shape_and_a_reserved_capability() {
     let mut extended = legacy.clone();
     extended["dynamic_harnesses"] = contract["dynamic_harnesses"].clone();
     assert_eq!(handler.round_trip_result(&extended).unwrap(), extended);
+    extended["dynamic_harnesses"][1] = contract["partial_offer"].clone();
+    assert_eq!(handler.round_trip_result(&extended).unwrap(), extended);
+
+    let mut explicit_zero = extended.clone();
+    explicit_zero["dynamic_harnesses"][0]["dropped_models"] = serde_json::json!(0);
+    assert_eq!(handler.round_trip_result(&explicit_zero).unwrap(), extended);
 }
 
 #[test]
@@ -3379,7 +3385,7 @@ fn settings_wire_preserves_dynamic_role_and_default_selections() {
         "capability": "generalist"
     });
     let project_default = serde_json::json!({
-        "provider": "opencode", "model": "mock/org/mock:model", "effort": "meditative"
+        "provider": "opencode", "model": "mock/org/claude@20250514", "effort": "meditative"
     });
     let params = serde_json::json!({
         "role_models": [role], "project_agent": project_default

@@ -144,6 +144,27 @@
       "discovery": { "state": "error", "code": "catalog_too_large" },
       "providers": []
     },
+    "partial_offer": {
+      "id": "pi_rpc",
+      "label": "Pi",
+      "discovery": { "state": "ready" },
+      "dropped_models": 2,
+      "providers": [
+        {
+          "id": "cloudflare-ai-gateway",
+          "label": "Cloudflare",
+          "availability": "available",
+          "auth": "not_required",
+          "models": [
+            {
+              "id": "cloudflare-ai-gateway/@cf/meta/llama-4-scout-17b-16e-instruct",
+              "label": "Llama 4 Scout",
+              "efforts": ["high"]
+            }
+          ]
+        }
+      ]
+    },
     "large_offer": {
       "provider_model_count": 401,
       "late_model": {

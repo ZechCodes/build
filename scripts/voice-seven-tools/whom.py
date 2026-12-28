@@ -3,21 +3,12 @@ import json, re
 
 from build_side import NOUNS, PROJECT_AGENT, WITH_PLACE, closest, folded, letters, likeness
 from own_words import speaks_of
+from tells import AND_TELL, LEAD, MESSAGE, WHO, depending, given, in_line
 from which import OF_A_PROJECT, in_speech
 
-# "Tell Mira to go on" says who and what, so it is a message and never something to look up.
-WHAT = (r"(?:to|that|if|whether|about|what|when|why|how|where|who|which|we|i|i'm|it|it's|they|there|he|she|this|please|not|(?<!\bon )(?<!\bin )(?<!\bat )(?<!\bfor )the)"
-        r" [\w#]")
-WHO = r"(?!(?:me|us|for|about|if|whether|what|how)\b)(?:(?:the|my|an?) )?[\w#'-]+(?: [\w#'-]+)*?"
-LEAD = r"(?:(?:and|so|now|then|okay|ok|well|yes|no|please|just|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and) )*"
 # "Let Mira know that lunch is ready", as far as the message itself.
 PASSED_ON = re.compile(rf"\W*{LEAD.replace(' )*', r'[, ]+)*')}(?:let (?P<let>{WHO}) know(?: that)?|tell (?P<told>{WHO}) (?:that|to)),? (?P<rest>\S.*)", re.I | re.S)
 LET_THEM_KNOW = re.compile(r"\W*let (?:me|them|him|her|it) know(?: that)?,? (?P<rest>\S.*)", re.I | re.S)
-A_NOTE = r"(?:a |an? new |another )?(?:message|note)"
-SAYING = r"(?:that|saying|to say|asking|telling (?:it|him|her|them)) [\w#]"
-MESSAGE = re.compile(rf"{LEAD}(?:(?:tell|ask|message) (?P<told>{WHO}) {WHAT}|let (?P<let>{WHO}) know [\w#]"
-                     rf"|(?:send|write|leave) (?:{A_NOTE} to (?P<to>{WHO})|(?P<sent>{WHO}) {A_NOTE}) {SAYING})", re.I)
-AND_TELL = re.compile(rf"\b(?:and|then|also) (?:(?:then|also|please) )*(?:tell|ask|message) (?P<told>{WHO}) {WHAT}", re.I)
 # A message was asked for, but not what it should say.
 ASKED_FOR = r"(?:(?:please|can you|could you|i want to|i'd like to|let's) )*(?:send|write|leave) (?:a |an? new |another )?(?:message|note)"
 NO_MESSAGE = re.compile(rf"{ASKED_FOR} to "
@@ -26,6 +17,8 @@ NO_MESSAGE = re.compile(rf"{ASKED_FOR} to "
 # "Tell them to do it" leaves open what, and after "no, wait" the message may be another one.
 SAYS_LITTLE = set("a about again all also and ask asking do does for how i if in it just know of on please same say saying so something tell telling that the them these thing things this those to us what whether you".split())
 TAKEN_BACK = re.compile(r"\b(?:no|nope|nah|not that|wait|hang on|hold on|actually|sorry|oops|i mean|i meant|never ?mind|forget|cancel|scratch|instead)\b", re.I)
+
+CORRECTS = re.compile(r"\b(?:no|nope|nah|sorry|oops|actually|i mean|i meant|scratch that|never ?mind)\b", re.I)
 
 # Just a name, as in "To Mira." It can't be told from a message, so it only counts as the answer to a question, once the user has said what to send.
 ONLY_A_NAME = re.compile(r"(?:(?:to|for|it's|it is) )?(?!.*\b(?:yes|yeah|no|not|okay|ok|sure|this|that|these|those|it|them|him|her|me|us|one|ones|first|second|third|last|other|on|both|all"
@@ -42,6 +35,8 @@ SAID = re.compile(rf"{PLEASE}(?:what(?:'s| has| did) (?P<says>{WHO}) (?:just |la
 OF_A_TASK = re.compile(rf"{PLEASE}(?:what(?:'s| is) the (?:status|state) (?:of|on)|how(?:'s| is)|where are we (?:on|with)) (?:the|my) (?P<task>[\w'-]+(?: [\w'-]+)*?) task"
                        rf"(?: (?:going|doing|coming along|getting on))?{JUST_NOW}", re.I)
 OF_A_QUESTION = re.compile(r"what(?:'s| is| was) the question (?:about|on) (?:the |my )?(?P<about>(?:(?!and\b)[\w'-]+ ?){1,4})", re.I)
+
+NOT_THEM = "Nothing was sent, because the user named someone else. Never pick another agent for them."
 
 # Whoever these mean, the words don't name them.
 UNNAMED = re.compile(rf"(?:it|its|he|him|his|she|her|they|them|their|you|your|i|me|we|us|our|this|that|these|those|there|here|nobody|(?:{NOUNS})s|(?:every|any|some)(?:one|body|thing)?)\b.*"
@@ -61,12 +56,6 @@ PASS_IT_ON = re.compile(rf"{POLITELY}(?:(?:pass|relay|forward)(?: (?:it|this))?(
 JUST_MESSAGE = re.compile(rf"{POLITELY}(?:message|text) (?P<who>{A_NAME})(?P<what>[.!]?)", re.I)
 # Only a name has a capital: "I want the footer to be blue" isn't for anyone.
 I_WANT_THEM = re.compile(rf"{POLITELY}(?:I want|I'd like|I need) (?P<who>(?-i:[A-Z])(?<!I)[\w'-]+(?: (?!to\b)[\w'-]+){{0,3}}?) (?P<what>to \w.*)", re.I | re.S)
-
-
-def in_line(words): return " ".join(re.findall(r"[\w#'-]+", words.replace("’", "'")))
-
-
-def given(found): return next(filter(None, found.groupdict().values()), "") if found else ""
 
 
 def is_message(words): return bool(MESSAGE.match(in_line(words)))
@@ -119,11 +108,11 @@ def names_in(phrase, side):
 
 def named(words, side):
     """Everyone a message is for that the user named."""
-    words = in_line(words)
-    first = MESSAGE.match(words) or NO_MESSAGE.fullmatch(words)
+    line = in_line(words)
+    first = MESSAGE.match(line) or NO_MESSAGE.fullmatch(line)
     found = names_in(given(first), side)
-    for also in AND_TELL.finditer(words, first.end() if first else 0): found += names_in(given(also), side)
-    return found
+    for also in AND_TELL.finditer(line, first.end() if first else 0): found += names_in(given(also), side)
+    return found + [name for one in depending(words) for name in names_in(one.who, side) if name not in found]
 
 
 def first_named(words, side):
@@ -224,20 +213,68 @@ def only_a_place(words, side):
     return bool(only) and any(side.known(only["name"], kind) for kind in ("device", "environment")) and not side.known(only["name"], "project")
 
 
-def right_name(name, words, side, sent):
+def taken_back(found):
+    """What the user says after "no, sorry", once they have asked for a message; None if they don't take anything back."""
+    line = in_line(" ".join(tell.text for tell in found))
+    back = CORRECTS.search(line)
+    return line[back.end():] if back else None
+
+
+def only_of_a_message(name, found):
+    """Is it only named in what a message says? In "Ask it to help Mira" Mira isn't the one to ask."""
+    first = found[0]
+    return any(says(name, one.after) for one in found) and not says(name, in_line(first.before)) and not any(says(name, one.who) for one in found)
+
+
+def right_name_if(name, words, side, text):
+    """The name for "If the pump is done, tell Mira to stop". Dory likes to write to the agent that the condition is about."""
+    found, bare = depending(words), bare_name(name, side)
+    meant = [one for tell in found for one in names_in(tell.who, side)]
+    if theirs := next((one for one in meant if same(one, name, side)), None): return with_device(name, theirs, side)
+    correction = taken_back(found)
+    if correction and says(bare, correction) or any(letters(one).startswith(letters(bare)) for one in meant): return name
+    if not all(names_in(tell.who, side) for tell in found): return None if only_of_a_message(bare, found) else name     # "Tell it to stop": Dory has to find out who.
+    of_the_condition = speaks_of(text, found[0].before) and not speaks_of(text, found[0].after)
+    return meant[0] if len(meant) == 1 and not of_the_condition and correction is None else None
+
+
+def still_for_them(name, words, before, side):
+    """After "In Orchard.", does "If the pump is done, tell Mira to stop" still say who the message is for?"""
+    return bool(depending(before)) and not named(words, side) and not says(bare_name(name, side), in_line(words))
+
+
+def not_them(words, side):
+    """What Dory is told when it writes to somebody else than the user said."""
+    names = " or ".join(name for tell in depending(words) for name in names_in(tell.who, side))
+    return f"Nothing was sent. The user said it is for {names}, and for nobody else. If you don't know which, ask." if names else NOT_THEM
+
+
+def with_device(name, theirs, side):
+    """The name Dory wrote, on the device that the user gave."""
+    device = side.split(theirs)[1]
+    return f"{name} on {device}" if device and not side.split(name)[1] else name
+
+
+def right_name(name, words, side, sent, text=""):
     """The name a message goes out under. `sent`: how many have gone out for the same words. None if the user named others, and this isn't one of them."""
+    if depending(words): return right_name_if(name, words, side, text)
     meant = named(words, side)
     if not meant: return name
     if reconsidered(words): return name if says(bare_name(name, side), in_line(words)) else None
-    if theirs := next((one for one in meant if same(one, name, side)), None):
-        device = side.split(theirs)[1]
-        return f"{name} on {device}" if device and not side.split(name)[1] else name
+    if theirs := next((one for one in meant if same(one, name, side)), None): return with_device(name, theirs, side)
     if sent < len(meant): return meant[sent]
     return name if letters(name) in letters(words) and not side.known(name, "project") else None
 
 
+def without_who(tell):
+    """ "If the pump is done, tell Mira to stop", as it is written to Mira."""
+    found = PASSED_ON.fullmatch(re.sub(r"^ask\b", "tell", tell.text, flags=re.I))
+    return f"{tell.before}{found['rest']}" if found else None
+
+
 def repeated(text, words):
     """The message itself, when the text of one begins with the request to pass it on; None if it doesn't."""
+    if (own := depending(text)) and len(own) == 1 and depending(words): return without_who(own[0])
     found, asked = PASSED_ON.fullmatch(text), MESSAGE.match(in_line(words))
     if asked and asked["let"] and (short := LET_THEM_KNOW.fullmatch(text)): found = short
     elif not found or not asked or letters(found["let"] or found["told"]) != letters(given(asked)): return None

@@ -24,7 +24,7 @@ work as they do today.
 - `dory_mode.py`: the Dory mode. `profiles/standard.json` holds what Dory is told, `prompts.py` reads such a
   profile, `prompt_folder.py` finds the chosen one, `dory_words.py` holds what the mode knows about wording, `dory_calls.py`
   how Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py`
-  decides when the user is talking, `which.py` asks which of several things is meant, `whom.py` takes the name of an agent
+  decides when the user is talking, `which.py` asks which of several things is meant, `tells.py` finds where a message is asked for, also after a condition, `settles.py` sees such a request through, `whom.py` takes the name of an agent
   from the user's own words, `raw_text.py` finds what Dory wrote that no user should hear, such as marks of its own or a result it made
   up, `several.py` keeps count of who was told when a message is for several agents, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
   what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,

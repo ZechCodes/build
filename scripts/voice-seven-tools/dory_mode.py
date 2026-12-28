@@ -34,6 +34,7 @@ from no_choice import NoChoice, question_in
 from own_words import speaks_of, theirs
 from overheard import LeavesAlone
 from pointing import Pointing
+from settles import SETTLE, Settles
 from several import SHORTLY, Several
 from split_number import JoinsNumbers
 from transcript import words_of
@@ -63,7 +64,6 @@ NOBODY_YET = "I haven't sent that to anyone yet. Who should I tell first?"
 NOT_YET, NOT_FINISHED = "I haven't sent that yet. Should I?", "Sorry, I couldn't finish that."
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
-NOT_THEM = plain({"error": "not_asked", "hint": "Nothing was sent, because the user named someone else. Never pick another agent for them."})
 CUT_OFF = "Nothing was sent or changed, because the user's words stop in the middle. Ask them for the rest."
 SAID = "Said."
 NOT_READABLE = "[Your last reply could not be read, and the user heard nothing. Write it again: plain words for the user, or a call on one line.]"
@@ -150,7 +150,7 @@ def in_words(result):
     return " ".join(filter(None, [W.DONE.get(result.get("status")) if "error" not in result else None, plain(D.for_dory(result))]))
 
 
-class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several):
+class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone, JoinsNumbers, WhoHas, NoChoice, Several, Settles):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
         self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
@@ -845,7 +845,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             return False
         self.note("corrected", why=why)
         r.corrected = why
-        own = {"raw": lambda r: NOT_READABLE, "unsent": self.nobody_told, "asked_what": self.has_said_what}.get(why, lambda r: None)     # Not for a profile to change.
+        own = {"raw": lambda r: NOT_READABLE, "unsent": self.nobody_told, "asked_what": self.has_said_what, "unsettled": lambda r: SETTLE}.get(why, lambda r: None)     # Not for a profile to change.
         self.memory.add("user", own(r) or self.memory.profile.note(why.replace("_", "-")))
         return True
 
@@ -865,6 +865,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         asks = text.endswith("?") or bool(question_in(reply.sayings))   # Another reply would only ask again.
         if self.wants_message(r) and not r.sends and not r.back and not asks: return "unsent"
         if self.left_undone(r, reply): return "unkept"
+        if self.stops_short(r, reply): return "unsettled"
         if r.tried: return None
         if reply.sayings and len(reply.sayings) < 3 and W.PROMISED.search(text): return "promised"
         return "unopened" if D.OPENS.match(r.text) and not asks else None
@@ -879,6 +880,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if self.more_than_true(r, sentence): return "claimed"
         if self.asks_for_nothing(r, sentence): return "unsent"
         if self.asks_for_message(r, sentence): return "asked_what"
+        if self.unsettled(r, sentence): return "unsettled"
         if not self.did_change(r) and not r.by_app and D.claims(sentence) and (
                 D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         if self.unclear.one_too_many(r, sentence): return "asked_again"
@@ -916,7 +918,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
         if not sentence: return
-        given_up = next((why for why in ("gave_up", "unsent", "asked_what") if why in reply.held), None)  # What it says after that belongs to it.
+        given_up = next((why for why in ("gave_up", "unsent", "asked_what", "unsettled") if why in reply.held), None)  # What it says after that belongs to it.
         why = given_up or self.not_to_say(r, sentence)
         if why or sentence.endswith("?"): self.without_promises(r, reply)
         if why:
@@ -1003,15 +1005,17 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         name = str(call.arguments.get("agent", ""))
         if call.name != "send_message" or not name or self.has_the_task(r, name): return
         sent = sum(one.name == "send_message" and one.request is r for one in self.memory.calls)
-        right = whom.right_name(name, self.naming(r, name, str(call.arguments.get("message", ""))), self.side, sent)
+        message = str(call.arguments.get("message", ""))
+        words = self.naming(r, name, message)
+        right = whom.right_name(name, words, self.side, sent, message)
         if right != name: self.note("put_right", what="agent", refused=right is None)
-        if right is None: call.instead = NOT_THEM
+        if right is None: call.instead = plain({"error": "not_asked", "hint": whom.not_them(words, self.side)})
         else: call.arguments = {**call.arguments, "agent": right}
 
     def naming(self, r, name, message=""):
         """The words that say who a message is for: those before, if they only asked for a message and Dory has asked what it should say."""
         asked = r.answers and whom.NO_MESSAGE.fullmatch(whom.in_line(r.before)) and not whom.named(r.text, self.side)
-        if asked: return r.before
+        if asked or r.answers and whom.still_for_them(name, r.text, r.before, self.side): return r.before
         only_who = r.answers and message and theirs(message, r.before) and not speaks_of(message, r.text)
         return whom.in_answer(r.text, name, self.side) if only_who else r.text
 

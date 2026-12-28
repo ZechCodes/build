@@ -2,7 +2,7 @@
 import re
 
 from build_side import letters
-from whom import A_NOTE, LEAD, WHO, in_line
+from tells import A_NOTE, LEAD, WHO, in_line
 
 HESITATION = re.compile(r"(?: (?:um+|uh+|er+|erm))+$")
 # Something always follows these. "Plan A" is a name.

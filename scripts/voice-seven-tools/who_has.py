@@ -5,6 +5,7 @@ Dory names the right one, but would have to look it up first and then asks inste
 import re
 
 import whom
+from tells import A_NOTE, LEAD, SAYING, WHAT
 from build_side import letters, unknown
 from doubt import I_OR_YOU
 from which import in_speech
@@ -13,11 +14,11 @@ NUMBER = r"(?:(?:task|test|number|issue) )*#?\d+"    # "Test" is how "task" is h
 HAS = r"(?:(?:that|who)(?:'s| is| has)? |is )?(?:(?:currently|now) )?(?:(?:working |assigned |busy )?(?:on|to|for|with)|has|have|working|doing)"
 WHOEVER = r"(?:(?:the |an? )?(?:agent|one|person)|who(?:ever)?(?:'s| is| has)?)"
 HOLDER = rf"{WHOEVER} (?:{HAS} )?"
-TO = rf"{whom.LEAD}(?:tell|ask|message|let|(?:send|write|leave) {whom.A_NOTE} to) "
+TO = rf"{LEAD}(?:tell|ask|message|let|(?:send|write|leave) {A_NOTE} to) "
 FOR_WHO_HAS = re.compile(rf"{TO}(?P<who>{HOLDER}{NUMBER}|(?:the )?{NUMBER}(?:'s)? agent)"
-                         rf" (?:know [\w#]|{whom.WHAT}|{whom.SAYING})", re.I)
+                         rf" (?:know [\w#]|{WHAT}|{SAYING})", re.I)
 # What voice can say again just as they said it: "to run the tests", but not "to wait for me".
-TO_DO = re.compile(rf"{whom.LEAD}(?P<verb>ask|tell) (?P<what>(?:not )?to (?:(?!{I_OR_YOU.pattern}).)+)", re.I)
+TO_DO = re.compile(rf"{LEAD}(?P<verb>ask|tell) (?P<what>(?:not )?to (?:(?!{I_OR_YOU.pattern}).)+)", re.I)
 # "Task 212" after "Which agent do you mean?".
 ANSWER = re.compile(rf"\W*(?:(?:yes|no|okay|ok|sorry|i mean|it's|that's)\W+)*(?:to )?(?P<who>{HOLDER}{NUMBER}|(?:the )?(?:(?:task|number|issue) *#?|#)\d+(?:'s)?(?: agent)?|\d{{3,}})(?:,? please)?\W*", re.I)
 WHICH = "Which agent do you mean?"

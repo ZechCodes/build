@@ -242,10 +242,10 @@ Start with `./voice-kit doctor desk`. It never records or prints what you say. T
 | What you see | What to do |
 |---|---|
 | "The chat server isn't there" | Start it. The service notices within a few seconds. |
-| "What hears and what speaks don't start" | See `~/.local/share/build-voice/desk/state/errors.txt`. Often there is too little free memory. |
+| "What hears and what speaks don't start" | Often there is too little free memory. `helpers_failed` in `~/.local/share/build-voice/desk/state/log.jsonl` says which one ended (`ears` hears, `speech` speaks) and its exit code. `errors.txt` beside it has what the service itself couldn't handle. |
 | "Doesn't run" | `systemctl --user start build-voice-desk`, then `systemctl --user status build-voice-desk`. |
 | It isn't ready right after you log in | Wait a minute or two: Nemotron takes 30 to 70 seconds to load. |
 | "Somebody is talking with it" | End the conversation in the app, then try again. |
-| Voice answers slowly | Something else may be using the card or the chat server. |
+| Voice answers slowly | Something else may be using the card or the chat server. The service goes before other work on the processor; the chat server does too if you start it with `systemd-run --user --scope -p CPUWeight=2000` before its command. |
 
 To stop it for now: `systemctl --user stop build-voice-desk`. Build then says that voice isn't running, and everything else in Build goes on.

@@ -116,5 +116,13 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((helpers.names, helpers.devices.text), ([], ""))
         self.assertEqual(helpers.ears.got, struct.pack("<I", NAMES | 2) + b"[]")
 
+    async def test_the_log_can_say_which_program_ended(self):
+        helpers = self.helpers()
+        self.assertEqual(await helpers.gone(), {})
+        helpers.ears = await asyncio.create_subprocess_exec("/usr/bin/sleep", "9")
+        self.addCleanup(helpers.ears.kill)
+        helpers.speech = await asyncio.create_subprocess_exec("/usr/bin/sh", "-c", "sleep .2; exit 3")
+        self.assertEqual(await helpers.gone(), {"speech": 3})
+
 
 if __name__ == "__main__": unittest.main()

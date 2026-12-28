@@ -2,6 +2,7 @@
 from .place import HOME
 
 FIRST = "# Made by voice-kit, for {folder}. `voice-kit remove {id}` takes it away.\n"
+# Voice can't wait: without the weight, other work that fills the processor would leave too little for it to keep up with the user.
 # RestrictSUIDSGID, ProtectHostname and the like are left out: with them, the helpers' own sandbox can't be made.
 TEXT = FIRST + """[Unit]
 Description=Build voice service "{id}"
@@ -18,6 +19,7 @@ UMask=0077
 StandardOutput=null
 StandardError=truncate:{state}/errors.txt
 LimitCORE=0
+CPUWeight=2000
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only

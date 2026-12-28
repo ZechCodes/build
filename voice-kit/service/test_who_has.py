@@ -1,5 +1,6 @@
 import unittest
 
+import dory_mode as M
 from stand_ins import Conversation
 from who_has import ANSWER, digits, number_of
 
@@ -39,8 +40,10 @@ class InAConversation(Conversation):
 
     def sends_slowly(self, sent=QUEUED):
         """Looking something up is quick, but a message may wait for the user."""
+        M.NUDGE = 10   # No "I'm looking that up." before the message is on its way, however busy the computer is.
+
         def send(arguments):
-            self.takes = .8
+            self.takes, M.NUDGE = .8, .4
             return sent
 
         def status(arguments):
@@ -59,11 +62,11 @@ class InAConversation(Conversation):
     async def test_voice_names_the_task_while_it_waits_and_when_it_is_sent(self):
         """A number that was heard wrong is then heard at once."""
         self.replies |= {"on task 212": 'send("Paper Mill", "Run the tests.")', "Tell Paper Mill": 'send("Paper Mill", "Go on.")'}
-        self.sends_slowly()
         for words, waits in ((ASK, "I'm asking Paper Mill, on task 212, to run the tests."),
                              ("Tell whoever is on task 212 not to run the tests.", "I'm telling Paper Mill, on task 212, not to run the tests."),
                              ("Tell the agent on task 212 that I'm out.", "I'm sending that to Paper Mill, on task 212."),
                              ("Ask the agent on task 212 to wait for me.", "I'm sending that to Paper Mill, on task 212.")):
+            self.sends_slowly()
             self.helpers.spoken.clear()
             await self.ask(words)
             self.assertEqual(self.helpers.spoken, [waits, "I've sent that to Paper Mill, on task 212."])

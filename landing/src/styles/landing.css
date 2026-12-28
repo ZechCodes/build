@@ -220,7 +220,7 @@ h2 + p, .decision p { margin-top: 22px; font-size: clamp(17px, 1.4vw, 22px); max
   gap: 18px 24px;
   margin: 0;
 }
-.exchange dd { margin: 0; font-size: clamp(20px, 1.8vw, 30px); line-height: 1.27; letter-spacing: -.04em; }
+.exchange dd { text-wrap: balance; margin: 0; font-size: clamp(20px, 1.8vw, 30px); line-height: 1.27; letter-spacing: -.04em; }
 .exchange dd:nth-of-type(even) { color: var(--copy); }
 .sound { position: relative; isolation: isolate; margin-block: 56px 26px; padding-inline: var(--edge); }
 .sound::before, .sound::after {

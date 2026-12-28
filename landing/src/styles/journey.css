@@ -155,7 +155,7 @@
   left: 50%;
   translate: -50% -50%;
   width: 105vw;
-  height: 34svh;
+  height: 28svh;
   justify-content: space-between;
   z-index: -2;
 }
@@ -166,7 +166,7 @@
   background: linear-gradient(96deg, white, #adfff4 14%, #00be99c2 38%, #007d7266 52%, #e0fff8 87%, white);
   box-shadow: inset -1px -6px 3px #02808177, 1px 3px 4px #0d576b49;
 }
-[data-motion] .conversation .aside { margin: 0 auto; max-width: 85%; font-size: min(1.7svh, 17px); }
+[data-motion] .conversation .aside { position: relative; margin: 0 auto; border-radius: 14px; background: #ffffffde; box-shadow: 0 0 0 7px #ffffffde; max-width: 85%; font-size: min(1.7svh, 17px); }
 
 /* The console rises out of the editor. Only its output is masked. */
 [data-motion] .work-intro { left: min(var(--edge), 7vw); top: 12svh; width: 29vw; }

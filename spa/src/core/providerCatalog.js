@@ -26,7 +26,7 @@ const PROVIDER_FAMILIES = [
   {
     key: "pi",
     genericLabel: "Pi",
-    shortName: "Pi",
+    shortName: "Pi TUI",
     fallbackCarrierId: "pi",
     modeCarrierIds: {},
     requiresInstalled: true,
@@ -53,8 +53,8 @@ function providerFamilyForCarrier(providerId) {
   );
 }
 
-/** What a conversation calls the harness on the other side of it: the family's
- *  one-word name, whichever carrier runs it. A carrier's label says how the
+/** What a conversation calls the harness on the other side of it: its compact
+ *  name. A carrier's label says how the
  *  agent is run ("Claude Code TUI"); a reader is talking to "Claude". */
 export function providerShortName(providerId) {
   return providerFamilyForCarrier(providerId)?.shortName || providerLabel(providerId);

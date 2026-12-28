@@ -7,7 +7,8 @@ describe("the name a conversation knows a harness by", () => {
     ["claude", "Claude"],
     ["codex_app_server", "Codex"],
     ["codex", "Codex"],
-    ["pi", "Pi"],
+    ["pi", "Pi TUI"],
+    ["pi_rpc", "Pi"],
   ])("calls %s %s, whichever carrier runs it", (provider, name) => {
     expect(providerShortName(provider)).toBe(name);
   });

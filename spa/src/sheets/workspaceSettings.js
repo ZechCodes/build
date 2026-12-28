@@ -23,6 +23,7 @@ import { workspaceRecoveryBlocked } from "../core/workspaceModel.js";
 import { confirmAction } from "../core/confirm.js";
 import { notifyError } from "../core/notify.js";
 import { harnessDefaultsPanelHtml, mountHarnessDefaults } from "../core/harnessDefaults.js";
+import { normalizeModelCatalog } from "../core/providerCatalog.js";
 import { forgetWorkspaceDefaults, workspaceDefaultsStorage } from "../core/workspaceDefaults.js";
 import { settingsSheetHtml } from "./settingsSheet.js";
 import { deviceModelsAddress, projectSettingsAddress, watchSettingsRecord, workspaceSettingsAddress } from "../core/settingsRecords.js";
@@ -265,7 +266,7 @@ export function openWorkspaceSettings(workspace, { callRpc, catalog, deviceId = 
     const focused = sheet.ownerDocument.activeElement;
     const defaultsPanel = sheet.querySelector(`[data-harness-defaults="${PREFIX}"]`);
     const focusId = defaultsPanel?.contains(focused) ? focused.id : null;
-    mountHarnessDefaults(sheet, { catalog: offered, prefix: PREFIX, storage: defaultsStorage });
+    mountHarnessDefaults(sheet, { catalog: normalizeModelCatalog(offered, deviceId), prefix: PREFIX, storage: defaultsStorage });
     if (focusId) sheet.querySelector(`#${focusId}`)?.focus();
   }, { owner: opened });
   disposeCatalog = () => catalogRecord.dispose();

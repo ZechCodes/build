@@ -97,7 +97,8 @@ function popupHtml(catalog, choice, defaultChoice, id) {
   const provider = providerFor(catalog, choice.provider, defaultChoice);
   const providers = [defaultOption, ...catalog.providers];
   const models = provider.dynamic
-    ? dynamicModelPickerHtml(provider, choice.model, { id: `${id}-model` })
+    ? `<button type="button" data-agent-picker-model="">Use harness default</button>
+      ${dynamicModelPickerHtml(provider, choice.model, { id: `${id}-model` })}`
     : legacyModelChoices(provider, choice.model);
   return `<div class="project-agent-picker-columns">
     <div class="project-agent-picker-harnesses" role="group" aria-label="Harness">
@@ -262,7 +263,7 @@ export function mountProjectAgentPicker(host, options = {}) {
   }
 
   function selectModel(model) {
-    commit(reconcileAgentChoice({ ...browsing, model }, { modelChanged: model !== browsing.model }));
+    commit(reconcileAgentChoice({ ...browsing, model }, { modelChanged: !model || model !== browsing.model }));
     const provider = providerFor(catalog, choice.provider, defaultChoice);
     if (!supportedEfforts(provider, matchCatalogModel(provider.models, choice.model)).length) return hide(true);
     if (popup.hidden) return;

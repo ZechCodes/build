@@ -102,9 +102,16 @@ it("fits the grouping toggle and Layout beside native controls in the narrowest 
     const header = page.locator("#inbox-header");
     const bounds = await header.boundingBox();
     expect(bounds.width).toBe(272);
-    expect((await header.getByRole("radio", { name: "Group by status" }).boundingBox()).x).toBeGreaterThanOrEqual(84);
+    expect((await header.locator(".inbox-views").boundingBox()).x).toBe(84);
+    expect(await header.locator(".inbox-title").isVisible()).toBe(false);
     const layout = await header.locator("[data-layout-menu]").boundingBox();
     expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+
+    // Without the overlay, the same dock fits the full heading.
+    await changeWindowControls(page, { visible: false });
+    const title = header.getByRole("heading", { name: "Projects" });
+    expect(await title.isVisible()).toBe(true);
+    expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
 
@@ -142,7 +149,7 @@ it("drags empty bars and keeps all controls, their children and portalled menus 
     await (await openCenteredSearch(page)).fill("Docs");
     expect(await searchInput(page).inputValue()).toBe("Docs");
     const drags = await page.evaluate(() => [...document.querySelectorAll(
-      '.toolbar :is(button, a, input, select, textarea), .toolbar :is(button, a) *, .inbox-head button, .inbox-head button *, .rail-head button, .rail-head button *, #inbox-open *, .global-search-dialog, .global-search-dialog *',
+      '.toolbar :is(button, a, input, select, textarea), .toolbar :is(button, a) *, .inbox-views, .inbox-views *, .inbox-head button, .inbox-head button *, .rail-head button, .rail-head button *, #inbox-open *, .global-search-dialog, .global-search-dialog *',
     )].map((element) => ({ tag: element.tagName, drag: getComputedStyle(element).webkitAppRegion })));
     expect(drags.length).toBeGreaterThan(12);
     expect(await page.locator("#conversation-host .rail-head button").count()).toBeGreaterThan(1);
@@ -264,7 +271,7 @@ it("keeps header controls clear of native buttons while the layout changes, and 
         do {
           await new Promise(requestAnimationFrame);
           paddingValues.push(parseFloat(getComputedStyle(document.querySelector(".toolbar")).paddingLeft));
-          for (const element of document.querySelectorAll('.inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
+          for (const element of document.querySelectorAll('.inbox-views input, .inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
             if (rect.width && rect.height && style.visibility === "visible" && rect.left < 84 && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {

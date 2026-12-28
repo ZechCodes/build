@@ -29,9 +29,11 @@ function hosted(extra, firstPaint) {
 it("fills the shell's header in one row and leaves a slot for the layout menu", () => {
   const { host } = hosted();
   expect([...host.children].map((child) => child.id || child.className || Object.keys(child.dataset)[0]))
-    .toEqual(["inbox-title", "inbox-views", "inbox-tool", "inbox-panel inbox-filter-panel", "inbox-tool", "inbox-panel search-stub",
+    .toEqual(["inbox-views", "inbox-title", "inbox-tool", "inbox-panel inbox-filter-panel", "inbox-tool", "inbox-panel search-stub",
       "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
-  expect(host.querySelector(".inbox-title").textContent.trim()).toBe("Inbox");
+  const heading = host.querySelector("h2.inbox-title");
+  expect(heading.textContent).toBe("Inbox");
+  expect(heading.closest("[aria-live], [role=status]")).toBeNull();
   const search = host.querySelector("[data-inbox-search]");
   expect(search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
   expect(calls.mountSearch).toHaveBeenCalledWith(search);
@@ -175,7 +177,9 @@ it("closes its panels when the Inbox is no longer shown", () => {
 it("switches grouping directly, keeping the title, focus and filters in place", () => {
   const { header, host } = hosted();
   const button = host.querySelector("[data-inbox-filter-open]");
-  const views = button.previousElementSibling;
+  const views = host.firstElementChild;
+  const heading = views.nextElementSibling;
+  expect(heading.nextElementSibling).toBe(button);
   expect(views.getAttribute("role")).toBe("radiogroup");
   const radios = [...views.querySelectorAll('input[type="radio"]')];
   expect(radios.map((radio) => radio.title)).toEqual(["Group by status", "Group by project"]);
@@ -193,7 +197,7 @@ it("switches grouping directly, keeping the title, focus and filters in place", 
   expect(panel().hidden).toBe(true);
   expect(project.checked).toBe(true);
   expect(status.checked).toBe(false);
-  expect(host.querySelector(".inbox-title").textContent).toBe("Inbox");
+  expect(heading.textContent).toBe("Projects");
   expect(button.querySelector(".inbox-filter-count").hidden).toBe(true);
   button.click();
   panel().querySelector("[data-inbox-filter-reset]").click();
@@ -203,6 +207,7 @@ it("switches grouping directly, keeping the title, focus and filters in place", 
 
 it("offers New workspace on the first paint if grouping by Project supports it", () => {
   const { host } = hosted({}, { face: "projects", workspace: true });
+  expect(host.querySelector("h2.inbox-title").textContent).toBe("Projects");
   expect(host.querySelector(".inbox-views :checked").value).toBe("projects");
   const add = host.querySelector("#inbox-add button");
   const workspace = host.querySelector('[role="menu"] [data-inbox-create="workspace"]');

@@ -124,6 +124,7 @@ it("restores the selected grouping and list after a reload", async () => {
     await page.reload();
     await mountInboxLayout(page, basePath);
     expect(await page.getByRole("radio", { name: "Group by project" }).isChecked()).toBe(true);
+    expect(await page.locator("#inbox-header").getByRole("heading", { name: "Projects", level: 2 }).isVisible()).toBe(true);
     expect(await page.locator("#inbox-list").getAttribute("data-view")).toBe("projects");
     await disposeInboxLayout(page);
   }, { width: 1440, height: 820 });

@@ -130,9 +130,9 @@
   padding-left: 3.59cqw;
   color: #1a1a1a;
 }
-.stream + .stream { top: 16cqw; height: 15cqw; }
-.stream:last-child { top: 31cqw; }
-.stream b { display: block; font-weight: 700; margin-bottom: .55cqw; }
+.stream + .stream { top: 16.7cqw; height: 15cqw; }
+.stream:last-child { top: 31.7cqw; }
+.stream b { display: block; font-weight: 700; margin-bottom: .4cqw; }
 .composer {
   bottom: 0;
   height: 34.872cqw;
@@ -219,3 +219,57 @@
   [data-routing] .arrival { left: 5.64%; top: 37.8%; width: 88.7%; height: 9.4%; }
   .arrival:last-child { top: 47.2%; }
 }
+
+/* Reveal the real rows in order, with the rest of the list pushed down.
+   Each layer samples the same already-loaded dashboard as the picture. */
+.dashboard { position: relative; container-type: inline-size; }
+.task-list, .task-list div { position: absolute; inset: 0; }
+.task-list {
+  --first: 32.3%;
+  --height: 7.8%;
+  clip-path: inset(var(--first) 2.3% 5.7% 36.2%);
+  background: #f4f4f4;
+}
+.task-list div {
+  background: url("/landing/generated/app/dashboard.webp") center / 100% 100%;
+  clip-path: inset(calc(var(--first) + 2 * var(--height)) 0 5.7%);
+}
+.task-list div:first-child { z-index: 1; clip-path: inset(var(--first) 0 calc(100% - var(--first) - var(--height))); }
+.task-list div:nth-child(2) { clip-path: inset(calc(var(--first) + var(--height)) 0 calc(100% - var(--first) - 2 * var(--height))); }
+.active-count:not([hidden]) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: 24.94%;
+  left: 50.32%;
+  width: 1.3cqw;
+  height: 1.3cqw;
+  border-radius: 50%;
+  background: #f4f4f4;
+  color: #666;
+  font: 400 .93cqw/1 Inter, sans-serif;
+  translate: -50% -50%;
+}
+@media (max-width: 760px) {
+  .task-list {
+    --first: 37.8%;
+    --height: 9.38%;
+    clip-path: inset(var(--first) 5.64% 7.5%);
+  }
+  .task-list div:last-child { clip-path: inset(calc(var(--first) + 2 * var(--height)) 0 7.5%); }
+  .task-list div { background-image: url("/landing/generated/app/dashboard-phone.webp"); }
+  .active-count:not([hidden]) { left: 48.46%; top: 29%; width: 4cqw; height: 4cqw; font-size: 3.07cqw; }
+  .morning-control { right: -4vw; bottom: -6px; }
+}
+.tasks:has(.steps label:last-child :checked) .arrival { display: none; }
+[data-waiting] .assignments { opacity: 0; }
+[data-waiting]:not([data-near]) .composer { display: none; }
+[data-waiting] .performance {
+  position: absolute;
+  display: block;
+  inset: 23% 0 0;
+  border-radius: 0 0 3.6cqw 3.6cqw;
+  background: white;
+  overflow: hidden;
+}
+[data-waiting] :is(.outgoing,.reply,.composer i) { visibility: hidden; }

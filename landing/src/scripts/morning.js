@@ -27,6 +27,7 @@ function conversation() {
   }
 
   function start() {
+    delete scene.dataset.waiting;
     scene.dataset.playing = "";
     const chat = panel.getBoundingClientRect();
     animate(find(".terrain"), { transform: ["translate(-5%, 5%) rotate(4deg)", "none"] }, 0, 5600);
@@ -72,22 +73,32 @@ function routes() {
   const paths = all(".route > svg path");
   const cards = all(".carrier");
   const screens = find(".tasks .screens");
+  const dashboard = find(".dashboard");
+  const taskList = document.createElement("div");
+  taskList.className = "task-list";
+  taskList.setAttribute("aria-hidden", "true");
+  const slices = [0, 1, 2].map(() => taskList.appendChild(document.createElement("div")));
+  const count = document.createElement("span");
+  count.className = "active-count";
+  count.setAttribute("aria-hidden", "true");
+  dashboard.append(taskList, count);
   const rows = list.map(() => {
     const row = document.createElement("div");
     row.className = "arrival";
     row.setAttribute("aria-hidden", "true");
     return screens.appendChild(row);
   });
-  let lengths, from, to;
+  let lengths, from, to, previous;
 
   function measure() {
+    previous = undefined;
     scene.dataset.routing = "";
     const root = scene.getBoundingClientRect();
     const chat = panel.getBoundingClientRect();
     const lane = root.width - (root.width > 760 ? root.width * .19 : 30);
     const target = rows[1].getBoundingClientRect();
     from = scrollY + chat.bottom - innerHeight * .63;
-    to = scrollY + target.bottom - innerHeight * .67;
+    to = scrollY + target.bottom - innerHeight * .52;
     lengths = paths.map((path, i) => {
       const a = list[i].getBoundingClientRect();
       const b = rows[i].getBoundingClientRect();
@@ -97,13 +108,31 @@ function routes() {
       const endY = b.top - root.top + b.height / 2;
       const bend = (endY - y) * .25;
       const midX = lane - (1 - i) * (root.width > 760 ? 40 : 8);
-      path.setAttribute("d", `M${x} ${y} C${x} ${y + bend} ${midX} ${y} ${midX} ${y + bend}
-        L${midX} ${endY - bend} C${midX} ${endY} ${endX + 130} ${endY - 110} ${endX} ${endY}`);
+      const underChat = Math.max(y + 90, chat.bottom - root.top + 55);
+      const stem = root.width > 760 ? x + 95 : midX;
+      path.setAttribute("d", `M${x} ${y} C${stem} ${y} ${stem} ${underChat} ${stem} ${underChat}
+        C${stem} ${underChat + 75} ${midX} ${underChat} ${midX} ${underChat + 125}
+        C${midX} ${endY + 25} ${endX + bend} ${endY - 100} ${endX} ${endY}`);
       return path.getTotalLength();
     });
   }
 
   function draw(progress) {
+    progress = Math.min(1, Math.max(0, progress));
+    if (progress === previous) return;
+    previous = progress;
+    const arrivals = [0, 1].map(i => Math.min(1, Math.max(0, (progress * 1.4 - i * .18 - .89) * 6)));
+    const [first, second] = arrivals;
+    slices.forEach((slice, i) => {
+      const distance = i === 0 ? first - 1 : first + second - 2;
+      slice.style.transform = `translateY(calc(var(--height) * ${distance}))`;
+    });
+    const active = 5 + Math.round(first) + Math.round(second);
+    if (count.textContent !== String(active)) count.textContent = String(active);
+    const pulse = Math.sin((first + second) * Math.PI) ** 2;
+    count.style.transform = `scale(${1 + pulse * .55})`;
+    count.style.backgroundColor = pulse > .1 ? "#5cffce" : "#f4f4f4";
+    taskList.hidden = count.hidden = progress === 0 || second === 1;
     paths.forEach((path, i) => {
       const p = Math.max(0, Math.min(1, progress * 1.4 - i * .18));
       const point = path.getPointAtLength(p * lengths[i]);
@@ -125,6 +154,7 @@ function mount() {
   const { signal } = events;
   const chat = conversation();
   const route = routes();
+  scene.dataset.waiting = "";
   let elapsed = 0;
   let last;
   let frame;
@@ -138,6 +168,7 @@ function mount() {
     complete = true;
     delete scene.dataset.playing;
     delete scene.dataset.paused;
+    delete scene.dataset.waiting;
     scene.dataset.complete = "";
     control.setAttribute("aria-label", "Replay morning example");
   }
@@ -176,9 +207,10 @@ function mount() {
   const resize = new ResizeObserver(() => { route.measure(); scroll(); });
   resize.observe(scene);
   const observer = new IntersectionObserver(([entry]) => {
-    visible = entry.intersectionRatio >= .45;
+    if (entry.isIntersecting) scene.dataset.near = "";
+    visible = entry.isIntersecting && entry.intersectionRect.height >= Math.min(entry.boundingClientRect.height * .77, innerHeight * .75);
     sync();
-  }, { threshold: .45 });
+  }, { threshold: [0, .2, .3, .4, .5, .6, .7, .78, .9, 1] });
   observer.observe(panel);
   control.addEventListener("click", () => {
     if (complete) {
@@ -202,8 +234,9 @@ function mount() {
     observer.disconnect();
     control.hidden = true;
     delete scene.dataset.routing;
+    delete scene.dataset.near;
     delete scene.dataset.complete;
-    all(".arrival").forEach(el => el.remove());
+    all(".arrival, .task-list, .active-count").forEach(el => el.remove());
   };
 }
 

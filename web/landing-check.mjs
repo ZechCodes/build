@@ -90,7 +90,11 @@ async function checkDispatch() {
   assert.equal(await draft.textContent(), paused);
   await resume.press("Enter");
   await page.waitForFunction(text => document.querySelector(".draft").textContent !== text, paused);
+  const count = page.locator(".active-count");
+  assert.equal(await count.count(), 1);
+  assert.equal(await count.textContent(), "5");
   await showExample(page.locator(".tasks"));
+  assert.equal(await count.textContent(), "7");
   await page.getByRole("button", { name: "Replay morning example" }).waitFor({ state: "attached" });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator(".morning-control").waitFor({ state: "hidden" });

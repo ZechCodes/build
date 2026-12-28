@@ -29,24 +29,11 @@ function conversation() {
   function start() {
     delete scene.dataset.waiting;
     scene.dataset.playing = "";
-    const chat = panel.getBoundingClientRect();
-    animate(find(".terrain"), { transform: ["translate(-5%, 5%) rotate(4deg)", "none"] }, 0, 5700);
-    animate(panel, { transform: ["perspective(1200px) rotateY(-9deg) translateY(16px)", "none"] }, 0, 2080);
     animate(find(".composer i"), { transform: ["scale(.6)", "scale(1.55)"], opacity: [0, 1, 0] }, 1360, 440);
     animate(find(".composer"), { transform: ["none", "translateY(45%)"], opacity: [1, 0] }, 1540, 260);
     animate(find(".outgoing"), { transform: ["translateY(269%) scale(.90)", "none"], opacity: [0, 1, 1] }, 1550, 550);
     animate(find(".reply"), { transform: ["translateY(18px)", "none"], opacity: [0, 1] }, 2120, 350);
-    all(".assignments li").forEach((el, i) => {
-      const rect = el.getBoundingClientRect();
-      const x = chat.left + chat.width / 2 - rect.left - rect.width / 2;
-      const y = chat.top + chat.height * (.66 + i * .11) - rect.top - rect.height / 2;
-      animate(el, [
-        { transform: `translate(${x}px, ${y}px) scale(.5)`, opacity: 0 },
-        { transform: `translate(${x * .58}px, ${y * .58 - 20}px) scale(.85)`, opacity: 1, offset: .38 },
-        { transform: "translate(0,-3px) scale(1.02)", opacity: 1, offset: .85 },
-        { transform: "none", opacity: 1 },
-      ], starts[i + 1] + 570, 780, "cubic-bezier(.25,.6,.32,1)");
-    });
+    animate(find(".bevel"), { opacity: [1, .82, 1] }, 0, 5050);
   }
 
   function type(time) {
@@ -66,13 +53,21 @@ function conversation() {
   return { start, type, animations };
 }
 
-// Carry the two agent marks from the assignments to the actual dashboard
-// rows. Measure once per layout change, never in the per-frame loop.
-function routes() {
-  const list = all(".assignments i");
-  const paths = all(".route > svg path");
-  const cards = all(".carrier");
-  const screens = find(".tasks .screens");
+const stage = find(".stage");
+const overview = find(".overview");
+const intro = find(".intro");
+const clamp = value => Math.min(1, Math.max(0, value));
+function ease(value, start, end) {
+  const t = clamp((value - start) / (end - start));
+  return t * t * (3 - 2 * t);
+}
+
+// Coordinates are stage fractions. Project each plane about its own centre
+// so even on narrow phones the two task titles occupy separate lanes.
+function camera() {
+  const windows = all(".portal i");
+  const tasks = all(".assignments li");
+  const sky = find(".sky img");
   const dashboard = find(".dashboard");
   const taskList = document.createElement("div");
   taskList.className = "task-list";
@@ -82,47 +77,82 @@ function routes() {
   count.className = "active-count";
   count.setAttribute("aria-hidden", "true");
   dashboard.append(taskList, count);
-  const rows = list.map(() => {
-    const row = document.createElement("div");
-    row.className = "arrival";
-    row.setAttribute("aria-hidden", "true");
-    return screens.appendChild(row);
-  });
-  let lengths, from, to, previous;
+  let w, h, phone, start, travel, endX, endY, rowHeight, previous;
 
   function measure() {
     previous = undefined;
-    scene.dataset.routing = "";
-    const root = scene.getBoundingClientRect();
-    const chat = panel.getBoundingClientRect();
-    const lane = root.width - (root.width > 760 ? root.width * .19 : 30);
-    const target = rows[1].getBoundingClientRect();
-    from = scrollY + chat.bottom - innerHeight * .63;
-    to = scrollY + target.bottom - innerHeight * .52;
-    lengths = paths.map((path, i) => {
-      const a = list[i].getBoundingClientRect();
-      const b = rows[i].getBoundingClientRect();
-      const x = a.left - root.left + a.width / 2;
-      const y = a.top - root.top + a.height / 2;
-      const endX = b.left - root.left + 25;
-      const endY = b.top - root.top + b.height / 2;
-      const bend = (endY - y) * .25;
-      const midX = lane - (1 - i) * (root.width > 760 ? 40 : 8);
-      const underChat = Math.max(y + 90, chat.bottom - root.top + 55);
-      const stem = root.width > 760 ? x + 95 : midX;
-      path.setAttribute("d", `M${x} ${y} C${stem} ${y} ${stem} ${underChat} ${stem} ${underChat}
-        C${stem} ${underChat + 75} ${midX} ${underChat} ${midX} ${underChat + 125}
-        C${midX} ${endY + 25} ${endX + bend} ${endY - 100} ${endX} ${endY}`);
-      return path.getTotalLength();
-    });
+    w = stage.clientWidth;
+    h = stage.clientHeight;
+    phone = w <= 760;
+    start = scrollY + scene.getBoundingClientRect().top;
+    travel = scene.offsetHeight - h;
+    // Anchors from the 1290x780 and 390x650 captures, before projection.
+    const width = dashboard.offsetWidth;
+    const height = dashboard.offsetHeight;
+    const top = find(".tasks").offsetTop + find(".tasks .screens").offsetTop;
+    endX = phone ? 0 : (width / w) * .17;
+    endY = (top + height * (phone ? .425 : .362)) / h - .5;
+    rowHeight = height * (phone ? .094 : .078) / h;
   }
 
-  function draw(progress) {
-    progress = Math.min(1, Math.max(0, progress));
-    if (progress === previous) return;
-    previous = progress;
-    const arrivals = [0, 1].map(i => Math.min(1, Math.max(0, (progress * 1.4 - i * .18 - .89) * 6)));
+  function pose(el, x, y, scale, yaw, pitch, roll, opacity) {
+    el.style.opacity = opacity;
+    if (!opacity) return;
+    el.style.transform = `translate3d(${w * x}px,${h * y}px,0)
+      perspective(${Math.max(780, w * 1.15)}px) scale(${scale})
+      rotateZ(${roll}deg) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
+  }
+
+  function draw(p) {
+    if (p === previous) return;
+    previous = p;
+    const enter = ease(p, -.36, 0);
+    const depart = ease(p, .22, .46);
+    const reveal = ease(p, .59, .87);
+    const introAlpha = 1 - ease(p, .16, .32);
+    const overviewAlpha = ease(p, .59, .735);
+    intro.style.transform = `translateX(${-65 * (1 - introAlpha)}%)`;
+    intro.style.opacity = control.style.opacity = introAlpha;
+    control.style.pointerEvents = introAlpha ? "auto" : "none";
+    panel.style.pointerEvents = p < .3 ? "auto" : "none";
+    overview.style.pointerEvents = p >= .88 ? "auto" : "none";
+
+    // The vault stays behind all the panes while its reflections pass
+    // the viewer in sequence. At the reading positions type is front-on.
+    const dive = ease(p, .15, .91);
+    sky.style.transform = `scale(${1.06 + .42 * dive}) translateX(${2 - dive * 5}%)`;
+    windows.forEach((el, i) => {
+      const fly = ease(p, .12 + i * .14, .56 + i * .14);
+      const side = i === 1 ? -1 : 1;
+      pose(el, side * (fly - .5) * .14, 0, .28 + 2.12 * fly, side * (42 - fly * 62),
+        -12 + fly * 24, side * (16 - fly * 20), Math.sin(Math.PI * fly) * .85);
+    });
+    pose(panel, (phone ? 0 : .215) + (1 - enter) * .09 + (phone ? -1 : 1) * depart * .98,
+      (phone ? .145 : 0) - depart * .24, .64 + .36 * enter + .95 * depart,
+      -44 * (1 - enter) + (phone ? -1 : 1) * 68 * depart, 12 * (1 - enter) + 16 * depart,
+      -8 * (1 - enter) - 13 * depart, 1 - ease(p, .33, .445));
+    panel.style.setProperty("--shine", `${108 - 95 * enter + 90 * depart}%`);
+    pose(overview, -.15 * (1 - reveal), .09 * (1 - reveal), .36 + .64 * reveal,
+      48 * (1 - reveal), -13 * (1 - reveal), 7 * (1 - reveal), overviewAlpha);
+
+    const arrivals = [ease(p, .79, .875), ease(p, .875, .96)];
+    tasks.forEach((el, i) => {
+      const sign = i === 0 ? -1 : 1;
+      const open = ease(p, .276 + i * .059, .503 + i * .048);
+      const dock = ease(p, .615 + i * .016, .855 + i * .073);
+      const spread = phone ? .091 : .145;
+      const x = sign * ((1 - open) * .62 + (phone ? 0 : .093));
+      const y = sign * (spread + .14 * (1 - open));
+      const scale = .56 + .44 * open;
+      const alpha = ease(p, .28 + i * .074, .38 + i * .074) * (1 - arrivals[i]);
+      pose(el, x * (1 - dock) + endX * dock, y * (1 - dock) + (endY + rowHeight * i) * dock,
+        scale * (1 - dock) + (phone ? .88 : .52) * dock,
+        sign * (60 * (1 - open) - 25 * Math.sin(dock * Math.PI)), sign * 38 * (1 - open),
+        sign * (10 * (1 - open) - 6 * Math.sin(dock * Math.PI)), alpha);
+      el.style.setProperty("--shine", `${112 - open * 99 + dock * 80}%`);
+    });
     const [first, second] = arrivals;
+    taskList.hidden = count.hidden = !overviewAlpha || second === 1;
     slices.forEach((slice, i) => {
       const distance = i === 0 ? first - 1 : first + second - 2;
       slice.style.transform = `translateY(calc(var(--height) * ${distance}))`;
@@ -132,28 +162,25 @@ function routes() {
     const pulse = Math.sin((first + second) * Math.PI) ** 2;
     count.style.transform = `scale(${1 + pulse * .55})`;
     count.style.backgroundColor = pulse > .1 ? "#5cffce" : "#f4f4f4";
-    taskList.hidden = count.hidden = progress === 0 || second === 1;
-    paths.forEach((path, i) => {
-      const p = Math.max(0, Math.min(1, progress * 1.4 - i * .18));
-      const point = path.getPointAtLength(p * lengths[i]);
-      const opacity = Math.min(1, p * 14, (1 - p) * 12);
-      path.style.strokeDasharray = `0 ${Math.max(0, p - .21)} ${Math.min(p, .21)} 1`;
-      path.style.opacity = opacity * .6;
-      cards[i].style.opacity = opacity;
-      cards[i].style.transform = `translate(${point.x}px,${point.y}px) translate(-50%,-50%) scale(${.7 + opacity * .3})`;
-      const flash = Math.max(0, (progress * 1.4 - i * .18 - .91) / .3);
-      rows[i].style.opacity = Math.max(0, Math.min(1, flash * 6, (1 - flash) * 2));
-      rows[i].style.transform = `scaleX(${Math.min(1, flash * 3)})`;
-    });
+    scene.toggleAttribute("data-docked", p >= .96);
   }
-  return { measure, draw, progress: () => (scrollY - from) / (to - from) };
+  function jump(position) {
+    window.scrollTo({ top: start + travel * position, behavior: "instant" });
+  }
+  function clear() {
+    for (const el of [intro, overview, panel, sky, ...windows, ...tasks, control]) el.removeAttribute("style");
+    taskList.remove();
+    count.remove();
+  }
+  return { measure, draw, jump, clear, progress: () => Math.min(1, Math.max(-.4, (scrollY - start) / travel)) };
 }
 
 function mount() {
   const events = new AbortController();
   const { signal } = events;
   const chat = conversation();
-  const route = routes();
+  scene.dataset.motion = "";
+  const route = camera();
   scene.dataset.waiting = "";
   let frame;
   let visible = false;
@@ -174,8 +201,8 @@ function mount() {
   function tick() {
     // Type to the animation clock. A resize or visibility threshold crossing
     // must never let an assignment leave before its reply has been written.
-    const elapsed = chat.animations[0].currentTime ?? 0;
-    if (elapsed >= 5700) return finish();
+    const elapsed = chat.animations.at(-1).currentTime ?? 0;
+    if (elapsed >= 5050) return finish();
     chat.type(elapsed);
     frame = requestAnimationFrame(tick);
   }
@@ -198,22 +225,30 @@ function mount() {
   }
 
   function scroll() {
-    if (!scene.hasAttribute("data-routing")) return;
     const progress = route.progress();
-    if (progress > .09 && !complete && !paused) {
+    if (progress >= .22 && !complete) {
+      paused = false;
       control.hidden = false;
       finish();
     }
     route.draw(progress);
   }
-  const resize = new ResizeObserver(() => { route.measure(); scroll(); });
-  resize.observe(scene);
+  const layout = () => { route.measure(); scroll(); };
+  const resize = new ResizeObserver(layout);
+  resize.observe(stage);
+  resize.observe(find(".tasks"));
+  layout();
   const observer = new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting) scene.dataset.near = "";
-    visible = entry.isIntersecting && entry.intersectionRect.height >= Math.min(entry.boundingClientRect.height * .77, innerHeight * .75);
+    visible = entry.intersectionRatio >= .86;
     sync();
-  }, { threshold: [0, .2, .3, .4, .5, .6, .7, .78, .9, 1] });
-  observer.observe(panel);
+  }, { threshold: [0, .86] });
+  observer.observe(stage);
+  // A keyboard user can enter either surface without having to scrub.
+  scene.addEventListener("focusin", event => {
+    if (overview.contains(event.target) && route.progress() < .96) route.jump(1);
+    else if (find(".brief").contains(event.target) && route.progress() > .15) route.jump(0);
+  }, { signal });
   control.addEventListener("click", () => {
     if (complete) {
       complete = false;
@@ -234,22 +269,25 @@ function mount() {
     resize.disconnect();
     observer.disconnect();
     control.hidden = true;
-    delete scene.dataset.routing;
+    delete scene.dataset.motion;
+    delete scene.dataset.docked;
     delete scene.dataset.near;
     delete scene.dataset.complete;
-    all(".arrival, .task-list, .active-count").forEach(el => el.remove());
+    route.clear();
   };
 }
 
+const cramped = matchMedia("(max-height: 649px), (max-width: 319px)");
 let dispose;
 function preferences() {
-  if (quiet.matches || connection?.saveData) {
+  if (cramped.matches || quiet.matches || connection?.saveData) {
     dispose?.();
     dispose = undefined;
   } else if (!dispose) {
     dispose = mount();
   }
 }
+cramped.addEventListener("change", preferences);
 quiet.addEventListener("change", preferences);
 connection?.addEventListener("change", preferences);
 preferences();

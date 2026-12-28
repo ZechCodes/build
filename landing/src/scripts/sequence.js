@@ -4,6 +4,7 @@ const connection = navigator.connection;
 const readingTime = 3600;
 
 function playOnce(group) {
+  const dispatch = group.closest(".dispatch");
   const steps = [...group.querySelectorAll("input")];
   const events = new AbortController();
   const { signal } = events;
@@ -14,6 +15,7 @@ function playOnce(group) {
     clearTimeout(timer);
     observer.disconnect();
     events.abort();
+    dock?.disconnect();
   }
 
   function advance() {
@@ -25,6 +27,7 @@ function playOnce(group) {
   function schedule() {
     clearTimeout(timer);
     if (steps.at(-1).checked || still.matches || connection?.saveData) return stop();
+    if (dispatch?.hasAttribute("data-motion") && !dispatch.hasAttribute("data-docked")) return;
     if (visible && !document.hidden) timer = setTimeout(advance, readingTime);
   }
 
@@ -34,6 +37,8 @@ function playOnce(group) {
     visible = entry.intersectionRatio >= 0.4;
     schedule();
   }, { threshold: 0.4 });
+  const dock = dispatch && new MutationObserver(schedule);
+  dock?.observe(dispatch, { attributes: true, attributeFilter: ["data-docked", "data-motion"] });
   observer.observe(group);
   for (const type of ["click", "keydown", "focusin"]) {
     document.addEventListener(type, event => {

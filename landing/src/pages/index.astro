@@ -70,15 +70,17 @@ const repositoryTitle = "Build’s source code on GitHub";
       </section>
 
       <div class="dispatch">
-        <Morning />
-        <section class="overview wrap" aria-labelledby="tasks">
-          <h2 id="tasks">See who’s doing what.</h2>
-          <p>Follow both agents in Tasks. Search or filter by status, assignee or label. When a change is ready for review, it turns up in your Inbox.</p>
-          <Sequence name="tasks" legend="Watch task 208 move to review" frames={[
-            { name: "dashboard", label: "Working", alt: "Trailhead Tasks. Codex is saving map tiles and Claude Code is testing without Wi-Fi." },
-            { name: "dashboard-review", label: "Ready for review", alt: "Save maps for offline use is now in review. The Needs you count has gone up by one." },
-          ]} />
-        </section>
+        <div class="stage">
+          <Morning />
+          <section class="overview wrap" aria-labelledby="tasks">
+            <h2 id="tasks">See who’s doing what.</h2>
+            <p>Follow both agents in Tasks. Search or filter by status, assignee or label. When a change is ready for review, it turns up in your Inbox.</p>
+            <Sequence name="tasks" legend="Watch task 208 move to review" frames={[
+              { name: "dashboard", label: "Working", alt: "Trailhead Tasks. Codex is saving map tiles and Claude Code is testing without Wi-Fi." },
+              { name: "dashboard-review", label: "Ready for review", alt: "Save maps for offline use is now in review. The Needs you count has gone up by one." },
+            ]} />
+          </section>
+        </div>
       </div>
 
       <section class="walk" aria-labelledby="away">

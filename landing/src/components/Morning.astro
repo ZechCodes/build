@@ -9,6 +9,12 @@ const tasks = [
   { number: 209, title: "Test in airplane mode", agent: "Claude Code", mark: claude },
 ];
 ---
+<div class="sky" aria-hidden="true">
+  <img src="/landing/generated/app/atrium.webp" loading="lazy" fetchpriority="low" alt="" width="1672" height="941" />
+</div>
+<div class="portal" aria-hidden="true">
+  {[0,1,2].map(() => <i></i>)}
+</div>
 <section class="brief wrap" aria-labelledby="request">
   <div class="intro">
     <small>Morning</small>
@@ -16,25 +22,11 @@ const tasks = [
     <p>You’re building a hiking app. Ask your project agent to make maps work offline. It splits the work into tasks and assigns an agent to each one.</p>
   </div>
   <div class="timber">
-    <svg class="terrain" aria-hidden="true" viewBox="0 0 900 700" fill="none">
-      <defs>
-        <linearGradient id="ridge" x2=".8" y2=".45">
-          <stop stop-color="#7dbccc" stop-opacity="0"/>
-          <stop offset=".23" stop-color="#63bda6"/>
-          <stop offset=".5" stop-color="#fff"/>
-          <stop offset=".86" stop-color="#42c8ac"/>
-          <stop offset="1" stop-color="#8ccfbe" stop-opacity="0"/>
-        </linearGradient>
-      </defs>
-      <g stroke="url(#ridge)">
-        {Array.from({length: 32}, (_, i) =>
-          <path d={`M-30 ${355+i*10} C${235+i*6} ${725-i*12} 235 ${75+i*5} 475 ${250+i*9} S${686+i*4} ${95+i*3} 960 ${70+i*12}`} />
-        )}
-      </g>
-    </svg>
     <div class="glass">
-      <Capture name="project" alt="In Trailhead, you ask to let hikers save a map before they lose signal. The project agent assigns the map to Codex and airplane mode tests to Claude Code." />
-      <div class="performance" aria-hidden="true">
+      <span class="bevel" aria-hidden="true"></span>
+      <div class="face">
+        <Capture name="project" alt="In Trailhead, you ask to let hikers save a map before they lose signal. The project agent assigns the map to Codex and airplane mode tests to Claude Code." />
+        <div class="performance" aria-hidden="true">
         <div class="outgoing"></div>
         <div class="reply">
           <div class="stream"></div>
@@ -42,6 +34,7 @@ const tasks = [
           <div class="stream"></div>
         </div>
         <div class="composer"><div class="draft"></div><i></i></div>
+      </div>
       </div>
     </div>
     <button hidden class="morning-control" type="button" aria-label="Pause morning example">
@@ -55,19 +48,13 @@ const tasks = [
   <ol class="assignments">
     {tasks.map(({number, title, agent, mark}) =>
       <li>
-        <span>#{number}</span>{title}<b>{agent}</b>
-        <i aria-hidden="true" set:html={mark} />
+        <span class="bevel" aria-hidden="true"></span>
+        <div class="task-face">
+          <i aria-hidden="true" set:html={mark} />
+          <div><span>#{number}</span> {title}<b>{agent}</b></div>
+        </div>
       </li>
     )}
   </ol>
 </section>
-<div class="route" aria-hidden="true">
-  <svg width="100%" height="100%" fill="none">
-    {tasks.map(() => <path pathLength="1" />)}
-  </svg>
-  {tasks.map(({mark,number}) =>
-    <div class="carrier"><i set:html={mark} /><span>#{number}</span></div>
-  )}
-</div>
-
 <script src="../scripts/morning.js"></script>

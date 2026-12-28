@@ -79,8 +79,19 @@ async function showExample(group) {
 async function checkDispatch() {
   const { page, errors } = await open(390);
   const control = page.getByRole("button", { name: "Pause morning example" });
-  await showExample(page.locator(".timber"));
+  const travel = async progress => {
+    await page.locator(".dispatch").evaluate((scene, position) => {
+      const stage = scene.querySelector(".stage");
+      if (!stage || getComputedStyle(stage).position !== "sticky") throw Error("Expected scroll-driven stage");
+      scrollTo(0, scrollY + scene.getBoundingClientRect().top + position * (scene.offsetHeight - stage.offsetHeight));
+    }, progress);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  await travel(0);
   await control.waitFor({ timeout: 2000 });
+  const button = await control.boundingBox();
+  const chat = await page.locator(".glass").boundingBox();
+  assert.ok(button.y + button.height < chat.y || button.x + button.width < chat.x);
   await control.press("Space");
   const resume = page.getByRole("button", { name: "Resume morning example" });
   await resume.waitFor();
@@ -100,7 +111,11 @@ async function checkDispatch() {
   const count = page.locator(".active-count");
   assert.equal(await count.count(), 1);
   assert.equal(await count.textContent(), "5");
-  await showExample(page.locator(".tasks"));
+  await travel(.54);
+  const [first, second] = await Promise.all((await page.locator(".assignments li").all()).map(row => row.boundingBox()));
+  assert.ok(first.y + first.height < second.y, "the sheets must never cover each other");
+  assert.ok(await page.locator(".composer").isHidden());
+  await travel(1);
   assert.equal(await count.textContent(), "7");
   await page.getByRole("button", { name: "Replay morning example" }).waitFor({ state: "attached" });
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -207,6 +222,7 @@ async function checkPoster(mode) {
   assert.ok(await page.locator("#privacy-summary p").first().isVisible());
   await page.locator(".morning-control").waitFor({ state: "hidden" });
   assert.equal(await page.locator(".dispatch[data-playing]").count(), 0);
+  assert.equal(await page.locator(".dispatch[data-motion]").count(), 0);
   assert.deepEqual(media, ["day-phone.webp"], mode);
   assert.ok(await page.locator(".day button").isHidden());
   assert.deepEqual(errors, []);

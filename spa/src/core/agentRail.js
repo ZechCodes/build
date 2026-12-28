@@ -2691,11 +2691,12 @@ function mountRailOnContext(host, context, swap) {
     // Structural changes replace the controls. Names and topics update inside
     // the kept head; only the work line runs the erase/type animation.
     // The id still distinguishes two unnamed agents on one harness.
-    const chip = projectChip();
     // The place is part of the head: a layout change or a name learned late
     // re-forms it, and nothing else does.
     const layout = chatHeaderLayout(context);
     const place = headPlace(agent);
+    // A project agent opened from a workspace already has this link in a hosted bar.
+    const chip = place.hosted && place.project ? null : projectChip();
     const headerPlace = { ...place, layout };
     const wantedHead = JSON.stringify([agent ? agent.id : "", provider, isProjectAgent, projectBadge, removable, hasTerminal, chipMark(chip), place]);
     const wantedTitle = JSON.stringify([who, heading?.text, heading?.starting]);

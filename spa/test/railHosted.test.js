@@ -160,7 +160,7 @@ describe("a hosted rail's head", () => {
     expect(head().querySelector("[data-chat-back]").getAttribute("aria-label")).toBe("Back to Inbox");
     expect(head().querySelector("[data-layout-menu], [data-chat-layout-menu]")).not.toBeNull();
     const project = head().querySelector(".chat-head-bar a.chat-head-project");
-    expect(project.textContent).toBe("build");
+    expect(project.textContent.trim()).toBe("build");
     expect(project.getAttribute("href")).toBe(PROJECT_HREF);
     const scope = head().querySelector(".rail-who a.chat-head-scope");
     expect(scope.dataset.scope).toBe("workspace");
@@ -190,7 +190,7 @@ describe("a hosted rail's head", () => {
     expect(head().querySelector(".chat-head-device")).toBeNull();
 
     await writeCached(PROJECTS_ADDRESS, [{ project_id: PROJECT_ID, name: "build" }]);
-    await painted(holds(() => expect(head().querySelector(".chat-head-project")?.textContent).toBe("build")), host());
+    await painted(holds(() => expect(head().querySelector(".chat-head-project")?.textContent.trim()).toBe("build")), host());
 
     expect(head().querySelector(".chat-head-project").getAttribute("href")).toBe(PROJECT_HREF);
     const chip = head().querySelector(".chat-head-device");
@@ -204,14 +204,14 @@ describe("a hosted rail's head", () => {
     await mountRail({ projectAgent: { projectId: PROJECT_ID, entityId: project.entity_id, name: project.name } }, {
       projects: [project],
       ready: () => painted(holds(() => {
-        expect(host().querySelector(".chat-head-project")?.textContent).toBe("build");
+        expect(host().querySelector(".chat-head-project")?.textContent.trim()).toBe("build");
         expect(host().querySelector("#railinput")).toBeTruthy();
       }), host()),
     });
     const composer = panel().querySelector("#railinput");
 
     await writeCached(PROJECTS_ADDRESS, [{ ...project, name: "Renamed Build" }]);
-    await painted(holds(() => expect(head().querySelector(".chat-head-project")?.textContent).toBe("Renamed Build")), host());
+    await painted(holds(() => expect(head().querySelector(".chat-head-project")?.textContent.trim()).toBe("Renamed Build")), host());
 
     expect(head().querySelector(".chat-head-project").getAttribute("href")).toBe(PROJECT_HREF);
     expect(panel().querySelector("#railinput")).toBe(composer);

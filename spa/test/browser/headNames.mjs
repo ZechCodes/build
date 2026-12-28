@@ -5,7 +5,7 @@
 import { expect } from "vitest";
 
 const NAMES = {
-  project: ".chat-head-project, .task-chat-crumb-project",
+  project: ".chat-head-project > span:last-child, .task-chat-crumb-project",
   device: ".chat-head-device",
   agent: ".chat-head-identity .rail-who-name",
   scope: ".chat-head-scope > span",
@@ -45,6 +45,6 @@ export async function expectHeadNames(head, { whole = [], cut = [] }) {
 
 /** The press lands on the link where its name is drawn. */
 export const nameTakesPress = (link) => link.evaluate((node) => {
-  const box = (node.querySelector("span") || node).getBoundingClientRect();
+  const box = (node.querySelector("span:last-child") || node).getBoundingClientRect();
   return node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
 });

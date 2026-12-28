@@ -14,9 +14,10 @@ it("updates the open project chat from the full cached device inventory", async 
     const header = panel.locator(".rail-head");
     const device = header.locator(".chat-head-device");
     const composer = panel.locator("#railinput");
-    // #203: a project agent's scope is its project's own name, a link to it.
-    const scope = header.locator('.rail-who a.chat-head-scope[data-scope="project"]');
-    await scope.getByText("Build", { exact: true }).waitFor();
+    const project = header.getByRole("link", { name: "Go to project Build" });
+    await header.locator(".chat-head-project").waitFor();
+    expect(await project.count()).toBe(1);
+    expect(await header.locator(".rail-who a").count()).toBe(0);
     // A project names its device only on an account with more than one (#482).
     await device.waitFor({ state: "hidden" });
     await header.evaluate((node) => { window.__projectChatHeader = node; });
@@ -39,7 +40,7 @@ it("updates the open project chat from the full cached device inventory", async 
     await device.getByText("Workshop <Mac>", { exact: true }).waitFor();
     expect(await device.getAttribute("title")).toBe("Device: Workshop <Mac>");
     expect(await header.locator("[data-harness-icon]").count()).toBe(1);
-    expect(await scope.isVisible()).toBe(true);
+    expect(await project.locator("svg.lucide-folders").isVisible()).toBe(true);
     // The chip follows the project's name in the bar; the line under the
     // topic names no device.
     expect(await device.evaluate((node) => node.previousElementSibling?.matches(".chat-head-project"))).toBe(true);

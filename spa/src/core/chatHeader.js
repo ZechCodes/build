@@ -60,7 +60,7 @@ export function chatHeadPlace(place) {
   return {
     layout: place.layout,
     hosted: Boolean(place.hosted),
-    scope: conversationScope(place),
+    scope: place.hosted && place.kind === "project" ? null : conversationScope(place),
     project: projectOf(place),
   };
 }
@@ -113,7 +113,9 @@ function whoHtml(head) {
 function crumbsHtml(project) {
   if (!project) return "";
   const label = esc(goToLabel("project", project.name));
-  return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" aria-label="Conversation"><a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}" title="${label}" aria-label="${label}">${esc(project.name)}</a>${deviceChipHtml()}</nav>`;
+  const link = `<a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}"
+    title="${label}" aria-label="${label}"><span aria-hidden="true">${ICON_PROJECT}</span><span>${esc(project.name)}</span></a>`;
+  return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" aria-label="Conversation">${link}${deviceChipHtml()}</nav>`;
 }
 
 const barHtml = (head) => `<div class="chat-head-bar">

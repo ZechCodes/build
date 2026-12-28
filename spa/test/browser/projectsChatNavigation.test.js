@@ -264,12 +264,11 @@ it("keeps project and task identity while hiding redundant controls as the layou
       await head.getByText(title, { exact: true }).waitFor();
       const back = head.getByRole("button", { name: "Back to Inbox" });
       const layout = head.getByRole("button", { name: "Inbox layout" });
-      // #203: an agent's head names its project as a link in place of Open in
-      // project; the scope link under the topic is the head's last stop. A task's
-      // is the last of its chips, for its menus are in the bar (#548).
+      // In split view a project agent's last tab stop is the menu in the bar.
+      // A task's last stop is the last of its chips (#548).
       const open = kind === "agent" ? head.locator("a.chat-head-project")
         : head.getByRole("button", { name: "Open in project" });
-      const last = kind === "agent" ? head.locator("a.chat-head-scope")
+      const last = kind === "agent" ? head.getByRole("button", { name: "Conversation menu" })
         : head.locator("[data-task-chat-details] button:visible").last();
       await open.waitFor();
       await last.waitFor();
@@ -277,8 +276,7 @@ it("keeps project and task identity while hiding redundant controls as the layou
         expect.soft(await back.isVisible()).toBe(false);
         expect.soft(await layout.isVisible()).toBe(false);
         expect.soft(await inboxLayout.isVisible()).toBe(true);
-        // An agent names Build twice: the project link and its project scope.
-        expect.soft(await head.getByText("Build", { exact: true }).first().isVisible()).toBe(true);
+        expect.soft(await head.getByText("Build", { exact: true }).isVisible()).toBe(true);
         if (kind === "task") {
           expect.soft(await head.getByText("#13", { exact: true }).isVisible()).toBe(true);
           expect.soft(await head.locator("[data-task-chat-header-slot]").isVisible()).toBe(false);
@@ -287,7 +285,7 @@ it("keeps project and task identity while hiding redundant controls as the layou
         }
         // Three columns leave room for every short name, whole.
         expect(await head.locator(".chat-head-device").innerText()).toBe("Goblin");
-        await expectHeadNames(head, { whole: ["project", "device", ...(kind === "agent" ? ["agent", "scope"] : [])] });
+        await expectHeadNames(head, { whole: ["project", "device", ...(kind === "agent" ? ["agent"] : [])] });
         await last.focus();
         await page.keyboard.press("Tab");
         expect.soft(await head.evaluate(node => !node.contains(document.activeElement))).toBe(true);
@@ -403,19 +401,18 @@ it.each([
       const layout = head.getByRole("button", { name: "Inbox layout" });
       const end = head.getByRole("button", { name: endLabel });
       await captureLayout(page, `${capturePrefix}-${kind}.png`);
-      // One long device name and a long agent name: the project's short name
-      // stays whole in the bar and in the scope.
+      // The project's short name stays whole beside a long device name.
       if (phone || split) {
-        await expectHeadNames(head, kind === "agent"
-          ? { whole: ["project", "scope"], cut: phone ? ["device", "agent"] : [] } : { whole: ["project"], cut: phone ? ["device"] : [] });
-        if (kind === "agent") expect(await nameTakesPress(head.locator("a.chat-head-scope"))).toBe(true);
+        const long = kind === "agent" ? ["device", "agent"] : ["device"];
+        await expectHeadNames(head, { whole: ["project"], cut: phone ? long : [] });
+        if (kind === "agent") expect(await nameTakesPress(open)).toBe(true);
       } else if (kind === "agent") {
         // The bell takes its room from the controls, never from the project.
         await expectHeadNames(head, { whole: ["project"] });
       }
       const measured = await head.evaluate((el, title) => {
         const box = (node) => node.getBoundingClientRect().toJSON();
-        // The bar's controls; the scope link under the topic is the title's own.
+        // Measure only the bar's controls.
         const controls = [...el.querySelectorAll("button, a[href]")]
           .filter((node) => node.getClientRects().length && !el.querySelector(title).contains(node));
         return { header: box(el), title: box(el.querySelector(title)), endPadding: parseFloat(getComputedStyle(el).paddingRight),

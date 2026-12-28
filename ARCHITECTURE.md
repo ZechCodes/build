@@ -8793,13 +8793,21 @@ support and roster together; a valid roster must name that exact owner and a
 pin present in its agents. Without cached support it paints only the legacy
 pin. Current greetings additionally gate worker creation and new-worker task
 assignment, including a retained picker caller after a capability downgrade.
-An agent conversation uses the topic as its title, with the agent name,
-harness and scope below it. Only the topic changes during title animation.
-In a single panel a separate bar carries Back, the breadcrumb, the layout
-menu and the link to the conversation's page. Two columns keeps the inbox
-beside the conversation and uses a compact heading. The conversation bar
-keeps the project breadcrumb (including the number for a task) and hides
-Back and its Layout button while the list is visible beside it.
+
+An agent conversation uses the topic as its title, with the agent icon and
+name below it. The rail shows “Starting” while an agent sets its topic.
+Without a heading, the name serves as the title and the icon stays below.
+Only the topic changes during title animation. In a hosted chat, `chatHeader.js`
+links the folders icon and project name together in the action bar.
+Workspace agents also link their workspace below the title. A rail on its
+own page has no action bar, so it keeps the project or workspace link below
+the title.
+
+When the Inbox list and chat share a panel, the action bar also carries Back
+and the Layout button (Close on a phone). In two columns the list stays
+visible beside the chat. The compact heading keeps the project breadcrumb
+(including the number for a task) and hides Back and Layout.
+
 An explicit cached
 `projectWorkers: false` shows “Update this device to use project agents.”
 on a project host; unknown support and workspace pins keep

@@ -228,9 +228,11 @@ it.each([
         .toEqual({ control: true, prevented: false, hash: destination });
       expect(await readTask(page)).toEqual(before);
       await author.click();
-      // #203: the scope under the topic is the way to the conversation's page.
-      await page.locator("#conversation-host .rail-who a.chat-head-scope").click();
-      await page.waitForFunction((hash) => location.hash === hash, destination);
+      const project = page.locator("#conversation-host .rail-head").getByRole("link", { name: "Go to project Build" });
+      const projectPage = "#/device/task-device/project/proj-1";
+      expect(await project.getAttribute("href")).toBe(projectPage);
+      await project.locator("svg").click();
+      await page.waitForFunction((hash) => location.hash === hash, projectPage);
     }
   }, { width, height: 844 });
 }, 45_000);

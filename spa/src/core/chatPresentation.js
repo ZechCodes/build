@@ -141,6 +141,11 @@ export function refreshChatTimes(root, now = Date.now()) {
   }
 }
 
+/** The sticky line shared by every authored chat row. Its content and
+ *  controls are already rendered HTML, including any escaped labels. */
+export const chatSpeakerHtml = (content, actions = "") =>
+  `<div class="thread-speaker">${content}${actions}</div>`;
+
 /** Who is speaking and when, above their words. */
 export const chatMessageHeadHtml = ({ name, timeHtml = "" }) =>
   `<header class="chat-msg-head"><span class="chat-author">${esc(name)}</span>${timeHtml}</header>`;

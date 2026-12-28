@@ -69,7 +69,12 @@ function speakerAtEdge(scroller) {
   if (!head || !width) return null;
   const edge = Math.max(top, head.getBoundingClientRect().bottom);
   const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 1);
-  return stack.find(el => el.matches(".thread-speaker") && scroller.contains(el)) ?? null;
+  const row = stack.find(el => el.matches(".chat-msg") && scroller.contains(el));
+  if (!row) return null;
+  // A grouped row starts with words. Let its first line scroll past
+  // before revealing the repeated name over the body.
+  if (row.matches(".thread-continues") && row.getBoundingClientRect().top > edge - SPEAKER_ROOM) return null;
+  return row.querySelector(":scope > .thread-speaker");
 }
 
 // Leave room for one speaker above the pill. Ease into that space over

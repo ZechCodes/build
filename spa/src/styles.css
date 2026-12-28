@@ -2597,13 +2597,12 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-enter { animation:chat-enter var(--motion-panel, 190ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 @keyframes chat-enter { from { opacity:0; } }
 @media (prefers-reduced-motion: reduce) { .chat-enter { animation:none; } }
-/* Alert answers use a grid. In a message, the entire speaker line moves together. */
-.chat-msg { display:grid; grid-template-columns:16px minmax(0, 1fr); column-gap:6px; }
-.chat-msg > * { grid-column:1 / -1; min-width:0; }
-.thread-comment.chat-msg { display:flex; flex-direction:column; --message-background:var(--chat); }
+/* The whole message bounds its speaker, including a projected answer. */
+.chat-msg { display:flex; flex-direction:column; --message-background:var(--chat); }
+.chat-msg > * { min-width:0; }
 .thread-speaker { display:flex; align-items:center; gap:6px; }
 .thread-speaker > :is(.chat-avatar, .chat-issue-icon) { flex:none; }
-.thread-speaker > :is(.chat-msg-head, .thread-from) { flex:1; }
+.thread-speaker > :is(.chat-msg-head, .thread-from, .thread-sent-head) { flex:1; }
 .task-comment-card > .task-entry-head {
   position:sticky; z-index:3;
   background:var(--message-background);
@@ -2612,9 +2611,9 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 }
 /* The scrollport already pads for the heading, activity and a gap. Pin
    directly under the heading, keeping the other two for jump targets. */
+.rail-body { --speaker-top:calc(0px - var(--rail-activity-room, 0px) - var(--rail-top-gap)); }
 .rail-body .thread-speaker {
-  position:sticky; z-index:3;
-  top:calc(0px - var(--rail-activity-room, 0px) - var(--rail-top-gap));
+  position:sticky; z-index:3; top:var(--speaker-top);
   margin-top:-10px; padding-top:10px;
 }
 .rail-body .thread-speaker::before {
@@ -2629,7 +2628,6 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   border-bottom-color:transparent; background:var(--chat);
   -webkit-backdrop-filter:none; backdrop-filter:none;
 }
-.chat-msg > :is(.chat-avatar, .chat-issue-icon) { grid-column:1; grid-row:1; align-self:center; }
 .chat-avatar { display:grid; place-items:center; width:16px; height:16px; overflow:hidden;
   border:1px solid var(--line); border-radius:50%; background:var(--input, var(--panel2));
   color:var(--text, var(--ink)); font-size:9px; font-weight:700; line-height:1; text-transform:uppercase; }
@@ -2652,7 +2650,6 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-msg.user > .thread-comment-card { margin-inline:-6px; padding:4px 6px; }
 /* An agent that wrote in from the project: a squared initial. */
 .chat-avatar.is-project { border-radius:4px; }
-.chat-msg > :is(.chat-msg-head, .thread-from) { grid-column:2; grid-row:1; }
 .chat-msg-head { display:flex; align-items:baseline; gap:8px; min-width:0; min-height:20px; line-height:20px; }
 .chat-author { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   color:var(--text, var(--ink)); font-size:14px; font-weight:650; }
@@ -2660,10 +2657,13 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .chat-issue-icon svg { width:16px; height:16px; }
 .chat-issue { min-width:0; font-size:14px; font-weight:650; }
 .chat-time { flex:none; color:var(--secondary, var(--ink2)); font-size:12px; font-variant-numeric:tabular-nums; }
-/* A speaker going on (core/thread.js `continuesRunAt`) is not named again:
-   the face and the head are dropped and the words close up under the last. */
+/* A repeated name only appears while pinned. Share the body's grid cell
+   so showing it never moves the text or changes the height of the row. */
 .chat-msg.thread-continues > .thread-speaker { display:none; }
 .thread-timeline > .chat-msg.thread-continues { margin-top:calc(8px - var(--thread-gap)); }
+.rail-body .thread-continues { display:grid; grid-template-columns:minmax(0, 1fr); }
+.rail-body .thread-continues > * { grid-area:1 / 1; }
+.rail-body .thread-continues > .thread-speaker[data-pinned] { display:flex; align-self:start; }
 /* Reserve the hit area plus space for card paint and wide Markdown content.
    The sticky anchor uses the scroller's content width, inside its scrollbar. */
 .review-thread { --thread-tick-width:28px; --thread-tick-inset:4px; --thread-end-inset:16px; }
@@ -2727,7 +2727,8 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 /* A message this agent sent elsewhere. Two lines, quieter than a message —
    the reader wrote neither the words nor the send — and the whole of what was
    said is one press away on the second. */
-.thread-sent { display:flex; flex-direction:column; gap:1px; min-width:0;
+.thread-sent:has(.thread-sent-preview[aria-expanded="false"]) .thread-speaker > :is(.message-actions, .message-copy) { display:none; }
+.thread-sent { gap:1px; min-width:0;
   border-inline-start:2px solid var(--line); padding:1px 0; padding-inline-start:10px; margin-inline-start:-12px; }
 .thread-sent-head { display:flex; align-items:baseline; gap:6px; min-width:0;
   color:var(--dim); font-size:11.5px; }

@@ -5,7 +5,7 @@ import { cachedAlerts, currentAlert, isResolving } from "./alertStore.js";
 import { alertPlain } from "./alertText.js";
 import { alertTarget } from "./alertTarget.js";
 import { createArrivalMark } from "./arrivalMark.js";
-import { chatMessageHeadHtml, chatTimeHtml } from "./chatPresentation.js";
+import { chatMessageHeadHtml, chatSpeakerHtml, chatTimeHtml } from "./chatPresentation.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { esc } from "./text.js";
 
@@ -76,7 +76,8 @@ export function answerRowHtml(row, { agentLabels, tag, now, nameOf }) {
       <div class="task-entry-head"><div class="task-comment-author">${badge}<strong class="task-actor-name">${esc(name)}</strong></div>${timeHtml}</div>
       ${body}</div></li>`;
   }
-  return `<div class="alert-answer chat-msg" role="article" ${attrs}>${badge}${chatMessageHeadHtml({ name, timeHtml })}${body}</div>`;
+  const speaker = chatSpeakerHtml(badge + chatMessageHeadHtml({ name, timeHtml }));
+  return `<div class="alert-answer chat-msg" role="article" ${attrs}>${speaker}${body}</div>`;
 }
 
 // Let the surface's existing history loader handle the original message.

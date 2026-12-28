@@ -307,18 +307,26 @@ it("shows no words about a press that ended as the window became a phone's", asy
     await action(page.locator("#voice-desktop"), "start").click();
     await update(page, { mode: "ptt", mic: "muted" });
     const press = action(page.locator("#voice-desktop"), "press");
-    const cue = page.locator("#voice-mobile .voice-talk-cue");
+    // Another paint soon follows, so this keeps every text that the phone's controls showed.
+    await page.evaluate(() => {
+      const phone = document.querySelector("#voice-mobile");
+      window.__cues = [];
+      new MutationObserver(() => {
+        const cue = phone.querySelector(".voice-talk-cue");
+        if (cue) window.__cues.push(cue.textContent);
+      }).observe(phone, { childList: true, subtree: true });
+    });
     for (const opening of [true, false]) {
       await update(page, { opening });
-      await press.hover();
-      await page.mouse.down();
+      await press.focus();
+      await page.keyboard.down("Space");
       expect(await press.getAttribute("data-pressed")).toBe(String(!opening));
       await page.setViewportSize({ width: 390, height: 844 });
       await page.locator("#voice-mobile .voice-strip").waitFor();
       expect((await events(page)).at(-1)).toBe("release");
-      expect(await cue.textContent()).toBe("");
+      expect(new Set(await page.evaluate(() => window.__cues))).toEqual(new Set([""]));
       expect(await action(page.locator("#voice-mobile"), "press-large").getAttribute("data-pressed")).toBe("false");
-      await page.mouse.up();
+      await page.keyboard.up("Space");
       await page.setViewportSize({ width: 1280, height: 800 });
       await press.waitFor();
     }

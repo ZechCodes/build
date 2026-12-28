@@ -1,5 +1,6 @@
 """Another status for tasks, in a conversation: `python -m unittest test_status_change`."""
 import unittest
+from unittest import mock
 
 from stand_ins import AGENT, NOTHING_OPEN, Conversation
 
@@ -180,6 +181,19 @@ class SpokenOf(InAConversation):
         self.helpers.replies |= {"Close those": 'change("Closed", agent="Mira")', "[Result": "Which tasks do you mean?"}
         await self.ask("Close those.")
         self.assertEqual((self.sent(), self.said()[-1]), ([], "Which tasks do you mean?"))
+
+    async def close_it(self, front, lately):
+        """ "Close it", with a chat and a task's page open."""
+        self.answers["get_context"] = {**NOTHING_OPEN, "in_front": front, "agent": MIRA, "chat_panel": {"shows": "agent_chat", "name": "Mira"},
+                                       "task": {"id": "task-9", "name": "Fix the gate", "number": 62, "project": "Pear"}, "workspace_area": {"kind": "task", "name": "Fix the gate"}}
+        self.helpers.replies |= {"Close it": 'change("Closed")', "[Result": "Which task do you mean?"}
+        with mock.patch("status_change.LATELY", 60.0 if lately else -1.0): await self.ask("Close it.")
+        return self.sent()
+
+    async def test_it_is_the_task_in_front_of_them(self): self.assertEqual(await self.close_it("workspace", lately=False), [{"to": "Closed", "task": "this task"}])
+    async def test_it_can_be_anything_that_was_just_spoken_of(self): self.assertEqual(await self.close_it("workspace", lately=True), [])
+    async def test_it_is_no_task_while_a_chat_is_in_front(self): self.assertEqual(await self.close_it("chat", lately=False), [])
+    async def test_it_is_not_clear_next_to_a_chat(self): self.assertEqual(await self.close_it("both", lately=False), [])
 
 
 if __name__ == "__main__": unittest.main()

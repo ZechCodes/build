@@ -4,7 +4,7 @@ The user's own words say which tasks, never Dory's: it leaves out an "in review"
 words say completely is done at once. What they leave open is asked. If there is a word that isn't understood, nothing is changed.
 What came of it is said by the numbers and titles that Build answered with.
 """
-import asyncio, re
+import asyncio, re, time
 
 import status_told as T
 import status_words as S
@@ -21,6 +21,8 @@ NOT_CLEAR = "Nothing was changed, because it isn't clear what the user means by 
 ONCE = "This was already done for this request. Don't do it again."
 HEARD = "The user has just been told how this ended. Say nothing more about it. Go on with what else they asked for."
 SAME_LIST = "You have looked this up already. The answer is above. Use it, or tell the user what is missing."
+LATELY = 60.0        # Seconds in which "it" can still be about what was said before.
+ONLY_IT = re.compile(r"\bit\b", re.I)
 WHOSE = re.compile(r"\b(?:its|their|his|her) ", re.I)
 
 
@@ -67,7 +69,8 @@ class StatusChange:
     def spoken_of(self, r, change):
         """ "Those", "it" and "their tasks": the task or the list that the request before was about, or the agent."""
         last = self.memory.calls and self.memory.calls[-1]
-        if not last or not self.just_before(last) or not last.outcome or "error" in last.outcome: return None
+        if not last or not self.just_before(last): return self.task_on_screen(r, change)
+        if not last.outcome or "error" in last.outcome: return None
         said = {key: value for key, value in (("agent", change.agent), ("status", change.status), ("project", change.project)) if value}
         rows = last.outcome.get("rows")
         if last.name == "search" and last.arguments.get("kind") == "task" and rows and not WHOSE.search(r.text):
@@ -78,6 +81,12 @@ class StatusChange:
         if WHOSE.search(r.text): return self.whole(change, {**said, "agent": self.agent_of_last(last)}) if self.agent_of_last(last) and not change.agent else None
         task = self.task_of_last(last)
         return {"to": change.to, "task": task, **said} if task and not S.MANY.search(r.text) else None
+
+    def task_on_screen(self, r, change):
+        """ "Close it" with a task open in front of them, and nothing said lately that it could be about."""
+        lately = len(self.memory.requests) > 1 and time.monotonic() - self.voice.ended_at < LATELY
+        alone = ONLY_IT.search(r.text) and not (WHOSE.search(r.text) or S.MANY.search(r.text) or change.agent or change.status or change.project)
+        return {"to": change.to, "task": S.THIS_TASK} if alone and not lately and r.screen and r.screen.in_front() == "task" else None
 
     @staticmethod
     def whole(change, tasks):

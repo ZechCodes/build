@@ -67,7 +67,7 @@ class StatusWordsTest(unittest.TestCase):
                 self.assertIsNone(W.understood(words, AGENTS, PROJECTS))
 
     def test_closing_something_else_is_left_alone(self):
-        for words in ["Close the window.", "Close the chat.", "Close this.", "Close the panel in Pear.", "Cancel that.", "Cancel the message to Mira.", "Put a note in review."]:
+        for words in ["Close the window.", "Close the chat.", "Close the panel in Pear.", "Cancel that.", "Cancel the message to Mira.", "Put a note in review."]:
             with self.subTest(words): self.assertIsNone(W.asked(words, AGENTS, PROJECTS))
 
     def test_several_sentences(self):
@@ -76,7 +76,8 @@ class StatusWordsTest(unittest.TestCase):
             "In Pear, the tasks Mira put in review are good. Mark them as done.": {"to": "Done", "agent": "Mira", "status": "In review", "project": "Pear"},
             "We don't need Pear's backlog any more, so close everything in it.": {"to": "Closed", "status": "Backlog", "project": "Pear"},
             "Mira is done converting cups to grams. Close that task in Pear.": {"to": "Closed", "tasks": ("converting cups grams",), "agent": "Mira", "project": "Pear"},
-            "Close this task and tell Mira about it.": {"to": "Closed", "tasks": ("this task",)}})
+            "Close this task and tell Mira about it.": {"to": "Closed", "tasks": ("this task",)},
+            "Close this.": {"to": "Closed", "tasks": ("this task",)}})
 
     def test_that_something_is_finished_is_no_status_to_look_for(self):
         """Its tasks are the ones that Build doesn't call done yet."""
@@ -87,8 +88,9 @@ class StatusWordsTest(unittest.TestCase):
             "The soup recipe is done. Close that task.": {"to": "Closed", "tasks": ("soup recipe",), "spoken_of": True},
             "Mira is finished in Pear. Close her tasks.": {"to": "Closed", "agent": "Mira", "project": "Pear"},
             "Close all his tasks in Pear.": {"to": "Closed", "project": "Pear", "spoken_of": True},
-            "That is done. Close task 62.": {"to": "Closed", "tasks": ("#62",)}})
-        for words in ("Weather watcher has finished everything in Pear. Close all those tasks.", "Weather watcher is finished. Close all their tasks in Pear.", "Task 62 is done. Close all those tasks."):
+            "That is done. Close task 62.": {"to": "Closed", "tasks": ("#62",)},
+            "Weather watcher has finished everything in Pear. Close all those tasks.": {"to": "Closed", "agent": "Weather watcher", "status": "Done", "project": "Pear"}})
+        for words in ("Weather watcher is finished. Close all their tasks in Pear.", "Task 62 is done. Close all those tasks."):
             with self.subTest(words): self.assertTrue(W.understood(words, AGENTS, PROJECTS).rest)
 
     def test_what_goes_to_build(self):

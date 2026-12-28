@@ -79,6 +79,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/speech.py` | moved, then changed |
 | `service/split_number.py` | moved, unchanged |
 | `service/stand_ins.py` | moved, then changed |
+| `service/status_asks.py` | written for this folder |
 | `service/status_change.py` | written for this folder |
 | `service/status_told.py` | written for this folder |
 | `service/status_words.py` | written for this folder |
@@ -118,6 +119,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_serve.py` | written for this folder |
 | `service/test_several.py` | moved, then changed |
 | `service/test_split_number.py` | moved, unchanged |
+| `service/test_status_asks.py` | written for this folder |
 | `service/test_status_change.py` | written for this folder |
 | `service/test_status_told.py` | written for this folder |
 | `service/test_status_words.py` | written for this folder |

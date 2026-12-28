@@ -7,58 +7,70 @@ import re
 from typing import NamedTuple
 
 from build_side import ONLY_ONE, folded, letters
+from status_asks import BACKLOG, CLOSED, CLOSES, DONE, MOVES, OPENING, PROGRESS, REVIEW, SETS, STATUS, STATUSES, TICKS, as_asked, parts_of, status_of
 from tells import LEAD, in_line
 
-CLOSED, DONE, UNFINISHED, NOBODY, ANYONE, HERE, THIS_TASK = "Closed", "Done", "unfinished", "nobody", "anyone", "this project", "this task"
-STATUSES = {CLOSED: r"closed|cancell?ed", DONE: r"done|finished|completed?", "In review": r"(?:in |under )?review|being reviewed",
-            "In progress": r"(?:in )?progress|being worked on|under ?way", "Backlog": r"backlog", "Ready": r"ready(?! for| to)"}
-STATUS = rf"(?:the )?(?:{'|'.join(STATUSES.values())})(?: column| status| list)?"
-
-# How the change is asked for, and what the tasks get.
-CLOSES = r"(?:close|cancel)(?: (?:out|off|up|down))?"
-TICKS = r"(?:complete|tick off|check off)"
-SETS = r"(?:mark|set|flag|change|switch|turn)"
-MOVES = r"(?:move|put|send|bring|take|shift|push|return)"
-BEGINS = re.compile(rf"{LEAD}(?:(?P<close>{CLOSES})|(?P<tick>{TICKS})|(?P<set>{SETS})|(?P<move>{MOVES}))\b(?P<rest> .+)", re.I)
-MAY = r"(?:can|could|should|may)(?: (?:all|now|both|just|also))*"
-PASSIVE = re.compile(rf"(?P<rest>.+?) {MAY} (?:be (?P<how>{CLOSES}d|cancell?ed|completed)|(?:be (?:marked|set|moved|put|sent|changed)|go)(?: back)? (?:(?:to|into|in|as) )?(?P<to>{STATUS}))(?: now)?", re.I)
-TO_LAST = re.compile(rf"(?P<one>.*)\b(?:back )?(?:to|into|as|to be|as being) (?P<to>{STATUS})(?![\w'])(?P<two>.*)", re.I)
-IN_LAST = re.compile(rf"(?P<one>.+?)(?: back)? (?:in|on) (?P<to>{STATUS})(?P<two>)", re.I)
-AT_END = re.compile(rf"(?P<one>.+)(?<!\bare)(?<!\bis)(?<!'s)(?<!\bnot)(?<!n't) (?P<to>{STATUSES[DONE]}|{STATUSES[CLOSED]})(?P<two>)", re.I)
-AT_FRONT = re.compile(rf"(?P<one>)(?:as )?(?P<to>{STATUSES[DONE]}|{STATUSES[CLOSED]})(?P<two> (?:all|every|each|the|my|task|this|that|everything|whatever)\b.*)", re.I)
-IN_PLACE_FIRST = re.compile(rf"(?P<place>(?:in|on|for) .+?) (?P<asks>{LEAD}(?:{CLOSES}|{TICKS}|{SETS}|{MOVES})\b.+)", re.I)
+UNFINISHED, NOBODY, ANYONE, HERE, THIS_TASK = "unfinished", "nobody", "anyone", "this project", "this task"
 
 # Which tasks.
 THAT = r"(?:(?:that|which|who)(?:'s)? )?"
 NOBODY_HAS = (rf"{THAT}(?:nobody|no one|no-one|no agent)(?:'s)?(?: (?:has|is|owns|is assigned to))?(?: (?:working on|on|got|taken|picked up|doing|assigned))?(?: yet)?"
               rf"|{THAT}(?:(?:are|is) )?(?:(?:are|is)?n't|not) assigned(?: to (?:anyone|anybody|an agent|any agent|someone))?(?: yet)?|{THAT}(?:(?:are|is) )?unassigned"
-              rf"|(?:without|with no|{THAT}(?:have|has) no|{THAT}(?:don't|doesn't) have) (?:an |any )?agent")
-NOT_FINISHED = rf"{THAT}(?:(?:are|is) )?(?:(?:are|is)n't|not)(?: yet)? (?:done|finished|completed?)(?: yet)?|{THAT}(?:(?:are|is) )?(?:still )?(?:unfinished|open|outstanding|remaining)|left to do"
-IN_THIS = r"(?:(?:in|on|from|for|of|at) )?(?:this|the current|the open) project(?:'s)?|\bin here\b|\bhere\b"
-HAS_NOW = rf"{THAT}(?:(?:are|is|was|were) )?(?:(?:still|currently|now|sitting|put) )*(?:(?:in|on|from) )?(?P<status>{STATUS})(?![\w'])"
+              rf"|(?:without|with no|{THAT}(?:have|has|got) no|{THAT}(?:don't|doesn't) have|{THAT}never got) (?:an |any )?(?:agent|owner)|{THAT}(?:have|has|with) (?:nobody|no one)(?: (?:on|assigned to) (?:it|them))?|unowned|{THAT}(?:don't|doesn't|do not) belong to (?:anyone|anybody|any agent|an agent)")
+NOT_FINISHED = rf"{THAT}(?:(?:are|is) )?(?:(?:are|is)n't|not)(?: yet)? (?:done|finished|completed?)(?: yet)?|{THAT}(?:(?:are|is) )?(?:still )?(?:unfinished|open|outstanding|remaining)(?! project)|left to do"
+IN_THIS = r"(?:(?:in|on|from|for|of|at) )?(?:this|the current|the open) project(?:'s)?|in this one|on this board|\b(?:in|over) here\b|\bhere\b"
+HAS_NOW = rf"{THAT}(?:(?:are|is|was|were) )?(?:(?:still|currently|now|already|sitting|waiting|put|marked|up|with the status) )*(?:(?:in|on|from|for|as) )?(?P<status>{STATUS})(?![\w'])"
 NUMBERS = re.compile(r"(?:\b(?:tasks?|tickets?|issues?|numbers?|task number) |(?<!\S)#)#?(?P<all>\d+(?:(?: and| or)? #?\d+)*)(?![\w'])", re.I)
 ONLY_NUMBERS = re.compile(r"\W*#?(?P<all>\d+(?: and #?\d+)*)\W*", re.I)
-POINTS = re.compile(r"\b(?:this (?:task|one|ticket|issue)|the (?:open|current) (?:task|ticket|issue)|the (?:task|one) (?:i'm looking at|i have open|on (?:my|the) screen))(?![\w'])", re.I)
+POINTS = re.compile(r"\b(?:this (?:task|ticket|issue)|(?<!\bin )this one|the (?:open|current) (?:task|ticket|issue)|the (?:task|one) (?:i'm looking at|i have open|i've got open|(?:open |here )?on (?:my|the) screen))(?:'s)?(?![\w'])", re.I)
 SPOKEN_OF = re.compile(r"\b(?:(?:those|these|them|their|they|its|it)|(?:his|her)(?= )|that (?:task|one|ticket|issue))(?! (?:are|is))(?![\w'])", re.I)
-MANY = re.compile(r"\b(?:tasks|tickets|issues|everything|anything|whatever|all|every|each|any|things)(?:'s)?(?![\w'])", re.I)
-ONE = re.compile(r"\b(?:task|ticket|issue)(?![\w'])", re.I)
+MANY = re.compile(r"\b(?:tasks|tickets|issues|items|jobs|assignments|stuff|work|everything|anything|whatever|all|every|each|any|things?|the lot|whole|entire|queue|pile|workload|what|what's|across the board|ones(?= (?:that|which|in|with|without|nobody|no one|assigned)\b))(?:'s)?(?![\w'])", re.I)
+ONE = re.compile(r"\b(?:task|ticket|issue|the one(?= (?:about|called|named) ))(?![\w'])", re.I)
 
 FILLER = set("""a an the of all every each any task tasks ticket tickets issue issues everything anything whatever things one ones that which are is 's still currently now right
- please just and then me for back in on from to there over entire whole completely up out off thanks thank you's""".split())
-OF_AN_AGENT = set("has have had got holds owns is are doing working on assigned belonging belongs to by with for from of been put was gave given agent agents".split())
+ please just and then me for back in on from to there over entire whole completely up out off thanks thank you's stuff work items item jobs job thing workload desk what what's across
+ assignments pile plate queue list lot bits set complete single down left too as well down's else's tasks's stuff's list's it'll they'll status mean i i'm we've board""".split())
+OF_AN_AGENT = set("""has have had got holds owns is are doing working on assigned belonging belongs to by with for from of been put was were gave given agent agents
+ under responsible holding held carrying owned name sitting we""".split())
 ANSWERS = set("yes no okay ok project it's one".split())
 OF_A_TITLE = set("about called named titled regarding".split())
 # What else can be closed, moved or put away. Without the word "task" these aren't the title of one.
 NO_TITLE = re.compile(r"this|(?:.* )?(?:window|chat|panel|page|tab|app|menu|sidebar|dialog|question|conversation|screen|message|note|request|alert|call|voice|that)", re.I)
 # Words that something still has to follow. "Close all tasks in" was cut short.
-BREAKS_OFF = re.compile(r"\b(?<!\bworking )(in|on|for|of|from|by|with|at|the|and|or|but|except|that|which|to|into)\s*$", re.I)
-# What may be said around it when Dory has understood that a change is wanted.
-REASONS = re.compile(r"\b(?:i|we) (?:don't|do not|no longer) (?:need|want)\b|\b(?:is|are|'s|look|looks) (?:all )?(?:fine|good|okay|ok|great|approved)\b|\b(?:any ?more|any longer|clear out|clean up|so|because|since|ahead|go|okay|alright|hey)\b", re.I)
-HAS_FINISHED = r"^(?:the )?{name} (?:is|has|'s)(?: all)? (?:finished|done)(?: with)?(?= (?:in|on|everything|all|the|its|their|with|close|mark|move|so|\w+ing)\b)"
-IS_FINISHED = re.compile(rf"^(?!.*{MANY.pattern}.* (?:is|has)\b)(?:that|(?P<what>.+?))(?: (?:is|has)|'s)(?: (?:all|now|already))* (?:finished|done)(?: with)?(?![\w'])", re.I)   # No status that Build gave it.
-QUESTION = re.compile(rf"(?:did|does|do|is|are|was|were|how|what|why|who|which|when|where|should|has|have|if|whether)\b", re.I)
+BREAKS_OFF = re.compile(r"\b(?<!\bworking )(?<!\bresponsible )(in|on|for|of|from|by|with|at|the|and|or|but|except|that|which|to|into)\s*$", re.I)
+# Whatever of these is said, only a part is meant, or not now, or it is taken back. No title is looked for in such words, and no reason is given in them.
+VAGUE = re.compile(r"\b(?:except|excluding|but|apart|besides|others?|than|rather|instead|only|especially|unless|if|until|till|when|once|while|after|before|later|soon|tomorrow|tonight"
+                   r"|first|last|next|previous|rest|some|few|couple|half|most|many|several|older|oldest|newer|newest|latest|recent|small|big stuff|biggest|smallest|easiest|hardest|longest|shortest|urgent|important|wait|hold|actually|sorry|maybe|perhaps|or"
+                   r"|leave|keep|skip|stop|ones|(?:two|three|four|five|six)(?= (?:of|tasks|tickets|issues|things|more)\b)|(?<!no )(?<!every )(?<!each )(?<!this )(?<!that )one of|imagine|suppose|says?|said|thinks?|told)\b", re.I)
+# Not all of them, though every other word fits.
+A_PART = re.compile(r"(?<!\bevery )(?<!\beach )(?<!\bno )\bone of\b|\bthe (?:left|right|top|bottom)\b|\bno (?:tasks?|tickets?|issues?|items|work)\b", re.I)
+# What may be said around it: why it is time to do it.
+OVER = (r"(?:finished|done|through|wrapped up|cancell?ed|complete|completed|retired|dropped|scrapped|shipped|good|fine|okay|ok|great|approved|ready to go|ready for review|ready(?: for (?:me|us))? to (?:look at|check|review|test|merge|try)|not needed|no longer needed)"
+        r"(?: up)?(?: (?:with|for|now|today|this (?:morning|week|afternoon)))*(?![\w'])(?! (?:tasks?|tickets?|issues?|ones?|stuff|work|things?|items?|jobs?)\b)")
+VERY = r"(?: (?:all|now|already|been|completely|really|pretty much|just))*"
+IS = r"(?<!\bthat)(?<!\bwhich)(?<!\bwhat)(?<!\bwho)(?<!ever)(?: is| are|'s)"   # "Those that are done" says which ones.
+REASONS = re.compile(rf"\b(?:(?:i|we) (?:are|am)|we're|i'm){VERY} {OVER}|^{OVER}(?: with)?(?! (?:in|on|from|for|by)\b)|{IS}(?: all)? {OVER}(?: to me)?|\blooks?(?: all)? {OVER}(?: to me)?"
+                     rf"|{IS}(?: not|n't) (?:needed|happening)\b"
+                     r"|\b(?:any ?more|any longer|clear out|clean up|so|because|since|ahead|go|okay|alright|hey|now that|there's|there is|i mean|no point (?:in )?keeping|around)\b"
+                     r"|\bget\b(?=.* off (?:the|my) board\b)|\boff (?:the|my) board\b|(?<=\bgot )a (?:couple|few|bunch) of(?= things| tasks)", re.I)
+# These say why only before the tasks are named. "The tasks that we don't need" are some of them.
+FIRST_WHY = re.compile(r"^(?P<who>.*?)(?:\b(?:i|we)(?:'re|'m| are| am)? (?:don't|do not|no longer|won't) (?:need|want|be needing)\b|\b(?:doesn't|no longer) needs?\b|\bwe're ready for\b"
+                       r"|\b(?:i|we)(?:'ve| have)? (?:just )?(?:looked|been|gone|went|checked|read)(?: it| them| this| that| everything)?(?: all)?(?: over| through| at)?(?: all)?(?: the reviews)?(?![\w']))", re.I)
+HAS_FINISHED = rf"^(?:i|we)(?:'ve| have)?(?: just)? (?:cancell?ed|scrapped|dropped|stopped|retired|finished with) (?:the )?{{name}}(?![\w'])|^(?:the )?{{name}}(?: (?:is|has|got|was|has been)|'s|'s been)?{VERY} {OVER}(?= (?:in|on|over|everything|all|the|its|their|with|close|mark|move|so|\w+ing)\b|$)"
+IS_FINISHED = re.compile(rf"^(?!.*{MANY.pattern})(?:that|(?P<what>.+?))(?:(?: (?:is|has|got|was)|'s){VERY} {OVER})(?![\w'])", re.I)   # No status that Build gave it.
+ARE_FINISHED = re.compile(rf"(?P<what>\b{MANY.pattern}.*?)(?<!\bthat)(?<!\bwhich)(?<!\bwhat)(?<!\bwho)(?<!ever) (?:is|are){VERY} {OVER}(?![\w'])", re.I)
+# A sentence of nothing but such words is no more than "yes, do it".
+PLAIN = set("""i we you it it's this that that's these those they they're he she i'm we're is are isn't aren't was be been do does doing don't need needed want not no never happening going to works working work all
+ looks look looked good fine great ok okay nice perfect approved done finished complete ready shipped cancelled canceled dropped any more anymore longer now already for me us of with and at since because as yep yes sure thanks everything there's nothing left the a one just
+ through over good's think""".split())
+THOSE_THAT = re.compile(rf"{MANY.pattern} (?:that|which)\b", re.I)
+A_SENTENCE = re.compile(r"\b(?:is|are|was|were|has|have|had|did|got|can|won't|will|isn't|aren't|don't|gave|made|went|came|\w+ed)\b|'(?:s|re|ve|m)\b", re.I)
+WHOSE = re.compile(r"\b(?:its|their|his|her|(?:it|they|he|she)(?:'s| (?:is|was|were|are|has|have|had|got)))(?![\w'])", re.I)
+THIS = re.compile(r"(?:(?:this|this one)(?:'s status)?|(?:the )?status of this)(?: all)?", re.I)
+QUESTION = re.compile(rf"(?:did|does|do|is|are|was|were|how|what|why|who|which|when|where|should|has|if|whether|have (?:i|you|we|they)|have\b.*\bbeen)\b", re.I)
+TAG = re.compile(r"(?:(?:would|will|could|can) you|if you (?:can|could|don't mind)|thank you)(?: please)?", re.I)
 NOT_THAT = re.compile(rf"(?:\b(?:don't|do not|never|not|no need to|without|stop|didn't|haven't|won't|shouldn't|can't)) (?:\w+ ){{0,2}}(?:{CLOSES}|{TICKS}|{SETS}|{MOVES}|clos\w+|mark\w+|mov\w+)\b", re.I)
-OTHER_WISH = re.compile(r"\b(?:tell|ask|message|remind|let|create|file|add|make|write|say|open|show|read|approve|reject)\b", re.I)
+OTHER_WISH = re.compile(r"\b(?:tell|ask|message|remind|let|create|file|add|make|write|say|(?<!\btasks )(?<!\bis )(?<!\bare )open|show|read|approve|reject)\b", re.I)
 AND_ALSO = re.compile(r"\b(?:and|then|also) (?:(?:then|also|please) )*(?=(?:tell|ask|message|remind|let|create|file|add|write|open|show|read|approve|reject)\b)", re.I)
 
 
@@ -79,33 +91,6 @@ class Asked(NamedTuple):
         """What `change_status` needs. What wasn't said of all the tasks is said openly."""
         said = {key: value for key, value in (("agent", self.agent), ("status", self.status), ("project", self.project)) if value}
         return {"to": self.to, "task": ", ".join(self.tasks), **said} if self.tasks else {"to": self.to, "agent": ANYONE, "status": UNFINISHED, **said}
-
-
-def status_of(words):
-    """Build's name for a status."""
-    bare = re.sub(r"^the | (?:column|status|list)$", "", folded(words))
-    return next((name for name, ways in STATUSES.items() if re.fullmatch(ways, bare)), None)
-
-
-def destination(found):
-    """What the tasks get, and the words that say which tasks; None if no status is named."""
-    rest = found["rest"].strip()
-    if found["close"]: return CLOSED, rest
-    if found["tick"]: return DONE, rest
-    ways = (TO_LAST, IN_LAST) if found["move"] else (TO_LAST, AT_END, AT_FRONT)
-    for way in ways:
-        if to := way.fullmatch(rest): return status_of(to["to"]), f"{to['one']} {to['two']}".strip()
-    return None
-
-
-def as_asked(line):
-    """The new status and which tasks, from a request that begins with the change or ends with it; None for any other words."""
-    if found := BEGINS.fullmatch(line): return destination(found)
-    if found := PASSIVE.fullmatch(line):
-        how = found["how"] and folded(found["how"])
-        return (DONE if how.startswith("complete") else CLOSED) if how else status_of(found["to"]), found["rest"]
-    if (first := IN_PLACE_FIRST.fullmatch(line)) and (found := as_asked(first["asks"])): return found[0], f"{found[1]} {first['place']}"
-    return None
 
 
 class Named:
@@ -144,7 +129,7 @@ def names_in(said, agents, projects):
 SOMEONE = re.compile(r"(?:.*\b(?:of|all|for) )?(?:the |my )?(?P<own>[\w-]+(?: [\w-]+){0,3})'s\b(?=.*\b(?:tasks|everything|; tasks))"
                      r"|\b(?:tasks|everything|anything|whatever|all) (?:; )*(?:for|of|from|by|with|assigned to|belonging to|that) (?:the |my )?(?P<theirs>[\w-]+(?: [\w-]+){0,3}?)(?: (?:has|is doing|is working on|owns)(?: ;)*)? *(?:;.*)?$"
                      r"|\b(?:tasks|everything|anything|whatever) (?:that )?(?:the )?(?P<has>[\w-]+(?: [\w-]+){0,3}?) (?:has|is doing|is working on|owns)\b", re.I)
-NO_ONE = set("""i me my mine we us our you your he she it they them their this that these those than but except not older newer last first next only with without if when until
+NO_ONE = set("""are is whoever agents that look looks its his her i me my mine we us our you your he she it they them their this that these those than but except not older newer last first next only with without if when until
  yesterday today week month day days weeks old new oldest newest some most half other others both and or done same about""".split())
 
 
@@ -158,35 +143,52 @@ def someone(said):
     return re.sub(r"'s$", "", name)
 
 
+def pointed_at(said):
+    """The tasks that are named by number, or the one they are looking at."""
+    found = NUMBERS.search(said.words) or ONLY_NUMBERS.fullmatch(said.words)
+    tasks = tuple(f"#{number}" for number in dict.fromkeys(re.findall(r"\d+", found["all"]))) if found else (THIS_TASK,)
+    found = found or POINTS.search(said.words)
+    if not found: return ()
+    said.words = said.words.replace(found[0], " ; ", 1)
+    return tasks
+
+
+def status_now(said):
+    """The status that the tasks have now, if they said it."""
+    if said.take(NOT_FINISHED): return UNFINISHED
+    now = said.take(HAS_NOW)
+    return status_of(now["status"]) if now else ""
+
+
+def one_task(known, left, words):
+    """The one task that they mean by its title, or as the only one."""
+    title = " ".join(word for word in left if word.lower() not in OF_A_TITLE)
+    if VAGUE.search(words): return known._replace(rest=title or "which task")
+    if title and not ONE.search(words) and (NO_TITLE.fullmatch(title) or " " not in title): return known._replace(rest=title)
+    if title: return known._replace(tasks=(title,), spoken_of=known.spoken_of and not known.agent)
+    if known.spoken_of: return known
+    return known._replace(tasks=(ONLY_ONE,), rest="" if (known.agent or known.status) and ONE.search(words) else "which task")
+
+
 def told(to, words, agents=(), projects=()):
     """Which tasks the words mean, with whatever in them is not understood."""
     said = Named(words)
-    numbers = NUMBERS.search(said.words) or ONLY_NUMBERS.fullmatch(said.words)
-    if numbers: said.words = said.words.replace(numbers[0], " ; ", 1)
-    points = not numbers and POINTS.search(said.words)
-    if points: said.words = said.words.replace(points[0], " ; ", 1)
+    tasks = pointed_at(said)
     here = said.take(IN_THIS)
     agent, project = names_in(said, agents, projects)
-    if not agent and said.take(NOBODY_HAS): agent = NOBODY
-    status = said.take(NOT_FINISHED) and UNFINISHED or ""
-    if not status and (now := said.take(HAS_NOW)): status = status_of(now["status"])
-    the_backlog = status == "Backlog" and not ONE.search(words)
-    many = bool(MANY.search(words)) or the_backlog
-    if many and not agent and not numbers and not points: agent = someone(said)
-    spoken_of = not numbers and not points and bool(SPOKEN_OF.search(said.words))
+    if not agent and said.take(NOBODY_HAS): agent = NOBODY   # Before the status: "that aren't assigned" is none.
+    status = status_now(said)
+    many = bool(MANY.search(words)) or status == "Backlog" and not ONE.search(words)
+    if many and not agent and not tasks: agent = someone(said)
+    spoken_of = not tasks and bool(SPOKEN_OF.search(said.words))
     if spoken_of: said.words = SPOKEN_OF.sub(" ; ", said.words)
     left = said.left(OF_AN_AGENT if agent else {"put"} if status else ())
     if cut_short := BREAKS_OFF.search(said.words): left.append(cut_short[1])
-    known = Asked(to, (), agent, status, project or (HERE if here else ""), spoken_of)
     if project and here: left.append(HERE)
-    if (numbers or points) and MANY.search(re.sub(r"\ball (?:of )?\s*(?=;)", "", said.words)): left.append("all")   # "This task and all of Mira's."
-    if numbers: return known._replace(tasks=tuple(f"#{number}" for number in dict.fromkeys(re.findall(r"\d+", numbers["all"]))), rest=" ".join(left))
-    if points: return known._replace(tasks=(THIS_TASK,), rest=" ".join(left))
-    if many or spoken_of and not ONE.search(words): return known._replace(rest=" ".join(left))
-    title = " ".join(word for word in left if word.lower() not in OF_A_TITLE)
-    if title and not ONE.search(words) and (NO_TITLE.fullmatch(title) or " " not in title): return known._replace(rest=title)
-    if title: return known._replace(tasks=(title,))
-    return known._replace(tasks=() if spoken_of else (ONLY_ONE,), rest="" if spoken_of or agent or status else "which task")
+    if tasks and MANY.search(re.sub(r"\ball (?:of )?\s*(?=;)", "", said.words)): left.append("all")   # "This task and all of Mira's."
+    known = Asked(to, tasks, agent, status, project or (HERE if here else ""), spoken_of)
+    if tasks or many or spoken_of and not ONE.search(words): return known._replace(rest=" ".join(left))
+    return one_task(known, left, words)
 
 
 def project_in(words, projects):
@@ -199,16 +201,14 @@ def project_in(words, projects):
 
 def asked(words, agents=(), projects=()):
     """The change that the user asks for in so many words; None if they ask for anything else or more, or if part of it isn't clear."""
-    if "?" in words and not re.match(rf"\W*{LEAD}(?:can|could|would|will) you\b|\W*(?:can|could|would|will) you\b", in_line(words), re.I): return None
-    found = as_asked(in_line(words))
-    change = found and told(*found, agents, projects)
+    change = len(parts_of(words)) and not asks_more(words) and understood(words, agents, projects)
     return change if change and not change.rest else None
 
 
 def asks(words):
     """Do they ask for another status of a task at all?"""
     line = in_line(words)
-    found = not NOT_THAT.search(line) and as_asked(line)
+    found = not NOT_THAT.search(line) and not QUESTION.match(line) and as_asked(line)
     return bool(found) and (bool(ONE.search(line)) or not re.fullmatch(rf"(?:the |my )?(?:{NO_TITLE.pattern}|it|\S+)", found[1].strip(), re.I))
 
 
@@ -219,25 +219,76 @@ def may_ask(words):
 
 def asks_more(words):
     """Do they ask for something else as well, as in "Close task 62 and tell Mira"?"""
-    return bool(AND_ALSO.search(in_line(words)) or any(OTHER_WISH.match(re.sub(rf"^{LEAD}", "", in_line(part))) for part in re.split(r"[.?!;:,]+(?=\s|$)", words)))
+    return bool(AND_ALSO.search(in_line(words)) or any(OTHER_WISH.match(re.sub(rf"^{LEAD}", "", in_line(part))) and not as_asked(in_line(part)) for part in re.split(r"[.?!;:,]+(?=\s|$)", words)))
+
+
+def tasks_for_tests(words):
+    """ "Close all tests for Mira" is how "tasks" is heard. Build has no tests that could be closed."""
+    return words if re.search(r"\btasks?\b", words, re.I) else re.sub(r"\b((?:all|the|these|those|this|any|every|'s|s) (?:\w+ )?)test(s?)\b", r"\1task\2", words, flags=re.I)
+
+
+class Request(NamedTuple):
+    """What asks for the change, and the sentences around it."""
+    to: str
+    which: str
+    before: list
+    after: list
+    other: str = ""    # Another change that is asked for as well.
+
+
+def request_in(words):
+    """The last request for a status in the words; None if there is none, or if it is a question or taken back."""
+    parts = parts_of(words)
+    found = [(at, asks_for) for at, part in enumerate(parts) if (asks_for := as_asked(AND_ALSO.split(part)[0].strip()))]
+    if not found or any(NOT_THAT.search(part) for part in parts): return None
+    at, (to, which) = found[-1]
+    before, after = [part for part in (OPENING.sub("", part + " ").strip() for part in parts[:at]) if part], parts[at + 1:]
+    if any(QUESTION.match(part) or OTHER_WISH.search(part) for part in before) or QUESTION.match(OPENING.sub("", parts[at])): return None
+    after = after[:next((n for n, part in enumerate(after) if OTHER_WISH.match(OPENING.sub("", part))), len(after))]
+    for earlier, (first_to, first_which) in found[:-1]: before[before.index(OPENING.sub("", parts[earlier]))] = first_which if first_to == to else first_to
+    return Request(to, which, before, after, " ".join(first[0] for _, first in found[:-1] if first[0] != to))
+
+
+def names_only(part, agents, projects):
+    """Of a sentence that only gives a reason, who and where it is about: "We scrapped the Mira idea". None if it could be about certain tasks."""
+    if MANY.search(part) or ONE.search(part) or NUMBERS.search(part) or VAGUE.search(part) or not A_SENTENCE.search(part): return None
+    said = Named(part)
+    here = said.take(IN_THIS)
+    agent, project = names_in(said, agents, projects)
+    if said.take(HAS_NOW) or any(names_in(said, agents, projects)) or agent.startswith("Project agent"): return None
+    return " ; ".join(filter(None, (agent, project and f"in {project}", here and HERE)))
+
+
+def reason(part, agents):
+    """The sentence without what only says that it is time to do it."""
+    if TAG.fullmatch(part) or all(word in PLAIN for word in part.lower().split()) and not THOSE_THAT.search(part): return ""
+    for name in agents: part = re.sub(HAS_FINISHED.format(name=spelled(name)), name, part, flags=re.I)
+    if (why := FIRST_WHY.search(part)) and not MANY.search(why["who"]) and not ONE.search(why["who"]): part = f"{why['who']} {part[why.end():]}"
+    part = ARE_FINISHED.sub(r"\g<what>", part)
+    return REASONS.sub(" ", IS_FINISHED.sub(r"\g<what>", part))
+
+
+def says_whose(which, agents, projects):
+    """Do the words of the request say by themselves whose tasks are meant?"""
+    if NUMBERS.search(which) or POINTS.search(which): return True
+    return bool(MANY.search(which) and (WHOSE.search(which) or names_in(Named(which), agents, projects)[0]))
 
 
 def understood(words, agents=(), projects=()):
-    """The change in a longer or looser request that Dory takes for one, such as "Mira is finished in Pear. Close all her tasks."; None if there is none in it."""
-    parts = [in_line(part) for part in re.split(r"[.?!;:,]+(?=\s|$)", words) if in_line(part)]
-    at = next((at for at in reversed(range(len(parts))) if as_asked(AND_ALSO.split(parts[at])[0].strip())), None)
-    if at is None or any(NOT_THAT.search(part) for part in parts): return None
-    asks_for, before, after = AND_ALSO.split(parts[at])[0].strip(), parts[:at], parts[at + 1:]
-    if any(QUESTION.match(part) or OTHER_WISH.search(part) for part in before): return None
-    after = after[:next((n for n, part in enumerate(after) if OTHER_WISH.match(re.sub(rf"^{LEAD}", "", part))), len(after))]
-    to, which = as_asked(asks_for)
+    """The change that the user asks for, with the reasons they give, such as "Mira is finished in Pear. Close all her tasks."; None if they ask for none."""
+    request = request_in(tasks_for_tests(words))
+    if not request: return None
+    to, which, before, after, other = request
+    if THIS.fullmatch(which) and not re.match(rf"{LEAD}cancel", in_line(words), re.I): which = THIS_TASK
+    whose = says_whose(which, agents, projects)
     around = []
     for part in before:
-        for name in agents: part = re.sub(HAS_FINISHED.format(name=spelled(name)), name, part, flags=re.I)
-        around.append(REASONS.sub(" ", IS_FINISHED.sub(r"\g<what>", part)))
-    after = [IS_FINISHED.sub(r"\g<what>", part) for part in after]
+        named = names_only(part, agents, projects) if whose else None
+        around.append(reason(part, agents) if named is None else named)
+    after = [reason(part, agents) for part in after]
     if any(NUMBERS.search(part) or POINTS.search(part) for part in around): which = SPOKEN_OF.sub(" ", which)
-    if NUMBERS.search(which) or POINTS.search(which): after = [SPOKEN_OF.sub(" ", part) for part in after]
+    if whose or NUMBERS.search(which) or POINTS.search(which): after = [re.sub(r"\b(?:it|they|he|she)\b", " ", SPOKEN_OF.sub(" ", re.sub(r"\bof (?=them|those|these)", "", part, flags=re.I)), flags=re.I) for part in after]
     change = told(to, " ".join([which, *around, *after]), agents, projects)
-    if change.spoken_of and around and (change.agent or change.project): change = change._replace(spoken_of=False)
-    return change
+    if change.spoken_of and (around or after) and (change.agent or change.project or change.status) and MANY.search(" ".join([which, *around, *after])): change = change._replace(spoken_of=False)
+    none = A_PART.search(words) if not change.rest else None   # "No tasks can be closed" lost its "no" as a mere sound.
+    return change._replace(rest=" ".join(filter(None, (change.rest, other, none and none[0]))))

@@ -75,6 +75,32 @@ it("reports visible new messages even before the roster's unread count arrives",
 const selectedConversation = (over = {}) => ({ deviceId, entityId: "owner", agentId: "pin",
   conversationId: "pin-history", threadId: "pin-thread", ...over });
 
+it("publishes only the alerts on counted entries to Back, once per alert across task rows", async () => {
+  const { alertOf } = await import("./alertsFixture.js");
+  const { writeAlerts } = await import("../src/core/alertCache.js");
+  const { loadAlerts } = await import("../src/core/alertStore.js");
+  const { createConversationInbox } = await import("../src/core/conversationInbox.js");
+  const { unreadConversations, subscribeInboxAttentionCount } = await import("../src/core/inboxAttention.js");
+  const update = alertOf({ kind: "update", source: { kind: "task", task_id: "child", comment_id: "comment" },
+    place: { project_id: project.id, task_ids: ["child", "parent"] } });
+  const elsewhere = alertOf({ place: { project_id: project.id, agent_id: "unlisted" } });
+  await writeAlerts(deviceId, [update, elsewhere]);
+  await loadAlerts([deviceId]);
+  await writeRow(owner([agent("pin", { unread_count: 4 })]));
+  await feed.startFeed();
+  const opener = vi.fn();
+  cleanups.push(subscribeInboxAttentionCount(opener));
+  const inbox = createConversationInbox({ redraw: vi.fn() });
+  cleanups.push(inbox.dispose);
+  const tasks = ["parent", "child"].map((taskId) => ({ deviceId, projectKey, taskId, level: "alerts" }));
+  const paint = (tasks) => inbox.update({ visible: false, feed: { ...last, tasks }, devices: [{ id: deviceId }], activeKey: null });
+  paint(tasks);
+  expect(opener).toHaveBeenLastCalledWith(4, { asks: 1, updates: 1 });
+  expect(unreadConversations()).toEqual({ count: 3, alerts: { asks: 0, updates: 1 } });
+  paint([]);
+  expect(unreadConversations()).toEqual({ count: 1, alerts: { asks: 0, updates: 0 } });
+});
+
 async function recordInboxPaints() {
   const { projectAgentEntries } = await import("../src/core/inboxProjectAgent.js");
   const { inboxRowHtml } = await import("../src/core/inbox.js");

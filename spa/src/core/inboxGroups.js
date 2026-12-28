@@ -30,8 +30,8 @@ function finishExpiry(row) {
   return Number.isFinite(at) ? at + DONE_VISIBLE_MS : null;
 }
 
-/** A snoozed row's `unreadCount` is already 0 (core/conversationUnread.js,
- *  core/taskUnread.js), so no total here asks about snoozes. */
+/** For message totals, a snoozed row's `unreadCount` is already 0
+ *  (core/conversationUnread.js, core/taskUnread.js). */
 export const countsAsUnread = (row) => !finished(row) && row.unreadCount > 0;
 
 /** Whether the row waits for the user: something unread, or an open alert,
@@ -129,8 +129,7 @@ export function createInboxGroups() {
     return options.expanded.has(previous) && (natural === null || !options.expanded.has(natural));
   }
 
-  function place(row, options) {
-    const natural = naturalGroup(row, options.now);
+  function place(row, natural, options) {
     if (endsHold(row, natural, shownIn.get(row.key))) {
       heldIn.delete(row.key);
       return natural;
@@ -151,12 +150,18 @@ export function createInboxGroups() {
   function project(rows, options) {
     trackNavigation(options);
     const all = latestByKey(rows);
-    const visible = all.filter((row) => matchesFilters(row, options));
+    const unreadRows = [];
+    const visible = [];
     const groups = Object.fromEntries(GROUP_NAMES.map((name) => [name, []]));
     const placed = new Map();
     const matchedRows = [];
-    for (const row of visible) {
-      const group = place(row, options);
+    for (const row of all) {
+      // Back counts waiting rows before filters and navigation holds.
+      const natural = naturalGroup(row, options.now);
+      if (natural === "unread") unreadRows.push(row);
+      if (!matchesFilters(row, options)) continue;
+      visible.push(row);
+      const group = place(row, natural, options);
       if (group === null) continue;
       groups[group].push(row);
       placed.set(row.key, group);
@@ -174,7 +179,8 @@ export function createInboxGroups() {
       matchCount: matchedRows.length,
       hiddenUnread: totalUnread - unreadSum(visible),
       totalUnread,
-      unreadConversations: all.filter(countsAsUnread).length,
+      unreadRows,
+      unreadConversations: unreadRows.length,
       nextAt: earliest([...finishExpiries, ...holdExpiries, nextSnoozeEnd(all, options.now)]),
     };
   }

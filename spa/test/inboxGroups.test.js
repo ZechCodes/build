@@ -37,6 +37,20 @@ describe("unread conversations (#303)", () => {
     expect(result.unreadConversations).toBe(2);
     expect(projectInboxGroups(result, [], options).unreadConversations).toBe(2);
   });
+
+  it("counts waiting entries once, even when filtered, folded or also carrying alerts", () => {
+    const alerts = { asks: 2, updates: 1 };
+    const rows = [
+      row("both", { unreadCount: 4, alerts }),
+      row("question", { kind: "task", level: "alerts", alerts }),
+      row("update", { done: true, alerts: { asks: 0, updates: 1 } }),
+      row("muted", { level: "muted", alerts }),
+      row("later", { alerts, snooze: { until: new Date(NOW + HOUR).toISOString() } }),
+    ];
+    const result = createInboxGroups().project(rows, opts({ kinds: ["chat"], expanded: new Set() }));
+    expect(result.unreadConversations).toBe(3);
+    expect(result.totalUnread).toBe(4);
+  });
 });
 
 describe("levels and alerts (#578)", () => {
@@ -58,6 +72,7 @@ describe("levels and alerts (#578)", () => {
       task("later", { ...muted, snooze: { until: new Date(NOW + 60_000).toISOString() } })];
     const result = createInboxGroups().project(rows, opts());
     expect(keys(result)).toMatchObject({ unread: ["asks", "finished"], snoozed: ["later"] });
+    expect(result.unreadConversations).toBe(2);
     expect(result.matchCount).toBe(3);
     expect(projectInboxGroups(result, [], opts()).matchedRows.map((r) => r.key)).toEqual(["asks", "finished"]);
   });
@@ -224,6 +239,15 @@ describe("active-row hold", () => {
   const collapsedIdle = new Set(["unread", "working", "done"]);
   const at = (now, activeKey = "a", over = {}) => opts({ activeKey, expanded: collapsedIdle, now, ...over });
   const working = (key, over = {}) => row(key, { working: true, ...over });
+
+  it("stops counting a read chat held in Unread as soon as its last alert clears", () => {
+    const groups = createInboxGroups();
+    const waiting = groups.project([row("a", { alerts: { asks: 1, updates: 0 } })], at(NOW));
+    expect(waiting.unreadConversations).toBe(1);
+    const held = groups.project([row("a")], at(NOW + 1));
+    expect(keys(held).unread).toEqual(["a"]);
+    expect(held.unreadConversations).toBe(0);
+  });
 
   it("holds the active row indefinitely while it stays active", () => {
     const groups = createInboxGroups();

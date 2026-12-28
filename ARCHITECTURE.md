@@ -11092,14 +11092,16 @@ carry `data-over-shade`, as do Mute and Stop during a voice session (#1967).
 Using them leaves the focused side unchanged. The open connection menu
 also clears the floating panel on narrow screens.
 
-A hosted chat's Back button (`backBadge.js`) is also an unread badge (#303).
-It shows a chevron at zero and otherwise a bubble with how many agents and
-tasks have unread messages, up to 99; its accessible name gives the full number.
-An open alert adds [“?” or “!”](#alerts-and-levels-in-the-app) to the left of that number.
-`inboxGroups.js` counts each unread row once before filters and folding,
-`conversationInbox.js` publishes the count through `inboxAttention.js`, and the
-conversation host paints it onto the standing buttons. CSS transitions turn one
-shape into the other, so a reversal starts from the current shape.
+A hosted chat's Back button (`backBadge.js`) shows a chevron at zero and
+otherwise the number of waiting Inbox entries, capped at 99 (#303, #749).
+`inboxGroups.js` counts each agent chat or task that belongs in Unread once,
+whether it has unread messages, open alerts or both. It does this before
+filters, folding and holds, so a read chat kept in place counts only while it
+still has an alert. `conversationInbox.js` sends that count and the distinct
+alerts on those rows through `inboxAttention.js`. The number alone appears on
+orange for a question, blue for an update or green for messages alone.
+The tooltip and accessible name give the full count and name the alerts behind
+the colour. CSS transitions reverse from the current shape.
 
 The Inbox (#1610) shows one conversation row per agent chat or task at
 Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
@@ -11124,7 +11126,7 @@ group or age out, except that terminal tasks leave Unread immediately and
 closed tasks leave Done immediately. Navigation starts a five-second grace period. Returning
 keeps it in place. New unread activity takes precedence on open rows.
 `conversationInbox.js` owns these holds and the device, project and type filters
-for one mounted rail. The clock wakes on the next deadline. The badge counts
+for one mounted rail. The clock wakes on the next deadline. The shell's Inbox opener counts
 unread messages on open rows before filtering and the filter banner counts hidden ones.
 
 `inboxFolds.js` reads the browser's saved status groups from `build-ui` before

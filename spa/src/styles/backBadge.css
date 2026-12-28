@@ -1,5 +1,5 @@
 /* The chat's Back control (core/backBadge.js). The chevron's arms turn level
-   and grow into one pill when a mark or count arrives. They share a fixed
+   and grow into one pill when a count arrives. They share a fixed
    16px icon box so the button and the header around it keep their size. */
 .back-badge { position:relative; flex:none; display:grid; grid-template:16px / 16px; place-items:center; width:16px; height:16px;
   --badge-ease:var(--motion-panel) var(--motion-ease); }
@@ -12,12 +12,11 @@
 .back-badge:not([data-digits="0"]) > .back-badge-arm { width:18px; height:18px; background:var(--badge-fill, var(--accent-fill));
   transform:translate(-50%, calc(-50% + 0px)) rotate(0deg); }
 .back-badge[data-digits="2"] > .back-badge-arm { width:22px; }
-.back-badge[data-digits="3"] > .back-badge-arm { width:28px; }
 .back-badge[data-says="ask"] { --badge-fill:var(--ask); --back-ink:var(--on-ask); }
 .back-badge[data-says="update"] { --badge-fill:var(--update); --back-ink:var(--on-update); }
 
 /* The two arms already provide the fill. Center the shared pill in a fixed
-   track so even the widest mark and count leave the next control in place. */
+   track so even two digits leave the next control in place. */
 .back-badge[data-says] > attention-pill.back-badge-number {
   position:relative; width:max-content; background:transparent; padding:0; color:var(--back-ink, var(--accent-ink));
   font-size:11px; font-weight:700; line-height:18px; font-variant-numeric:tabular-nums;

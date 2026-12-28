@@ -1,3 +1,5 @@
+import { namedAnswer, nameless } from "./delivery.js";
+
 /** What voice may do for one request, which lasts from the user speaking or
  * pressing to talk until they next do. A model can repeat itself without end, so
  * the app stops it.
@@ -24,7 +26,8 @@ const folded = (value) => String(value ?? "").normalize("NFKC").replace(/\p{Cf}+
 /** What the model hears of a change that this request made before. */
 export const repeated = (first) => first.status === "unknown"
   ? { status: "unknown", repeated: true, note: REPEATED.unknown }
-  : { status: "already_done", repeated: true, first_result: first, note: REPEATED.done };
+  : namedAnswer({ status: "already_done", repeated: true, first_result: first, note: REPEATED.done },
+    () => ({ status: "already_done", repeated: true, first_result: nameless(first), note: REPEATED.done }));
 
 /** A plan with `differs` answers for itself when the first try had other content. */
 const isOther = (first, { content, differs }) => Boolean(differs) && content !== first.content;
@@ -35,6 +38,8 @@ function createRequest() {
   const changes = new Map();
   /** Each task of a change, by what it is and what it becomes. */
   const pieces = new Map();
+  /** Calls with the same arguments, before it is known what they come to. */
+  const alike = new Map();
   const changing = new Set();
   const refusedRounds = new Set();
   const goodRounds = new Set();
@@ -118,6 +123,14 @@ function createRequest() {
       if (first && first.call !== call) call.shares(first.call);
       return first?.attempt;
     },
+    /** Whoever asks for the same in the same words may be too late to find out
+     * what it was, so a piece that one of them has sent counts for all. */
+    alike(parts, call) {
+      const key = keyOf(parts);
+      const calls = alike.get(key) ?? alike.set(key, new Set()).get(key);
+      calls.add(call);
+      call.shares({ wasSent: () => [...pieces.values()].some((piece) => calls.has(piece.call) && piece.call.hasSent()) });
+    },
     /** Whether the model did something it was told not to, rather than what was asked. */
     refuses({ error, repeated: again }) {
       if (again) return true;
@@ -165,7 +178,8 @@ export function createRequestLimits({ onStop }) {
     if (!request.stopped) {
       if (!request.keepsBeingRefused()) return value;
       await othersFinish(request);
-      if (!request.keepsBeingRefused()) return value;
+      // That can take a while, and the user may have stopped lookups since.
+      if (!request.keepsBeingRefused()) return nameless(value);
       request.stopped ??= "refusals";
     }
     return stop(request, call, round);

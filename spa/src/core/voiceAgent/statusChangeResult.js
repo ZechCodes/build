@@ -2,7 +2,8 @@
 // and to the user as a notice.
 
 import { notifyError, notifySuccess } from "../notify.js";
-import { mostThatFit } from "./listAnswers.js";
+import { namedAnswer } from "./delivery.js";
+import { ANSWER_BYTES, bytesAsRead, mostThatFit } from "./listAnswers.js";
 import { LATE_CHANGE } from "./lateChange.js";
 import { refused } from "./refusals.js";
 
@@ -30,29 +31,37 @@ function overall(counts, tasks) {
   return counts.unknown ? LATE_CHANGE.status : ALREADY_THERE;
 }
 
-/** The reasons there were. One in the device's own words may name a task, and
- * then `general` is there to be said instead. */
-const reasonsOf = (tasks, mayName) => [...new Set(tasks.map(({ reason, general }) => (mayName ? reason : general ?? reason)).filter(Boolean))]
-  .slice(0, 2).join(" ");
+const joinedOnce = (reasons) => [...new Set(reasons.filter(Boolean))].slice(0, 2).join(" ");
+const reasonsOf = (tasks) => joinedOnce(tasks.map(({ reason }) => reason));
+/** A reason in the device's own words may name a task, and then `general` is
+ * there to be said instead. */
+const generalReasonsOf = (tasks) => joinedOnce(tasks.map(({ reason, general }) => general ?? reason));
 
 const NAMES_LEFT_OUT = "Which tasks is left out, because voice may not look things up without asking just now.";
 
+/** How many ended which way, with as much of why as fits, and no names. */
+function countsOnly(ended, tasks, limit) {
+  const reason = generalReasonsOf(tasks);
+  const note = { note: NAMES_LEFT_OUT };
+  const answers = [...(reason ? [{ ...ended, reason, ...note }] : []), { ...ended, ...note }];
+  return answers.find((answer) => bytesAsRead(answer) <= limit) ?? ended;
+}
+
 /** The answer for a finished change, as long as its room allows: how many ended
- * which way and, where voice `mayName` them, which. `tasks` are
- * `{ task, outcome, reason, general }`. */
-export function statusAnswer(tasks, { to, project, mayName }) {
+ * which way, and which. `tasks` are `{ task, outcome, reason, general }`. */
+export function statusAnswer(tasks, { to, project }) {
   const counts = summaryOf(tasks);
-  const reasons = reasonsOf(tasks, mayName);
   if (counts.failed && !counts.unknown && !tasks.some(isChange)) {
-    return () => ({ ...refused("status_not_changed", reasons), ...counts });
+    const notChanged = (reasons) => ({ ...refused("status_not_changed", reasons), ...counts });
+    return () => namedAnswer(notChanged(reasonsOf(tasks)), () => notChanged(generalReasonsOf(tasks)));
   }
   const told = tasks.map(({ task, outcome, reason }) => ({ task, outcome, ...(reason && { reason }) }))
     .toSorted((left, right) => TOLD_FIRST.indexOf(left.outcome) - TOLD_FIRST.indexOf(right.outcome));
   const status = overall(counts, tasks);
   const ended = { status, ...(status === LATE_CHANGE.status && { hint: LATE_CHANGE.hint }), to, project, ...counts };
-  if (!mayName) return () => ({ ...ended, ...(reasons && { reason: reasons }), note: NAMES_LEFT_OUT });
-  return (limit) => mostThatFit(told, (shown) => ({ ...ended, tasks: shown,
-    ...(shown.length < told.length && { note: `${told.length - shown.length} more not shown.` }) }), limit);
+  const naming = (shown) => ({ ...ended, tasks: shown,
+    ...(shown.length < told.length && { note: `${told.length - shown.length} more not shown.` }) });
+  return (limit = ANSWER_BYTES) => namedAnswer(mostThatFit(told, naming, limit), () => countsOnly(ended, tasks, limit));
 }
 
 const line = ({ task, outcome, reason }) =>

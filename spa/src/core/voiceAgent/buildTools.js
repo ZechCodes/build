@@ -19,7 +19,7 @@ import { wholeRequest } from "./requestText.js";
 import { createVoicePolicy } from "./policy.js";
 import { stopSummary } from "./stopSummary.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
-import { isIssued, pointedKinds, resolveVoiceTarget, sameVoiceTarget, saysNumber, voiceTargetRefusal } from "./resolve.js";
+import { isIssued, pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
 import { statusChangePlan } from "./statusChange.js";
 import { notifyStatusChange } from "./statusChangeResult.js";
 import { startingMap } from "./startingMap.js";
@@ -65,9 +65,9 @@ function rememberRow(remembered, row) {
   if (remembered.size < 64) remembered.set(row.key, row);
 }
 
-async function directoryFor(held) {
+async function directoryFor(held, first) {
   const { context, settings, ids, remembered, memory, preview, confirm, lifetime, tasks } = held;
-  const info = await context.directory(settings, { tasks });
+  const info = await context.directory(settings, { tasks, first });
   const requestsIn = (found) => pendingRequests({ sources: { ...found.sources, tasks: selectRows(found, ["tasks"], remembered) },
     alerts: found.alerts, taskLists: found.taskLists, lifetime });
   const describe = (row) => publicRow(row, ids);
@@ -128,16 +128,17 @@ async function directoryFor(held) {
   }
 
   async function currentTasks({ deviceId, id }) {
-    const { taskLists } = await context.directory(settings, { tasks: true });
+    const { taskLists } = await context.directory(settings, { tasks: true, first: { deviceId, projectId: id } });
     return taskLists.find(({ project }) => project.deviceId === deviceId && project.id === id)?.tasks ?? [];
   }
 
   return { ...info, ...requests, onScreen, unsure, openTasks: tasksOpenWhileSpeaking(info.sources, openSince), currentTasks,
-    /** The same, from what the app holds once more was read. */
-    again: () => directoryFor(held),
+    /** The same, from what the app holds once the tasks of this project were read. */
+    again: (project) => directoryFor(held, project),
     onlyProject: onlyProject(info, openSince),
     isId: (value) => isIssued(value, ids),
-    saysNumber: (row, value) => saysNumber(row, value, named),
+    /** Every project and device by name, to tell a place from the rest of what was said. */
+    places: ["project", "device"].flatMap((noun) => [...new Set(namesOf(`${noun}s`))].map((place) => ({ noun, place }))),
     scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open",

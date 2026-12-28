@@ -26,6 +26,7 @@ const REASONS = Object.freeze({
   review_verdict_refused: (reason) => `Build refused that verdict: ${reason}`,
   part_not_heard: () => "Build missed part of what the user said, so nothing was changed. Ask them to say all of it again. Don't offer to carry it out.",
   tasks_not_described: (missing) => `Nothing was changed. The call has to say which tasks. Missing: ${missing}. Use only what the user said.`,
+  no_such_number: ({ number, project }) => `No task in ${project} has the number ${number}, so nothing was changed. Ask which task they mean.`,
   task_not_there: (project) => `That task is no longer in ${project}, so nothing was changed.`,
   task_list_not_read: (project) => `Build could not read all the tasks of ${project} from its device just now, so nothing was changed.`,
   no_task_fits: ({ description, there, to }) => `Nothing was changed. There are no ${description}.${there ? ` ${there} there already ${there === 1 ? "is" : "are"} ${to}.` : ""}`,

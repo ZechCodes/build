@@ -110,9 +110,11 @@ function movedTo(answer, reopened, change) {
   return reopened ? { ...left(onlyReopened(now, change)), reopened } : left(`Build left it in ${statusName(now, change.columns)}.`);
 }
 
-/** Goes on after a reopening only when the device's answer says that it was. */
+/** Goes on after a reopening only when the device's answer says that it was. An
+ * older bridge keeps the old status of a closed task, so `state` has to be there. */
 function assertReopened(task, { taskId }, { columns }) {
-  if (task?.id !== taskId) stopWith({ outcome: UNKNOWN });
+  const isWhole = task?.id === taskId && [task.status, task.state].every((part) => typeof part === "string");
+  if (!isWhole) stopWith({ outcome: UNKNOWN });
   if (isFinished(task)) stopWith(left(`Build left it in ${statusName(taskStatus(task), columns)}.`));
 }
 

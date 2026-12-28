@@ -39,6 +39,8 @@ function callControls(lifetime, { isLive, isHeld, onApproved, room }, remainingM
     /** Build has sent the change this call is for, so it may go through whatever
      * becomes of the call. */
     sent() { sent = true; },
+    /** Whether it did so itself, whatever the calls it stands or falls with did. */
+    hasSent: () => sent,
     wasSent: () => sent || firstWasSent() || [...shared].some((first) => first.wasSent()),
     /** This call repeats a change another call is making, so that one being sent
      * counts for both, until it fails and this call makes the change itself. */

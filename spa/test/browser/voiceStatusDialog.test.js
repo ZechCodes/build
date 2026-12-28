@@ -62,7 +62,7 @@ async function seed({ permission, device, count }) {
   window.say = (args) => {
     let sent = false;
     const life = { signal: new AbortController().signal, isCurrent: () => true, approved() {}, sent() { sent = true; }, wasSent: () => sent,
-      waitForUser: (ask) => ask(), fit: async (packed) => packed(4096) };
+      hasSent: () => sent, repeats() {}, shares() {}, waitForUser: (ask) => ask(), fit: async (packed) => packed(4096) };
     const request = limits.createRequestLimits({ onStop() {} });
     window.answer = request.run({ id: "call-1", name: "change_task_status", arguments: args, spokenSince: performance.now() },
       (own) => handler({ name: "change_task_status", arguments: args, spokenSince: performance.now(), request: own }, life));

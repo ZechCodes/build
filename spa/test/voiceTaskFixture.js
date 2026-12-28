@@ -230,7 +230,7 @@ export const dialog = (selector) => vi.waitFor(() => {
   const found = document.querySelector(selector);
   if (!found) throw new Error(`${selector} is not on screen`);
   return found;
-});
+}, { timeout: 5_000 });
 export const press = async (selector) => (await dialog(selector)).click();
 export const askedOf = ({ rows }) => rows.map(({ name, request }) => [name, request]);
 

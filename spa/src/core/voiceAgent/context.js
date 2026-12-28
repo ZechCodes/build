@@ -74,6 +74,15 @@ function observed(feed, id, kinds) {
   return kinds.every((kind) => feed.devices?.[id]?.listKnowledge?.[kind]?.present === true);
 }
 
+/** The projects whose tasks are read. The one on screen and the one that is
+ * needed `first` are always among them. */
+function projectsToRead(projects, first) {
+  if (projects.length <= PROJECT_LIMIT) return projects;
+  const wanted = [first, App.route].filter(Boolean).map(projectKeyOf);
+  const isWanted = ({ deviceId, id }) => wanted.includes(projectKeyOf({ deviceId, projectId: id }));
+  return [...projects.filter(isWanted), ...projects.filter((project) => !isWanted(project))].slice(0, PROJECT_LIMIT);
+}
+
 async function projectTaskLists(projects, ids) {
   return (await fromDevices(ids, async (id) => {
     const rows = [];
@@ -117,22 +126,25 @@ export function createVoiceContext() {
   // new route as soon as it has said that it will.
   const stopNavigation = onNavigationCommitted(() => queueMicrotask(currentRevision));
 
-  async function directory(settings, { tasks = false } = {}) {
+  async function directory(settings, { tasks = false, first } = {}) {
     const devices = voiceDevices(settings).map(({ id }) => ({ id, name: voiceDeviceName(id) }));
     const ids = devices.map(({ id }) => id);
     const scoped = scopeFeed(feed, ids);
     const projects = scoped.projects.filter((project) => !projectIsArchived(project));
     const catalog = navigationCatalog(scoped, { devices: voiceDevices(settings), route: App.route });
     const [taskLists, environmentLists, alerts] = await Promise.all([
-      tasks ? projectTaskLists(projects.slice(0, PROJECT_LIMIT), ids) : [], fromDevices(ids, listEnvironments), alertsFor(ids)]);
+      tasks ? projectTaskLists(projectsToRead(projects, first), ids) : [], fromDevices(ids, listEnvironments), alertsFor(ids)]);
     const { uncachedProjects, ...rows } = globalSearchSources({ feed: scoped, catalog, taskLists });
     const environments = environmentLists.flatMap((list) => list.rows);
+    const pastLimit = Math.max(0, projects.length - PROJECT_LIMIT);
     return {
       devices, taskLists, alerts,
       hidden: devices.length < App.devices.length && `The user's settings let voice see only ${devices.map(({ name }) => name).join(", ") || "no device"}.`,
       sources: placedRows(rows, { devices, projects: scoped.projects, environments, taskLists, asking: alerts.asking }),
       unloaded: unloadedDevices(scoped, devices, environmentLists),
-      projectsWithoutTasks: tasks ? uncachedProjects + Math.max(0, projects.length - PROJECT_LIMIT) : projects.length,
+      projectsWithoutTasks: tasks ? uncachedProjects + pastLimit : projects.length,
+      /** Whether there are projects whose tasks voice never looks at together with the others'. */
+      holdsEveryProject: pastLimit === 0,
     };
   }
 

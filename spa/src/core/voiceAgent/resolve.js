@@ -39,17 +39,6 @@ const NOUNS = Object.freeze({ devices: "device", environments: "environment", pr
 /** Words that join a name to its place and say nothing about either. */
 const JOINING = new Set(["in", "on", "from", "at", "of", "for", "the"]);
 const COMMON = new Set([...JOINING, ...Object.values(NOUNS)]);
-
-/** Whether "#99" was said and 99 is this task's title, however that is written,
- * and not its number. A number said as one never means a title. */
-function isTitledAsNumber({ kind, name, number, project, device }, value) {
-  if (kind !== "task") return false;
-  const aside = new Set([...COMMON, "number", ...wordsOf(project), ...wordsOf(device)]);
-  const title = wordsOf(name).filter((word) => !aside.has(word)).join("");
-  return title !== wordsOf(number).join("")
-    && [...value.matchAll(/(?<![\p{L}\p{M}\p{N}+#])#(\p{N}+)/gu)].some(([, said]) => said === title);
-}
-
 const ONE_LETTER = /^\p{L}\p{M}*$/u;
 const TWO_LETTERS = /\p{L}.*\p{L}/u;
 /** Stands where words were taken out, so what was around them never reads as one name. */
@@ -91,6 +80,19 @@ function withNoun(words, [start, end], noun) {
 }
 
 const withPossessive = (words, [start, end]) => [start, words[end] === POSSESSIVE ? end + 1 : end];
+
+/** The words of `value` without the places it names in full, and which those
+ * are. `places` are `{ noun, place }`. A longer name is found before a shorter
+ * one that is part of it. */
+export function apartFromPlaces(value, places) {
+  let rest = saidWords(String(value).normalize("NFKC"));
+  const said = places.toSorted((one, other) => bareName(other.place).length - bareName(one.place).length).filter(({ noun, place }) => {
+    const [run] = runsOf(rest, place);
+    if (run) rest = without(rest, withPossessive(rest, withNoun(rest, run, noun)));
+    return run;
+  });
+  return { rest: rest.filter((word) => word !== GAP && word !== POSSESSIVE), said: said.map(({ place }) => place) };
+}
 
 /** The words left around what was taken out, in the pieces that joining words make of them. */
 function piecesOf(words) {
@@ -170,12 +172,6 @@ function namedWithPlace(rows, value, { places = [], rooms = [] }) {
   return [...new Set([...fitting, ...alsoMeant, ...saidLonger(rows, fitting, said)])];
 }
 
-/** Whether `value` says the row's number, whatever the row is called. */
-export function saysNumber({ name: _, aliases, exactAliases, ...row }, value, named) {
-  const said = folded(value);
-  return sameName(row, said) || namedWithPlace([row], said, named).length > 0;
-}
-
 /** The most names offered for one that nothing has. */
 const MOST_NEAR = 5;
 /** How much of two names has to be shared for one to be close to the other. */
@@ -226,9 +222,8 @@ export function pointedKinds(value, kinds) {
  * `places` are the names of every project and device, and `rooms` those of what
  * is in them, so that one is never taken for another. `open` is the row on
  * screen, when the value may point at it. */
-export function resolveVoiceTarget(value, { rows: all, places, rooms, kinds, complete = true, ids, open, pointing }) {
+export function resolveVoiceTarget(value, { rows, places, rooms, kinds, complete = true, ids, open, pointing }) {
   const name = folded(value);
-  const rows = all.filter((row) => !isTitledAsNumber(row, name));
   const named = name ? rows.filter((row) => sameName(row, name)) : [];
   const pointed = pointing && (open || !named.length);
   if (!name || name === "it" || pointed) return resolveOpen(open, named);

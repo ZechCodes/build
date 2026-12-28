@@ -61,6 +61,8 @@ function selectRows(info, kinds, remembered) {
   return [...rows, ...extra.filter((row) => !rows.some((listed) => sameVoiceTarget(listed, row)))];
 }
 
+const devicesOf = (rows) => [...new Set(rows.map(({ target }) => target.deviceId))];
+
 function rememberRow(remembered, row) {
   if (remembered.size < 64) remembered.set(row.key, row);
 }
@@ -107,10 +109,12 @@ async function directoryFor(held, first) {
     const choices = offered.map(whole ? describeWhole : describe);
     const packed = (limit) => {
       const refusal = voiceTargetRefusal({ ...found, choices }, kinds, limit);
-      return { ...refusal, onShared: () => memory.give(offered, refusal.choices) };
+      return { ...refusal, from: devicesOf(offered), onShared: () => memory.give(offered, refusal.choices) };
     };
     return { ...packed(), packed };
   }
+  /** A refusal of a tool's own, with these rows to choose from. */
+  const offering = (refusal, rows) => ({ ...refusal, choices: rows.map(describe), from: devicesOf(rows) });
 
   const requests = requestDirectory({ pending: requestsIn(info), resolve, ids, memory, lifetime,
     isShared: (row) => allowedDevice(row, info),
@@ -137,9 +141,7 @@ async function directoryFor(held, first) {
     again: (project) => directoryFor(held, project),
     onlyProject: onlyProject(info, openSince),
     isId: (value) => isIssued(value, ids),
-    /** Every project and device by name, to tell a place from the rest of what was said. */
-    places: ["project", "device"].flatMap((noun) => [...new Set(namesOf(`${noun}s`))].map((place) => ({ noun, place }))),
-    scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
+    scopeLabel, ids, describe, resolve, addressee, refuse, offering, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,

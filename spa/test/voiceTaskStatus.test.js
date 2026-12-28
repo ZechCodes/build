@@ -9,6 +9,7 @@ import { columns, task as wireTask } from "./trackerWireFixture.js";
 import { steadyCall } from "./voiceRequest.js";
 import { App } from "../src/appState.js";
 import { deviceKey } from "../src/core/deviceKey.js";
+import * as trackerCache from "../src/core/trackerCache.js";
 import { readTasksRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { movedTaskFields } from "../src/core/trackerBoardModel.js";
 import { createRequestLimits } from "../src/core/voiceAgent/requestLimits.js";
@@ -812,8 +813,7 @@ it.each(["99", "99.", "9-9", "The 99", "Task 99", "#99."])("never takes #99 for 
 });
 
 it.each([["Build Relay 99", "99", "#99"], ["Build Relay", "Task99", "task #99"], ["Build Relay", "99inBuildRelay", "#99 in Build Relay"],
-  ["Build Relay", "Task99", "Task99"], ["Build Relay 99", "99", "Build Relay 99"], ["Build Relay", "9 9", "9 9"], ["Build Relay", "1.2", "1.2"],
-  ["Build Relay", "99", "number 99"], ["Build Relay", "99", "99"]])(
+  ["Build Relay", "Task99", "Task99"], ["Build Relay 99", "99", "Build Relay 99"], ["Build Relay", "99", "number 99"], ["Build Relay", "99", "99"]])(
   "in the project %s, never takes the title \"%s\" for %s", async (name, title, task) => {
     voiceFeed().projects[0].name = name;
     const server = board([{ number: 1, title, status: "backlog" }, { number: 2, title: "Oil the hinges", status: "backlog" }]);
@@ -824,9 +824,16 @@ it.each([["Build Relay 99", "99", "#99"], ["Build Relay", "Task99", "task #99"],
     expect(server.moves).toEqual([]);
   });
 
-/** Here "Garden 2" may be the project, a title, or the number 2 beside a name. */
-it.each([["Garden 2", 1, "Garden 2"], ["garden #2", 1, "Garden 2"], ["2 garden", 2, "Paint the fence"], ["task 2 garden", 2, "Paint the fence"],
-  ["2 garden", 1, "2"]])("in the project Garden 2, never takes \"%s\" for #%s %s", async (task, number, title) => {
+it.each(["9 9", "1.2", "Garden 2", "Task 2 of 9"])("takes \"%s\" for the task of that whole title", async (title) => {
+  const server = board([{ number: 1, title, status: "backlog" }, { number: 2, title: "Oil the hinges", status: "backlog" }]);
+  const change = await voice(server);
+  for (const task of [title, `the ${title}`, `${title} task`, `${title} in Build Relay`]) await change({ to: "Done", task });
+  expect(movedTasks(server)).toEqual([1]);
+  expect(await change({ to: "Done", task: `${title}x` })).toMatchObject({ error: "no_exact_match" });
+});
+
+/** Here "2 garden" is a number beside a part of the project's name. */
+it.each([["2 garden", 2, "Paint the fence"], ["task 2 garden", 2, "Paint the fence"], ["2 garden", 1, "2"]])("in the project Garden 2, never takes \"%s\" for #%s %s", async (task, number, title) => {
   voiceFeed().projects[0].name = "Garden 2";
   const server = board([{ number, title, status: "backlog" }, { number: 7, title: "Oil the hinges", status: "backlog" }]);
   const change = await voice(server);
@@ -834,8 +841,8 @@ it.each([["Garden 2", 1, "Garden 2"], ["garden #2", 1, "Garden 2"], ["2 garden",
   expect(server.moves).toEqual([]);
 });
 
-it.each(["#2", "2", "task 2", "Task #2", "number 2", "task2", "\uFF12", "#2 in Build Relay", "task 2 in the Build Relay project", "Build Relay's task 2",
-  "#2 in Relay", "#2 Paint the fence", "#2 Paint the fence in Build Relay"])("finds task 2 as %s", async (task) => {
+it.each(["#2", "2", "task 2", "Task #2", "number 2", "task2", "\uFF12", "# 2", "#2 in Build Relay", "task 2 in Build Relay",
+  "Build Relay task 2", "the Build Relay #2", "2 Build Relay", "#2 Paint the fence", "the task Paint the fence", "Paint the fence in Build Relay"])("finds task 2 as %s", async (task) => {
   const server = board();
   const change = await voice(server);
   expect(await change({ to: "Done", task })).toMatchObject({ changed: 1, tasks: [{ task: "#2 Paint the fence" }] });
@@ -849,18 +856,27 @@ it.each([["Build Relay 2", "backlog"], ["#2 Oil the hinges", "backlog"]])("asks 
   expect(server.moves).toEqual([]);
 });
 
+/** Only part of what each says is true of task 2, or known to be. */
+it.each(["#2 in Relay", "task 2 in the Build Relay project", "Build Relay's task 2", "#2 fence", "#2 Paint the fence in Build Relay", "task 2 Paint the fence",
+  "task Build Relay 2", "the fence", "Don't paint the fence"])("changes nothing for %s", async (task) => {
+  const server = board();
+  const change = await voice(server);
+  expect(await change({ to: "Done", task })).toHaveProperty("error");
+  expect(server.moves).toEqual([]);
+});
+
 it("offers the task of that number in another project, but changes nothing", async () => {
   addOrchard();
   const server = board([...TASKS, PEAR]);
   const change = await voice(server, { held: only(1, 2, 3, 4, 5, 6) });
   await holdOrchard(PEAR);
   openPage(6);
-  for (const task of ["#21", "#21 in Orchard"]) {
-    expect(await change({ to: "Done", task })).toMatchObject({ error: "task_not_in_open_project", choices: [{ name: "Prune the pear" }] });
-  }
-  expect(await change({ to: "Done", task: "#2 in Orchard" })).toMatchObject({ error: "task_not_in_open_project" });
+  expect(await change({ to: "Done", task: "#21" })).toMatchObject({ error: "task_not_in_open_project", choices: [{ name: "Prune the pear" }] });
+  expect(await change({ to: "Done", task: "#2 in Orchard" })).toMatchObject({ error: "no_such_number" });
   expect(await change({ to: "Done", task: "#2 in Orchard", project: "Build Relay" })).toMatchObject({ error: "no_such_number" });
   expect(server.moves).toEqual([]);
+  expect(await change({ to: "Done", task: "#21 in Orchard" })).toMatchObject({ changed: 1, project: "Orchard" });
+  expect(movedTasks(server)).toEqual([21]);
 });
 
 /* ---- words that only point ---- */
@@ -945,7 +961,8 @@ it("past 120 projects, changes the open task of the last one", async () => {
   expect(movedTasks(server)).toEqual([21]);
 });
 
-it.each([["its title", "Oil the hinges", []], ["its title and project", "Oil the hinges in Build Relay", []], ["its number", "#1", [1]]])(
+it.each([["its title", "Oil the hinges", []], ["its title and project", "Oil the hinges in Build Relay", []],
+  ["its number and title", "#1 Oil the hinges", []], ["its number", "#1", [1]]])(
   "under Always, when a task named by %s is renamed just before it is sent", async (_, task, sent) => {
     const server = board();
     const run = await inOneRequest(server);
@@ -998,10 +1015,20 @@ function stopLookups(lookup) {
   voiceSettings().revision += 1;
 }
 
+/** Voice runs on another device, and this one is shared with it. */
+function shareFromElsewhere() {
+  App.devices.push({ id: "elsewhere", name: "Elsewhere", status: "online" });
+  voiceFeed().devices.elsewhere = structuredClone(voiceFeed().devices[deviceId]);
+  Object.assign(voiceSettings(), { provider: { deviceId: "elsewhere" }, shareAcrossDevices: true });
+}
+const stopSharing = () => Object.assign(voiceSettings(), { shareAcrossDevices: false, revision: voiceSettings().revision + 1 });
+const STOPS = [["lookups are set to never", () => stopLookups("never")], ["lookups are set to ask", () => stopLookups("ask")], ["the device is no longer shared", stopSharing]];
+
 const toolsOf = (handler) => createToolDispatch({ handler, signal: new AbortController().signal,
   isLive: () => true, isHeld: () => false, isRegistered: () => true });
 
-it.each(["never", "ask"])("names no task once lookups are set to %s while the answer waits for its room", async (lookup) => {
+it.each(STOPS)("names no task once %s while the answer waits for its room", async (_, stop) => {
+  shareFromElsewhere();
   const run = await inOneRequest(board(PRIVATE));
   const [ready, sibling] = [Promise.withResolvers(), Promise.withResolvers()];
   const tools = toolsOf((call, lifetime) => call.id === "sibling" ? sibling.promise
@@ -1010,7 +1037,7 @@ it.each(["never", "ask"])("names no task once lookups are set to %s while the an
   const call = { id: "change", responseId: "turn", name: "change_task_status", arguments: { ...OF_ANA, to: "Done" }, spokenSince: performance.now() };
   const answer = run.limits.run(call, (request) => tools.dispatch({ ...call, request }));
   await ready.promise;
-  stopLookups(lookup);
+  stop();
   sibling.resolve({ ok: true });
   await other;
   const said = await answer;
@@ -1018,7 +1045,8 @@ it.each(["never", "ask"])("names no task once lookups are set to %s while the an
   expect(JSON.stringify(said)).not.toMatch(/private/iu);
 });
 
-it("names no task when the same is asked for again after lookups were stopped", async () => {
+it.each(STOPS)("names no task when the same is asked for again after %s", async (_, stop) => {
+  shareFromElsewhere();
   const server = board(PRIVATE);
   const run = await inOneRequest(server);
   const held = slowMove(server, 1);
@@ -1027,14 +1055,15 @@ it("names no task when the same is asked for again after lookups were stopped", 
   const [, again] = ["first", "again"].map((id) => run.limits.run({ ...call, id }, (request) =>
     run.handler({ ...call, id, request: together(request) }, steadyCall())));
   await held.arrived;
-  stopLookups("never");
+  stop();
   held.go();
   const said = await again;
   expect(said).toMatchObject({ repeated: true, first_result: { changed: 1 } });
   expect(JSON.stringify(said)).not.toMatch(/private/iu);
 });
 
-it("names no choice once lookups were stopped while other calls finish", async () => {
+it.each(STOPS)("names no choice once %s while other calls finish", async (_, stop) => {
+  shareFromElsewhere();
   const run = await inOneRequest(board([...PRIVATE, { number: 4, title: "Private fence", status: "backlog" }]));
   const [arrived, go] = [Promise.withResolvers(), Promise.withResolvers()];
   const working = run.limits.run({ id: "other", responseId: "other" }, () => go.promise);
@@ -1046,7 +1075,7 @@ it("names no choice once lookups were stopped while other calls finish", async (
     return said;
   });
   expect((await arrived.promise).choices).not.toHaveLength(0);
-  stopLookups("never");
+  stop();
   go.resolve({ status: "looked_up" });
   await working;
   expect(JSON.stringify(await answer)).not.toMatch(/private/iu);
@@ -1087,6 +1116,21 @@ it.each([["the same words", ONE_OF_ANA, { status: "unknown" }], ["other words", 
     expect(await first).toMatchObject({ changed: 1 });
     expect(movedTasks(server)).toEqual([1]);
   });
+
+it("knows a call as the same before it looks at what the app has saved", async () => {
+  const server = board();
+  const start = await timedCalls(server);
+  const held = slowMove(server, 1);
+  const first = start("first", ONE_OF_ANA);
+  await held.arrived;
+  const saved = vi.spyOn(trackerCache, "readTasksRecord").mockImplementationOnce(() => new Promise(() => {}));
+  expect(await start("again", ONE_OF_ANA, 600)).toMatchObject({ status: "unknown" });
+  expect(saved).toHaveBeenCalled();
+  saved.mockRestore();
+  held.go();
+  expect(await first).toMatchObject({ changed: 1 });
+  expect(movedTasks(server)).toEqual([1]);
+});
 
 it("says that nothing was sent when neither of two such calls got that far", async () => {
   const server = board();

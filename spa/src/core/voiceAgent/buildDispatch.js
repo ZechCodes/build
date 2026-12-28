@@ -1,3 +1,4 @@
+import { sharesDevices } from "./context.js";
 import { delivered, namedAnswer } from "./delivery.js";
 import { watchLateChange } from "./lateChange.js";
 import { SHORT_BYTES, onItsOwn } from "./listAnswers.js";
@@ -6,14 +7,19 @@ import { refused } from "./refusals.js";
 import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
-/** Names go to the model only where it may look things up without asking. A
- * plan's `packed` refuses with as many of them as there is room for. */
+/** Names go to the model only where it may look things up without asking, and
+ * `from` devices that are still shared. A plan's `packed` refuses with as many of
+ * them as there is room for. */
 async function refusalOf(plan, gate, fit = onItsOwn) {
   if (!plan?.choices) return plan || refusal("unavailable");
-  const { choices, onShared, ...answer } = plan.packed ? await fit(plan.packed) : plan;
+  const { choices, onShared, from = [], ...answer } = plan.packed ? await fit(plan.packed) : plan;
   if (!choices.length) return answer;
-  const shared = await gate.dispatch("get_context", () => { onShared?.(); return choices; });
-  return shared.status === "ran" ? namedAnswer({ ...answer, choices: shared.value }, () => answer) : answer;
+  const shared = await gate.dispatch("get_context", (settings) => {
+    if (!sharesDevices(from, settings)) return null;
+    onShared?.();
+    return choices;
+  });
+  return shared.status === "ran" && shared.value ? namedAnswer({ ...answer, choices }, () => answer, from) : answer;
 }
 
 /** What the user approves of a lookup: the words they read, and the exact thing. */
@@ -70,6 +76,16 @@ function unfounded(call) {
 const needsScreen = (call, permission) =>
   permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 
+/** Changes of several things, each of which may have been sent for a call that
+ * asked for the same. */
+const IN_PIECES = new Set(["change_task_status"]);
+
+/** Joins the calls for the same, before anything is read for this one, as its
+ * time can run out meanwhile. */
+function joinAlike({ name, request }, args, owned) {
+  if (IN_PIECES.has(name)) request.alike([name, ...Object.entries(args).toSorted().flat()], owned);
+}
+
 /** Tells a repeat how the change ended before this call's answer waits for its
  * room, because that room waits for the repeat. */
 const tellingFit = (tell, fit = onItsOwn) => (packed) => {
@@ -91,7 +107,11 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt };
     const gate = policy(current);
     /** Whether an answer may name what Build found, by the same rule as `refusalOf`. */
-    const mayName = async () => (await gate.dispatch("get_context", () => true)).status === "ran";
+    const mayName = async (from) => {
+      const { status, value } = await gate.dispatch("get_context", (settings) => sharesDevices(from, settings));
+      return status === "ran" && value;
+    };
+    joinAlike(call, args, owned);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");
     const planNow = () => prepare(call.name, args, initial.settings, owned);

@@ -2094,17 +2094,20 @@ names them as `project` and `device`, because nothing is known to be filed.
 `statusChange.js` works out the tasks, so the model can't add one. A number or
 title without a project means the project on screen, or the user's only one.
 Otherwise the user is asked which project, and also when another project has a
-task of that title. `taskWords.js` first works out what the words for one task
-mean, because the names in `resolve.js` are matched more loosely than a change
-allows. Once the places are taken out, a number alone is only ever a task's
-number, and nothing is looked for among the titles when no task has it
-(`no_such_number`). Words that only point, such as "this task" or "open", mean
-the task on screen or nothing. Voice looks through the tasks of 120 projects at
-once, among them the one on screen and the one that was named. With more
-projects than that, a title needs its project. The app then reads that
-project's whole list from its device (`wholeTaskList.js`), because the cached
-list may be old or hold only some of the tasks. When that read fails, nothing is
-changed.
+task of that title. The names in `resolve.js` are matched more loosely than a
+change allows, so `taskWords.js` works out what the words for one task can mean:
+a number, a project's whole name and a number, a task's whole title, or words
+such as "this task" that only point. The whole value has to read one of these
+ways. No word is ever taken out of it to make it fit, because what is left could
+be another task's name. `oneTask.js` collects the tasks that all these readings
+lead to. One is changed, several are a question, and near names are only
+offered. A number alone is only ever a task's number, never a title. Whatever
+was said of the task must still be true when it is sent. Voice looks through the
+tasks of 120 projects at once, among them the one on screen and the one that was
+named. With more projects than that, a title needs its project. The app then
+reads that project's whole list from its device (`wholeTaskList.js`), because
+the cached list may be old or hold only some of the tasks. When that read fails,
+nothing is changed.
 
 All parts of a description are needed (`project` may be left out with a single
 agent), because one left out would fit more tasks than the user meant. A model
@@ -2127,15 +2130,15 @@ outcome is tried again only when the user asks again.
 
 The answer counts tasks as `changed`, `already_there`, `failed` and `unknown`,
 and names the last two first when there isn't room for all. Tasks are named only
-where voice may look things up without asking. Otherwise the answer has counts
-and general reasons, and never the bridge's own words, which may hold a title.
-An answer can wait for its room or for other calls, so which of the two the
-model gets is settled when it is delivered (`delivery.js`). `changed` needs the
-bridge's answer to show the new status. An older bridge reopens a closed task
-first: the move goes on only when its answer has the task's status and shows it
-open, and the answer still says it was reopened when the move then fails. "This
-task" follows the rule for the open project (`open_task_changed`), and "it"
-never means the task on screen.
+where voice may look things up without asking, and while their device is shared.
+Otherwise the answer has counts and general reasons, and never the bridge's own
+words, which may hold a title. An answer can wait for its room or for other
+calls, so which of the two the model gets is settled when it is delivered
+(`delivery.js`). `changed` needs the bridge's answer to show the new status. An
+older bridge reopens a closed task first: the move goes on only when its answer
+has the task's status and shows it open, and the answer still says it was
+reopened when the move then fails. "This task" follows the rule for the open
+project (`open_task_changed`), and "it" never means the task on screen.
 
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
 the start moves only once 500 ms of new speech has been heard, counting pauses

@@ -1,75 +1,99 @@
-// What the words for one task mean: its number, the one on screen, or its title.
-// A change can't be taken back by asking again, so words that could be a number
-// or that only point at something are never looked for among the titles (#2040).
+// What the words for one task can mean, for a change. The whole value has to
+// read one of these ways, and no word is ever taken out of it or of a title to
+// make it fit, because what is left over could be another task's name (#2040).
 
-import { apartFromPlaces, pointedKinds } from "./resolve.js";
+import { pointedKinds } from "./resolve.js";
 
-const JOINING = ["in", "on", "from", "at", "of", "for", "the"];
-/** Said beside a number or "this" without telling one task from another. */
-const ASIDE = new Set([...JOINING, "task", "tasks", "number", "no"]);
-const POINTING = new Set(["this", "that", "these", "those", "it", "its", "current", "currently",
-  "open", "one", "same", "selected", "here"]);
 const NUMERAL = /^\p{N}+$/u;
-const NUMBER_FIRST = /^\s*(?:(?:the|task|number|no\.?)\s+)*#\s*\p{N}/iu;
+/** A number on its own, as its words joined by blanks: "#2", "task 2", "the task no. 2". */
+const NUMBER = /^(?:the )?(?:task ?)?(?:(?:number|no) ?)?(?:# ?)?(\p{N}+)$/u;
+const POINTING = new Set(["this", "that", "these", "those", "it", "its", "current", "currently",
+  "open", "one", "same", "selected", "here", "task", "tasks"]);
 
-/** "Task99" is the word and the number. */
-const parted = (word) => word.replace(/^(?:task|number|no)(?=\p{N}+$)/u, "");
-const tellingWords = (words) => words.map(parted).filter((word) => !ASIDE.has(word));
-const numeralsIn = (words) => words.map(parted).filter((word) => NUMERAL.test(word));
+const folded = (value) => String(value ?? "").normalize("NFKC").trim().toLowerCase();
+/** Keeps the "+" and "#" of C++ and C#. */
+const wordsOf = (value) => folded(value).match(/[\p{L}\p{M}\p{N}]+[+#]*|[+#]+/gu) ?? [];
 
-/** What words mean that hold a number or point, and nothing for all others. */
-function meaningOf(words) {
-  const telling = tellingWords(words);
-  const pointing = telling.filter((word) => POINTING.has(word));
-  if (pointing.length === telling.length) {
-    const said = words.filter((word) => word === "the" || !JOINING.includes(word)).join(" ");
-    return { points: true, onScreen: pointedKinds(said, ["tasks"]).length > 0 };
+/** Blanks don't tell two names apart, except between two numbers: "9 9" is not 99. */
+const run = (text, word) => text + (/\p{N}$/u.test(text) && /^\p{N}/u.test(word) ? "." : "") + word;
+const isNumberSign = (word, at, words) => word === "#" && NUMERAL.test(words[at + 1] ?? "");
+const keyOf = (words) => words.filter((...word) => !isNumberSign(...word)).reduce(run, "");
+
+/** What two names have in common when they differ in case, Unicode form,
+ * punctuation and blanks only. */
+export const nameKey = (value) => keyOf(wordsOf(value)) || folded(value);
+
+const numberIn = (words) => NUMBER.exec(words.join(" "))?.[1];
+const without = (words, first) => words[0] === first ? words.slice(1) : words;
+/** Each way to part the words in two. */
+const parted = (words) => words.slice(1).map((_, at) => [words.slice(0, at + 1), words.slice(at + 1)]);
+
+/** The titles that words can say: a "the" before it and one "task" beside it may
+ * be the user's own. Words that are a number say no title. */
+function titlesIn(words) {
+  if (numberIn(words)) return [];
+  const withoutThe = (form) => [form, without(form, "the")];
+  const withoutTask = (form) => [form, without(form, "task"), form.at(-1) === "task" ? form.slice(0, -1) : form];
+  const forms = [...withoutThe(words).flatMap(withoutTask), ...withoutTask(words).flatMap(withoutThe)];
+  return [...new Set(forms.map(keyOf))].filter(Boolean);
+}
+
+const inPlaces = (readings, places) => readings.filter(({ number, project }) => number && places.has(project));
+/** "Task 2 in Garden". `places` are the names of projects, by `nameKey`. */
+const numbersBefore = (words, places) => inPlaces(parted(words).flatMap(([first, last]) =>
+  [last, without(last, "in")].map((place) => ({ number: numberIn(first), project: keyOf(place) }))), places);
+/** "The Garden 2". */
+const numbersAfter = (words, places) => inPlaces(parted(words).flatMap(([first, last]) =>
+  [first, without(first, "the")].map((place) => ({ number: numberIn(last), project: keyOf(place) }))), places);
+
+/** The words before "in" and a project's whole name. */
+const placedIn = (words, places) => parted(words).filter(([, [joining, ...place]]) => joining === "in" && places.has(keyOf(place)))
+  .map(([rest, [, ...place]]) => ({ rest, project: keyOf(place) }));
+
+/** A number with a title after it. Only "#2 Paint the fence", which is how voice
+ * names a task itself, says the task. Others only make it uncertain. */
+const numbersWithTitles = (words) => parted(words).filter(([first]) => numberIn(first))
+  .map(([first, last]) => ({ number: numberIn(first), title: keyOf(last), ...(first[0] !== "#" && { asks: true }) }));
+
+/** "The task Garden 2", which could be that number or a title. */
+function numbersAfterTask(words, places) {
+  const [first, ...rest] = without(words, "the");
+  return first === "task" ? numbersAfter(rest, places) : [];
+}
+
+const asking = (readings) => readings.map((reading) => ({ ...reading, asks: true }));
+
+/** Every way to read words that don't point and aren't a number alone. */
+function readingsOf(words, places) {
+  const titles = [...titlesIn(words).map((title) => ({ title })),
+    ...placedIn(words, places).flatMap(({ rest, project }) => titlesIn(rest).map((title) => ({ title, project })))];
+  // The number after a sign is a task's, so it starts no other name for certain.
+  const others = [...titles, ...numbersAfter(words, places)];
+  return [...numbersWithTitles(words), ...numbersBefore(words, places),
+    ...(isNumberSign(words[0], 0, words) ? asking(others) : others),
+    ...asking(numbersAfterTask(words, places))];
+}
+
+const isPointing = (words) => words.some((word) => POINTING.has(word)) && words.every((word) => word === "the" || POINTING.has(word));
+
+/** `{ points }` for words that only point, or for none, with whether that is at the screen
+ * and the `project` it is said to be in. Otherwise the `readings`: each says the
+ * `number`, `title` and `project` that the task must have, and one that `asks`
+ * only tells that another task may be meant. */
+export function taskWords(value, projectNames) {
+  if (!folded(value)) return { points: { onScreen: false } };
+  const words = wordsOf(value);
+  const places = new Set(projectNames.map(nameKey));
+  const pointing = [{ rest: words }, ...placedIn(words, places)].find(({ rest }) => isPointing(rest));
+  if (pointing) {
+    const onScreen = pointedKinds(pointing.rest.join(" "), ["tasks"]).length > 0;
+    return { points: { onScreen, project: pointing.project } };
   }
-  if (pointing.length + numeralsIn(telling).length < telling.length) return null;
-  return telling.length === 1 ? { number: telling[0] } : { unclear: true };
+  const number = numberIn(words);
+  if (number) return { readings: [{ number }] };
+  return { readings: words.length ? readingsOf(words, places) : [{ title: nameKey(value) }] };
 }
 
-/** "#2 Paint the fence", which is how voice names a task itself. A place may be
- * part of the title or come after it, so either is one of the `titles`. */
-function numberAndTitle(value, words, rest) {
-  const [number, ...title] = tellingWords(words);
-  if (!NUMBER_FIRST.test(value) || !NUMERAL.test(number)) return null;
-  const [first, ...withoutPlaces] = tellingWords(rest);
-  return { number, titles: [title, ...(first === number ? [withoutPlaces] : [])].map((said) => said.join(" ")) };
-}
-
-/** `places` are the names of all projects and devices. The answer is one of
- * `{ points, onScreen }`, `{ number }`, `{ unclear }` and `{ byTitle }`, with
- * the places that were `said`. A number that is only left once a place is taken
- * out may also be part of a title, as in "Garden 2", and is `alsoTitle`. */
-export function taskWords(value, places) {
-  const words = bareWords(value);
-  const plain = meaningOf(words);
-  if (plain) return { ...plain, said: [] };
-  const { rest, said } = apartFromPlaces(value, places);
-  const nothingLeft = !tellingWords(rest).length;
-  if (nothingLeft && numeralsIn(words).length) return { unclear: true, said };
-  const meaning = nothingLeft ? null : meaningOf(rest) ?? numberAndTitle(value, words, rest);
-  return meaning ? { ...meaning, alsoTitle: true, said } : { byTitle: true, said };
-}
-
-const bareWords = (text) => apartFromPlaces(text, []).rest;
-
-/** Whether what `numberAndTitle` found besides the number is this title, or
- * only part of the name of one of these places, as in "#2 in Relay". */
-export const fitsTitle = (title, places, { titles }) => !titles || titles.some((said) =>
-  tellingWords(bareWords(title)).join(" ") === said
-    || places.filter(Boolean).some((place) => ` ${bareWords(place).join(" ")} `.includes(` ${said} `)));
-
-/** Whether what was said as a number may just as well be this title. "#2" never is. */
-export const isAlsoTitle = (title, value, { alsoTitle }) =>
-  Boolean(alsoTitle) && !NUMBER_FIRST.test(value) && bareWords(title).join(" ") === bareWords(value).join(" ");
-
-/** Whether a task that `value` led to really is called that. It isn't when only
- * its number was said, or when its title reads as no more than a number. */
-export function isCalled({ name, number }, value) {
-  const title = bareWords(name);
-  if (meaningOf(title)) return false;
-  const hasNumber = (words) => numeralsIn(words).includes(String(number));
-  return !hasNumber(bareWords(value)) || hasNumber(title);
-}
+/** Whether a task has the number and the title that a reading asks for. */
+export const fitsWords = (task, { number, title }) =>
+  (number === undefined || String(task.number) === number) && (title === undefined || nameKey(task.title) === title);

@@ -48,20 +48,22 @@ function countsOnly(ended, tasks, limit) {
 }
 
 /** The answer for a finished change, as long as its room allows: how many ended
- * which way, and which. `tasks` are `{ task, outcome, reason, general }`. */
+ * which way, and which. `tasks` are `{ task, outcome, reason, general }`, and
+ * `project` is the row of the one they are in. */
 export function statusAnswer(tasks, { to, project }) {
+  const from = [project.target.deviceId];
   const counts = summaryOf(tasks);
   if (counts.failed && !counts.unknown && !tasks.some(isChange)) {
     const notChanged = (reasons) => ({ ...refused("status_not_changed", reasons), ...counts });
-    return () => namedAnswer(notChanged(reasonsOf(tasks)), () => notChanged(generalReasonsOf(tasks)));
+    return () => namedAnswer(notChanged(reasonsOf(tasks)), () => notChanged(generalReasonsOf(tasks)), from);
   }
   const told = tasks.map(({ task, outcome, reason }) => ({ task, outcome, ...(reason && { reason }) }))
     .toSorted((left, right) => TOLD_FIRST.indexOf(left.outcome) - TOLD_FIRST.indexOf(right.outcome));
   const status = overall(counts, tasks);
-  const ended = { status, ...(status === LATE_CHANGE.status && { hint: LATE_CHANGE.hint }), to, project, ...counts };
+  const ended = { status, ...(status === LATE_CHANGE.status && { hint: LATE_CHANGE.hint }), to, project: project.name, ...counts };
   const naming = (shown) => ({ ...ended, tasks: shown,
     ...(shown.length < told.length && { note: `${told.length - shown.length} more not shown.` }) });
-  return (limit = ANSWER_BYTES) => namedAnswer(mostThatFit(told, naming, limit), () => countsOnly(ended, tasks, limit));
+  return (limit = ANSWER_BYTES) => namedAnswer(mostThatFit(told, naming, limit), () => countsOnly(ended, tasks, limit), from);
 }
 
 const line = ({ task, outcome, reason }) =>

@@ -39,6 +39,12 @@ export function voiceDevices(settings) {
   return App.devices.filter(({ id }) => settings.shareAcrossDevices || id === settings.provider?.deviceId);
 }
 
+/** Whether voice may still use what it was told of all these devices. */
+export function sharesDevices(ids, settings) {
+  const shared = new Set(voiceDevices(settings).map(({ id }) => id));
+  return ids.every((id) => shared.has(id));
+}
+
 export function voiceDeviceName(id) {
   return shownDeviceName(App.devices, id) || "Unknown device";
 }

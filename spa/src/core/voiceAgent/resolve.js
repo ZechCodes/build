@@ -81,19 +81,6 @@ function withNoun(words, [start, end], noun) {
 
 const withPossessive = (words, [start, end]) => [start, words[end] === POSSESSIVE ? end + 1 : end];
 
-/** The words of `value` without the places it names in full, and which those
- * are. `places` are `{ noun, place }`. A longer name is found before a shorter
- * one that is part of it. */
-export function apartFromPlaces(value, places) {
-  let rest = saidWords(String(value).normalize("NFKC"));
-  const said = places.toSorted((one, other) => bareName(other.place).length - bareName(one.place).length).filter(({ noun, place }) => {
-    const [run] = runsOf(rest, place);
-    if (run) rest = without(rest, withPossessive(rest, withNoun(rest, run, noun)));
-    return run;
-  });
-  return { rest: rest.filter((word) => word !== GAP && word !== POSSESSIVE), said: said.map(({ place }) => place) };
-}
-
 /** The words left around what was taken out, in the pieces that joining words make of them. */
 function piecesOf(words) {
   const pieces = [[]];

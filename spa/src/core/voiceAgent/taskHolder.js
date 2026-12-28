@@ -15,7 +15,7 @@ export const isNoOneAgent = (value) => isOneOf([...NOBODY, ...ANYONE], value);
 function agentOfThatName(value, directory, options) {
   const { row, named, choices = [] } = directory.addressee(value, options);
   const agents = [row, ...(named ? choices : [])].filter(Boolean);
-  return agents.length > 0 && { refusal: { ...refused("name_or_word", displayText(value)), error: "ambiguous", choices: agents.map(directory.describe) } };
+  return agents.length > 0 && { refusal: directory.offering({ ...refused("name_or_word", displayText(value)), error: "ambiguous" }, agents) };
 }
 
 const NO_ONE_AGENT = [

@@ -1,4 +1,4 @@
-import { namedAnswer, nameless } from "./delivery.js";
+import { namedAnswer, nameless, namesFrom } from "./delivery.js";
 
 /** What voice may do for one request, which lasts from the user speaking or
  * pressing to talk until they next do. A model can repeat itself without end, so
@@ -27,7 +27,7 @@ const folded = (value) => String(value ?? "").normalize("NFKC").replace(/\p{Cf}+
 export const repeated = (first) => first.status === "unknown"
   ? { status: "unknown", repeated: true, note: REPEATED.unknown }
   : namedAnswer({ status: "already_done", repeated: true, first_result: first, note: REPEATED.done },
-    () => ({ status: "already_done", repeated: true, first_result: nameless(first), note: REPEATED.done }));
+    () => ({ status: "already_done", repeated: true, first_result: nameless(first), note: REPEATED.done }), namesFrom(first));
 
 /** A plan with `differs` answers for itself when the first try had other content. */
 const isOther = (first, { content, differs }) => Boolean(differs) && content !== first.content;

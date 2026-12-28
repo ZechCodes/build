@@ -1,13 +1,19 @@
 ---
 // Real SPA captures. Reserve each pane's native aspect ratio before it loads.
 const sizes = {
-  board: [3392, 1040, 780, 1000],
-  project: [940, 1064, 780, 1136],
-  dashboard: [1180, 780, 780, 900],
-  alerts: [780, 1152],
+  project: [780, 1020],
+  dashboard: [2580, 1560, 780, 1300],
+  "dashboard-review": [2580, 1560, 780, 1300],
+  alerts: [780, 1004],
+  selected: [780, 1004],
+  answered: [780, 1004],
   voice: [780, 330],
-  review: [1844, 764, 714, 1572],
-  editor: [1872, 1200, 720, 1410],
+  devices: [636, 446],
+  editor: [1872, 1408, 720, 1584],
+  terminal: [1872, 1408, 720, 1584],
+  review: [1920, 920, 780, 1140],
+  commented: [1920, 920, 780, 1140],
+  merged: [1920, 920, 780, 1140],
 };
 interface Props { name: keyof typeof sizes; alt: string; }
 const { name, alt } = Astro.props;

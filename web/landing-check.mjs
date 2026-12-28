@@ -45,12 +45,17 @@ async function open(width, mode = "motion") {
 async function checkLayout(page, width) {
   const phone = width <= 760;
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  if (phone) {
+    const scene = await page.locator(".cafe .scene").boundingBox();
+    const buttons = await page.locator(".changes .steps").boundingBox();
+    assert.ok(buttons.y > scene.y + scene.height, "review controls clear the café picture");
+  }
   const frame = await page.locator(".frames").boundingBox();
   assert.ok(Math.abs(frame.width / frame.height - (phone ? 6 / 7 : 16 / 9)) < 0.001);
   if (width <= 1920) assert.ok(Math.abs(frame.x + frame.width - width) < 1);
   assert.ok(frame.width <= 1440);
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
-  for (const pane of ["board", "project", "dashboard", "review", "editor"]) {
+  for (const pane of ["dashboard", "dashboard-review", "editor", "terminal", "review", "commented", "merged"]) {
     const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
   }
@@ -65,6 +70,63 @@ async function checkLayout(page, width) {
   assert.equal(await page.locator('a[href="https://github.com/ZechCodes/build"]').count(), 2);
 }
 
+async function showExample(group) {
+  await group.evaluate(el => el.scrollIntoView({ block: "center" }));
+  // Let the viewport observer see the new position before advancing time.
+  await group.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+async function checkAutoplay() {
+  const { page, errors } = await open(390);
+  await page.clock.install();
+  const answer = page.locator(".answer");
+  const selected = () => answer.locator(":checked").inputValue();
+  await page.clock.fastForward(10000);
+  assert.equal(await selected(), "alerts");
+  await showExample(answer);
+  await page.clock.fastForward(5500);
+  assert.equal(await selected(), "selected");
+  await page.clock.fastForward(5500);
+  assert.equal(await selected(), "answered");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await showExample(answer);
+  await page.clock.fastForward(5500);
+  assert.equal(await selected(), "answered");
+
+  for (const [name, action] of [
+    ["tasks", group => group.locator(":checked").focus()],
+    ["workspace", group => group.locator(".steps").click({ position: { x: 1, y: 1 } })],
+    ["changes", () => page.keyboard.press("Escape")],
+  ]) {
+    const group = page.locator(`.sequence.${name}`);
+    await showExample(group);
+    await action(group);
+    await page.clock.fastForward(10000);
+    assert.ok(await group.locator("input").first().isChecked(), name);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function checkStory(page) {
+  for (const group of await page.locator(".sequence").all()) {
+    const steps = group.locator("input");
+    const height = await group.evaluate(el => el.offsetHeight);
+    await steps.first().focus();
+    for (const step of await steps.all()) {
+      if (!(await step.isChecked())) await page.keyboard.press("ArrowRight");
+      assert.ok(await step.isChecked());
+      await group.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+      assert.equal(await group.evaluate(el => el.offsetHeight), height);
+      const shown = group.locator(".capture:visible");
+      assert.equal(await shown.count(), 1);
+      assert.ok(await shown.evaluate((link, name) =>
+        link.classList.contains(name) && link.href === link.querySelector("img").currentSrc,
+      await step.inputValue()));
+    }
+  }
+}
+
 async function checkFilm(width) {
   const { page, errors, media } = await open(width);
   const video = page.locator("video");
@@ -72,7 +134,8 @@ async function checkFilm(width) {
   await page.getByRole("button", { name: "Pause film" }).waitFor();
   assert.equal(media[0], file + ".webp");
   assert.ok(media.includes(file + ".mp4"));
-  assert.ok(media.every(name => name.startsWith(file + ".")));
+  assert.ok(await page.locator(".frames img").evaluate((img, file) => img.currentSrc.endsWith(file + ".webp"), file));
+  assert.ok(media.every(name => name === file + ".mp4" || name === file + ".webp" || name === "day.webp"));
   assert.ok(await video.evaluate(v => v.muted && v.loop && v.playsInline && v.videoWidth > 0));
   await checkLayout(page, width);
   await page.waitForFunction(() => document.querySelector("video").seekable.end(0) > 0);
@@ -92,8 +155,7 @@ async function checkFilm(width) {
   await toggle.scrollIntoViewIfNeeded();
   await toggle.press("Enter");
   await page.getByRole("button", { name: "Pause film" }).waitFor();
-  await page.locator(".views input:checked").press("ArrowRight");
-  assert.ok(await page.locator(".editor").isVisible());
+  await checkStory(page);
   await page.waitForFunction(() => document.querySelector("video").paused);
   assert.deepEqual(errors, []);
   await page.close();
@@ -101,9 +163,16 @@ async function checkFilm(width) {
 
 async function checkPoster(mode) {
   const { page, errors, media } = await open(390, mode);
+  if (mode !== "static") {
+    await page.clock.install();
+    await showExample(page.locator(".answer"));
+    await page.clock.fastForward(10000);
+    assert.ok(await page.locator(".answer input").first().isChecked(), mode);
+    await checkStory(page);
+  }
   await page.locator("#privacy-summary summary").press("Enter");
   assert.ok(await page.locator("#privacy-summary p").first().isVisible());
-  assert.deepEqual(media, ["day-phone.webp"], mode);
+  assert.deepEqual(media, ["day-phone.webp", "day.webp"], mode);
   assert.ok(await page.locator(".day button").isHidden());
   assert.deepEqual(errors, []);
   await page.close();
@@ -154,11 +223,15 @@ async function checkSignup() {
 
 try {
   await mkdir(output, { recursive: true });
+  await checkAutoplay();
   for (const width of widths) {
     console.log(`Checking ${width}px`);
     await checkFilm(width);
   }
-  for (const mode of ["static", "still", "save"]) await checkPoster(mode);
+  for (const mode of ["static", "still", "save"]) {
+    console.log(`Checking ${mode} mode`);
+    await checkPoster(mode);
+  }
   await checkPreferences();
   await checkSignup();
   console.log(`Landing checks passed at ${widths.join(", ")} px. Captures in ${output}`);

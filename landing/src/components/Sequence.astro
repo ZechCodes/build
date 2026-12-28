@@ -1,0 +1,27 @@
+---
+import type { ComponentProps } from "astro/types";
+import Capture from "./Capture.astro";
+
+interface Props {
+  name: string;
+  legend: string;
+  frames: (ComponentProps<typeof Capture> & { label: string })[];
+}
+const { name, legend, frames } = Astro.props;
+---
+<fieldset class:list={["sequence", name]}>
+  <legend class="sr-only">{legend}</legend>
+  <div class="steps">
+    {frames.map(({ label, name: value }, i) =>
+      <label>
+        <input class="sr-only" type="radio" name={name} value={value} checked={i === 0} />
+        {label}
+      </label>
+    )}
+  </div>
+  <div class="screens">
+    {frames.map(({ name, alt }) => <Capture name={name} alt={alt} />)}
+  </div>
+</fieldset>
+
+<script src="../scripts/sequence.js"></script>

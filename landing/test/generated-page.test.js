@@ -45,11 +45,24 @@ it("shows a responsive still before opting into silent playback", () => {
 });
 
 it("shows shipped features and identifies the experimental voice agent", () => {
-  for (const name of ["board", "project", "dashboard", "alerts", "voice", "editor", "review"]) {
+  for (const name of ["project", "dashboard", "alerts", "voice", "editor", "devices", "terminal", "review"]) {
     assert.ok(html.includes(`/${name}.webp`), name);
   }
   assert.match(html, /Experimental/);
-  assert.doesNotMatch(html, /screen concept|editor concept/i);
+  assert.doesNotMatch(html, /screen concept|editor concept|\b(?:boards?|kanban)\b/i);
+  assert.ok(!existsSync(new URL("generated/app/board.webp", landing)));
+});
+
+it("follows the offline map from an assignment through the phone reply and merge", () => {
+  for (const scene of ["dashboard-review", "selected", "answered", "commented", "merged"]) {
+    assert.ok(html.includes(`/${scene}.webp`), scene);
+  }
+  for (const group of ["tasks", "answer", "workspace", "changes"]) {
+    assert.ok(html.split(`type="radio" name="${group}"`).length >= 3, group);
+  }
+  assert.match(html, /worktree/i);
+  assert.match(html, /#208/);
+  assert.match(html, /#209/);
 });
 
 it("leads to the invite waitlist and scopes connection privacy", () => {
@@ -63,7 +76,7 @@ it("leads to the invite waitlist and scopes connection privacy", () => {
 });
 
 it("ships the phone layouts and describes access on each platform", () => {
-  for (const name of ["board", "dashboard", "project", "review", "editor"]) {
+  for (const name of ["dashboard", "dashboard-review", "review", "commented", "merged", "editor", "terminal"]) {
     assert.ok(html.includes(`/${name}-phone.webp`), name);
   }
   assert.ok(html.includes("Voice is off by default. It uses a voice service you set up on one of your computers."));

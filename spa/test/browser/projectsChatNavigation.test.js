@@ -197,13 +197,8 @@ it.each([1440, 390])("keeps projects in registration order as messages arrive at
     await captureLayout(page, `inbox-${width}-by-status.png`);
 
     const filter = page.locator("[data-inbox-filter-open]");
-    await filter.press("Enter");
-    const groupBy = page.getByLabel("Group by");
-    expect(await groupBy.locator("option").allTextContents()).toEqual(["Project Grouped", "Status Grouped"]);
-    await captureLayout(page, `inbox-${width}-grouping-menu.png`);
-    await groupBy.selectOption("projects");
-    await page.keyboard.press("Escape");
-    expect(await filter.evaluate(button => document.activeElement === button)).toBe(true);
+    await groupInboxBy(page, "projects");
+    expect(await filter.getAttribute("aria-expanded")).toBe("false");
     expect(await filter.locator(".inbox-filter-count").isVisible()).toBe(false);
     expect(await page.locator("#inbox-header .inbox-title").textContent()).toBe("Inbox");
 

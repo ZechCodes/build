@@ -27,10 +27,18 @@ the existing title and conversation details. When the list and chat share
 one panel again, restore Back and the chat Layout button, with Close in
 place of Layout on a phone.
 
-The compact Inbox header puts Group by, device, project and type in one
-popover. Opening it focuses Group by. Show the active filter count and offer
-Reset in the footer. Reset clears filters and keeps Group by. **Mark all read** applies to
-matching rows at the time of the click, including those below the fold.
+Place a single grouping toggle immediately left of Filter in the Inbox
+header. Keep both icons visible, with a filled thumb behind the selected
+icon. Label them **Group by status** (inbox) and **Group by project**
+(folders). Default to Status and remember the choice across sessions.
+
+Opening Filter focuses Projects. Show Projects, Type and Devices in one
+row when they fit. On narrow panels, put Projects above Type and Devices.
+Count only active filters on the Filter button. Reset in the panel footer
+clears the filters and keeps the grouping.
+
+**Mark all read** applies to matching rows at the time of the click,
+including those below the fold.
 Filtered-out items and subsequent messages stay unread. If a task needs
 details from the device, the first click requests them and leaves the task
 unread. **Try again** uses the current filters and the latest confirmed

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  clearInboxFilter, closeInboxFilters, inboxFilterPress, openInboxFilters, toggleInboxFilter,
+  clearInboxFilter, closeInboxFilters, groupInboxBy, inboxFilterPress, openInboxFilters, toggleInboxFilter,
 } from "./inboxGrouping.mjs";
 import { disposeInboxLayout, inboxLayoutModules, LAYOUT_DEVICE, mountInboxLayout, showInboxLayoutFace } from "./inboxLayoutSeed.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
@@ -32,11 +32,11 @@ const selectorRows = (page) => page.locator(".inbox-filter-row").evaluate((row) 
   const rows = new Map();
   for (const child of row.children) {
     const top = Math.round(child.getBoundingClientRect().top);
-    rows.set(top, [...(rows.get(top) || []), child.dataset.inboxFilter || "group"]);
+    rows.set(top, [...(rows.get(top) || []), child.dataset.inboxFilter]);
   }
   return [...rows.values()];
 });
-/** The distinct sizes of the four fields, and how many lines they stand on. */
+/** The distinct sizes of the three fields, and how many lines they stand on. */
 const selectorFit = (page) => page.locator(".inbox-filter-row").evaluate((row) => {
   const fields = [...row.querySelectorAll(":scope > select, .fmenu-press")].map((field) => field.getBoundingClientRect());
   const distinct = (side) => new Set(fields.map((field) => Math.round(field[side]))).size;
@@ -62,11 +62,12 @@ const fieldFace = (locator) => locator.evaluate((element) => {
   return { backgroundColor, backgroundImage };
 });
 
-const TWO_ROWS = [["group", "project"], ["kind", "device"]];
-const ONE_ROW = [["group", "project", "kind", "device"]];
+const TWO_ROWS = [["project"], ["kind", "device"]];
+const ONE_ROW = [["project", "kind", "device"]];
 
 describe.each([
   { name: "a phone", width: 390, height: 844, hasTouch: true, rows: TWO_ROWS },
+  { name: "a wide phone", width: 420, height: 900, hasTouch: true, rows: TWO_ROWS },
   { name: "a narrow column", width: 1000, rows: TWO_ROWS },
   { name: "a wide window", width: 1440, rows: ONE_ROW },
 ])("on $name", ({ width, height = 820, hasTouch = false, rows }) => {
@@ -91,14 +92,14 @@ describe.each([
     }, { width, height, hasTouch });
   }, 40_000);
 
-  it("reads its four selectors whole, in order and without visible labels", async () => {
+  it("reads its three selectors whole, in order and without visible labels", async () => {
     await onInbox(async (page) => {
       await openInboxFilters(page);
-      expect(await selectorRows(page)).toEqual(rows);
       expect(await clippedSelectors(page)).toEqual([]);
+      expect(await selectorRows(page)).toEqual(rows);
       expect(await selectorFit(page)).toEqual({ heights: 1, lines: rows.length });
       expect(await panel(page).locator("label").count()).toBe(0);
-      for (const [role, name] of [["combobox", "Group by"], ["combobox", "Type"], ["button", /^Projects/], ["button", /^Devices/]]) {
+      for (const [role, name] of [["button", /^Projects/], ["combobox", "Type"], ["button", /^Devices/]]) {
         expect(await panel(page).getByRole(role, { name }).count(), String(name)).toBe(1);
       }
       await captureLayout(page, `inbox-filters-${width}.png`);
@@ -115,6 +116,18 @@ describe.each([
     }, { width, height, hasTouch });
   }, 40_000);
 });
+
+it("restores the selected grouping and list after a reload", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountInboxLayout(page, basePath);
+    await groupInboxBy(page, "projects");
+    await page.reload();
+    await mountInboxLayout(page, basePath);
+    expect(await page.getByRole("radio", { name: "Group by project" }).isChecked()).toBe(true);
+    expect(await page.locator("#inbox-list").getAttribute("data-view")).toBe("projects");
+    await disposeInboxLayout(page);
+  }, { width: 1440, height: 820 });
+}, 40_000);
 
 it("narrows by several projects, names them, and clears them all", async () => {
   await onInbox(async (page) => {

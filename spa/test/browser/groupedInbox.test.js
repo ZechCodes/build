@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
-  clearInboxFilter, closeInboxFilters, groupInboxBy, openInboxFilters, projectGroup, toggleInboxFilter,
+  clearInboxFilter, closeInboxFilters, groupInboxBy, inboxFilterPress, openInboxFilters, projectGroup, toggleInboxFilter,
 } from "./inboxGrouping.mjs";
 import { groupedInboxModules as modules, mountGroupedInbox as mount } from "./groupedInboxSeed.mjs";
 import { actionsAreReachable, revealActions } from "./inboxRowPress.mjs";
@@ -194,7 +194,10 @@ async function expectIconSizes(icons, count) {
   for (const { width, height, due } of sizes) expect([width, height]).toEqual([due, due]);
 }
 
-it.each([1280, 390, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
+const headerBoxes = head => head.locator(".inbox-title, .inbox-views label, button:visible")
+  .evaluateAll(controls => controls.map(el => el.getBoundingClientRect().toJSON()));
+
+it.each([1280, 390, 360, 320])("shares the list header and keeps its controls usable at %spx", async (width) => {
   const mobile = width < 900;
   const controlGap = width <= 350 ? 2 : 4;
   await session.withPage(async ({ page, basePath }) => {
@@ -205,23 +208,51 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     const filter = head.locator("[data-inbox-filter-open]");
     const list = page.locator("#inbox-list");
     const rail = page.locator("#inbox-rail");
-    const grouping = head.getByRole("combobox", { name: "Group by" });
+    const status = head.getByRole("radio", { name: "Group by status" });
+    const project = head.getByRole("radio", { name: "Group by project" });
+    if (!mobile) {
+      // The two-column layout docks its narrowest Inbox here.
+      await page.evaluate(() => window.__layoutModules.layout.setLayoutPreference("two"));
+      await expect.poll(async () => (await rail.boundingBox()).width).toBe(272);
+    }
     const build = list.locator('[data-inbox-group="project:device/Build"]');
     expect(await rail.getByRole("button", { name: "Settings" }).count()).toBe(0);
-    expect(await head.evaluate((node) => ({
-      standaloneViews: node.querySelectorAll("[data-inbox-view]").length,
-      title: node.querySelector(".inbox-title").textContent,
-      searchShortcut: node.querySelector("[data-inbox-search]").getAttribute("aria-keyshortcuts"),
-    }))).toEqual({ standaloneViews: 0, title: "Inbox", searchShortcut: "Control+K Meta+K" });
-    await expect.poll(() => head.evaluate(node => {
-      const controls = [...node.querySelectorAll(".inbox-title, button")].filter(el => el.getBoundingClientRect().width);
-      const boxes = controls.map(el => el.getBoundingClientRect());
-      return boxes.every((box, index) => box.right <= (boxes[index + 1]?.left ?? node.getBoundingClientRect().right));
-    })).toBe(true);
+    expect(await head.locator(".inbox-title").innerText()).toBe("Inbox");
+    expect(await search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
+    expect(await status.isChecked()).toBe(true);
+    expect(await project.isChecked()).toBe(false);
+    expect(await head.locator(".inbox-title").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const thumb = () => head.locator(".inbox-views").evaluate(el => {
+      const style = getComputedStyle(el, "::before");
+      return { property: style.transitionProperty, offset: new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).m41 };
+    });
+    expect(await thumb()).toEqual({ property: mobile ? "none" : "transform", offset: 0 });
+    const before = await headerBoxes(head);
+    expect(before).toHaveLength(7); // title, two choices, filter, search, add, layout or close
+    const [title, byStatus, byProject, filterBox] = before;
+    expect(byStatus.height).toBe(filterBox.height);
+    expect(byProject.height).toBe(filterBox.height);
+    const bounds = await head.boundingBox();
+    expect(title.left).toBeGreaterThanOrEqual(bounds.x);
+    for (const [index, box] of before.entries()) {
+      expect(box.right).toBeLessThanOrEqual(before[index + 1]?.left ?? bounds.x + bounds.width);
+      expect(box.y + box.height / 2).toBeCloseTo(filterBox.y + filterBox.height / 2, 0);
+    }
     await expectHeaderSpacing(head, controlGap);
     const captures = process.env.SHARED_HEADER_SCREENSHOTS;
     if (captures) await rail.screenshot({ path: `${captures}/${width}-status.png` });
 
+    await status.press("ArrowRight");
+    await expect.poll(() => list.getAttribute("data-view")).toBe("projects");
+    await build.locator(".conversation-heading").waitFor({ timeout: 5000 });
+    expect(await project.isChecked()).toBe(true);
+    expect(await project.evaluate(el => el === document.activeElement)).toBe(true);
+    await expect.poll(async () => (await thumb()).offset).toBe(byStatus.width);
+    expect(await head.locator(".inbox-title").innerText()).toBe("Inbox");
+    expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");
+    expect(await headerBoxes(head)).toEqual(before);
+    await page.keyboard.press("Tab");
+    expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
     await filter.press("Space");
     const dialog = page.getByRole("dialog", { name: "Filter inbox" });
     expect(await dialog.isVisible()).toBe(true);
@@ -235,25 +266,12 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
       expect(item.right).toBeLessThan(footer[index + 1]?.left ?? dialogBox.x + dialogBox.width);
       expect(item.bottom).toBeLessThan(dialogBox.y + dialogBox.height);
     }
-    expect(await grouping.evaluate((select) => ({
-      focused: select === document.activeElement,
-      value: select.value,
-      choices: [...select.options].map((option) => option.textContent),
-    }))).toEqual({ focused: true, value: "inbox", choices: ["Project Grouped", "Status Grouped"] });
-    if (captures) await rail.screenshot({ path: `${captures}/${width}-grouping.png` });
+    expect(await inboxFilterPress(page, "project").evaluate(el => el === document.activeElement)).toBe(true);
+    if (captures) await rail.screenshot({ path: `${captures}/${width}-filters.png` });
 
-    await grouping.focus();
-    await grouping.selectOption("projects");
-    await expect.poll(() => list.getAttribute("data-view")).toBe("projects");
-    await build.locator(".conversation-heading").waitFor({ timeout: 5000 });
-    expect(await grouping.evaluate(el => el === document.activeElement)).toBe(true);
-    expect(await head.evaluate((node) => ({
-      title: node.querySelector(".inbox-title").textContent,
-      filterLabel: node.querySelector("[data-inbox-filter-open]").getAttribute("aria-label"),
-    }))).toEqual({ title: "Inbox", filterLabel: "Filter inbox" });
     await dialog.getByRole("button", { name: "Reset" }).click();
     expect(await dialog.locator("[data-inbox-filter-count]").textContent()).toBe("7 conversations");
-    expect(await grouping.inputValue()).toBe("projects");
+    expect(await project.isChecked()).toBe(true);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
@@ -286,14 +304,15 @@ it.each([1280, 390, 320])("shares the list header and keeps its controls usable 
     const create = page.locator("#inbox-create-scrim");
     await create.waitFor();
     await page.keyboard.press("Escape");
-    // The close animation restores focus to Add. Finish it before sending
-    // Space to Filter so that the key release lands on the same button.
+    // Wait for the close animation to restore focus to Add.
     await create.waitFor({ state: "detached" });
     expect(await add.evaluate(el => el === document.activeElement)).toBe(true);
-    await filter.press("Space");
-    await grouping.selectOption("inbox");
+    expect(await filter.locator(".inbox-filter-count").isVisible()).toBe(true);
+    expect(await headerBoxes(head)).toEqual(before);
+    await project.press("ArrowLeft");
     await expect.poll(() => list.getAttribute("data-view")).toBe("inbox");
-    await page.keyboard.press("Escape");
+    expect(await status.isChecked()).toBe(true);
+    expect(await headerBoxes(head)).toEqual(before);
     await openAndCloseSearch(page, search);
     expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12 · Ready", "Build · Project"]);
   }, { width, height: 800, hasTouch: mobile });
@@ -344,7 +363,7 @@ for (const width of [1280, 390]) {
       const filter = page.locator("[data-inbox-filter-open]");
       await filter.click();
       const popover = page.locator(".inbox-filter-panel");
-      expect(await page.locator('[data-inbox-group-by]').evaluate(el => document.activeElement === el)).toBe(true);
+      expect(await inboxFilterPress(page, "project").evaluate(el => document.activeElement === el)).toBe(true);
       const box = await popover.boundingBox();
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
@@ -797,8 +816,8 @@ it("shows the same agents and active tasks in both groupings without workspace o
 
       // Grouped by project, only active tasks stay (#201): agents and open tasks match.
       const active = status.filter(key => !finishedKey(key));
+      await groupInboxBy(page, "projects");
       await openInboxFilters(page);
-      await page.getByRole("combobox", { name: "Group by" }).selectOption("projects");
       await expect.poll(async () => parseInt(await count.textContent(), 10)).toBe(active.length);
       await closeInboxFilters(page);
       expect(await keys()).toEqual(active);
@@ -806,9 +825,7 @@ it("shows the same agents and active tasks in both groupings without workspace o
       expect(await list.locator(".inbox-entry").count()).toBe(0);
       if (capture) await save("inbox-project");
 
-      await openInboxFilters(page);
-      await page.getByRole("combobox", { name: "Group by" }).selectOption("inbox");
-      await closeInboxFilters(page);
+      await groupInboxBy(page, "inbox");
       return status;
     };
 

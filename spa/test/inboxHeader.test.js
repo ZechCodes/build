@@ -29,7 +29,7 @@ function hosted(extra, firstPaint) {
 it("fills the shell's header in one row and leaves a slot for the layout menu", () => {
   const { host } = hosted();
   expect([...host.children].map((child) => child.id || child.className || Object.keys(child.dataset)[0]))
-    .toEqual(["inbox-title", "inbox-tool", "inbox-panel inbox-filter-panel", "inbox-tool", "inbox-panel search-stub",
+    .toEqual(["inbox-title", "inbox-views", "inbox-tool", "inbox-panel inbox-filter-panel", "inbox-tool", "inbox-panel search-stub",
       "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
   expect(host.querySelector(".inbox-title").textContent.trim()).toBe("Inbox");
   const search = host.querySelector("[data-inbox-search]");
@@ -83,7 +83,7 @@ it("opens the filter panel from its button with focus in it, and Escape hands fo
   expect(panel().getAttribute("role")).toBe("dialog");
   expect(panel().getAttribute("aria-label")).toBe("Filter inbox");
   expect(button.getAttribute("aria-expanded")).toBe("true");
-  expect(document.activeElement).toBe(panel().querySelector("[data-inbox-group-by]"));
+  expect(document.activeElement).toBe(panel().querySelector('[data-inbox-filter="project"] .fmenu-press'));
   const outer = vi.fn();
   document.body.addEventListener("keydown", outer);
   document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -93,12 +93,11 @@ it("opens the filter panel from its button with focus in it, and Escape hands fo
   expect(document.activeElement).toBe(button);
 });
 
-it("lists grouping, projects, type and devices in that order, named but without visible labels", () => {
+it("lists projects, type and devices in that order, named but without visible labels", () => {
   hosted();
   const controls = [...panel().querySelectorAll(".inbox-filter-row select, .inbox-filter-row .fmenu-press")];
-  expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(["Group by", "Projects", "Type", "Devices"]);
+  expect(controls.map((control) => control.getAttribute("aria-label"))).toEqual(["Projects", "Type", "Devices"]);
   expect(panel().querySelector("label")).toBeNull();
-  expect([...panel().querySelector("[data-inbox-group-by]").options].map(({ text }) => text)).toEqual(["Project Grouped", "Status Grouped"]);
   expect([...kind().options].map(({ value, text }) => [value, text]))
     .toEqual([["", "Chats & Tasks"], ["chat", "Chats only"], ["task", "Tasks only"]]);
   expect([chosenLabel("project"), chosenLabel("device")]).toEqual(["All Projects", "All Devices"]);
@@ -173,29 +172,38 @@ it("closes its panels when the Inbox is no longer shown", () => {
   expect(calls.search.close).toHaveBeenCalledWith({ returnFocus: false });
 });
 
-it("changes grouping with the same title, filter controls and focus", () => {
+it("switches grouping directly, keeping the title, focus and filters in place", () => {
   const { header, host } = hosted();
   const button = host.querySelector("[data-inbox-filter-open]");
-  button.click();
-  const group = panel().querySelector("[data-inbox-group-by]");
-  expect(group.value).toBe("inbox");
-  group.focus();
-  group.value = "projects";
-  group.dispatchEvent(new Event("change", { bubbles: true }));
+  const views = button.previousElementSibling;
+  expect(views.getAttribute("role")).toBe("radiogroup");
+  const radios = [...views.querySelectorAll('input[type="radio"]')];
+  expect(radios.map((radio) => radio.title)).toEqual(["Group by status", "Group by project"]);
+  for (const radio of radios) expect(radio.getAttribute("aria-label")).toBe(radio.title);
+  expect([...views.querySelectorAll("svg")].map((icon) => icon.getAttribute("class")))
+    .toEqual(["lucide lucide-inbox", "lucide lucide-folders"]);
+  const [status, project] = radios;
+  expect(status.checked).toBe(true);
+  project.focus();
+  project.click();
   expect(calls.group).toHaveBeenCalledWith("projects");
   expect(calls.filter).not.toHaveBeenCalled();
   header.paint({ face: "projects", visible: true, activeCount: 0, menu: { ...menu, matchCount: 2 } });
-  expect(document.activeElement).toBe(group);
-  expect(panel().hidden).toBe(false);
-  expect(group.value).toBe("projects");
+  expect(document.activeElement).toBe(project);
+  expect(panel().hidden).toBe(true);
+  expect(project.checked).toBe(true);
+  expect(status.checked).toBe(false);
   expect(host.querySelector(".inbox-title").textContent).toBe("Inbox");
   expect(button.querySelector(".inbox-filter-count").hidden).toBe(true);
+  button.click();
   panel().querySelector("[data-inbox-filter-reset]").click();
-  expect(group.value).toBe("projects");
+  expect(project.checked).toBe(true);
+  expect(calls.group).toHaveBeenCalledOnce();
 });
 
 it("offers New workspace on the first paint if grouping by Project supports it", () => {
   const { host } = hosted({}, { face: "projects", workspace: true });
+  expect(host.querySelector(".inbox-views :checked").value).toBe("projects");
   const add = host.querySelector("#inbox-add button");
   const workspace = host.querySelector('[role="menu"] [data-inbox-create="workspace"]');
   expect(workspace?.textContent).toContain("New workspace");

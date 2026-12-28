@@ -76,6 +76,8 @@ for (const { layout, size } of LAYOUTS) {
       await page.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
       const message = n => page.locator(`#rail-body .thread-message[data-sequence="${n}"]`);
       const answer = n => page.locator(`#rail-body [data-alert-answer="ask-${n}"]`);
+      await page.locator(".rail-surface-menu .caret").click();
+      await page.locator('.rail-surface-menu [data-action="detail:all"]').click();
       await page.locator("#rail-body").dispatchEvent("wheel");
       await message(7).locator(".thread-arrival-press").click();
       await message(13).locator(".thread-sent-preview").click();

@@ -198,8 +198,8 @@ class AroundTheAnswer(unittest.TestCase):
     def test_or_with_a_soft_word_in_noise(self): self.sweep((.8, 1.4, 2), (.7, 2.4), begins="with a soft word", room=NOISE)
 
     def test_what_begins_after_it_is_a_request_of_its_own(self):
-        """Voice answers about 1.5 s after the "don't"."""
-        self.assertEqual(set(self.sweep(moments(5, .5)[4:], (.7, .9))), {"sent"})
+        """Voice answers about 1.5 s after the "don't". Nemotron writes a word .3 to .8 s after it began, so sometimes before it has ended."""
+        self.assertEqual(set(self.sweep(moments(5, .5)[4:], (.28, .48, .7, .9))), {"sent"})
 
     def test_in_noise_voice_asks_for_that_again_for_a_while(self):
         """A voice from before the answer may be hidden there."""
@@ -279,11 +279,11 @@ class Alone(unittest.TestCase):
 class Belongs(unittest.TestCase):
     """A "don't" was said from 1.0 to 1.3 seconds and written at 1.8; voice answers at 4."""
 
-    def verdict(self, *bursts, at, answered=4.0, late=None, noisy=(), hides=False):
+    def verdict(self, *bursts, at, answered=4.0, late=None, noisy=(), hides=False, no=(1.0, 1.3), words="don't"):
         """`bursts`: when there were other sounds. `at`: when the first words come. `noisy`: "then", when voice answers, or "now"."""
-        talk = mock.Mock(bursts=[Burst(*burst) for burst in ((1.0, 1.3), *bursts)], certain="then" not in noisy, hides=lambda _: hides)
+        talk = mock.Mock(bursts=[Burst(*burst) for burst in (no, *bursts)], certain="then" not in noisy, hides=lambda _: hides)
         with mock.patch.object(N.time, "monotonic", return_value=50.0) as clock:
-            kept = N.Kept("don't", talk, 0, 1.8, 1.9)
+            kept = N.Kept(words, talk, 0, 1.8, 1.9)
             if answered: kept.answered(answered, 50)
             if late:
                 clock.return_value += .1
@@ -295,10 +295,21 @@ class Belongs(unittest.TestCase):
     def test_and_what_had_begun_before_it_however_late_it_is_written(self): self.assertEqual(self.verdict((3.8, 7.0), at=6.5), N.REST)
     def test_a_voice_that_rises_after_it_begins_a_request(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.8), N.NEW)
     def test_words_without_a_voice_may_be_either(self): self.assertEqual(self.verdict(at=5.8), N.UNCLEAR)
-    def test_or_too_soon_after_it(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.4), N.UNCLEAR)
+    def test_or_too_soon_after_it(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.1), N.UNCLEAR)
     def test_or_when_it_rose_with_the_answer(self): self.assertEqual(self.verdict((4.1, 6.0), at=5.8), N.UNCLEAR)
     def test_or_when_there_was_one_before_and_after(self): self.assertEqual(self.verdict((3.0, 3.4), (5.0, 6.0), at=5.8), N.UNCLEAR)
     def test_or_when_the_dont_was_two_sounds(self): self.assertEqual(self.verdict((.2, .5), (5.0, 6.0), at=5.8), N.UNCLEAR)
+    def test_the_dont_may_be_written_before_its_sound_ends(self):
+        self.assertEqual([self.verdict((5.0, 6.0), at=5.3, no=(1.5, ends)) for ends in (2.0, 2.05)], [N.NEW, N.UNCLEAR])
+
+    def test_a_sound_that_began_as_the_dont_was_written_is_the_next_word(self):
+        self.assertEqual([self.verdict((5.0, 6.0), at=5.8, no=(begins, 1.95)) for begins in (1.5, 1.7)], [N.NEW, N.UNCLEAR])
+
+    def test_a_longer_sound_was_more_than_a_dont(self):
+        """As in "don't tell... Paper Mill", when both words are written late."""
+        for words, longest in (("Don't.", .6), ("Do not.", .6), ("No, please don't.", 1.1)):
+            with self.subTest(words): self.assertEqual([self.verdict((5.0, 6.0), at=5.8, no=(.6, .6 + lasts), words=words) for lasts in (longest - .02, longest + .02)], [N.NEW, N.UNCLEAR])
+
     def test_or_in_noise(self): self.assertEqual([self.verdict((5.0, 6.0), at=5.8, noisy=[when]) for when in ("then", "now")], [N.UNCLEAR] * 2)
     def test_or_when_sound_came_late(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.8, late=4.5), N.UNCLEAR)
     def test_a_loud_room_shows_a_voice_later(self):

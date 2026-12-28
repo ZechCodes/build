@@ -376,7 +376,7 @@ class WhileTheUserTalks(Recovery):
 
     async def test_words_soon_after_the_question_may_belong_to_what_was_said_before(self):
         """A voice that is no louder than the room is noticed by its words, which hardly ever come 2.5 seconds after it."""
-        for block, begins, first, new in ((LOUD, 960, 1720, False), (LOUD, 1080, 1840, True), (LOUD, 1080, 1400, False), (SOFT, 0, 2440, False), (SOFT, 0, 2560, True)):
+        for block, begins, first, new in ((LOUD, 960, 1720, False), (LOUD, 1080, 1840, True), (LOUD, 1080, 1400, True), (LOUD, 1080, 1200, False), (SOFT, 0, 2440, False), (SOFT, 0, 2560, True)):
             with self.subTest(block=block is LOUD, begins=begins, first=first):
                 self.notes.clear()
                 self.bridge.calls.clear()

@@ -30,11 +30,12 @@ class BeganTest(unittest.TestCase):
 
     def test_what_comes_after_a_pause_after_voice_asked_is_new(self):
         self.began.ask_again(8000, 8, 0)
-        for since, halved in ((-3, True), (.1, True), (PAUSE - .04, True), (PAUSE, False)): self.assertEqual(self.halved(since + .7, since), halved, since)
+        for since, halved in ((-3, True), (.1, True), (PAUSE - .04, True), (PAUSE, False)):
+            self.assertEqual([self.halved(since + writes, since) for writes in (.28, .7)], [halved] * 2, since)
 
     def test_words_that_no_voice_came_before_are_only_new_much_later(self):
         self.began.ask_again(8000, 8, 0)
-        self.assertEqual([self.halved(LATEST - .04), self.halved(LATEST), self.halved(LATEST - .04, LATEST - .3)], [True, False, True])
+        self.assertEqual([self.halved(LATEST - .04), self.halved(LATEST), self.halved(LATEST - .04, LATEST - .2)], [True, False, True])
 
     def test_everything_is_once_all_from_before_was_dropped(self):
         self.began.ask_again(8000, 8, 0)

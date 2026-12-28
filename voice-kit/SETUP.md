@@ -57,9 +57,9 @@ Right after voice has answered such a "don't", it sometimes says "I may have mis
 can't tell then whether your next words belong to the "don't", and without it they would mean the opposite. In simulated conversations, with
 a new request up to 4 seconds after the reply, this happened:
 
-- after "No.", almost half a second of silence and "Don't.": 168 of 288 times. After "don't", "no, don't", "please don't" and "never":
-  0 of 1,152 times;
-- in steady noise, after any of them: about 58% of the time (842 of 1,440). From 4 seconds after the reply it is rare.
+- after "No.", almost half a second of silence and "Don't.": 222 of 360 times. After "don't", "no, don't", "please don't" and "never":
+  0 of 1,440 times;
+- in steady noise, after any of them: about 60% of the time (1,071 of 1,800). From 4 seconds after the reply it is rare.
 
 It asks only once: said again, the sentence was carried out in all 432 tries in steady noise.
 

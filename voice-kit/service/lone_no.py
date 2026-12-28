@@ -19,6 +19,10 @@ OTHERWISE = re.compile(r"(?:i|you|he|she|it|we|they|that|this)\b", re.I)   # "Do
 REST, NEW, UNCLEAR = "the rest", "new", "unclear"
 GOES_ON = 4.0   # Seconds after a "don't", or after the answer to it, in which there may still be words of a sentence that it begins.
 SOFT = .01      # In a room where a voice as soft as this is noticed...
+LONG = .6       # The sound of a "don't" is no longer than this, in seconds...
+LONGER = .25    # ...and this much longer for each word around it.
+TAIL = .2       # Seconds for which the sound of a "don't" may go on after it was written...
+OURS = .5       # ...and that of our own voice after the "don't" has stopped it.
 AT_ONCE = .2    # ...it is noticed this soon, in seconds. Elsewhere it may take a word or two (`PAUSE`).
 
 
@@ -42,6 +46,7 @@ class Kept:
         self.words, self.talk, self.since, self.written = words, talk, since, written
         self.ends, self.answered_at = now + GOES_ON, None   # What begins before `ends` is the rest.
         self.certain, self.mixed = True, False
+        self.longest = LONG + LONGER * len(re.findall(r"\w+", re.sub(NO, "", words, flags=re.I)))
 
     def answered(self, place, at):
         """Voice's answer is heard then."""
@@ -69,6 +74,6 @@ class Kept:
         return not all(map(self.is_no, bursts)) or sum(not burst.ours for burst in bursts) > 1
 
     def is_no(self, burst):
-        """Can the "don't" have been all of it? The sound of our own voice goes on for a moment, after that has stopped it."""
-        if burst.ours: return burst.ends <= self.written + SOONEST
-        return burst.ends <= self.written and burst.begins <= self.written - SOONEST
+        """Can the "don't" have been all of it? It may be written a moment before its sound ends, and our own voice doesn't stop at once either."""
+        if burst.ours: return burst.ends <= self.written + OURS
+        return burst.ends <= min(self.written + TAIL, burst.begins + self.longest) and burst.begins <= self.written - SOONEST

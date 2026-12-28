@@ -18,6 +18,7 @@ import { taskAvatarHtml } from "./taskAvatar.js";
 import { actorIdentityHtml, actorHref } from "./trackerIdentity.js";
 import { eventSentence, eventTaskLink } from "./trackerTimeline.js";
 import { advisoryReviewHtml, reviewNoticeText } from "./taskReviewOpinion.js";
+import { reviewAnchorHtml, opinionPart, reviewHistoryParts } from "./taskReviewTimeline.js";
 import { taskUnreadKey } from "./trackerUnread.js";
 import { ageHtml, ageText, numberHtml, stateMarkHtml, statusChipHtml, taskStalledHtml } from "./trackerChips.js";
 import { composerControlHtml, composerPreviewsHtml } from "./composer.js";
@@ -135,20 +136,18 @@ const reviewVerdictHtml = (opinion, support) => ({
   request_changes: '<span class="task-review-verdict" data-verdict="request_changes">Requested changes</span>',
   reject: support?.reject ? '<span class="task-review-verdict" data-verdict="reject">Rejected</span>' : "",
 })[opinion?.verdict] || "";
-const reviewAnchorHtml = (anchor) => anchor
-  ? `<button class="btn" type="button" data-review-anchor="${esc(JSON.stringify(anchor))}">` +
-    `${esc(anchor.path)} · ${esc(anchor.side)} line ${esc(anchor.line)}</button>` : "";
 const snapshotLabel = (snapshotId, snapshots) => {
   if (!snapshotId) return "";
   const snapshot = (snapshots || []).find((saved) => saved.id === snapshotId);
   return snapshot?.number ? `Revision ${esc(snapshot.number)}` : "Earlier revision";
 };
 const reviewMetadataHtml = (row, context) => {
-  const snapshotId = row.opinion?.snapshot_id || row.anchor?.snapshot_id;
+  const snapshotId = context.conversationRevision || rowSnapshotId(row);
   const verdict = reviewVerdictHtml(row.opinion, context.reviewSupport);
   const label = snapshotLabel(snapshotId, context.reviewSnapshots);
   const snapshot = label ? `<span>${label}</span>` : "";
-  const place = reviewAnchorHtml(row.anchor);
+  if (context.opinionEvent && !row.anchor) return "";
+  const place = reviewAnchorHtml(row, context);
   const empty = !snapshot && !verdict && !place;
   return `<div class="task-review-comment-meta"${empty ? " hidden" : ""}>${snapshot}${verdict}${advisoryReviewHtml(row, context)}${place}</div>`;
 };
@@ -162,10 +161,10 @@ const commentDismissButtonHtml = (row, context) => row.askPending && mentionsSta
   ? `<button class="btn mini" type="button" data-task-ask-dismiss="${esc(row.key)}"${context.dismissingAsks?.has(row.key) ? " disabled" : ""}>Dismiss</button>`
   : "";
 
-const commentHeaderHtml = (row, context) =>
+const commentHeaderHtml = (row, context, opening = false) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
     <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
-    ${commentStampHtml(row, whenHtml(row))}${commentCopyButtonHtml(row)}${commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
+    ${commentStampHtml(row, whenHtml(row))}${opening ? '<span class="review-opening-author">Author</span>' : ""}${commentCopyButtonHtml(row)}${opening ? "" : commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
   </div>`;
 
 /// The id an action line in a conversation lands on: a comment is linked as
@@ -246,9 +245,11 @@ const timelineEntryParts = (row, context, previous) => {
   if (row.type === "answer") return [{ name: row.key, html: taskAnswerHtml(row, context) }];
   const unread = context.unreadFrom != null && context.unreadFrom === taskUnreadKey(row.key);
   const adjacentComment = !unread && previous?.type === "comment" ? previous.key : null;
-  const entry = timelineRowPart(row, { ...context, adjacentComment });
-  if (!unread) return [entry];
-  return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>New</span></li>' }, entry];
+  const verdict = context.review && reviewVerdictHtml(row.opinion, context.reviewSupport);
+  const entry = timelineRowPart(row, { ...context, adjacentComment, opinionEvent: Boolean(verdict) });
+  const parts = verdict ? [opinionPart(row, context, verdict, snapshotLabel(row.opinion.snapshot_id, context.reviewSnapshots)), entry] : [entry];
+  if (!unread) return parts;
+  return [{ name: `unread:${row.key}`, html: '<li class="thread-unread-line task-unread-line" role="separator"><span>New</span></li>' }, ...parts];
 };
 
 const rowSnapshotId = (row) => row?.opinion?.snapshot_id || row?.anchor?.snapshot_id || row?.payload?.snapshot_id;
@@ -286,15 +287,43 @@ function revisionTimelineParts(rows, context) {
   });
 }
 
+function conversationParts(rows, context, split) {
+  const rowIndex = new Map(rows.map(row => [row.key, row]));
+  const history = reviewHistoryParts(context);
+  const parts = [];
+  let cursor = 0;
+  function append(items) {
+    const grouped = groupSubtaskAdditions(items, { boundary: context.unreadFrom });
+    let previous = null;
+    for (const row of grouped) {
+      while (cursor < history.length && history[cursor].at <= Date.parse(row.at)) {
+        parts.push(history[cursor++]);
+        previous = null;
+      }
+      const conversationRevision = inheritedRevisionId(row, rowIndex);
+      parts.push(...timelineEntryParts(row, { ...context, conversationRevision }, previous));
+      previous = row;
+    }
+  }
+  append(rows.slice(0, split));
+  parts.push(...timelineGapParts(context, split > 0));
+  append(rows.slice(split));
+  return parts.concat(history.slice(cursor));
+}
+
 /** Rows retain their nodes while metadata, reference labels and ages change;
  *  the mounted page patches these entries with the shared keyed list painter. */
 export function timelineParts(rows, context) {
   const anchor = context.anchorRows || [];
   const history = [...anchor, ...rows];
   const drawn = withTaskAnswers(history, context, rows[0]);
-  if (!drawn.length) return { frame: `<p class="empty task-empty">Nothing has happened on this task yet.</p>`, rows: [] };
+  if (!drawn.length && !context.review) return { frame: `<p class="empty task-empty">Nothing has happened on this task yet.</p>`, rows: [] };
   const index = commentReplyIndex(history);
   const split = anchor.length && rows.length ? drawn.indexOf(rows[0]) : 0;
+  if (context.review) return {
+    frame: '<ul class="task-timeline"></ul>',
+    rows: conversationParts(drawn, { ...context, replyIndex: index }, split),
+  };
   const parts = (items) => context.reviewSupport?.reject ? revisionTimelineParts(items, { ...context, replyIndex: index })
     : groupSubtaskAdditions(items, { boundary: context.unreadFrom }).flatMap((row, i, shown) => timelineEntryParts(row, { ...context, replyIndex: index }, shown[i - 1]));
   return {
@@ -335,11 +364,6 @@ export const commentSendLabel = (busy) => (busy ? "Sending…" : "Comment");
 
 const taskCommentBarHtml = (draft, busy, hasFiles) => `<div class="task-comment-dock" data-task-comment-navigation>
 <div class="task-comment-bar" data-task-comment-bar>
-  <div class="task-comment-bar-actions">
-    <div data-task-comment-review hidden>
-      <button class="btn primary" type="button">Approve</button><div class="task-comment-review-menu"></div>
-    </div>
-  </div>
   <div data-alert-panel hidden></div>
   <form class="task-composer" data-task-composer>
     <label class="sr-only" for="${COMMENT_INPUT_ID}">Comment on this task</label>
@@ -361,11 +385,11 @@ export const TASK_PAGE_FRAME = '<div class="task-page"><div class="task-page-mai
 export const isReviewTask = (task, context = {}) => Boolean(task?.review_summary || task?.legacy_review || context.review);
 export const taskPageFrame = (review) => review
   ? '<div class="task-page review-task-template"><div class="task-page-main"></div></div>' : TASK_PAGE_FRAME;
-export const REVIEW_COMMENTS_FRAME = '<aside class="task-review-comments" aria-label="Review comments"><h2>Comments</h2><div data-review-feedback-host></div><ul class="task-timeline"></ul></aside>';
+export const REVIEW_COMMENTS_FRAME = '<aside class="task-review-comments" aria-label="Review comments"><ul class="task-timeline"></ul><div data-review-decision></div></aside>';
 
-const TASK_BODY_PREVIEW = '<div data-task-body-preview></div>';
+
 const taskBodySection = (review, content) => review
-  ? `<details class="task-review-description"><summary>Description</summary>${content}</details>`
+  ? `<article class="task-review-description">${content}</article>`
   : `<section>${content}</section>`;
 const bodySecrets = (task, context) => ({
   name: "secret-chips",
@@ -391,8 +415,8 @@ export const taskMessageParts = (task, context) => [
   { name: "attachments", html: taskAttachmentsHtml(task.attachments, context) },
 ];
 const bodyRegion = (review, parts = []) => ({
-  name: "body", html: taskBodySection(review, taskBodyEditorHtml + TASK_BODY_PREVIEW.replace("</div>",
-    parts.map(({ html }) => html).join("") + "</div>")),
+  name: "body", html: taskBodySection(review, taskBodyEditorHtml +
+    `<div data-task-body-preview${review ? ' class="task-comment-card"' : ""}>${parts.map(({ html }) => html).join("")}</div>`),
 });
 
 function reviewPageParts(task, context) {
@@ -406,6 +430,7 @@ function reviewPageParts(task, context) {
       { name: "timeline", key: "review-comments", html: REVIEW_COMMENTS_FRAME },
     ],
     body: [
+      { name: "opening", html: commentHeaderHtml({ actor: task.created_by, body: task.body, at: task.created_at }, context, true) },
       ...taskBodyParts(task, context),
       { name: "attachments", html: taskAttachmentsHtml(task.attachments, context) },
     ],

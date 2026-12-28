@@ -552,21 +552,19 @@ it("can clear the body", async () => {
 });
 
 
-it("edits a review task inside its description and keeps the disclosure open", async () => {
+it("edits a review task in its visible opening post", async () => {
   const review = { ...saved, task: { ...saved.task, review_summary: { status: "open" } } };
   await cache.writeTaskRecord(DEVICE, PROJECT, TASK, review);
   await mount();
   const description = host.querySelector(".task-review-description");
-  expect(description.open).toBe(false);
-  description.querySelector("summary").click();
-  expect(description.open).toBe(true);
+  expect(description.querySelector(".task-entry-head")).toBeTruthy();
   editBody();
   expect(description.contains(bodyDraft())).toBe(true);
   typeBody("Review description updated");
   saveBody().click();
   await vi.waitFor(() => expect(writes).toHaveLength(1));
   await vi.waitFor(() => expect(description.querySelector(".task-page-body").textContent).toContain("Review description updated"));
-  expect(description.open).toBe(true);
+  expect(description.hidden).toBe(false);
   writes[0].resolve({ task: { ...review.task, body: "Review description updated" } });
   await vi.waitFor(() => expect(bodyForm().hidden).toBe(true));
 });

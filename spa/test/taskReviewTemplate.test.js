@@ -54,7 +54,16 @@ it.each([false, true])('uses the mounted body region in the full page fixture (r
   const described = { ...task, body: 'Body fixture', ...(review ? { review_summary: { status: 'open' } } : {}) };
   const parts = taskPageParts(described, context);
   const body = parts.main.find(part => part.name === 'body').html;
-  const region = body.replace('<div data-task-body-preview></div>',
-    `<div data-task-body-preview>${parts.body.map(part => part.html).join('')}</div>`);
+  const region = body.replace(/(<div data-task-body-preview[^>]*>)<\/div>/,
+    (_, tag) => tag + parts.body.map(part => part.html).join('') + '</div>');
   expect(taskPageHtml(described, context)).toContain(region);
+});
+
+it("opens with the task description as a comment card and puts decisions after discussion", () => {
+  const html = taskPageHtml({ ...task, body: "Review summary", created_by: { kind: "user" }, review_summary: { status: "open" } }, context);
+  expect(html).toContain('data-task-body-preview class="task-comment-card"');
+  expect(html).toContain(">Author</span>");
+  expect(html.indexOf("Review summary")).toBeLessThan(html.indexOf("task-timeline"));
+  expect(html.indexOf("data-review-decision")).toBeGreaterThan(html.indexOf("task-timeline"));
+  expect(html).not.toContain("data-task-comment-review");
 });

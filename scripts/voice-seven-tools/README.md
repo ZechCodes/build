@@ -103,7 +103,9 @@ opposite.
     "don't", "no, don't", "please don't" and "never" it never did (1,440 times);
   - in steady noise after any of them in about 60% (1,071 of 1,800), because the noise may hide a voice. From 4 seconds after the reply this is rare.
 
-  It asks only once: the sentence that was then said again was carried out in all 432 tries in steady noise.
+  It asks only once: the sentence that was then said again was carried out in all 432 tries, 216 in a quiet room and 216 in steady noise.
+- Sound may still be on its way when voice replies. How much, shows once some comes sooner (`Arrival` in `lag.py`). What was said in it could
+  belong to the "don't", so voice asks again there too, however the network cuts the sound.
 
 The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
 reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it

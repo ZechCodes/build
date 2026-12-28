@@ -4,9 +4,9 @@ import dataclasses, time
 from began import Began, Talk
 from cut_off import Before
 from far import Far, marked, users
-from lag import USUAL
+from lag import USUAL, Arrival
 from lone_no import GOES_ON, REST, UNCLEAR, Kept
-from near import SOUND, Near, loudest, loudness
+from near import BLOCK, SOUND, Near, loudest, loudness
 from taken import count
 
 LOUD = .01          # Sound above this is taken as somebody talking.
@@ -45,7 +45,7 @@ class Hearing:
         self.loud_at = self.noise_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
         self.bytes = self.words = 0
         self.passed = self.audible = 0   # Bytes that Parakeet was given, and up to where there was sound in them that it takes in.
-        self.began, self.talk = Began(), Talk()
+        self.began, self.talk, self.arrival = Began(), Talk(), Arrival()
 
     @property
     def text(self): return f"{self.resumed.words} {self.fresh}" if self.goes_on else self.fresh
@@ -83,11 +83,14 @@ class Hearing:
     def on_sound(self, sound, alone=True):
         """Passes the sound on. `alone`: voice isn't talking. True when the user has just muted, or so it seems."""
         self.bytes += len(sound)
+        self.arrival.came(len(sound) / SECOND)
         closed = self.falls_silent(sound)
         passed, ago = self.near.hear(sound, alone)
         self.far.hear(alone)
         loud = loudness(sound)
-        self.talk.hear(loud, self.passed / SECOND, len(sound) / SECOND, ours=not alone)
+        for at in range(0, len(sound), BLOCK):
+            block = sound[at:at + BLOCK]
+            self.talk.hear(loudness(block), (self.passed + at) / SECOND, len(block) / SECOND, ours=not alone)
         self.talking()   # It must be known at once when something was only noise.
         if loud > NOISE: self.noise_at = time.monotonic()
         if self.is_talking(loud, ago): self.loud_at = time.monotonic() - (ago or 0)
@@ -118,6 +121,7 @@ class Hearing:
 
     def gate(self, open):
         """The user has opened or closed the microphone. True when they have just muted."""
+        self.arrival.begin_again()   # There is no sound in between.
         if open: self.open_up()
         elif not self.shut: self.shut, self.closed_at = True, time.monotonic()
         else: return False
@@ -229,7 +233,7 @@ class Hearing:
     def keep(self, words):
         """A request was made of these words, a "don't", and more of the same sentence may still come."""
         since = max((place for place in self.since if place < self.written[1]), default=0)
-        self.no = Kept(words, self.talk, since, self.written[1], self.passed / SECOND)
+        self.no = Kept(words, self.talk, self.arrival, since, self.written[1], self.passed / SECOND)
 
     def answered(self, at):
         """Voice's reply is heard then, so an "okay" from before belongs to nothing that comes next."""

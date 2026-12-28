@@ -42,13 +42,18 @@ class Hesitates(Crossing):
         if speaker and speaker not in self.speakers: self.speakers.append(speaker)
         await self.sounds(speaker)
         if self.held: return
-        words = " ".join(word for one in self.speakers for word, begin, _ in one.words if self.since <= begin <= self.now() - self.writes)
-        ends = max((end for one in self.speakers for _, _, end in one.words if end <= self.now()), default=0)
-        ended = bool(words) and self.now() - max(ends, self.since) >= RESTS and not (speaker and speaker.level(self.now()))
+        now = self.reached()
+        words = " ".join(word for one in self.speakers for word, begin, _ in one.words if self.since <= begin <= now - self.writes)
+        ends = max((end for one in self.speakers for _, _, end in one.words if end <= now), default=0)
+        ended = bool(words) and now - max(ends, self.since) >= RESTS and not (speaker and speaker.level(now))
         if words != self.written or ended:
             self.written = words
             self.helpers.listener(words[:1].upper() + words[1:], ended)
-        if ended: self.written, self.since = "", min([begin for one in self.speakers for _, begin, _ in one.words if begin > self.now() - self.writes] + [self.now() - .2])
+        if ended: self.written, self.since = "", min([begin for one in self.speakers for _, begin, _ in one.words if begin > now - self.writes] + [now - .2])
+
+    def reached(self):
+        """Up to where the recogniser has the sound."""
+        return self.now()
 
     async def sound(self, milliseconds, block):
         if not self.late: return await super().sound(milliseconds, block)
@@ -221,15 +226,17 @@ class AroundTheAnswer(unittest.TestCase):
             with self.subTest(first=first, after=after): one(Hesitates, lambda it: says_again(it, first, after), room=NOISE)
 
     def test_sound_that_comes_late_may_be_either(self):
-        """The user goes on before the answer, but the network brings that only after it."""
-        async def body(it):
+        """The user goes on before the answer, but the network brings that only after it, or no more than its first moment."""
+        async def body(it, pause, found):
             await it.before_it(A_QUESTION)
             await it.says(Speaker(SENTENCE[:1], it.now(), BEGINS["at once"], .7))
             it.late = 1.6
+            await it.for_seconds(pause)
             await it.says(Speaker(REPEAT, it.now(), BEGINS["at once"], .7))
             await it.for_seconds(8)
-            self.assertEqual((it.sent_now(), it.asked_again()), ([], 1))
-        one(Hesitates, body)
+            self.assertEqual((it.sent_now(), it.asked_again(), it.is_one()), found)
+        for pause, found in {0: ([], 0, True), .3: ([], 1, False), .6: ([], 1, False)}.items():
+            with self.subTest(pause=pause): one(Hesitates, lambda it: body(it, pause, found))
 
 
 class Alone(unittest.TestCase):
@@ -279,12 +286,17 @@ class Alone(unittest.TestCase):
 class Belongs(unittest.TestCase):
     """A "don't" was said from 1.0 to 1.3 seconds and written at 1.8; voice answers at 4."""
 
-    def verdict(self, *bursts, at, answered=4.0, late=None, noisy=(), hides=False, no=(1.0, 1.3), words="don't"):
-        """`bursts`: when there were other sounds. `at`: when the first words come. `noisy`: "then", when voice answers, or "now"."""
+    def verdict(self, *bursts, at, answered=4.0, late=None, under_way=(0, 0), noisy=(), hides=False, no=(1.0, 1.3), words="don't"):
+        """`bursts`: when there were other sounds. `at`: when the first words come. `noisy`: "then", when voice answers, or "now".
+        `late`: how far the sound was .1 s after the answer. `under_way`: seconds of sound that hadn't come yet at the answer, as far as
+        is known then, and as far as is known when the words come."""
         talk = mock.Mock(bursts=[Burst(*burst) for burst in (no, *bursts)], certain="then" not in noisy, hides=lambda _: hides)
         with mock.patch.object(N.time, "monotonic", return_value=50.0) as clock:
-            kept = N.Kept(words, talk, 0, 1.8, 1.9)
+            arrival = mock.Mock(lead=7)
+            arrival.late.return_value = under_way[0]
+            kept = N.Kept(words, talk, arrival, 0, 1.8, 1.9)
             if answered: kept.answered(answered, 50)
+            arrival.late.return_value = under_way[1]
             if late:
                 clock.return_value += .1
                 kept.came_late(late)
@@ -311,7 +323,14 @@ class Belongs(unittest.TestCase):
             with self.subTest(words): self.assertEqual([self.verdict((5.0, 6.0), at=5.8, no=(.6, .6 + lasts), words=words) for lasts in (longest - .02, longest + .02)], [N.NEW, N.UNCLEAR])
 
     def test_or_in_noise(self): self.assertEqual([self.verdict((5.0, 6.0), at=5.8, noisy=[when]) for when in ("then", "now")], [N.UNCLEAR] * 2)
-    def test_or_when_sound_came_late(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.8, late=4.5), N.UNCLEAR)
+    def test_or_in_sound_that_may_have_been_on_its_way(self):
+        """At most as much as came too much since, or as had come sooner at another time."""
+        for how in {"late": 4.5}, {"under_way": (.4, 0)}, {"under_way": (0, .4)}:
+            with self.subTest(how): self.assertEqual([self.verdict((begins, 6.0), at=5.8, **how) for begins in (4.55, 4.65)], [N.UNCLEAR, N.NEW])
+
+    def test_also_when_the_words_come_much_later(self):
+        self.assertEqual([self.verdict((3.0, 3.4), (4.3, 9.0), at=8.2, under_way=(way, way)) for way in (0, .4)], [N.NEW, N.UNCLEAR])
+
     def test_a_loud_room_shows_a_voice_later(self):
         self.assertEqual([self.verdict((begins, 7.0), at=6.8, hides=True) for begins in (4.5, 5.5)], [N.UNCLEAR, N.NEW])
 

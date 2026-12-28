@@ -40,31 +40,36 @@ def joined(words, names=()):
 class Kept:
     """A "don't" that Dory has been given. All places are in seconds of sound."""
 
-    def __init__(self, words, talk, since, written, now):
+    def __init__(self, words, talk, arrival, since, written, now):
         """`since`: what came before that has been dealt with. `written`: how far the recogniser was when it wrote the last word of these. `now`:
         how far the sound is."""
-        self.words, self.talk, self.since, self.written = words, talk, since, written
+        self.words, self.talk, self.arrival, self.since, self.written = words, talk, arrival, since, written
         self.ends, self.answered_at = now + GOES_ON, None   # What begins before `ends` is the rest.
-        self.certain, self.mixed = True, False
+        self.certain = True
+        self.late = self.lead = 0   # Seconds of sound from before the answer that came only after it, at most; how far ahead the sound was then.
         self.longest = LONG + LONGER * len(re.findall(r"\w+", re.sub(NO, "", words, flags=re.I)))
 
     def answered(self, place, at):
         """Voice's answer is heard then."""
         if self.answered_at is not None: return
+        self.lead = self.arrival.lead
+        self.late = self.arrival.late(self.lead)
         self.ends, self.answered_at, self.certain = min(self.ends, place), at, self.talk.certain
 
     def came_late(self, place):
-        """Much sound came at once. If some of it was said before the answer, nobody can tell which."""
-        if self.answered_at is not None: self.mixed |= place - self.ends > time.monotonic() - self.answered_at + AT_ONCE
+        """Much sound came at once."""
+        if self.answered_at is not None: self.late = max(self.late, place - self.ends - (time.monotonic() - self.answered_at))
 
     def what_is(self, place):
-        """What the first words are that the recogniser writes after these, now that it has come to `place`."""
+        """What the first words are that the recogniser writes after these, now that it has come to `place`. Nobody can tell what was said in the
+        sound that was still on its way at the answer."""
         if place < self.ends: return REST
         begun = [burst.begins - self.ends for burst in self.talk.bursts if burst.begins >= self.ends]
         after = any(begins <= place - self.ends - SOONEST for begins in begun)
-        if place >= self.ends + GOES_ON: return NEW if after or not self.more_before() else UNCLEAR
-        soon = PAUSE if self.talk.hides(SOFT) else AT_ONCE
-        if self.mixed or any(begins < soon for begins in begun): return UNCLEAR
+        late = 0 if self.answered_at is None else max(self.late, self.arrival.late(self.lead))
+        if place >= self.ends + late + GOES_ON: return NEW if after or not self.more_before() else UNCLEAR
+        soon = late + (PAUSE if self.talk.hides(SOFT) else AT_ONCE)
+        if any(begins < soon for begins in begun): return UNCLEAR
         if self.more_before(): return UNCLEAR if after else REST
         return NEW if after and self.certain and self.talk.certain else UNCLEAR
 

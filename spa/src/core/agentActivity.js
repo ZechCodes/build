@@ -61,18 +61,49 @@ function rememberChoice(key, onChange) {
   };
 }
 
-// The layer includes the pill and the animated panel above it. Only the
-// sticky message heads follow its height, leaving the transcript in place.
-function trackActivityHeight(host) {
+// Sample the panel edge even when the expanded activity list covers it.
+// Only the visible part of a departing speaker holds the overlay down.
+function speakerAtEdge(scroller) {
+  const head = scroller.parentElement.querySelector(".rail-head");
+  const { left, width, top } = scroller.getBoundingClientRect();
+  const edge = Math.max(top, head.getBoundingClientRect().bottom);
+  const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 1);
+  const speaker = stack.find(el => el.matches(".thread-speaker") && scroller.contains(el));
+  return { speaker, offset: speaker ? speaker.getBoundingClientRect().bottom - edge : 0 };
+}
+
+// The message itself sticks in CSS. Move only the floating layer, so neither
+// the transcript nor the space reserved for a jump changes as a speaker pins.
+function trackActivity(host) {
   const scroller = host.parentElement.querySelector(".rail-body");
-  if (!scroller || typeof ResizeObserver !== "function") return () => {};
-  const observer = new ResizeObserver(([entry]) => {
-    scroller.style.setProperty("--rail-activity-height", `${entry.contentRect.height}px`);
+  if (!scroller || typeof ResizeObserver !== "function") return null;
+  const layer = host.querySelector(".floating-panels-layer");
+  let pinned;
+  function sync() {
+    const { speaker, offset } = speakerAtEdge(scroller);
+    if (speaker !== pinned) {
+      pinned?.removeAttribute("data-pinned");
+      pinned = speaker;
+      pinned?.setAttribute("data-pinned", "");
+    }
+    layer.style.top = speaker ? `${offset}px` : "";
+  }
+  const observer = new ResizeObserver(entries => {
+    const activity = entries.find(entry => entry.target === layer);
+    if (activity) scroller.style.setProperty("--rail-activity-height", `${activity.contentRect.height}px`);
+    sync();
   });
-  observer.observe(host.querySelector(".floating-panels-layer"));
-  return () => {
-    observer.disconnect();
-    scroller.style.removeProperty("--rail-activity-height");
+  observer.observe(layer);
+  observer.observe(scroller);
+  scroller.addEventListener("scroll", sync);
+  return {
+    sync,
+    dispose() {
+      observer.disconnect();
+      scroller.removeEventListener("scroll", sync);
+      pinned?.removeAttribute("data-pinned");
+      scroller.style.removeProperty("--rail-activity-height");
+    },
   };
 }
 
@@ -88,7 +119,7 @@ export function mountAgentActivity(host, { key, ...viewerOptions }) {
   let disposed = false;
 
   const panels = mountFloatingPanels(host, { label: "Agent activity", paintPanel, onOpenChange });
-  const stopTracking = trackActivityHeight(host);
+  const tracking = trackActivity(host);
 
   function release() {
     viewer?.view.dispose();
@@ -143,6 +174,7 @@ export function mountAgentActivity(host, { key, ...viewerOptions }) {
     settled: choice.settled,
     set(next, seenAtMs = Date.now()) {
       if (disposed) return;
+      tracking?.sync();
       surfaces = next || null;
       visibility = advanceSurfaceVisibility(visibility, surfaces, seenAtMs);
       const arriving = JSON.stringify(surfaces);
@@ -156,7 +188,7 @@ export function mountAgentActivity(host, { key, ...viewerOptions }) {
       clearTimeout(hidingTimer);
       choice.dispose();
       release();
-      stopTracking();
+      tracking?.dispose();
       panels.dispose();
     },
   };

@@ -11607,11 +11607,12 @@ status is asked for again each second while an install runs.
 ### Message headers in agent and project chats
 
 `thread.js` keeps the avatar, speaker, time and available actions together in
-`.thread-speaker`. The message bounds the sticky header, which shares
-its glass with task comments. Grouped messages keep their actions beside the
-text. `agentActivity.js` observes the floating layer’s height so the header
-follows the activity pill as its panel opens and closes. The transcript keeps
-its reserved space and scroll positions.
+`.thread-speaker`. Each message bounds its sticky header, which pins
+against the conversation panel. Grouped messages keep their actions beside
+the text. `agentActivity.js` checks which speaker meets the panel edge and
+moves the floating activity layer below it. Only the layer’s own height
+counts towards jump clearance, since a jump lands on an unpinned message.
+The transcript keeps its reserved space and scroll position.
 
 ### Message replies (#693)
 

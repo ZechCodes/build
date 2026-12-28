@@ -2604,33 +2604,29 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .thread-speaker { display:flex; align-items:center; gap:6px; }
 .thread-speaker > :is(.chat-avatar, .chat-issue-icon) { flex:none; }
 .thread-speaker > :is(.chat-msg-head, .thread-from) { flex:1; }
-/* The message bounds its own glass. The rail already pads for the heading
-   and reserves space for activity even while hidden. Replace only that
-   reservation with the visible layer height. */
-.task-comment-card > .task-entry-head, .rail-body .thread-speaker {
+.task-comment-card > .task-entry-head {
   position:sticky; z-index:3;
-}
-.task-comment-card > .task-entry-head, .rail-body .thread-speaker::before {
   background:var(--message-background);
   background:color-mix(in srgb, var(--message-background) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur));
 }
+/* The scrollport already pads for the heading, activity and a gap. Pin
+   directly under the heading, keeping the other two for jump targets. */
 .rail-body .thread-speaker {
-  top:calc(var(--rail-activity-extra) - var(--rail-top-gap));
+  position:sticky; z-index:3;
+  top:calc(0px - var(--rail-activity-room, 0px) - var(--rail-top-gap));
   margin-top:-10px; padding-top:10px;
-  container-type:scroll-state;
 }
 .rail-body .thread-speaker::before {
   content:""; position:absolute; z-index:-1; inset:0; pointer-events:none;
+  background:var(--message-background);
 }
-/* While pinned, carry the glass up behind the floating pill. At rest,
-   leave the preceding message and the first line below the name clear. */
-@container scroll-state(stuck: top) {
-  .rail-body .thread-speaker::before {
-    top:calc(0px - min(var(--rail-activity-height, 0px), var(--rail-activity-room, 0px)));
-    inset-inline:calc(0px - var(--thread-rail-inset, 0px)) calc(0px - var(--thread-end-inset));
-    bottom:-4px;
-  }
+.rail-body .thread-speaker[data-pinned]::before {
+  inset-inline:calc(0px - var(--thread-rail-inset, 0px)) calc(0px - var(--thread-end-inset));
+  bottom:-4px; background:var(--chat); border-bottom:1px solid var(--line); animation:none;
+}
+.rail-head:has(+ .floating-panels + .rail-body .thread-speaker[data-pinned]) {
+  border-bottom-color:transparent;
 }
 .chat-msg > :is(.chat-avatar, .chat-issue-icon) { grid-column:1; grid-row:1; align-self:center; }
 .chat-avatar { display:grid; place-items:center; width:16px; height:16px; overflow:hidden;

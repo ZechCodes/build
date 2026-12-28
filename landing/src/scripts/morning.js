@@ -97,7 +97,7 @@ function camera() {
 
   function pose(el, x, y, scale, yaw, pitch, roll, opacity) {
     el.style.opacity = opacity;
-    if (!opacity) return;
+    if (opacity < .001) return;
     el.style.transform = `translate3d(${w * x}px,${h * y}px,0)
       perspective(${Math.max(780, w * 1.15)}px) scale(${scale})
       rotateZ(${roll}deg) rotateX(${pitch}deg) rotateY(${yaw}deg)`;
@@ -115,6 +115,7 @@ function camera() {
     intro.style.opacity = control.style.opacity = introAlpha;
     control.style.pointerEvents = introAlpha ? "auto" : "none";
     panel.style.pointerEvents = p < .3 ? "auto" : "none";
+    overview.style.setProperty("--heading", ease(p, .73, .85));
     overview.style.pointerEvents = p >= .88 ? "auto" : "none";
 
     // The vault stays behind all the panes while its reflections pass
@@ -122,16 +123,16 @@ function camera() {
     const dive = ease(p, .15, .91);
     sky.style.transform = `scale(${1.06 + .42 * dive}) translateX(${2 - dive * 5}%)`;
     windows.forEach((el, i) => {
-      const fly = ease(p, .12 + i * .14, .56 + i * .14);
+      const fly = phone ? ease(p, .21, .66) : ease(p, .12 + i * .14, .56 + i * .14);
       const side = i === 1 ? -1 : 1;
       pose(el, side * (fly - .5) * .14, 0, .28 + 2.12 * fly, side * (42 - fly * 62),
-        -12 + fly * 24, side * (16 - fly * 20), Math.sin(Math.PI * fly) * .85);
+        -12 + fly * 24, side * (16 - fly * 20), fly === 1 ? 0 : Math.sin(Math.PI * fly) * .85);
     });
     pose(panel, (phone ? 0 : .215) + (1 - enter) * .09 + (phone ? -1 : 1) * depart * .98,
       (phone ? .145 : 0) - depart * .24, .64 + .36 * enter + .95 * depart,
       -44 * (1 - enter) + (phone ? -1 : 1) * 68 * depart, 12 * (1 - enter) + 16 * depart,
       -8 * (1 - enter) - 13 * depart, 1 - ease(p, .33, .445));
-    panel.style.setProperty("--shine", `${108 - 95 * enter + 90 * depart}%`);
+    panel.style.setProperty("--shine", `${70 - 140 * enter + 140 * depart}%`);
     pose(overview, -.15 * (1 - reveal), .09 * (1 - reveal), .36 + .64 * reveal,
       48 * (1 - reveal), -13 * (1 - reveal), 7 * (1 - reveal), overviewAlpha);
 
@@ -139,17 +140,19 @@ function camera() {
     tasks.forEach((el, i) => {
       const sign = i === 0 ? -1 : 1;
       const open = ease(p, .276 + i * .059, .503 + i * .048);
-      const dock = ease(p, .615 + i * .016, .855 + i * .073);
+      const dock = ease(p, .615 + i * .046, .855 + i * .073);
       const spread = phone ? .091 : .145;
       const x = sign * ((1 - open) * .62 + (phone ? 0 : .093));
       const y = sign * (spread + .14 * (1 - open));
       const scale = .56 + .44 * open;
-      const alpha = ease(p, .28 + i * .074, .38 + i * .074) * (1 - arrivals[i]);
-      pose(el, x * (1 - dock) + endX * dock, y * (1 - dock) + (endY + rowHeight * i) * dock,
+      const alpha = ease(p, .28 + i * .074, .38 + i * .074) * (1 - ease(arrivals[i], .56, .95));
+      // Keep the second sheet below the first until that row is inside Tasks.
+      const clearance = i * (phone ? .09 : .12) * ease(p, .65, .79) * (1 - ease(p, .87, .94));
+      pose(el, x * (1 - dock) + endX * dock, y * (1 - dock) + (endY + rowHeight * i) * dock + clearance,
         scale * (1 - dock) + (phone ? .88 : .52) * dock,
-        sign * (60 * (1 - open) - 25 * Math.sin(dock * Math.PI)), sign * 38 * (1 - open),
+        sign * (60 * (1 - open) - 25 * Math.sin(dock * Math.PI)), sign * 38 * (1 - open) + arrivals[i] * 83,
         sign * (10 * (1 - open) - 6 * Math.sin(dock * Math.PI)), alpha);
-      el.style.setProperty("--shine", `${112 - open * 99 + dock * 80}%`);
+      el.style.setProperty("--shine", `${75 - open * 145 + dock * 140}%`);
     });
     const [first, second] = arrivals;
     taskList.hidden = count.hidden = !overviewAlpha || second === 1;
@@ -226,6 +229,13 @@ function mount() {
 
   function scroll() {
     const progress = route.progress();
+    // Let a brisk scroll advance the exchange without replaying earlier text.
+    if (!paused && !complete && progress > 0 && chat.animations.length) {
+      const time = progress / .22 * 5050;
+      if (time > chat.animations.at(-1).currentTime) {
+        for (const animation of chat.animations) animation.currentTime = time;
+      }
+    }
     if (progress >= .22 && !complete) {
       paused = false;
       control.hidden = false;

@@ -23,18 +23,18 @@ const tasks = [
   </div>
   <div class="timber">
     <div class="glass">
-      <span class="bevel" aria-hidden="true"></span>
+      <span class="bevel" aria-hidden="true"><i></i></span>
       <div class="face">
         <Capture name="project" alt="In Trailhead, you ask to let hikers save a map before they lose signal. The project agent assigns the map to Codex and airplane mode tests to Claude Code." />
         <div class="performance" aria-hidden="true">
-        <div class="outgoing"></div>
-        <div class="reply">
-          <div class="stream"></div>
-          <div class="stream"></div>
-          <div class="stream"></div>
+          <div class="outgoing"></div>
+          <div class="reply">
+            <div class="stream"></div>
+            <div class="stream"></div>
+            <div class="stream"></div>
+          </div>
+          <div class="composer"><div class="draft"></div><i></i></div>
         </div>
-        <div class="composer"><div class="draft"></div><i></i></div>
-      </div>
       </div>
     </div>
     <button hidden class="morning-control" type="button" aria-label="Pause morning example">
@@ -48,7 +48,7 @@ const tasks = [
   <ol class="assignments">
     {tasks.map(({number, title, agent, mark}) =>
       <li>
-        <span class="bevel" aria-hidden="true"></span>
+        <span class="bevel" aria-hidden="true"><i></i></span>
         <div class="task-face">
           <i aria-hidden="true" set:html={mark} />
           <div><span>#{number}</span> {title}<b>{agent}</b></div>

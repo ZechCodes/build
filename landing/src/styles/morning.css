@@ -1,5 +1,5 @@
 /* In the still version both sections stay in reading order. */
-.dispatch { --ice: #ebf5fc; --rim: clamp(9px, 1.25vw, 23px); }
+.dispatch { --rim: clamp(9px, 1.25vw, 23px); }
 .stage { position: relative; overflow: clip; isolation: isolate; }
 .sky, .portal, .morning-control[hidden] { display: none; }
 .brief { display: grid; grid-template-columns: 44% 46%; align-items: center; justify-content: space-between; padding-block: var(--chapter); }
@@ -57,7 +57,7 @@
     radial-gradient(ellipse 5px 25% at 100% 40%, white 5%, #ffffb3 20%, #eda978b8 35%, #71c6ffaf 55%, transparent),
     radial-gradient(ellipse 19% 6px at 22% 100%, #fff 15%, #ffebc7 26%, #fda567ad 36%, #b8b5ff75 58%, transparent);
 }
-[data-motion] .bevel::before, [data-motion] .portal i {
+[data-motion] .bevel::before {
   background: linear-gradient(135deg,#e0ffff60,#fff1 46%,#ffd792aa 48%,#fff8 49%,#95cced52 51%),
               url("/landing/generated/app/atrium.webp") 70% 20% / cover;
   padding: var(--rim);
@@ -65,9 +65,8 @@
 }
 [data-motion] .face, [data-motion] .task-face { background: linear-gradient(112deg,#f8fdfff0,#edf7ffcd 62%,#fffefaf5); }
 .face { border-radius: 10px; }
-[data-motion] .project { mix-blend-mode: multiply; }
-[data-motion] .project { box-shadow: none; }
-[data-motion] .face { opacity: .96; }
+[data-motion] .project { box-shadow: none; opacity: .94; }
+[data-motion] .face { opacity: .97; }
 [data-motion] .glass, [data-motion] .assignments li { transform-style: preserve-3d; }
 [data-motion] .glass::after, [data-motion] .assignments li::after {
   content: "";
@@ -75,7 +74,7 @@
   pointer-events: none;
   inset: calc(-1 * var(--rim));
   border-radius: 16px;
-  background: linear-gradient(112deg, transparent 35%, #fff6 45%, #ffe3ae45 46%, #fff2 48%, transparent 55%) var(--shine, 100%) / 320% 100%;
+
   box-shadow: inset 1px 1px 2px white, inset -2px -2px 3px #ffffffae;
 }
 
@@ -94,7 +93,30 @@
   inset: 5% 11%;
   border: 2px solid #ffffffe6;
   border-radius: 5vmin;
-  box-shadow: inset 0 0 9px white;
+  box-shadow: inset 0 0 0 3px #9ed5ff73, inset 0 0 0 6px #fff9, inset 0 0 0 7px #ffe1a896, 0 0 10px #ffffffcc;
+}
+[data-motion] .bevel i {
+  display: block;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  transform: translateZ(1px);
+}
+[data-motion] .bevel i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 8% 5% at 51% 0%, #fff 12%, #fff29d 24%, #ff9985a6 36%, #9f96ff87 48%, transparent),
+    radial-gradient(ellipse 9% 4% at 33% 100%, #fff 12%, #fffcde 24%, #f69f828f 40%, #88c7ff70 58%, transparent),
+    linear-gradient(110deg, transparent 31%, #ffffff52 45%, #feefba4f 46%, #a6d6ff4d 48%, transparent 57%);
+  transform: translate3d(var(--shine),0,0);
+}
+@media (max-width: 760px) {
+  .portal i:not(:first-child) { display: none; }
+  [data-motion] .bevel::before { background-size: 650px auto; }
+  [data-motion] .assignments li, [data-motion] .glass { transform-style: flat; }
 }
 [data-motion] .brief, [data-motion] .timber, [data-motion] .overview { margin: 0; padding: 0; display: block; position: absolute; inset: 0; }
 [data-motion] .intro {
@@ -160,7 +182,8 @@
   align-items: center;
   z-index: 1;
 }
-[data-motion] .overview::before { inset: 0; background: linear-gradient(#fff 0%, #f5faffec 14%, transparent 35%); }
+[data-motion] .overview::before { inset: 0; opacity: var(--heading); background: linear-gradient(#fff 0%, #f5faffec 14%, transparent 35%); }
+[data-motion] .overview > :is(h2,p), [data-motion] .tasks .steps { opacity: var(--heading); }
 [data-motion] .overview > :is(h2,p), [data-motion] .tasks { width: min(87vw, 126svh, 1600px); }
 [data-motion] .overview h2 { font-size: min(3.4vw, 5svh); }
 [data-motion] .overview p { font-size: min(1.32vw, 1.94svh); margin-top: 1svh; max-width: none; padding-right: 26vw; color: #13252b; }

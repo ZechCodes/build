@@ -111,10 +111,18 @@ async function checkDispatch() {
   const count = page.locator(".active-count");
   assert.equal(await count.count(), 1);
   assert.equal(await count.textContent(), "5");
+  await travel(.38);
+  const crossing = await page.locator(".assignments li").first().boundingBox();
+  const field = await page.locator(".glass").boundingBox();
+  assert.ok(crossing.y + crossing.height < field.y + field.height * .82 || field.x + field.width < crossing.x,
+    "the departing composer stays clear of task 208");
   await travel(.54);
   const [first, second] = await Promise.all((await page.locator(".assignments li").all()).map(row => row.boundingBox()));
   assert.ok(first.y + first.height < second.y, "the sheets must never cover each other");
   assert.ok(await page.locator(".composer").isHidden());
+  await travel(.82);
+  const rows = await page.locator(".assignments li").evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
+  assert.ok(rows[0].bottom < rows[1].top, "both assignments stay separate as they stack");
   await travel(1);
   assert.equal(await count.textContent(), "7");
   await page.getByRole("button", { name: "Replay morning example" }).waitFor({ state: "attached" });

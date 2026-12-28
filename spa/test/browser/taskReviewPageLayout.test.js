@@ -276,3 +276,18 @@ it.each(["closed", "rejected", "merged"])("disables feedback on a %s review", as
     expect(await page.evaluate(() => Boolean(window.__reviewSending))).toBe(false);
   }, { width: 390, height: 844, plugins: [deviceShim] });
 }, 25_000);
+
+it("keeps file actions and code visible between phone and desktop widths", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountReviewTask(page, basePath);
+    const diff = await page.locator(".task-review-diff-scroll").boundingBox();
+    const tree = await page.locator(".task-review-changed-tree").boundingBox();
+    expect(diff.width).toBeGreaterThanOrEqual(280);
+    expect(tree.y + tree.height).toBeLessThanOrEqual(diff.y);
+    for (const button of await page.locator(".task-review-file-head button").all()) {
+      const box = await button.boundingBox();
+      expect(box.x + box.width).toBeLessThanOrEqual(diff.x + diff.width);
+    }
+    await assertNoOverflow(page);
+  }, { width: 768, height: 900, plugins: [deviceShim] });
+}, 30_000);

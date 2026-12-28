@@ -229,6 +229,13 @@ pub(crate) async fn finish_synthetic_reply(socket: &mut WebSocketStream<TcpStrea
 pub(crate) async fn synthetic_provider_sequence(
     tools: ToolDefinitions,
 ) -> (u16, tokio::sync::mpsc::Receiver<WebSocketStream<TcpStream>>) {
+    synthetic_provider_sequence_with(tools, Value::Null).await
+}
+
+pub(crate) async fn synthetic_provider_sequence_with(
+    tools: ToolDefinitions,
+    abilities: Value,
+) -> (u16, tokio::sync::mpsc::Receiver<WebSocketStream<TcpStream>>) {
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
     let (send_socket, receive_socket) = tokio::sync::mpsc::channel(1);
@@ -237,7 +244,7 @@ pub(crate) async fn synthetic_provider_sequence(
             let (update, schema) = (updated_with(&tools), tools.provider_schema());
             let socket = tokio::select! {
                 _ = send_socket.closed() => return,
-                socket = accept_synthetic_provider(&listener, update, schema, Value::Null) => socket,
+                socket = accept_synthetic_provider(&listener, update, schema, abilities.clone()) => socket,
             };
             if send_socket.send(socket).await.is_err() {
                 return;

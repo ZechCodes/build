@@ -575,13 +575,15 @@ paths:
       operationId: createVoiceTicket
       x-build-source: ../../../bridge/src/http/runtime/voice_tickets.rs
       description: >-
-        Enabled only on a bridge configured for live voice. The verified
-        device owner needs both bridge:read and bridge:write, the exact live
-        Opening generation and an explicit allowed HTTPS Origin. A new ticket
-        replaces the previous pending Voice ticket for this Opening. Tickets
-        expire within 15 seconds or at the earlier authority deadline. Limits
-        are 8 pending per family, 128 total, and 8 issues per family burst with
-        one refill per second. Use the fixed path without query parameters.
+        The verified device owner needs both bridge:read and bridge:write, the
+        exact live Opening generation and an explicit allowed HTTPS Origin.
+        Select a service using the ID and binding returned by voice.services.list.
+        Omitting both fields uses only the original, still-current legacy offer
+        for this Opening. A new ticket replaces the previous pending Voice
+        ticket for this Opening. Tickets expire within 15 seconds or at the
+        earlier authority deadline. Limits are 8 pending per family, 128 total,
+        and 8 issues per family burst with one refill per second. Use the fixed
+        path without query parameters.
       parameters:
         - $ref: '#/components/parameters/SessionHeader'
         - $ref: '#/components/parameters/TerminalOrigin'
@@ -593,9 +595,26 @@ paths:
               type: object
               additionalProperties: false
               required: [opening_generation]
+              dependentRequired:
+                service_id: [binding]
+                binding: [service_id]
               properties:
                 opening_generation:
                   $ref: '#/components/schemas/Handle'
+                service_id:
+                  type: string
+                  pattern: '^[a-z][a-z0-9_-]{0,31}$'
+                binding:
+                  type: string
+                  pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                tools:
+                  type: array
+                  maxItems: 32
+                  items:
+                    type: object
+                takeover:
+                  type: string
+                  pattern: '^[A-Za-z0-9_-]{43}$'
       responses:
         '201':
           description: Single-use Voice upgrade ticket.
@@ -621,7 +640,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          $ref: '#/components/responses/VoiceBusy'
+          $ref: '#/components/responses/VoiceConflict'
         '429':
           $ref: '#/components/responses/Overloaded'
   /v1/voice:
@@ -631,9 +650,9 @@ paths:
       x-build-source: ../../../bridge/src/http/runtime/voice_tickets.rs
       description: >-
         Offer build.voice.v1 and ticket.<ticket> over the verified WSS
-        authority with the exact initiating Origin. The upgrade reserves both
-        socket and model capacity before spending the ticket and selects only
-        build.voice.v1. The ordered binary stream carries bounded UTF-8 JSON
+        authority with the exact initiating Origin. The upgrade rechecks the
+        destination of the ticket and reserves socket and conversation capacity
+        before spending it. The upgrade selects only build.voice.v1. The ordered binary stream carries bounded UTF-8 JSON
         messages up to 16 KiB across fragments without WebSocket compression.
       parameters:
         - $ref: '#/components/parameters/TerminalOrigin'
@@ -658,7 +677,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
-          $ref: '#/components/responses/VoiceBusy'
+          $ref: '#/components/responses/VoiceConflict'
         '429':
           $ref: '#/components/responses/Overloaded'
 components:
@@ -712,8 +731,13 @@ components:
         type: string
         format: uri
   responses:
-    VoiceBusy:
-      description: The model slot is busy. The upgrade leaves its ticket unspent.
+    VoiceConflict:
+      description: >-
+        busy leaves an upgrade ticket unspent. service_gone and
+        destination_changed require a current selection. takeover_stale means
+        the offered handoff expired or its exact opening, service or active
+        session changed. A 409 takeover_available ticket response includes
+        takeover, expires_at and opening_generation for confirmation.
       content:
         application/json:
           schema:

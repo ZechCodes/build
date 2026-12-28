@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 
 use super::abilities::Abilities;
 use super::announcement::{Announcement, Prompting};
-use super::endpoint::{Endpoint, ProviderStream};
+use super::endpoint::{Endpoint, ProviderStream, Readiness};
 use super::heard::Heard;
 use super::missed::Missed;
 use super::passed_over::{Ignored, PassedOver};
@@ -51,6 +51,7 @@ type Socket = WebSocketStream<Box<dyn ProviderStream>>;
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProviderError {
     Unavailable,
+    Unsafe,
     NotReady,
     Busy,
     Protocol,
@@ -126,21 +127,42 @@ pub struct ProviderOutput {
 
 /// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
 /// The caller owns the slot and both socket halves for the same lifetime.
-pub async fn connect(
+#[cfg(test)]
+async fn connect(
     endpoint: &Endpoint,
     tools: ToolDefinitions,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
-    timeout(SETUP_TIMEOUT, connect_and_configure(endpoint, tools))
+    connect_bound(endpoint, tools, &Readiness::default(), || true).await
+}
+
+pub(super) async fn connect_bound(
+    endpoint: &Endpoint,
+    tools: ToolDefinitions,
+    readiness: &Readiness,
+    is_live: impl Fn() -> bool,
+) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
+    let setup = async {
+        require_live(&is_live)?;
+        readiness.check(endpoint, &is_live).await?.require_ready()?;
+        require_live(&is_live)?;
+        configure(endpoint, tools, is_live).await
+    };
+    timeout(SETUP_TIMEOUT, setup)
         .await
         .map_err(|_| ProviderError::Unavailable)?
 }
 
-async fn connect_and_configure(
+fn require_live(is_live: impl Fn() -> bool) -> Result<(), ProviderError> {
+    is_live().then_some(()).ok_or(ProviderError::Closed)
+}
+
+async fn configure(
     endpoint: &Endpoint,
     tools: ToolDefinitions,
+    is_live: impl Fn() -> bool,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {
-    check_readiness(endpoint).await?;
     let stream = endpoint.open().await?;
+    require_live(&is_live)?;
     let config = WebSocketConfig {
         write_buffer_size: 0,
         max_write_buffer_size: MAX_WRITE_BYTES,
@@ -186,6 +208,7 @@ async fn connect_and_configure(
     let created = verify_created(&output.next_text().await?)?;
     output.heard = Heard::new(created.frame_ms);
     input.abilities = created.abilities;
+    require_live(&is_live)?;
     input
         .send(provider_setup(&schema, created.abilities)?)
         .await?;
@@ -220,19 +243,12 @@ fn tool_choice(schema: &[Value]) -> &'static str {
     }
 }
 
-async fn check_readiness(endpoint: &Endpoint) -> Result<(), ProviderError> {
-    match endpoint.readiness().await? {
-        StatusCode::OK => Ok(()),
-        StatusCode::SERVICE_UNAVAILABLE => Err(ProviderError::NotReady),
-        _ => Err(ProviderError::Unavailable),
-    }
-}
-
 fn upgrade_error(error: SocketError) -> ProviderError {
     match error {
         SocketError::Http(response) if response.status() == StatusCode::SERVICE_UNAVAILABLE => {
             ProviderError::Busy
         }
+        SocketError::Protocol(_) => ProviderError::Protocol,
         _ => ProviderError::Unavailable,
     }
 }

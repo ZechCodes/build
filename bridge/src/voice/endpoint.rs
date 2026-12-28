@@ -12,6 +12,10 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpStream, UnixStream};
+use tokio::sync::Semaphore;
+use tokio::time::timeout;
+
+use crate::api::v1::voice_services::ServiceState;
 
 use super::edgeinstant::ProviderError;
 
@@ -19,8 +23,7 @@ const REFUSED: &str =
     "Voice model refused: its socket failed the privacy checks. See the voice guide.";
 const REFUSED_EVERY: Duration = Duration::from_secs(60 * 60);
 
-#[derive(Clone)]
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Endpoint {
     Port(u16),
     Socket(PathBuf),
@@ -63,54 +66,105 @@ impl Endpoint {
                     .map_err(|_| ProviderError::Unavailable)?;
                 Ok(Box::new(tcp))
             }
-            Self::Socket(path) => Ok(Box::new(open_private(path).await?)),
+            Self::Socket(path) => Ok(Box::new(
+                open_private(path).await.map_err(Closed::provider_error)?,
+            )),
         }
     }
+}
 
-    /// The status of `GET /readyz`. Redirects are not followed.
-    pub async fn readiness(&self) -> Result<StatusCode, ProviderError> {
+pub(super) struct Readiness(Semaphore);
+
+#[derive(Clone, Copy)]
+pub(super) enum Probe {
+    Ready,
+    Starting,
+    NotRunning,
+    Unsafe,
+}
+
+impl Default for Readiness {
+    fn default() -> Self {
+        Self(Semaphore::new(Self::CONCURRENT))
+    }
+}
+
+impl Readiness {
+    pub(super) const CONCURRENT: usize = 2;
+
+    /// The same small pool limits discovery and Start. A discovery observation
+    /// is never reused as proof that Start may open the provider.
+    pub(super) async fn check(
+        &self,
+        endpoint: &Endpoint,
+        is_live: impl Fn() -> bool,
+    ) -> Result<Probe, ProviderError> {
+        let _probe = self
+            .0
+            .acquire()
+            .await
+            .expect("readiness pool is never closed");
+        if !is_live() {
+            return Err(ProviderError::Closed);
+        }
+        let result = match timeout(Duration::from_secs(1), ready_status(endpoint)).await {
+            Ok(Ok(StatusCode::OK)) => Probe::Ready,
+            Ok(Ok(StatusCode::SERVICE_UNAVAILABLE)) => Probe::Starting,
+            Ok(Err(Closed::Refused)) => Probe::Unsafe,
+            _ => Probe::NotRunning,
+        };
+        Ok(result)
+    }
+}
+
+impl Probe {
+    pub(super) fn state(self) -> ServiceState {
         match self {
-            Self::Port(port) => port_readiness(*port).await,
-            Self::Socket(path) => socket_readiness(open_private(path).await?, self).await,
+            Self::Ready => ServiceState::Ready,
+            Self::Starting => ServiceState::Starting,
+            Self::NotRunning => ServiceState::NotRunning,
+            Self::Unsafe => ServiceState::Unsafe,
+        }
+    }
+
+    pub(super) fn require_ready(self) -> Result<(), ProviderError> {
+        match self {
+            Self::Ready => Ok(()),
+            Self::Starting => Err(ProviderError::NotReady),
+            Self::NotRunning => Err(ProviderError::Unavailable),
+            Self::Unsafe => Err(ProviderError::Unsafe),
         }
     }
 }
 
-async fn port_readiness(port: u16) -> Result<StatusCode, ProviderError> {
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|_| ProviderError::Unavailable)?;
-    let response = client
-        .get(format!("http://127.0.0.1:{port}/readyz"))
-        .send()
-        .await
-        .map_err(|_| ProviderError::Unavailable)?;
-    Ok(response.status())
-}
-
-async fn socket_readiness(
-    stream: UnixStream,
-    endpoint: &Endpoint,
-) -> Result<StatusCode, ProviderError> {
+async fn ready_status(endpoint: &Endpoint) -> Result<StatusCode, Closed> {
+    let stream: Box<dyn ProviderStream> = match endpoint {
+        Endpoint::Port(port) => Box::new(
+            TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port))
+                .await
+                .map_err(|_| Closed::Unreachable)?,
+        ),
+        Endpoint::Socket(path) => Box::new(open_private(path).await?),
+    };
     let request = Request::get("/readyz")
         .header(header::HOST, endpoint.authority())
         .header(header::CONNECTION, "close")
         .body(String::new())
-        .map_err(|_| ProviderError::Unavailable)?;
+        .map_err(|_| Closed::Unreachable)?;
     let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
         .await
-        .map_err(|_| ProviderError::Unavailable)?;
-    // The connection ends once the sender and the unread body are dropped.
-    let status = async move {
-        sender
-            .send_request(request)
-            .await
-            .map(|reply| reply.status())
+        .map_err(|_| Closed::Unreachable)?;
+    // Read the status only, then drop this connection and any unread body.
+    let response = sender.send_request(request);
+    tokio::pin!(connection, response);
+    let response = tokio::select! {
+        biased;
+        result = &mut response => result,
+        _ = &mut connection => response.await,
     };
-    let (status, _) = tokio::join!(status, connection);
-    status.map_err(|_| ProviderError::Unavailable)
+    response
+        .map(|reply| reply.status())
+        .map_err(|_| Closed::Unreachable)
 }
 
 /// Why a socket was not used. Only a refusal is worth a line in the log.
@@ -122,14 +176,24 @@ enum Closed {
     Refused,
 }
 
-async fn open_private(path: &Path) -> Result<UnixStream, ProviderError> {
-    static LOGGED: Mutex<Option<Instant>> = Mutex::new(None);
-    connect_private(path, own_uid()).await.map_err(|closed| {
-        if closed == Closed::Refused && log_is_due(&LOGGED, Instant::now()) {
-            eprintln!("{REFUSED}");
+impl Closed {
+    fn provider_error(self) -> ProviderError {
+        match self {
+            Self::Unreachable => ProviderError::Unavailable,
+            Self::Refused => ProviderError::Unsafe,
         }
-        ProviderError::Unavailable
-    })
+    }
+}
+
+async fn open_private(path: &Path) -> Result<UnixStream, Closed> {
+    static LOGGED: Mutex<Option<Instant>> = Mutex::new(None);
+    connect_private(path, own_uid())
+        .await
+        .inspect_err(|closed| {
+            if *closed == Closed::Refused && log_is_due(&LOGGED, Instant::now()) {
+                eprintln!("{REFUSED}");
+            }
+        })
 }
 
 /// At most one line per `REFUSED_EVERY`, however often a page tries again.

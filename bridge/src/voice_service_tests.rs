@@ -30,7 +30,7 @@ fn every_channel_reads_its_own_voice_json_under_the_same_checks() {
     for channel in ["prod", "dev"] {
         let home = tempfile::tempdir().unwrap();
         let config = bridge(channel, home.path());
-        let model = || voice_service(&config).map(|voice| voice.model().to_string());
+        let model = || voice_service(&config).legacy_model();
 
         assert_eq!(model(), None, "{channel} without a file");
         write(&config, ENABLED, 0o600);
@@ -62,7 +62,9 @@ fn production_log(home: &Path) -> String {
 #[test]
 fn a_production_bridge_without_voice_json_logs_nothing() {
     if let Some(home) = std::env::var_os(LOGGED_HOME) {
-        assert!(voice_service(&bridge("prod", Path::new(&home))).is_none());
+        assert!(voice_service(&bridge("prod", Path::new(&home)))
+            .legacy_model()
+            .is_none());
         return;
     }
     let home = tempfile::tempdir().unwrap();
@@ -72,5 +74,32 @@ fn a_production_bridge_without_voice_json_logs_nothing() {
     assert_eq!(
         production_log(home.path()),
         "Voice is off: voice.json was refused. Check it against the voice guide.\n"
+    );
+}
+
+#[test]
+fn malformed_registrations_only_log_a_fixed_warning() {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let home = tempfile::tempdir().unwrap();
+    let config = bridge("prod", home.path());
+    fs::create_dir_all(&config.state_root).unwrap();
+    let directory = config.state_root.join("voice.d");
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&directory)
+        .unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(directory.join("private-setting-marker.json"))
+        .unwrap()
+        .write_all(br#"{"secret":"private-value-marker"}"#)
+        .unwrap();
+    assert_eq!(
+        production_log(home.path()),
+        "Voice service registration refused. Check the local voice configuration.\n"
     );
 }

@@ -1,3 +1,4 @@
+use crate::api::v1::voice_services;
 use crate::api::{self, ApiError, API_VERSION};
 use crate::app::runtime::agents::endpoints::ScopedEndpointError;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
@@ -269,6 +270,10 @@ fn dispatch_frame(
 
     if let Some(metadata) = frame.payload.get("write") {
         return super::creation::dispatch(state, &sender, id, &method, params, metadata.clone());
+    }
+
+    if method == voice_services::METHOD {
+        return api::reply(id, peers.get().list_voice(&sender, &params));
     }
 
     let result = match session_scoped(state, &sender, &method, &params, &timer, after_reply) {
@@ -841,6 +846,7 @@ pub(in crate::app) fn allowed_during_project_deletion(method: &str) -> bool {
             | "rtc.offer"
             | "rtc.ice"
             | "rtc.close"
+            | voice_services::METHOD
             | "term.list"
             | "term.attach"
             | "term.ack"

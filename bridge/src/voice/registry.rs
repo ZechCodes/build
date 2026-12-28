@@ -1,0 +1,457 @@
+//! Registry snapshots and per-service generations shared by every carrier.
+
+mod bindings;
+mod registrations;
+mod selection;
+
+#[cfg(test)]
+mod tests;
+
+pub use selection::{InvalidVoiceDestination, VoiceDestination, VoiceRefusal, VoiceSelection};
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures_util::{stream, StreamExt};
+use serde_json::{json, Value};
+use tokio::sync::Mutex as AsyncMutex;
+use uuid::Uuid;
+
+use self::bindings::Bindings;
+use self::selection::Generation;
+use super::config::VoiceConfig;
+use super::endpoint::{Endpoint, Readiness};
+use crate::api::v1::voice_services::{
+    ListResult, ServiceRow, ServiceState, TransportKind, SCOPED_CAPABILITIES,
+};
+
+const LEGACY: &str = "legacy";
+const CHECK_CACHE: Duration = Duration::from_secs(2);
+const LOG_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const MAX_SAFE_REVISION: u64 = (1 << 53) - 1;
+
+pub(super) struct Registry {
+    files: Option<Arc<AsyncMutex<Files>>>,
+    snapshot: Arc<Mutex<Snapshot>>,
+    checking: AsyncMutex<()>,
+    pub(super) readiness: Readiness,
+}
+
+struct Files {
+    root: PathBuf,
+    bindings: Option<Bindings>,
+    legacy_warning: Option<Instant>,
+    registry_warning: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Snapshot {
+    entries: BTreeMap<String, Entry>,
+    revision: u64,
+    registration_error: bool,
+}
+
+struct Entry {
+    config: VoiceConfig,
+    binding: Option<Uuid>,
+    generation: Arc<Generation>,
+    legacy_offer: Option<Arc<Generation>>,
+    observation: Option<Observation>,
+    last_probe: Option<Instant>,
+}
+
+struct Observation {
+    state: ServiceState,
+    started: Instant,
+    checked_at: String,
+}
+
+impl Registry {
+    pub(super) fn load(root: &Path) -> Self {
+        let mut files = Files {
+            root: root.into(),
+            bindings: None,
+            legacy_warning: None,
+            registry_warning: None,
+        };
+        let snapshot = Mutex::new(Snapshot::default());
+        files.refresh(&snapshot);
+        Self {
+            files: Some(Arc::new(AsyncMutex::new(files))),
+            snapshot: Arc::new(snapshot),
+            checking: AsyncMutex::new(()),
+            readiness: Readiness::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn for_test(port: u16) -> Self {
+        let mut snapshot = Snapshot::default();
+        snapshot.replace(
+            BTreeMap::from([(
+                LEGACY.into(),
+                VoiceConfig {
+                    model: "Synthetic EdgeIn".into(),
+                    endpoint: Endpoint::Port(port),
+                },
+            )]),
+            BTreeMap::from([(LEGACY.into(), Uuid::new_v4())]),
+            false,
+        );
+        Self {
+            files: None,
+            snapshot: Arc::new(Mutex::new(snapshot)),
+            checking: AsyncMutex::new(()),
+            readiness: Readiness::default(),
+        }
+    }
+
+    pub(super) async fn refresh(&self) {
+        let Some(files) = &self.files else { return };
+        let mut files = Arc::clone(files).lock_owned().await;
+        let snapshot = Arc::clone(&self.snapshot);
+        // Keep the file lock inside the blocking task if its requester leaves.
+        tokio::task::spawn_blocking(move || files.refresh(&snapshot))
+            .await
+            .expect("voice registry scan task did not panic");
+    }
+
+    pub(super) fn legacy(&self) -> Option<(String, VoiceSelection)> {
+        let snapshot = self.snapshot.lock().unwrap();
+        let entry = snapshot.entries.get(LEGACY)?;
+        Some((entry.config.model.clone(), entry.selection(LEGACY, false)))
+    }
+
+    pub(super) fn advertise(&self, greeting: &mut Value) -> Option<VoiceSelection> {
+        let legacy = self.legacy();
+        if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
+            capabilities.extend(
+                SCOPED_CAPABILITIES
+                    .iter()
+                    .map(|capability| json!(capability)),
+            );
+            if legacy.is_some() {
+                capabilities.push(json!("voice.duplex.v1"));
+            }
+            capabilities.extend(
+                [
+                    "voice.tools.v1",
+                    "voice.announcements.v1",
+                    "voice.context.v1",
+                    "voice.notices.v1",
+                    "voice.clock.v1",
+                ]
+                .map(|capability| json!(capability)),
+            );
+        }
+        legacy.map(|(model, selection)| {
+            greeting["voice"] = json!({"adapter":"edgeinstant","model":model,"controls":2});
+            selection
+        })
+    }
+
+    pub(super) fn select(
+        &self,
+        request: Option<&VoiceDestination>,
+        legacy: Option<&VoiceSelection>,
+    ) -> Result<VoiceSelection, VoiceRefusal> {
+        let snapshot = self.snapshot.lock().unwrap();
+        let id = request.map_or(LEGACY, |request| &request.id);
+        let entry = snapshot.entries.get(id).ok_or(VoiceRefusal::ServiceGone)?;
+        let selection = entry.selection(id, request.is_some());
+        let matches = match request {
+            Some(request) => entry.binding == Some(request.binding),
+            None => legacy.is_some_and(|offer| selection.same_generation(offer)),
+        };
+        if matches {
+            Ok(selection)
+        } else if request.is_none() && legacy.is_none() {
+            Err(VoiceRefusal::ServiceGone)
+        } else {
+            Err(VoiceRefusal::DestinationChanged)
+        }
+    }
+
+    pub(super) async fn list(&self, epoch: &str, check: bool) -> ListResult {
+        self.refresh().await;
+        if check {
+            self.check().await;
+        }
+        let snapshot = self.snapshot.lock().unwrap();
+        ListResult {
+            bridge_epoch: epoch.into(),
+            revision: snapshot.revision,
+            services: snapshot.rows(),
+            registration_error: snapshot.registration_error,
+        }
+    }
+
+    async fn check(&self) {
+        let Ok(_check) = self.checking.try_lock() else {
+            return;
+        };
+        let targets = self.snapshot.lock().unwrap().probe_targets();
+        let observations = stream::iter(targets)
+            .map(|target| self.probe(target))
+            .buffer_unordered(Readiness::CONCURRENT)
+            .filter_map(|observation| async { observation })
+            .collect::<Vec<_>>()
+            .await;
+        self.snapshot.lock().unwrap().observe(observations, true);
+    }
+
+    async fn probe(&self, target: VoiceSelection) -> Option<(VoiceSelection, Observation)> {
+        let started = Instant::now();
+        let verdict = tokio::select! {
+            biased;
+            _ = target.invalidated() => return None,
+            result = self.readiness.check(&target.endpoint, || target.ensure_current().is_ok()) => result.ok()?,
+        };
+        Some((target, Observation::new(verdict.state(), started)))
+    }
+
+    pub(super) fn record_start(
+        &self,
+        selection: &VoiceSelection,
+        state: ServiceState,
+        started: Instant,
+    ) {
+        self.snapshot.lock().unwrap().observe(
+            [(selection.clone(), Observation::new(state, started))],
+            false,
+        );
+    }
+}
+
+impl Files {
+    fn refresh(&mut self, snapshot: &Mutex<Snapshot>) {
+        let scan = registrations::scan(&self.root);
+        let mut configs = scan.entries;
+        let legacy_error = match VoiceConfig::read(&self.root) {
+            Ok(Some(legacy)) => {
+                configs.insert(LEGACY.into(), legacy);
+                false
+            }
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        let bindings = self.reconcile(&configs);
+        let registry_error = scan.registration_error || bindings.is_none();
+        self.log_refusals(legacy_error, registry_error);
+        snapshot.lock().unwrap().replace(
+            configs,
+            bindings.unwrap_or_default(),
+            legacy_error || registry_error,
+        );
+    }
+
+    fn reconcile(
+        &mut self,
+        configs: &BTreeMap<String, VoiceConfig>,
+    ) -> Option<BTreeMap<String, Uuid>> {
+        if self.bindings.is_none() {
+            self.bindings = Bindings::load(&self.root).ok();
+        }
+        self.bindings.as_mut()?.reconcile(configs).ok()
+    }
+
+    fn log_refusals(&mut self, legacy: bool, registry: bool) {
+        if legacy && log_due(&mut self.legacy_warning) {
+            eprintln!("{}", super::config::REFUSED);
+        }
+        if registry && log_due(&mut self.registry_warning) {
+            eprintln!("Voice service registration refused. Check the local voice configuration.");
+        }
+    }
+}
+
+fn log_due(previous: &mut Option<Instant>) -> bool {
+    let now = Instant::now();
+    let due = previous.is_none_or(|last| now.duration_since(last) >= LOG_INTERVAL);
+    if due {
+        *previous = Some(now);
+    }
+    due
+}
+
+impl Snapshot {
+    fn replace(
+        &mut self,
+        configs: BTreeMap<String, VoiceConfig>,
+        mut bindings: BTreeMap<String, Uuid>,
+        registration_error: bool,
+    ) {
+        let before = self.rows();
+        let mut old = std::mem::take(&mut self.entries);
+        for (id, config) in configs {
+            let binding = bindings.remove(&id);
+            let previous = old.remove(&id);
+            let entry = Entry::replace(&id, previous, config, binding);
+            self.entries.insert(id, entry);
+        }
+        for entry in old.into_values() {
+            entry.invalidate(VoiceRefusal::ServiceGone);
+        }
+        let changed = self.registration_error != registration_error || before != self.rows();
+        self.registration_error = registration_error;
+        if changed {
+            self.advance();
+        }
+    }
+
+    fn advance(&mut self) {
+        self.revision = (self.revision + 1).min(MAX_SAFE_REVISION);
+    }
+
+    fn rows(&self) -> Vec<ServiceRow> {
+        self.entries
+            .iter()
+            .filter_map(|(id, entry)| entry.row(id))
+            .collect()
+    }
+
+    fn probe_targets(&self) -> Vec<VoiceSelection> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| {
+                entry.binding.is_some()
+                    && entry
+                        .last_probe
+                        .is_none_or(|last| last.elapsed() >= CHECK_CACHE)
+            })
+            .map(|(id, entry)| entry.selection(id, true))
+            .collect()
+    }
+
+    fn observe(
+        &mut self,
+        observations: impl IntoIterator<Item = (VoiceSelection, Observation)>,
+        probe: bool,
+    ) {
+        let mut changed = false;
+        for (target, observation) in observations {
+            let Some(entry) = self.entries.get_mut(&target.id) else {
+                continue;
+            };
+            if Arc::ptr_eq(entry.generation(target.explicit), &target.generation) {
+                changed |= entry.observe(observation, probe);
+            }
+        }
+        if changed {
+            self.advance();
+        }
+    }
+}
+
+impl Entry {
+    fn replace(
+        id: &str,
+        previous: Option<Self>,
+        config: VoiceConfig,
+        binding: Option<Uuid>,
+    ) -> Self {
+        let legacy = id == LEGACY;
+        if let Some(mut entry) = previous {
+            if entry.config.endpoint == config.endpoint {
+                if entry.binding != binding {
+                    entry
+                        .generation
+                        .invalidate(VoiceRefusal::DestinationChanged);
+                    entry.generation = Generation::new();
+                    entry.observation = None;
+                    entry.last_probe = None;
+                }
+                if legacy && entry.config.model != config.model {
+                    if let Some(offer) = entry.legacy_offer.replace(Generation::new()) {
+                        offer.invalidate(VoiceRefusal::DestinationChanged);
+                    }
+                }
+                entry.config = config;
+                entry.binding = binding;
+                return entry;
+            }
+            entry.invalidate(VoiceRefusal::DestinationChanged);
+        }
+        Self {
+            config,
+            binding,
+            generation: Generation::new(),
+            legacy_offer: legacy.then(Generation::new),
+            observation: None,
+            last_probe: None,
+        }
+    }
+
+    fn invalidate(&self, refusal: VoiceRefusal) {
+        self.generation.invalidate(refusal);
+        if let Some(offer) = &self.legacy_offer {
+            offer.invalidate(refusal);
+        }
+    }
+
+    fn generation(&self, explicit: bool) -> &Arc<Generation> {
+        if explicit {
+            &self.generation
+        } else {
+            self.legacy_offer.as_ref().unwrap_or(&self.generation)
+        }
+    }
+
+    fn selection(&self, id: &str, explicit: bool) -> VoiceSelection {
+        VoiceSelection {
+            id: id.into(),
+            generation: Arc::clone(self.generation(explicit)),
+            endpoint: self.config.endpoint.clone(),
+            explicit,
+        }
+    }
+
+    fn row(&self, id: &str) -> Option<ServiceRow> {
+        Some(ServiceRow {
+            id: id.into(),
+            name: self.config.model.clone(),
+            adapter: "edgeinstant".into(),
+            binding: self.binding?.to_string(),
+            transport_kind: match self.config.endpoint {
+                Endpoint::Port(_) => TransportKind::Port,
+                Endpoint::Socket(_) => TransportKind::Socket,
+            },
+            state: self
+                .observation
+                .as_ref()
+                .map_or(ServiceState::Unchecked, |it| it.state),
+            checked_at: self.observation.as_ref().map(|it| it.checked_at.clone()),
+        })
+    }
+
+    fn observe(&mut self, observation: Observation, probe: bool) -> bool {
+        self.last_probe = Some(Instant::now());
+        if self.binding.is_none()
+            || self.observation.as_ref().is_some_and(|previous| {
+                previous.started > observation.started
+                    || (probe
+                        && observation.state == ServiceState::Ready
+                        && previous.state == ServiceState::Incompatible)
+            })
+        {
+            return false;
+        }
+        let changed = self.observation.as_ref().is_none_or(|previous| {
+            previous.state != observation.state || previous.checked_at != observation.checked_at
+        });
+        self.observation = Some(observation);
+        changed
+    }
+}
+
+impl Observation {
+    fn new(state: ServiceState, started: Instant) -> Self {
+        Self {
+            state,
+            started,
+            checked_at: jiff::Timestamp::now().to_string(),
+        }
+    }
+}

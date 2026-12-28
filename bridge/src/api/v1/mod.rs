@@ -309,6 +309,7 @@ answered_replies!(
     crate::harness::inventory::model::HarnessesSnapshot,
     crate::harness::inventory::model::RefreshReceipt,
     crate::update::UpdateStatus,
+    voice_services::ListResult,
 );
 
 /// Wrap what an existing implementation answered, naming its shape. A bare

@@ -2,11 +2,20 @@ import { acquireMicrophone } from "../microphoneLease.js";
 import { createPlaybackClock } from "./audioClock.js";
 import { createChime } from "./chime.js";
 import { createPageTimer } from "./pageTimer.js";
+import { createSpeechStart } from "./speechStart.js";
 
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
 const CAPTURE_MAX_AGE = 0.12;
+// A microphone delivers sound late, so what arrives first after an unmute can be
+// from the mute. This covers one that is 300 ms late, with room for a busy
+// computer. No browser says how late a Bluetooth headset is, so it is for all.
+const OPENING_SECONDS = 0.4;
+// Beyond the delay that a browser does report. A report never shortens the wait.
+const REPORTED_ROOM_SECONDS = 0.1;
+// One slow moment can make a browser report many seconds, and it keeps the longest.
+const LONGEST_OPENING_SECONDS = 2;
 // An open microphone also sends silence. The bridge waits for eight seconds.
 const MIC_SILENT_MS = 5000;
 // Chromium never frees a context that closes while its worklets still run.
@@ -55,6 +64,11 @@ function validPcm(pcm) {
   return pcm instanceof Uint8Array && pcm.length > 0 && pcm.length <= BLOCK_BYTES && pcm.length % 2 === 0;
 }
 
+function reportedDelay(track) {
+  const milliseconds = track.stats?.maximumLatency;
+  return milliseconds > 0 ? milliseconds / 1000 + REPORTED_ROOM_SECONDS : 0;
+}
+
 const louderThanEcho = (level, echoLevel) => level > 0.045 + 0.6 * echoLevel;
 
 /** Tells a voice in the room from this device's own playback and its fading echo. */
@@ -90,7 +104,7 @@ export function startVoiceAudio(options = {}) {
     windowRef: globalThis.window,
     ...options,
   };
-  const { onMicLevel, onPlaybackLevel, onBargeIn, onHeard, stopWhenHidden = () => false } = options;
+  const { onMicLevel, onPlaybackLevel, onBargeIn, onHeard, onOpening, onHeld, stopWhenHidden = () => false } = options;
   let stopped = false;
   let initialized = false;
   let capturing = false;
@@ -103,6 +117,11 @@ export function startVoiceAudio(options = {}) {
   let playbackTurn = null;
   let clock, sounds;
   let riseWhenSent = false;
+  let openingWait = 0;
+  // Whether the system, as for a phone call, has kept an opened microphone from its first sound.
+  let held = false;
+  let started = false;
+  let speechStart;
   let lease, context, stream, source, capture, playback;
   let tracks = [];
   const micTimer = createPageTimer(MIC_SILENT_MS, () => fail("mic_silent"));
@@ -113,6 +132,9 @@ export function startVoiceAudio(options = {}) {
   const lostMic = () => fail("mic_lost");
   const interrupted = () => fail("audio_interrupted");
   const contextChanged = () => { if (initialized && context.state !== "running") interrupted(); };
+  const systemHolds = () => tracks.some((track) => track.muted);
+  const taken = () => { if (capturing && !started) hold(); };
+  const returned = () => { if (held && !systemHolds()) reopen(); };
   const hidden = () => { if (documentRef?.hidden && stopWhenHidden()) interrupted(); };
   const lifecycle = [
     [signal, "abort", abort],
@@ -120,6 +142,12 @@ export function startVoiceAudio(options = {}) {
     [documentRef, "visibilitychange", hidden],
     [documentRef, "freeze", hidden],
   ];
+  const followLifecycle = (method) => lifecycle.forEach(([target, event, listener]) => target?.[method]?.(event, listener));
+  const followTracks = (method) => tracks.forEach((track) => {
+    track[method]("ended", lostMic);
+    track[method]("mute", taken);
+    track[method]("unmute", returned);
+  });
 
   function stop(code = "audio_stopped") {
     if (stopped) return;
@@ -128,9 +156,9 @@ export function startVoiceAudio(options = {}) {
     micTimer.stop();
     clearMeters();
     cancelled.reject(new VoiceAudioError(code));
-    for (const [target, event, listener] of lifecycle) target?.removeEventListener(event, listener);
+    followLifecycle("removeEventListener");
     context?.removeEventListener("statechange", contextChanged);
-    tracks.forEach((track) => track.removeEventListener("ended", lostMic));
+    followTracks("removeEventListener");
     stopTracks(stream);
     lease?.release();
     source?.disconnect();
@@ -164,21 +192,56 @@ export function startVoiceAudio(options = {}) {
     tracks.forEach((track) => { track.enabled = enabled; });
   }
 
+  /** How many seconds of sound an opening microphone discards. */
+  const openingDelay = () => Math.min(LONGEST_OPENING_SECONDS, Math.max(OPENING_SECONDS, ...tracks.map(reportedDelay)));
+
+  function passGate(wait) {
+    voiceFrames = 0;
+    voiceCheck.reset();
+    captureGeneration += 1;
+    capture.port.postMessage({ kind: "gate", enabled: capturing, generation: captureGeneration, wait });
+    onOpening?.(capturing);
+  }
+
+  function openGate() {
+    micTimer.restart();
+    started = false;
+    openingWait = openingDelay();
+    speechStart = createSpeechStart();
+    passGate(openingWait);
+  }
+
+  function hold() {
+    if (held) return;
+    held = true;
+    onHeld?.(true);
+  }
+
+  /** What a returning microphone gives first can be from before it was opened. */
+  function reopen() {
+    held = false;
+    onHeld?.(false);
+    openGate();
+  }
+
+  function closeGate() {
+    micTimer.stop();
+    held = false;
+    passGate(0);
+    onMicLevel?.(0);
+  }
+
   function setCapture(enabled) {
     if (stopped || !initialized || enabled === capturing) return;
     capturing = enabled;
     riseWhenSent = false;
-    if (enabled) micTimer.restart();
-    else micTimer.stop();
-    voiceFrames = 0;
-    voiceCheck.reset();
-    captureGeneration += 1;
-    capture.port.postMessage({ kind: "gate", enabled, generation: captureGeneration });
+    if (enabled) openGate();
+    else closeGate();
     listen(enabled);
-    if (!enabled) onMicLevel?.(0);
+    if (enabled && systemHolds()) hold();
   }
 
-  /** Falls at once, also as voice ends. Rises when the microphone's sound is next sent. */
+  /** Falls at once, also as voice ends. Rises once the microphone's sound is being sent. */
   function chime(enabled) {
     riseWhenSent = enabled && capturing;
     if (!enabled) sounds?.play(false);
@@ -199,6 +262,8 @@ export function startVoiceAudio(options = {}) {
     const current = () => capturing && data.generation === captureGeneration;
     if (!current()) return;
     micTimer.restart();
+    if (held) return;
+    started = true;
     const age = context.currentTime - data.capturedAt;
     // The page was busy. Voice goes on with what the microphone hears now.
     if (age > CAPTURE_MAX_AGE) {
@@ -212,13 +277,22 @@ export function startVoiceAudio(options = {}) {
     listenForInterruption(data.level, echoLevel);
     // The serialized sender may still own its copy when the worklet reuses
     // the original transfer buffer for a subsequent capture block.
-    const recorded = { at: performance.now() - age * 1000, end: data.capturedAt };
-    if (current()) send(new Uint8Array(data.buffer.slice(0)), current, recorded);
+    const pcm = new Uint8Array(data.buffer.slice(0));
+    const missed = speechStart.alreadySpeaking(pcm, data.level, echoLevel) ? openingWait : 0;
+    const recorded = { at: performance.now() - age * 1000, end: data.capturedAt, missed };
+    if (current()) send(pcm, current, recorded);
   }
 
   function send(pcm, current, recorded) {
-    if (onCapture?.(pcm, current, recorded) === false) return fail("audio_stalled");
-    if (!riseWhenSent || !current()) return;
+    const handedOver = onCapture?.(pcm, current, recorded);
+    if (handedOver === false) return fail("audio_stalled");
+    if (handedOver && current() && speechStart.decided() && !systemHolds()) sending();
+  }
+
+  // Later than the first sound sent, so that the check for speech can't hear the sound this plays.
+  function sending() {
+    onOpening?.(false);
+    if (!riseWhenSent) return;
     riseWhenSent = false;
     sounds.play(true);
   }
@@ -280,7 +354,7 @@ export function startVoiceAudio(options = {}) {
     if (!tracks.length || tracks.some((track) => track.readyState !== "live")) {
       throw new VoiceAudioError("mic_lost");
     }
-    tracks.forEach((track) => track.addEventListener("ended", lostMic, { once: true }));
+    followTracks("addEventListener");
   }
 
   function connectGraph() {
@@ -323,7 +397,7 @@ export function startVoiceAudio(options = {}) {
     initialized = true;
   }
 
-  for (const [target, event, listener] of lifecycle) target?.addEventListener(event, listener);
+  followLifecycle("addEventListener");
   const ready = Promise.race([open(), cancelled.promise]).catch((error) => {
     stop();
     throw error instanceof VoiceAudioError ? error : new VoiceAudioError("audio_unavailable");
@@ -331,6 +405,7 @@ export function startVoiceAudio(options = {}) {
 
   return {
     ready,
+    openingDelay,
     setCapture,
     chime,
     startCapture: () => setCapture(true),

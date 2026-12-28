@@ -103,41 +103,72 @@ it.each([24_000, 44_100, 48_000])("round-trips 24 kHz voice PCM through Chromium
   });
 }, 20_000);
 
-// The tone plays only until the microphone reopens, so any sound in the blocks
-// sent after that was heard by the microphone while it was still off.
-// Like a real microphone, this one delivers its sound a little late.
-it.each([24_000, 44_100, 48_000])("sends nothing from before the microphone reopens at %i Hz", async (nativeRate) => {
+// What each microphone hears while it is off has a mark of its own, below zero.
+// While it is on it hears a level that rises with time, so the first sample sent
+// says how long after opening it was heard. The marks are read from what the
+// bridge gets. Real microphones deliver sound late, and `track.enabled` acts
+// only on what has been delivered.
+it.each([
+  { nativeRate: 24_000, lateMs: 25 }, { nativeRate: 44_100, lateMs: 25 }, { nativeRate: 48_000, lateMs: 25 },
+  { nativeRate: 48_000, lateMs: 100 }, { nativeRate: 48_000, lateMs: 200 }, { nativeRate: 48_000, lateMs: 300 },
+  { nativeRate: 48_000, lateMs: 600, reported: true },
+])("sends nothing a microphone $lateMs ms late heard while it was off, at $nativeRate Hz", async (microphone) => {
   await browser.withPage(async ({ page, basePath }) => {
     await loadBrowserModules(page, {
       controller: "src/core/voiceAgent/controller.js", session: "src/core/voiceAgent/session.js",
       wss: "src/core/voiceAgent/wss.js", audio: "src/core/voiceAgent/audio.js",
       descriptor: "src/core/voiceAgent/descriptor.js",
     }, basePath);
-    await page.evaluate((sampleRate) => {
+    await page.evaluate(({ nativeRate, lateMs, reported }) => {
       const { controller, session, wss, audio, descriptor } = window.__layoutModules;
       const button = document.createElement("button");
       button.textContent = "Start";
       document.body.append(button);
+      const LOWEST = 0.1, RISE = 0.1, HIGHEST = 0.9;
 
-      let context, volume;
+      let context, room, slow, quick, track;
+      const stats = { maximumLatency: lateMs };
+      let mark = 0;
       class NativeContext extends AudioContext {
         constructor(options) {
-          super({ ...options, sampleRate });
+          super({ ...options, sampleRate: nativeRate });
           context = this;
         }
       }
-      const mediaDevices = {
+      const through = (delayTime, destination) => {
+        const chosen = context.createGain();
+        room.connect(new DelayNode(context, { delayTime })).connect(chosen).connect(destination);
+        return chosen.gain;
+      };
+      const hearsLive = () => {
+        const now = context.currentTime;
+        room.offset.cancelScheduledValues(now);
+        room.offset.setValueAtTime(LOWEST, now);
+        room.offset.linearRampToValueAtTime(HIGHEST, now + (HIGHEST - LOWEST) / RISE);
+      };
+      const hearsMuted = () => {
+        mark -= 0.05;
+        room.offset.cancelScheduledValues(context.currentTime);
+        room.offset.setValueAtTime(mark, context.currentTime);
+      };
+      const mediaDevices = Object.assign(new EventTarget(), {
         async getUserMedia() {
-          const tone = context.createOscillator();
-          volume = context.createGain();
-          const delivery = new DelayNode(context, { delayTime: 0.02 });
-          const destination = context.createMediaStreamDestination();
-          tone.connect(volume).connect(delivery).connect(destination);
-          tone.start();
+          room = context.createConstantSource();
+          room.channelCount = 1;
+          const destination = new MediaStreamAudioDestinationNode(context, { channelCount: 1 });
+          slow = through(lateMs / 1000, destination);
+          quick = through(0.001, destination);
+          quick.value = 0;
+          hearsLive();
+          room.start();
+          [track] = destination.stream.getAudioTracks();
+          if (reported) Object.defineProperty(track, "stats", { value: stats });
           return destination.stream;
         },
-      };
-      const peaks = [];
+      });
+      let samples = [];
+      let blocks = 0;
+      const leaked = new Set();
       class FakeSocket extends EventTarget {
         protocol = descriptor.VOICE_PROTOCOL;
         extensions = "";
@@ -148,14 +179,23 @@ it.each([24_000, 44_100, 48_000])("sends nothing from before the microphone reop
           const frame = JSON.parse(new TextDecoder().decode(bytes));
           if (frame.kind !== "input_audio_buffer.append") return;
           const pcm = Uint8Array.from(atob(frame.audio), (byte) => byte.charCodeAt(0));
-          peaks.push(new Int16Array(pcm.buffer).reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0));
+          const heard = Array.from(new Int16Array(pcm.buffer), (sample) => sample / 32767);
+          blocks += 1;
+          samples.push(...heard);
+          heard.filter((sample) => sample < -0.02).forEach((sample) => leaked.add(sample.toFixed(2)));
         }
       }
       const openSocket = (options) => {
         const socket = new FakeSocket();
         const opened = wss.attachVoiceSocket(socket, { ...options, controls: true });
-        const created = { v: 1, stream: crypto.randomUUID(), seq: 0, kind: "session.created" };
-        socket.dispatchEvent(new MessageEvent("message", { data: new TextEncoder().encode(JSON.stringify(created)).buffer }));
+        const stream = crypto.randomUUID();
+        let seq = 0;
+        const says = (kind) => socket.dispatchEvent(new MessageEvent("message", {
+          data: new TextEncoder().encode(JSON.stringify({ v: 1, stream, seq: seq++, kind })).buffer,
+        }));
+        says("session.created");
+        const beats = setInterval(() => says("heartbeat"), 1000);
+        options.signal.addEventListener("abort", () => clearInterval(beats));
         return opened;
       };
       const voice = controller.createVoiceController({
@@ -166,43 +206,86 @@ it.each([24_000, 44_100, 48_000])("sends nothing from before the microphone reop
       });
 
       const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      const sent = async (ready) => {
-        const from = peaks.length;
-        const deadline = performance.now() + 900;
-        while (!ready(peaks.slice(from))) {
+      const sent = async (count) => {
+        const until = blocks + count;
+        const deadline = performance.now() + 2500;
+        while (blocks < until) {
           if (performance.now() > deadline) throw new Error(`No microphone audio: ${voice.state().error}`);
           await wait(5);
         }
-        return peaks.slice(from);
+      };
+      const systemHolds = (muted) => {
+        Object.defineProperty(track, "muted", { configurable: true, value: muted });
+        track.dispatchEvent(new Event(muted ? "mute" : "unmute"));
       };
       const unmute = () => voice.setMuted(false);
+      const mute = () => voice.setMuted(true);
       const ways = {
-        unmute: { close: () => voice.setMuted(true), reopen: unmute },
+        unmute: { close: mute, reopen: unmute },
+        quickUnmute: { close: mute, closedMs: 5, reopen: unmute },
         hold: {
-          close: () => { voice.setHold(true); voice.setMuted(true); },
+          close: () => { voice.setHold(true); mute(); },
           whileClosed: () => voice.setHold(false),
           reopen: unmute,
         },
         restart: {
           close: () => voice.interrupt("audio_stalled"),
-          whileClosed: () => voice.start(),
+          whileClosed: async () => { const started = voice.start(); await started; hearsMuted(); },
           reopen: unmute,
+        },
+        // The same track may bring another microphone's sound, as when a headset connects.
+        switchMicrophone: {
+          before: () => { slow.value = 0; quick.value = 1; },
+          close: mute,
+          whileClosed: () => { slow.value = 1; quick.value = 0; },
+          reopen: unmute,
+        },
+        phoneCall: {
+          close: mute,
+          whileClosed: () => systemHolds(true),
+          reopen: async () => {
+            hearsMuted();
+            unmute();
+            await wait(600);
+            hearsLive();
+            systemHolds(false);
+          },
         },
         pushToTalk: { close: () => voice.setMode("ptt"), reopen: () => voice.press("button") },
         pushAgain: { close: () => voice.release(), reopen: () => voice.press("button") },
       };
-      const heardAfter = async ({ close, whileClosed, reopen }) => {
-        volume.gain.value = 1;
-        await sent((blocks) => blocks.at(-1) > 10_000);
+      const heardAfter = async ({ before, close, closedMs = 400, whileClosed, reopen }) => {
+        before?.();
+        await sent(3);
         close();
-        const count = peaks.length;
-        await wait(40);
+        hearsMuted();
+        const count = blocks;
+        await wait(closedMs / 2);
         await whileClosed?.();
-        await wait(90);
-        const sentWhileClosed = peaks.length - count;
-        volume.gain.value = 0;
-        reopen();
-        return { sentWhileClosed, loudest: Math.max(...(await sent((blocks) => blocks.length >= 3))) };
+        await wait(closedMs / 2);
+        const sentWhileClosed = blocks - count;
+        samples = [];
+        hearsLive();
+        await reopen();
+        await sent(12);
+        return { sentWhileClosed, lostMs: Math.round((samples[480] - LOWEST) / RISE * 1000) - 20 };
+      };
+
+      /** One slow moment, reported in the middle of a sentence and kept for later openings. */
+      const afterSpike = async () => {
+        await sent(3);
+        stats.maximumLatency = 5000;
+        mediaDevices.dispatchEvent(new Event("devicechange"));
+        samples = [];
+        await sent(12);
+        const steps = samples.slice(1).map((sample, index) => Math.abs(sample - samples[index]));
+        mute();
+        hearsMuted();
+        await wait(50);
+        hearsLive();
+        unmute();
+        await sent(3);
+        return { largestStep: Math.max(...steps), connection: voice.state().connection };
       };
 
       button.onclick = () => {
@@ -211,17 +294,32 @@ it.each([24_000, 44_100, 48_000])("sends nothing from before the microphone reop
           await voice.start();
           const heard = {};
           for (const [way, steps] of Object.entries(ways)) heard[way] = await heardAfter(steps);
-          return heard;
+          if (reported) voice.setMode("open");
+          const spike = reported ? await afterSpike() : null;
+          voice.stop();
+          hearsMuted();
+          const count = blocks;
+          await wait(lateMs + 100);
+          return { heard, spike, leaked: [...leaked], sentAfterStop: blocks - count };
         })().finally(voice.stop);
       };
-    }, nativeRate);
+    }, microphone);
     await page.getByRole("button", { name: "Start" }).click();
-    const nothing = { sentWhileClosed: 0, loudest: 0 };
-    await expect(page.evaluate(() => globalThis.voiceTest)).resolves.toEqual({
-      unmute: nothing, hold: nothing, restart: nothing, pushToTalk: nothing, pushAgain: nothing,
-    });
+    const { heard, spike, leaked, sentAfterStop } = await page.evaluate(() => globalThis.voiceTest);
+    if (process.env.VOICE_LOSS) (await import("node:fs")).appendFileSync(process.env.VOICE_LOSS, `${JSON.stringify({ ...microphone, heard, leaked })}\n`);
+    expect(leaked).toEqual([]);
+    expect(sentAfterStop).toBe(0);
+    expect(Object.keys(heard)).toHaveLength(8);
+    // A block left out would be a step of 0.004.
+    expect(spike?.largestStep ?? 0).toBeLessThan(0.002);
+    if (microphone.reported) expect(spike).toEqual({ connection: "live", largestStep: expect.any(Number) });
+    for (const [way, { sentWhileClosed, lostMs }] of Object.entries(heard)) {
+      expect(sentWhileClosed, way).toBe(0);
+      expect(lostMs, way).toBeGreaterThanOrEqual(0);
+      expect(lostMs, way).toBeLessThan(500);
+    }
   });
-}, 20_000);
+}, 30_000);
 
 it.each([300, 1500, 6000])("goes on after a %i ms pause on Chromium's main thread", async (pauseMs) => {
   await browser.withPage(async ({ page, basePath }) => {

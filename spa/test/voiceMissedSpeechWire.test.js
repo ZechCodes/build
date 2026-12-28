@@ -2,6 +2,7 @@
 // The app and the bridge's own voice adapter, with every permission on Always,
 // when a part of what the user said never reaches the model (#2002).
 import { expect, it, vi } from "vitest";
+import { voiceController } from "../src/core/voiceAgent/controller.js";
 import { alsoAsk, answers, notices, sound, voice, withModel, world } from "./voiceWireHarness.js";
 
 withModel("calling_model_wire_probe", "BUILD_VOICE_CALLING_MODEL", { clock: true });
@@ -38,6 +39,23 @@ it.each([
   expect(await says(microphone, task, ["heard", "heard", "heard"])).toMatchObject({ status: "filed", number: 1 });
   expect(world.filed).toEqual(["Paint the pier"]);
   expect(ended).not.toHaveBeenCalled();
+}, 20_000);
+
+it.each([["was under way", 0.4], ["started", 0]])("asks for all of a request that %s as the microphone opened", async (_, missed) => {
+  await voice();
+  const microphone = sound();
+  await microphone.records(5);
+  voiceController.setMuted(true);
+  await microphone.loses(20);
+  voiceController.setMuted(false);
+  await microphone.loses(10);
+  const heardFrom = microphone.sent();
+  await microphone.records(PART * 2, { speech: true, missed });
+  await microphone.records(18);
+  alsoAsk({ ...task, heard_from: heardFrom });
+  while (!answers().length) await microphone.records(1);
+  expect(answers()[0]).toMatchObject(missed ? { error: "part_not_heard" } : { status: "filed" });
+  expect(world.filed).toHaveLength(missed ? 0 : 1);
 }, 20_000);
 
 it("looks things up for a request with a part missing", async () => {

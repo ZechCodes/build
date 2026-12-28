@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const VOICE_SETTINGS = ["Voice agent", "Voice computer and service", "Voice permissions"];
+const VOICE_SETTINGS = ["Voice agent", "Voice device and service", "Voice permissions"];
 
 beforeEach(() => {
   vi.stubEnv("DEV", false);

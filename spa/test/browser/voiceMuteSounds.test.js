@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 
 const browser = await useLayoutSession();
-const REPLY_BLOCKS = 60;
+const REPLY_BLOCKS = 90;
 const WINDOW = 0.02;
 
 function strength(samples, rate, pitch) {
@@ -82,14 +82,14 @@ it.each([24_000, 48_000])("plays each sound once over a reply, and leaves the re
         const change = (enabled) => { audio.setCapture(enabled); audio.chime(enabled); };
         await audio.ready;
         audio.setCapture(true);
-        await wait(200);
+        await wait(700);
         const from = recorded.length;
         speak();
         await wait(300);
         change(false);
         await wait(700);
         change(true);
-        await wait(700);
+        await wait(1200);
         change(false);
         change(true);
         while (credits.length < blocks) await wait(20);
@@ -102,9 +102,9 @@ it.each([24_000, 48_000])("plays each sound once over a reply, and leaves the re
     await page.getByRole("button", { name: "Start" }).click();
     const { recorded, credits, took } = await page.evaluate(() => globalThis.voiceTest);
     const heard = notes(recorded, nativeRate);
-    // Mute, then Unmute, then a quick pair. That Unmute sounds with the microphone's next block, so on a
-    // slow machine the Mute before it may reach its second note.
-    expect(heard.map(([pitch]) => pitch).join(" ")).toMatch(/^high low low high high (low )?low high$/);
+    // Mute, then Unmute, then a quick pair. That Unmute sounds once the microphone's sound is sent, by which
+    // time the Mute before it has reached its second note.
+    expect(heard.map(([pitch]) => pitch).join(" ")).toMatch(/^high low low high high low low high$/);
     expect(heard[1][1] - heard[0][1]).toBeCloseTo(0.13, 1);
     expect(heard[3][1] - heard[2][1]).toBeCloseTo(0.13, 1);
     expect(credits).toEqual(Array.from({ length: REPLY_BLOCKS }, (_, id) => [id, true]));

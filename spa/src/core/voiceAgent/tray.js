@@ -6,6 +6,7 @@ const stripStatus = (state) => {
   if (state.connection === "opening") return "starting";
   if (state.connection === "failed") return "ended";
   if (state.hold) return "held";
+  if (state.opening) return "starting";
   if (state.playback === "playing") return "speaking";
   if (state.mic === "muted") return "muted";
   return "listening";

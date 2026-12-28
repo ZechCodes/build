@@ -17,11 +17,12 @@ use std::time::{Duration, Instant};
 use futures_util::{stream, StreamExt};
 use serde_json::{json, Value};
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::time::{sleep_until, timeout_at, Instant as TokioInstant};
 use uuid::Uuid;
 
 use self::bindings::Bindings;
 use self::selection::Generation;
-use super::config::VoiceConfig;
+use super::config::{LegacyRegistration, VoiceConfig};
 use super::endpoint::{Endpoint, Readiness};
 use crate::api::v1::voice_services::{
     ListResult, ServiceRow, ServiceState, TransportKind, SCOPED_CAPABILITIES,
@@ -29,6 +30,7 @@ use crate::api::v1::voice_services::{
 
 const LEGACY: &str = "legacy";
 const CHECK_CACHE: Duration = Duration::from_secs(2);
+const CHECK_BUDGET: Duration = Duration::from_secs(3);
 const LOG_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const MAX_SAFE_REVISION: u64 = (1 << 53) - 1;
 
@@ -36,7 +38,7 @@ pub(super) struct Registry {
     files: Option<Arc<AsyncMutex<Files>>>,
     snapshot: Arc<Mutex<Snapshot>>,
     checking: AsyncMutex<()>,
-    pub(super) readiness: Readiness,
+    readiness: Readiness,
 }
 
 struct Files {
@@ -44,6 +46,7 @@ struct Files {
     bindings: Option<Bindings>,
     legacy_warning: Option<Instant>,
     registry_warning: Option<Instant>,
+    bindings_warning: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -75,6 +78,7 @@ impl Registry {
             bindings: None,
             legacy_warning: None,
             registry_warning: None,
+            bindings_warning: None,
         };
         let snapshot = Mutex::new(Snapshot::default());
         files.refresh(&snapshot);
@@ -175,9 +179,13 @@ impl Registry {
     }
 
     pub(super) async fn list(&self, epoch: &str, check: bool) -> ListResult {
-        self.refresh().await;
         if check {
-            self.check().await;
+            let deadline = TokioInstant::now() + CHECK_BUDGET;
+            if timeout_at(deadline, self.refresh()).await.is_ok() {
+                self.check(deadline).await;
+            }
+        } else {
+            self.refresh().await;
         }
         let snapshot = self.snapshot.lock().unwrap();
         ListResult {
@@ -188,17 +196,27 @@ impl Registry {
         }
     }
 
-    async fn check(&self) {
+    async fn check(&self, deadline: TokioInstant) {
         let Ok(_check) = self.checking.try_lock() else {
             return;
         };
         let targets = self.snapshot.lock().unwrap().probe_targets();
-        let observations = stream::iter(targets)
+        let mut probes = stream::iter(targets)
             .map(|target| self.probe(target))
-            .buffer_unordered(Readiness::CONCURRENT)
-            .filter_map(|observation| async { observation })
-            .collect::<Vec<_>>()
-            .await;
+            .buffer_unordered(Readiness::CONCURRENT);
+        let until_deadline = sleep_until(deadline);
+        tokio::pin!(until_deadline);
+        let mut observations = Vec::new();
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = &mut until_deadline => break,
+                next = probes.next() => next,
+            };
+            let Some(observation) = next else { break };
+            observations.extend(observation);
+        }
+        drop(probes);
         self.snapshot.lock().unwrap().observe(observations, true);
     }
 
@@ -227,42 +245,57 @@ impl Registry {
 
 impl Files {
     fn refresh(&mut self, snapshot: &Mutex<Snapshot>) {
-        let scan = registrations::scan(&self.root);
-        let mut configs = scan.entries;
-        let legacy_error = match VoiceConfig::read(&self.root) {
-            Ok(Some(legacy)) => {
-                configs.insert(LEGACY.into(), legacy);
-                false
+        let mut scan = registrations::scan(&self.root);
+        let (legacy_present, legacy_error) = match VoiceConfig::read(&self.root) {
+            Ok(LegacyRegistration::Enabled(legacy)) => {
+                scan.entries.insert(LEGACY.into(), legacy);
+                (true, false)
             }
-            Ok(None) => false,
-            Err(_) => true,
+            Ok(LegacyRegistration::Disabled) => (true, false),
+            Ok(LegacyRegistration::Missing) => (false, false),
+            Err(_) => (true, true),
         };
-        let bindings = self.reconcile(&configs);
-        let registry_error = scan.registration_error || bindings.is_none();
-        self.log_refusals(legacy_error, registry_error);
+        let (bindings, bindings_error) = self.reconcile(&scan.entries, |id| {
+            if id == LEGACY {
+                legacy_present
+            } else {
+                scan.may_contain(id)
+            }
+        });
+        self.log_refusals(legacy_error, scan.registration_error, bindings_error);
         snapshot.lock().unwrap().replace(
-            configs,
-            bindings.unwrap_or_default(),
-            legacy_error || registry_error,
+            scan.entries,
+            bindings,
+            legacy_error || scan.registration_error || bindings_error,
         );
     }
 
     fn reconcile(
         &mut self,
         configs: &BTreeMap<String, VoiceConfig>,
-    ) -> Option<BTreeMap<String, Uuid>> {
+        may_exist: impl Fn(&str) -> bool,
+    ) -> (BTreeMap<String, Uuid>, bool) {
         if self.bindings.is_none() {
             self.bindings = Bindings::load(&self.root).ok();
         }
-        self.bindings.as_mut()?.reconcile(configs).ok()
+        let Some(bindings) = &mut self.bindings else {
+            return (BTreeMap::new(), true);
+        };
+        match bindings.reconcile(configs, may_exist) {
+            Ok(available) => (available, false),
+            Err(_) => (bindings.available(configs), true),
+        }
     }
 
-    fn log_refusals(&mut self, legacy: bool, registry: bool) {
+    fn log_refusals(&mut self, legacy: bool, registry: bool, bindings: bool) {
         if legacy && log_due(&mut self.legacy_warning) {
             eprintln!("{}", super::config::REFUSED);
         }
         if registry && log_due(&mut self.registry_warning) {
             eprintln!("Voice service registration refused. Check the local voice configuration.");
+        }
+        if bindings && log_due(&mut self.bindings_warning) {
+            eprintln!("Voice service binding store refused. Check voice-bindings.json.");
         }
     }
 }
@@ -313,7 +346,8 @@ impl Snapshot {
     }
 
     fn probe_targets(&self) -> Vec<VoiceSelection> {
-        self.entries
+        let mut eligible: Vec<_> = self
+            .entries
             .iter()
             .filter(|(_, entry)| {
                 entry.binding.is_some()
@@ -321,6 +355,12 @@ impl Snapshot {
                         .last_probe
                         .is_none_or(|last| last.elapsed() >= CHECK_CACHE)
             })
+            .collect();
+        // Give services left out by the previous deadline a chance on the
+        // next check even if the short cache for earlier probes has expired.
+        eligible.sort_by_key(|(_, entry)| entry.last_probe);
+        eligible
+            .into_iter()
             .map(|(id, entry)| entry.selection(id, true))
             .collect()
     }

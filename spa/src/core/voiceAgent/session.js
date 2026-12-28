@@ -1,38 +1,41 @@
 import { startVoiceAudio } from "./audio.js";
 
-function requireCurrent(signal, authority) {
+function requireCurrent(signal, current) {
   signal.throwIfAborted();
-  if (!authority?.current()) throw new Error("scope_ended");
+  if (!current()) throw new Error("scope_ended");
 }
 
 /** The browser controls mic and playback before payloads reach the carrier. */
 export function connectVoiceSession({
-  authority, signal, canSend, canPlay, onFailure, onMicLevel, onPlaybackLevel, onHeard,
+  authority, signal, canSend, canPlay, onFailure, onMicLevel, onPlaybackLevel, onHeard, onOpening,
   takeover, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, stopWhenHidden, startAudio = startVoiceAudio,
 }) {
-  requireCurrent(signal, authority);
+  requireCurrent(signal, () => authority?.current());
   let stream;
   let closed = false;
   const current = () => !closed && !signal.aborted && authority.current();
   let audio;
   const openAudio = () => startAudio({
-    signal, onMicLevel, onPlaybackLevel, onHeard, onFailure, stopWhenHidden,
+    signal, onMicLevel, onPlaybackLevel, onHeard, onOpening, onFailure, stopWhenHidden,
     onBargeIn: () => { if (current() && canPlay()) stream?.interrupt(); },
     onCapture: (pcm, generationCurrent, recorded) => {
       const allowed = () => current() && canSend() && generationCurrent();
-      return !allowed() || stream?.sendAudio(pcm, allowed, recorded) === true;
+      if (!allowed()) return null;
+      return stream ? stream.sendAudio(pcm, allowed, recorded) : false;
     },
+    // Closed for the bridge, so that it doesn't count that time as lost sound.
+    onHeld: (held) => (held ? stream?.setInputGate(false) : openInput()),
     onConsumed: (id, played, samples) => stream?.consumed(id, played, samples) ?? false,
   });
 
   async function open() {
     if (authority.prepare) {
       await authority.prepare();
-      requireCurrent(signal, authority);
+      requireCurrent(signal, current);
     }
     audio = openAudio();
     const [tools, map] = await Promise.all([schema(), startingMap(), audio.ready]);
-    requireCurrent(signal, authority);
+    requireCurrent(signal, current);
     const opened = await authority.open({
       signal, takeover, tools, startingMap: map, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, isCurrent: current,
       onAudio: (pcm, id, span) => current() && canPlay()
@@ -44,9 +47,11 @@ export function connectVoiceSession({
     stream = opened;
   }
 
+  const openInput = () => stream?.setInputGate(true, audio.openingDelay());
+
   function capture(enabled) {
     if (enabled) {
-      if (stream?.setInputGate(true)) audio.setCapture(true);
+      if (openInput()) audio.setCapture(true);
     } else {
       audio?.setCapture(false);
       stream?.setInputGate(false);

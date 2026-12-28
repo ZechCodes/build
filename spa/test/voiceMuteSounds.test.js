@@ -59,6 +59,8 @@ function captured(level = 0.01) {
     kind: "capture", buffer: new ArrayBuffer(1920), capturedAt: 1, generation, level,
   } });
 }
+/** Enough sound to check that nobody was speaking as the microphone opened. */
+const sent = () => { for (let block = 0; block < 5; block += 1) captured(); };
 const replying = (level) => nodes["build-voice-playback"].port.onmessage({ data: { kind: "rendered", generation: 0, level, spans: [] } });
 function open(enabled) {
   audio.setCapture(enabled);
@@ -88,12 +90,13 @@ describe("the sounds", () => {
   it("falls at once when the microphone goes off, and rises once its sound is sent again", async () => {
     await start();
     audio.setCapture(true);
-    captured();
+    sent();
     expect(heard()).toEqual([]);
 
     open(false);
     expect(heard()).toEqual(["high-low"]);
     open(true);
+    for (let block = 0; block < 4; block += 1) captured();
     expect(heard()).toEqual(["high-low"]);
     captured();
     expect(heard()).toEqual(["high-low", "low-high"]);
@@ -114,7 +117,7 @@ describe("the sounds", () => {
     await start();
     open(false);
     open(true);
-    captured();
+    sent();
     expect(heard()).toEqual(["high-low", "low-high"]);
     expect(sounds[0].source.stop).toHaveBeenCalledOnce();
     expect(sounds[1].source.stop).not.toHaveBeenCalled();
@@ -125,7 +128,7 @@ describe("the sounds", () => {
     open(true);
     audio.setCapture(false);
     audio.setCapture(true);
-    captured();
+    sent();
     expect(heard()).toEqual([]);
   });
 
@@ -134,7 +137,7 @@ describe("the sounds", () => {
     vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
     await start({ onHeard, onBargeIn });
     open(true);
-    captured();
+    sent();
     audio.play(new Uint8Array(1920), 1, { turn: 1 });
     replying(0.05);
     for (let i = 0; i < 4; i++) captured(0.1);
@@ -216,12 +219,32 @@ describe("when they play", () => {
     expect(stopped.played()).toEqual([]);
   });
 
-  it("stays quiet in Hold to talk, and when the user changes to it and back", async () => {
+  it("rises for each press of Hold to talk, and stays quiet as it is let go", async () => {
     const { voice, played } = await live({ mode: "ptt" });
     voice.press("button");
+    expect(played()).toEqual([true]);
+    voice.press("button");
     voice.release("button");
+    expect(played()).toEqual([true]);
+  });
+
+  it.each([true, false])("falls when the user mutes in Hold to talk, with the button held: %s", async (held) => {
+    const { voice, chime, played } = await live({ mode: "ptt" });
+    if (held) voice.press("button");
+    chime.mockClear();
     voice.setMuted(true);
+    voice.setMuted(true);
+    voice.press("button");
+    expect(played()).toEqual([false]);
+    // Nothing is heard until the next press, which has the sound for that.
     voice.setMuted(false);
+    expect(played()).toEqual([false]);
+    voice.press("button");
+    expect(played()).toEqual([false, true]);
+  });
+
+  it("stays quiet when the user changes to Hold to talk and back", async () => {
+    const { voice, played } = await live({ mode: "ptt" });
     voice.setMode("open");
     voice.setMode("ptt");
     expect(played()).toEqual([]);

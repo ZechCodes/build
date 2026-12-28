@@ -158,7 +158,7 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
    act on the wrong thing or without being asked. While looking things up is **Always**, the model is
    given the names of your devices, environments and projects as each session starts.
 5. Turn on **Enable experimental voice**. The microphone opens only when you press **Start**.
-   A slow microphone, such as many Bluetooth microphones, can send the last moment of a mute.
+   A slow microphone, such as some Bluetooth headsets, can still send the last moment of a mute.
 
 ## Use it
 
@@ -190,7 +190,7 @@ can, so the model does not hear itself.
   The dialog also appears if Build has yet to hear you since its last spoken update.
 - **Mute** stops sending your microphone. An answer already playing carries on.
 - **Hold** stops the voice but keeps listening. It stays quiet until you release it.
-- **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button.
+- **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button. Start speaking when you hear the sound or see **Talk now**, about half a second after you press.
 - **Stop** ends the session and releases the microphone. Agents and tasks it started carry on.
 
 The model handles one session at a time and forgets the conversation when it ends. If you start

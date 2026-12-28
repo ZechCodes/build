@@ -135,17 +135,19 @@ afterAll(() => {
 const listedTask = (step, taskId) => step.list.tasks.find(task => task.id === taskId);
 const latestComment = (step) => step.detail.timeline.findLast(entry => entry.type === "comment");
 
-/** Both faces show one row, with its one bubble (an open alert's mark, else the
- * unread number) and its context checked independently. A collapsed Status group is opened before reading its rows. */
-async function expectTaskInBothGroupings(task, { group, unread, mark = unread > 0 ? String(unread) : null, facts = [] }) {
+/** Both faces show one row. Its pill keeps an open alert's mark beside the unread
+ * number, and each can appear on its own. Open a folded Status group to read its rows. */
+async function expectTaskInBothGroupings(task, { group, unread, mark = "", facts = [] }) {
+  const parts = [mark, unread > 0 ? String(unread) : ""];
   function verify(expectedGroup, projectName) {
     return expect.poll(() => rowsNamed(task.id).map(row => ({
       group: row.closest("[data-inbox-group]").dataset.inboxGroup,
-      bubbles: [...row.querySelectorAll(".conversation-count")].map(badge => badge.textContent),
+      bubbles: [...row.querySelectorAll("attention-pill.conversation-count")]
+        .map(pill => [...pill.children].map(part => part.textContent)),
       context: row.querySelector(".conversation-context").textContent,
     })), WAIT).toEqual([{
       group: expectedGroup,
-      bubbles: mark ? [mark] : [],
+      bubbles: parts.some(Boolean) ? [parts] : [],
       // The board column follows the number (#201); a fact that repeats it is said once.
       context: [...new Set([projectName, `#${task.number}`, columnName(null, task.status), ...facts].filter(Boolean))].join(" · "),
     }]);

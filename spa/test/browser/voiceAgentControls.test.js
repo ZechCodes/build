@@ -275,8 +275,20 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     const press = action(tray, "press-large");
     const box = await press.boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    const cue = tray.locator(".voice-talk-cue");
+    expect(await cue.textContent()).toBe("");
+    await update(page, { opening: true });
     await page.mouse.down();
+    expect(await cue.textContent()).toBe("Wait…");
+    expect(await press.getAttribute("data-pressed")).toBe("false");
+    await captureLayout(page, "voice-phone-inbox-push-to-talk-opening.png");
+    await update(page, { opening: false });
+    expect(await cue.textContent()).toBe("Talk now");
+    expect(await press.getAttribute("data-pressed")).toBe("true");
     await captureLayout(page, "voice-phone-inbox-push-to-talk-pressed.png");
+    // The words come and go without moving the button, and no screen reader speaks into the microphone.
+    expect(await press.boundingBox()).toEqual(box);
+    expect(await cue.evaluate((element) => element.closest("[aria-live], [role=status], [role=alert]"))).toBeNull();
     await press.dispatchEvent("lostpointercapture", { pointerId: 1, pointerType: "mouse" });
     expect(await events(page)).toEqual(["start", "press", "release"]);
     await page.mouse.up();
@@ -287,6 +299,38 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     await action(controls, "stop").tap();
     expect(await events(page)).toEqual(["start", "press", "release", "stop"]);
   }, { width: 375, height: 812, hasTouch: true });
+}, 40_000);
+
+it("shows no words about a press that ended as the window became a phone's", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    await action(page.locator("#voice-desktop"), "start").click();
+    await update(page, { mode: "ptt", mic: "muted" });
+    const press = action(page.locator("#voice-desktop"), "press");
+    // Another paint soon follows, so this keeps every text that the phone's controls showed.
+    await page.evaluate(() => {
+      const phone = document.querySelector("#voice-mobile");
+      window.__cues = [];
+      new MutationObserver(() => {
+        const cue = phone.querySelector(".voice-talk-cue");
+        if (cue) window.__cues.push(cue.textContent);
+      }).observe(phone, { childList: true, subtree: true });
+    });
+    for (const opening of [true, false]) {
+      await update(page, { opening });
+      await press.focus();
+      await page.keyboard.down("Space");
+      expect(await press.getAttribute("data-pressed")).toBe(String(!opening));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator("#voice-mobile .voice-strip").waitFor();
+      expect((await events(page)).at(-1)).toBe("release");
+      expect(new Set(await page.evaluate(() => window.__cues))).toEqual(new Set([""]));
+      expect(await action(page.locator("#voice-mobile"), "press-large").getAttribute("data-pressed")).toBe("false");
+      await page.keyboard.up("Space");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await press.waitFor();
+    }
+  }, { width: 1280, height: 800 });
 }, 40_000);
 
 it("keeps every notice off the phone voice strip", async () => {
@@ -534,9 +578,9 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       return {
         setInputGate(open) { gateOpen = open; return true; },
         sendAudio(_pcm, current) {
-          if (gateOpen && current()) stats.pcm++;
-          else stats.rejected++;
-          return true;
+          const taken = gateOpen && current();
+          stats[taken ? "pcm" : "rejected"]++;
+          return taken || null;
         },
         consumed: () => true, setHold() {}, interrupt() {}, setTalking() {},
         announce(text) { announced.push(text); return true; },

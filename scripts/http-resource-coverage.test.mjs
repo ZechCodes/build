@@ -51,11 +51,11 @@ const metadataUses = {
     ["build.speech_missed","; } , [\"build.speech_missed\"] ( frame )","1650cd186e721635530d00ada4507c728de0db8ca5d2d5ce1c2530766d99577d"],
     ["build.clock","; } , [\"build.clock\"] ( frame ,","d9bb6dd2157b65fc6f38a8e84203f1163be018213e7f40b6e86def2a18841993"],
     ["build.clock","{ kind : [\"build.clock\"] , id :","553a19e91e3a92e2c33560f97e4eaaa380e288cb4df6be194778451eb99c315f"],
-    ["build.input_gate","{ kind : [\"build.input_gate\"] , open ,","3f14d03d1a92ed0a0c7fc18bdd74f2663f9f02ee78166a62383de809e1786eee"],
+    ["build.input_gate","{ kind : [\"build.input_gate\"] , open ,","95d6ace57dcefd8b759aab1174f0f77853dcd35f412cdc247a48d6111e368135"],
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
-    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","17a176801fe5e03b31f22d57f943cbc6497ff2630f7fa4ebadab35d2859fd2dd"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","3b8e3924174002bcace0ebb2aa349510ec97d9f592391576a9b5a3450ed7fea8"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.clock","{ kind : [\"build.clock\"] , id :","76d20fe96f067b95b5081945d2b09e12171556364d4117b660c8bb236ce0c501"],
     ["build.notices","{ kind : [\"build.notices\"] } ) ;","2dff3c036171b48ad24d5b34221c7293a5cdbd9210c3b02151eb18f9bbe6b400"],
@@ -973,7 +973,8 @@ const sourceFingerprintParts = {
   // #1976: passes that on; the ticket resource is unchanged.
   // #2002: says when sound was recorded; the ticket resource is unchanged.
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
-  "core/voiceAgent/wss.js": ["216dca48", "cee693db", "fbd8d033", "36117361", "2946f98d", "9528e106", "87c2b44e", "ce5a5870"],
+  // #1939: accounts for the microphone opening wait before reporting lost samples.
+  "core/voiceAgent/wss.js": ["79574e32", "14076737", "d663fb9b", "beda6c0c", "d14b47b3", "0bd361a3", "2392a22e", "10fbd730"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
   // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
   "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],

@@ -71,6 +71,15 @@ impl Endpoint {
             )),
         }
     }
+
+    pub(super) async fn readiness(&self) -> Probe {
+        match ready_status(self).await {
+            Ok(StatusCode::OK) => Probe::Ready,
+            Ok(StatusCode::SERVICE_UNAVAILABLE) => Probe::Starting,
+            Err(Closed::Refused) => Probe::Unsafe,
+            _ => Probe::NotRunning,
+        }
+    }
 }
 
 pub(super) struct Readiness(Semaphore);
@@ -92,8 +101,7 @@ impl Default for Readiness {
 impl Readiness {
     pub(super) const CONCURRENT: usize = 2;
 
-    /// The same small pool limits discovery and Start. A discovery observation
-    /// is never reused as proof that Start may open the provider.
+    /// Bound discovery probes independently of the conversation's setup budget.
     pub(super) async fn check(
         &self,
         endpoint: &Endpoint,
@@ -107,13 +115,9 @@ impl Readiness {
         if !is_live() {
             return Err(ProviderError::Closed);
         }
-        let result = match timeout(Duration::from_secs(1), ready_status(endpoint)).await {
-            Ok(Ok(StatusCode::OK)) => Probe::Ready,
-            Ok(Ok(StatusCode::SERVICE_UNAVAILABLE)) => Probe::Starting,
-            Ok(Err(Closed::Refused)) => Probe::Unsafe,
-            _ => Probe::NotRunning,
-        };
-        Ok(result)
+        Ok(timeout(Duration::from_secs(1), endpoint.readiness())
+            .await
+            .unwrap_or(Probe::NotRunning))
     }
 }
 

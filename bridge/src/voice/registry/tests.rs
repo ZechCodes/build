@@ -1,5 +1,5 @@
 use std::fs;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 use futures_util::{SinkExt, StreamExt};
@@ -13,7 +13,9 @@ use tokio_tungstenite::{
 };
 
 use crate::api::v1::voice_services::ServiceState;
-use crate::voice::edgeinstant::tests::synthetic_provider_sequence_with;
+use crate::voice::edgeinstant::tests::{
+    synthetic_provider_sequence_with, synthetic_provider_with_ready_delay,
+};
 use crate::voice::{ToolDefinitions, VoiceService};
 
 use super::{VoiceDestination, VoiceRefusal, VoiceSelection};
@@ -56,6 +58,341 @@ fn destination(id: &str, binding: &str) -> VoiceDestination {
     VoiceDestination::parse(Some(&json!(id)), Some(&json!(binding)))
         .unwrap()
         .unwrap()
+}
+
+fn legacy(root: &Path, port: u16) {
+    write(
+        root,
+        "legacy",
+        json!({"enabled":true,"model":"Legacy","adapter":"edgeinstant","port":port}),
+    );
+}
+
+fn bindings(result: &crate::api::v1::voice_services::ListResult) -> Vec<(&str, &str)> {
+    result
+        .services
+        .iter()
+        .map(|row| (row.id.as_str(), row.binding.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn brief_registration_faults_preserve_each_binding_but_invalidate_active_selections() {
+    for (fault, expected_ids) in [
+        ("control", &["alpha", "beta"][..]),
+        ("half written", &["beta"][..]),
+        ("public file", &["beta"][..]),
+        ("public directory", &[][..]),
+        ("unreadable directory", &[][..]),
+        ("too many registrations", &[][..]),
+    ] {
+        let root = root();
+        register(root.path(), "alpha", "Alpha", 18371);
+        register(root.path(), "beta", "Beta", 18372);
+        if fault == "too many registrations" {
+            for index in 0..30 {
+                register(root.path(), &format!("extra-{index}"), "Extra", 18373);
+            }
+        }
+        let service = VoiceService::load(root.path());
+        let original = service.list("epoch", false).await;
+        let alpha = destination("alpha", &original.services[0].binding);
+        let beta = destination("beta", &original.services[1].binding);
+        let active_alpha = service.select(Some(&alpha), None).unwrap();
+        let active_beta = service.select(Some(&beta), None).unwrap();
+        let directory = root.path().join("voice.d");
+        let file = directory.join("alpha.json");
+        match fault {
+            "control" => {}
+            "half written" => fs::write(&file, br#"{"version":"#).unwrap(),
+            "public file" => fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap(),
+            "public directory" => {
+                fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap()
+            }
+            "unreadable directory" => {
+                fs::set_permissions(&directory, fs::Permissions::from_mode(0o000)).unwrap()
+            }
+            "too many registrations" => register(root.path(), "overflow", "Extra", 18373),
+            _ => unreachable!(),
+        }
+        let during = service.list("epoch", false).await;
+        assert_eq!(during.registration_error, fault != "control", "{fault}");
+        assert_eq!(
+            during
+                .services
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            expected_ids,
+            "{fault}"
+        );
+        for (id, request, active) in [
+            ("alpha", &alpha, &active_alpha),
+            ("beta", &beta, &active_beta),
+        ] {
+            let visible = expected_ids.contains(&id);
+            assert_eq!(active.ensure_current().is_ok(), visible, "{fault}: {id}");
+            assert_eq!(
+                service.select(Some(request), None).is_ok(),
+                visible,
+                "{fault}: {id}"
+            );
+        }
+
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        register(root.path(), "alpha", "Alpha", 18371);
+        if fault == "too many registrations" {
+            fs::remove_file(directory.join("overflow.json")).unwrap();
+        }
+        let restored = service.list("epoch", false).await;
+        assert!(!restored.registration_error, "{fault}");
+        assert_eq!(bindings(&restored), bindings(&original), "{fault}");
+        assert!(service.select(Some(&alpha), None).is_ok(), "{fault}");
+        assert_eq!(
+            active_alpha.ensure_current().is_ok(),
+            fault == "control",
+            "{fault}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_registration_rotates_after_endpoint_change_or_observed_removal() {
+    for removed in [false, true] {
+        let root = root();
+        register(root.path(), "alpha", "Alpha", 18371);
+        let service = VoiceService::load(root.path());
+        let original = service.list("epoch", false).await;
+        let selected = destination("alpha", &original.services[0].binding);
+        let file = root.path().join("voice.d/alpha.json");
+        fs::write(&file, "").unwrap();
+        let refused = service.list("epoch", false).await;
+        assert!(refused.registration_error);
+        assert!(refused.services.is_empty());
+        if removed {
+            fs::remove_file(file).unwrap();
+            let absent = service.list("epoch", false).await;
+            assert!(!absent.registration_error);
+            assert!(absent.services.is_empty());
+        }
+        register(
+            root.path(),
+            "alpha",
+            "Alpha",
+            if removed { 18371 } else { 18372 },
+        );
+        let restored = service.list("epoch", false).await;
+        assert_ne!(bindings(&restored), bindings(&original));
+        assert!(matches!(
+            service.select(Some(&selected), None),
+            Err(VoiceRefusal::DestinationChanged)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn restarting_during_a_file_or_directory_refusal_keeps_saved_choices() {
+    for refuse_directory in [false, true] {
+        let root = root();
+        register(root.path(), "alpha", "Alpha", 18371);
+        legacy(root.path(), 18372);
+        let service = VoiceService::load(root.path());
+        let original = service.list("epoch", false).await;
+        let directory = root.path().join("voice.d");
+        if refuse_directory {
+            fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        } else {
+            fs::write(directory.join("alpha.json"), "").unwrap();
+            fs::write(root.path().join("voice.json"), "").unwrap();
+        }
+        let during = service.list("epoch", false).await;
+        assert!(during.registration_error);
+        drop(service);
+        let restarted = VoiceService::load(root.path());
+        assert_eq!(
+            bindings(&restarted.list("new-epoch", false).await),
+            bindings(&during)
+        );
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        register(root.path(), "alpha", "Alpha", 18371);
+        legacy(root.path(), 18372);
+        let restored = restarted.list("new-epoch", false).await;
+        assert_eq!(bindings(&restored), bindings(&original));
+    }
+}
+
+#[tokio::test]
+async fn disabling_legacy_keeps_its_binding_but_requires_a_fresh_legacy_offer() {
+    let root = root();
+    legacy(root.path(), 18372);
+    let service = VoiceService::load(root.path());
+    let before = service.list("epoch", false).await;
+    let offer = service.advertise(&mut json!({"capabilities":[]})).unwrap();
+    write(root.path(), "legacy", json!({"enabled":false}));
+    let disabled = service.list("epoch", false).await;
+    assert!(disabled.services.is_empty());
+    assert!(!disabled.registration_error);
+    assert!(offer.ensure_current().is_err());
+
+    legacy(root.path(), 18372);
+    let after = service.list("epoch", false).await;
+    assert_eq!(bindings(&after), bindings(&before));
+    assert!(service.select(None, Some(&offer)).is_err());
+}
+
+#[tokio::test]
+async fn legacy_and_selected_services_get_the_full_start_readiness_budget() {
+    for is_legacy in [true, false] {
+        let root = root();
+        let (port, provider) = synthetic_provider_with_ready_delay(Duration::from_secs(2)).await;
+        if is_legacy {
+            legacy(root.path(), port);
+        } else {
+            register(root.path(), "alpha", "Alpha", port);
+        }
+        let service = VoiceService::load(root.path());
+        let selection = if is_legacy {
+            let offer = service.advertise(&mut json!({"capabilities":[]})).unwrap();
+            service.select(None, Some(&offer)).unwrap()
+        } else {
+            let result = service.list("epoch", false).await;
+            let row = &result.services[0];
+            service
+                .select(Some(&destination(&row.id, &row.binding)), None)
+                .unwrap()
+        };
+        timeout(
+            Duration::from_secs(6),
+            start_test_stream(&service, selection),
+        )
+        .await
+        .unwrap();
+        drop(provider.await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn discovery_keeps_its_short_readiness_deadline() {
+    let root = root();
+    let (port, provider) = synthetic_provider_with_ready_delay(Duration::from_secs(2)).await;
+    register(root.path(), "alpha", "Alpha", port);
+    let result = VoiceService::load(root.path()).list("epoch", true).await;
+    assert_eq!(result.services[0].state, ServiceState::NotRunning);
+    provider.abort();
+    assert!(matches!(provider.await, Err(error) if error.is_cancelled()));
+}
+
+#[tokio::test]
+async fn checked_list_finishes_with_partial_observations_when_31_services_are_silent() {
+    let root = root();
+    let (fast, provider) = synthetic_provider_with_ready_delay(Duration::ZERO).await;
+    let silent = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let silent_port = silent.local_addr().unwrap().port();
+    register(root.path(), "alpha", "Fast", fast);
+    for index in 0..31 {
+        register(
+            root.path(),
+            &format!("silent-{index:02}"),
+            "Silent",
+            silent_port,
+        );
+    }
+
+    let service = VoiceService::load(root.path());
+    let before = service.list("epoch", false).await;
+    let checked = timeout(Duration::from_secs(4), service.list("epoch", true))
+        .await
+        .expect("a checked list must finish within the client's four-second budget");
+    assert_eq!(bindings(&checked), bindings(&before));
+    assert!(checked.revision > before.revision);
+    assert_eq!(checked.services[0].state, ServiceState::Ready);
+    let silent_rows = &checked.services[1..];
+    assert!(silent_rows
+        .iter()
+        .any(|row| row.state == ServiceState::NotRunning));
+    assert_eq!(silent_rows.last().unwrap().state, ServiceState::Unchecked);
+    assert!(silent_rows.last().unwrap().checked_at.is_none());
+    provider.abort();
+    assert!(matches!(provider.await, Err(error) if error.is_cancelled()));
+}
+
+#[tokio::test]
+async fn a_binding_store_fault_keeps_unchanged_sessions_but_refuses_new_identities() {
+    for unsafe_mode in [false, true] {
+        let root = root();
+        register(root.path(), "alpha", "Alpha", 18371);
+        register(root.path(), "beta", "Beta", 18372);
+        legacy(root.path(), 18373);
+        let service = VoiceService::load(root.path());
+        let original = service.list("epoch", false).await;
+        let requests = original
+            .services
+            .iter()
+            .map(|row| destination(&row.id, &row.binding))
+            .collect::<Vec<_>>();
+        let active = requests
+            .iter()
+            .map(|request| service.select(Some(request), None).unwrap())
+            .collect::<Vec<_>>();
+        let store = root.path().join("voice-bindings.json");
+        let original_bytes = fs::read(&store).unwrap();
+        let (broken_bytes, broken_mode) = if unsafe_mode {
+            (original_bytes.as_slice(), 0o644)
+        } else {
+            (b"private-broken-store-marker".as_slice(), 0o600)
+        };
+        fs::write(&store, broken_bytes).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(broken_mode)).unwrap();
+
+        let during = service.list("epoch", false).await;
+        assert!(during.registration_error);
+        assert_eq!(bindings(&during), bindings(&original));
+        for (request, selection) in requests.iter().zip(&active) {
+            assert!(selection.ensure_current().is_ok());
+            assert!(service.select(Some(request), None).is_ok());
+        }
+
+        register(root.path(), "alpha", "Moved", 18374);
+        fs::remove_file(root.path().join("voice.d/beta.json")).unwrap();
+        let changed = service.list("epoch", false).await;
+        assert_eq!(bindings(&changed).as_slice(), &bindings(&original)[2..]);
+        for (request, selection) in requests[..2].iter().zip(&active[..2]) {
+            assert!(selection.ensure_current().is_err());
+            assert!(service.select(Some(request), None).is_err());
+        }
+        assert!(active[2].ensure_current().is_ok());
+        register(root.path(), "beta", "Beta", 18372);
+        register(root.path(), "gamma", "New", 18375);
+        assert_eq!(service.list("epoch", false).await, changed);
+        assert_eq!(fs::read(&store).unwrap(), broken_bytes);
+        assert_eq!(
+            fs::metadata(&store).unwrap().permissions().mode() & 0o777,
+            broken_mode
+        );
+
+        let cold = VoiceService::load(root.path())
+            .list("new-epoch", false)
+            .await;
+        assert!(cold.registration_error);
+        assert!(cold.services.is_empty());
+        assert_eq!(fs::read(&store).unwrap(), broken_bytes);
+
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&store, &original_bytes).unwrap();
+        let recovered = service.list("epoch", false).await;
+        assert!(!recovered.registration_error);
+        assert_eq!(recovered.services.len(), 4);
+        assert_eq!(recovered.services[3].binding, original.services[2].binding);
+        for request in &requests[..2] {
+            assert!(matches!(
+                service.select(Some(request), None),
+                Err(VoiceRefusal::DestinationChanged)
+            ));
+        }
+    }
 }
 
 #[tokio::test]

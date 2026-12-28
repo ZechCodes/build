@@ -101,7 +101,7 @@ describe("Voice WSS", () => {
     const f = fixture();
     const stream = await handshake(f);
     f.socket.readyState = 2;
-    expect(stream.sendAudio(new Uint8Array(1920))).toBe(true);
+    expect(stream.sendAudio(new Uint8Array(1920))).toBe(null);
     expect(f.onEnd).not.toHaveBeenCalled();
     expect(f.socket.sent).toHaveLength(0);
     f.socket.dispatchEvent(Object.assign(new Event("close"), { code: 4001 }));
@@ -140,7 +140,7 @@ describe("Voice WSS", () => {
     const stream = await handshake(f);
     const pcm = new Uint8Array(1920);
     f.socket.bufferedAmount = 13 * 1024;
-    expect(stream.sendAudio(pcm)).toBe(true);
+    expect(stream.sendAudio(pcm)).toBe(null);
     await pause(300);
     f.socket.bufferedAmount = 0;
     expect(stream.sendAudio(pcm)).toBe(true);
@@ -164,7 +164,7 @@ describe("Voice WSS", () => {
       f.socket.bufferedAmount = 13 * 1024;
       const blocks = Math.round(stalled / 40);
       for (let block = 1; block <= blocks; block += 1) {
-        expect(speak(stream, block)).toBe(true);
+        expect(speak(stream, block)).toBe(null);
         await vi.advanceTimersByTimeAsync(40);
       }
       expect(f.socket.sent).toHaveLength(1);
@@ -185,7 +185,7 @@ describe("Voice WSS", () => {
       const stream = await handshake(f);
       f.socket.sent.length = 0;
       f.socket.bufferedAmount = 13 * 1024;
-      expect(speak(stream, 0)).toBe(true);
+      expect(speak(stream, 0)).toBe(null);
       await vi.advanceTimersByTimeAsync(limit - 1);
       expect(f.onEnd).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
@@ -270,11 +270,68 @@ describe("Voice WSS", () => {
       f.stream.close();
     });
 
+    describe("when someone was speaking as the microphone opened", () => {
+      const opened = async () => {
+        const f = await timed();
+        f.stream.setInputGate(true, 0.4);
+        const sound = (block, missed = 0) =>
+          f.stream.sendAudio(new Uint8Array(1920), () => true, { at: 1635 + block * 40, end: 7 + block * 0.04, missed });
+        const starts = () => f.socket.sent.filter(({ start }) => start !== undefined).map(({ start }) => start);
+        return { ...f, sound, starts };
+      };
+
+      it("says when the sound starts, and counts what was discarded before it", async () => {
+        const { socket, sound, starts } = await opened();
+        expect(socket.sent.at(-1)).toMatchObject({ kind: "build.input_gate", open: true, at: 1635 });
+        [0, 0, 0.4, 0].forEach((missed, block) => sound(block, missed));
+        expect(starts()).toEqual([0, 960, 1920 + 9600, 2880 + 9600]);
+      });
+
+      it("counts it with the next sound when the first could not be sent", async () => {
+        const { stream, socket, sound, starts } = await opened();
+        sound(0);
+        socket.bufferedAmount = 13 * 1024;
+        sound(1, 0.4);
+        socket.bufferedAmount = 0;
+        sound(2);
+        expect(starts()).toEqual([0, 1920 + 9600]);
+        stream.close();
+      });
+
+      it("forgets it when the microphone closes before any more was sent", async () => {
+        const { stream, socket, sound, starts } = await opened();
+        socket.bufferedAmount = 13 * 1024;
+        sound(0, 0.4);
+        socket.bufferedAmount = 0;
+        stream.setInputGate(false);
+        stream.setInputGate(true, 0.4);
+        sound(1);
+        expect(starts()).toEqual([0]);
+        stream.close();
+      });
+    });
+
+    it("counts nothing for the time that the system held the microphone", async () => {
+      const f = await timed();
+      f.stream.setInputGate(true, 0.4);
+      now.mockReturnValue(1300);
+      f.stream.setInputGate(false);
+      now.mockReturnValue(9000);
+      f.stream.setInputGate(true, 0.4);
+      f.sound(9440, 15);
+      expect(f.socket.sent.slice(2)).toMatchObject([
+        { kind: "build.input_gate", open: true, at: 1635 },
+        { kind: "build.input_gate", open: false, at: 1300 },
+        { kind: "build.input_gate", open: true, at: 9400 },
+        { kind: "input_audio_buffer.append", start: 0, at: 9440 },
+      ]);
+    });
+
     it("sends an earlier bridge only what it knows", async () => {
       const f = fixture({ controls: true });
       const stream = await handshake(f);
       stream.setInputGate(true);
-      stream.sendAudio(new Uint8Array(1920), () => true, { at: 1000, end: 7 });
+      stream.sendAudio(new Uint8Array(1920), () => true, { at: 1000, end: 7, missed: 0.4 });
       stream.sendAudio(new Uint8Array(1920), () => true, { at: 1400, end: 7.4 });
       const [gate, first, second] = f.socket.sent;
       expect(f.socket.sent).toHaveLength(3);
@@ -409,15 +466,15 @@ describe("Voice WSS", () => {
     const f = fixture({ controls: true });
     const stream = await handshake(f);
     const pcm = new Uint8Array(1920);
-    expect(stream.sendAudio(pcm)).toBe(true);
+    expect(stream.sendAudio(pcm)).toBe(null);
     expect(f.socket.sent).toHaveLength(0);
     expect(stream.setInputGate(true)).toBe(true);
     const stillCurrent = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(false);
-    expect(stream.sendAudio(pcm, stillCurrent)).toBe(true);
+    expect(stream.sendAudio(pcm, stillCurrent)).toBe(null);
     expect(f.socket.sent).toHaveLength(1);
     expect(stream.sendAudio(pcm, () => true)).toBe(true);
     expect(stream.setInputGate(false)).toBe(true);
-    expect(stream.sendAudio(pcm, () => true)).toBe(true);
+    expect(stream.sendAudio(pcm, () => true)).toBe(null);
     expect(f.socket.sent).toMatchObject([
       { seq: 0, kind: "build.input_gate", open: true },
       { seq: 1, kind: "input_audio_buffer.append", start: 0 },

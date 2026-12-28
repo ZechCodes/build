@@ -28,38 +28,48 @@ pub(super) struct Refused;
 pub(super) struct Bindings {
     state_root: PathBuf,
     associations: BTreeMap<String, Association>,
+    /// IDs whose current association was read from or saved to the store.
+    durable: BTreeSet<String>,
     dirty: bool,
 }
 
 impl Bindings {
     pub(super) fn load(state_root: &Path) -> Result<Self, Refused> {
+        let associations = open_root(state_root)?
+            .as_ref()
+            .map(read_document)
+            .transpose()?
+            .unwrap_or_default();
         Ok(Self {
             state_root: state_root.to_owned(),
-            associations: open_root(state_root)?
-                .as_ref()
-                .map(read_document)
-                .transpose()?
-                .unwrap_or_default(),
+            durable: associations.keys().cloned().collect(),
+            associations,
             dirty: false,
         })
     }
 
-    /// Remember observed identity changes even if publication fails. A file
-    /// returning during an I/O failure must not inherit its retired binding.
+    /// Keep bindings for files that may still exist, even if their entries are
+    /// unavailable. Remember confirmed removals even if publication fails.
     pub(super) fn reconcile(
         &mut self,
         entries: &BTreeMap<String, VoiceConfig>,
+        may_exist: impl Fn(&str) -> bool,
     ) -> Result<BTreeMap<String, Uuid>, Refused> {
-        let next = entries
+        let accepted = entries.iter().map(|(id, config)| {
+            (
+                id.clone(),
+                Association::for_endpoint(&config.endpoint, self.associations.get(id)),
+            )
+        });
+        let unavailable = self
+            .associations
             .iter()
-            .map(|(id, config)| {
-                (
-                    id.clone(),
-                    Association::for_endpoint(&config.endpoint, self.associations.get(id)),
-                )
-            })
-            .collect();
+            .filter(|(id, _)| !entries.contains_key(*id) && may_exist(id))
+            .map(|(id, association)| (id.clone(), association.clone()));
+        let next: BTreeMap<_, _> = accepted.chain(unavailable).collect();
         if self.associations != next {
+            self.durable
+                .retain(|id| self.associations.get(id) == next.get(id));
             self.associations = next;
             self.dirty = true;
         }
@@ -77,11 +87,21 @@ impl Bindings {
             write_document(&directory, &self.associations)?;
             self.dirty = false;
         }
-        Ok(self
-            .associations
-            .iter()
-            .map(|(id, association)| (id.clone(), association.binding))
-            .collect())
+        self.durable = self.associations.keys().cloned().collect();
+        Ok(self.available(entries))
+    }
+
+    /// A store fault can leave verified associations available while a new or
+    /// changed registration waits for its binding to be written.
+    pub(super) fn available(
+        &self,
+        entries: &BTreeMap<String, VoiceConfig>,
+    ) -> BTreeMap<String, Uuid> {
+        entries
+            .keys()
+            .filter(|id| self.durable.contains(*id))
+            .map(|id| (id.clone(), self.associations[id].binding))
+            .collect()
     }
 }
 

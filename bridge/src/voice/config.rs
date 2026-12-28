@@ -45,6 +45,12 @@ struct Switch {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Refused;
 
+pub(super) enum LegacyRegistration {
+    Missing,
+    Disabled,
+    Enabled(VoiceConfig),
+}
+
 impl VoiceConfig {
     /// Invalid or unsafe configuration disables voice independently of startup.
     #[cfg(test)]
@@ -54,20 +60,25 @@ impl VoiceConfig {
 
     #[cfg(test)]
     fn load_or(state_root: &Path, refused: impl FnOnce()) -> Option<Self> {
-        Self::read(state_root).unwrap_or_else(|Refused| {
-            refused();
-            None
-        })
+        match Self::read(state_root) {
+            Ok(LegacyRegistration::Enabled(config)) => Some(config),
+            Ok(LegacyRegistration::Missing | LegacyRegistration::Disabled) => None,
+            Err(Refused) => {
+                refused();
+                None
+            }
+        }
     }
 
-    /// `None` when there is no file, or it turns voice off.
-    pub(super) fn read(state_root: &Path) -> Result<Option<Self>, Refused> {
+    pub(super) fn read(state_root: &Path) -> Result<LegacyRegistration, Refused> {
         let file = match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(state_root.join("voice.json"))
         {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(LegacyRegistration::Missing);
+            }
             file => file.map_err(|_| Refused)?,
         };
         if !owner_file(&file.metadata().map_err(|_| Refused)?) {
@@ -81,12 +92,12 @@ impl VoiceConfig {
             return Err(Refused);
         }
         if let Ok(Switch { enabled: false }) = serde_json::from_slice(&bytes) {
-            return Ok(None);
+            return Ok(LegacyRegistration::Disabled);
         }
         serde_json::from_slice::<OptIn>(&bytes)
             .ok()
             .and_then(OptIn::enabled_config)
-            .map(Some)
+            .map(LegacyRegistration::Enabled)
             .ok_or(Refused)
     }
 }

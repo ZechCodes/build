@@ -1,0 +1,61 @@
+{
+  "method": "voice.services.list",
+  "since": "3.81.0",
+  "params": {
+    "check": true
+  },
+  "result": {
+    "bridge_epoch": "bridge-epoch-1",
+    "revision": 7,
+    "services": [
+      {
+        "id": "desk",
+        "name": "Desk voice",
+        "adapter": "edgeinstant",
+        "binding": "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8",
+        "transport_kind": "socket",
+        "state": "ready",
+        "checked_at": "2026-12-28T00:00:00Z"
+      },
+      {
+        "id": "lab",
+        "name": "Desk voice",
+        "adapter": "edgeinstant",
+        "binding": "633e8b9f-3078-4718-8c13-b99d59a05e84",
+        "transport_kind": "port",
+        "state": "not_running",
+        "checked_at": "2026-12-28T00:00:01Z"
+      },
+      {
+        "id": "legacy",
+        "name": "Synthetic EdgeIn",
+        "adapter": "edgeinstant",
+        "binding": "1f62edab-01f4-4a22-abad-4f243f83c3ed",
+        "transport_kind": "port",
+        "state": "unchecked"
+      }
+    ],
+    "registration_error": false
+  },
+  "errors": [
+    "invalid_params",
+    "unavailable"
+  ],
+  "examples": [
+    {
+      "name": "empty",
+      "params": {
+        "check": false
+      },
+      "result": {
+        "bridge_epoch": "bridge-epoch-1",
+        "revision": 8,
+        "services": [],
+        "registration_error": false
+      }
+    }
+  ],
+  "http_examples": [
+    "empty"
+  ]
+}

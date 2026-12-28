@@ -2451,7 +2451,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.80.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.81.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
+  HTTPS Openings and greeted peers (#2042). The optional
+  `voice_services_list` HTTP operation reads the local registry. Clients
+  use the service ID and opaque binding together to select a service.
+  The legacy greeting and omission of both fields still select `voice.json`.
   3.80.0 adds optional publishing folder information to `project.library`
   and `project.page`, plus source files on `project.page` (#721). Pages
   use the existing file operations. The operation list is unchanged.

@@ -120,7 +120,8 @@ use std::collections::BTreeSet;
 /// 3.78.0 lets Voice carry on after a network stall, `voice.clock.v1` (#2002).
 /// 3.79.0 adds task comment readers and batched read updates (#713).
 /// 3.80.0 adds a page’s file location and published source files (#721).
-pub const API_VERSION: &str = "3.80.0";
+/// 3.81.0 adds scoped voice service discovery and bound selection (#2042).
+pub const API_VERSION: &str = "3.81.0";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -149,6 +150,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
+    // Since 3.81.0, only on a verified voice transport (#2042).
+    v1::voice_services::CAPABILITY,
     v1::environment::PROJECT_ONLY_CREATION_CAPABILITY, // Since 3.76.0 (#695).
     "thread.replies", // Since 3.75.0: quoted replies in agent conversations (#693).
     // Since 3.74.0: live transcription on this opening (#689).
@@ -318,8 +321,8 @@ pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::alerts::ALERTS_ENABLED {
     ]
 };
 
-/// Everything this bridge can serve on a session, as exact method names and
-/// explicit feature names. Sorting and deduplication make the greeting stable.
+/// Base session features and method names. A transport appends capabilities
+/// that require its own verified authority after producing this list.
 pub fn capabilities(qa_agent: bool) -> Vec<&'static str> {
     let mut names: BTreeSet<&'static str> = v1::methods().iter().map(|(name, _)| *name).collect();
     names.extend(LEGACY_METHODS.iter().copied());
@@ -334,6 +337,7 @@ pub fn capabilities(qa_agent: bool) -> Vec<&'static str> {
     names
         .into_iter()
         .filter(|name| !UNADVERTISED_CAPABILITIES.contains(name))
+        .filter(|name| !v1::voice_services::SCOPED_CAPABILITIES.contains(name))
         .collect()
 }
 

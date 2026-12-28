@@ -24,18 +24,20 @@ function withoutPlaces({ project: _project, first_result: first, ...answer }) {
   return { ...answer, ...(answer.error && answer.hint && { hint: NOT_SHARED }), ...(first && { first_result: withoutPlaces(first) }) };
 }
 
-/** The answer that the model may hear now. `mayLookUp()` and `isShared(from)` are
- * asked only if it matters. */
-export async function delivered(answer, rules) {
-  const told = await allowedNow(answer, rules);
-  undelivered.set(told, () => delivered(answer, rules));
+/** The answer that the model may hear now. `mayTell(from)` says from one read of
+ * the settings whether voice may still use those devices (`places`), and whether
+ * it may name what it found there too (`names`). Asked only if it matters, and
+ * nothing else is waited for before the answer goes. */
+export async function delivered(answer, mayTell) {
+  if (!isNamed(answer)) return answer;
+  const told = allowedBy(await mayTell(namesFrom(answer)), answer);
+  undelivered.set(told, () => delivered(answer, mayTell));
   return told;
 }
 
-async function allowedNow(answer, { mayLookUp, isShared }) {
-  if (!isNamed(answer)) return answer;
-  if (!await isShared(namesFrom(answer))) return withoutPlaces(nameless(answer));
-  return await mayLookUp() ? answer : nameless(answer);
+function allowedBy({ places, names }, answer) {
+  if (names) return answer;
+  return places ? nameless(answer) : withoutPlaces(nameless(answer));
 }
 
 /** The same for an answer that has waited since. */

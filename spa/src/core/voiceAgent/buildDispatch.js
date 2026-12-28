@@ -93,6 +93,14 @@ const tellingFit = (tell, fit = onItsOwn) => (packed) => {
   return fit(packed);
 };
 
+/** What an answer may name now, decided from one read of the settings. Only they
+ * count: an answer can wait on after its own call is over. */
+const tellingRules = (gate) => async (from) => {
+  const { settings, choice } = await gate.check("get_context");
+  const places = Boolean(settings) && sharesDevices(from, settings);
+  return { places, names: places && choice === "always" };
+};
+
 /** A plan's `change` identifies the effect within a spoken request. A repeat is
  * answered before anything is shown or sent again. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, reportLate, revision, definitions }) {
@@ -105,21 +113,17 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const current = () => lifetime.isCurrent() && revision() === held;
     const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt };
     const gate = policy(current);
-    /** What decides which names an answer may have, by the same rules as `refusalOf`. */
-    const rules = {
-      mayLookUp: async () => (await gate.check("get_context")).choice === "always",
-      isShared: async (from) => { const { settings } = await gate.check(call.name); return Boolean(settings) && sharesDevices(from, settings); },
-    };
+    const mayTell = tellingRules(policy());
     joinAlike(call, args, owned);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");
     const planNow = () => prepare(call.name, args, initial.settings, owned);
     const plan = await planNow();
     if (!current()) return refusal("stale");
-    if (!plan?.execute && !plan?.confirm) return delivered(await refusalOf(plan, gate, owned.fit), rules);
+    if (!plan?.execute && !plan?.confirm) return delivered(await refusalOf(plan, gate, owned.fit), mayTell);
     const execute = (tell) => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned,
       fit: tell ? tellingFit(tell, owned.fit) : owned.fit });
-    return delivered(await (plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute()), rules);
+    return delivered(await (plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute()), mayTell);
   };
 }
 

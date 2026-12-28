@@ -12,7 +12,9 @@ import { deviceKey } from "../src/core/deviceKey.js";
 import * as trackerCache from "../src/core/trackerCache.js";
 import { readTasksRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { movedTaskFields } from "../src/core/trackerBoardModel.js";
+import { delivered, deliveredLater, namedAnswer } from "../src/core/voiceAgent/delivery.js";
 import { createRequestLimits } from "../src/core/voiceAgent/requestLimits.js";
+import * as settingsStore from "../src/core/voiceAgent/settings.js";
 import { stopSummary } from "../src/core/voiceAgent/stopSummary.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 
@@ -725,7 +727,7 @@ it("says that a task was reopened when voice stopped before it was moved", async
   let live = true;
   const run = await inOneRequest(olderBoard({ onReopen: () => { live = false; } }));
   const answer = await run({ to: "In progress", task: "#1" }, { isCurrent: () => live });
-  expect(answer).toMatchObject({ failed: 1, unknown: 0, reason: expect.stringMatching(/reopened and is now in Backlog/u) });
+  expect(answer).toMatchObject({ failed: 1, unknown: 0, tasks: [{ outcome: "failed", reason: expect.stringMatching(/reopened and is now in Backlog/u) }] });
 });
 
 it("knows nothing of a change that Build answered with nothing", async () => {
@@ -1156,24 +1158,97 @@ it.each(STOPS)("names no task when the same is asked for again after %s", async 
   expect(JSON.stringify(said)).not.toMatch(stop === stopSharing ? PLACES : /private/iu);
 });
 
-it.each(STOPS.flatMap(([when, stop]) => [[when, "a title", stop, { task: "Private titel" }],
-  [when, "a description", stop, { ...OF_ANA, status: "In progress" }]]))("names no choice once %s while other calls finish, for %s", async (when, _, stop, args) => {
+/** What voice hears of a third refused call when `stop` runs while it waits for
+ * another call to finish. By then its own call is over, as in the app. */
+async function heardLate(stop, args) {
   shareFromElsewhere();
   const run = await inOneRequest(board([...PRIVATE, { number: 4, title: "Private fence", status: "backlog" }]));
   const [arrived, go] = [Promise.withResolvers(), Promise.withResolvers()];
   const working = run.limits.run({ id: "other", responseId: "other" }, () => go.promise);
   for (const round of [1, 2]) await run.limits.run({ id: round, responseId: round }, async () => ({ error: "unavailable" }));
+  const tools = toolsOf(run.handler);
   const call = { id: "last", responseId: 3, name: "change_task_status", arguments: { to: "Done", ...args }, spokenSince: performance.now() };
   const answer = run.limits.run(call, async (request) => {
-    const said = await run.handler({ ...call, request }, steadyCall());
+    const said = await tools.dispatch({ ...call, request });
     arrived.resolve(said);
     return said;
   });
-  expect(JSON.stringify(await arrived.promise)).toMatch(/Private title|Build Relay/u);
+  const first = await arrived.promise;
+  expect(JSON.stringify(first)).toMatch(/Private title|Build Relay/u);
   stop();
   go.resolve({ status: "looked_up" });
   await working;
-  expect(JSON.stringify(await answer)).not.toMatch(stop === stopSharing ? PLACES : /private/iu);
+  return { first, said: await answer };
+}
+
+const REFUSED_LATE = [["a title", { task: "Private titel" }], ["a description", { ...OF_ANA, status: "In progress" }]];
+
+it.each(STOPS.flatMap(([when, stop]) => REFUSED_LATE.map(([what, args]) => [when, what, stop, args])))(
+  "names no choice once %s while other calls finish, for %s", async (_when, _what, stop, args) => {
+    const { said } = await heardLate(stop, args);
+    expect(JSON.stringify(said)).not.toMatch(stop === stopSharing ? PLACES : /private/iu);
+  });
+
+it.each(REFUSED_LATE)("says the same after other calls finished when the user only opened another page, for %s", async (_, args) => {
+  const { first, said } = await heardLate(() => { App.route = { name: "inbox" }; }, args);
+  expect(said).toEqual(first);
+});
+
+/* ---- the user stops something just before voice reads the settings ---- */
+
+const ANSWERS = [["a refusal", { ...OF_ANA, status: "In progress" }, "no_task_fits"],
+  ["a change", { task: "#1" }, "status_changed"], ["a near match", { task: "Private titel" }, "no_exact_match"]];
+
+/** What voice hears when `stop` runs right before settings read number `at`, and
+ * how often they were read, in all and since the bridge last answered. */
+async function heardWith(args, stop, at) {
+  shareFromElsewhere();
+  const server = board(PRIVATE);
+  const change = await voice(server);
+  const reads = { all: 0, sinceBridge: 0 };
+  for (const [name, answer] of Object.entries(server.operations)) {
+    server.operations[name] = async (params) => {
+      const result = await answer(params);
+      reads.sinceBridge = 0;
+      return result;
+    };
+  }
+  const read = settingsStore.readVoiceSettings;
+  const spied = vi.spyOn(settingsStore, "readVoiceSettings").mockImplementation(async (account) => {
+    reads.all += 1;
+    reads.sinceBridge += 1;
+    if (reads.all === at) stop();
+    return structuredClone(await read(account));
+  });
+  try { return { said: await change({ ...args, to: "Done" }), reads }; }
+  finally { spied.mockRestore(); }
+}
+
+it.each(ANSWERS.flatMap((kind) => STOPS.map((stopped) => [...kind, ...stopped])))(
+  "names nothing in %s before any of its settings reads (%#)", async (_, args, ending, _when, stop) => {
+    const undisturbed = await heardWith(args, () => {}, 0);
+    expect(undisturbed.said.error ?? undisturbed.said.status).toBe(ending);
+    expect(JSON.stringify(undisturbed.said)).toMatch(PLACES);
+    expect(undisturbed.reads.all).toBeGreaterThan(1);
+    for (let at = 1; at <= undisturbed.reads.all; at += 1) {
+      const { said } = await heardWith(args, stop, at);
+      expect(JSON.stringify(said), `read ${at}`).not.toMatch(stop === stopSharing ? PLACES : /private/iu);
+    }
+  });
+
+it.each(ANSWERS.slice(0, 2))("reads the settings once to deliver %s", async (_, args) => {
+  expect((await heardWith(args, () => {}, 0)).reads.sinceBridge).toBe(1);
+});
+
+it("asks once what an answer may tell, about all its devices, and again only when it waited", async () => {
+  const answer = namedAnswer({ error: "ambiguous", hint: "Ana or Ben?" }, () => ({ error: "ambiguous" }), ["studio", "elsewhere"]);
+  const mayTell = vi.fn(async () => ({ places: true, names: true }));
+  const told = await delivered(answer, mayTell);
+  expect(told).toBe(answer);
+  expect(mayTell.mock.calls).toEqual([[["studio", "elsewhere"]]]);
+  mayTell.mockResolvedValue({ places: false, names: false });
+  expect(await deliveredLater(told)).toEqual({ error: "ambiguous" });
+  expect(mayTell).toHaveBeenCalledTimes(2);
 });
 
 /** Each kind of refusal whose reason names an agent, a project or a device. */

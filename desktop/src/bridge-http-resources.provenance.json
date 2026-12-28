@@ -1,12 +1,12 @@
 {
-  "sourceTask": 2042,
-  "sourceCommit": "20dae95c3702c20bb866f46437b03d6c7c921d87",
+  "sourceTask": 2059,
+  "sourceCommit": "2723d9b6a35b27d84f97dd5ba078120da6ebd8bf",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "998f111a11a6e2e3c59d9b9b728d43a6aa410bf4c1f3c24ab7d409e118be62d6",
+  "sha256": "15cb92944b44adb6785c91a5d76677933ff4bd843df52ed4bf7c87c031fec6ae",
   "predecessor": {
-    "sourceTask": 697,
-    "sourceCommit": "1da34a29d3ccb4ecb5d9fd3ab930190b1419ebc3",
-    "sha256": "1bf05c30000ec916c3d847e31f97c3564ed498112977e7eb577af022c053b764"
+    "sourceTask": 2042,
+    "sourceCommit": "20dae95c3702c20bb866f46437b03d6c7c921d87",
+    "sha256": "998f111a11a6e2e3c59d9b9b728d43a6aa410bf4c1f3c24ab7d409e118be62d6"
   },
-  "scope": "#2042 adds the optional voice service query for authorized Openings."
+  "scope": "#2059 declares the optional dynamic models.list result on the existing resource."
 }

@@ -82,6 +82,9 @@ impl SnapshotService {
         }
         if method == "models.list" {
             overlay_catalog(&self.readings, &mut answer)?;
+            if params["include_dynamic"] == true {
+                answer["dynamic_harnesses"] = json!(*self.readings.dynamic_catalog_snapshot());
+            }
             self.readings.catalog_was_read();
         }
         crate::api::v1::check_read_result(method, answer)

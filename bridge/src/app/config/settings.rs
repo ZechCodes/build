@@ -52,8 +52,8 @@ impl AppState {
     /// account's answer, so the default provider is the account's default
     /// harness; `models`/`efforts` are that harness's catalog, repeated at the
     /// top level for clients that predate `providers`.
-    pub(crate) fn models_list(&self) -> Value {
-        json!({
+    pub(crate) fn models_list(&self, include_dynamic: bool) -> Value {
+        let mut listed = json!({
             "models": crate::harness::installed::model_offer_from(&self.cli_readings, self.default_harness).models,
             "efforts": harness_for(self.default_harness).effort_levels(),
             "default_provider": self.default_harness,
@@ -64,7 +64,11 @@ impl AppState {
             // and a second call for three lines would be a second call on
             // every rail that paints a new-agent picker.
             "role_models": self.role_models,
-        })
+        });
+        if include_dynamic {
+            listed["dynamic_harnesses"] = json!(*self.cli_readings.dynamic_catalog_snapshot());
+        }
+        listed
     }
 
     /// A client was answered with [`Self::models_list`]: old answers in it are

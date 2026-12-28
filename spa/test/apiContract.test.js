@@ -28,8 +28,32 @@ const eventExamples = fixtures
   .flatMap(({ name, body }) => body.events.map((event, index) => ({ where: `${name}[${index}]`, event })));
 
 describe("the v1 adapter against fixtures/api/v1", () => {
+  it("recognizes a dynamic catalog only when the device advertises it", () => {
+    const hello = readJson(fixtureDirectory + "session.hello.json").result;
+    const { dynamic_catalog: dynamic, result } = readJson(fixtureDirectory + "models.list.json");
+    expect(dynamic.params).toEqual({ include_dynamic: true });
+    expect(dynamic.since).toBe("3.82.0");
+    expect(dynamic.advertised).toBe(false);
+    expect(v1.capabilitiesOf(hello).models.dynamicCatalog).toBe(false);
+    expect(v1.capabilitiesOf({ ...hello, capabilities: [...hello.capabilities, dynamic.capability] }).models.dynamicCatalog).toBe(true);
+    expect(v1.capabilitiesOf({ api_version: "3.81.0", capabilities: hello.capabilities }).models.dynamicCatalog).toBe(false);
+    expect(v1.parseResult("models.list", result)).not.toHaveProperty("dynamic_harnesses");
+    const expanded = { ...result, dynamic_harnesses: dynamic.dynamic_harnesses };
+    expect(v1.parseResult("models.list", expanded)).toEqual(expanded);
+    expect(expanded.dynamic_harnesses[0].providers[0].models[0].id).toBe("mock/org/mock:model");
+  });
+
+  it("preserves the explicit dynamic catalog overflow on an opted-in read", () => {
+    const { dynamic_catalog: dynamic, result } = readJson(fixtureDirectory + "models.list.json");
+    expect(dynamic.max_offer_bytes).toBe(512 * 1024);
+    const overflow = { ...result, dynamic_harnesses: [dynamic.oversized_offer] };
+    expect(v1.parseResult("models.list", overflow).dynamic_harnesses).toEqual([
+      { id: "pi_rpc", label: "Pi", discovery: { state: "error", code: "catalog_too_large" }, providers: [] },
+    ]);
+  });
+
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.81.0");
+    expect(versions.current).toBe("3.82.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -591,9 +615,13 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const commentReads = readJson(`${apiDirectory}history/verbs-3.79.json`);
     expect(commentReads.api_version).toBe("3.79.0");
     expect(commentReads.capabilities).toEqual([...clock.capabilities, "tasks.commentReads"].sort());
-    // 3.80.0 extends page results. 3.81.0 scopes the new Voice capabilities.
-    expect(manifest.api_version).toBe("3.80.0");
-    expect(manifest.capabilities).toEqual(commentReads.capabilities);
+    // 3.80.0 extends page results. 3.81.0 serves the Voice list on a scoped transport.
+    const pageFiles = readJson(`${apiDirectory}history/verbs-3.80.json`);
+    expect(pageFiles.api_version).toBe("3.80.0");
+    expect(pageFiles.capabilities).toEqual(commentReads.capabilities);
+    expect(manifest.api_version).toBe("3.81.0");
+    expect(manifest.verbs).toEqual([...pageFiles.verbs, "voice.services.list"].sort());
+    expect(manifest.capabilities).toEqual(pageFiles.capabilities);
     expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 
@@ -704,7 +732,7 @@ it("advertises environment scope with the settings and composer consumer", () =>
 it("advertises 3.79 comment readers and carries a matching task subscription patch", () => {
   const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
   const greeting = result("session.hello");
-  expect(greeting.api_version).toBe("3.81.0");
+  expect(greeting.api_version).toBe("3.82.0");
   expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
   const comment = result("tasks.get").timeline.find(row => row.type === "comment");
   const covered = result("tasks.secretDetail").timeline.find(row => row.id === comment.id);

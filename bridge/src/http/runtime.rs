@@ -14,7 +14,7 @@ use axum::{
     body::Body,
     extract::{Path, State},
     http::{
-        header::{ALLOW, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE},
+        header::{ACCEPT, ALLOW, AUTHORIZATION, CONTENT_ENCODING, CONTENT_TYPE},
         Extensions, HeaderMap, HeaderValue, Request, StatusCode,
     },
     response::{IntoResponse, Response},
@@ -522,6 +522,8 @@ async fn resource_request(State(state): State<HttpState>, request: Request<Body>
 
 type HttpResult<T> = Result<T, Box<Response>>;
 
+const DYNAMIC_CATALOG_ACCEPT: &str = "application/json; build-model-catalog=dynamic";
+
 async fn resource_response(
     state: &HttpState,
     request: Request<Body>,
@@ -536,13 +538,18 @@ async fn resource_response(
     authority
         .ensure_scope("bridge:read")
         .map_err(auth_refusal)?;
-    let route = super::routes::match_resource(
+    let mut route = super::routes::match_resource(
         request.method().as_str(),
         request.uri().path(),
         request.uri().query(),
     )
     .map_err(route_refusal)?;
     let operation = route.0;
+    if operation.method == "models.list"
+        && request.headers().get(ACCEPT) == Some(&HeaderValue::from_static(DYNAMIC_CATALOG_ACCEPT))
+    {
+        route.1.insert("include_dynamic".into(), json!(true));
+    }
     authorize_resource(&authority, operation, request.headers())?;
     let session_id = resource_session_id(request.headers())?;
     let output = request
@@ -2098,6 +2105,70 @@ mod tests {
             .unwrap();
         let reply: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(reply["ok"], true);
+    }
+
+    #[tokio::test]
+    async fn mounted_models_resource_honors_only_the_explicit_dynamic_catalog_accept_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../../fixtures/api/v1/models.list.json"))
+                .unwrap();
+        let contract = &fixture["dynamic_catalog"];
+        let offers = &contract["dynamic_harnesses"];
+        let readings = crate::harness::installed::Readings::inert();
+        for offer in offers.as_array().unwrap() {
+            readings.publish_dynamic_offer(serde_json::from_value(offer.clone()).unwrap());
+        }
+        let state = crate::app::AppState::new_unrooted(
+            dir.path().join("worktrees"),
+            "main",
+            true,
+            "/tmp/dynamic-catalog-test.sock",
+        )
+        .with_cli_readings(readings)
+        .shared();
+        let app = router_with(
+            ExecutionService::new(crate::app::AppState::handler(state)),
+            Arc::new(WitnessVerifier {
+                calls: Arc::new(AtomicUsize::new(0)),
+                authority: Some(authority()),
+            }),
+        );
+        let opened = app
+            .clone()
+            .oneshot(open_request(Body::from(r#"{"api_range":">=3 <4"}"#)))
+            .await
+            .unwrap();
+        assert_eq!(opened.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(opened.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let opening: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(!opening["greeting"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&contract["capability"]));
+        let session_id = opening["session_id"].as_str().unwrap();
+        let accept = contract["http_accept"].as_str().unwrap();
+        for (accept, expected) in [("application/json", None), (accept, Some(offers))] {
+            let mut request = Request::get("/v1/models")
+                .header(AUTHORIZATION, "Bearer account-bound-token")
+                .header("X-Build-Session", session_id)
+                .header(ACCEPT, accept)
+                .body(Body::empty())
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(super::super::listener::OutputAuthority::default());
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(reply["ok"], true);
+            assert_eq!(reply["result"].get("dynamic_harnesses"), expected);
+        }
     }
 
     #[tokio::test]

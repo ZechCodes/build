@@ -121,7 +121,12 @@ use std::collections::BTreeSet;
 /// 3.79.0 adds task comment readers and batched read updates (#713).
 /// 3.80.0 adds a page’s file location and published source files (#721).
 /// 3.81.0 adds scoped voice service discovery and bound selection (#2042).
-pub const API_VERSION: &str = "3.81.0";
+/// 3.82.0 defines the opt-in dynamic model catalog (#2059).
+pub const API_VERSION: &str = "3.82.0";
+
+/// Reserved until an end-to-end dynamic harness is available. This slice
+/// deliberately leaves it out of the greeting and HTTP Opening.
+pub const DYNAMIC_MODEL_CATALOG_CAPABILITY: &str = "models.dynamicCatalog";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the
 /// capability builder so the greeting cannot silently omit a legacy verb.
@@ -265,6 +270,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "compaction.harnessDefault", // Since 3.58.0: "harness_default" as a scope or conversation choice.
     "models.audioInput", // Since 3.60.0: audio_input on a model that a recording reaches as sound.
     "models.installedCli", // Since 2.2.0: models.list offers what the installed CLI runs, with cli_version/unavailable; models.changed push.
+    DYNAMIC_MODEL_CATALOG_CAPABILITY, // Since 3.82.0 (#2059), withheld until a dynamic harness ships.
     "params.strict",
     "requests.priority",
     "requests.receipts",
@@ -305,13 +311,12 @@ pub const INBOX_COMPLETE_CHAT_CAPABILITY: &str = "inbox.completeChat";
 /// Since 3.43.0: `top_level`, `parent_task_id` and `later` selectors on summary
 /// lists and sync scopes, and `subtasks`/`parent` on rows and tasks.get (#1220).
 pub const TASKS_LIST_SUBTASKS_CAPABILITY: &str = "tasks.listSubtasks";
-/// Registered methods and features withheld from the greeting: none, or the
-/// alert and level verbs and `alerts.v1` (#423) while
-/// [`v1::alerts::ALERTS_ENABLED`] is off.
+/// Registered methods and features withheld from the greeting.
 pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::alerts::ALERTS_ENABLED {
-    &[]
+    &[DYNAMIC_MODEL_CATALOG_CAPABILITY]
 } else {
     &[
+        DYNAMIC_MODEL_CATALOG_CAPABILITY,
         v1::alerts::ALERTS_CAPABILITY,
         v1::alerts::ALERT_METHODS[0],
         v1::alerts::ALERT_METHODS[1],

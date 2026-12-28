@@ -227,6 +227,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       createFile: names.has("fs.createFile"),
     },
     requests: { priority: names.has("requests.priority") },
+    models: { dynamicCatalog: names.has("models.dynamicCatalog") },
     rtc: { clientLanCache: names.has("rtc.clientLanCache") },
     errors: { codes: names.has("errors.codes") },
     diffs: { perFile: names.has("diffs.perFile") },

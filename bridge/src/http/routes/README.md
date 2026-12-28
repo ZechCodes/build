@@ -41,13 +41,19 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.81.0 has 220
+Manifest version 1 identifies the resource schema. Wire 3.82.0 has 220
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
 `durable_events: false`. The terminal WebSocket descriptor is an additive
 transport member. Clients reject incompatible versions or partial required
 operation sets before enabling the HTTP connection.
+
+The optional dynamic model catalog uses the existing `GET /v1/models`
+resource. On a device advertising `models.dynamicCatalog`, send
+`Accept: application/json; build-model-catalog=dynamic` to opt in to
+`dynamic_harnesses`. The resource still returns ordinary JSON. The
+capability is withheld in 3.82.0.
 
 Live transcription uses four optional `transcription.live_*` operations, all
 requiring `bridge:write` on the initiating Opening. The chunk POST carries at

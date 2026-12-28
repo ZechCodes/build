@@ -1,5 +1,5 @@
 """Do the user's words stop in the middle? Only when that is clear: otherwise they are a request."""
-import re
+import dataclasses, re
 
 from build_side import letters
 from tells import A_NOTE, LEAD, WHO, in_line
@@ -22,6 +22,25 @@ MAY_END = re.compile(r".*\b(?:what|what's|who|who's|whom|whose|which|where|where
 # What isn't the rest of any sentence: a question, or a word that drops what was begun.
 ANEW = re.compile(r"(?:(?:what|who|which|where|when|how|why)(?:'s|'re| is| are| do| does| did| was| were| has| have)|(?:is|are|do|does|did|can|could|would) (?:i|you|it|we|they|there|that|this|the|my|any\w*|some\w*)"
                   r"|(?:never ?mind|cancel|wait|no|nope|sorry|actually|forget)\b|stop$)(?: .*|$)")
+
+
+@dataclasses.dataclass
+class Before:
+    """What the user said last, if it wasn't used. More words that come soon are the rest of the same sentence."""
+    words: str = ""
+    at: float = 0.0
+    cut: bool = False     # They broke off in the middle. So what begins like a new sentence is one.
+    aside: bool = False   # Only words like "okay", which belong to nothing that voice says after them.
+
+    def goes_on(self, words): return bool(words and self.words) and not (self.cut and begins_anew(self.words, words))
+
+    def then(self, words, at, aside=False):
+        both = " ".join(filter(None, (self.words, words)))
+        return Before(both, at, self.cut and not words, aside and (self.aside or not self.words))
+
+    def without(self, last):
+        """`last`: words at the end that weren't the user's after all."""
+        return dataclasses.replace(self, words=self.words.removesuffix(last).rstrip()) if last else self
 
 
 def begins_anew(before, words):

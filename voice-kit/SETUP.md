@@ -46,7 +46,7 @@ programs that also keep the memory busy it took 0.35 to 0.5 s.
 When it can't keep up, you notice that voice answers later. At more than 5 seconds behind, it leaves out some of what you said. It then
 changes and sends nothing for that request, and asks you to say it again once you pause. In a noisy room it can't be sure that you had
 paused, so it leaves out all that you say during its question: answer when it has finished. If you were still talking then, it asks once
-more. One thing it can't notice is speech so soft that it is no louder than a quiet room and of which it hasn't understood a word yet. If
+more. While a television talks all the time, it asks again every 20 to 30 seconds. One thing it can't notice is speech so soft that it is no louder than a quiet room and of which it hasn't understood a word yet. If
 it hasn't caught up 10 seconds later, the conversation ends.
 `./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.
 

@@ -53,6 +53,8 @@ commands in SETUP.md for a made-up user.
 The service's tests need the packages in `locks/front.txt`. A few also need an environment of `locks/ears.txt` or `locks/speech.txt`, and are
 skipped without it. `test_recovery.py` has the two tests for what must not go wrong: a request after a spoken update is an ordinary one
 again, and when sound was lost, the words around the gap never change anything ("don't" may have been in it).
+`test_one_text.py` and `test_beside_echo.py` make sure that no request begins behind a word of the user's that was dropped, neither when voice
+asks again nor when its own voice comes back through a loudspeaker.
 
 ## Changing a package
 

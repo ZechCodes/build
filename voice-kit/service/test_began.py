@@ -29,22 +29,22 @@ class BeganTest(unittest.TestCase):
         return self.began.halved
 
     def test_what_comes_after_a_pause_after_voice_asked_is_new(self):
-        self.began.ask_again(8000, 8)
+        self.began.ask_again(8000, 8, 0)
         for since, halved in ((-3, True), (.1, True), (PAUSE - .04, True), (PAUSE, False)): self.assertEqual(self.halved(since + .7, since), halved, since)
 
     def test_words_that_no_voice_came_before_are_only_new_much_later(self):
-        self.began.ask_again(8000, 8)
+        self.began.ask_again(8000, 8, 0)
         self.assertEqual([self.halved(LATEST - .04), self.halved(LATEST), self.halved(LATEST - .04, LATEST - .3)], [True, False, True])
 
     def test_everything_is_once_all_from_before_was_dropped(self):
-        self.began.ask_again(8000, 8)
+        self.began.ask_again(8000, 8, 0)
         self.began.is_over = True
         self.assertFalse(self.halved(.8, .1))
-        self.began.ask_again(8000, 8)
+        self.began.ask_again(8000, 8, 0)
         self.assertTrue(self.halved(.8, .1))
 
     def test_silence_since_then_counts_as_well(self):
-        self.began.ask_again(8000, 8)
+        self.began.ask_again(8000, 8, 0)
         self.began.words(12_000, 14)
         self.assertEqual(self.began.at, 12_000)
 
@@ -96,7 +96,7 @@ class TalkTest(unittest.TestCase):
                 talk.hear(loud, block * .04)
                 if block in words: talk.words()
                 if talk.goes_on(late, H.QUIET, H.QUIET_WORDS): found.append(block)
-                if talk.is_quiet(late, H.QUIET): self.certain.append(block)
+                if talk.quiet_for(late) >= H.QUIET: self.certain.append(block)
         return found
 
     ROOM = [.002] * 200

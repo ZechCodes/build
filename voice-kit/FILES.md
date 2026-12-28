@@ -41,7 +41,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/carry_on.py` | moved, unchanged |
 | `service/chime.py` | moved, unchanged |
 | `service/chosen.py` | moved, then changed |
-| `service/cut_off.py` | moved, unchanged |
+| `service/cut_off.py` | moved, then changed |
 | `service/dory_calls.py` | moved, then changed |
 | `service/dory_helpers.py` | moved, then changed |
 | `service/dory_memory.py` | moved, unchanged |
@@ -85,6 +85,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/tells.py` | moved, unchanged |
 | `service/test_asks_again.py` | written for this folder |
 | `service/test_began.py` | written for this folder |
+| `service/test_beside_echo.py` | written for this folder |
 | `service/test_build_side.py` | moved, then changed |
 | `service/test_by_ear.py` | moved, then changed |
 | `service/test_carry_on.py` | moved, unchanged |
@@ -108,6 +109,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_near.py` | moved, then changed |
 | `service/test_no_choice.py` | moved, then changed |
 | `service/test_on_screen.py` | moved, then changed |
+| `service/test_one_text.py` | written for this folder |
 | `service/test_own_words.py` | moved, unchanged |
 | `service/test_pointing.py` | moved, unchanged |
 | `service/test_profiles_are_safe.py` | moved, unchanged |

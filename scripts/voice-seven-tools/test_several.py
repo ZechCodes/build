@@ -3,7 +3,7 @@ import unittest
 from build_side import Side
 from dory_words import promises
 from several import ASKS_WHAT, Agent, group, how_it_went, says_told, who_for
-from stand_ins import Conversation
+from stand_ins import NOTHING_OPEN, Conversation
 
 ROWS = [{"id": f"agent-{n}", "name": name, "project": "Pear", "device": "Workshop", "status": status}
         for n, (name, status) in enumerate({"Paper Mill": "working", "Shop sign": "working", "Hourly rain": "working", "Old well": "idle"}.items(), 1)]
@@ -72,8 +72,9 @@ class InAConversation(Conversation):
         """The project that the user named says which. Without one, they are asked."""
         mills = [ROWS[0], {**ROWS[0], "id": "agent-9", "project": "Plum"}]
         self.answers["send_instruction"] = lambda given: {"error": "ambiguous", "choices": mills} if given["agent"] == "Paper Mill" else {"status": "queued", "sent_to": mills[0] | {"agent": "Paper Mill"}}
+        self.answers["get_context"] = {**NOTHING_OPEN, "project": {"id": "project-1", "name": "Pear", "device": "Workshop"}}
         self.replies |= {"Tell the working": 'search("agent", status="working")'}
-        for request, told in {"Tell every working agent in Pear to stop.": ["Paper Mill", "agent-1"], "Tell the working agents to stop.": ["Paper Mill"]}.items():
+        for request, told in {"Tell every working agent in Pear to stop.": ["Paper Mill", "agent-1"], "Tell every agent in this project to stop.": ["Paper Mill", "agent-1"], "Tell the working agents to stop.": ["Paper Mill"]}.items():
             with self.subTest(request):
                 self.replies |= {"Not told yet": "I've told Paper Mill.", "wrong": "Okay."}
                 before = len(self.told())

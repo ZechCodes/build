@@ -111,8 +111,10 @@ class Several:
 
     def of_the_list(self, call, answer):
         """The ID of the one that is meant, where Build knows two agents with a name. "Tell everyone in Lantern to stop" says in which project."""
-        lists = self.lists(call.request) if call.name == "send_message" and answer.get("error") == "ambiguous" and self.group(call.request) else []
-        if not lists or not whom.shares_a_word(str(lists[-1].arguments.get("place", "")), call.request.text): return None
+        r = call.request
+        lists = self.lists(r) if call.name == "send_message" and answer.get("error") == "ambiguous" and self.group(r) else []
+        place = str(lists[-1].arguments.get("place", "")) if lists else ""
+        if not place or not whom.shares_a_word(place, r.text) and not (r.screen and r.screen.points_at_place(r.text)): return None
         found, name = lists[-1].outcome, letters(str(call.arguments["agent"]))
         where = lambda row: (letters(row["name"]), *((row.get(key) or found.get(key)) for key in ("project", "device")))
         listed = [where(row) for row in found["rows"]]

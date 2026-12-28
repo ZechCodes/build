@@ -3,10 +3,11 @@
 // in any order, with a half-written answer kept while the reader moves.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { alertOf, deferred, listed } from "./alertsFixture.js";
+import { sessionAnswering } from "./deviceSessionFixture.js";
 import { task as wireTask } from "./trackerWireFixture.js";
 
 const call = vi.hoisted(() => vi.fn());
-vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), deviceCall: () => call, verbCall: () => call }));
+vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), deviceCall: () => call }));
 
 const { readAlertRecord, rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
 const { resumeAlertWrites } = await import("../src/core/alertActions.js");
@@ -14,6 +15,7 @@ const { alertDrafts } = await import("../src/core/alertDrafts.js");
 const { createAlertPanelSlot } = await import("../src/core/alertPanel.js");
 const { panelAlerts, panelSummary, standOn, stepFrom } = await import("../src/core/alertPanelModel.js");
 const { wantAlert } = await import("../src/core/alertWanted.js");
+const { adoptDeviceSession, retireDeviceContext } = await import("../src/core/deviceContexts.js");
 const { writeTaskRecord } = await import("../src/core/trackerCache.js");
 
 const AGENT = { kind: "agent", agentId: "agent-1" };
@@ -125,6 +127,9 @@ describe("the folded alert panel", () => {
 });
 
 describe("snoozing in the panel", () => {
+  beforeEach(() => { adoptDeviceSession(sessionAnswering({ call }, deviceId)); });
+  afterEach(() => { retireDeviceContext(deviceId); });
+
   it.each([free, update])("offers the row's durations and keeps the open card readable", async (make) => {
     const alert = make();
     const snoozed = { ...alert, revision: alert.revision + 1, snooze: { until: null } };

@@ -45,13 +45,13 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules)] }); }, 60_000);
 afterAll(() => session?.close());
 
-async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "dark", rows = timeline } = {}) {
+async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "dark", rows = timeline, snooze = false } = {}) {
   await mountLayout(page, '<div id="task-chat"></div>', { basePath, styles: STYLES });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async ({ DEVICE, PROJECT, TASK, alerts, record, theme }) => {
+  await page.evaluate(async ({ DEVICE, PROJECT, TASK, alerts, record, theme, snooze }) => {
     document.documentElement.dataset.theme = theme;
     const { chat, tracker, cache } = window.__layoutModules;
-    await cache.rememberAlertSupport(DEVICE, { alerts: { v1: true } });
+    await cache.rememberAlertSupport(DEVICE, { alerts: { v1: true, snooze } });
     await cache.writeOpenAlerts(DEVICE, { alerts, revision: 1 });
     await tracker.writeTaskRecord(DEVICE, PROJECT, TASK, record);
     window.__writeAlerts = (next) => cache.writeAlerts(DEVICE, next);
@@ -60,7 +60,7 @@ async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "da
       callRpc: (method) => (method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({})),
       feed: () => ({ projects: [], workspaces: [], items: [] }), header: "single", backLabel: "Inbox",
     });
-  }, { DEVICE, PROJECT, TASK, alerts, record: { task: task(taskFields), timeline: rows }, theme });
+  }, { DEVICE, PROJECT, TASK, alerts, record: { task: task(taskFields), timeline: rows }, theme, snooze });
   await page.locator(".alert-panel:not([hidden])").waitFor();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
@@ -80,6 +80,14 @@ const seen = (page) => page.evaluate(() => {
 
 const SIZES = [["phone", { width: 390, height: 844 }], ["desktop", { width: 1100, height: 800 }]];
 
+function luminance(rgb) {
+  const weights = [0.2126, 0.7152, 0.0722];
+  return rgb.match(/\d+/g).slice(0, 3).map(Number).reduce((sum, byte, index) => {
+    const value = byte / 255;
+    return sum + weights[index] * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  }, 0);
+}
+
 describe.each(SIZES)("on a %s", (name, size) => {
   it("stands above the composer and shows one alert", async () => {
     await session.withPage(async ({ page, basePath }) => {
@@ -94,6 +102,50 @@ describe.each(SIZES)("on a %s", (name, size) => {
       expect(sideways).toBe(false);
       expect(await page.locator("[data-alert-position]").innerText()).toBe("1 of 4");
       expect(await page.locator("[data-alert-text]").innerText()).toBe(choice.text);
+    }, size);
+  }, 60_000);
+
+  it.each(["light", "dark"])("greys the alert, its comment mark and folded count in %s", async (theme) => {
+    await session.withPage(async ({ page, basePath }) => {
+      const row = comment({ id: source.comment_id, task_id: TASK, alert: choice, body: "The database needs a decision." });
+      await open(page, basePath, { alerts: [choice], rows: [row], theme, snooze: true });
+      const picker = page.getByRole("button", { name: "Snooze", exact: true });
+      await picker.focus();
+      await page.keyboard.press("ArrowDown");
+      expect(await page.evaluate(() => document.activeElement.textContent)).toBe("1 hour");
+      await page.keyboard.press("End");
+      expect(await page.evaluate(() => document.activeElement.textContent)).toBe("Until I unsnooze");
+      await page.keyboard.press("Escape");
+      const mark = page.locator("[data-alert-message-mark] .alert-mark");
+      const painted = (locator) => locator.evaluate((element) => getComputedStyle(element).backgroundColor);
+      const active = await painted(mark);
+      await page.evaluate((alert) => window.__writeAlerts([alert]), { ...choice, revision: choice.revision + 1, snooze: { until: null } });
+      await page.locator(".alert-panel.is-snoozed").waitFor();
+      await page.getByText("Question · Snoozed", { exact: true }).waitFor();
+      const grey = await painted(mark);
+      expect(grey).not.toBe(active);
+      const ink = await mark.evaluate((element) => getComputedStyle(element).color);
+      const [dark, light] = [luminance(ink), luminance(grey)].sort((left, right) => left - right);
+      expect((light + 0.05) / (dark + 0.05)).toBeGreaterThanOrEqual(4.5);
+      expect(await painted(page.locator("[data-alert-mark]"))).toBe(grey);
+      expect(await page.getByRole("button", { name: "Unsnooze alert" }).isVisible()).toBe(true);
+      expect(await page.getByRole("button", { name: "Send answer" }).isVisible()).toBe(true);
+      expect(await page.getByRole("button", { name: "Clear", exact: true }).isVisible()).toBe(true);
+      await page.getByRole("button", { name: "Collapse question" }).click();
+      await page.getByRole("button", { name: "Show alerts: 1 snoozed question" }).waitFor();
+      expect(await painted(page.locator("[data-alert-count]"))).toBe(grey);
+      expect((await seen(page)).sideways).toBe(false);
+    }, size);
+  }, 60_000);
+
+  it("labels an alert and a task snoozed at the same time", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      const snooze = { until: null };
+      await open(page, basePath, { alerts: [{ ...choice, snooze }], taskFields: { snooze }, snooze: true });
+      await page.getByRole("button", { name: "Unsnooze task" }).waitFor();
+      expect(await page.locator("[data-alert-snooze-status]").innerText()).toContain("Entire task");
+      expect(await page.getByRole("button", { name: "Unsnooze alert" }).isVisible()).toBe(true);
+      expect(await page.getByRole("button", { name: "Snooze", exact: true }).isVisible()).toBe(false);
     }, size);
   }, 60_000);
 
@@ -163,6 +215,33 @@ describe.each(SIZES)("on a %s", (name, size) => {
     }, size);
   }, 60_000);
 });
+
+it.each([320, 768])("keeps the understated snooze control on the action row at %i px with touch", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath, { alerts: [choice], snooze: true });
+    const action = page.locator("[data-alert-snooze]");
+    const clear = page.getByRole("button", { name: "Clear", exact: true });
+    const send = page.getByRole("button", { name: "Send answer" });
+    const before = await clear.boundingBox();
+    expect(await action.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.borderTopWidth, style.backgroundColor];
+    })).toEqual(["0px", "rgba(0, 0, 0, 0)"]);
+    const snoozeBox = await action.boundingBox();
+    expect(snoozeBox.height).toBeGreaterThanOrEqual(44);
+    expect(snoozeBox.y).toBe(before.y);
+    expect(snoozeBox.x + snoozeBox.width).toBeLessThanOrEqual(before.x);
+    expect((await send.boundingBox()).y).toBe(before.y);
+    await action.tap();
+    await page.getByRole("menu", { name: "Snooze alert" }).waitFor();
+    await page.keyboard.press("Escape");
+    await page.evaluate((alert) => window.__writeAlerts([alert]), { ...choice, revision: choice.revision + 1, snooze: { until: null } });
+    await page.getByRole("button", { name: "Unsnooze alert" }).waitFor();
+    expect(await page.locator("[data-alert-snooze-chevron]").isVisible()).toBe(false);
+    expect((await clear.boundingBox()).x).toBe(before.x);
+    expect((await seen(page)).sideways).toBe(false);
+  }, { width, height: 844, hasTouch: true });
+}, 60_000);
 
 /** A device that is connected and holds every answer until `fail` or `lose`. */
 const holdAnswers = (page) => page.evaluate((DEVICE) => {

@@ -1,8 +1,8 @@
-// The quiet line on the message that raised the alert. Only an answer
+// The status line on the message that raised the alert. Only an answer
 // has a second, navigable row in the conversation.
 
-import { currentAlert, isResolving } from "./alertStore.js";
-import { endingText, isAsk, resolutionWords } from "./alertModel.js";
+import { alertSnoozes, currentAlert, isResolving } from "./alertStore.js";
+import { endingText, heldByUser, isAsk, isOpen, resolutionWords } from "./alertModel.js";
 import { esc } from "./text.js";
 import "../styles/alerts.css";
 
@@ -11,11 +11,22 @@ import "../styles/alerts.css";
 export function alertOutcomeHtml(deviceId, alert, nameOf) {
   if (!alert) return "";
   const now = currentAlert(deviceId, alert);
+  if (isOpen(now)) return heldByUser(now) ? openMarkHtml(now, alertSnoozes(deviceId, now).length > 0) : "";
   const ending = endingText(now, nameOf);
   if (!ending) return "";
   const words = resolutionWords(now);
   if (isAsk(now) && now.state === "answered" && now.resolution) return answerLink(deviceId, now, words);
   return `<p class="alert-outcome" data-alert-outcome="${esc(now.id)}"><span class="alert-outcome-by">${esc(ending)}${words ? ":" : ""}</span>${words ? ` ${esc(words)}` : ""}</p>`;
+}
+
+function openMarkHtml(alert, snoozed) {
+  const ask = isAsk(alert);
+  const kind = ask ? "Question" : "Update";
+  const tone = snoozed ? "" : (ask ? " alert-ask" : " alert-update");
+  return `<p class="alert-message-mark${snoozed ? " is-snoozed" : ""}" data-alert-message-mark>
+    <span class="alert-mark${tone}" aria-hidden="true">${ask ? "?" : "!"}</span>
+    <span>${kind}${snoozed ? " · Snoozed" : ""}</span>
+  </p>`;
 }
 
 function answerLink(deviceId, alert, words) {

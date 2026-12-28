@@ -7,6 +7,7 @@
 
 import { answerAlert, clearAlert } from "./alertActions.js";
 import { alertDraft, dropAlertDraft, editAlertDraft } from "./alertDrafts.js";
+import { mountAlertSnoozeControl } from "./alertSnoozeControl.js";
 import { answerOf, draftHasAnswer, endingText, isAsk, isOpen, resolutionWords, toggleOption } from "./alertModel.js";
 import { markDrawn } from "./alertsDrawn.js";
 import { alertWordsHtml } from "./alertText.js";
@@ -14,13 +15,14 @@ import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { unsentText } from "./alertUnsent.js";
 import { esc } from "./text.js";
-import { ICON_CHECK } from "./icons.js";
+import { ICON_CHECK, ICON_CHEVRON_DOWN } from "./icons.js";
 import "../styles/alerts.css";
 
 let cardsMounted = 0;
 
 const frameHtml = (id) => `<p class="alert-card-unsent" data-alert-unsent hidden></p>
   <div class="alert-card-body" data-alert-body>
+    <div class="alert-snooze-status" data-alert-snooze-status hidden></div>
     <div class="alert-card-text markdown" id="${id}-text" data-alert-text></div>
     <div class="alert-card-notes" data-alert-notes hidden></div>
     <div class="alert-card-options" data-alert-options aria-labelledby="${id}-text" hidden></div>
@@ -29,6 +31,7 @@ const frameHtml = (id) => `<p class="alert-card-unsent" data-alert-unsent hidden
     <p class="alert-card-error" data-alert-error role="alert" hidden></p>
   </div>
   <div class="alert-card-actions">
+    <button type="button" class="alert-snooze-action" data-alert-snooze hidden><span data-alert-snooze-label>Snooze</span><span class="alert-snooze-chevron" data-alert-snooze-chevron aria-hidden="true">${ICON_CHEVRON_DOWN}</span></button>
     <button type="button" class="btn mini ghost" data-alert-clear>Clear</button>
     <button type="button" class="btn mini primary" data-alert-send hidden>Send answer</button>
     <button type="button" class="btn mini" data-alert-done hidden>Done</button>
@@ -64,12 +67,13 @@ function fit(field) {
 const placeholderFor = (alert) => (alert.options?.length ? "Or write your own answer…" : "Write an answer…");
 
 /** `nameOf(agentId)` names an agent as this surface does, or answers nothing. */
-export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
+export function mountAlertCard(host, { deviceId, nameOf = () => null, returnFocus }) {
   const id = `alert-card-${++cardsMounted}`;
   host.classList.add("alert-card");
   host.innerHTML = frameHtml(id);
   const part = (name) => host.querySelector(`[data-alert-${name}]`);
   const parts = Object.fromEntries(["unsent", "body", "text", "notes", "options", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
+  const snooze = returnFocus ? mountAlertSnoozeControl(host, { id, deviceId, returnFocus }) : null;
   let alert = null;
   let shownId = null;
   let fitted = null; // the words and width the box was last sized for
@@ -182,10 +186,13 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null }) {
   });
 
   return {
-    show(next) {
+    show(next, sources) {
       alert = next;
+      snooze?.show(next, sources);
       paint();
     },
+    closeMenu: () => snooze?.close(),
+    dispose: () => snooze?.dispose(),
     /** Whether the reader is in one of its fields. */
     isInUse: () => document.activeElement?.matches("input, textarea") === true && host.contains(document.activeElement),
   };

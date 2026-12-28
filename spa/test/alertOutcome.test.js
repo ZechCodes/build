@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// How an alert ended, under the message or comment that raised it (#425).
+// An alert's status, under the message or comment that raised it (#425, #748).
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { alertOf, cacheAlertSupport } from "./alertsFixture.js";
 import { startResolving, stopResolving, writeAlerts, writeOpenAlerts } from "../src/core/alertCache.js";
@@ -24,9 +24,9 @@ const ended = (alert, state, resolution) => ({ ...alert, state, revision: alert.
 beforeAll(() => cacheAlertSupport(DEVICE));
 
 describe("the line", () => {
-  it("is empty for a message without an alert, and while the alert is open", () => {
+  it("is empty for a message without an alert and identifies an open question", () => {
     expect(words(null)).toBe("");
-    expect(words(alertOf())).toBe("");
+    expect(words(alertOf()).trim().replace(/\s+/g, " ")).toBe("? Question");
   });
 
   it("shows the answer summary or the reason the ask ended", () => {
@@ -43,7 +43,7 @@ describe("the line", () => {
     await startResolving(DEVICE, "own", { verb: "answer", answer: { option_ids: ["one"] }, operationId: "op-1" });
     await vi.waitFor(() => expect(words(ask)).toBe("Sending… · Blue"));
     await stopResolving(DEVICE, "own", "op-1");
-    await vi.waitFor(() => expect(words(ask)).toBe(""));
+    await vi.waitFor(() => expect(words(ask).trim().replace(/\s+/g, " ")).toBe("? Question"));
   });
 
   it("stays under a message cached while its alert was open, past the next complete list", async () => {
@@ -90,16 +90,25 @@ describe("where it shows", () => {
     return host;
   };
 
-  // The words stay in the conversation; nothing says they are a question for
-  // the reader, before or after the alert moves to them.
-  it.each([["an agent", { kind: "agent", agent_id: "agent-2" }], ["the user", { kind: "user" }]])("leaves a message and a comment as plain words while %s holds the open alert", (_name, holder) => {
+  it.each([["an agent", { kind: "agent", agent_id: "agent-2" }], ["the user", { kind: "user" }]])("only marks an open alert when the user holds it, including when %s is the holder", (_name, holder) => {
     const open = { ...ask, id: `held-${holder.kind}`, holder };
     const message = thread(open);
     expect(message.textContent).toContain("Which one?");
     expect(message.querySelector(".thread-option, .alert-outcome")).toBeNull();
+    expect(Boolean(message.querySelector("[data-alert-message-mark]"))).toBe(holder.kind === "user");
     const held = chat(DEVICE, { mentions_user: true, ask_pending: holder.kind === "user", alert: open });
     expect(held.textContent).toContain("Which one?");
     expect(held.querySelector(".is-question, [data-task-chat-dismiss], .alert-outcome")).toBeNull();
+    expect(Boolean(held.querySelector("[data-alert-message-mark]"))).toBe(holder.kind === "user");
+  });
+
+  it("greys a cached message's mark when its open alert is snoozed and restores it after unsnoozing", async () => {
+    const snoozed = { ...ask, snooze: { until: null }, revision: ask.revision + 1 };
+    await writeAlerts(DEVICE, [snoozed]);
+    await vi.waitFor(() => expect(thread(ask).querySelector("[data-alert-message-mark]").textContent).toContain("Snoozed"));
+    expect(document.querySelector("[data-alert-message-mark]").classList.contains("is-snoozed")).toBe(true);
+    await writeAlerts(DEVICE, [{ ...ask, revision: ask.revision + 2 }]);
+    await vi.waitFor(() => expect(thread(ask).querySelector("[data-alert-message-mark]").textContent).not.toContain("Snoozed"));
   });
 
   it("marks the words of a message and a comment as those of their alert, and no others", () => {

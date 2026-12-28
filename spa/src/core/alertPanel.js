@@ -17,10 +17,10 @@
 
 import { mountAlertCard } from "./alertCard.js";
 import { alertDraft, alertDrafts, loadAlertDrafts, onAlertDraftsChanged } from "./alertDrafts.js";
-import { isAsk } from "./alertModel.js";
+import { isAsk, isOpen } from "./alertModel.js";
 import { hasSomethingToSay, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
 import { animateFold } from "./alertPanelMotion.js";
-import { heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn } from "./alertStore.js";
+import { alertSnoozes, heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn } from "./alertStore.js";
 import { alertLandsOn, alertSourceHref } from "./alertSource.js";
 import { alertTarget, isInPlace } from "./alertTarget.js";
 import { waitingText } from "./alertUnsent.js";
@@ -41,6 +41,7 @@ const frameHtml = (cardId) => `<div class="alert-panel-content" data-alert-conte
     <button type="button" class="alert-panel-fold" data-alert-fold aria-controls="${cardId}">
       <span class="alert-panel-pill" data-alert-pill aria-hidden="true">
         <span data-alert-symbol></span><span class="alert-panel-count" data-alert-count></span>
+        <span class="alert-panel-snoozed" data-alert-snoozed hidden></span>
       </span>
       <span class="alert-mark" data-alert-mark aria-hidden="true"></span>
       <span class="alert-panel-title" data-alert-title></span>
@@ -69,6 +70,13 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   const cardId = `alert-panel-${++panelsMounted}`;
   let state = remembered.get(key) || { id: null, index: 0, folded: false };
   let alerts = [];
+  let snoozes = new Map();
+  const sourcesOf = (alert) => {
+    if (!snoozes.has(alert.id)) snoozes.set(alert.id, alertSnoozes(deviceId, alert));
+    return snoozes.get(alert.id);
+  };
+  const isSnoozed = (alert) => sourcesOf(alert).length > 0;
+  const isActive = (alert) => isOpen(alert) && !isSnoozed(alert);
   let disposed = false;
   let going = null; // { alertId }, while the surface is on its way there
   let landing = null; // the wish this panel last took up (core/alertWanted.js)
@@ -84,15 +92,17 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   function standFrame() {
     host.innerHTML = frameHtml(cardId);
     const part = (name) => host.querySelector(`[data-alert-${name}]`);
-    const names = ["content", "fold", "pill", "symbol", "count", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"];
+    const names = ["content", "fold", "pill", "symbol", "count", "snoozed", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"];
     const parts = Object.fromEntries(names.map((name) => [name, part(name)]));
-    return { parts, card: mountAlertCard(parts.card, { deviceId, nameOf }) };
+    const returnFocus = () => parts.fold.focus({ preventScroll: true });
+    return { parts, card: mountAlertCard(parts.card, { deviceId, nameOf, returnFocus }) };
   }
 
   /** With nothing to show, no field of the panel's is left beside the composer's. */
   function clearFrame() {
     motion?.cancel();
     motion = null;
+    frame?.card.dispose();
     if (frame) host.replaceChildren();
     frame = null;
   }
@@ -103,17 +113,23 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   };
 
   function paintFold(parts, alert) {
-    const { ask, count, label } = panelSummary(alerts);
+    const { ask, count, label, snoozed, snoozedCount } = panelSummary(alerts, isSnoozed);
     setProps(parts.symbol, { textContent: ask ? "?" : "!" });
     setProps(parts.count, { textContent: String(count) });
+    setProps(parts.snoozed, {
+      hidden: !snoozed && !snoozedCount,
+      textContent: snoozed ? "Snoozed" : snoozedCount ? `${snoozedCount} snoozed` : "",
+    });
     parts.count.classList.toggle("alert-ask", ask);
     parts.count.classList.toggle("alert-update", !ask);
+    parts.pill.classList.toggle("is-snoozed", Boolean(snoozed));
     setAttribute(parts.fold, "aria-expanded", String(!state.folded));
     setAttribute(parts.fold, "aria-label", state.folded ? `Show alerts: ${label}` : `Collapse ${kindLabel(alert).toLowerCase()}`);
 
     const question = state.folded ? ask : isAsk(alert);
     host.classList.toggle("is-ask", question);
     host.classList.toggle("is-update", !question);
+    host.classList.toggle("is-snoozed", state.folded ? Boolean(snoozed) : isSnoozed(alert));
   }
 
   function paintHead(parts, alert) {
@@ -200,6 +216,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   function toggleFold() {
     keep({ folded: !state.folded });
     const { parts } = frame;
+    frame.card.closeMenu();
     if (motion) {
       paintFold(parts, alerts[state.index]);
       motion.reverse();
@@ -213,12 +230,24 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     if (!motion) paint();
   }
 
-  function paint() {
-    if (disposed) return;
+  function readAlerts() {
+    const wasSnoozed = Boolean(snoozes.get(state.id)?.length);
+    const hadActive = alerts.some(isActive);
+    snoozes = new Map();
     alerts = keepsAlerts(deviceId) ? panelAlerts({
-      open: openAlertsOn(deviceId), drafts: alertDrafts(deviceId), place,
+      open: openAlertsOn(deviceId), drafts: alertDrafts(deviceId), place, snoozed: isSnoozed,
       held: (id) => heldAlert(deviceId, id), resolving: (id) => isResolving(deviceId, id),
     }) : [];
+    const snoozedHere = Boolean(snoozes.get(state.id)?.length);
+    const front = alerts[0];
+    if (front && isActive(front) && snoozedHere && (!wasSnoozed || !hadActive) && !isBusy()) {
+      keep({ ...standOn(alerts), asked: null });
+    }
+  }
+
+  function paint() {
+    if (disposed) return;
+    readAlerts();
     const folded = state.folded;
     takeWanted();
     void takeLanding();
@@ -235,7 +264,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     paintHead(frame.parts, alert);
     paintNotice(frame.parts);
     setProps(frame.parts.card, { hidden: state.folded });
-    if (!state.folded) frame.card.show(alert);
+    if (!state.folded) frame.card.show(alert, sourcesOf(alert));
   }
 
   function onClick(event) {

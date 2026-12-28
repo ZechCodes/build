@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 pub(in crate::app) struct AttachmentHomes {
     /// `<worktree>/.build/attachments`, when the entity has a checkout: the
     /// copy the agent is told about.
-    worktree: Option<std::path::PathBuf>,
+    pub(in crate::app) worktree: Option<std::path::PathBuf>,
     /// The bridge's own store: the copy that outlives every checkout.
     local: std::path::PathBuf,
 }
@@ -30,12 +30,8 @@ impl AttachmentHomes {
     }
 }
 
-/// How large one conversation attachment may be. An upload crosses the DataChannel,
-/// reassembled under the 8 MiB DataChannel cap (`MAX_REASSEMBLED_BYTES`,
-/// `rtc/chunk.rs`), and base64
-/// costs a third on top, so the cap is set where a file plus its envelope still fits
-/// with room to spare — and refused here, with a number the composer can show,
-/// rather than by a closed channel.
+/// Limit for legacy, single-RPC thread.attach and tasks.attach only. Base64
+/// plus the request must fit the 8 MiB DataChannel reassembly budget.
 pub const ATTACHMENT_MAX_BYTES: u64 = 5 * 1_048_576;
 
 /// The one folder a conversation attachment may live in, worktree-relative.
@@ -97,6 +93,8 @@ pub(in crate::app) fn write_attachment(
     let _admission = crate::store::attachment_admission();
     std::fs::create_dir_all(home)
         .map_err(|e| format!("cannot create the attachments folder: {e}"))?;
+    crate::scoped_upload::check_space(home, content.len() as u64)
+        .map_err(|e| e.message().to_owned())?;
     std::fs::write(home.join(stored_name), content)
         .map_err(|e| format!("cannot write {stored_name}: {e}"))
 }
@@ -356,9 +354,20 @@ impl AppState {
             self.refuse_writers_while_reserved(worktree_home)?;
         }
         write_attachment(&homes.local, stored, content)?;
+        if let Some(worktree_home) = &homes.worktree {
+            write_attachment(worktree_home, stored, content)?;
+        }
+        self.register_stored_leaf(address, stored)
+    }
+
+    fn register_stored_leaf(
+        &self,
+        address: &super::ConversationAddress,
+        stored: &str,
+    ) -> Result<String, String> {
+        let homes = self.attachment_homes(&address.entity_id)?;
         let wire_path = match &homes.worktree {
             Some(worktree_home) => {
-                write_attachment(worktree_home, stored, content)?;
                 // The agent's own `git add -A` runs in this tree, and so does
                 // the diff the human reviews. Conversation is neither.
                 ensure_attachments_ignored(
@@ -380,48 +389,48 @@ impl AppState {
             }
             None => homes.local.join(stored).display().to_string(),
         };
+        self.register_uploaded_attachment(address, &wire_path)?;
+        Ok(wire_path)
+    }
+
+    pub(in crate::app) fn register_uploaded_attachment(
+        &self,
+        address: &super::ConversationAddress,
+        wire_path: &str,
+    ) -> Result<(), String> {
         if let Some(store) = self.store.as_ref() {
             store
                 .register_conversation_attachment(
                     &address.conversation_id,
                     &self.conversation_at(address)?.id,
-                    &wire_path,
+                    wire_path,
                 )
                 .map_err(|error| format!("attachment store: {error}"))?;
         }
-        Ok(wire_path)
+        Ok(())
     }
 
-    /// Copy agent-authored files using task evidence's intake policy, then
-    /// give this conversation paths its harness can open. Preserve the stored
-    /// leaf so forwarding and reset retain one shared durable object.
-    pub(in crate::app) fn take_in_agent_message_files(
+    /// Agent intake has already streamed the same bytes to every home.
+    /// Register this generation's path without reading the file again.
+    pub(in crate::app) fn register_agent_message_files(
         &self,
         entity_id: &str,
         agent_id: &str,
-        listed: &[Value],
+        mut files: Vec<crate::thread::MessageAttachment>,
     ) -> Result<Vec<crate::thread::MessageAttachment>, String> {
-        if listed.is_empty() {
-            return Ok(Vec::new());
+        if files.is_empty() {
+            return Ok(files);
         }
         let address = self.agent_message_attachment_destination(entity_id, agent_id)?;
-        let taken = self.take_in_agent_files(listed)?;
-        let files =
-            self.parse_task_attachments(&json!({ "attachments": taken }), AttachmentAuthor::Agent)?;
-        files
-            .into_iter()
-            .map(|mut attachment| {
-                let source = self.resolve_task_attachment(&attachment.path)?;
-                let stored = source
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or("attachment has no stored filename")?;
-                let content = std::fs::read(&source)
-                    .map_err(|error| format!("cannot read the attachment: {error}"))?;
-                attachment.path = self.store_conversation_attachment(&address, stored, &content)?;
-                Ok(attachment)
-            })
-            .collect()
+        for attachment in &mut files {
+            let source = self.resolve_task_attachment(&attachment.path)?;
+            let stored = source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("attachment has no stored filename")?;
+            attachment.path = self.register_stored_leaf(&address, stored)?;
+        }
+        Ok(files)
     }
 
     /// Preflight a conversation file destination before copying any sources.
@@ -546,22 +555,17 @@ pub(in crate::app) fn read_thread_attachment(
     let path = require_str(params, "path")?;
     let target = resolve_attachment(homes, &path)?;
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
-    let ranged = params.get("offset").is_some() || params.get("length").is_some();
     let mut file =
         std::fs::File::open(&target).map_err(|e| format!("cannot read the attachment: {e}"))?;
     let size = file
         .metadata()
         .map_err(|e| format!("cannot read the attachment: {e}"))?
         .len();
-    let length = if ranged {
-        params
-            .get("length")
-            .and_then(Value::as_u64)
-            .unwrap_or(ATTACHMENT_MAX_BYTES)
-            .min(ATTACHMENT_MAX_BYTES)
-    } else {
-        size.min(ATTACHMENT_MAX_BYTES)
-    };
+    let length = params
+        .get("length")
+        .and_then(Value::as_u64)
+        .unwrap_or(crate::app::ATTACHMENT_READ_CHUNK_BYTES)
+        .min(crate::app::ATTACHMENT_READ_CHUNK_BYTES);
     let mut head = Vec::new();
     (&mut file)
         .take(MIME_SNIFF_BYTES as u64)
@@ -606,7 +610,13 @@ fn resolve_attachment(homes: AttachmentHomes, path: &str) -> Result<std::path::P
             let Ok(resolved) = std::fs::canonicalize(&attempt) else {
                 continue;
             };
-            if resolved.starts_with(&canonical_home) && resolved.is_file() {
+            if resolved.starts_with(&canonical_home)
+                && resolved.is_file()
+                && !resolved
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(crate::scoped_upload::is_staging_name)
+            {
                 return Ok(resolved);
             }
         }

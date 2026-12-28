@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::conversations::{sanitize_attachment_name, served_mime, MIME_SNIFF_BYTES};
 use super::project_details::{off_lock, to_value};
-use super::tracker::checked_agent_file;
+use super::tracker::open_agent_file;
 use super::{AppState, DeferredWork, VerbReply};
 use crate::api::ApiError;
 use crate::mcp::BridgeAction;
@@ -127,7 +127,7 @@ impl AppState {
                     .map(|id| self.source_task(&project_id, &id))
                     .transpose()?;
                 Box::new(move || {
-                    let content = checked_agent_file(&path)?;
+                    let content = read_library_file(&path)?;
                     let head = &content[..content.len().min(MIME_SNIFF_BYTES)];
                     let new = NewVersion {
                         asset_id,
@@ -299,8 +299,30 @@ fn install_assets_page(library: &ProjectLibrary, project_id: &str) -> Result<(),
         .map_err(|error| error.to_string())
 }
 
+/// The separate project page and asset API still requires a bounded in-memory body.
+fn read_library_file(path: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    const LIBRARY_MAX_BYTES: u64 = 50 * 1_048_576;
+    let (file, size) = open_agent_file(path)?;
+    let over_limit = || "Build cannot attach a file larger than 50 MB.".to_string();
+    if size > LIBRARY_MAX_BYTES {
+        return Err(over_limit());
+    }
+    let mut content = Vec::new();
+    file.take(LIBRARY_MAX_BYTES + 1)
+        .read_to_end(&mut content)
+        .map_err(|_| format!("Build cannot attach {path}: it cannot be read."))?;
+    if content.len() as u64 > LIBRARY_MAX_BYTES {
+        return Err(over_limit());
+    }
+    if content.is_empty() {
+        return Err(format!("Build cannot attach {path}: it is empty."));
+    }
+    Ok(content)
+}
+
 /// The page in an agent's folder. Each file is opened once, following no link.
 fn read_bundle(folder: &Path) -> Result<PageBundle, String> {
-    page_source::bundle(&mut |file| checked_agent_file(&folder.join(file).to_string_lossy()))
+    page_source::bundle(&mut |file| read_library_file(&folder.join(file).to_string_lossy()))
         .map_err(|error| error.to_string())
 }

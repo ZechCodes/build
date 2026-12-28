@@ -43,12 +43,9 @@ use crate::encoding::{b64decode, b64encode};
 use serde_json::{json, Value};
 use std::io::Read;
 
-/// The most one `tasks.attachment` answer carries. A user's upload is capped
-/// at the same size so it always comes back whole; an agent's recording can be
-/// ten times that, and is read back in pieces of this size. Base64 costs a
-/// third on top, and the piece plus its envelope still fits under the 8 MiB
-/// DataChannel reassembly cap.
-pub const ATTACHMENT_READ_CHUNK_BYTES: u64 = ATTACHMENT_MAX_BYTES;
+/// One ranged or default reply fits under the 8 MiB DataChannel reassembly
+/// cap including its base64 expansion and envelope, regardless of file size.
+pub const ATTACHMENT_READ_CHUNK_BYTES: u64 = 5 * 1_048_576;
 
 impl AppState {
     /// `tasks.attach` — take one file the reviewer is filing with a task and
@@ -222,7 +219,7 @@ pub(in crate::app) fn read_task_attachment(
     }))
 }
 
-fn resolve_task_attachment(
+pub(super) fn resolve_task_attachment(
     home: &std::path::Path,
     path: &str,
 ) -> Result<std::path::PathBuf, String> {
@@ -239,7 +236,13 @@ fn resolve_task_attachment(
         let Ok(resolved) = std::fs::canonicalize(&attempt) else {
             continue;
         };
-        if resolved.starts_with(&canonical_home) && resolved.is_file() {
+        if resolved.starts_with(&canonical_home)
+            && resolved.is_file()
+            && !resolved
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(crate::scoped_upload::is_staging_name)
+        {
             return Ok(resolved);
         }
     }

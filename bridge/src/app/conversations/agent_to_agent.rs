@@ -37,7 +37,7 @@ impl AgentWrite<'_> {
         sender: AgentSender<'_>,
         target_agent_id: &str,
         body: &str,
-        attachments: &[Value],
+        attachments: &crate::app::tracker::AgentFiles,
     ) -> Result<Value, String> {
         let target_entity_id = self.reachable_agent("message_agent", sender, target_agent_id)?;
         self.post_from_agent_to_agent_with_files(
@@ -55,27 +55,24 @@ impl AgentWrite<'_> {
         target_entity_id: &str,
         target_agent_id: &str,
         body: &str,
-        attachments: &[Value],
+        attachments: &crate::app::tracker::AgentFiles,
     ) -> Result<Value, String> {
         self.refuse_run_recovery(sender.entity_id)?;
         self.refuse_run_recovery(target_entity_id)?;
         super::inputs::validate_agent_message_body(body)?;
         let requester = self.agent_requester(sender)?;
         self.refuse_self_send(&requester, target_entity_id, target_agent_id)?;
-        // Check both generations and reservations before any file is copied.
+        // Recheck both generations and reservations before publication.
         let target = self.resolve_conversation_address(target_entity_id, Some(target_agent_id))?;
         self.guard_conversation_reservation(&target)?;
         if !attachments.is_empty() {
             self.agent_message_attachment_destination(target_entity_id, target_agent_id)?;
         }
+        let files = attachments.publish(self)?;
         let outgoing =
-            self.take_in_agent_message_files(sender.entity_id, sender.agent_id, attachments)?;
-        let listed = outgoing
-            .iter()
-            .map(|attachment| serde_json::to_value(attachment).expect("attachment serializes"))
-            .collect::<Vec<_>>();
+            self.register_agent_message_files(sender.entity_id, sender.agent_id, files.clone())?;
         let incoming =
-            self.take_in_agent_message_files(target_entity_id, target_agent_id, &listed)?;
+            self.register_agent_message_files(target_entity_id, target_agent_id, files)?;
         let operation_id = format!("op-{}", uuid::Uuid::new_v4());
         let posted = self.thread_post_from_agent(
             &json!({
@@ -142,7 +139,7 @@ impl AppState {
             target_entity_id,
             target_agent_id,
             body,
-            &[],
+            &Default::default(),
         )
     }
 
@@ -180,7 +177,7 @@ impl AppState {
     /// it would then read as somebody else's, and a conversation is the thing
     /// it would read them in. It observed itself in `list_workspaces`, messaged
     /// what it found, and answered its own instruction.
-    fn refuse_self_send(
+    pub(in crate::app) fn refuse_self_send(
         &self,
         requester: &OperationRequester,
         target_entity_id: &str,

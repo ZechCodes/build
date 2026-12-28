@@ -107,7 +107,7 @@ fn chat_attachment_schema_matches_task_files_on_both_working_surfaces() {
             assert_eq!(schema["items"]["required"], json!(["path"]));
             assert_eq!(schema["items"]["properties"]["name"]["type"], "string");
             let description = schema["description"].as_str().unwrap();
-            for promised in ["50 MB", "Any regular file", "PDFs", "archives", "download"] {
+            for promised in ["1 GB", "Any regular file", "PDFs", "archives", "download"] {
                 assert!(description.contains(promised), "{tool}: {description}");
             }
         }
@@ -322,7 +322,7 @@ fn chat_attachment_intake_refuses_bad_paths_empty_files_counts_and_large_files_w
         ),
         (json!([{ "path":scene.scratch.path() }]), "folder"),
         (json!([{ "path":empty }]), "it is empty"),
-        (json!([{ "path":oversized }]), "50 MB"),
+        (json!([{ "path":oversized }]), "1 GB"),
         (json!(vec![json!({"path":"x"}); 11]), "10 files"),
         (json!({"path":"x"}), "array"),
         (json!([{}]), "path"),
@@ -651,4 +651,16 @@ fn agent_attachment_chat_wire_probe() {
             "default_reply":default_reply, "ranged_replies":ranged_replies,
         })
     );
+}
+
+#[test]
+fn in_progress_uploads_are_not_attachments() {
+    let scene = scene();
+    let store = scene.state.local_attachments_dir();
+    std::fs::create_dir_all(&store).unwrap();
+    let part = store.join(format!(".build-upload-{}.part", uuid::Uuid::new_v4()));
+    std::fs::write(&part, PNG).unwrap();
+    let path = part.to_str().unwrap();
+    assert!(scene.state.resolve_task_attachment(path).is_err());
+    assert!(scene.state.resolve_attachment(&scene.who.0, path).is_err());
 }

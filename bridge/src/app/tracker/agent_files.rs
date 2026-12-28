@@ -30,141 +30,379 @@
 //! agent — is passed through untouched, as it always was.
 
 use super::AppState;
+use crate::api::ApiError;
 use crate::app::conversations::{
-    sanitize_attachment_name, write_attachment, ATTACHMENTS_PER_MESSAGE_MAX,
+    sanitize_attachment_name, AttachmentAuthor, ATTACHMENTS_PER_MESSAGE_MAX,
 };
-use crate::app::sha256_hex;
+use crate::app::mcp::McpConversationGeneration;
+use crate::app::AgentSender;
+use crate::mcp::BridgeAction;
+use crate::scoped_upload::{Destination, StagedFile};
+use crate::staging_ledger::StagingLedger;
+use crate::thread::MessageAttachment;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-/// The largest file an agent may attach. Recordings are the reason it is well
-/// past a user upload's cap: a user's file crosses the DataChannel in one
-/// message, and an agent's is read back in pieces (`tasks.attachment` ranges).
-pub const AGENT_ATTACHMENT_MAX_BYTES: u64 = 50 * 1_048_576;
+pub const AGENT_ATTACHMENT_MAX_BYTES: u64 = crate::scoped_upload::MAX_UPLOAD_BYTES;
+const COPY_CHUNK_BYTES: usize = 256 * 1024;
 
-/// One entry of a call, after it has been checked and before anything is
-/// copied.
-pub(in crate::app) enum Intake {
-    /// Already an attachment: handed on as it came.
-    PassThrough(Value),
-    /// A file the agent made, read and checked, waiting to be stored: the
-    /// bytes here are the ones that passed.
-    Copy {
-        entry: Value,
-        path: String,
-        content: Vec<u8>,
-    },
+/// Resolve only identities and homes under the app lock. The MCP control
+/// worker gives its writer turn back while opening, copying and syncing.
+pub(in crate::app) struct AgentFilePlan {
+    ledger: StagingLedger,
+    local: PathBuf,
+    recipients: Vec<(McpConversationGeneration, Option<PathBuf>)>,
+    entries: Vec<Value>,
 }
 
-impl AppState {
-    /// The attachments an agent's task tool named, with every file the agent
-    /// made copied into the store and renamed to the copy. What comes out is
-    /// what `parse_task_attachments` reads, the same as a client's list.
-    ///
-    /// All or nothing: the count, and that every file is a regular one, not
-    /// empty and within the cap, are checked before the first copy is written.
-    /// A call holds at most ten files of at most 50 MB each in memory until
-    /// they are stored.
-    pub(in crate::app) fn take_in_agent_files(
-        &self,
-        listed: &[Value],
-    ) -> Result<Vec<Value>, String> {
-        self.store_agent_files(self.prepare_agent_files(listed)?)
+/// A deferred commit-anchor check may keep the staging files until settlement.
+/// Keep an intake error here as well. Replaying a committed secret-bearing
+/// action must still succeed after the agent removed its source file.
+#[derive(Default, Clone)]
+pub(in crate::app) struct AgentFiles(Option<Result<Arc<Batch>, String>>);
+
+struct Batch {
+    plan: AgentFilePlan,
+    copies: Mutex<Vec<StagedCopy>>,
+}
+
+struct StagedCopy {
+    home: PathBuf,
+    staged: StagedFile,
+    clone_primary: bool,
+    size: u64,
+}
+
+impl AgentFilePlan {
+    pub(in crate::app) fn listed(action: &BridgeAction) -> &[Value] {
+        match action {
+            BridgeAction::TrackerWithWaitingOn { wrapped, .. } => Self::listed(wrapped),
+            BridgeAction::TrackerCreateTaskWithSecrets(write)
+            | BridgeAction::TrackerCommentTaskWithSecrets(write) => Self::listed(&write.mutation),
+            BridgeAction::TrackerCreateTask { attachments, .. }
+            | BridgeAction::TrackerCommentTask { attachments, .. }
+            | BridgeAction::TrackerReviewCommentTask { attachments, .. }
+            | BridgeAction::PostThreadMessage { attachments, .. }
+            | BridgeAction::MessageAgent { attachments, .. } => attachments,
+            _ => &[],
+        }
     }
 
-    pub(super) fn prepare_agent_files(&self, listed: &[Value]) -> Result<Vec<Intake>, String> {
+    pub(in crate::app) fn capture(
+        app: &AppState,
+        sender: AgentSender<'_>,
+        action: &BridgeAction,
+    ) -> Result<Self, String> {
+        let listed = Self::listed(action);
         if listed.len() > ATTACHMENTS_PER_MESSAGE_MAX {
             return Err(format!(
                 "Build cannot attach more than {ATTACHMENTS_PER_MESSAGE_MAX} files at once."
             ));
         }
-        let checked = listed
-            .iter()
-            .map(|entry| self.check_agent_file(entry))
-            .collect::<Result<Vec<_>, _>>()?;
-        #[cfg(test)]
-        between_check_and_copy::run();
-        Ok(checked)
-    }
-
-    pub(super) fn store_agent_files(&self, checked: Vec<Intake>) -> Result<Vec<Value>, String> {
-        checked
-            .into_iter()
-            .map(|intake| self.copy_in(intake))
-            .collect()
-    }
-
-    fn check_agent_file(&self, entry: &Value) -> Result<Intake, String> {
-        let Some(path) = entry.get("path").and_then(Value::as_str) else {
-            return Err("Build cannot attach a file without its path.".to_string());
+        let mut recipients = Vec::new();
+        let mut add_recipient = |entity: &str, agent: &str| -> Result<(), String> {
+            app.agent_message_attachment_destination(entity, agent)?;
+            let generation = app.mcp_conversation_generation(entity, agent)?;
+            recipients.push((generation, app.attachment_homes(entity)?.worktree));
+            Ok(())
         };
-        let source = Path::new(path);
-        if !source.is_absolute() {
-            // Relative is only ever an attachment the agent was sent, named
-            // against its checkout; the bridge does not guess at a folder.
-            return self
-                .resolve_task_attachment(path)
-                .map(|_| Intake::PassThrough(entry.clone()))
-                .map_err(|_| format!("Build cannot attach {path}: give the file's full path."));
+        match action {
+            BridgeAction::PostThreadMessage { .. } => {
+                add_recipient(sender.entity_id, sender.agent_id)?
+            }
+            BridgeAction::MessageAgent { agent_id, .. } => {
+                let target = app.reachable_agent("message_agent", sender, agent_id)?;
+                app.refuse_self_send(&app.agent_requester(sender)?, &target, agent_id)?;
+                add_recipient(sender.entity_id, sender.agent_id)?;
+                add_recipient(&target, agent_id)?;
+            }
+            _ => {}
         }
-        if self.names_a_stored_file(source) {
-            return Ok(Intake::PassThrough(entry.clone()));
-        }
-        Ok(Intake::Copy {
-            entry: entry.clone(),
-            path: path.to_string(),
-            content: checked_agent_file(path)?,
+        Ok(Self {
+            ledger: StagingLedger::for_process(&app.state_root),
+            local: app.local_attachments_dir(),
+            recipients,
+            entries: listed.to_vec(),
         })
     }
 
-    /// Whether an absolute path names a file in the store itself — its folder
-    /// is the store's. Never by leaf alone: a file elsewhere that happens to
-    /// share a stored file's name is a different file.
-    fn names_a_stored_file(&self, source: &Path) -> bool {
-        let folder = |path: &Path| std::fs::canonicalize(path).ok();
-        let store = folder(&self.local_attachments_dir());
-        let parent = source.parent().and_then(folder);
-        store.is_some() && store == parent && source.is_file()
+    pub(in crate::app) fn stage(mut self) -> AgentFiles {
+        let result = self.copy_files().map(|copies| {
+            Arc::new(Batch {
+                plan: self,
+                copies: Mutex::new(copies),
+            })
+        });
+        AgentFiles(Some(result))
     }
 
-    fn copy_in(&self, intake: Intake) -> Result<Value, String> {
-        match intake {
-            Intake::PassThrough(entry) => Ok(entry),
-            Intake::Copy {
-                entry,
-                path,
-                content,
-            } => self.store_file(entry, &path, &content),
+    fn copy_files(&mut self) -> Result<Vec<StagedCopy>, String> {
+        let sources = self
+            .entries
+            .iter()
+            .map(|entry| Source::open(entry, &self.local))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut copies = Vec::new();
+        let mut buffer = vec![0; COPY_CHUNK_BYTES];
+        for (entry, source) in self.entries.iter_mut().zip(sources) {
+            let mut homes = Vec::new();
+            if !source.stored {
+                homes.push(self.local.clone());
+            }
+            for home in self.recipients.iter().filter_map(|(_, home)| home.as_ref()) {
+                if !homes.contains(home) {
+                    homes.push(home.clone());
+                }
+            }
+            if !homes.is_empty() {
+                copies.extend(source.stage(
+                    entry,
+                    &self.local,
+                    homes,
+                    &self.ledger,
+                    &mut buffer,
+                )?);
+            }
         }
+        Ok(copies)
     }
 
-    fn store_file(&self, entry: Value, path: &str, content: &[u8]) -> Result<Value, String> {
-        let leaf = sanitize_attachment_name(path);
-        let stored = format!("{}-{leaf}", &sha256_hex(content)[..12]);
-        let home = self.local_attachments_dir();
-        write_attachment(&home, &stored, content)?;
-        let mut taken = entry.clone();
-        taken["path"] = json!(home.join(&stored).display().to_string());
-        let named = entry
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| !name.trim().is_empty());
-        if !named {
-            // The file's own name, not the leaf it is stored under.
-            taken["name"] = json!(path);
+    fn revalidate(&self, app: &AppState) -> Result<(), String> {
+        for (recipient, home) in &self.recipients {
+            recipient.guard(app)?;
+            app.agent_message_attachment_destination(&recipient.entity_id, &recipient.agent_id)?;
+            if app.attachment_homes(&recipient.entity_id)?.worktree != *home {
+                return Err("The conversation checkout changed. Attach the files again.".into());
+            }
         }
-        Ok(taken)
+        if app.local_attachments_dir() != self.local {
+            return Err("The attachment store changed. Attach the files again.".into());
+        }
+        Ok(())
     }
 }
 
-/// Open the file an agent named, check from the handle that it is a regular
-/// one, and read it once: the bytes answered are within the cap and not empty.
-/// They are what is stored.
-pub(in crate::app) fn checked_agent_file(path: &str) -> Result<Vec<u8>, String> {
-    let mut file =
-        open_without_following(Path::new(path)).map_err(|error| unopenable(path, &error))?;
+impl AgentFiles {
+    #[cfg(any(test, feature = "testing"))]
+    pub(in crate::app) fn inline(
+        app: &AppState,
+        entity_id: &str,
+        agent_id: &str,
+        action: &BridgeAction,
+    ) -> Self {
+        if AgentFilePlan::listed(action).is_empty() {
+            return Self::default();
+        }
+        match AgentFilePlan::capture(
+            app,
+            AgentSender {
+                entity_id,
+                agent_id,
+            },
+            action,
+        ) {
+            Ok(plan) => plan.stage(),
+            Err(error) => Self(Some(Err(error))),
+        }
+    }
+
+    pub(in crate::app) fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    pub(in crate::app) fn publish(&self, app: &AppState) -> Result<Vec<MessageAttachment>, String> {
+        let Some(batch) = &self.0 else {
+            return Ok(Vec::new());
+        };
+        let batch = batch.as_ref().map_err(Clone::clone)?;
+        batch.plan.revalidate(app)?;
+        {
+            let _admission = crate::store::attachment_admission();
+            let mut copies = batch.copies.lock().unwrap();
+            for copy in copies.iter() {
+                copy.staged.validate_parent(&copy.home).map_err(reason)?;
+            }
+            for mut copy in copies.drain(..) {
+                copy.staged.finish(copy.size).map_err(reason)?;
+            }
+        }
+        app.parse_task_attachments(
+            &json!({"attachments":batch.plan.entries}),
+            AttachmentAuthor::Agent,
+        )
+    }
+}
+
+struct Source {
+    file: File,
+    path: String,
+    size: u64,
+    stored: bool,
+}
+
+impl Source {
+    fn open(entry: &Value, local: &Path) -> Result<Self, String> {
+        let path = entry
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or("Build cannot attach a file without its path.")?;
+        let source = Path::new(path);
+        let (source, stored) = if !source.is_absolute() {
+            let resolved = super::attachments::resolve_task_attachment(local, path)
+                .map_err(|_| format!("Build cannot attach {path}: give the file's full path."))?;
+            (resolved, true)
+        } else {
+            let store = std::fs::canonicalize(local).ok();
+            let parent = source
+                .parent()
+                .and_then(|dir| std::fs::canonicalize(dir).ok());
+            (source.to_owned(), store.is_some() && store == parent)
+        };
+        let path = source.to_string_lossy().into_owned();
+        let (file, size) = open_regular(&path)?;
+        if size > AGENT_ATTACHMENT_MAX_BYTES {
+            return Err(over_the_cap());
+        }
+        Ok(Self {
+            file,
+            path,
+            size,
+            stored,
+        })
+    }
+
+    fn stage(
+        mut self,
+        entry: &mut Value,
+        local: &Path,
+        homes: Vec<PathBuf>,
+        ledger: &StagingLedger,
+        buffer: &mut [u8],
+    ) -> Result<Vec<StagedCopy>, String> {
+        let mut copies = Vec::new();
+        for home in homes {
+            let copy = StagedCopy::create(home, self.size, ledger, copies.first())?;
+            copies.push(copy);
+        }
+        let hash = self.stream(&mut copies, buffer)?;
+        StagedCopy::clone_mirrors(&mut copies)?;
+        let leaf = if self.stored {
+            Path::new(&self.path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("attachment has no stored filename")?
+                .to_owned()
+        } else {
+            let leaf = format!("{}-{}", &hash[..12], sanitize_attachment_name(&self.path));
+            entry["path"] = json!(local.join(&leaf));
+            if entry["name"]
+                .as_str()
+                .is_none_or(|name| name.trim().is_empty())
+            {
+                entry["name"] = json!(self.path);
+            }
+            leaf
+        };
+        for copy in &mut copies {
+            copy.staged.set_name(&leaf).map_err(reason)?;
+            copy.staged.sync().map_err(reason)?;
+        }
+        Ok(copies)
+    }
+
+    fn stream(&mut self, copies: &mut [StagedCopy], buffer: &mut [u8]) -> Result<String, String> {
+        let mut offset = 0;
+        // A forwarded file keeps its original leaf. Hash new imports exactly
+        // once, independently of the number of recipient checkouts.
+        let mut hash = (!self.stored).then(Sha256::new);
+        loop {
+            let count = self
+                .file
+                .read(buffer)
+                .map_err(|_| cannot_be_read(&self.path))?;
+            if count == 0 {
+                break;
+            }
+            if offset + count as u64 > self.size {
+                return Err(self.changed());
+            }
+            let bytes = &buffer[..count];
+            if let Some(hash) = &mut hash {
+                hash.update(bytes);
+            }
+            for copy in copies.iter_mut().filter(|copy| !copy.clone_primary) {
+                copy.staged.write_chunk(offset, bytes).map_err(reason)?;
+            }
+            offset += count as u64;
+        }
+        if offset != self.size {
+            return Err(self.changed());
+        }
+        Ok(hash
+            .map(|digest| format!("{:x}", digest.finalize()))
+            .unwrap_or_default())
+    }
+
+    fn changed(&self) -> String {
+        format!(
+            "Build cannot attach {}: the file changed during the copy.",
+            self.path
+        )
+    }
+}
+
+impl StagedCopy {
+    fn create(
+        home: PathBuf,
+        size: u64,
+        ledger: &StagingLedger,
+        primary: Option<&Self>,
+    ) -> Result<Self, String> {
+        std::fs::create_dir_all(&home)
+            .map_err(|e| format!("cannot create the attachments folder: {e}"))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut staged = Destination::open(&home, "", &id)
+            .and_then(|destination| destination.stage(&id, true, ledger))
+            .map_err(reason)?;
+        let clone_primary = match primary {
+            Some(first) => first.staged.mirror(&mut staged, 0).map_err(reason)?,
+            None => false,
+        };
+        staged
+            .reserve(if clone_primary { 0 } else { size })
+            .map_err(reason)?;
+        Ok(Self {
+            home,
+            staged,
+            clone_primary,
+            size,
+        })
+    }
+
+    fn clone_mirrors(copies: &mut [Self]) -> Result<(), String> {
+        let Some((first, others)) = copies.split_first_mut() else {
+            return Ok(());
+        };
+        for copy in others.iter_mut().filter(|copy| copy.clone_primary) {
+            first
+                .staged
+                .mirror(&mut copy.staged, copy.size)
+                .map_err(reason)?;
+        }
+        Ok(())
+    }
+}
+
+fn reason(error: ApiError) -> String {
+    error.message().to_owned()
+}
+
+pub(in crate::app) fn open_regular(path: &str) -> Result<(File, u64), String> {
+    let file = open_without_following(Path::new(path)).map_err(|error| unopenable(path, &error))?;
     let metadata = file.metadata().map_err(|_| cannot_be_read(path))?;
     if metadata.is_dir() {
         return Err(format!(
@@ -176,20 +414,10 @@ pub(in crate::app) fn checked_agent_file(path: &str) -> Result<Vec<u8>, String> 
             "Build cannot attach {path}: it is not a regular file."
         ));
     }
-    if metadata.len() > AGENT_ATTACHMENT_MAX_BYTES {
-        // Refused before reading a byte of it.
-        return Err(over_the_cap());
-    }
-    let content = read_capped(&mut file).map_err(|_| cannot_be_read(path))?;
-    // The length the handle reported is only a hint: the file may have
-    // changed since, so the bytes in hand are what is measured.
-    if content.len() as u64 > AGENT_ATTACHMENT_MAX_BYTES {
-        return Err(over_the_cap());
-    }
-    if content.is_empty() {
+    if metadata.len() == 0 {
         return Err(format!("Build cannot attach {path}: it is empty."));
     }
-    Ok(content)
+    Ok((file, metadata.len()))
 }
 
 /// The one open. No link is followed, so the file checked is the file named;
@@ -210,10 +438,7 @@ fn open_without_following(source: &Path) -> std::io::Result<File> {
 }
 
 fn over_the_cap() -> String {
-    format!(
-        "Build cannot attach a file larger than {} MB.",
-        AGENT_ATTACHMENT_MAX_BYTES / 1_048_576
-    )
+    "Build cannot attach a file larger than 1 GB.".into()
 }
 
 fn cannot_be_read(path: &str) -> String {
@@ -233,15 +458,6 @@ fn unopenable(path: &str, error: &std::io::Error) -> String {
     }
 }
 
-/// The whole file, and at most one byte past the cap, so a file that grows
-/// under the read is caught without reading all of it.
-fn read_capped(file: &mut File) -> std::io::Result<Vec<u8>> {
-    let mut content = Vec::new();
-    file.take(AGENT_ATTACHMENT_MAX_BYTES + 1)
-        .read_to_end(&mut content)?;
-    Ok(content)
-}
-
 /// A test's hand between the check and the copy: what a writer racing the
 /// intake can do to a file there, a test does there, without timing.
 #[cfg(test)]
@@ -256,7 +472,7 @@ pub(in crate::app) mod between_check_and_copy {
         HOOK.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
     }
 
-    pub(super) fn run() {
+    pub(in crate::app::tracker) fn run() {
         if let Some(hook) = HOOK.with(|slot| slot.borrow_mut().take()) {
             hook();
         }

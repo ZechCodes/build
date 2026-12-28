@@ -920,6 +920,10 @@ mod tests {
         delivered.messages[0].attachments = vec![
             file("shot.png", "image/png"),
             file("second.webm", "audio/webm"),
+            crate::thread::MessageAttachment {
+                size: 5 * 1_048_576 + 1,
+                ..file("large.wav", "audio/wav")
+            },
             file("clip.webm", "video/webm"),
             file("song.flac", "audio/flac"),
             file("first.wav", "audio/wav"),

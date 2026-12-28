@@ -3,6 +3,7 @@
 /* The next four chapters share the morning stage and its moving daylight.
    Outside this opt-in the same elements flow normally in document order. */
 [data-motion] :is(.walk, .conversation, .bench, .code) {
+  display: block;
   position: absolute;
   inset: 0;
   z-index: 3;
@@ -70,7 +71,7 @@
   background: #f4f4f4 url("/landing/generated/app/dashboard.webp") 94% 35.04% / 162.6% auto;
   box-shadow: inset 4px 0 #30e6ac;
 }
-[data-motion] :is(.landscape, .cafe, .decision, .bench) {
+[data-motion] :is(.trail-intro, .review-intro, .decision, .bench) {
   display: block;
   position: absolute;
   inset: 0;
@@ -80,14 +81,7 @@
   min-height: 0;
   color: var(--ink);
 }
-[data-motion] .landscape { background: transparent; }
-[data-motion] .landscape::after { display: none; }
-[data-motion] .landscape .scene, [data-motion] .cafe .scene {
-  position: absolute;
-  mask-image: linear-gradient(90deg, transparent 5%, #0002 36%, black 65%);
-}
-[data-motion] .landscape .scene img, [data-motion] .cafe .scene img { height: 100%; object-position: 85% 50%; }
-[data-motion] .landscape :is(small,h2), [data-motion] .decision .choice,
+[data-motion] .trail-intro :is(small,h2), [data-motion] .decision .choice,
 [data-motion] .work-intro, [data-motion] .pair {
   position: absolute;
   left: var(--edge);
@@ -95,11 +89,11 @@
   max-width: 650px;
   margin: 0;
 }
-[data-motion] .landscape small { top: 13svh; color: var(--green); }
-[data-motion] .landscape h2 { top: 19svh; font-size: min(6.1vw, 11svh); }
+[data-motion] .trail-intro small { top: 13svh; color: var(--green); }
+[data-motion] .trail-intro h2 { top: 19svh; font-size: min(6.1vw, 11svh); }
 [data-motion] .choice { top: 50svh; }
 [data-motion] .choice h3 { font-size: min(3.4vw, 6svh); }
-[data-motion] :is(.choice,.work-intro,.cafe,.voice-intro) p { font-size: min(1.65vw, 2.55svh, 24px); margin-top: 2svh; }
+[data-motion] :is(.choice,.work-intro,.review-intro,.voice-intro) p { font-size: min(1.65vw, 2.55svh, 24px); margin-top: 2svh; }
 [data-motion] .answer {
   position: absolute;
   margin: 0;
@@ -198,13 +192,12 @@
   transform: translateY(var(--console));
 }
 
-/* Read the change at full width after the café passes behind it. */
-[data-motion] .cafe > div { margin: 0; width: 86%; position: absolute; left: 7%; top: 6svh; }
-[data-motion] .cafe small { margin-bottom: 1svh; }
-[data-motion] .cafe h2 { font-size: min(4.2vw, 6svh); }
-[data-motion] .cafe p { position: absolute; left: 49%; top: 0; max-width: 31em; margin: 0; }
+/* The review takes the place of the workspace on the same glass surface. */
+[data-motion] .review-intro > div { display: block; margin: 0; width: 86%; position: absolute; left: 7%; top: 6svh; }
+[data-motion] .review-intro small { margin-bottom: 1svh; }
+[data-motion] .review-intro h2 { font-size: min(4.2vw, 6svh); }
+[data-motion] .review-intro p { position: absolute; left: 49%; top: 0; max-width: 31em; margin: 0; }
 [data-motion] .code { background: linear-gradient(#fff, #f6fcffff 17%, #f5faff44 55%, transparent); }
-[data-motion] .cafe .scene { mask-image: linear-gradient(transparent 9%, black 41%); }
 [data-motion] .changes {
   position: absolute;
   margin: 0;
@@ -244,21 +237,19 @@
     aspect-ratio: 5.67;
   }
   .route-row::after { background-image: url("/landing/generated/app/dashboard-phone.webp"); background-size: 112.75% auto; background-position: 50% 41.7%; }
-  [data-motion] :is(.landscape, .cafe) .scene { mask-image: linear-gradient(transparent 16%, black 47%); }
-  [data-motion] :is(.landscape, .cafe) .scene img { object-position: center; }
-  [data-motion] .landscape small { top: 3svh; }
-  [data-motion] .landscape h2, [data-motion] .cafe > div, [data-motion] .decision .choice, [data-motion] .work-intro {
+  [data-motion] .trail-intro small { top: 3svh; }
+  [data-motion] .trail-intro h2, [data-motion] .review-intro > div, [data-motion] .decision .choice, [data-motion] .work-intro {
     width: 88vw;
     left: 6vw;
     top: 3svh;
   }
-  [data-motion] .landscape h2 { top: 6.5svh; }
-  [data-motion] :is(.landscape,.voice-intro,.work-intro,.cafe) h2 { font-size: min(8.2vw, 4.5svh); }
-  [data-motion] .landscape br { display: none; }
-  [data-motion] .landscape h2 { font-size: min(7.7vw, 4.2svh); }
+  [data-motion] .trail-intro h2 { top: 6.5svh; }
+  [data-motion] :is(.trail-intro,.voice-intro,.work-intro,.review-intro) h2 { font-size: min(8.2vw, 4.5svh); }
+  [data-motion] .trail-intro br { display: none; }
+  [data-motion] .trail-intro h2 { font-size: min(7.7vw, 4.2svh); }
   [data-motion] .decision .choice { top: 13svh; }
   [data-motion] .choice h3 { font-size: min(5.7vw, 3svh); }
-  [data-motion] :is(.choice,.work-intro,.cafe,.voice-intro) p {
+  [data-motion] :is(.choice,.work-intro,.review-intro,.voice-intro) p {
     font-size: min(4vw, 1.97svh);
     line-height: 1.4;
     max-width: none;

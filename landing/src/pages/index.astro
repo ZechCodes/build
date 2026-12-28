@@ -4,7 +4,6 @@ import "../styles/landing.css";
 import "../styles/journey.css";
 import Sequence from "../components/Sequence.astro";
 import Morning from "../components/Morning.astro";
-import Scene from "../components/Scene.astro";
 import Day from "../components/Day.astro";
 import Capture from "../components/Capture.astro";
 import claude from "../../../spa/src/assets/harnesses/claude.svg?raw";
@@ -84,8 +83,7 @@ const repositoryTitle = "Build’s source code on GitHub";
 
           <div class="route-row" aria-hidden="true"></div>
           <section class="walk" aria-labelledby="away">
-            <div class="landscape">
-              <Scene name="walk" />
+            <div class="trail-intro">
               <small>On the trail</small>
               <h2 id="away">A question <br />on the way.</h2>
             </div>
@@ -139,10 +137,9 @@ const repositoryTitle = "Build’s source code on GitHub";
           </section>
 
           <section class="code" aria-labelledby="review">
-            <div class="cafe">
-              <Scene name="cafe" />
+            <div class="review-intro">
               <div>
-                <small>At the café</small>
+                <small>Code review</small>
                 <h2 id="review">Read the diff.<br />Merge the change.</h2>
                 <p>Check that the saved map loads first. Comment on a line, request changes or approve the revision. Merge it into main when you’re ready.</p>
               </div>

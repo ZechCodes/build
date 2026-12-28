@@ -17,9 +17,8 @@ From this directory, use FFmpeg and ffprobe with 1920 × 1080, 24 fps masters.
 Keep the inputs outside `public/`. Choose one command.
 
 - `nice -n 10 ./encode-day.sh desk.mp4 walk.mp4 cafe.mp4` joins the complete
-  clips in order and refreshes the walk and café stills used further down.
-- `nice -n 10 ./encode-day.sh film.mp4` uses the finished edit as supplied and
-  keeps those two sections unchanged.
+  clips in order.
+- `nice -n 10 ./encode-day.sh film.mp4` uses the finished edit as supplied.
 
 Both commands overwrite the two silent H.264 films and their WebP posters
 in `public/`. Desktop uses the whole frame at 1440 × 810. The 6:7 phone

@@ -79,7 +79,7 @@ function camera() {
   count.className = "active-count";
   count.setAttribute("aria-hidden", "true");
   dashboard.append(taskList, count);
-  let w, h, phone, start, travel, endX, endY, rowHeight, previous;
+  let w, h, phone, start, travel, endY, rowHeight, previous;
 
   function measure() {
     previous = undefined;
@@ -88,13 +88,11 @@ function camera() {
     phone = w <= 760;
     start = scrollY + scene.getBoundingClientRect().top;
     travel = h * 2.1;
-    // Anchors from the 1290x780 and 390x650 captures, before projection.
-    const width = dashboard.offsetWidth;
+    // Anchors from the desktop Tasks crop and the 390 × 650 phone capture.
     const height = dashboard.offsetHeight;
     const top = find(".tasks").offsetTop + find(".tasks .screens").offsetTop;
-    endX = phone ? 0 : (width / w) * .17;
-    endY = (top + height * (phone ? .425 : .362)) / h - .5;
-    rowHeight = height * (phone ? .094 : .078) / h;
+    endY = (top + height * (phone ? .425 : 282 / 538)) / h - .5;
+    rowHeight = height * (phone ? .094 : 61 / 538) / h;
   }
 
   function pose(el, x, y, scale, yaw, pitch, roll, opacity) {
@@ -151,7 +149,7 @@ function camera() {
       const alpha = ease(p, .28 + i * .074, .38 + i * .074) * (1 - ease(arrivals[i], .56, .95));
       // Keep the second sheet below the first until that row is inside Tasks.
       const clearance = i * (phone ? .09 : .12) * ease(p, .65, .79) * (1 - ease(p, .87, .94));
-      pose(el, x * (1 - dock) + endX * dock, y * (1 - dock) + (endY + rowHeight * i) * dock + clearance,
+      pose(el, x * (1 - dock), y * (1 - dock) + (endY + rowHeight * i) * dock + clearance,
         scale * (1 - dock) + (phone ? .88 : .52) * dock,
         sign * (60 * (1 - open) - 25 * Math.sin(dock * Math.PI)), sign * 38 * (1 - open) + arrivals[i] * 83,
         sign * (10 * (1 - open) - 6 * Math.sin(dock * Math.PI)), alpha);

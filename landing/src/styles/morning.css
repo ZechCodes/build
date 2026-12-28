@@ -189,9 +189,9 @@
 }
 [data-motion] .overview::before { inset: 0; opacity: var(--heading); background: linear-gradient(#fff 0%, #f5faffec 14%, transparent 35%); }
 [data-motion] .overview > :is(h2,p), [data-motion] .tasks .steps { opacity: var(--heading); }
-[data-motion] .overview > :is(h2,p), [data-motion] .tasks { width: min(87vw, 126svh, 1600px); }
+[data-motion] .overview > :is(h2,p), [data-motion] .tasks { width: min(87vw, 118svh, 1600px); }
 [data-motion] .overview h2 { font-size: min(3.4vw, 5svh); }
-[data-motion] .overview p { font-size: min(1.32vw, 1.94svh); margin-top: 1svh; max-width: none; padding-right: 26vw; color: #13252b; }
+[data-motion] .overview p { font-size: min(1.32vw, 1.94svh); margin-top: 1svh; max-width: none; padding-right: min(32vw, 310px); color: #13252b; }
 [data-motion] .tasks { position: relative; max-width: none; margin: 4svh 0 0; }
 [data-motion] .tasks .steps { position: absolute; bottom: 100%; right: 0; margin-bottom: 5svh; }
 [data-motion] .steps label:not(:has(:checked)) { background: #fff; }
@@ -281,6 +281,18 @@
 }
 /* Reveal the real rows in order, with the rest of the list pushed down.
    Each layer samples the same already-loaded dashboard as the picture. */
+/* Focus both desktop frames on the same Tasks pane (x449, y0).
+   Enlarge still opens the full 1290 × 780 app. The moving rows share
+   the crop so their original capture coordinates remain valid. */
+@media (min-width: 761px) {
+  .tasks .capture { position: relative; aspect-ratio: 841 / 538; }
+  .tasks .capture picture, .tasks .task-list {
+    position: absolute;
+    inset: 0 0 auto auto;
+    width: calc(100% * 1290 / 841);
+    aspect-ratio: 1290 / 780;
+  }
+}
 .dashboard { position: relative; container-type: inline-size; }
 .task-list, .task-list div { position: absolute; inset: 0; }
 .task-list {
@@ -299,14 +311,14 @@
   position: absolute;
   display: grid;
   place-items: center;
-  top: 24.94%;
-  left: 50.32%;
-  width: 1.3cqw;
-  height: 1.3cqw;
+  top: calc(100% * 194 / 538);
+  left: calc(100% * 200 / 841);
+  width: 2cqw;
+  height: 2cqw;
   border-radius: 50%;
   background: #f4f4f4;
   color: #666;
-  font: 400 .93cqw/1 Inter, sans-serif;
+  font: 400 1.43cqw/1 Inter, sans-serif;
   translate: -50% -50%;
 }
 @media (max-width: 760px) {

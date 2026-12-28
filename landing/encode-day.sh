@@ -40,10 +40,3 @@ encode day "$desktop" 23
 encode day-phone "$phone" 25
 still "$1" "$desktop" day
 still "$1" "$phone" day-phone
-if [[ $# == 1 ]]; then
-  exit 0
-fi
-still "$2" scale=1920:1080 walk
-still "$2" "$phone" walk-phone
-still "$3" scale=1440:810 cafe
-still "$3" "$phone" cafe-phone

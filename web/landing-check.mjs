@@ -50,11 +50,6 @@ async function checkLayout(page, width) {
   if (width <= 1920) assert.ok(Math.abs(frame.x + frame.width - width) < 1);
   assert.ok(frame.width <= 1440);
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
-  if (phone && !await page.locator(".dispatch[data-motion]").count()) {
-    const scene = await page.locator(".cafe .scene").boundingBox();
-    const buttons = await page.locator(".changes .steps").boundingBox();
-    assert.ok(buttons.y > scene.y + scene.height, "review controls clear the café picture");
-  }
   for (const pane of ["dashboard", "dashboard-review", "editor", "terminal", "review", "commented", "merged"]) {
     const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
@@ -154,7 +149,7 @@ async function checkOutputStability(page) {
     const entries = [];
     const observer = new PerformanceObserver(list => entries.push(...list.getEntries()));
     observer.observe({ type: "layout-shift" });
-    for (const [start, end] of [[5.99, 6.58], [8.96, 9.58]]) {
+    for (const [start, end] of [[5.99, 6.58], [8.25, 9.32]]) {
       for (let p = start; p < end; p += .025) {
         scrollTo(0, top + (2.1 + p) * height);
         await new Promise(requestAnimationFrame);
@@ -172,9 +167,9 @@ async function checkJourney(page, width) {
   if (width === 390 || width === 1440) await checkOutputStability(page);
   const height = viewport(width).height;
   for (const [at, name] of [
-    [0, "dashboard"], [1.75, "alerts"], [2.15, "selected"], [2.67, "answered"],
+    [0, "dashboard"], [1.3, "alerts"], [2.15, "selected"], [2.67, "answered"],
     [4.4, "voice"], [5.6, "editor"], [6.6, "terminal"], [7.16, "devices"],
-    [9.57, "review"], [10, "commented"], [10.8, "merged"], [2.15, "selected"],
+    [9.4, "review"], [10, "commented"], [10.8, "merged"], [2.15, "selected"],
   ]) {
     await visit(page, at);
     const link = page.locator(".capture." + name);
@@ -182,6 +177,16 @@ async function checkJourney(page, width) {
     const box = await link.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
       name + " fits the reading position at " + width);
+    if (name === "dashboard" && width === 1440) {
+      for (const image of await page.locator(".tasks img").all()) {
+        const bounds = await image.boundingBox();
+        // The source has 12px titles at 1290px. Keep them at least 15px
+        // while retaining the #208 review row through source y=536.
+        const scale = bounds.width / 1290;
+        assert.ok(12 * scale >= 15, "readable task titles on desktop");
+        assert.ok(bounds.y + 536 * scale <= box.y + box.height + 1);
+      }
+    }
     if (name === "editor" && width > 760) {
       const copy = await page.locator(".work-intro").boundingBox();
       assert.ok(copy.x + copy.width < box.x, "keep workspace copy clear of the editor");

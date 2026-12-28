@@ -42,11 +42,11 @@ export function journey(scene, signal, jump) {
   // Keep manual radio choices. Keyboard focus can always reach a pane that
   // isn't currently in view, including each capture's full-resolution link.
   const stops = [
-    [find(".answer"), 1.65, 2.78, 1.75],
+    [find(".answer"), 1.2, 2.78, 1.32],
     [find(".voice"), 3.5, 4.76, 4.55],
     [find(".workspace"), 5.45, 6.8, 5.65],
     [find(".devices"), 7, 7.35, 7.16],
-    [find(".changes"), 8.98, 10.97, 9.57],
+    [find(".changes"), 8.22, 10.97, 9.4],
   ];
   const manual = new Set();
   function takeControl(event) {
@@ -80,37 +80,35 @@ export function journey(scene, signal, jump) {
     const top = find(".tasks").offsetTop + find(".tasks .screens").offsetTop;
     // The #208 row in the two native Tasks layouts.
     origin = {
-      x: phone ? 0 : panel.offsetWidth * .17,
-      y: top + panel.offsetHeight * (phone ? .425 : .362) - stage.clientHeight / 2,
-      scale: panel.offsetWidth * (phone ? .887 : .615) / row.offsetWidth,
+      y: top + panel.offsetHeight * (phone ? .425 : 282 / 538) - stage.clientHeight / 2,
+      scale: panel.offsetWidth * (phone ? .887 : 795 / 841) / row.offsetWidth,
     };
   }
 
   function trail(p) {
-    const lift = ease(p, .16, .84);
-    const open = ease(p, 1, 1.64);
+    const lift = ease(p, .16, .95);
+    const open = ease(p, .63, 1.2);
     const leave = ease(p, 2.77, 3.41);
-    const x = origin.x * (1 - lift) + (phone ? 0 : stage.clientWidth * lift * (.46 * open - .23));
-    const y = origin.y * (1 - lift) + stage.clientHeight * lift * (phone ? .34 - open * .46 : .215 - open * .47);
-    paint(row, `translate3d(${x}px,${y}px,0) scale(${origin.scale * (1 - lift) + lift * (1 - .24 * open)})`,
-      ease(p, .13, .19) * (1 - ease(p, 1.21, 1.48)));
-    paint(find(".landscape .scene"), `scale(${1.12 - .12 * lift + .28 * open})`, 1 - open);
-    paint(find(".landscape h2"), `translateY(${(1 - lift) * 60}%)`, lift);
+    // Lift #208 from its actual row to the top of the question pane.
+    const x = phone ? 0 : stage.clientWidth * .23 * lift;
+    const y = origin.y * (1 - lift) + stage.clientHeight * (phone ? -.025 : -.24) * lift;
+    paint(row, `translate3d(${x}px,${y}px,0) scale(${origin.scale * (1 - lift) + lift})`,
+      ease(p, .13, .19) * (1 - ease(p, .76, .98)));
+    paint(find(".trail-intro h2"), `translateY(${(1 - lift) * 60}%)`, lift);
     paint(find(".choice"), `translateY(${(1 - open) * 60}%)`, open);
-    paint(walk, `translateY(${-55 * leave}%)`, ease(p, .46, .78) * (1 - ease(p, 2.77, 3.15)));
+    paint(walk, `translateY(${-55 * leave}%)`, ease(p, .43, .79) * (1 - ease(p, 2.77, 3.15)));
     const answer = find(".answer");
     paint(answer, `translateY(${(1 - open) * 10}%) scale(${.72 + .28 * open - .55 * leave})`,
-      ease(p, 1.24, 1.56));
-    const reveal = ease(p, 1.24, 1.63);
-    find(".answer .screens").style.clipPath = reveal === 1 ? "" : `inset(-6% -10% ${100 - 106 * reveal}% round 14px)`;
-    select(".answer", p < 1.97 ? 0 : p < 2.39 ? 1 : 2);
-    const send = p > 2.13;
-    const tap = send ? ramp(p, 2.21, 2.49) : ramp(p, 1.8, 2.09);
+      ease(p, .78, 1.05));
+    find(".answer .screens").style.clipPath = open === 1 ? "" : `inset(-6% -10% ${100 - 106 * open}% round 14px)`;
+    select(".answer", p < 1.75 ? 0 : p < 2.26 ? 1 : 2);
+    const send = p > 1.98;
+    const tap = send ? ramp(p, 2.07, 2.36) : ramp(p, 1.57, 1.89);
     answer.style.setProperty("--tap-x", send ? "81%" : "20%");
     answer.style.setProperty("--tap-y", send ? "93%" : "73%");
     answer.style.setProperty("--tap", tap);
     answer.style.setProperty("--ring", Math.sin(tap * Math.PI));
-    answer.style.setProperty("--sent", ease(p, 2.39, 2.56));
+    answer.style.setProperty("--sent", ease(p, 2.26, 2.48));
   }
 
   // The sent answer ripples out into the microphone's waveform.
@@ -174,15 +172,14 @@ export function journey(scene, signal, jump) {
 
   function review(p) {
     const arrive = ease(p, 7.35, 8.07);
-    const read = ease(p, 8.23, 8.97);
+    const read = ease(p, 7.52, 8.22);
     const merge = ease(p, 10.24, 10.67);
     paint(code, `translateX(${100 * (1 - arrive)}%)`, 1);
-    paint(find(".cafe .scene"), `translateY(${-38 * read}%) scale(${1.15 - .15 * arrive})`, 1 - read);
     const group = find(".changes");
-    paint(group, `translateY(${(1 - read) * 90}%)`, read);
+    paint(group, `translateY(${(1 - read) * 16}%) scale(${.83 + .17 * read})`);
     // Draw the saved-map hunk one whole line at a time, then expand the
     // comment at line 18. These bounds belong to the current review captures.
-    const lines = Math.floor(7 * ramp(p, 8.97, 9.52));
+    const lines = Math.floor(7 * ramp(p, 8.25, 9.3));
     group.style.setProperty("--diff", (phone ? 49.9 + lines * 4.035 : 34.45 + lines * 5) + "%");
     select(".changes", p < 9.71 ? 0 : p < 10.24 ? 1 : 2);
     group.style.setProperty("--comment", ease(p, 9.71, 9.91));

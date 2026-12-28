@@ -24,15 +24,24 @@ function headingMarkup({ title, target, recipient, choices }) {
   return `<h3 id="voice-action-title">${esc(title)}</h3>${subtitle}`;
 }
 
-function contentMarkup({ choices, question, message, answerLabel, taskTitle, detail }) {
+/** Every task a change is for. The list scrolls with the dialog. */
+const statusChangesMarkup = (tasks) => `<ul class="voice-status-changes">${tasks.map(({ title, from }) =>
+  `<li><span>${esc(title)}</span><span class="sub">${esc(from)}</span></li>`).join("")}</ul>`;
+
+function contentMarkup({ choices, statusChanges, detail, ...plan }) {
   if (choices) return `<div class="voice-destinations">${choices.map(choiceMarkup).join("")}</div>`;
+  const details = detail ? `<div class="voice-action-detail">${esc(detail)}</div>` : "";
+  return (statusChanges ? statusChangesMarkup(statusChanges) : wordsMarkup(plan)) + details;
+}
+
+/** What is asked, and the user's own words for it. */
+function wordsMarkup({ question, message, answerLabel, taskTitle }) {
   const request = question ? `<div class="voice-question">${esc(question)}</div>` : "";
   const label = answerLabel ? `<div class="sub voice-answer-label">${esc(answerLabel)}</div>` : "";
   const heading = taskTitle ? `<strong>${esc(taskTitle)}</strong>` : "";
   const text = message ? `<div class="voice-action-text">${esc(message)}</div>` : "";
-  const details = detail ? `<div class="voice-action-detail">${esc(detail)}</div>` : "";
   const outgoing = heading || text ? `<div class="thread-body voice-outgoing">${heading}${text}</div>` : "";
-  return request + label + outgoing + details;
+  return request + label + outgoing;
 }
 
 function actionMarkup(plan) {

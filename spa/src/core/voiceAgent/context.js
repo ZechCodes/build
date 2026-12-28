@@ -30,6 +30,9 @@ const POINTED_AT = Object.freeze({
 const pointedAt = Object.entries(POINTED_AT);
 const projectKeyOf = ({ deviceId, projectId }) => projectId ? deviceKey(deviceId, projectId) : null;
 
+/** "This task" is told apart only for a change. Reading another task is harmless. */
+const openTaskKey = ({ deviceId, projectId, taskId } = App.route ?? {}) => taskId ? JSON.stringify([deviceId, projectId, taskId]) : null;
+
 const deviceOf = (row) => row.deviceId ?? row.target?.deviceId;
 
 export function voiceDevices(settings) {
@@ -98,7 +101,8 @@ export function createVoiceContext() {
   let feed = {};
   let revision = 1;
   let route = App.route;
-  const histories = pointedAt.map(([kind, { openKey }]) => [kind, createOpenHistory(openKey)]);
+  const histories = [...pointedAt.map(([kind, { openKey }]) => [kind, createOpenHistory(openKey)]),
+    ["tasks", createOpenHistory(() => openTaskKey())]];
   const moved = () => { revision += 1; route = App.route; histories.forEach(([, history]) => history.note()); };
   const stopFeed = subscribeFeed((value) => { feed = value; });
   const stopView = App.viewingContext.subscribe(moved);
@@ -172,6 +176,11 @@ export function openWhileSpeaking(sources, openSince) {
   }
   return { open, unsure };
 }
+
+/** The tasks "this task" could mean once another was opened while the user
+ * spoke, and otherwise nothing. */
+export const tasksOpenWhileSpeaking = (sources, { tasks: { changed, keys } }) =>
+  changed ? sources.tasks.filter(({ target }) => keys.includes(openTaskKey(target))) : null;
 
 /** What the model hears when it cannot be told which one is meant. */
 function unsureContext(unsure, describe) {

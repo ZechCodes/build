@@ -26,9 +26,10 @@ function environmentRow(row, device) {
 }
 
 const worker = (deviceId, projectId, id) => JSON.stringify([deviceId, projectId, id]);
-const assigneeOf = ({ project, task: { assignee } }) => assignee
+/** Who has a task, to compare with `workersOf` an agent. */
+export const assigneeOf = ({ project, task: { assignee } }) => assignee
   && worker(project.deviceId, project.id, assignee.agent_id ?? assignee.kind);
-const workersOf = ({ target }) => [target.agentId, target.projectAgent && "project_agent"].filter(Boolean)
+export const workersOf = ({ target }) => [target.agentId, target.projectAgent && "project_agent"].filter(Boolean)
   .map((id) => worker(target.deviceId, target.projectId, id));
 
 /** Unfinished tasks by who has them, started ones first. */

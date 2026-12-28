@@ -76,7 +76,7 @@ async function reopenThenMove(call, task, status, onReopened) {
   const reopened = await call("tasks.reopen", { task_id: task.id });
   const reopenedStatus = reopened?.task?.status ?? task.status;
   onReopened?.(reopenedStatus);
-  if (reopenedStatus !== status) return call("tasks.update", moveParams(task.id, status));
+  return reopenedStatus === status ? reopened : call("tasks.update", moveParams(task.id, status));
 }
 
 /**

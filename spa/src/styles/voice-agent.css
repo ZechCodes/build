@@ -169,7 +169,7 @@ body:has(#voice-desktop:not([hidden]) .voice-ignored:not([hidden])) #notices { -
 .voice-agent-identity .sub { display:block; font-weight:400; }
 .voice-agent-identity .rail-harness-icon, .voice-agent-identity .rail-harness-icon svg { width:28px; height:28px; }
 .voice-agent-name, .voice-action-preview .sub, .voice-outgoing, .voice-question,
-.voice-action-detail, .voice-destinations .btn { white-space:pre-wrap; overflow-wrap:anywhere; }
+.voice-action-detail, .voice-status-changes, .voice-destinations .btn { white-space:pre-wrap; overflow-wrap:anywhere; }
 .voice-outgoing {
   margin-top:12px; padding:10px 12px; border-radius:9px;
   background:color-mix(in srgb, var(--mint) 12%, var(--chat));
@@ -178,5 +178,8 @@ body:has(#voice-desktop:not([hidden]) .voice-ignored:not([hidden])) #notices { -
 .voice-action-preview .voice-action-note { margin-top:8px; font-size:12px; }
 .voice-question, .voice-answer-label, .voice-action-detail { margin-top:12px; }
 .voice-answer-label + .voice-outgoing { margin-top:4px; }
+.voice-status-changes { margin:12px 0 0; padding:0; list-style:none; }
+.voice-status-changes li { display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-top:1px solid var(--line); }
+.voice-status-changes .sub { flex:none; max-width:40%; }
 .voice-destinations { display:grid; gap:6px; margin-top:10px; padding:4px; }
 .voice-destinations .btn { text-align:left; }

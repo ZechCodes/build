@@ -2080,13 +2080,27 @@ and device a task was filed in as `filed_in`, and says when a task was filed
 without a description. A saved draft or an unknown result
 names them as `project` and `device`, because nothing is known to be filed.
 
+`change_task_status` moves one `task`, or every task of a project that fits a
+`status` and an `agent`. The model gives only that description. `statusChange.js`
+works out the tasks from the cached list, so the model can't add one. All parts
+of a description are needed (`project` may be left out with a single agent),
+because one left out would fit more tasks than the user meant. A model whose user
+really named none says `unfinished` or `anyone`. Under Ask one dialog lists every
+task with its status now. Each approved task is then read from the cache again
+just before it is sent, and is left alone if it no longer fits. Tasks go through
+the board's own move (`taskStatusMove.js`), four at a time. The answer counts them
+as `changed`, `already_there`, `failed` and `unknown`, and names the last two
+first when there isn't room for all. `changed` needs the bridge's answer to show
+the new status. "This task" follows the rule for the open project
+(`open_task_changed`), and "it" never means the task on screen.
+
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
 the start moves only once 500 ms of new speech has been heard, counting pauses
 shorter than 500 ms as part of it. Until then the older start stands, so a single
 noise after a page change cannot make the new page look like the one that was
 meant. A push-to-talk press moves nothing by itself either: once real speech
-follows it, the start is the press. `openHistory.js` remembers which chat and
-project were open when.
+follows it, the start is the press. `openHistory.js` remembers which chat,
+project and task were open when.
 
 A model can repeat a call without end, so `requestLimits.js` bounds what one
 request may do (`REQUEST_LIMITS`). A request lasts from the user speaking (500 ms
@@ -2102,8 +2116,8 @@ allows:
   makes together are one try, and one that works starts the count again.
   Declining, Hold and an interruption don't count, nor does the first time the
   user has to settle something, such as which of two names was meant.
-- Each change once. `create_task`, `send_instruction`, `answer_request` and
-  `submit_verdict` with the same target and content, ignoring case, blanks and
+- Each change once. `create_task`, `change_task_status`, `send_instruction`,
+  `answer_request` and `submit_verdict` with the same target and content, ignoring case, blanks and
   invisible characters, get `already_done` and the first result, or `unknown` if
   the first outcome is unknown. A repeat counts as a refusal. A change that
   failed can be tried again.

@@ -194,8 +194,8 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
-  const call = (name, args = {}, controls = room && { fit: async (packed) => packed(room) }) =>
-    ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() }, steadyCall(controls));
+  const call = (name, args = {}, controls = room && { fit: async (packed) => packed(room) }, heard = {}) =>
+    ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now(), ...heard }, steadyCall(controls));
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };
   call.heard = () => ({ heardAt });

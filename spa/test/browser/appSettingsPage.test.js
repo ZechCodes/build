@@ -409,7 +409,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     expect(await page.evaluate(() => window.__layoutModules.controller.voiceController.state().canStart)).toBe(false);
     await device.selectOption("workstation");
     await model.getByRole("option", { name: "EdgeIn-Omni-2B-INT8" }).waitFor({ state: "attached" });
-    const rows = ["Look things up", "Open pages", "Create a task", "Message an agent",
+    const rows = ["Look things up", "Open pages", "Create a task", "Change task status", "Message an agent",
       "Answer an approval request", "Submit a review verdict"];
     for (const [index, label] of rows.entries()) {
       const select = page.getByLabel(label, { exact: true });

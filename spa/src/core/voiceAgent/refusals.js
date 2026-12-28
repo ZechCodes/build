@@ -25,6 +25,13 @@ const REASONS = Object.freeze({
   review_other_verdict_unknown: ({ first, asked }) => `Voice already tried to send "${first}" for this request and its outcome is unknown. "${asked}" was not sent. Ask the user to check the review.`,
   review_verdict_refused: (reason) => `Build refused that verdict: ${reason}`,
   part_not_heard: () => "Build missed part of what the user said, so nothing was changed. Ask them to say all of it again. Don't offer to carry it out.",
+  tasks_not_described: (missing) => `Nothing was changed. The call has to say which tasks. Missing: ${missing}. Use only what the user said.`,
+  task_list_not_loaded: (project) => `Build has not loaded the tasks of ${project} yet, so nothing was changed.`,
+  no_task_fits: ({ description, there, to }) => `Nothing was changed. There are no ${description}.${there ? ` ${there} there already ${there === 1 ? "is" : "are"} ${to}.` : ""}`,
+  task_is_not_that: (task) => `Nothing was changed. ${task} is not what was asked for: its status or who has it is different.`,
+  open_task_changed: () => "The open task changed after the user began speaking, so nothing was changed. Ask which task they mean, then use its ID.",
+  status_device_away: (device) => `${device} is not connected just now, so nothing was changed.`,
+  status_not_changed: (reason) => `Nothing was changed. ${reason}`,
   not_the_latest_revision: (latest) => `The latest is revision ${latest}, so no verdict was submitted.`,
 });
 

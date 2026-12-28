@@ -8,7 +8,7 @@ import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
 import { notifyError, notifySuccess, notifyUnsettled } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
-import { createVoiceContext, openWhileSpeaking, voiceDeviceName } from "./context.js";
+import { createVoiceContext, openWhileSpeaking, tasksOpenWhileSpeaking, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
 import { displayText } from "./displayText.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
@@ -20,6 +20,8 @@ import { createVoicePolicy } from "./policy.js";
 import { stopSummary } from "./stopSummary.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
+import { statusChangePlan } from "./statusChange.js";
+import { notifyStatusChange } from "./statusChangeResult.js";
 import { startingMap } from "./startingMap.js";
 import { voiceTargetIds } from "./targetIds.js";
 import { createVoiceConfirmations } from "./toolPreview.js";
@@ -31,10 +33,11 @@ const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL
     const found = directory.resolve(args.project, ["projects"], { orOpen: true, live: true });
     return found.row ? taskFilingPlan(args, found.row, directory, lifetime, account, filings) : directory.refuse(found);
   },
+  change_task_status: statusChangePlan,
 };
 const definitions = new Map(VOICE_TOOLS.map((tool) => [tool.name, tool]));
 const withTasks = new Set(["get_context", "list_agents", "find_tasks", "status", "read_task",
-  "read_review", "list_requests", "navigate", "open_request", "answer_request", "submit_verdict"]);
+  "read_review", "list_requests", "navigate", "open_request", "answer_request", "submit_verdict", "change_task_status"]);
 
 const TARGET_KINDS = Object.freeze(["projects", "workspaces", "tasks", "agents"]);
 /** Kinds whose whole list has a place in the refusal when no name matches. */
@@ -65,7 +68,8 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
     alerts: found.alerts, taskLists: found.taskLists, lifetime });
   const describe = (row) => publicRow(row, ids);
   const describeWhole = (row) => publicRow(row, ids, wholeRequest);
-  const { open: onScreen, unsure } = openWhileSpeaking(info.sources, context.openSince(lifetime.spokenSince));
+  const openSince = context.openSince(lifetime.spokenSince);
+  const { open: onScreen, unsure } = openWhileSpeaking(info.sources, openSince);
   const namesOf = (...kinds) => kinds.flatMap((kind) => info.sources[kind]).map(({ name }) => name);
   const named = { places: namesOf("projects", "devices"), rooms: namesOf("environments", "workspaces") };
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
@@ -88,7 +92,7 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
 
   /** "This agent" has to be said. Nothing else about the screen says who a
    * message is for. */
-  const addressee = (value) => resolve(value, ["agents"], { orOpen: pointedKinds(value, ["agents"]).length > 0 });
+  const addressee = (value, options) => resolve(value, ["agents"], { ...options, orOpen: pointedKinds(value, ["agents"]).length > 0 });
 
   /** `whole` choices are requests the user has to hear in full. */
   function refuse({ kinds, rows, whole, ...found }) {
@@ -117,7 +121,13 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
     return selectRows(next, TARGET_KINDS, remembered).find((row) => sameVoiceTarget(expected, row));
   }
 
-  return { ...info, ...requests, onScreen, unsure, scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
+  async function currentTasks({ deviceId, id }) {
+    const { taskLists } = await context.directory(settings, { tasks: true });
+    return taskLists.find(({ project }) => project.deviceId === deviceId && project.id === id)?.tasks ?? [];
+  }
+
+  return { ...info, ...requests, onScreen, unsure, openTasks: tasksOpenWhileSpeaking(info.sources, openSince), currentTasks,
+    scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open",
       choices: found.choices }, { ...lifetime, policyRevision: settings.revision }) : null,
@@ -143,6 +153,8 @@ function report(plan, result) {
     notifyError(`Voice action could not finish · ${plan.target}`, result.hint ?? failureText[result.error]);
   } else if (result.status === "filed") {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
+  } else if (result.status === "status_changed") {
+    notifyStatusChange(plan.target, result);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {
     notifyError(OUTCOME_UNKNOWN, plan.target);
   } else if (resultText[result.status] && plan.reportDone !== false) {

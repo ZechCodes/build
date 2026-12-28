@@ -55,8 +55,10 @@ class StatusAsksTest(unittest.TestCase):
     def test_two_different_changes_are_not_mixed_up(self):
         self.not_done("Close task 62 and move task 63 to in review.", "Close Mira's tasks and move Photo sorter's to ready.")
 
-    def test_tasks_that_were_heard_as_tests(self):
-        self.reads({"Close all tests for Mira in Pear.": {"to": "Closed", "agent": "Mira", "project": "Pear"}})
+    def test_words_that_were_heard_wrongly(self):
+        self.reads({"Close all tests for Mira in Pear.": {"to": "Closed", "agent": "Mira", "project": "Pear"},
+                    "Move this task to an review.": {"to": "In review", "tasks": ("this task",)},
+                    "Close all tasks in Pear that are an review.": {"to": "Closed", "status": "In review", "project": "Pear"}})
 
 
 if __name__ == "__main__": unittest.main()

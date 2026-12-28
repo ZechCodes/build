@@ -4,7 +4,7 @@ import re
 from tells import LEAD, in_line
 
 CLOSED, DONE, REVIEW, PROGRESS, BACKLOG, READY = "Closed", "Done", "In review", "In progress", "Backlog", "Ready"
-STATUSES = {CLOSED: r"closed|cancell?ed", DONE: r"done|finished|completed?(?! (?:set|list|lot))", REVIEW: r"(?:in |under )?review|being reviewed",
+STATUSES = {CLOSED: r"closed|cancell?ed", DONE: r"done|finished|completed?(?! (?:set|list|lot))", REVIEW: r"(?:in |an |under )?review|being reviewed",
             PROGRESS: r"(?:in[ -])?progress|being worked on|under ?way", BACKLOG: r"backlog", READY: r"ready(?! for| to)"}
 STATUS = rf"(?:the )?(?:{'|'.join(STATUSES.values())})(?: column| status| list)?"
 ENDED = rf"{STATUSES[DONE]}|{STATUSES[CLOSED]}"

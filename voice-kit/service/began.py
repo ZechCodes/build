@@ -5,8 +5,9 @@ word a while after the sound of it, and where it is never quiet nothing shows ho
 there was last sound after a silence. If that is before the loss, nothing is sent, and voice asks for all of it again.
 
 That question must not cut a sentence in two, because the rest of "don't send it" would be a request of its own. So voice asks only after a
-pause (`Talk`), and what comes next is new only if there was another pause after it asked (`Began`). Otherwise the user may have been
-talking all the time, so voice waits for their next pause and asks once more.
+pause (`Talk`). If it was certainly quiet then, what comes next is new once there was another pause after it asked (`Began`). Otherwise the
+user may have been talking all the time, so voice waits for their next pause and asks once more. And if the pause itself may be a wrong
+guess, `asks_again.py` listens to nothing until the question is over.
 """
 import collections, math, time
 
@@ -18,46 +19,66 @@ ABOVE = 1.25  # What is this many times as loud as the room may be a voice.
 PAUSE = 1.0   # Seconds after the question in which there was no voice, so that nobody was talking when it began.
 SOONEST = .5  # Parakeet's first word comes .7 to .9 seconds after the voice begins, never sooner than this...
 LATEST = 2.5  # ...and hardly ever later than this. A voice that is no louder than the room is only noticed by its words.
+LONGEST = 6.0 # Seconds of knocks, or other sound that comes and goes without any words, after which voice asks anyway.
 
 
 class Talk:
     """Is somebody talking? Both the sound and the words show it, because Parakeet's words come late and a soft voice may be lost in the noise.
-    Sound that is louder than the room counts for as long as it goes on. Without any words it is only noise, and then the room is as loud as that."""
+    Sound that is louder than the room counts for as long as it goes on. Without any words it is only noise, and then the room is as loud as that.
+    This is a guess: the words of a voice may be late. So until the room is as quiet again as before, nothing here is certain."""
 
     def __init__(self):
         self.room = collections.deque(maxlen=ROOM + LAG)   # How loud each block was in which nobody talked.
         self.lately = collections.deque(maxlen=LAG)        # The same of the last blocks, whoever made the sound.
-        self.since = None                                  # When that began, in seconds of sound; None if nobody seems to talk.
-        self.noise_until = -math.inf                       # When it last turned out to be noise, in the same seconds.
-        self.rose_at = self.loud_at = self.words_at = -math.inf
+        self.since = None                                  # When somebody began to talk, in seconds of sound; None if nobody seems to.
+        self.quiet_room = None                             # How loud the room was before something was taken for noise; None if it is so again.
+        self.loud = False                                  # Is it louder than the room?
+        self.began_at = self.rose_at = self.loud_at = self.words_at = -math.inf   # `rose_at`: when it was last as quiet as the room before that.
 
     def hear(self, loud, place):
+        was, self.loud = self.loud, loud > self.above(self.level())
         if not loud: return   # Exact silence comes from a mute or a filter, so it says nothing about the room.
         self.lately.append(loud)
-        if loud > max(SOUND, ABOVE * max(list(self.room)[:-LAG], default=0)): self.rise(place)
-        else: self.room.append(loud)
+        if self.loud: self.rise(place, was)
+        else: self.fall(loud)
 
-    def rise(self, place):
-        self.loud_at = time.monotonic()
-        if self.since is None: self.since, self.rose_at = place, self.loud_at
+    def level(self): return max(list(self.room)[:-LAG], default=0)
+
+    def above(self, level): return max(SOUND, ABOVE * level)
+
+    def rise(self, place, goes_on):
+        self.loud_at = now = time.monotonic()
+        if self.since is None: self.since, self.began_at = place, now
+        elif goes_on: return
+        self.rose_at = now
+
+    def fall(self, loud):
+        self.room.append(loud)
+        if self.quiet_room is not None and max(self.room) <= self.above(self.quiet_room): self.quiet_room = None
 
     def words(self): self.words_at = time.monotonic()
 
-    def goes_on(self, late, quiet, no_words, place):
+    def goes_on(self, late, quiet, no_words):
         """`late`: how many seconds later than usual words come. After `quiet` seconds without words or a voice it is over, or after `no_words`
-        without words, however loud it is."""
+        without words, however loud it is. What comes and goes has as long each time, but not for ever."""
         now = time.monotonic() - late
+        def without_words(since): return now - max(since, self.words_at)
         if now - self.loud_at >= quiet: self.since = None
-        elif self.since is not None and now - max(self.rose_at, self.words_at) >= no_words: self.is_noise(place)
+        elif self.since is not None and (without_words(self.rose_at) >= no_words or without_words(self.began_at) >= LONGEST): self.is_noise()
         return self.since is not None or now - self.words_at < quiet
+
+    def is_quiet(self, late, quiet):
+        """Is it certain that nobody has talked for so long?"""
+        return self.quiet_room is None and time.monotonic() - late - max(self.loud_at, self.words_at) >= quiet
 
     def over(self):
         """So far it was only our own voice."""
         self.since, self.words_at = None, -math.inf
 
-    def is_noise(self, place):
-        self.room.extend([max(self.lately)] * (LAG + 1))
-        self.since, self.noise_until = None, place
+    def is_noise(self):
+        if self.quiet_room is None: self.quiet_room = self.level()
+        self.room.extend([max(self.lately, default=0)] * (LAG + 1))
+        self.since = None
 
 
 class Began:
@@ -65,22 +86,22 @@ class Began:
         self.earliest = self.before = None   # Milliseconds: for the words since the last request was taken, and for those that were taken then.
         self.halved = False                  # May those words be the rest of something that was begun before voice asked again?
         self.asked = None                    # Milliseconds, seconds of sound that Parakeet had been given, and the time, when voice asked again.
-        self.unsure = 0                      # What began as many seconds after that may have been begun before.
+        self.is_over = False                 # Has all that was begun before been dropped already?
 
     @property
     def at(self): return max(1, int(self.earliest or 0))
 
-    def words(self, earliest, place, since=None, noise_until=-math.inf):
+    def words(self, earliest, place, since=None):
         """There are words. Only the first count, which came from the sound up to `place` seconds. `since`: when a voice was first heard, if it
-        still is. `noise_until`: when something was last taken for noise, though these may be the late words of it."""
+        still is."""
         if self.earliest is not None: return
-        self.halved = bool(self.asked) and not self.is_new(place, since, max(self.asked[1], noise_until))
+        self.halved = bool(self.asked) and not self.is_over and not self.is_new(place, since)
         self.earliest = max(earliest, self.asked[0]) if self.asked and not self.halved else earliest
 
-    def is_new(self, place, since, noise_until):
+    def is_new(self, place, since):
         """Did the user begin after voice asked? Words that come too soon after the voice aren't its first."""
-        if since is None or place < since + SOONEST: return place >= noise_until + LATEST
-        return since >= self.asked[1] + self.unsure
+        if since is None or place < since + SOONEST: return place >= self.asked[1] + LATEST
+        return since >= self.asked[1] + PAUSE
 
     def go_on(self):
         """They are the rest of what was taken last."""
@@ -88,9 +109,7 @@ class Began:
 
     def take(self): self.before, self.earliest, self.halved = self.earliest, None, False
 
-    def ask_again(self, milliseconds, place, sure=True):
-        """`sure`: was it quiet then? Noise without words may still have been the user."""
-        self.asked, self.unsure = (milliseconds, place, time.monotonic()), PAUSE if sure else LATEST
+    def ask_again(self, milliseconds, place): self.asked, self.is_over = (milliseconds, place, time.monotonic()), False
 
     def came_late(self, place):
         """Much sound came at once, so some of it may have been said before voice asked."""

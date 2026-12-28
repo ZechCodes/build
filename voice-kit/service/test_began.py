@@ -1,9 +1,9 @@
 """When the user began to speak, at the earliest: `python -m unittest test_began`."""
-import math, unittest
+import unittest
 from unittest import mock
 
 import hearing as H
-from began import LATEST, PAUSE, Began, Talk
+from began import LATEST, LONGEST, PAUSE, Began, Talk
 
 
 class BeganTest(unittest.TestCase):
@@ -21,10 +21,10 @@ class BeganTest(unittest.TestCase):
         self.began.words(-120.5, 2)
         self.assertEqual(self.began.at, 1)
 
-    def halved(self, place, since=None, noise_until=-math.inf):
-        """`place`: the first words. `since`: a voice. Both in seconds after voice asked, like `noise_until`."""
+    def halved(self, place, since=None):
+        """`place`: the first words. `since`: a voice. Both in seconds after voice asked."""
         self.began.take()
-        self.began.words(500, 8 + place, since and 8 + since, 8 + noise_until)
+        self.began.words(500, 8 + place, since and 8 + since)
         self.assertEqual(self.began.at, 500 if self.began.halved else 8000)
         return self.began.halved
 
@@ -36,12 +36,12 @@ class BeganTest(unittest.TestCase):
         self.began.ask_again(8000, 8)
         self.assertEqual([self.halved(LATEST - .04), self.halved(LATEST), self.halved(LATEST - .04, LATEST - .3)], [True, False, True])
 
-    def test_so_are_those_after_noise_that_may_have_been_a_voice(self):
+    def test_everything_is_once_all_from_before_was_dropped(self):
         self.began.ask_again(8000, 8)
-        self.assertEqual([self.halved(4, None, 2), self.halved(4.5, None, 2)], [True, False])
-        self.began.take()
-        self.began.ask_again(8000, 8, sure=False)
-        self.assertEqual([self.halved(LATEST + .6, LATEST - .04), self.halved(LATEST + .7, LATEST)], [True, False])
+        self.began.is_over = True
+        self.assertFalse(self.halved(.8, .1))
+        self.began.ask_again(8000, 8)
+        self.assertTrue(self.halved(.8, .1))
 
     def test_silence_since_then_counts_as_well(self):
         self.began.ask_again(8000, 8)
@@ -63,7 +63,8 @@ class BeganTest(unittest.TestCase):
         ears.start_again.assert_called_once()
         self.assertEqual(hearing.near.kept, [])
 
-    def test_sound_that_came_late_may_be_from_before_voice_asked(self):
+    @mock.patch("began.time.monotonic", return_value=100)   # Real time counts here, so a busy computer must add none.
+    def test_sound_that_came_late_may_be_from_before_voice_asked(self, _):
         ears = mock.Mock(behind=0, span=9)
         hearing = H.Hearing(ears)
         def hear(seconds, loud=b"\x00\x20"): hearing.on_sound(loud * round(seconds * 24_000))
@@ -72,7 +73,8 @@ class BeganTest(unittest.TestCase):
             hearing.take()
             return hearing.began.before
         hear(.04)
-        hearing.ask_again()
+        hearing.talk = Talk()   # That was long ago.
+        self.assertTrue(hearing.ask_again())
         hear(3)
         self.assertLess(say("tell mira to stop"), 0)
         hearing.talk.over()
@@ -87,13 +89,14 @@ class TalkTest(unittest.TestCase):
 
     def talks(self, *louds, late=0, words=()):
         """At which blocks somebody seems to talk. `words`: at which of them there are new ones."""
-        talk, found = Talk(), []
+        talk, found, self.certain = Talk(), [], []
         with mock.patch("began.time.monotonic") as clock:
             for block, loud in enumerate(louds):
                 clock.return_value = 100 + block * .04
                 talk.hear(loud, block * .04)
                 if block in words: talk.words()
-                if talk.goes_on(late, H.QUIET, H.QUIET_WORDS, block * .04): found.append(block)
+                if talk.goes_on(late, H.QUIET, H.QUIET_WORDS): found.append(block)
+                if talk.is_quiet(late, H.QUIET): self.certain.append(block)
         return found
 
     ROOM = [.002] * 200
@@ -116,6 +119,19 @@ class TalkTest(unittest.TestCase):
 
     def test_a_knock_leaves_the_room_as_it_was(self):
         self.assertEqual(self.talks(*self.ROOM, *[.2] * 20, *[.002] * 60, *[.02] * 5)[-5:], list(range(280, 285)))
+
+    def test_each_sound_after_a_silence_has_as_long(self):
+        self.lasts(1.2 + H.QUIET_WORDS, 200, *self.ROOM, *[.1] * 2, *[.002] * 28, *[.1] * 300)
+
+    def test_but_what_comes_and_goes_not_for_ever(self): self.lasts(LONGEST, 200, *self.ROOM, *([.1] * 2 + [.002] * 28) * 10)
+
+    def test_it_is_only_certain_where_the_room_is_as_quiet_as_before(self):
+        self.talks(*self.ROOM, *[.1] * 30, *self.ROOM, words=[220])
+        self.assertEqual(self.certain, [*range(200), *range(229 + 40, 430)])
+        self.talks(*self.ROOM, *[.1] * 100, *self.ROOM)
+        self.assertEqual(self.certain, [*range(200), *range(399, 500)])
+        self.talks(*self.ROOM, *[.1] * 400)
+        self.assertEqual(self.certain, [*range(200)])
 
     def test_exact_silence_does_not_show_how_loud_the_room_is(self):
         self.lasts(H.QUIET_WORDS, 0, *[.03] * 200, *[0] * 200, *[.03] * 5)

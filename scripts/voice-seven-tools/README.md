@@ -38,7 +38,7 @@ In `voice-kit/service`:
   from the user's own words, `raw_text.py` finds what Dory wrote that no user should hear, such as marks of its own or a result it made
   up, `several.py` keeps count of who was told when a message is for several agents, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
   what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,
-  `cut_off.py` tells whether words stop in the middle of a phrase, `began.py` when the user began to speak at the earliest, `lag.py` watches how far Parakeet is behind, and `line.py`
+  `cut_off.py` tells whether words stop in the middle of a phrase, `began.py` when the user began to speak at the earliest, `asks_again.py` asks for all of it again when some was lost, `lag.py` watches how far Parakeet is behind, and `line.py`
   is the bridge's side of the conversation. `near.py` holds back a TV or people further off once it
   knows how loud both are, `far.py` marks words that are too quiet for the user until then, `overheard.py` leaves a request
   alone that has only such words, `echo.py` tells voice's own words
@@ -71,10 +71,23 @@ falling notes, for an app that doesn't. Two rising notes say once, at the start,
 5 seconds behind, what it missed is dropped along with the request it belonged to, and Dory asks for it again. Nothing said before
 that question is used, however late its words come. That question must not cut a sentence in two, because the rest of "don't
 send it" would be a request of its own. So it waits for a pause of 1.6 seconds, in the words and in any sound that is louder than the room
-was before. Afterwards only what begins after another pause counts. If the user may have been talking when the question began, the rest of
-that is dropped and voice asks again after their next pause. Loud sound without any words is taken for noise after 2.2 seconds. Speech
-that is no louder than the room and hasn't given a single word yet can't be noticed, so a question can still cut that in two. The
-conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
+was before. Sound without any words is taken for noise after 2.2 seconds, or after 6 when it comes and goes, like knocking. Whether the user
+is talking stays a guess, so a wrong one must do no harm:
+
+- Was it certainly quiet, with nothing taken for noise since the room was last as quiet? Then what the user begins at least a second after
+  the question began is new. Anything else that they say is dropped, and voice asks again after their next pause.
+- Otherwise nothing is used until the question is over, at least 4.1 seconds have passed since it began, and there were no words for 2.2
+  seconds. If the user was still talking after its end, voice asks once more. What comes after such a pause was heard from its beginning,
+  so it can't be the rest of a sentence that the question cut in two. In a room that is never quiet, an answer during the question is lost.
+- A question that was cut short doesn't count.
+
+Two things can't be noticed:
+
+- Speech so soft that it is no louder than a quiet room and hasn't given a single word yet.
+- A sentence that ends in words of the question while the question is said, such as "say it again". Those are taken for the question's own
+  echo, so the sentence may seem to have stopped earlier than it did.
+
+The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
 reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it
 is doing. If Parakeet, Dory or the voice stops working, the conversation ends. Choosing the mode loads Dory (3.6 GB on the graphics
 card, about 12 seconds), and choosing another one frees it.

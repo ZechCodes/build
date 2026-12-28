@@ -34,6 +34,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `locks/sizes.json` | measured for this folder |
 | `locks/speech-cpu.txt` | made for this folder from the names and checksums on pypi.org and download.pytorch.org |
 | `locks/speech.txt` | made for this folder from the names and checksums on pypi.org and download.pytorch.org |
+| `service/asks_again.py` | written for this folder |
 | `service/began.py` | written for this folder |
 | `service/build_side.py` | moved, then changed |
 | `service/by_ear.py` | moved, unchanged |
@@ -82,6 +83,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/stand_ins.py` | moved, then changed |
 | `service/talk.py` | split out of `front.py` |
 | `service/tells.py` | moved, unchanged |
+| `service/test_asks_again.py` | written for this folder |
 | `service/test_began.py` | written for this folder |
 | `service/test_build_side.py` | moved, then changed |
 | `service/test_by_ear.py` | moved, then changed |

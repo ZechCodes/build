@@ -51,6 +51,16 @@ class Mutes(unittest.TestCase):
         self.assertFalse(self.hearing.closed)
         self.assertAlmostEqual(self.hearing.opened(), 2.0, delta=.05)
 
+    def test_no_sound_was_late_because_of_a_mute(self):
+        self.hearing.told_of_mutes()
+        self.hearing.gate(True)
+        self.hear(*[b"\1\1" * 960] * 50)
+        self.hearing.gate(False)
+        self.now += .8
+        self.hearing.gate(True)
+        self.hear(*[b"\1\1" * 960] * 50)
+        self.assertAlmostEqual(self.hearing.arrival.late(self.hearing.arrival.lead), 0, delta=.05)
+
     def test_sound_shows_that_the_microphone_is_open_whatever_was_told(self):
         self.hearing.told_of_mutes()
         self.hearing.gate(False)

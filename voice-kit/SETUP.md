@@ -61,7 +61,10 @@ a new request up to 4 seconds after the reply, this happened:
   0 of 1,440 times;
 - in steady noise, after any of them: about 60% of the time (1,071 of 1,800). From 4 seconds after the reply it is rare.
 
-It asks only once: said again, the sentence was carried out in all 432 tries in steady noise.
+It asks only once: said again, the sentence was carried out in all 432 tries, 216 in a quiet room and 216 in steady noise.
+
+Sound that comes unevenly, as from a phone on Wi-Fi, is asked about too if you may have begun before the reply. Up to 0.2 seconds of it made
+no difference to ordinary requests from half a second after the reply on: in a quiet room 0 of 768 were asked again.
 
 ## The speech files
 

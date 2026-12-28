@@ -129,6 +129,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_taken.py` | written for this folder |
 | `service/test_tells.py` | moved, then changed |
 | `service/test_unclear.py` | moved, unchanged |
+| `service/test_uneven.py` | written for this folder |
 | `service/test_voice.py` | moved, then changed |
 | `service/test_which.py` | moved, then changed |
 | `service/test_who_has.py` | moved, then changed |

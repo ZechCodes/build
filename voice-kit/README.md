@@ -17,8 +17,9 @@ our own code and a list of the packages that it needs.
 - It never downloads or changes a model, the chat server, llama.cpp or CUDA.
 - It never changes, stops or deletes what it didn't make. The service says its name when it is asked, and the installer leaves everything
   else at that address alone. A unit or registration that somebody replaced stays as it is, and so does any file of yours.
-- It never carries out what follows a "don't" as if the "don't" hadn't been said. Where it can't tell whether your next words belong to one that
-  it has answered, it does nothing and asks for all of it again. SETUP.md says when that happens, and how often ("Your computer").
+- What you had begun to say before it answered your "don't" is never carried out without that "don't". Where it can't tell, it does nothing
+  and asks for all of it again. SETUP.md says when that happens, and how often ("Your computer"). Once it has answered, the "don't" is dealt
+  with: a sentence that you begin after that is a new request and can be carried out.
 - No command interrupts a conversation, and a version that works goes only when another one is known to work, or when you remove the service.
 
 ## Folders
@@ -58,7 +59,8 @@ again, and when sound was lost, the words around the gap never change anything (
 `test_one_text.py` and `test_beside_echo.py` make sure that no request begins behind a word of the user's that was dropped, neither when voice
 asks again nor when its own voice comes back through a loudspeaker.
 `test_every_word.py` gives every word that the user says a place to end up: in a request, or voice has asked for all of it again.
-`test_lone_no.py` hesitates after "don't": the rest is never a request without it.
+`test_lone_no.py` hesitates after "don't": the rest is never a request without it, unless it began after voice's answer. In `test_uneven.py`
+the network cuts the same sound into frames of any size, which come on time, late or many at once.
 
 ## Changing a package
 

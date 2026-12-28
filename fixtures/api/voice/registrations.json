@@ -1,0 +1,42 @@
+{
+  "limits": {
+    "id_pattern": "^[a-z][a-z0-9_-]{0,31}$",
+    "reserved_id": "legacy",
+    "name_pattern": "^[A-Za-z0-9._-](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9._-])?$",
+    "port_min": 1024, "port_max": 65535,
+    "file_bytes": 4096, "registrations": 32, "directory_entries": 128,
+    "directory_mode": "0700", "file_modes": ["0600", "0400"],
+    "owner": "effective_uid", "links": 1
+  },
+  "valid": {
+    "desk": { "version": 1, "name": "Desk voice", "adapter": "edgeinstant", "socket": "/run/user/1000/desk/service.sock" },
+    "lab": { "version": 1, "name": "Desk voice", "adapter": "edgeinstant", "port": 18741 },
+    "legacy": { "enabled": true, "adapter": "edgeinstant", "model": "Synthetic EdgeIn", "port": 18742 }
+  },
+  "invalid": [
+    { "filename": "Bad.json", "reason": "invalid_id" },
+    { "filename": "legacy.json", "reason": "reserved_id" },
+    { "file": { "version": 2, "name": "Desk", "adapter": "edgeinstant", "port": 18741 }, "reason": "unsupported_version" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "other", "port": 18741 }, "reason": "unsupported_adapter" },
+    { "file": { "version": 1, "name": " Desk", "adapter": "edgeinstant", "port": 18741 }, "reason": "invalid_name" },
+    { "file": { "version": 1, "adapter": "edgeinstant", "port": 18741 }, "reason": "missing_field" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant", "port": 18741, "enabled": true }, "reason": "unknown_field" },
+    { "text": "{\"version\":1,\"name\":\"Desk\",\"adapter\":\"edgeinstant\",\"port\":18741,\"port\":18742}", "reason": "duplicate_field" },
+    { "text": "{", "reason": "invalid_json" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant" }, "reason": "endpoint_count" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant", "port": 18741, "socket": "/run/user/1000/desk/service.sock" }, "reason": "endpoint_count" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant", "port": null }, "reason": "invalid_port" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant", "port": 1023 }, "reason": "invalid_port" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant", "port": 65536 }, "reason": "invalid_port" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant", "socket": "~/desk.sock" }, "reason": "invalid_socket" },
+    { "file": { "version": 1, "name": "Desk", "adapter": "edgeinstant", "socket": "ws://example.invalid" }, "reason": "invalid_socket" },
+    { "metadata": { "bytes": 4097 }, "reason": "file_too_large" },
+    { "metadata": { "owner": "other_uid" }, "reason": "wrong_owner" },
+    { "metadata": { "mode": "0640" }, "reason": "unsafe_mode" },
+    { "metadata": { "type": "symlink" }, "reason": "unsafe_type" },
+    { "metadata": { "links": 2 }, "reason": "linked_file" },
+    { "metadata": { "directory_mode": "0755" }, "reason": "unsafe_directory" },
+    { "metadata": { "directory_entries": 129 }, "reason": "directory_limit" },
+    { "metadata": { "registrations": 33 }, "reason": "registration_limit" }
+  ]
+}

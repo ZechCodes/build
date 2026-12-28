@@ -163,6 +163,19 @@ describe("snoozing in the panel", () => {
     expect(part("fold").getAttribute("aria-label")).toContain("1 update, 1 snoozed");
   });
 
+  it("moves to a live alert when the one opened from Needs you is snoozed", async () => {
+    const question = single();
+    const active = update();
+    await open([question, active], { snooze: true });
+    wantAlert(deviceId, question.id);
+    expect(text()).toBe(question.text);
+    await writeAlerts(deviceId, [{ ...question, revision: question.revision + 1, snooze: { until: null } }]);
+    await vi.waitFor(() => expect(text()).toBe(active.text));
+    next();
+    expect(text()).toBe(question.text);
+    expect(slot.classList.contains("is-snoozed")).toBe(true);
+  });
+
   it("unsnoozes the alert and its task separately, using the same primary action", async () => {
     const snooze = { until: null };
     const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12 });

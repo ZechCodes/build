@@ -195,9 +195,9 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     if (wanted) keep({ ...standOn(alerts, { id: wanted }), folded: false, asked: wanted });
   }
 
+  const isWriting = () => hasSomethingToSay(alertDraft(deviceId, state.id)) || Boolean(frame?.card.isInUse());
   /** On an alert they asked for, or have begun to answer. */
-  const isBusy = () => state.asked === state.id
-    || hasSomethingToSay(alertDraft(deviceId, state.id)) || Boolean(frame?.card.isInUse());
+  const isBusy = () => state.asked === state.id || isWriting();
 
   function paintNotice(parts) {
     const waiting = alerts.filter(({ id }) => state.waiting.includes(id));
@@ -240,7 +240,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     }) : [];
     const snoozedHere = Boolean(snoozes.get(state.id)?.length);
     const front = alerts[0];
-    if (front && isActive(front) && snoozedHere && (!wasSnoozed || !hadActive) && !isBusy()) {
+    if (front && isActive(front) && snoozedHere && (!wasSnoozed || !hadActive) && !isWriting()) {
       keep({ ...standOn(alerts), asked: null });
     }
   }

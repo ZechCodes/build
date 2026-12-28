@@ -1,10 +1,10 @@
-export const MAX_UPLOAD_BYTES = 256 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 1024 ** 3;
 export const uploadNameValid = (name) => typeof name === "string" && name.length > 0
   && name !== "." && name !== ".." && !/[\/\\\0]/.test(name);
 export const uploadNameError = () => Object.assign(new Error("Choose a file or folder name without slashes, backslashes, or NUL characters. Names cannot be empty, '.' or '..'."), { code: "invalid_name" });
 export function uploadInputError(name, size) {
   if (!uploadNameValid(name)) return uploadNameError();
-  if (size > MAX_UPLOAD_BYTES) return Object.assign(new Error("This file exceeds the 256 MiB upload limit. Choose a smaller file."), { code: "file_too_large" });
+  if (size > MAX_UPLOAD_BYTES) return Object.assign(new Error("This file exceeds the 1 GiB upload limit. Choose a smaller file."), { code: "file_too_large" });
   return null;
 }
 export const UPLOAD_RETENTION_MS = 30 * 60 * 1000;
@@ -25,11 +25,12 @@ export const newEntryKinds = (support) => Object.keys(NEW_ENTRIES).filter((kind)
 export const newEntryError = (kind, error) =>
   kind === "file" && uploadErrorCode(error) === "already_exists" ? "Already exists" : error?.message || NEW_ENTRIES[kind].failed;
 export const uploadMetadata = (item, canRetry = false) => {
-  const { file: _file, callRpc: _callRpc, onFinished: _onFinished, uploadId: _uploadId, cancelled: _cancelled, replace: _replace, aborting: _aborting, ...metadata } = item;
+  const { file: _file, callRpc: _callRpc, onFinished: _onFinished, controller: _controller, cancelled: _cancelled, replace: _replace, ...metadata } = item;
   return { ...metadata, scope: { ...metadata.scope }, canRetry };
 };
 export function encodeUploadBytes(buffer) {
   const bytes = new Uint8Array(buffer);
+  if (bytes.toBase64) return bytes.toBase64();
   const parts = [];
   for (let offset = 0; offset < bytes.length; offset += 32768) {
     parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 32768)));

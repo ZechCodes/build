@@ -1,8 +1,9 @@
 // Per-device upload ownership outlives the Files view. Only completed metadata
 // reaches UI storage; browser File objects and upload sessions remain in memory.
+import { transferFile } from "./fileTransfer.js";
 import { App } from "../appState.js";
 import { readUiRecord, writeUiRecord } from "./localUiStore.js";
-import { UPLOAD_RETENTION_MS, uploadInputError, uploadNameValid, uploadNameError, joinUploadPath, uploadErrorCode, uploadMetadata, encodeUploadBytes, walkUploadEntry } from "./fileUploadsModel.js";
+import { UPLOAD_RETENTION_MS, uploadInputError, uploadNameValid, uploadNameError, joinUploadPath, uploadErrorCode, uploadMetadata, walkUploadEntry } from "./fileUploadsModel.js";
 
 export { uploadNameValid } from "./fileUploadsModel.js";
 
@@ -30,19 +31,9 @@ export function retireFileUploads(deviceId) {
 export function resetFileUploads() {
   for (const deviceId of [...instances.keys()]) retireFileUploads(deviceId);
 }
-const readUploadBlob = (blob) => {
-  if (blob.arrayBuffer) return blob.arrayBuffer();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
-};
 const frozenItem = (item) => Object.freeze({ ...uploadMetadata(item, !!item.file && !item.permanentlyInvalid && item.status !== "finished"), scope: Object.freeze({ ...item.scope }) });
 
 export function createFileUploads({ callRpc, now = Date.now, stateAddress = null }) {
-  const send = (item, method, params) => (item.callRpc || callRpc)(method, params);
   const items = new Map();
   const listeners = new Set();
   let running = 0;
@@ -71,35 +62,14 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
     Object.assign(item, { status, finishedAt: now(), error: error?.message || null, errorCode: uploadErrorCode(error) });
     announce(); persist();
   };
-  const abort = async (item) => {
-    if (!item.uploadId) return;
-    if (!item.aborting) item.aborting = Promise.resolve().then(() => send(item, "fs.uploadAbort", { upload_id: item.uploadId })).catch(() => {});
-    await item.aborting;
-  };
-  const sendChunks = async (item, chunkBytes) => {
-    let offset = 0;
-    while (offset < item.size && !item.cancelled) {
-      const end = Math.min(item.size, offset + chunkBytes);
-      const buffer = await readUploadBlob(item.file.slice(offset, end));
-      if (item.cancelled) return;
-      const result = await send(item, "fs.uploadChunk", { upload_id: item.uploadId, offset, content_b64: encodeUploadBytes(buffer) });
-      if (!Number.isSafeInteger(result.received) || result.received !== end) throw new Error("The upload returned an unexpected byte count. Retry the file.");
-      item.received = result.received;
-      offset = end;
-      announce();
-    }
-  };
   const perform = async (item) => {
     const params = { ...item.scope, parent: item.parent, name: item.name, size: item.size };
     if (item.replace) params.replace = true;
-    const started = await send(item, "fs.uploadBegin", params);
-    item.uploadId = started.upload_id;
-    item.path = started.path;
-    if (item.cancelled) return;
-    if (!Number.isSafeInteger(started.chunk_bytes) || started.chunk_bytes <= 0) throw new Error("The upload returned an invalid chunk size.");
-    await sendChunks(item, started.chunk_bytes);
-    if (item.cancelled) return;
-    const result = await send(item, "fs.uploadFinish", { upload_id: item.uploadId });
+    const result = await transferFile(item.file, params, {
+      callRpc: item.callRpc || callRpc, signal: item.controller.signal,
+      onBegin: (started) => { item.path = started.path; },
+      onProgress: (received) => { item.received = received; announce(); },
+    });
     // Finish is atomic. If it won a cancellation race, report the saved file.
     Object.assign(item, { path: result.path, size: result.size, received: result.size });
     if (!disposed) {
@@ -109,12 +79,11 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
     finish(item, "finished");
   };
   const run = async (item) => {
+    item.controller = new AbortController();
     item.status = "uploading"; running += 1; announce();
     try {
       await perform(item);
-      if (item.finishedAt === null) { await abort(item); finish(item, "cancelled"); }
     } catch (error) {
-      await abort(item);
       finish(item, item.cancelled ? "cancelled" : "failed", item.cancelled ? null : error);
     } finally {
       running -= 1; pump();
@@ -131,7 +100,7 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
     const id = globalThis.crypto.randomUUID();
     items.set(id, { id, scope: { ...scope }, parent, rootId, destination, callRpc: itemRpc, onFinished, file, name, size, received: 0,
       path: joinUploadPath(parent, name), status: "queued", finishedAt: null, error: null, errorCode: null,
-      cancelled: false, uploadId: null });
+      cancelled: false, controller: null });
     const error = uploadInputError(name, size);
     if (error) {
       const item = items.get(id);
@@ -150,13 +119,13 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
     if (!item || item.finishedAt !== null) return;
     item.cancelled = true;
     if (item.status === "queued") finish(item, "cancelled");
-    else { item.status = "cancelling"; void abort(item); announce(); }
+    else { item.status = "cancelling"; item.controller?.abort(); announce(); }
   };
   const retry = (id, { replace = false } = {}) => {
     const item = items.get(id);
     if (!item?.file || item.permanentlyInvalid || item.finishedAt === null || item.status === "finished") return false;
     Object.assign(item, { status: "queued", finishedAt: null, error: null, errorCode: null, received: 0,
-      cancelled: false, uploadId: null, aborting: null, replace });
+      cancelled: false, controller: null, replace });
     announce(); persist(); pump(); return true;
   };
   const enqueueDrop = async ({ dataTransfer, onDirectory, ...target }) => {
@@ -206,7 +175,7 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
     dispose() {
       disposed = true;
       for (const item of items.values()) {
-        if (item.finishedAt === null) { item.cancelled = true; void abort(item); }
+        if (item.finishedAt === null) { item.cancelled = true; item.controller?.abort(); }
       }
       items.clear(); clearInterval(timer); listeners.clear();
     },

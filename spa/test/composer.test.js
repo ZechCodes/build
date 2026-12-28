@@ -188,6 +188,27 @@ describe("attaching", () => {
     expect(errors.join(" ")).toContain("huge.bin");
   });
 
+  it("starts a 1 GiB upload without reading it inline and cancels it through the chip", async () => {
+    const file = { name: "recording.mov", size: 1024 ** 3, type: "video/quicktime" };
+    const upload = vi.fn(() => new Promise(() => {}));
+    const { host, controller } = mount({ upload });
+    controller.addFiles([file]);
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+    const [sent, base64, transfer] = upload.mock.calls[0];
+    expect(sent).toBe(file);
+    expect(base64).toBeUndefined();
+    const chip = host.querySelector(".composer-chip.uploading");
+    chip.click();
+    transfer.onProgress(file.size / 4);
+    expect(chip.textContent).toContain("25%");
+    expect(document.querySelector(".composer-file-note").textContent).toContain("25%");
+    const cancel = document.querySelector('[data-file-action="remove"]');
+    expect(cancel.textContent).toBe("Cancel");
+    cancel.click();
+    expect(transfer.signal.aborted).toBe(true);
+    expect(controller.isEmpty()).toBe(true);
+  });
+
   it("drops an attachment the reviewer removed", async () => {
     const { host, controller } = mount();
     host.dispatchEvent(dropOf([new File(["a"], "a.txt"), new File(["b"], "b.txt")]));

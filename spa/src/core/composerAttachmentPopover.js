@@ -22,7 +22,7 @@ const hasBody = (entry) => !!(entry.file || entry.dataUrl);
 /** Whether a press on the entry's tile goes straight to the picture. A failed
  *  upload has an error to read and a retry to offer first. */
 export const opensPreview = (entry) =>
-  attachmentKind(entry.name, entry.mime) === "image" && entry.status !== "failed" && hasBody(entry);
+  attachmentKind(entry.name, entry.mime) === "image" && !entry.transfer && entry.status !== "failed" && hasBody(entry);
 
 /** Show the entry's picture or video. `tileOf()` finds its tile as it stands
  *  now: an upload that settles meanwhile redraws the tray under the preview,
@@ -49,7 +49,7 @@ const ACTIONS = [
 
 export function openAttachmentPopover(tile, entry, { onPreview, onRemove, onRetry, onClose }) {
   const buttons = ACTIONS.filter(({ applies }) => applies(entry))
-    .map(({ id, label }) => `<button type="button" class="btn mini" data-file-action="${id}">${label}</button>`)
+    .map(({ id, label }) => `<button type="button" class="btn mini" data-file-action="${id}">${entry.transfer && id === "remove" ? "Cancel" : label}</button>`)
     .join("");
   const popover = openComposerPopover({
     anchor: tile,
@@ -57,6 +57,7 @@ export function openAttachmentPopover(tile, entry, { onPreview, onRemove, onRetr
     className: "composer-file-popover",
     html: `<p class="composer-file-name">${esc(entry.name)}</p>
       <p class="composer-file-note${entry.status === "failed" ? " failed" : ""}">${esc(attachmentNote(entry))}</p>
+      ${entry.transfer ? `<progress aria-label="Upload progress" max="${entry.size}" value="${entry.transfer.received}"></progress>` : ""}
       <div class="composer-file-actions">${buttons}</div>`,
     onClose,
   });

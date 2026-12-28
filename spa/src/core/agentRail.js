@@ -1,3 +1,4 @@
+import { uploadAttachment } from "./attachmentUpload.js";
 import { isProjectSettings } from "./projectSettingsRoute.js";
 import { watchSecretEnvironment } from "./secretEnvironmentContext.js";
 import { agentIsRunning, agentWorkLabel } from "./agentRunning.js";
@@ -4129,12 +4130,13 @@ function mountRailOnContext(host, context, swap) {
       // conversation to store them against, so it adopts exactly as sending
       // does: choosing a file for a message is the same intent, one keystroke
       // earlier.
-      upload: async (file, contentBase64) => {
+      upload: async (file, contentBase64, transfer) => {
         if (resettingConversation) throw new Error("Choose the fresh conversation before attaching files");
         const call = chatRepository.currentCall();
         const entityId = await ensureEntity(call);
-        return call("thread.attach", { entity_id: entityId, agent_id: controller.identity.agentId,
-          ...threadGenerationParam(controller.identity.threadId), filename: file.name, content_b64: contentBase64 });
+        return uploadAttachment(context.deviceId, call, {
+          entity_id: entityId, agent_id: controller.identity.agentId, ...threadGenerationParam(controller.identity.threadId),
+        }, file, contentBase64, transfer);
       },
       onSubmit: (message, attachments, options) => sendFrom(controller, message, attachments, options),
       onInterrupt: () => {

@@ -228,6 +228,7 @@ function baseCapabilitiesOf(greeting, names, version) {
       projectSources: names.has("fs.projectSources"),
       projectSourcePath: names.has("fs.projectSourcePath"),
       uploads: names.has("fs.uploadBegin"),
+      largeUploads: names.has("fs.largeUploads"),
       createDirectory: names.has("fs.createDirectory"),
       createFile: names.has("fs.createFile"),
     },

@@ -55,6 +55,14 @@ class AtOnce(InAConversation):
         await self.ask("Close this task.")
         self.assertEqual((self.sent(), self.said()), ([], ["I see no task open on your screen. Which task do you mean?"]))
 
+    async def test_a_change_that_was_turned_down_is_no_search_without_a_result(self):
+        for error, sentence in (("declined", "All right, I haven't changed anything."), ("denied", "I haven't changed anything, because voice isn't allowed to change the status of tasks.")):
+            with self.subTest(error):
+                self.answers["change_task_status"] = {"error": error}
+                self.said().clear()
+                await self.ask("Close all of Mira's tasks.")
+                self.assertEqual(self.said(), [sentence])
+
     async def test_what_is_said_is_what_build_answered(self):
         self.answers["change_task_status"] = moved(number=5, agent="Mira", tasks=[], already_there=1, failed=1)
         await self.ask("Close all of Mira's tasks.")

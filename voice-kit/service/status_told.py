@@ -15,6 +15,7 @@ OTHER_PROJECT = "I haven't changed anything, because that task isn't in the proj
 WHICH_PROJECT = "In which project?"
 NO_TASK_OPEN = "I see no task open on your screen. Which task do you mean?"
 TO_DORY = re.compile(r"Ask which (\w+) they mean\b.*", re.S)   # What a reason of Build ends with if the user has to say more.
+TURNED_DOWN = {"declined": "All right, I haven't changed anything.", "denied": "I haven't changed anything, because voice isn't allowed to change the status of tasks."}
 NOT_SURE = "I'm not sure whether {what} changed. The task list will show it."
 # Dory says that tasks have got another status.
 CLAIM = re.compile(r"^(?:closed|moved|marked)\b|\bI(?:['’]ve| have)?(?: just| now| already| also)* (?:closed|moved|marked|changed|set|put|cancell?ed|updated)\b"
@@ -95,6 +96,7 @@ def told(given, result):
     if result.get("repeated"): return told(given, result["first_result"]) if result.get("first_result") else NOT_SURE.format(what="that was")
     error = result.get("error")
     if not error or result.get("tasks") or error == "status_not_changed" and not result.get("hint"): return outcome(given, result) or None
+    if error in TURNED_DOWN: return TURNED_DOWN[error]
     if error == "task_not_in_open_project": return OTHER_PROJECT + in_that_project(projects_of(result), "Which project is it in?")
     if error == "missing_target" and given.get("task"): return WHICH_PROJECT if lacks_project(result) else NO_TASK_OPEN
     if error == "unknown_status" and result.get("choices"): return f"Nothing was changed, because there is no such status. You can say {listed([str(one) for one in result['choices']])}."

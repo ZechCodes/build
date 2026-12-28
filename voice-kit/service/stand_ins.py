@@ -27,10 +27,12 @@ AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Wo
 class Sound:
     """A sentence that lasts `seconds`."""
     needed = 0
+    first = 0   # Seconds until there is any.
 
     def __init__(self, seconds): self.samples, self.left, self.stopped = 0, seconds, False
     def stop(self): self.stopped = True
     async def __aiter__(self):
+        if self.first: await asyncio.sleep(self.first)
         while self.left > 0 and not self.stopped:
             self.left -= .04
             self.samples += 960

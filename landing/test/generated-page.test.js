@@ -55,7 +55,7 @@ it("ships the phone layouts and describes access on each platform", () => {
   for (const name of ["board", "dashboard", "project", "review", "editor"]) {
     assert.ok(html.includes(`/${name}-phone.webp`), name);
   }
-  assert.match(html, /off by default/i);
+  assert.ok(html.includes("Voice is off by default. It uses a voice service you set up on one of your computers."));
   assert.doesNotMatch(html, /runs on your own hardware/i);
   assert.match(html, /Apple silicon/);
   assert.match(html, /Intel/);

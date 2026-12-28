@@ -10,6 +10,7 @@ spaces in it differ. The same goes
 for the one of several that is in the project open on screen. A project's name, or "its agent", stands for the project's own agent.
 `said` is everything the user said, when that is known. It is then sent in place of the model's own wording.
 """
+import collections
 import copy
 import json
 import re
@@ -240,6 +241,14 @@ def shared_places(answer):
         return answer
     shared = {key: rows[0][key] for key in WIDE if key in rows[0] and all(row.get(key) == rows[0][key] for row in rows)}
     return {**answer, **shared, "rows": [{k: v for k, v in row.items() if k not in shared} for row in rows]}
+
+
+def in_each_project(rows):
+    """How many of the tasks each project has, the fewest first, if there are several projects. Dory miscounts a long list."""
+    counts = collections.Counter(tuple(row.get(key) for key in WIDE) for row in rows)
+    names = collections.Counter(place[0] for place in counts)
+    each = {place[0] if names[place[0]] == 1 else " on ".join(filter(None, place)): count for place, count in reversed(counts.most_common())}
+    return {"tasks_in_each_project": each} if len(each) > 1 else {}
 
 
 def without_code(answer):
@@ -495,7 +504,7 @@ class Side:
             answer = await self.pages(called, {**wanted, "offset": start}, self.whole)
             return {**answer, "note": f"{WITH_FINISHED} {answer.get('note', '')}".strip()}
         rows = [row for row in answer.get("rows") or [] if row.get("status") not in FINISHED]
-        return {**answer, "total": len(rows), "rows": rows[start:]} if "rows" in answer else answer
+        return {**answer, "total": len(rows), **in_each_project(rows), "rows": rows[start:]} if "rows" in answer else answer
 
     async def pages(self, called, wanted, whole):
         """What Build lists, with the pages after the first if the user wants all of it."""

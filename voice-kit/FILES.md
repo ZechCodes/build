@@ -35,14 +35,14 @@ is in Build's repository, and `git log --follow` shows it.
 | `locks/speech.txt` | made for this folder from the names and checksums on pypi.org and download.pytorch.org |
 | `service/began.py` | written for this folder |
 | `service/build_side.py` | moved, then changed |
-| `service/by_ear.py` | moved, unchanged |
+| `service/by_ear.py` | moved, then changed |
 | `service/carry_on.py` | moved, unchanged |
 | `service/chime.py` | moved, unchanged |
 | `service/chosen.py` | moved, then changed |
 | `service/cut_off.py` | moved, unchanged |
 | `service/dory_calls.py` | moved, then changed |
 | `service/dory_helpers.py` | moved, then changed |
-| `service/dory_memory.py` | moved, unchanged |
+| `service/dory_memory.py` | moved, then changed |
 | `service/dory_mode.py` | moved, then changed |
 | `service/dory_words.py` | moved, then changed |
 | `service/doubt.py` | moved, unchanged |
@@ -66,9 +66,9 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/overheard.py` | moved, unchanged |
 | `service/own_words.py` | moved, then changed |
 | `service/pointing.py` | moved, unchanged |
-| `service/profiles/standard.json` | moved, unchanged |
+| `service/profiles/standard.json` | moved, then changed |
 | `service/prompt_folder.py` | moved, unchanged |
-| `service/prompts.py` | moved, unchanged |
+| `service/prompts.py` | moved, then changed |
 | `service/questions.py` | moved, unchanged |
 | `service/raw_text.py` | moved, unchanged |
 | `service/remembered.py` | moved, unchanged |
@@ -78,7 +78,10 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/several.py` | moved, unchanged |
 | `service/speech.py` | moved, then changed |
 | `service/split_number.py` | moved, unchanged |
-| `service/stand_ins.py` | moved, unchanged |
+| `service/stand_ins.py` | moved, then changed |
+| `service/status_change.py` | written for this folder |
+| `service/status_told.py` | written for this folder |
+| `service/status_words.py` | written for this folder |
 | `service/talk.py` | split out of `front.py` |
 | `service/tells.py` | moved, unchanged |
 | `service/test_build_side.py` | moved, then changed |
@@ -107,7 +110,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_pointing.py` | moved, unchanged |
 | `service/test_profiles_are_safe.py` | moved, unchanged |
 | `service/test_prompt_folder.py` | moved, unchanged |
-| `service/test_prompts.py` | moved, unchanged |
+| `service/test_prompts.py` | moved, then changed |
 | `service/test_questions.py` | moved, unchanged |
 | `service/test_raw_text.py` | moved, unchanged |
 | `service/test_recovery.py` | written for this folder |
@@ -115,6 +118,9 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_serve.py` | written for this folder |
 | `service/test_several.py` | moved, then changed |
 | `service/test_split_number.py` | moved, unchanged |
+| `service/test_status_change.py` | written for this folder |
+| `service/test_status_told.py` | written for this folder |
+| `service/test_status_words.py` | written for this folder |
 | `service/test_tells.py` | moved, then changed |
 | `service/test_unclear.py` | moved, unchanged |
 | `service/test_voice.py` | moved, then changed |
@@ -127,7 +133,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/which.py` | moved, then changed |
 | `service/who_has.py` | moved, unchanged |
 | `service/whom.py` | moved, then changed |
-| `service/withdrawal.py` | moved, unchanged |
+| `service/withdrawal.py` | moved, then changed |
 | `service/wording.py` | split out of `needle_words.py` |
 | `test_chat.py` | written for this folder |
 | `test_commands.py` | written for this folder |

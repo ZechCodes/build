@@ -77,6 +77,11 @@ for (const width of [390, 1440]) for (const theme of ["light", "dark"]) {
       const transcript = await page.locator("[data-task-chat-scroll]").boundingBox();
       const speaker = await pinned.boundingBox();
       expect(speaker.y).toBeCloseTo(transcript.y, 0);
+      const fill = await page.locator(".task-chat-header").evaluate(el => getComputedStyle(el).backgroundColor);
+      expect(await pinned.evaluate(el => {
+        const { backgroundColor, backdropFilter } = getComputedStyle(el);
+        return { backgroundColor, backdropFilter };
+      })).toEqual({ backgroundColor: fill, backdropFilter: "none" });
       const bar = page.locator("[data-floating-panels-bar]");
       await expect.poll(async () => (await bar.boundingBox()).y).toBeGreaterThanOrEqual(speaker.y + speaker.height);
       await captureLayout(page, `task-answer-chat-${width}-${theme}.png`);

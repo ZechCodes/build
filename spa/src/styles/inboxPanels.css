@@ -28,7 +28,8 @@
   color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; }
 [data-inbox-filter-reset] { border:0; padding:2px 4px; background:none; color:var(--accent); font:inherit; font-weight:600; cursor:pointer; }
 
-@container inbox-panel (min-width:400px) {
+/* Allow for the 16px select text on wide phones. */
+@container inbox-panel (min-width:444px) {
   .inbox-filter-row { grid-template-columns:repeat(3, minmax(0,1fr)); }
   .inbox-filter-row > [data-inbox-filter="project"] { grid-column:auto; }
 }

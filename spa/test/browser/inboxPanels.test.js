@@ -67,6 +67,7 @@ const ONE_ROW = [["project", "kind", "device"]];
 
 describe.each([
   { name: "a phone", width: 390, height: 844, hasTouch: true, rows: TWO_ROWS },
+  { name: "a wide phone", width: 420, height: 900, hasTouch: true, rows: TWO_ROWS },
   { name: "a narrow column", width: 1000, rows: TWO_ROWS },
   { name: "a wide window", width: 1440, rows: ONE_ROW },
 ])("on $name", ({ width, height = 820, hasTouch = false, rows }) => {
@@ -94,8 +95,8 @@ describe.each([
   it("reads its three selectors whole, in order and without visible labels", async () => {
     await onInbox(async (page) => {
       await openInboxFilters(page);
-      expect(await selectorRows(page)).toEqual(rows);
       expect(await clippedSelectors(page)).toEqual([]);
+      expect(await selectorRows(page)).toEqual(rows);
       expect(await selectorFit(page)).toEqual({ heights: 1, lines: rows.length });
       expect(await panel(page).locator("label").count()).toBe(0);
       for (const [role, name] of [["button", /^Projects/], ["combobox", "Type"], ["button", /^Devices/]]) {

@@ -2,18 +2,18 @@ import { motionMs } from "./motionTokens.js";
 
 // The two words share one reversible timeline. Stagger the letters with
 // keyframe offsets, not delays, so even the last letter can turn back now.
-function frames(start, incoming, direction) {
-  const sign = incoming ? -direction : direction;
+function frames(start, incoming) {
+  const sign = incoming ? -1 : 1;
   const rest = { transform: "none", opacity: 1, filter: "blur(0)" };
-  const edge = { transform: `translate(${sign * 6}px, ${incoming ? 10 : -10}px) rotateX(65deg) rotate(${sign * 10}deg)`,
-    opacity: 0, filter: "blur(1.5px)" };
-  const spring = { ...rest, transform: `translate(${-sign * 0.9}px, ${incoming ? -1 : 1}px)` };
+  const edge = { transform: `translate(${sign * 6}px, ${-sign * 10}px) rotateX(65deg) rotate(${sign * 10}deg)`,
+    opacity: 0, filter: "blur(1.2px)" };
+  const spring = { ...rest, transform: `translate(${-sign * 0.9}px, ${sign}px)` };
   return incoming ? [
-    edge, { ...edge, offset: start + 0.23 },
-    { ...spring, offset: start + 0.53, easing: "ease-out" }, { ...rest, offset: start + 0.72 }, rest,
+    edge, { ...edge, offset: start + 0.28 },
+    { ...spring, offset: start + 0.58, easing: "ease-out" }, { ...rest, offset: start + 0.72 }, rest,
   ] : [
     rest, { ...rest, offset: start, easing: "ease-in" },
-    { ...spring, offset: start + 0.12 }, { ...edge, offset: start + 0.38 }, edge,
+    { ...spring, offset: start + 0.14 }, { ...edge, offset: start + 0.44 }, edge,
   ];
 }
 
@@ -27,12 +27,12 @@ function wordLayer(page, word) {
   return row;
 }
 
-function roll(title, from, to, direction, duration, done) {
+function roll(title, groupings, timing, done) {
   const page = title.ownerDocument;
   const layer = page.createElement("span");
   layer.className = "inbox-title-roll";
   layer.setAttribute("aria-hidden", "true");
-  layer.append(wordLayer(page, from), wordLayer(page, to));
+  layer.append(wordLayer(page, groupings.inbox.title), wordLayer(page, groupings.projects.title));
   title.append(layer);
 
   const animations = [];
@@ -49,31 +49,37 @@ function roll(title, from, to, direction, duration, done) {
 
   for (const row of layer.children) {
     const cells = [...row.children];
-    if (direction < 0) cells.reverse();
     cells.forEach((cell, i) => {
       const start = 0.28 * i / (cells.length - 1);
-      animations.push(cell.animate(frames(start, row === layer.lastChild, direction), { duration, fill: "both" }));
+      animations.push(cell.animate(frames(start, row === layer.lastChild), timing));
     });
   }
   preference?.addEventListener?.("change", settle);
-  animations[0].onfinish = animations[0].oncancel = settle;
+  const first = animations[0];
+  first.oncancel = settle;
+  first.onfinish = () => {
+    // A press can reverse the roll while the finish event is queued.
+    if (first.playState === "finished") settle();
+  };
   return { settle, reverse: () => animations.forEach(animation => animation.reverse()) };
 }
 
-export function createInboxTitleMotion(title) {
+export function createInboxTitleMotion(title, groupings) {
   const label = title.firstElementChild;
   let running = null;
-  return (word, direction) => {
+  return (face, switching) => {
+    const word = groupings[face].title;
     const previous = label.textContent;
     if (word === previous) return;
     label.textContent = word;
-    const duration = direction && previous && motionMs("panel", title.ownerDocument) * 2;
+    const duration = switching && previous ? 2 * motionMs("panel", title.ownerDocument) : 0;
     if (!duration || !title.animate || title.checkVisibility?.() === false) {
       running?.settle();
     } else if (running) {
       running.reverse();
     } else {
-      running = roll(title, previous, word, direction, duration, () => { running = null; });
+      const direction = face === "projects" ? "normal" : "reverse";
+      running = roll(title, groupings, { duration, direction, fill: "both" }, () => { running = null; });
     }
   };
 }

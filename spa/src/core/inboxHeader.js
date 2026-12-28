@@ -88,7 +88,7 @@ export function createInboxHeader({ host, page = document, create, mountSearch =
   const add = addAnchor(page);
   row.replaceChildren(build(page, VIEWS + TITLE + FILTER + (mountSearch ? SEARCH : "")));
   if (host) row.append(add, build(page, SLOT));
-  const paintTitle = createInboxTitleMotion(row.querySelector(".inbox-title"));
+  const paintTitle = createInboxTitleMotion(row.querySelector(".inbox-title"), GROUPINGS);
   let requested = null;
   const views = row.querySelectorAll(".inbox-views input");
   for (const view of views) view.addEventListener("change", () => {
@@ -132,7 +132,7 @@ export function createInboxHeader({ host, page = document, create, mountSearch =
     // A cache repaint can precede the write for a local press.
     const switching = requested === face;
     if (switching) requested = null;
-    paintTitle(GROUPINGS[face].title, switching ? (face === "projects" ? 1 : -1) : 0);
+    paintTitle(face, switching);
     for (const view of views) view.checked = view.value === face;
     filters.paint(menu);
     paintCreation?.(face, workspace);

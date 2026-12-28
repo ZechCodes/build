@@ -206,7 +206,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
 /* Control changes only. Group travel is measured in core/inboxMotion.js, and
    nothing here plays at first paint or on a cache update. */
 @media (prefers-reduced-motion:no-preference) {
-  .inbox-views::before { transition:transform calc(var(--motion-panel) + var(--motion-fast)) cubic-bezier(.24,.82,.3,1.12); }
+  .inbox-views::before { transition:transform calc(var(--motion-panel) + var(--motion-fast)) cubic-bezier(.38,.1,.32,1.12); }
   .conversation-heading-label > svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
   .conversation-row [data-conversation-key], [data-inbox-group]::before, .conversation-mark-read, .inbox-tool {
     transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),

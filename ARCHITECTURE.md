@@ -11050,6 +11050,10 @@ The Inbox header (`inboxHeader.js`) starts with the grouping toggle followed
 by an HTML heading. The inbox icon groups by status under **Inbox**. The
 folders icon groups by project under **Projects**. The panel's accessible
 name stays **Inbox** in both views. The other tools stay on the right.
+The single heading's accessible name updates immediately. The title rolls
+letter by letter only when the user switches grouping and reverses in place
+if they switch back. The roll skips first paint, preference restoration and
+cache redraws. Reduced motion disables it.
 `chooseView` in `inboxShell.js` saves the choice as `inbox` (the default) or
 `projects` in the existing Inbox view preference.
 

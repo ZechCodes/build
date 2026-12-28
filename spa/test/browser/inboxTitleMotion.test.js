@@ -107,3 +107,21 @@ it("skips motion for reduced motion and when the overlay hides the title", async
     expect(await title(page).textContent()).toBe("Inbox");
   }, { width: 1280, height: 820 });
 });
+
+it("plays the return trip backwards and settles if reduced motion changes mid-roll", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountGroupedInbox(page, basePath, false);
+    await groupInboxBy(page, "projects");
+    await expect.poll(() => count(page)).toBe(0);
+    await groupInboxBy(page, "inbox");
+    const directions = await title(page).evaluate(el => el.getAnimations({ subtree: true }).map(a => {
+      a.pause();
+      return a.effect.getTiming().direction;
+    }));
+    expect(new Set(directions)).toEqual(new Set(["reverse"]));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(() => count(page)).toBe(0);
+    expect(await title(page).innerText()).toBe("Inbox");
+    expect(await title(page).locator("[aria-hidden]").count()).toBe(0);
+  }, { width: 1440, height: 820 });
+});

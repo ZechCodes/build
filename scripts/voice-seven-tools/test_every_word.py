@@ -44,7 +44,7 @@ class Marked(OneText):
                 self.assertIn(word, words[at + 1:], f"not in order: {self.requests()}")
                 at = words.index(word, at + 1)
 
-    def is_asked(self): return any(what == "said" and facts["text"] in (D.MISSED, BOTH_TALKED) for what, facts in self.kept)
+    def is_asked(self): return any(what == "said" and facts["text"] in (D.MISSED, D.MISSED_THE_BEGINNING, BOTH_TALKED) for what, facts in self.kept)
 
     def requests(self): return [facts["text"] for what, facts in self.kept if what == "heard"]
 

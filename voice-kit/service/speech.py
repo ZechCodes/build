@@ -1,5 +1,7 @@
 """Turns sentences into sound with Pocket TTS, on two processor cores.
 
+    speech.py MODELS VOICE
+
 stdin:  a JSON line per sentence, {"id": 3, "text": "..."}; {"stop": 3} drops one that is waiting or being made
 stdout: its sound in pieces: the id and the number of bytes (4 bytes each), then 24 kHz 16-bit sound. No bytes means it is finished.
 """
@@ -28,7 +30,7 @@ def said(chunks):
         else: waiting = waiting[-KEEP:]
 
 
-def load(folder):
+def load(folder, voice):
     import pocket_tts, torch, yaml
     torch.set_num_threads(2)
     settings = yaml.safe_load((Path(pocket_tts.__file__).parent / "config/english.yaml").read_text())
@@ -38,7 +40,7 @@ def load(folder):
     here.write_text(yaml.safe_dump(settings))
     # Weights of 8 bits: they are read from memory for every bit of sound, and memory is what a busy computer has too little of.
     model = pocket_tts.TTSModel.load_model(config=here, quantize=True)
-    return model, model.get_state_for_audio_prompt(folder / "alba.safetensors")
+    return model, model.get_state_for_audio_prompt(folder / f"{voice}.safetensors")
 
 
 class Speaker:
@@ -79,7 +81,7 @@ class Speaker:
 
 
 def main():
-    model, voice = load(Path(sys.argv[1]) / "speech-model")
+    model, voice = load(Path(sys.argv[1]) / "speech-model", sys.argv[2])
     make = lambda text, stopping: (chunk.numpy().reshape(-1) for chunk in model.generate_audio_stream(voice, text, stop=stopping))
     for _ in make("Ready when you are.", threading.Event()): pass  # The first sentence takes longer.
     speaker = Speaker(sys.stdout.buffer)

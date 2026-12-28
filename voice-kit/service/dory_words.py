@@ -109,12 +109,12 @@ OWN_CLAIM = re.compile(r"\bI(?:['’]ve| have)?(?: just| now| already)? (?:sent|
 
 
 def elsewhere(words):
-    """ "Goblin" in "No, I meant the one on Goblin": what is left without the words around it."""
+    """ "Laptop" in "No, I meant the one on Laptop": what is left without the words around it."""
     return ELSEWHERE.fullmatch(" ".join(folded(words)))[1]
 
 
 def is_correction(words):
-    """Something short that isn't a question, such as "No, on the beast"."""
+    """Something short that isn't a question, such as "No, on the tower"."""
     return len(folded(words)) <= 8 and not ASKS.search(words) and not ASIDE.fullmatch(words)
 
 

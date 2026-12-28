@@ -5,7 +5,7 @@ from by_ear import Known, Names, owner, put_right, sound
 from stand_ins import Conversation, NAMES
 
 FIXER = {"id": "agent-2", "name": "Relay fixer", "project": "Pear", "device": "Workshop"}
-OTHERS = ["Notes tidier", "Quarry Maps", "Lantern Sync", "Shop builder", "Copper Ledger", "Build", "Harbor", "The Beast", "Goblin"]
+OTHERS = ["Notes tidier", "Quarry Maps", "Lantern Sync", "Shop builder", "Copper Ledger", "Build", "Harbor", "The Tower", "Laptop"]
 ALL = Names([FIXER, *({"name": name} for name in OTHERS)])
 
 

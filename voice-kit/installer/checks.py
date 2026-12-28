@@ -1,0 +1,119 @@
+"""What has to be right before the service can run. Each check raises Trouble, or returns a remark or nothing."""
+import hashlib, os, platform, shutil, stat, subprocess, tarfile
+from pathlib import Path
+
+from prompts import Broken, read
+from one_profile import text_of
+
+from . import chat, registration, running, unit, versions
+from .packages import PARTS
+from .trouble import COMPUTER, INSTALL, PROFILE, REGISTER, SPEECH, WRONG, Trouble
+
+JAIL = Path(__file__).resolve().parent.parent / "service/jail.sh"
+MEMORY = 9 << 30   # Nemotron takes 5.5 GB while it is loaded, and 2.5 GB to unpack it.
+# The files that we tried, as sha256sum lists them. Others may work.
+TRIED = {name: checksum for checksum, name in (line.split() for line in """
+283638054c44f6794e74fe9af9048d78a6d9d6c058c12131856c7859a62ac9cd  nemotron
+4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d  model.safetensors
+f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687  tokenizer.json
+""".strip().splitlines())}
+IN_NEMOTRON = {"model_config.yaml", "model_weights.ckpt"}
+HOW = {"uv": "docs.astral.sh/uv", "bwrap": "the package bubblewrap", "systemctl": "systemd", "nice": "the package coreutils"}
+
+
+# The computer
+def computer(_):
+    if (platform.system(), platform.machine()) != ("Linux", "x86_64"): raise Trouble("The service needs Linux on an x86-64 processor.", COMPUTER)
+    if os.getuid() == 0: raise Trouble("Don't run voice-kit as root. It is for one user, the one that Build runs as.", COMPUTER)
+    for name, source in HOW.items():
+        if not shutil.which(name): raise Trouble(f"{name} isn't installed. It comes with {source}.", COMPUTER)
+    if not running.systemctl("show-environment", check=False): raise Trouble("systemd doesn't run services for this user.", COMPUTER)
+
+
+def sandbox(_):
+    done = subprocess.run([JAIL, "/usr/bin/true"], stdin=subprocess.DEVNULL, capture_output=True)
+    if done.returncode: raise Trouble("bwrap can't make a sandbox. On this computer, users may not be allowed to make namespaces.", COMPUTER)
+
+
+def memory(_):
+    free = next(int(line.split()[1]) << 10 for line in Path("/proc/meminfo").read_text().splitlines() if line.startswith("MemAvailable"))
+    if free < MEMORY: raise Trouble(f"Only {free >> 30} GB of memory is free. The service takes up to {MEMORY >> 30} GB while it starts, and 4 GB later.", COMPUTER)
+
+
+# The user's files
+def plain_file(file, what):
+    """Links are followed for Nemotron's file only: the sandbox sees nothing but the folder of the others."""
+    try: about = os.stat(file, follow_symlinks=False)
+    except FileNotFoundError: raise Trouble(f"{what} is missing: {file}", SPEECH) from None
+    except OSError: raise Trouble(f"{what} can't be read: {file}", SPEECH) from None
+    if not stat.S_ISREG(about.st_mode): raise Trouble(f"{what} has to be a plain file, not a link or a folder: {file}", SPEECH)
+    if not os.access(file, os.R_OK): raise Trouble(f"{what} can't be read: {file}", SPEECH)
+
+
+def tried(file, name):
+    with open(file, "rb") as data: same = hashlib.file_digest(data, "sha256").hexdigest() == TRIED[name]
+    return None if same else f"{file.name} isn't the file that we tried"
+
+
+def nemotron(settings):
+    file = settings.speech.resolve()
+    plain_file(file, "Nemotron's file")
+    try:
+        with tarfile.open(file) as archive: inside = {os.path.basename(one.name) for one in archive}
+    except (tarfile.TarError, EOFError): inside = set()
+    if not inside >= IN_NEMOTRON: raise Trouble(f"This isn't a whole .nemo file: {file}", SPEECH)
+    return tried(file, "nemotron")
+
+
+def speech(settings):
+    folder = settings.voice_folder.resolve()
+    for name, what in (("model.safetensors", "Pocket's model"), ("tokenizer.json", "Pocket's tokenizer"), (f"{settings.voice}.safetensors", f'The voice "{settings.voice}"')):
+        plain_file(folder / name, what)
+    return tried(folder / "model.safetensors", "model.safetensors") or tried(folder / "tokenizer.json", "tokenizer.json")
+
+
+def profile(settings):
+    if not settings.profile: return
+    try: read("own", text_of(settings.profile)).counted(None)
+    except Broken as e: raise Trouble(str(e), PROFILE) from None
+
+
+# An installed service
+def installed(place):
+    version = place.installed()
+    for name in PARTS:
+        if not (version / name / "bin/python").exists(): raise Trouble(f'The packages for "{name}" are gone. Remove the service and install it again.', INSTALL)
+    if not unit.is_ours(place): raise Trouble(f"{place.unit} is missing, or isn't what voice-kit made. Remove the service and install it again.", INSTALL)
+    return f"version {versions.about(version)['kit']}"
+
+
+def runs(place):
+    version = place.installed()
+    now = running.state(versions.where(version))
+    if not now: raise Trouble(f"The service doesn't run. Start it with: systemctl --user start {place.unit_name}", WRONG)
+    if now["waits_for"]: raise Trouble(f"The service isn't ready: {running.STILL[now['waits_for']]}.", WRONG)
+    if versions.settings(version)["profile"] and not now["own_profile"]: raise Trouble("Your own prompt can't be used, so the last good one is, or Standard.", PROFILE)
+    return "somebody is talking with it" if now["talking"] else None
+
+
+def registered(place):
+    if not registration.is_ours(place, place.installed()): raise Trouble(f"Build doesn't know this service: {registration.file(place)} is missing, or leads elsewhere.", REGISTER)
+
+
+BEFORE = (("Computer", computer), ("Sandbox", sandbox))
+FILES = (("Nemotron's file", nemotron), ("Pocket's files", speech), ("Prompt", profile))
+CHAT = ("Chat server", lambda settings: chat.check(settings))
+MEMORY_CHECK = ("Memory", memory)
+AFTER = (("Installed service", installed), ("Running service", runs), ("Build", registered))
+
+
+def run(checks, about):
+    """Shows how each check went. False if one found trouble."""
+    good = True
+    for name, check in checks:
+        try: remark = check(about)
+        except Trouble as e:
+            print(f"--  {name}: {e}")
+            good = False
+        else: print(f"ok  {name}{f' ({remark})' if remark else ''}")
+    return good

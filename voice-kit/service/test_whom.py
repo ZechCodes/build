@@ -4,8 +4,8 @@ import unittest
 import whom
 from build_side import Side
 
-MAP = ('{"devices":[{"name":"Goblin","environments":[{"name":"Work","projects":["Build","Build Relay","Orchard Shop"]}]},'
-       '{"name":"The Beast","environments":[{"name":"Home","projects":["Notes"]},{"name":"Build","projects":["Build App"]}]}]}')
+MAP = ('{"devices":[{"name":"Laptop","environments":[{"name":"Work","projects":["Build","Build Relay","Orchard Shop"]}]},'
+       '{"name":"The Tower","environments":[{"name":"Home","projects":["Notes"]},{"name":"Build","projects":["Build App"]}]}]}')
 
 
 class WhomTest(unittest.TestCase):
@@ -19,13 +19,13 @@ class WhomTest(unittest.TestCase):
             "Tell Shop builder to use the test card numbers, not the real ones.": ["Shop builder"], "tell shop builder to go on": ["shop builder"],
             "Tell Shopbuilder to go on.": ["Shopbuilder"], "Tell the Shop builder agent to go on.": ["Shop builder"], "Okay, ask Notes tidier if it's done.": ["Notes tidier"],
             "Let Relay fixer know that the key changed.": ["Relay fixer"], "Send a message to Relay fixer saying the key changed.": ["Relay fixer"],
-            "Send Relay fixer a message that the key changed.": ["Relay fixer"], "Tell Relay fixer on Goblin to go on.": ["Relay fixer on Goblin"],
+            "Send Relay fixer a message that the key changed.": ["Relay fixer"], "Tell Relay fixer on Laptop to go on.": ["Relay fixer on Laptop"],
             "Tell Mira to go on and tell Relay fixer to stop.": ["Mira", "Relay fixer"], "Tell Mira and Relay fixer to stop.": ["Mira", "Relay fixer"],
             "Open the chart and tell Mira to stop.": ["Mira"], "Send a message to Shop builder.": ["Shop builder"],
             "Tell Build's agent to go on.": [agent + "Build"], "Tell the agent for Build Relay to go on.": [agent + "Build Relay"],
-            "Tell Build to go on.": ["Build"], "Tell Build's agent on the Beast to go on.": [agent + "Build on The Beast"],
+            "Tell Build to go on.": ["Build"], "Tell Build's agent on the Tower to go on.": [agent + "Build on The Tower"],
             "Tell it to go on.": [], "Tell the other one to go on.": [], "Tell the agent working on the shop to stop.": [], "Tell the project agent to stop.": ["the project agent"],
-            "Tell Bill's agent to go on.": [], "Tell whoever draws the map to hurry.": [], "Tell the agent on Goblin to stop.": [], "What is Mira doing?": [],
+            "Tell Bill's agent to go on.": [], "Tell whoever draws the map to hurry.": [], "Tell the agent on Laptop to stop.": [], "What is Mira doing?": [],
             "Tell me what Mira said.": [], "Tell everyone to stop.": [],
         }.items():
             with self.subTest(words): self.assertEqual(whom.named(words, self.side), names)
@@ -37,14 +37,14 @@ class WhomTest(unittest.TestCase):
             "What was Notes tidier's last message?": ("Notes tidier", "messages"), "What did Build's agent say last?": ("Project agent for Build", "messages"),
             "What's the latest from Build?": ("Build", "messages"), "What is Mira working on right now?": ("Mira", "status"),
             "What is it doing?": None, "What are you doing?": None, "What did they say?": None, "What is everyone working on?": None, "What did task 12 say?": None,
-            "What did I say?": None, "What is Goblin doing?": None, "What are Mira and Ann doing?": None, "What did Mira say about the tests?": None, "How are you doing?": None,
-            "What is Home doing?": None, "What are the agents doing?": None, "What's the latest?": None, "What is the agent on Goblin doing?": None,
+            "What did I say?": None, "What is Laptop doing?": None, "What are Mira and Ann doing?": None, "What did Mira say about the tests?": None, "How are you doing?": None,
+            "What is Home doing?": None, "What are the agents doing?": None, "What's the latest?": None, "What is the agent on Laptop doing?": None,
         }.items():
             with self.subTest(words): self.assertEqual(whom.asked_about(words, self.side), asked and dict(zip(("name", "what"), asked, strict=True)))
 
     def test_a_question_about_the_agent_just_talked_about(self):
         for words, what in {"What did the project agent say last?": "messages", "And what is that agent doing?": "status", "What's the latest from the agent?": "messages",
-                            "What did the other agent say?": None, "What did the agent on Goblin say?": None, "What did it say?": None, "Tell the agent to go on.": None}.items():
+                            "What did the other agent say?": None, "What did the agent on Laptop say?": None, "What did it say?": None, "Tell the agent to go on.": None}.items():
             with self.subTest(words): self.assertEqual(whom.asked_about_the_agent(words), what)
 
     def test_a_question_about_a_task(self):
@@ -63,7 +63,7 @@ class WhomTest(unittest.TestCase):
     def test_the_users_name_wins(self):
         for name, words, sent, right in (
                 ("Build Relay", "Tell Relay fixer to go on.", 0, "Relay fixer"), ("Project agent for Build Relay", "Tell relay fixer to go on.", 0, "relay fixer"),
-                ("Shop builder", "Tell shopbuilder to go on.", 0, "Shop builder"), ("Relay fixer", "Tell Relay fixer on Goblin to go on.", 0, "Relay fixer on Goblin"),
+                ("Shop builder", "Tell shopbuilder to go on.", 0, "Shop builder"), ("Relay fixer", "Tell Relay fixer on Laptop to go on.", 0, "Relay fixer on Laptop"),
                 ("Build", "Tell Build's agent to go on.", 0, "Build"), ("Ann", "Tell Mira to stop and tell Ann to go on.", 1, "Ann"), ("Quill", "Tell Mira to stop and tell Ann to go on.", 1, None),
                 ("Build Relay", "Tell Relay fixer to go on.", 1, None), ("Relay fixer", "Tell it to go on.", 0, "Relay fixer")):
             with self.subTest(f"{name}: {words}"): self.assertEqual(whom.right_name(name, words, self.side, sent), right)
@@ -82,7 +82,7 @@ class WhomTest(unittest.TestCase):
 
     def test_dorys_name_counts_after_a_correction_if_the_user_said_it(self):
         words = "Tell Shop builder to run the tests. No, I meant Relay fixer."
-        for name, right in {"Relay fixer": "Relay fixer", "Relayfixer": "Relayfixer", "Shop builder": "Shop builder", "Relay fixer on Goblin": "Relay fixer on Goblin", "Build": None, "Quill": None}.items():
+        for name, right in {"Relay fixer": "Relay fixer", "Relayfixer": "Relayfixer", "Shop builder": "Shop builder", "Relay fixer on Laptop": "Relay fixer on Laptop", "Build": None, "Quill": None}.items():
             with self.subTest(name): self.assertEqual(whom.right_name(name, words, self.side, 0), right)
         self.assertEqual(whom.right_name("Project agent for Build", "Tell Mira to stop. No, Build's agent.", self.side, 0), "Project agent for Build")
 

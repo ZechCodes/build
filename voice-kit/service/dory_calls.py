@@ -34,7 +34,7 @@ FORMS = {
 }
 BEGINS = re.compile(rf"({'|'.join(FORMS)})\(")
 SENTENCE = re.compile(r"(?<=[.?!])[\"')]*\s+|\n+")
-# "You have six projects on Goblin:" can be said while Dory still writes the list. A question stays whole.
+# "You have six projects on Laptop:" can be said while Dory still writes the list. A question stays whole.
 BEFORE_A_LIST = re.compile(r"(?!(?:do|did|does|which|what|who|should|would|could|can|is|are|or)\b)((?:[^\s.?!:]+\s+){3,}[^\s.?!:]+:)\s+", re.I)
 LONG_PART = re.compile(r"(?:[^.?!\n]|[.?!](?=\S)){160,}?,(?=\s)")   # Of a sentence with a long list in it, so that nobody waits until all of it is written.
 UNREADABLE = "Nothing was done, because the call could not be read. Write it again on one line, with double quotes around each argument."

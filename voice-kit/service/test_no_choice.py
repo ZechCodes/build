@@ -21,7 +21,7 @@ class Words(unittest.TestCase):
 
     def test_only_words_that_agree(self):
         for words in ("Yes.", "Yes, please.", "Yeah, go ahead and send it.", "Okay.", "Yes, that one."): self.assertTrue(only_agrees(words), words)
-        for words in ("", "No.", "Yes, Paper Mill.", "Yes, the first one.", "Task 212.", "Yes, the one on Goblin.", "Okay, thanks."): self.assertFalse(only_agrees(words), words)
+        for words in ("", "No.", "Yes, Paper Mill.", "Yes, the first one.", "Task 212.", "Yes, the one on Laptop.", "Okay, thanks."): self.assertFalse(only_agrees(words), words)
 
     def test_the_question_may_be_followed_by_one_sentence(self):
         said = [types.SimpleNamespace(text=text) for text in (WHICH, "I found three.", "Two are idle.")]

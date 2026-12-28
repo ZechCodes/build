@@ -75,7 +75,7 @@ class Spoken(unittest.IsolatedAsyncioTestCase):
 
 
 class Position(unittest.TestCase):
-    LIST = "On The Beast, you have Build App, Harbor Site, Quarry Maps, Tundra Backup, and Lantern Notes."
+    LIST = "On The Tower, you have Build App, Harbor Site, Quarry Maps, Tundra Backup, and Lantern Notes."
 
     def voice(self, share, left=2.0):
         """In the middle of a list of ten seconds."""
@@ -89,7 +89,7 @@ class Position(unittest.TestCase):
     def test_long_words_take_longer_than_short_ones(self):
         voice = self.voice(.2)
         self.assertEqual(voice.lately[0].heard(voice.line.turn, 0), "")
-        self.assertEqual(voice.lately[0].heard(voice.line.turn, 2 * RATE), "On The Beast, you")
+        self.assertEqual(voice.lately[0].heard(voice.line.turn, 2 * RATE), "On The Tower, you")
 
     def test_an_echo_may_be_further_than_what_the_user_surely_heard(self):
         """Where we are in a sentence is only a guess, and in a long one it was a whole name behind."""
@@ -108,8 +108,8 @@ class Position(unittest.TestCase):
         voice = self.voice(.5)
         cut = V.Saying("And the other is", Made(1))
         cut.out, voice.lately = "And the", [cut, *voice.lately]
-        self.assertTrue(voice.maybe_said().startswith("And the… On The Beast"))
-        self.assertTrue(voice.said().startswith("And the On The Beast"))
+        self.assertTrue(voice.maybe_said().startswith("And the… On The Tower"))
+        self.assertTrue(voice.said().startswith("And the On The Tower"))
 
 
 if __name__ == "__main__": unittest.main()

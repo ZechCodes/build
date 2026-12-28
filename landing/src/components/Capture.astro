@@ -20,3 +20,14 @@ const base = `/landing/generated/app/${name}`;
     <img src={`${base}.webp`} width={width} height={height} alt={alt} loading="lazy" decoding="async" />
   </picture>
 </a>
+
+<script>
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(".capture")) {
+    const image = link.querySelector("img")!;
+    const pointToCapture = () => {
+      if (image.currentSrc) link.href = image.currentSrc;
+    };
+    image.addEventListener("load", pointToCapture);
+    pointToCapture();
+  }
+</script>

@@ -55,7 +55,7 @@ CANONICAL_REPOSITORY_URL = "https://github.com/ZechCodes/build"
 GENERATED_DOCUMENT = (
     "<!doctype html><html lang=\"en\"><head><title>Build</title></head>"
     '<body><main><picture><img src="/landing/generated/day.webp" alt=""></picture>'
-    '<video muted loop><source data-film="/landing/generated/day.mp4"></video>'
+    '<video muted loop data-film="/landing/generated/day.mp4"></video>'
     "{{activity_section}}</main>"
     '<footer><a href="{{repository_url}}">GitHub</a></footer>'
     "</body></html>\n"
@@ -324,7 +324,7 @@ def test_the_generated_document_is_not_offered_as_a_second_homepage(monkeypatch,
 )
 def test_every_same_origin_landing_asset_in_the_built_document_exists():
     paths = set(re.findall(
-        r'(?:src|srcset|href|data-film)="/landing/([^"?# ,]+)', render_landing_page()
+        r'(?:src|srcset|href|data-phone-film|data-film)="/landing/([^"?# ,]+)', render_landing_page()
     ))
     assert paths
     for path in paths:

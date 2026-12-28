@@ -16,7 +16,7 @@ it("ships one self-contained page with the server slots and same-origin assets",
   assert.match(html, /^<!doctype html>/i);
   assert.doesNotMatch(html, /<script(?![^>]* src=)|<style\b/);
   assert.deepEqual(new Set(html.match(/{{\w+}}/g)), new Set(["{{activity_section}}", "{{repository_url}}"]));
-  for (const [, path] of html.matchAll(/(?:src|srcset|href|data-film)="\/landing\/([^"?#]+)/g)) {
+  for (const [, path] of html.matchAll(/(?:src|srcset|href|data-phone-film|data-film)="\/landing\/([^"?#]+)/g)) {
     assert.ok(existsSync(new URL(path, landing)), path);
   }
   assert.match(html, /property="og:image" content="https:\/\/getbuild.ing\/landing\/assets\/social-preview.png"/);

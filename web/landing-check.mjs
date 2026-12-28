@@ -55,6 +55,8 @@ async function checkLayout(page, width) {
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
   }
   for (const capture of await page.locator(".capture:visible").all()) {
+    assert.ok(await capture.evaluate(a => a.href === a.querySelector("img").currentSrc),
+      "enlarging keeps the visible version");
     const box = await capture.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width, "entire app view fits");
   }
@@ -111,7 +113,10 @@ async function checkPreferences() {
   const { page, errors } = await open(1440);
   const toggle = page.locator(".day button");
   await toggle.waitFor();
+  await page.getByRole("button", { name: "Pause film" }).click();
   await page.setViewportSize(viewport(390));
+  await page.locator("video").waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Play film" }).click();
   await page.waitForFunction(() => document.querySelector("video").videoWidth === 804);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await toggle.waitFor({ state: "hidden" });

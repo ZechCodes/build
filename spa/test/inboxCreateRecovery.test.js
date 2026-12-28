@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({ call: null, service: null, navigate: vi.fn() }
 vi.mock("../src/core/inboxShell.js", () => ({ goFromInbox: mocks.navigate }));
 vi.mock("../src/sheets/newRepo.js", () => ({ openNewRepo: vi.fn() }));
 vi.mock("../src/core/createWorkspaceWizard.js", () => ({ openCreateWorkspaceWizard: vi.fn() }));
-vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), creationCall: () => mocks.call }));
+vi.mock("../src/core/inboxDevices.js", () => ({
+  creationCall: () => mocks.call, deviceCatalog: async () => null, followDeviceCatalog: () => () => {},
+}));
 vi.mock("../src/core/writeOperationRuntime.js", async (original) => ({
   ...await original(), deviceWriteOperations: () => mocks.service,
 }));

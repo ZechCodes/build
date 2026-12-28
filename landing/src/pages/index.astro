@@ -1,6 +1,7 @@
 ---
 import "../styles/fonts.css";
 import "../styles/landing.css";
+import Scene from "../components/Scene.astro";
 import Day from "../components/Day.astro";
 import Capture from "../components/Capture.astro";
 import claude from "../../../spa/src/assets/harnesses/claude.svg?raw";
@@ -63,69 +64,69 @@ const repositoryTitle = "Build’s source code on GitHub";
         <Day />
       </section>
 
-      <section class="chapter wrap" aria-labelledby="tasks">
-        <p class="label">01 &nbsp; Task board</p>
+      <section class="tasks wrap" aria-labelledby="tasks">
         <div class="intro">
           <h2 id="tasks">One board for <br />every agent.</h2>
           <p>Write a task and assign it to an agent. Follow it from backlog to review, with the conversation and commits attached.</p>
         </div>
-        <div class="wide">
-          <Capture name="board" width="3392" height="1030" alt="Trailhead task board with work grouped by status, from Backlog to Closed" />
-        </div>
-        <div class="pair">
+        <Capture name="board" alt="Trailhead’s board, with Save maps for offline use in review" />
+        <div class="team">
           <div>
             <h3>Let a project agent coordinate.</h3>
             <p>Describe a feature. Your project agent can split it into tasks and assign each one to a coding agent in its own Git worktree.</p>
-            <div class="mat">
-              <Capture name="project" width="940" height="1056" alt="Trailhead’s project lead splits offline maps into two tasks for Claude Code and Codex" />
-            </div>
+            <Capture name="project" alt="Trailhead’s project lead assigns offline maps to Claude Code and resumable downloads to Codex" />
           </div>
           <div>
             <h3>See what needs you.</h3>
-            <p>The task dashboard shows who’s working, what’s ready for review and which tasks need your attention.</p>
-            <div class="mat">
-              <Capture name="dashboard" width="1208" height="1112" alt="Active tasks on the dashboard, with three agents working and offline maps in review" />
-            </div>
+            <p>Open the task dashboard to see what’s running. Switch to Needs you for decisions and reviews.</p>
+            <Capture name="dashboard" alt="The Needs you tab shows a guide assigned to you and two tasks ready for review" />
           </div>
         </div>
       </section>
 
-      <section class="chapter wrap" aria-labelledby="away">
-        <p class="label">02 &nbsp; Alerts &amp; voice</p>
-        <h2 id="away">Step away from your desk.</h2>
-        <div class="pair mobile">
+      <section class="walk" aria-labelledby="away">
+        <div class="landscape">
+          <Scene name="walk" />
+          <h2 id="away">Step away <br />from your desk.</h2>
+        </div>
+        <div class="decision wrap">
+          <Capture name="alerts" alt="Claude Code asks how much of the map to save, with Just the trail selected" />
           <div>
             <h3>Answer on your phone.</h3>
             <p>When an agent needs a decision, an alert stays in your inbox until it’s resolved. Open the task and reply right there.</p>
-            <div class="mat">
-              <Capture name="alerts" width="780" height="1152" alt="An agent asks how much of the map to save, with Just the trail selected" />
-            </div>
-          </div>
-          <div>
-            <h3>Talk to Build. <small>Experimental</small></h3>
-            <p>Ask for an update or create a task out loud. You can interrupt the voice agent mid‑sentence. Voice is off by default.</p>
-            <div class="mat">
-              <Capture name="voice" width="780" height="1152" alt="Live voice controls open over the Trailhead inbox" />
-            </div>
           </div>
         </div>
       </section>
 
-      <section class="chapter wrap" aria-labelledby="review">
-        <p class="label">03 &nbsp; Code &amp; Git</p>
-        <div class="intro">
-          <h2 id="review">Read the diff. <br />Make the call.</h2>
-          <p>Comment on a line, request changes or approve a revision. Open the file to make your own edits, then stage and commit them in Build.</p>
+      <section class="conversation" aria-labelledby="voice">
+        <div class="wrap">
+          <small>Experimental</small>
+          <h2 id="voice">Talk to Build.</h2>
+          <p>Ask for an update or start a task out loud. You can interrupt Build mid‑sentence, and it can speak up when an agent needs a decision.</p>
         </div>
-        <fieldset class="views">
-          <legend class="sr-only">Show a Build screen</legend>
-          <label><input type="radio" name="screen" value="review" checked />Review</label>
-          <label><input type="radio" name="screen" value="editor" />Editor</label>
-          <div class="wide">
-            <Capture name="review" width="2220" height="1538" alt="Review of the offline maps change with the diff, comments and approval controls" />
-            <Capture name="editor" width="1884" height="1140" alt="Editing maps.ts in Build beside the project’s file tree" />
+        <div class="sound">
+          <Capture name="voice" alt="Build’s voice controls with an open microphone, Hold and Push to talk" />
+        </div>
+        <p class="aside">Voice is off by default and runs on your own hardware.</p>
+      </section>
+
+      <section class="code" aria-labelledby="review">
+        <div class="cafe">
+          <Scene name="cafe" />
+          <div>
+            <h2 id="review">Read the diff. <br />Make the call.</h2>
+            <p>Comment on a line, request changes or approve a revision. Open a file to make your own edits, then stage and commit them in Build.</p>
           </div>
-        </fieldset>
+        </div>
+        <div class="wrap">
+          <fieldset class="views">
+            <legend class="sr-only">Show a Build screen</legend>
+            <label><input type="radio" name="screen" value="review" checked />Review</label>
+            <label><input type="radio" name="screen" value="editor" />Editor</label>
+            <Capture name="review" alt="The diff for offline maps in src/maps.ts" />
+            <Capture name="editor" alt="Editing the loadMap function in src/maps.ts" />
+          </fieldset>
+        </div>
       </section>
 
       <section class="chapter wrap faq" aria-labelledby="setup">
@@ -133,8 +134,9 @@ const repositoryTitle = "Build’s source code on GitHub";
         <div>
           <details>
             <summary>What do I install?</summary>
-            <p>Install the Build bridge on a Mac or Linux computer with Claude Code, Codex or Pi. Keep that machine online. Connect from a browser or the desktop app on macOS or Linux.</p>
-            <a href="/docs#architecture">Read the setup guide</a>
+            <p>Install the Build bridge where your agents run. It supports Intel and Apple silicon Macs, and Linux on x86-64 or ARM64. Keep that computer online.</p>
+            <p>Connect from a browser. The optional desktop app runs on Apple silicon Macs and on Linux (x86-64 or ARM64).</p>
+            <a href="/docs#setup">Read the setup guide</a>
           </details>
           <details>
             <summary>Where does my code live?</summary>
@@ -144,7 +146,7 @@ const repositoryTitle = "Build’s source code on GitHub";
             <summary>Who can read my connection?</summary>
             <p>WebRTC encrypts traffic end to end between your app and bridge, including through TURN.</p>
             <p>For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends.</p>
-            <p>Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection.</p>
+            <p>Hosted HTTPS passes through Cloudflare. Cloudflare can read your code, prompts and terminal traffic on this connection. To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it.</p>
             <a href="/privacy">Read the architecture and privacy details</a>
           </details>
           <details>

@@ -1,0 +1,8 @@
+---
+const { name } = Astro.props;
+const base = `/landing/generated/${name}`;
+---
+<picture class="scene">
+  <source media="(max-width: 760px)" srcset={`${base}-phone.webp`} width="804" height="938" />
+  <img src={`${base}.webp`} alt="" width="1440" height="810" loading="lazy" decoding="async" />
+</picture>

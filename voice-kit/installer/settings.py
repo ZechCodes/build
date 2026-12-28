@@ -1,0 +1,104 @@
+"""The user's settings file. SETUP.md has an example."""
+import os, re, stat, tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from .trouble import SETTINGS, Trouble
+
+LARGEST = 1 << 16
+ID = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+NAME = re.compile(r"[A-Za-z0-9._-](?:[A-Za-z0-9 ._-]{0,62}[A-Za-z0-9._-])?")
+VOICE = re.compile(r"[a-z0-9_-]{1,64}")
+ADDRESS = re.compile(r"http://(?:127\.0\.0\.1|localhost):(\d{1,5})(?:/v1)?/?")
+PATH = re.compile(r"/[\w ./+@,=~-]*")   # Others mean something to systemd.
+PORTS = range(1024, 65536)
+# What each table can have. The words after "/" can be left out.
+KNOWN = {"stt": "adapter file", "chat": "adapter model / socket url", "tts": "adapter folder voice", "prompts": "/ profile file", "service": "/ name port"}
+ADAPTERS = {"stt": "nemotron", "chat": "dory", "tts": "pocket"}
+
+
+@dataclass(frozen=True)
+class Settings:
+    speech: Path            # Nemotron's file
+    voice_folder: Path      # Pocket's model, its tokenizer and the voices
+    voice: str
+    chat: dict              # {"socket": path} or {"port": number}
+    model: str
+    profile: Path | None    # The user's own; None is Standard.
+    port: int | None        # Of the service; None is a private socket.
+    name: str               # What Build calls the service.
+
+
+def wrong(what): return Trouble(f"Settings: {what}", SETTINGS)
+
+
+def read(file, id):
+    tables = checked(parsed(file))
+    chat, prompts, service = tables["chat"], tables["prompts"], tables["service"]
+    name = service.get("name", f"{id.capitalize()} voice")
+    if not NAME.fullmatch(name): raise wrong("the service's name can have 64 letters, digits, spaces, dots, dashes and underscores.")
+    if not VOICE.fullmatch(tables["tts"]["voice"]): raise wrong('"voice" in [tts] is the name of a file without ".safetensors", such as "alba".')
+    return Settings(path(tables["stt"]["file"], '"file" in [stt]'), path(tables["tts"]["folder"], '"folder" in [tts]'), tables["tts"]["voice"],
+                    place_of(chat), chat["model"], own_profile(prompts), port(service["port"], '"port" in [service]') if "port" in service else None, name)
+
+
+def parsed(file):
+    try:
+        about = os.stat(file)
+        if not stat.S_ISREG(about.st_mode): raise wrong(f"{file} isn't a file.")
+        if about.st_uid != os.getuid() or about.st_mode & 0o077: raise wrong(f"{file} has to be yours alone. Run: chmod 600 '{file}'")
+        if about.st_size > LARGEST: raise wrong(f"{file} is too long.")
+        return tomllib.loads(Path(file).read_text())
+    except FileNotFoundError: raise wrong(f"there is no file {file}.") from None
+    except tomllib.TOMLDecodeError as e: raise wrong(f"{file} isn't valid TOML: {e}.") from None
+    except (OSError, UnicodeDecodeError): raise wrong(f"{file} can't be read.") from None
+
+
+def checked(tables):
+    """Every table as it should be: nothing unknown, nothing missing, and the right kind of value."""
+    if tables.pop("version", None) != 1: raise wrong('the first line has to be "version = 1".')
+    if unknown := tables.keys() - KNOWN.keys(): raise wrong(f"there is no table [{min(unknown)}].")
+    return {name: checked_table(name, tables.get(name, {})) for name in KNOWN}
+
+
+def checked_table(name, table):
+    needed, _, optional = (keys.split() for keys in KNOWN[name].partition("/"))
+    if not isinstance(table, dict): raise wrong(f"[{name}] has to be a table.")
+    if unknown := table.keys() - {*needed, *optional}: raise wrong(f'there is no "{min(unknown)}" in [{name}].')
+    for key in needed:
+        if key not in table: raise wrong(f'"{key}" is missing in [{name}].')
+    for key, value in table.items():
+        kind, called = (int, "number") if key == "port" else (str, "text")
+        if type(value) is not kind: raise wrong(f'"{key}" in [{name}] has to be a {called}.')
+    if table.get("adapter") != ADAPTERS.get(name): raise wrong(f'"adapter" in [{name}] has to be "{ADAPTERS[name]}": it is the only one yet.')
+    return table
+
+
+def path(text, what):
+    if not PATH.fullmatch(text): raise wrong(f"{what} has to be a whole path that begins with /, without quotes, colons and other special characters.")
+    return Path(os.path.normpath(text))
+
+
+def port(number, what):
+    if number not in PORTS: raise wrong(f"{what} has to be from {PORTS[0]} to {PORTS[-1]}.")
+    return number
+
+
+def place_of(chat):
+    """Where the chat server answers: on this computer, and nowhere else."""
+    if ("socket" in chat) == ("url" in chat): raise wrong('[chat] needs either "socket" or "url".')
+    if "url" in chat:
+        if not (found := ADDRESS.fullmatch(chat["url"])): raise wrong('"url" in [chat] has to be on this computer, such as "http://127.0.0.1:8080".')
+        return {"port": port(int(found[1]), 'the port of "url" in [chat]')}
+    socket, runtime = path(chat["socket"], '"socket" in [chat]'), Path(os.environ["XDG_RUNTIME_DIR"])
+    # The service sees no other folder in which a server could make a new socket later.
+    if runtime not in socket.parent.parents: raise wrong(f'"socket" in [chat] has to be in a folder of its own in {runtime}.')
+    return {"socket": str(socket)}
+
+
+def own_profile(prompts):
+    if "file" not in prompts:
+        if prompts.get("profile", "standard") != "standard": raise wrong('"profile" in [prompts] can only be "standard". For your own, use "file".')
+        return None
+    if "profile" in prompts: raise wrong('[prompts] has either "profile" or "file".')
+    return path(prompts["file"], '"file" in [prompts]')

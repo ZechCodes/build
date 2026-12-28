@@ -223,8 +223,8 @@ const USER_MESSAGE_HTML = `<section class="review-thread pane-col">
     <div class="thread-title"><span class="thread-title-text">Conversation <span>1</span></span></div>
     <nav class="thread-user-nav" aria-label="Your messages"><template class="thread-user-nav-source"><button type="button" class="thread-user-tick" data-key="38" data-user-tick-index="0" aria-label="Jump to your message from an earlier time"><span aria-hidden="true"></span></button></template><div class="thread-user-nav-list" data-window-start="0"><button type="button" class="thread-user-tick" data-key="38" data-user-tick-index="0" aria-label="Jump to your message from an earlier time"><span aria-hidden="true"></span></button></div></nav>
     <div class="thread-items thread-timeline"><article class="thread-message thread-comment user chat-msg" data-sequence="38">
-    <span class="thread-avatar chat-avatar is-user" aria-hidden="true">${ICON_USER}</span>
-    <header class="chat-msg-head"><span class="chat-author">You</span></header>
+    <div class="thread-speaker"><span class="thread-avatar chat-avatar is-user" aria-hidden="true">${ICON_USER}</span>
+    <header class="chat-msg-head"><span class="chat-author">You</span></header></div>
     <div class="thread-comment-card">
       ${"" /* empty reply slot */}
       

@@ -80,7 +80,7 @@ export async function mountTask(page, basePath, theme = "light") {
  * words) is from its left edge. Also what cuts the button off, and what scrolls
  * sideways around it. */
 export const copyIconInsets = (page) => page.evaluate(() => {
-  const FRAMES = ".md-code-block, .md-quote, .md-alert, .task-comment-card, .from-agent > .thread-comment-card, .thread-sent .thread-body, .chat-msg.agent";
+  const FRAMES = ".md-code-block, .md-quote, .md-alert, .task-comment-card, .from-agent, .thread-sent .thread-body, .chat-msg.agent";
   const LEADS = ".task-avatar, .chat-avatar, .md-code-label";
   const shown = (element) => element.getClientRects().length > 0;
   const nameOf = (element) => element.className || element.id || element.tagName;

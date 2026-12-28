@@ -548,11 +548,9 @@ button.task-meta-chip:hover, .task-meta [data-task-status-menu] .caret:hover { b
    surface's top padding, as for the page head above; its measured height also
    follows wrapped titles and labels. Bleed sideways without moving the text. */
 .task-comment-card > .task-entry-head {
-  position:sticky; top:calc(var(--task-page-head-height, 0px) - var(--pane-top)); z-index:3;
+  --message-background:var(--task-comment-background);
+  top:calc(var(--task-page-head-height, 0px) - var(--pane-top));
   margin-left:-12px; margin-right:-12px; padding-left:12px; padding-right:12px;
-  background:var(--task-comment-background);
-  background:color-mix(in srgb, var(--task-comment-background) var(--chat-glass-opacity), transparent);
-  -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur));
 }
 /* Legacy history keeps only the footprint of the Reply button it removes. */
 .task-comment-card > .task-entry-head[data-review-reply-footprint] { min-height:28px; }

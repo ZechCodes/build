@@ -62,7 +62,7 @@ describe("the conversation's rows", () => {
   });
 
   it("drops the face and the head of a speaker going on", () => {
-    expect(ruleOf(".chat-msg.thread-continues > :is(.chat-avatar, .chat-msg-head)")).toMatch(/display:none/);
+    expect(ruleOf(".chat-msg.thread-continues > .thread-speaker")).toMatch(/display:none/);
     expect(ruleOf(".thread-timeline > .chat-msg.thread-continues"))
       .toMatch(/margin-top:calc\(8px - var\(--thread-gap\)\)/);
   });

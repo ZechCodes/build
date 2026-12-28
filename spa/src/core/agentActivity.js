@@ -61,6 +61,21 @@ function rememberChoice(key, onChange) {
   };
 }
 
+// The layer includes the pill and the animated panel above it. Only the
+// sticky message heads follow its height, leaving the transcript in place.
+function trackActivityHeight(host) {
+  const scroller = host.parentElement.querySelector(".rail-body");
+  if (!scroller || typeof ResizeObserver !== "function") return () => {};
+  const observer = new ResizeObserver(([entry]) => {
+    scroller.style.setProperty("--rail-activity-height", `${entry.contentRect.height}px`);
+  });
+  observer.observe(host.querySelector(".floating-panels-layer"));
+  return () => {
+    observer.disconnect();
+    scroller.style.removeProperty("--rail-activity-height");
+  };
+}
+
 /** `viewerOptions` are the viewer's own callbacks: `onOpenThreadItem`,
  *  `onOpenBuildAgent`, `hereEntityId` and `modelLabel`. */
 export function mountAgentActivity(host, { key, ...viewerOptions }) {
@@ -73,6 +88,7 @@ export function mountAgentActivity(host, { key, ...viewerOptions }) {
   let disposed = false;
 
   const panels = mountFloatingPanels(host, { label: "Agent activity", paintPanel, onOpenChange });
+  const stopTracking = trackActivityHeight(host);
 
   function release() {
     viewer?.view.dispose();
@@ -140,6 +156,7 @@ export function mountAgentActivity(host, { key, ...viewerOptions }) {
       clearTimeout(hidingTimer);
       choice.dispose();
       release();
+      stopTracking();
       panels.dispose();
     },
   };

@@ -59,13 +59,13 @@ describe("a message's head", () => {
     expect(theirs.querySelector('.chat-avatar.is-harness [data-harness-icon="claude"]')).not.toBeNull();
   });
 
-  it("is the avatar, then the head, then the words, as children of the row", () => {
+  it("keeps the avatar and speaker together above the words", () => {
     const [mine] = paint([said(1, "user", 0)]);
 
-    expect([...mine.children].map((child) => child.className)).toEqual([
+    expect([...mine.children].map((child) => child.className)).toEqual(["thread-speaker", "thread-comment-card"]);
+    expect([...mine.firstElementChild.children].map((child) => child.className)).toEqual([
       "thread-avatar chat-avatar is-user",
       "chat-msg-head",
-      "thread-comment-card",
     ]);
     expect(mine.classList.contains("chat-msg")).toBe(true);
   });

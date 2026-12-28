@@ -11602,6 +11602,15 @@ settings search lead to this page. `transcriptionEngine.js` is its part for the
 built-in engine: what it costs, then downloading, cancelling and removing it. Its cached
 status is asked for again each second while an install runs.
 
+### Message headers in agent and project chats
+
+`thread.js` keeps the avatar, speaker, time and available actions together in
+`.thread-speaker`. The message bounds the sticky header, which shares
+its glass with task comments. Grouped messages keep their actions beside the
+text. `agentActivity.js` observes the floating layer’s height so the header
+follows the activity pill as its panel opens and closes. The transcript keeps
+its reserved space and scroll positions.
+
 ### Message replies (#693)
 
 `copyButton.js` puts Reply beside Copy. The task page keeps the existing

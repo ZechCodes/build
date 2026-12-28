@@ -19,8 +19,11 @@ export function connectVoiceSession({
     onBargeIn: () => { if (current() && canPlay()) stream?.interrupt(); },
     onCapture: (pcm, generationCurrent, recorded) => {
       const allowed = () => current() && canSend() && generationCurrent();
-      return !allowed() || stream?.sendAudio(pcm, allowed, recorded) === true;
+      if (!allowed()) return null;
+      return stream ? stream.sendAudio(pcm, allowed, recorded) : false;
     },
+    // Closed for the bridge, so that it doesn't count that time as lost sound.
+    onHeld: (held) => (held ? stream?.setInputGate(false) : openInput()),
     onConsumed: (id, played, samples) => stream?.consumed(id, played, samples) ?? false,
   });
 
@@ -40,9 +43,11 @@ export function connectVoiceSession({
     stream = opened;
   }
 
+  const openInput = () => stream?.setInputGate(true, audio.openingDelay());
+
   function capture(enabled) {
     if (enabled) {
-      if (stream?.setInputGate(true, audio.openingDelay())) audio.setCapture(true);
+      if (openInput()) audio.setCapture(true);
     } else {
       audio.setCapture(false);
       stream?.setInputGate(false);

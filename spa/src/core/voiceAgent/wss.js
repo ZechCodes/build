@@ -101,6 +101,12 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     return missedStart + (samples < BLOCK_SAMPLES / 2 ? 0 : samples);
   }
 
+  function countSent(start, recorded) {
+    inputNext = start + BLOCK_SAMPLES;
+    missedStart = 0;
+    if (clock) inputEnd = recorded.end;
+  }
+
   function followsLongUntoldGap(recorded) {
     if (clock || !recorded) return false;
     const since = recorded.at - (inputAt ?? recorded.at);
@@ -181,18 +187,15 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       if (!Object.hasOwn(receive, frame.kind)) badFrame();
       receive[frame.kind](frame, send);
     },
+    /** True once the socket has the sound, null when it was left out, and false when voice can't go on. */
     sendAudio(pcm, send, current, recorded) {
-      if (controls && inputOpen !== true || !current()) return true;
+      if (controls && inputOpen !== true || !current()) return null;
       if (!(pcm instanceof Uint8Array) || pcm.length !== BLOCK_SAMPLES * 2) return finish("protocol");
       if (followsLongUntoldGap(recorded)) return false;
       const start = inputNext + (clock ? leftOut(recorded) : 0);
       const handedOff = send(soundFrame(pcm, start, recorded), current);
-      if (handedOff === true) {
-        inputNext = start + BLOCK_SAMPLES;
-        missedStart = 0;
-        if (clock) inputEnd = recorded.end;
-      }
-      return handedOff !== false;
+      if (handedOff === true) countSent(start, recorded);
+      return handedOff === DROPPED_MEDIA ? null : handedOff;
     },
     /** An open microphone's sound starts after `wait` seconds. Only the page knows
      * whether anyone spoke in them, and says so with the sound. */

@@ -61,8 +61,11 @@ export function createVoiceController({ connect } = {}) {
     attempt?.ignored.talkEnded();
   }
 
-  // Hold to talk closes the microphone after every sentence, so that has no sound.
+  // Letting go in Hold to talk closes the microphone after every sentence, so that has no sound.
   const openMic = () => snapshot.connection === "live" && snapshot.mode === "open" && snapshot.mic === "ready";
+
+  /** In Push to talk there is no open microphone, but muting still stops the next press. */
+  const mutesSomething = () => openMic() || snapshot.connection === "live" && snapshot.mode === "ptt" && !snapshot.muted;
 
   function endAttempt({ session, ignored, tools, lifetime }, wentOff) {
     session?.capture(false);
@@ -95,9 +98,9 @@ export function createVoiceController({ connect } = {}) {
     if (!muted) requireUnmute = false;
     clearPress();
     attempt?.ignored.forget();
-    const wasOpen = openMic();
+    const sounds = muted ? mutesSomething() : !openMic();
     updateInput({ muted });
-    if (openMic() !== wasOpen) attempt?.session?.chime(!wasOpen);
+    if (sounds && (muted || openMic())) attempt?.session?.chime(!muted);
   }
 
   function setMode(mode) {

@@ -226,15 +226,25 @@ describe("when they play", () => {
     voice.press("button");
     voice.release("button");
     expect(played()).toEqual([true]);
+  });
+
+  it.each([true, false])("falls when the user mutes in Hold to talk, with the button held: %s", async (held) => {
+    const { voice, chime, played } = await live({ mode: "ptt" });
+    if (held) voice.press("button");
+    chime.mockClear();
+    voice.setMuted(true);
     voice.setMuted(true);
     voice.press("button");
-    expect(played()).toEqual([true]);
+    expect(played()).toEqual([false]);
+    // Nothing is heard until the next press, which has the sound for that.
+    voice.setMuted(false);
+    expect(played()).toEqual([false]);
+    voice.press("button");
+    expect(played()).toEqual([false, true]);
   });
 
   it("stays quiet when the user changes to Hold to talk and back", async () => {
     const { voice, played } = await live({ mode: "ptt" });
-    voice.setMuted(true);
-    voice.setMuted(false);
     voice.setMode("open");
     voice.setMode("ptt");
     expect(played()).toEqual([]);

@@ -6,7 +6,7 @@ import { createSpeechStart } from "../src/core/voiceAgent/speechStart.js";
 const RATE = 24_000;
 const BLOCK = 960;
 
-let nodes, context, track, media, onCapture, onOpening, onFailure, audio;
+let nodes, context, track, tracks, media, onCapture, onOpening, onHeld, onFailure, audio;
 
 class FakeContext extends EventTarget {
   sampleRate = RATE;
@@ -52,21 +52,28 @@ function hears(samples, at = 0.44) {
 }
 const missed = () => onCapture.mock.calls.map(([, , recorded]) => recorded.missed);
 
+async function reopen() {
+  audio?.stop();
+  audio = startVoiceAudio({
+    Context: FakeContext, WorkletNode: FakeNode, documentRef: new EventTarget(), windowRef: new EventTarget(),
+    mediaDevices: media, onCapture, onOpening, onHeld, onFailure,
+  });
+  await audio.ready;
+}
+
 beforeEach(async () => {
   random = 7;
   nodes = {};
   onCapture = vi.fn(() => true);
   onOpening = vi.fn();
+  onHeld = vi.fn();
   onFailure = vi.fn();
   track = Object.assign(new EventTarget(), { stop() {}, readyState: "live" });
+  tracks = [track];
   media = Object.assign(new EventTarget(), {
-    getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }),
+    getUserMedia: async () => ({ getTracks: () => tracks, getAudioTracks: () => tracks }),
   });
-  audio = startVoiceAudio({
-    Context: FakeContext, WorkletNode: FakeNode, documentRef: new EventTarget(), windowRef: new EventTarget(),
-    mediaDevices: media, onCapture, onOpening, onFailure,
-  });
-  await audio.ready;
+  await reopen();
 });
 afterEach(() => audio.stop());
 
@@ -82,48 +89,111 @@ describe("how long an opening microphone's sound is discarded", () => {
     expect(gates()[0].wait).toBeCloseTo(wait);
   });
 
-  it("asks for a new measurement at each opening", () => {
-    track.stats = { maximumLatency: 600, resetLatency: vi.fn(() => { track.stats.maximumLatency = 0; }) };
+  it.each([5000, Infinity])("is never more than 2 s, for a delay of %s ms", (maximumLatency) => {
+    track.stats = { maximumLatency };
     audio.setCapture(true);
-    audio.setCapture(false);
-    audio.setCapture(true);
-    expect(gates().map(({ wait }) => wait)).toEqual([0.7, 0, 0.4]);
+    expect(gates()[0].wait).toBe(2);
   });
 
-  it("covers a delay that the browser finds only once the microphone is on", () => {
-    track.stats = { maximumLatency: 0 };
+  it("goes by the longest delay reported so far", () => {
+    track.stats = { maximumLatency: 0, resetLatency: vi.fn() };
     audio.setCapture(true);
     track.stats.maximumLatency = 600;
-    for (const at of [0.44, 0.48, 0.72]) hears(quiet(), at);
-    expect(onCapture).not.toHaveBeenCalled();
-    for (const at of [0.76, 0.8]) hears(quiet(), at);
-    expect(onCapture).toHaveBeenCalledTimes(2);
-    // Sound that is on its way already isn't held up by a later report.
-    track.stats.maximumLatency = 3000;
-    hears(quiet(), 0.84);
-    expect(onCapture).toHaveBeenCalledTimes(3);
+    audio.setCapture(false);
+    audio.setCapture(true);
+    expect(gates().map(({ wait }) => wait)).toEqual([0.4, 0, 0.7]);
+    expect(track.stats.resetLatency).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["the devices change", () => media.dispatchEvent(new Event("devicechange"))],
-    ["the microphone comes back", () => track.dispatchEvent(new Event("unmute"))],
-  ])("starts again when %s", (_, happens) => {
-    happens();
-    expect(gates()).toEqual([]);
+  it("is fixed as the microphone opens, whatever is reported or connected later", () => {
+    track.stats = { maximumLatency: 0 };
     audio.setCapture(true);
-    for (let block = 1; block <= 5; block += 1) hears(quiet(), 0.4 + block * 0.04);
-    expect(onOpening.mock.calls.at(-1)).toEqual([false]);
-    const [, current] = onCapture.mock.calls[0];
-    happens();
+    track.stats.maximumLatency = 5000;
+    for (let block = 1; block <= 20; block += 1) {
+      hears(voice(), 0.4 + block * 0.04);
+      if (block === 10) media.dispatchEvent(new Event("devicechange"));
+    }
+    expect(onCapture).toHaveBeenCalledTimes(20);
+    expect(missed().filter(Boolean)).toEqual([0.4]);
+    expect(gates()).toHaveLength(1);
+    expect(onHeld).not.toHaveBeenCalled();
+    expect(onFailure).not.toHaveBeenCalled();
+  });
+});
+
+describe("a microphone that the system holds, as in a phone call", () => {
+  const taken = () => { track.muted = true; track.dispatchEvent(new Event("mute")); };
+  const returned = () => { track.muted = false; track.dispatchEvent(new Event("unmute")); };
+  const quietFrom = (at) => { for (let block = 1; block <= 5; block += 1) hears(quiet(), at + block * 0.04); };
+  const cues = () => onOpening.mock.calls.flat();
+
+  it.each([
+    ["when the user opens it", () => { track.muted = true; audio.setCapture(true); }],
+    ["before the wait ends", () => { audio.setCapture(true); taken(); }],
+  ])("%s, starts the wait when it comes back", (_, holds) => {
+    holds();
+    expect(onHeld.mock.calls).toEqual([[true]]);
+    quietFrom(0.4);
+    expect(onCapture).not.toHaveBeenCalled();
+    expect(cues()).not.toContain(false);
+    returned();
+    expect(onHeld.mock.calls).toEqual([[true], [false]]);
     expect(gates().at(-1)).toEqual({ kind: "gate", enabled: true, generation: 2, wait: 0.4 });
-    expect(current()).toBe(false);
-    expect(onOpening.mock.calls.at(-1)).toEqual([true]);
+    quietFrom(1.4);
+    expect(onCapture).toHaveBeenCalledTimes(5);
+    expect(cues().at(-1)).toBe(false);
+  });
+
+  it("does not end voice while it is held", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      track.muted = true;
+      audio.setCapture(true);
+      for (let block = 1; block <= 10; block += 1) { vi.advanceTimersByTime(1000); hears(quiet(), block); }
+      expect(onFailure).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("waits for every track to come back", async () => {
+    const other = Object.assign(new EventTarget(), { stop() {}, readyState: "live", muted: true });
+    tracks.push(other);
+    track.muted = true;
+    await reopen();
+    audio.setCapture(true);
+    returned();
+    expect(gates()).toHaveLength(1);
+    other.muted = false;
+    other.dispatchEvent(new Event("unmute"));
+    expect(gates()).toHaveLength(2);
+  });
+
+  it("restarts nothing once sound was taken, and gives no cue while it is held", () => {
+    audio.setCapture(true);
+    hears(quiet(), 0.44);
+    taken();
+    quietFrom(0.44);
+    expect(onCapture).toHaveBeenCalledTimes(6);
+    expect(cues()).toEqual([true]);
+    returned();
+    hears(quiet(), 0.7);
+    expect(cues()).toEqual([true, false]);
+    expect(gates()).toHaveLength(1);
+    expect(onHeld).not.toHaveBeenCalled();
+  });
+
+  it("stays closed when the user closes it meanwhile", () => {
+    track.muted = true;
+    audio.setCapture(true);
     audio.setCapture(false);
-    happens();
-    expect(gates()).toHaveLength(3);
+    returned();
+    expect(gates()).toHaveLength(2);
+    expect(onHeld).toHaveBeenCalledOnce();
+    audio.setCapture(true);
+    hears(quiet(), 2);
+    expect(onCapture).toHaveBeenCalledOnce();
     audio.stop();
-    happens();
-    expect(gates()).toHaveLength(3);
+    taken();
+    expect(onHeld).toHaveBeenCalledOnce();
   });
 });
 
@@ -143,7 +213,18 @@ describe("telling that the microphone is on", () => {
     expect(onOpening).toHaveBeenLastCalledWith(false);
   });
 
-  it("does not come when nothing could be sent", () => {
+  it("waits for a block that the connection takes", () => {
+    onCapture.mockReturnValue(null);
+    audio.setCapture(true);
+    for (let block = 1; block <= 8; block += 1) hears(voice(), 0.4 + block * 0.04);
+    expect(onOpening.mock.calls).toEqual([[true]]);
+    expect(onFailure).not.toHaveBeenCalled();
+    onCapture.mockReturnValue(true);
+    hears(quiet(), 0.76);
+    expect(onOpening.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("does not come when voice can't go on", () => {
     onCapture.mockReturnValue(false);
     audio.setCapture(true);
     hears(voice());

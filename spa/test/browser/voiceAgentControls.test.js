@@ -301,6 +301,30 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
 
+it("shows no words about a press that ended as the window became a phone's", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    await action(page.locator("#voice-desktop"), "start").click();
+    await update(page, { mode: "ptt", mic: "muted" });
+    const press = action(page.locator("#voice-desktop"), "press");
+    const cue = page.locator("#voice-mobile .voice-talk-cue");
+    for (const opening of [true, false]) {
+      await update(page, { opening });
+      await press.hover();
+      await page.mouse.down();
+      expect(await press.getAttribute("data-pressed")).toBe(String(!opening));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator("#voice-mobile .voice-strip").waitFor();
+      expect((await events(page)).at(-1)).toBe("release");
+      expect(await cue.textContent()).toBe("");
+      expect(await action(page.locator("#voice-mobile"), "press-large").getAttribute("data-pressed")).toBe("false");
+      await page.mouse.up();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await press.waitFor();
+    }
+  }, { width: 1280, height: 800 });
+}, 40_000);
+
 it("keeps every notice off the phone voice strip", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
@@ -537,9 +561,9 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       return {
         setInputGate(open) { gateOpen = open; return true; },
         sendAudio(_pcm, current) {
-          if (gateOpen && current()) stats.pcm++;
-          else stats.rejected++;
-          return true;
+          const taken = gateOpen && current();
+          stats[taken ? "pcm" : "rejected"]++;
+          return taken || null;
         },
         consumed: () => true, setHold() {}, interrupt() {}, setTalking() {},
         announce(text) { announced.push(text); return true; },

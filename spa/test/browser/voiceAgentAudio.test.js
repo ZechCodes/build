@@ -126,7 +126,8 @@ it.each([
       document.body.append(button);
       const LOWEST = 0.1, RISE = 0.1, HIGHEST = 0.9;
 
-      let context, room, slow, quick;
+      let context, room, slow, quick, track;
+      const stats = { maximumLatency: lateMs };
       let mark = 0;
       class NativeContext extends AudioContext {
         constructor(options) {
@@ -150,7 +151,7 @@ it.each([
         room.offset.cancelScheduledValues(context.currentTime);
         room.offset.setValueAtTime(mark, context.currentTime);
       };
-      const mediaDevices = {
+      const mediaDevices = Object.assign(new EventTarget(), {
         async getUserMedia() {
           room = context.createConstantSource();
           room.channelCount = 1;
@@ -160,13 +161,11 @@ it.each([
           quick.value = 0;
           hearsLive();
           room.start();
-          if (reported) {
-            const [track] = destination.stream.getAudioTracks();
-            Object.defineProperty(track, "stats", { value: { maximumLatency: lateMs } });
-          }
+          [track] = destination.stream.getAudioTracks();
+          if (reported) Object.defineProperty(track, "stats", { value: stats });
           return destination.stream;
         },
-      };
+      });
       let samples = [];
       let blocks = 0;
       const leaked = new Set();
@@ -215,6 +214,10 @@ it.each([
           await wait(5);
         }
       };
+      const systemHolds = (muted) => {
+        Object.defineProperty(track, "muted", { configurable: true, value: muted });
+        track.dispatchEvent(new Event(muted ? "mute" : "unmute"));
+      };
       const unmute = () => voice.setMuted(false);
       const mute = () => voice.setMuted(true);
       const ways = {
@@ -237,6 +240,17 @@ it.each([
           whileClosed: () => { slow.value = 1; quick.value = 0; },
           reopen: unmute,
         },
+        phoneCall: {
+          close: mute,
+          whileClosed: () => systemHolds(true),
+          reopen: async () => {
+            hearsMuted();
+            unmute();
+            await wait(600);
+            hearsLive();
+            systemHolds(false);
+          },
+        },
         pushToTalk: { close: () => voice.setMode("ptt"), reopen: () => voice.press("button") },
         pushAgain: { close: () => voice.release(), reopen: () => voice.press("button") },
       };
@@ -252,9 +266,26 @@ it.each([
         const sentWhileClosed = blocks - count;
         samples = [];
         hearsLive();
-        reopen();
+        await reopen();
         await sent(12);
         return { sentWhileClosed, lostMs: Math.round((samples[480] - LOWEST) / RISE * 1000) - 20 };
+      };
+
+      /** One slow moment, reported in the middle of a sentence and kept for later openings. */
+      const afterSpike = async () => {
+        await sent(3);
+        stats.maximumLatency = 5000;
+        mediaDevices.dispatchEvent(new Event("devicechange"));
+        samples = [];
+        await sent(12);
+        const steps = samples.slice(1).map((sample, index) => Math.abs(sample - samples[index]));
+        mute();
+        hearsMuted();
+        await wait(50);
+        hearsLive();
+        unmute();
+        await sent(3);
+        return { largestStep: Math.max(...steps), connection: voice.state().connection };
       };
 
       button.onclick = () => {
@@ -263,20 +294,25 @@ it.each([
           await voice.start();
           const heard = {};
           for (const [way, steps] of Object.entries(ways)) heard[way] = await heardAfter(steps);
+          if (reported) voice.setMode("open");
+          const spike = reported ? await afterSpike() : null;
           voice.stop();
           hearsMuted();
           const count = blocks;
           await wait(lateMs + 100);
-          return { heard, leaked: [...leaked], sentAfterStop: blocks - count };
+          return { heard, spike, leaked: [...leaked], sentAfterStop: blocks - count };
         })().finally(voice.stop);
       };
     }, microphone);
     await page.getByRole("button", { name: "Start" }).click();
-    const { heard, leaked, sentAfterStop } = await page.evaluate(() => globalThis.voiceTest);
+    const { heard, spike, leaked, sentAfterStop } = await page.evaluate(() => globalThis.voiceTest);
     if (process.env.VOICE_LOSS) (await import("node:fs")).appendFileSync(process.env.VOICE_LOSS, `${JSON.stringify({ ...microphone, heard, leaked })}\n`);
     expect(leaked).toEqual([]);
     expect(sentAfterStop).toBe(0);
-    expect(Object.keys(heard)).toHaveLength(7);
+    expect(Object.keys(heard)).toHaveLength(8);
+    // A block left out would be a step of 0.004.
+    expect(spike?.largestStep ?? 0).toBeLessThan(0.002);
+    if (microphone.reported) expect(spike).toEqual({ connection: "live", largestStep: expect.any(Number) });
     for (const [way, { sentWhileClosed, lostMs }] of Object.entries(heard)) {
       expect(sentWhileClosed, way).toBe(0);
       expect(lostMs, way).toBeGreaterThanOrEqual(0);

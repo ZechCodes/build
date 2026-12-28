@@ -42,7 +42,7 @@ it("closes capture first and rechecks controller intent at the final audio send"
   await session.ready;
   const { onCapture } = audioStart.mock.calls[0][0];
   const current = () => true;
-  expect(onCapture(new Uint8Array(), current)).toBe(true);
+  expect(onCapture(new Uint8Array(), current)).toBe(null);
   expect(stream.sendAudio).not.toHaveBeenCalled();
   sending(true);
   session.capture(true);
@@ -55,6 +55,29 @@ it("closes capture first and rechecks controller intent at the final audio send"
   expect(calls).toEqual([["gate", true], ["capture", true], ["capture", false], ["gate", false]]);
   // The bridge is told when the sound starts, not when the microphone was opened.
   expect(stream.setInputGate.mock.calls).toEqual([[true, 0.4], [false]]);
+});
+
+it("passes on whether the sound was handed over", async () => {
+  const { audioStart, audioReady, stream, session, sending } = fixture();
+  const { onCapture } = audioStart.mock.calls[0][0];
+  sending(true);
+  expect(onCapture(new Uint8Array(), () => true)).toBe(false);
+  audioReady.resolve();
+  await session.ready;
+  for (const handedOver of [true, null, false]) {
+    stream.sendAudio.mockReturnValueOnce(handedOver);
+    expect(onCapture(new Uint8Array(), () => true)).toBe(handedOver);
+  }
+});
+
+it("tells the bridge that the microphone is closed while the system holds it", async () => {
+  const { audioStart, audioReady, stream, session } = fixture();
+  const { onHeld } = audioStart.mock.calls[0][0];
+  audioReady.resolve();
+  await session.ready;
+  onHeld(true);
+  onHeld(false);
+  expect(stream.setInputGate.mock.calls).toEqual([[false], [true, 0.4]]);
 });
 
 it("does not open voice if Stop wins while the tool schema is being read", async () => {

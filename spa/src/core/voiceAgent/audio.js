@@ -7,7 +7,6 @@ import { createSpeechStart } from "./speechStart.js";
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
-const BLOCK_SECONDS = 0.04;
 const CAPTURE_MAX_AGE = 0.12;
 // A microphone delivers sound late, so what arrives first after an unmute can be
 // from the mute. This covers one that is 300 ms late, with room for a busy
@@ -15,6 +14,8 @@ const CAPTURE_MAX_AGE = 0.12;
 const OPENING_SECONDS = 0.4;
 // Beyond the delay that a browser does report. A report never shortens the wait.
 const REPORTED_ROOM_SECONDS = 0.1;
+// One slow moment can make a browser report many seconds, and it keeps the longest.
+const LONGEST_OPENING_SECONDS = 2;
 // An open microphone also sends silence. The bridge waits for eight seconds.
 const MIC_SILENT_MS = 5000;
 // Chromium never frees a context that closes while its worklets still run.
@@ -103,7 +104,7 @@ export function startVoiceAudio(options = {}) {
     windowRef: globalThis.window,
     ...options,
   };
-  const { onMicLevel, onPlaybackLevel, onBargeIn, onHeard, onOpening, stopWhenHidden = () => false } = options;
+  const { onMicLevel, onPlaybackLevel, onBargeIn, onHeard, onOpening, onHeld, stopWhenHidden = () => false } = options;
   let stopped = false;
   let initialized = false;
   let capturing = false;
@@ -116,8 +117,10 @@ export function startVoiceAudio(options = {}) {
   let playbackTurn = null;
   let clock, sounds;
   let riseWhenSent = false;
-  // The wait since the microphone opened, by the audio clock.
-  let opened = { at: 0, wait: 0, over: false };
+  let openingWait = 0;
+  // Whether the system, as for a phone call, has kept an opened microphone from its first sound.
+  let held = false;
+  let started = false;
   let speechStart;
   let lease, context, stream, source, capture, playback;
   let tracks = [];
@@ -129,20 +132,21 @@ export function startVoiceAudio(options = {}) {
   const lostMic = () => fail("mic_lost");
   const interrupted = () => fail("audio_interrupted");
   const contextChanged = () => { if (initialized && context.state !== "running") interrupted(); };
-  // The new microphone may be slower than the last.
-  const deviceChanged = () => { if (capturing) openGate(); };
+  const systemHolds = () => tracks.some((track) => track.muted);
+  const taken = () => { if (capturing && !started) hold(); };
+  const returned = () => { if (held && !systemHolds()) reopen(); };
   const hidden = () => { if (documentRef?.hidden && stopWhenHidden()) interrupted(); };
   const lifecycle = [
     [signal, "abort", abort],
     [windowRef, "pagehide", interrupted],
     [documentRef, "visibilitychange", hidden],
     [documentRef, "freeze", hidden],
-    [mediaDevices, "devicechange", deviceChanged],
   ];
   const followLifecycle = (method) => lifecycle.forEach(([target, event, listener]) => target?.[method]?.(event, listener));
   const followTracks = (method) => tracks.forEach((track) => {
     track[method]("ended", lostMic);
-    track[method]("unmute", deviceChanged);
+    track[method]("mute", taken);
+    track[method]("unmute", returned);
   });
 
   function stop(code = "audio_stopped") {
@@ -189,7 +193,7 @@ export function startVoiceAudio(options = {}) {
   }
 
   /** How many seconds of sound an opening microphone discards. */
-  const openingDelay = () => Math.max(OPENING_SECONDS, ...tracks.map(reportedDelay));
+  const openingDelay = () => Math.min(LONGEST_OPENING_SECONDS, Math.max(OPENING_SECONDS, ...tracks.map(reportedDelay)));
 
   function passGate(wait) {
     voiceFrames = 0;
@@ -201,15 +205,28 @@ export function startVoiceAudio(options = {}) {
 
   function openGate() {
     micTimer.restart();
-    opened = { at: context.currentTime, wait: openingDelay(), over: false };
-    // One slow moment must not make every later wait long.
-    tracks.forEach((track) => track.stats?.resetLatency?.());
+    started = false;
+    openingWait = openingDelay();
     speechStart = createSpeechStart();
-    passGate(opened.wait);
+    passGate(openingWait);
+  }
+
+  function hold() {
+    if (held) return;
+    held = true;
+    onHeld?.(true);
+  }
+
+  /** What a returning microphone gives first can be from before it was opened. */
+  function reopen() {
+    held = false;
+    onHeld?.(false);
+    openGate();
   }
 
   function closeGate() {
     micTimer.stop();
+    held = false;
     passGate(0);
     onMicLevel?.(0);
   }
@@ -221,15 +238,7 @@ export function startVoiceAudio(options = {}) {
     if (enabled) openGate();
     else closeGate();
     listen(enabled);
-  }
-
-  /** A browser measures the delay only while the microphone is on, so it can turn
-   * out longer than the wait. */
-  function fromBeforeOpening(capturedAt) {
-    if (opened.over) return false;
-    const wait = openingDelay();
-    opened.over = wait <= opened.wait || capturedAt - BLOCK_SECONDS >= opened.at + wait;
-    return !opened.over;
+    if (enabled && systemHolds()) hold();
   }
 
   /** Falls at once, also as voice ends. Rises once the microphone's sound is being sent. */
@@ -251,8 +260,10 @@ export function startVoiceAudio(options = {}) {
 
   function captureBlock(data) {
     const current = () => capturing && data.generation === captureGeneration;
-    if (!current() || fromBeforeOpening(data.capturedAt)) return;
+    if (!current()) return;
     micTimer.restart();
+    if (held) return;
+    started = true;
     const age = context.currentTime - data.capturedAt;
     // The page was busy. Voice goes on with what the microphone hears now.
     if (age > CAPTURE_MAX_AGE) {
@@ -267,14 +278,15 @@ export function startVoiceAudio(options = {}) {
     // The serialized sender may still own its copy when the worklet reuses
     // the original transfer buffer for a subsequent capture block.
     const pcm = new Uint8Array(data.buffer.slice(0));
-    const missed = speechStart.alreadySpeaking(pcm, data.level, echoLevel) ? opened.wait : 0;
+    const missed = speechStart.alreadySpeaking(pcm, data.level, echoLevel) ? openingWait : 0;
     const recorded = { at: performance.now() - age * 1000, end: data.capturedAt, missed };
     if (current()) send(pcm, current, recorded);
   }
 
   function send(pcm, current, recorded) {
-    if (onCapture?.(pcm, current, recorded) === false) return fail("audio_stalled");
-    if (current() && speechStart.decided()) sending();
+    const handedOver = onCapture?.(pcm, current, recorded);
+    if (handedOver === false) return fail("audio_stalled");
+    if (handedOver && current() && speechStart.decided() && !systemHolds()) sending();
   }
 
   // Later than the first sound sent, so that the check for speech can't hear the sound this plays.

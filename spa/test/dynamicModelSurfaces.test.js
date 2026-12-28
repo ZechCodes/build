@@ -48,6 +48,7 @@ it("keeps exact model and effort in the shared creation and dispatch choice", ()
   expect(saved.disabled).toBe(true);
   expect(saved.value).toBe("opencode");
   expect(agentChoiceParams(legacy, readAgentChoice(document.body))).toEqual({ provider: "opencode", model: absentModel });
+  expect(agentChoiceParams({ ...legacy, default_provider: "opencode" }, {})).toEqual({ provider: "opencode" });
 });
 
 it("uses a dynamic model's levels in browser defaults and the project creation picker", () => {

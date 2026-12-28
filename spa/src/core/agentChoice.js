@@ -48,6 +48,7 @@ export function chosenProviderId(catalog, choice) {
   const chosen = offeredProviderId(providers, named);
   if (chosen) return chosen;
   const fallback = catalog && catalog.default_provider;
+  if (isDynamicHarness(fallback)) return fallback;
   const familyFallback = offeredProviderId(providers, fallback);
   if (familyFallback) return familyFallback;
   return providers[0] ? providers[0].id : "";

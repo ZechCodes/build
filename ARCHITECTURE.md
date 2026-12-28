@@ -11076,8 +11076,8 @@ pointer leaves both it and its button. `openSurface.js` keeps one panel or menu
 open at a time. The icon, an outside press and Escape dismiss it.
 
 Both groupings share the disclosure and the conversation row renderer.
-The chevron follows the label. Status headings end with a fixed trailing count,
-which their actions precede; counts above 99 display as 99+ with the exact total
+The chevron follows the label. Both groupings centre heading counts on
+the rows' round bubbles. Counts above 99 display as 99+ with the exact total
 in the accessible name. Project headings show the name and the device chip,
 without an icon, end with the number of rows they list, and stand further apart
 than the rows inside them.

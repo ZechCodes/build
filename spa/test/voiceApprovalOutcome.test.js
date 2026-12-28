@@ -7,7 +7,7 @@ import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const bridge = vi.hoisted(() => ({
   taskDetail: vi.fn(), reviewMetadata: vi.fn(), confirmVerdict: vi.fn(), submitVerdict: vi.fn(), writeComment: vi.fn(),
-  accountActive: vi.fn(), greeting: vi.fn(), rpc: vi.fn(), watchSettings: vi.fn(),
+  accountActive: vi.fn(), greeting: vi.fn(), rpc: vi.fn(), watchSettings: vi.fn(), readDraft: vi.fn(),
 }));
 
 vi.mock("../src/core/deviceContexts.js", async (original) => ({ ...await original(),
@@ -22,7 +22,7 @@ vi.mock("../src/core/taskReviewVerdictConfirm.js", async (original) => ({
 }));
 vi.mock("../src/core/taskReviewBatch.js", async (original) => ({
   ...await original(),
-  readTaskReviewDraft: () => ({ drafts: [], summary: "", submission: null }), submitVoiceReviewBatch: bridge.submitVerdict,
+  readTaskReviewDraft: bridge.readDraft, submitVoiceReviewBatch: bridge.submitVerdict,
 }));
 vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({ ...await original(), watchVoiceSettings: bridge.watchSettings }));
 
@@ -47,6 +47,7 @@ beforeEach(() => {
   bridge.greeting.mockReturnValue({ capabilities: { reviews: { comments: true } }, current: () => true });
   bridge.rpc.mockResolvedValue({ comment: { id: "verdict" } });
   bridge.watchSettings.mockReturnValue(() => {});
+  bridge.readDraft.mockResolvedValue({ drafts: [], summary: "", submission: null });
 });
 
 function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
@@ -145,6 +146,40 @@ it("sends a direct rejection with its spoken reason", async () => {
   expect(bridge.rpc).toHaveBeenCalledExactlyOnceWith("tasks.comment", {
     task_id: "12", body: "Keep the existing layout.", opinion: { snapshot_id: "rev-1", verdict: "reject" },
   }, expect.any(Object));
+});
+
+it("refuses an Always verdict if an earlier submission is saved during the last live read", async () => {
+  bridge.reviewMetadata.mockResolvedValueOnce(reviewAt(1)).mockImplementationOnce(async () => {
+    bridge.readDraft.mockResolvedValue({ drafts: [], summary: "", submission: { id: "earlier", verdict: "approve" } });
+    return reviewAt(1);
+  });
+  await expect(always().run(sayVerdict({ verdict: "reject", summary: "Keep the existing layout." }))).resolves.toEqual({
+    error: "review_submission_pending", hint: expect.stringMatching(/earlier review submission.*no verdict was sent/u),
+  });
+  expect(bridge.readDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...row.target, snapshot: { id: "rev-1", number: 1 } }));
+  expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(bridge.submitVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("explains why an earlier submission blocks the verdict dialog", async () => {
+  bridge.readDraft.mockResolvedValue({ drafts: [], summary: "", submission: { id: "earlier", verdict: "approve" } });
+  await expect(fixture({ permissions: { verdict: "ask" } }).run(verdict)).resolves.toEqual({
+    error: "review_submission_pending", hint: expect.stringMatching(/earlier review submission.*no verdict was sent/u),
+  });
+  expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(bridge.submitVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("explains why an earlier submission blocks sending even after the user approves the dialog", async () => {
+  bridge.confirmVerdict.mockResolvedValue({ confirmed: true });
+  bridge.submitVerdict.mockResolvedValue({ error: "review_submission_pending" });
+  await expect(fixture({ permissions: { verdict: "ask" } }).run(verdict)).resolves.toEqual({
+    error: "review_submission_pending", hint: expect.stringMatching(/earlier review submission.*no verdict was sent/u),
+  });
+  expect(bridge.submitVerdict).toHaveBeenCalledOnce();
+  expect(bridge.rpc).not.toHaveBeenCalled();
 });
 
 it.each([

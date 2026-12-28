@@ -17,6 +17,7 @@ const REASONS = Object.freeze({
   review_reviewer_unavailable: () => "Build could not act as the deciding user on that device, so no verdict was sent.",
   review_permission_changed: () => "Voice no longer has the Always permission for this request, so no verdict was sent.",
   review_device_disconnected: () => "That device was not connected for this request, so no verdict was sent.",
+  review_submission_pending: () => "An earlier review submission for that task is still pending, so no verdict was sent.",
   review_submission_unavailable: () => "That device does not support submitting this verdict, so no verdict was sent.",
   review_direct_not_sent: () => "Build could not reach the device to send that verdict. No verdict was sent.",
   review_verdict_refused: (reason) => `Build refused that verdict: ${reason}`,

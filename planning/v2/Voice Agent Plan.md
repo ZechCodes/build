@@ -544,10 +544,12 @@ visible. `store/tracker_asks.rs` clears all earlier pending asks on a user comme
 and check the pending set before answering. `tasks.comment` has no ACK receipt here. On lost reply,
 inspect the timeline or review state without resubmitting.
 
-An Always verdict is sent directly on the current connection. If disconnected before sending, say
-that the verdict was unsent. If the reply was lost, report an unknown outcome and check the review
-before trying again. A revision published between the app's final read and the bridge's write can
-leave the opinion on the older revision. The opinion stays bound to the snapshot the user named.
+An Always verdict is sent directly on the current connection. The final check reads the draft's saved
+submission, if any, and refuses a new verdict while that submission is still pending. If disconnected
+before sending, say that the verdict was unsent. If the reply was lost, report an unknown outcome
+and check the review before trying again. A revision published between the app's final read and the
+bridge's write can leave the opinion on the older revision. The opinion stays bound to the snapshot
+the user named.
 
 ### Durable acceptance and retries
 

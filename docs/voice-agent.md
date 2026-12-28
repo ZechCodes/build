@@ -182,6 +182,7 @@ can, so the model does not hear itself.
 - **Give a review verdict** by naming the task and revision, such as "Approve revision 2 of task 57."
   **Always** sends your verdict and any summary you give after checking that the revision is still
   current and open for your verdict. Your pending comments and any summary draft stay in the review.
+  Build refuses a new voice verdict while an earlier submission for that revision is still pending.
   Give a reason when rejecting by voice. **Ask** shows the review dialog with your pending comments.
   The dialog also appears if Build has yet to hear you since its last spoken update.
 - **Mute** stops sending your microphone. An answer already playing carries on.

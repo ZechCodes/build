@@ -68,16 +68,16 @@ async function postVerdict(reviewer, binding, args, body, lifetime, settings, ac
 }
 
 /** A direct verdict never claims a local draft or creates work to retry. The
- * second live read catches review changes before passing the exact snapshot to
- * the bridge, whose comment API can also record historical opinions. */
-export async function directVerdict({ target, args, lifetime, account, commit, read, sameVerdictRevision }) {
+ * final check reads the live review and checks for an earlier submission before
+ * passing the exact snapshot to the bridge. */
+export async function directVerdict({ target, args, lifetime, account, commit, read, recheck, sameVerdictRevision }) {
   const body = args.summary?.trim() || defaultSummary[args.verdict];
   if (!body) return refused("review_reason_required");
   const { deviceId } = target;
   const reviewer = reviewerOn(deviceId);
   if (reviewer.error) return reviewer;
   const first = await read();
-  const fresh = first.error ? first : await read();
+  const fresh = first.error ? first : await recheck();
   const result = await commit((settings) => {
     if (!isAlways(settings)) return refused("review_permission_changed");
     const latest = reviewerOn(deviceId);

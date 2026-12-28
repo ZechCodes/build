@@ -130,7 +130,7 @@ async function prepareVerdict(row, args, lifetime, commit) {
   const { binding, ...refusal } = await readVerdict(row.target, args.revision, lifetime, commit);
   if (!binding) return refusal;
   const draft = await readTaskReviewDraft(binding);
-  if (draft.submission) return blocked("review_submission_pending");
+  if (draft.submission) return refused("review_submission_pending");
   return { binding, draft };
 }
 
@@ -148,8 +148,9 @@ async function queueVerdict(binding, draft, verdict, summary, lifetime, account)
     policyCurrent &&= Boolean(settings?.enabled && !settings.policyPending && settings.revision === lifetime.policyRevision);
   });
   try {
-    return await submitVoiceReviewBatch(binding, draft, { summary, verdict, writeOperations: context.writeOperations,
+    const outcome = await submitVoiceReviewBatch(binding, draft, { summary, verdict, writeOperations: context.writeOperations,
       callRpc: context.rpc, onSubmitting: lifetime.sent, isCurrent: () => policyCurrent && lifetime.current() && greeting.current() });
+    return outcome.error === "review_submission_pending" ? refused(outcome.error) : outcome;
   } finally {
     stop();
   }
@@ -199,7 +200,8 @@ export const ACTION_TOOL_PLANS = {
       change: [row.key, args.revision, args.verdict, args.summary],
       confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account, directory.confirm),
       execute: (commit) => directVerdict({ target: row.target, args, lifetime, account, commit,
-        read: () => readVerdict(row.target, args.revision, lifetime, commit), sameVerdictRevision }),
+        read: () => readVerdict(row.target, args.revision, lifetime, commit),
+        recheck: () => prepareVerdict(row, args, lifetime, commit), sameVerdictRevision }),
     } : directory.refuse(found);
   },
 };

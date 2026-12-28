@@ -750,8 +750,11 @@ const verdictReview = { task_id: verdictTask.id, version: 1, mode: "pull_request
 const voiceSummary = "The upload changes look good.";
 const pendingComment = "Please keep this note for my next pass.";
 
-it.each(["always", "ask"])("submits a spoken verdict with the %s permission", async (permission) => {
+const verdictCases = [["always", "draft"], ["ask", "draft"], ["always", "queued submission"]];
+
+it.each(verdictCases)("handles a spoken verdict with %s permission and a %s", async (permission, reviewState) => {
   await session.withPage(async ({ page, basePath }) => {
+    const waiting = reviewState === "queued submission";
     await page.emulateMedia({ reducedMotion: "reduce" });
     await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
     await clearFlowPage(page);
@@ -760,14 +763,19 @@ it.each(["always", "ask"])("submits a spoken verdict with the %s permission", as
       replies: { "tasks.get": { task: verdictTask, timeline: [] }, "tasks.review.get": { review: verdictReview },
         "tasks.comment": { comment: { id: "posted-voice-comment" } } },
     });
-    await page.evaluate(async ({ task, scope, capabilities, pendingComment }) => {
+    const draftBefore = await page.evaluate(async ({ task, scope, capabilities, pendingComment, waiting }) => {
       const { cache, tasks, reviewBatch, reviewSupport } = window.__layoutModules;
       await cache.writeCached(tasks.tasksAddress(scope.deviceId, scope.projectId), tasks.tasksRecord([task], []));
       await reviewSupport.rememberReviewSupport(scope.deviceId, capabilities);
-      const batch = reviewBatch.createTaskReviewBatch(scope);
+      const writeOperations = waiting ? {
+        enqueueBatch: async () => {}, readOperations: () => [], subscribe: () => () => {}, supports: () => true, canEnqueue: () => true,
+      } : undefined;
+      const batch = reviewBatch.createTaskReviewBatch({ ...scope, writeOperations });
       await batch.add({ body: pendingComment });
+      if (waiting) await batch.submit("approve");
       batch.dispose();
-    }, { task: verdictTask, scope: verdictScope, capabilities, pendingComment });
+      return reviewBatch.readTaskReviewDraft(scope);
+    }, { task: verdictTask, scope: verdictScope, capabilities, pendingComment, waiting });
 
     await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
     await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
@@ -776,12 +784,24 @@ it.each(["always", "ask"])("submits a spoken verdict with the %s permission", as
       kind: "response.function_call_arguments.done", response_id: "verdict-response", call_id: "verdict-call",
       name: "submit_verdict", arguments: args, remaining_ms: 12_000,
     }, ({ item }) => { window.__voiceVerdictResult = JSON.parse(item.output); }),
-    { task: `#${verdictTask.number}`, revision: verdictSnapshot.number, verdict: "approve", summary: voiceSummary });
+    { task: `#${verdictTask.number}`, revision: verdictSnapshot.number, verdict: waiting ? "reject" : "approve",
+      summary: waiting ? "The upload changes break retries." : voiceSummary });
 
     await page.waitForFunction(() => window.__voiceVerdictResult || document.querySelector("#confirm-scrim"));
     const dialog = page.getByRole("dialog", { name: "Approve" });
     const writes = () => page.evaluate(() => window.__voiceRuntimeEvidence.called
       .filter(({ method }) => method === "tasks.comment").map(({ params }) => params));
+    const readDraft = () => page.evaluate((scope) => window.__layoutModules.reviewBatch.readTaskReviewDraft(scope), verdictScope);
+    if (waiting) {
+      expect(draftBefore.submission).toMatchObject({ verdict: "approve" });
+      expect(await page.locator("#confirm-scrim").count()).toBe(0);
+      expect(await page.evaluate(() => window.__voiceVerdictResult)).toEqual({ error: "review_submission_pending",
+        hint: expect.stringMatching(/earlier review submission.*no verdict was sent/u) });
+      expect(await writes()).toEqual([]);
+      expect(await readDraft()).toEqual(draftBefore);
+      await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+      return;
+    }
     if (permission === "ask") {
       expect(await dialog.isVisible()).toBe(true);
       expect(await dialog.textContent()).toContain(`Pending comment: ${pendingComment}`);
@@ -803,8 +823,9 @@ it.each(["always", "ask"])("submits a spoken verdict with the %s permission", as
     const opinion = { task_id: verdictTask.id, body: voiceSummary, opinion: { snapshot_id: verdictSnapshot.id, verdict: "approve" } };
     expect(await writes()).toEqual(permission === "ask"
       ? [{ task_id: verdictTask.id, body: pendingComment }, opinion] : [opinion]);
-    const draft = await page.evaluate((scope) => window.__layoutModules.reviewBatch.readTaskReviewDraft(scope), verdictScope);
-    expect(draft.drafts.map(({ body }) => body)).toEqual(permission === "always" ? [pendingComment] : []);
+    const draft = await readDraft();
+    if (permission === "always") expect(draft).toEqual(draftBefore);
+    else expect(draft.drafts).toEqual([]);
     await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
   }, { width: 1280, height: 812 });
 }, 40_000);

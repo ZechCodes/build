@@ -42,10 +42,12 @@ const mayMeanTask = (task) => [...saysTask(task, true), ...saysTask(task, false)
   ...numbersSaid(task.number).flatMap((said) => [`task ${task.place} ${said}`, `the task ${task.place} ${said}`,
     ...(task.isHome ? [`${said} ${task.title}`] : [])])];
 
+const withoutPlace = (value, place) => value.toLowerCase().endsWith(` in ${place.toLowerCase()}`) ? value.slice(0, -` in ${place}`.length) : value;
+
 /** The one task that may be changed for `value`, or nothing. */
 function theTask(value, tasks) {
   if (isNumber(value)) return tasks.find(({ number, isHome }) => isHome && numbersSaid(number).map(heard).includes(heard(value)));
-  if (onlyPoints(value) || tasks.some(({ place }) => onlyPoints(value.replace(new RegExp(` in ${place}$`, "iu"), "")))) return undefined;
+  if (onlyPoints(value) || tasks.some(({ place }) => onlyPoints(withoutPlace(value, place)))) return undefined;
   const says = (lines) => lines.map(heard).includes(heard(value));
   const possible = tasks.filter((task) => says(mayMeanTask(task)));
   return possible.length === 1 && says(saysTask(possible[0], value.startsWith("#"))) ? possible[0] : undefined;

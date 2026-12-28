@@ -1027,22 +1027,37 @@ const STOPS = [["lookups are set to never", () => stopLookups("never")], ["looku
 const toolsOf = (handler) => createToolDispatch({ handler, signal: new AbortController().signal,
   isLive: () => true, isHeld: () => false, isRegistered: () => true });
 
-it.each(STOPS)("names no task once %s while the answer waits for its room", async (_, stop) => {
+/** What voice hears of a change when `stop` runs while the answer waits for its room. */
+async function heardAfter(stop, tasks, args) {
   shareFromElsewhere();
-  const run = await inOneRequest(board(PRIVATE));
+  const run = await inOneRequest(board(tasks));
   const [ready, sibling] = [Promise.withResolvers(), Promise.withResolvers()];
   const tools = toolsOf((call, lifetime) => call.id === "sibling" ? sibling.promise
     : run.handler(call, { ...lifetime, fit: (packed) => { ready.resolve(); return lifetime.fit(packed); } }));
   const other = tools.dispatch({ id: "sibling", responseId: "turn" });
-  const call = { id: "change", responseId: "turn", name: "change_task_status", arguments: { ...OF_ANA, to: "Done" }, spokenSince: performance.now() };
+  const call = { id: "change", responseId: "turn", name: "change_task_status", arguments: { ...args, to: "Done" }, spokenSince: performance.now() };
   const answer = run.limits.run(call, (request) => tools.dispatch({ ...call, request }));
   await ready.promise;
   stop();
   sibling.resolve({ ok: true });
   await other;
-  const said = await answer;
+  return answer;
+}
+
+it.each(STOPS)("names no task once %s while the answer waits for its room", async (_, stop) => {
+  const said = await heardAfter(stop, PRIVATE, OF_ANA);
   expect(said).toMatchObject({ status: "status_changed", changed: 2, note: expect.stringMatching(/left out/u) });
   expect(JSON.stringify(said)).not.toMatch(/private/iu);
+});
+
+it.each(STOPS)("names no choice once %s while the question waits for its room", async (_, stop) => {
+  const said = await heardAfter(stop, PRIVATE, { task: "Private titel" });
+  expect(said).toMatchObject({ error: "no_exact_match" });
+  expect(JSON.stringify(said)).not.toMatch(/private/iu);
+});
+
+it("names the choices when nothing was stopped while the question waited", async () => {
+  expect(JSON.stringify(await heardAfter(() => {}, PRIVATE, { task: "Private titel" }))).toMatch(/Private title/u);
 });
 
 it.each(STOPS)("names no task when the same is asked for again after %s", async (_, stop) => {

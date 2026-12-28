@@ -30,7 +30,7 @@ function conversation() {
     delete scene.dataset.waiting;
     scene.dataset.playing = "";
     const chat = panel.getBoundingClientRect();
-    animate(find(".terrain"), { transform: ["translate(-5%, 5%) rotate(4deg)", "none"] }, 0, 5600);
+    animate(find(".terrain"), { transform: ["translate(-5%, 5%) rotate(4deg)", "none"] }, 0, 5700);
     animate(panel, { transform: ["perspective(1200px) rotateY(-9deg) translateY(16px)", "none"] }, 0, 2080);
     animate(find(".composer i"), { transform: ["scale(.6)", "scale(1.55)"], opacity: [0, 1, 0] }, 1360, 440);
     animate(find(".composer"), { transform: ["none", "translateY(45%)"], opacity: [1, 0] }, 1540, 260);
@@ -45,7 +45,7 @@ function conversation() {
         { transform: `translate(${x * .58}px, ${y * .58 - 20}px) scale(.85)`, opacity: 1, offset: .38 },
         { transform: "translate(0,-3px) scale(1.02)", opacity: 1, offset: .85 },
         { transform: "none", opacity: 1 },
-      ], starts[i + 1] + 460, 780, "cubic-bezier(.25,.6,.32,1)");
+      ], starts[i + 1] + 570, 780, "cubic-bezier(.25,.6,.32,1)");
     });
   }
 
@@ -155,8 +155,6 @@ function mount() {
   const chat = conversation();
   const route = routes();
   scene.dataset.waiting = "";
-  let elapsed = 0;
-  let last;
   let frame;
   let visible = false;
   let paused = false;
@@ -173,9 +171,10 @@ function mount() {
     control.setAttribute("aria-label", "Replay morning example");
   }
 
-  function tick(now) {
-    if (last) elapsed += now - last;
-    last = now;
+  function tick() {
+    // Type to the animation clock. A resize or visibility threshold crossing
+    // must never let an assignment leave before its reply has been written.
+    const elapsed = chat.animations[0].currentTime ?? 0;
     if (elapsed >= 5700) return finish();
     chat.type(elapsed);
     frame = requestAnimationFrame(tick);
@@ -183,7 +182,6 @@ function mount() {
 
   function sync() {
     cancelAnimationFrame(frame);
-    last = undefined;
     if (complete) return;
     const play = visible && !paused && !document.hidden;
     if (play && !chat.animations.length) {
@@ -214,7 +212,6 @@ function mount() {
   observer.observe(panel);
   control.addEventListener("click", () => {
     if (complete) {
-      elapsed = 0;
       complete = false;
       delete scene.dataset.complete;
     } else {

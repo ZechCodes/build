@@ -58,17 +58,24 @@ can't tell then whether your next words belong to the "don't", and without it th
 less than 0.6 seconds after the reply does: nobody can have heard it by then. In simulated conversations, with a new request 0.7 to 4 seconds
 after the beginning or the end of the reply, this happened:
 
-- after "No.", almost half a second of silence and "Don't.": 216 of 360 times. After "don't", "no, don't", "please don't" and "never":
+- after "No.", almost half a second of silence and "Don't.": 270 of 360 times. After "don't", "no, don't", "please don't" and "never":
   0 of 1,440 times;
-- in steady noise, after any of them: about 60% of the time (1,046 of 1,800). From 4 seconds after the reply it is rare.
+- in steady noise, after any of them: about 70% of the time (1,252 of 1,800). In another 7% the "don't" went in front of
+  the new request, and nothing was sent.
 
-It asks only once: said again, the sentence was carried out in all 432 tries, 216 in a quiet room and 216 in steady noise.
+From 4.5 seconds after the reply it never happened in a quiet room, and in steady noise about 9% of the time (126 of 1,350).
+
+It asks only once: what was said again, half of the time with a "don't", was understood as it was said in all 648 tries, 216 in a quiet room
+and 432 in steady noise.
 
 Sound that comes unevenly, as from a phone on Wi-Fi, is asked about too if you may have begun before the reply. Up to 0.2 seconds of it made
 no difference to ordinary requests from 0.7 seconds after the reply on: in a quiet room 0 of 768 were asked again.
 
-One limit remains. When all sound comes equally late, voice can't notice it. Up to 0.4 seconds are allowed for. With a steady delay above
-that, a sentence that you begin just before the reply can be carried out without its "don't".
+Two limits remain. Beyond them, a sentence that you begin just before the reply can be carried out without its "don't":
+
+- When all sound comes equally late, voice can't notice it. Up to 0.4 seconds are allowed for.
+- After such a "don't", your words must be written at most 4.5 seconds after you began to say them. If it takes longer, for instance on a very
+  busy computer, they are taken for a new request.
 
 ## The speech files
 

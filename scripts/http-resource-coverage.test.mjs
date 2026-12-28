@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["2833cce4", "8403c9df", "3e3bdf72", "647ca020", "d8833f6e", "6ecf22d3", "781c3e1f", "9f02eb03"].join("");
+const baseCapabilitiesFingerprint = ["948437cc", "efb95b79", "0f4b4c22", "7bf6d8be", "0c6d9041", "db7f2b24", "1f086b35", "08de03d1"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -459,7 +459,7 @@ const sourceFingerprintParts = {
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
   "core/alertActions.js": ["410f2fe0", "49fdb65a", "3c2950e2", "f3f87fda", "692450af", "5fcd8633", "7fab0bbf", "8216ccc9"],
   // #748: literal alerts.snooze and alerts.unsnooze; source snoozes reuse inboxRowActions.
-  "core/alertSnooze.js": ["be4d5f71", "3d31b40a", "c5aa8730", "61267f5e", "38185a28", "feb59342", "eed30d54", "ff56eaea"],
+  "core/alertSnooze.js": ["70f7d897", "9413cace", "0ad12b9d", "9fc90741", "3f0f7d77", "0e03da9b", "ed94aed2", "36021494"],
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
   "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],
@@ -560,7 +560,7 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  "core/bridgeApi/v1/index.js": ["c29d73bf", "0aa8be6d", "10078124", "da125c8f", "a6fd5407", "4cfa1c85", "8df0c05a", "3dc3464e"],
+  "core/bridgeApi/v1/index.js": ["9deb42c1", "1c42c1eb", "a9b07c49", "5086fd3a", "ff3f0854", "fffc4cc2", "50315093", "c807f99f"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],

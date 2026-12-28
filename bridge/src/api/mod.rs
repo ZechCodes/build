@@ -324,6 +324,8 @@ pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::alerts::ALERTS_ENABLED {
         v1::alerts::ALERT_METHODS[2],
         v1::alerts::ALERT_METHODS[3],
         v1::alerts::ALERT_METHODS[4],
+        "alerts.snooze",
+        "alerts.unsnooze",
     ]
 };
 

@@ -49,9 +49,9 @@ test("packaged manifest is byte-identical to the generated HTTP artifact", () =>
     ),
   );
   assert.deepEqual(provenance.predecessor, {
-    sourceTask: 2042,
-    sourceCommit: "20dae95c3702c20bb866f46437b03d6c7c921d87",
-    sha256: "998f111a11a6e2e3c59d9b9b728d43a6aa410bf4c1f3c24ab7d409e118be62d6",
+    sourceTask: 2059,
+    sourceCommit: "2723d9b6a35b27d84f97dd5ba078120da6ebd8bf",
+    sha256: "15cb92944b44adb6785c91a5d76677933ff4bd843df52ed4bf7c87c031fec6ae",
   });
   assert.equal(provenance.sourceTask, 748);
   assert.equal(provenance.sourceCommit, "62dd43ebeda40387dd157c84583056123be44d91");

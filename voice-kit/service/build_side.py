@@ -71,7 +71,7 @@ UNSURE = {"send_instruction": ("the message was sent", "the agent's chat"), "cre
           "answer_request": ("the answer was given", "the question's page"), "submit_verdict": ("the verdict was given", "the task's page"),
           "change_task_status": ("the tasks were changed", "the task list")}
 # Where the thing that a tool is for may be called by a task's number and title at once, and whether the title alone will do.
-CALLED = {"read": ("name", True), "open": ("name", True), "answer_request": ("name", False), "submit_verdict": ("task", False), "change_status": ("task", False)}
+CALLED = {"read": ("name", True), "open": ("name", True), "answer_request": ("name", False), "submit_verdict": ("task", False)}
 
 # How each kind is listed: Build's tool, the places it can be in from narrow to wide, and what else narrows it.
 WIDE = ("project", "environment", "device")
@@ -88,9 +88,11 @@ NUMBERED = re.compile(r"#(\d+)[ :.,-]+(.+)")
 # "The project agent on Harbor", "Harbor's agent" and "Harbor agent": the agent that every project has.
 PROJECT_AGENT = re.compile(r"(?:project )?agent (?:for|on|in|of|at|from|with) (.+)|(.+?)(?:'s)? (?:project )?agent((?: (?:on|in|at|from) .+)?)")
 WITH_PLACE = re.compile(r"(.+) (?:on|in|at|from) (.+)")
-NOT_A_TITLE = re.compile(r"#?\d+|(?:this|the current|the open) task")
+OPEN_TASK = re.compile(r"(?:this|the current|the open) task")
 CUT_FROM = 117       # Bytes. Build cuts a longer title in its lists.
-SEVERAL_NUMBERS = re.compile(r"#?\d+(?:(?:,| and|, and) #?\d+)+")
+NUMBERS = re.compile(r"#?\d+(?:(?:,| and|, and) #?\d+)*")
+PAGES = 5            # Of the tasks that a title may be found among.
+GAPS = re.compile(r"may be missing|not loaded")   # What Build says of a list that it doesn't have all of.
 NO_PROJECT = {"task_not_in_open_project", "missing_target"}   # Build doesn't know which project a task is in.
 STOPPED = {"interrupted", "not_shared", "not_asked", "already_done", "not_heard", "cut_off", "not_known", *NO_PROJECT}
 REASON_LEFT_OUT = "The reason is left out,"   # What Build says instead of its reason about a device that voice may not use any more.
@@ -312,7 +314,21 @@ def together(answers, tasks, to):
     return whole if whole["changed"] or whole["already_there"] or whole["unknown"] else {**whole, "error": "status_not_changed"}
 
 
-def titled(name): return " ".join(re.sub(r"(?<=\w)-(?=\w)", " ", folded(name)).split())
+def not_one(why, found): return {"error": "ambiguous", "hint": f"Nothing was changed. {why}. Ask which one.", "choices": [row for row, _ in found]}
+
+
+def by_number(row):
+    """What Build knows a listed task by. Its title may read as something else, and voice says no IDs."""
+    return {"task": f"#{row['number']}", "project": row["project"]} if row.get("number") and row.get("project") else None
+
+
+def has_title(row, ways): return len(row["name"].encode()) < CUT_FROM and titled(row["name"]) in map(titled, ways)
+
+
+def apart(words): return re.sub(r"(?<=\w)-(?=\w)", " ", words)
+
+
+def titled(name): return " ".join(apart(folded(name)).split())
 
 
 class Side:
@@ -633,49 +649,59 @@ class Side:
         return {key: value for key, value in answer.items() if value != NO_DESCRIPTION}
 
     async def change_status(self, given, _=None):
-        """Build takes one task at a time. After one that was never sent, or whose end isn't known, the others are left alone."""
-        tasks = re.findall(r"#?\d+", given.get("task", "")) if SEVERAL_NUMBERS.fullmatch(given.get("task", "")) else []
-        if not tasks: return await self.change_status_of(given)
+        """Build only gets the numbers of tasks, "this task" or what all of them have in common. It takes one task at a time.
+        After one that was never sent, or whose end isn't known, the others are left alone."""
+        given, whole = {key: value for key, value in given.items() if key != "whole"}, given.get("whole", "").splitlines()
+        if "agent" in given: given["agent"] = self.project_agent(given["agent"], by_project=False) or given["agent"]
+        if "task" in given and not NUMBERS.fullmatch(given["task"]) and not OPEN_TASK.fullmatch(folded(given["task"])): given["title"] = given.pop("task")
+        if "title" in given: given = await self.task_called(given, whole)
+        if "error" in given: return given
+        tasks = re.findall(r"\d+", given.get("task", ""))
+        if len(tasks) < 2: return await self.use("change_task_status", given)
         answers = []
         for task in tasks:
-            answers.append(await self.change_status_of({**given, "task": task}))
+            answers.append(await self.use("change_task_status", {**given, "task": f"#{task}"}))
             if answers[-1].get("error") in STOPPED or first_answer(answers[-1]).get("unknown"): break
         return answers[0] if answers[0].get("error") in STOPPED - {"not_known"} else together(answers, tasks, given.get("to"))
 
-    async def change_status_of(self, given):
-        """One task that isn't called by its number or ID is looked for first, because Build only takes its whole title."""
-        whole, given = given.get("whole", "").splitlines(), {key: value for key, value in given.items() if key != "whole"}
-        if "agent" in given: given["agent"] = self.project_agent(given["agent"], by_project=False) or given["agent"]
-        task = given.get("task")
-        if task and not identity(task) and not NOT_A_TITLE.fullmatch(folded(task)):
-            given = await self.task_called(given, whole)
-            if "error" in given: return given
-        return await self.use("change_task_status", given)
-
     async def task_called(self, given, whole):
-        """The change for the only task that has this title. `whole`: what the title may be instead, if the project that was named is part of it.
+        """The change for the number of the only task that has this title. `whole`: what the title may be instead, if the project that was named is part of it.
         Titles that are only like it are asked about."""
-        exact, near, more = {}, {}, False
-        for title, wanted in [(given["task"], given), *((title, {key: value for key, value in given.items() if key != "project"}) for title in whole)]:
-            for words in dict.fromkeys((title, spelled(title))):
-                answer = await self.use("find_tasks", {**{key: wanted[key] for key in ("project", "agent", "status") if key in wanted}, "query": words})
+        exact, near = {}, {}
+        for title, wanted in [(given["title"], given), *((title, {key: value for key, value in given.items() if key != "project"}) for title in whole)]:
+            ways = dict.fromkeys((title, apart(title), spelled(title)))
+            for words in ways:
+                rows, answer = await self.every_task({**{key: wanted[key] for key in ("project", "agent", "status") if key in wanted}, "query": words})
                 if "error" in answer: return answer
-                more = more or bool(answer.get("next_offset"))
-                for row in answer.get("rows") or []: (exact if titled(row["name"]) == titled(words) else near)[row["id"]] = row, wanted
-        if len(exact) == 1:
-            (row, wanted), = exact.values()
-            return self.as_titled(row, wanted, more)
-        if exact: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks fit. Ask which one.", "choices": [row for row, _ in exact.values()]}
-        if near: return {"error": "no_exact_match", "hint": "Nothing was changed. No task has that title. Ask which task they mean.", "choices": [row for row, _ in near.values()]}
-        return given
+                for row in rows: (exact if has_title(row, ways) else near)[row["id"]] = row, wanted
+        if len(exact) == 1: return await self.as_numbered(*next(iter(exact.values())))
+        if exact: return not_one("Several tasks fit", exact.values())
+        return {"error": "no_exact_match", "hint": "Nothing was changed. No task has that title. Ask which task they mean.", "choices": [row for row, _ in near.values()]}
 
-    @staticmethod
-    def as_titled(row, given, more):
-        """Its whole title, because Build then sees to it that the task is in the open project, still has that title and is the only one. Its ID if Build would take that title for something else."""
-        name = row["name"]
-        if len(name.encode()) < CUT_FROM and not identity(name) and not NOT_A_TITLE.fullmatch(folded(name)): return {**given, "task": name}
-        if more: return {"error": "ambiguous", "hint": "Nothing was changed. Several tasks may have that title. Ask which one.", "choices": []}
-        return {**given, "task": row["id"]} if "project" in given else {"error": "missing_target", "hint": "Nothing was changed. Ask which project the task is in."}
+    async def every_task(self, wanted):
+        """All tasks that Build finds, and its last answer, or why some of them can't be seen. Another one may have the same title."""
+        rows, offset = [], {}
+        for _ in range(PAGES):
+            answer = await self.use("find_tasks", {**wanted, **offset})
+            rows += answer.get("rows") or []
+            if "error" in answer: return rows, answer
+            if GAPS.search(str(answer.get("note", ""))): break
+            if not answer.get("next_offset"): return rows, answer
+            offset = {"offset": answer["next_offset"]}
+        return rows, {"error": "task_list_not_read", "hint": "Nothing was changed, because I can't see every task right now, so another one may be called that. You can still say the task's number."}
+
+    async def as_numbered(self, row, given):
+        """Its number and its project, because a title may also read as a number. If no project was said, it has to be in the open one."""
+        numbered = by_number(row)
+        if not numbered: return not_one("That task has no number here", ())
+        given = {key: value for key, value in given.items() if key != "title"}
+        if identity(given.get("project")) == "project": return {**given, "task": numbered["task"]}
+        if "project" not in given:
+            here = await self.open_project()
+            if not here: return {"error": "missing_target", "hint": "Nothing was changed. Ask which project the task is in.", "choices": [row]}
+            if (here["name"], here.get("device")) != (row["project"], row.get("device", here.get("device"))):
+                return {"error": "task_not_in_open_project", "hint": "Nothing was changed. Ask which project the task is in.", "choices": [row]}
+        return {**given, **numbered}
 
     async def answer_request(self, given, _):
         return await self.use("answer_request", {"request": given["name"], "text": given["answer"]})

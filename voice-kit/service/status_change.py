@@ -3,15 +3,19 @@
 The user's own words say which tasks, never Dory's: it leaves out an "in review", and then tasks are closed that nobody meant. If the words
 have one meaning by `status_grammar`, that is done at once. If they lack something or have more than one, voice asks, and the answer completes
 it. Words that were put right, because they may have been misheard, are only good for a question. Anything else changes nothing.
+
+The meaning has to be the same with and without the words that may have been voice's own, and a name only counts once Build has said all the
+names there are. In such a request code writes everything that voice says (`for_status`).
 """
 import asyncio, re
 from typing import NamedTuple
 
+import dory_words as D
 import status_grammar as G
 import status_told as T
 import status_words as S
 import whom
-from build_side import COUNTED, UNFINISHED, folded, identity
+from build_side import COUNTED, UNFINISHED, by_number, folded
 from dory_calls import written
 from dory_memory import plain
 from withdrawal import in_a_sentence
@@ -20,7 +24,11 @@ TOOL = "change_status"
 NAMES_WAIT = 3.0   # Seconds.
 WHICH_TASK = "Which task do you mean?"
 SEVERAL = "I haven't changed anything, because that could mean more than one thing. Which task do you mean?"
-NO_NAMES = "I haven't changed anything, because I can't see the agents right now."
+NO_NAMES = "I haven't changed anything, because I can't check the names right now. You can still say a task's number."
+SAY_AGAIN = "I was still talking, so I may have got that wrong and haven't changed anything. Please say it again."
+NOT_SURE_WHICH = "I haven't changed anything, because I'm not sure which tasks you mean. You can say a task's number, or all tasks of an agent or a project."
+NO_STATUS = "I haven't changed the status of any task."
+NOT_THIS = "I haven't done that."
 NOT_ASKED = "Nothing was changed, because the user didn't ask for another status in these words. If they want an agent to do it, send that agent a message."
 NOT_CLEAR = "Nothing was changed, because these words don't say clearly enough which tasks. Tell the user that nothing was changed, and ask them to say only that, such as \"Close task 12 in Pear\"."
 ONCE = "This was already done for this request. Don't do it again."
@@ -28,6 +36,7 @@ NO_VERDICT = "Nothing was approved or rejected, because the user asked for anoth
 SAME_LIST = "You have looked this up already. The answer is above. Use it, or tell the user what is missing."
 NUMBER = re.compile(r"#(\d+)\b")
 THE_ONE = re.compile(r"(?:(?:the|that) one )?(?:(?:on|in|called) )?(.+?)(?: please)?[.!]?", re.I)   # An answer to "Do you mean the one on Laptop or on Tower?"
+FILES_ONE = re.compile(r"\b(?:create|file|add|make|write|open) (?:me |us )?(?:an?|another|one|(?:the|this) following|new) ", re.I)   # What a new task is about may sound like a change.
 VERDICT = re.compile(r"\b(?:approv\w+|reject\w*|accept\w*|declin\w+|verdict|sign\w* off|request changes)\b", re.I)
 
 
@@ -42,6 +51,23 @@ def numbered(call):
 
 
 def only(found): return next(iter(found)) if len(found) == 1 else None
+
+
+def shown(call):
+    """What Dory reads of its arguments: the words that it could have written."""
+    return {"task" if key == "title" else key: value for key, value in call.items() if key != "whole"}
+
+
+def by_itself(meaning):
+    """Do these words need no name? A status may be one too, as long as Build hasn't said what everybody is called."""
+    return not (meaning.agent or meaning.status or meaning.title or meaning.unknown) and meaning.project in ("", G.HERE) and bool(meaning.task or meaning.which)
+
+
+def completed(meaning, part, row):
+    """The meaning with one of Build's rows; None if that is a task without a number."""
+    if part != "task": return meaning.of(part, row["name" if part == "project" else "id"])
+    task = by_number(row)
+    return task and meaning.of("task", task["task"])._replace(project=task["project"])
 
 
 def in_common(found):
@@ -73,7 +99,7 @@ class Asked(NamedTuple):
         named = THE_ONE.fullmatch(words)
         called = lambda row: {folded(name) for where in ("device", "project") for name in (row["name"], row.get(where), f"{row['name']} on {row.get(where)}", f"{row['name']} in {row.get(where)}") if name}
         found = only([row for row in self.choices if named and folded(named[1]) in called(row)])
-        return found and self.meaning.of(self.lacks, found["id"])
+        return found and completed(self.meaning, self.lacks, found)
 
 
 class StatusChange:
@@ -81,41 +107,60 @@ class StatusChange:
     awaited = None    # The request that voice has asked about, the question, and what was open.
 
     async def know_names(self, r):
-        """The names of the agents decide what the words mean. In a new conversation they come later than the user's first words."""
-        found = self.understood(r)
-        if any(one.task for one in found) or not self.sees_agents() or not found and not S.asks(r.text) and not G.unknown_names(r.heard, *self.names_known()): return
-        try: await asyncio.wait_for(self.known.asked.wait(), NAMES_WAIT)
+        """A name only counts once Build has said all of them, because the same words may name something else as well."""
+        found, asked = self.understood(r) or self.nearly(r), self.open_question(r)
+        if not found and not asked and not S.asks(r.text) or found and all(map(by_itself, found)): return
+        words = {way(text) for text in (r.heard, r.cleaned, r.text) for way in (str, G.with_tasks)}
+        said = {name.lower() for text in words for rule in ("said", *(["answer"] if asked else [])) for name in G.names_in(text, *self.names_known(), rule)}
+        try:
+            async with asyncio.timeout(NAMES_WAIT):
+                if self.screen.fetching: await asyncio.wait([self.screen.fetching])   # Only the screen shows whether voice may look names up.
+                if not self.sees_names(): return
+                await self.known.fetch(again=True)
+                r.checked = self.known.whole and await self.known.finished(said)
         except TimeoutError: self.note("names_late")
-        for one in () if self.understood(r) else G.unknown_names(r.heard, *self.names_known()):
-            if one.unknown[0] == "agent": await self.find_by_name(one.agent)
 
-    async def find_by_name(self, name):
-        """Build's list leaves out agents that have finished, but they still have tasks."""
-        found = await self.look_for(name) or {}
-        if identity(str(found.get("id", ""))) == "agent" and folded(str(found.get("name", ""))) == folded(name): self.known.agents = [*self.known.agents, {"id": found["id"], "name": found["name"]}]
-
-    def sees_agents(self): return bool(self.screen.now) and "list_agents" in self.offered
+    def sees_names(self): return bool(self.screen.now) and {"list_agents", "list_projects"} <= set(self.offered)
 
     def names_known(self):
         """The names of the agents and of the projects."""
-        return {row["name"] for row in self.known.agents}, {place["name"] for place in self.projects()}
+        return {row["name"] for row in self.known.seen.values()}, {place["name"] for place in self.projects()} | self.known.projects
 
     def projects(self): return [place for place in self.side.places if place["kind"] == "project"]
 
-    def understood(self, r): return G.readings(getattr(r, "heard", r.text), *self.names_known())
+    def understood(self, r): return G.readings(r.heard, *self.names_known())
+
+    def nearly(self, r):
+        """What it may mean if some words were misheard or were voice's own, or with a name that Build doesn't have."""
+        names = self.names_known()
+        return next(filter(None, (G.readings(r.text, *names), G.readings(r.cleaned, *names), G.tests_for_tasks(r.heard, *names), G.unknown_names(r.heard, *names))), set())
+
+    def in_doubt(self, r, found):
+        """What to say if these words aren't certainly the user's, or if someone else may be called that."""
+        ways = [G.readings(words, *self.names_known()) for words in (r.whole, r.heard, r.cleaned)]
+        if any(way != ways[0] for way in ways): return SAY_AGAIN
+        return None if r.checked or all(map(by_itself, found)) else NO_NAMES
 
     def change_statuses(self, r):
         """What the words say is done or asked about, without asking Dory."""
-        found = self.understood(r)
         if r.which: return self.whole_number_first(r)
-        if not found and not self.sees_agents(): found = {one._replace(unknown=()) for one in G.unknown_names(r.heard, *self.names_known()) if one.unknown[0] == "agent"}   # Build only takes the name if it has it.
+        found = self.understood(r)
+        if doubt := self.in_doubt(r, found or self.nearly(r)): return self.say_itself(r, doubt)
         return self.decide(r, found) if found else self.ask(r, self.may_mean(r))
+
+    def for_status(self, r):
+        """Does it ask for another status? Then code writes everything that is said."""
+        if r.by_app: return any(self.for_status(call.request) for call in r.news)
+        if r.wants or self.awaited and self.awaited[0] is r: return True
+        if S.asks(r.text) and not FILES_ONE.search(r.text) or self.understood(r) or G.readings(r.cleaned, *self.names_known()): return True
+        other = r.text.endswith("?") or S.QUESTION.match(r.text) or D.OPENS.match(r.text) or self.wants_message(r) or D.wants_change(r.text)
+        return bool(self.open_question(r)) and not other
 
     def decide(self, r, found):
         if asked := self.unclear_in(r, found): return self.ask(r, asked)
         r.wants = only(found)
         given = r.wants.given()
-        return self.call_for(r, written(TOOL, {key: value for key, value in given.items() if key != "whole"}), given)
+        return self.call_for(r, written(TOOL, shown(given)), given)
 
     def ask(self, r, asked):
         if not asked: return None
@@ -129,18 +174,28 @@ class StatusChange:
         """The names of the project and of the task on the screen."""
         return tuple(((r.screen and r.screen.row(kind)) or {}).get("name") for kind in ("project", "task"))
 
+    def open_question(self, r):
+        """What voice asked about a change right before these words, if the same is still open."""
+        if not self.awaited or not r.answers: return None
+        before, asked, opened = self.awaited
+        return asked if before.message in self.memory.requests[-2:-1] and opened == self.what_is_open(r) and asked.sentence in r.just_said else None
+
     def answer_for_status(self, r):
         """ "Orchard", "task 4" or "yes" right after voice asked about a change. A new request that is whole counts by itself."""
-        if not self.awaited or not r.answers or r.which or self.understood(r): return None
-        before, asked, opened = self.awaited
-        if before.message not in self.memory.requests[-2:-1] or opened != self.what_is_open(r) or asked.sentence not in r.just_said: return None
-        meaning = asked.answered(r.heard, self.names_known())
-        return self.decide(r, {meaning}) if meaning else None
+        asked = self.open_question(r)
+        if not asked or r.which or self.understood(r): return None
+        meaning, without_ours = (asked.answered(words, self.names_known()) for words in (r.heard, r.cleaned))
+        if meaning != without_ours: return self.ask(r, asked._replace(sentence=SAY_AGAIN))
+        if not meaning: return None
+        named = not asked.choices and not G.agrees(r.heard) and any(getattr(meaning, part) not in (getattr(asked.meaning, part), G.HERE) for part in ("agent", "status", "title", "project"))
+        return self.ask(r, asked._replace(sentence=NO_NAMES)) if named and not r.checked else self.decide(r, {meaning})
 
     def whole_number_first(self, r):
         """ "Do you mean task 212?" is asked elsewhere. A "yes" is for the words with that number."""
-        meaning = only(G.readings(r.text, *self.names_known()))
-        if meaning and not self.unclear_in(r, {meaning}): self.wait_for_answer(r, Asked(r.which, meaning.without("task"), "task", meaning))
+        ways = [G.readings(words.replace(*r.put_together) if r.put_together else words, *self.names_known()) for words in (r.text, r.whole, r.heard, r.cleaned)]
+        meaning = only(ways[0])
+        if not meaning or any(way != ways[0] for way in ways) or not r.checked and not by_itself(meaning): return
+        if not self.unclear_in(r, {meaning}): self.wait_for_answer(r, Asked(r.which, meaning.without("task"), "task", meaning))
 
     def unclear_in(self, r, found):
         """What has to be asked first; None if the words have one meaning that lacks nothing."""
@@ -166,7 +221,6 @@ class StatusChange:
         """Who or what they mean by a name that Build doesn't have."""
         kind, name = unknown.unknown
         meaning = unknown.without("unknown").without(kind)
-        if kind == "agent" and not (self.known.asked.is_set() and self.known.agents): return Asked(NO_NAMES, meaning)
         alike = kind == "agent" and self.known.meant(name) or list(filter(None, [whom.offer(name, self.known.agents if kind == "agent" else self.projects())]))
         return Asked(T.not_found({kind: name}, {"hint": kind, "choices": alike}), meaning, kind, meaning.of(kind, alike[0]["name"]) if len(alike) == 1 else None)
 
@@ -188,6 +242,7 @@ class StatusChange:
         found = self.understood(r)
         if any(one.name == TOOL and one.request is r and one.outcome for one in self.memory.calls): self.refuse(call, "already_done", ONCE)
         elif not found: self.refuse(call, *(("not_clear", NOT_CLEAR) if S.asks(r.text) else ("not_asked", NOT_ASKED)))
+        elif doubt := self.in_doubt(r, found): self.refuse(call, "not_clear", doubt)
         elif asked := self.unclear_in(r, found):
             self.wait_for_answer(r, asked)
             self.refuse(call, "not_clear", f"Nothing was changed. Ask the user: {asked.sentence}")
@@ -224,12 +279,24 @@ class StatusChange:
         sentence = meaning and call.name == TOOL and T.told(call.arguments, result)
         if not sentence: return
         part = T.part_of(result)
+        choices = [row for row in choices if part != "task" or by_number(row)]
         if T.lacks_project(result) and not meaning.project: asked = self.asks_project(meaning, T.projects_of(result))
         elif error == "missing_target": asked = Asked("", meaning.without("task"), "task")
         elif error == "ambiguous" and choices: asked = Asked("", meaning, part, choices=tuple(choices))
-        elif error == "no_exact_match": asked = Asked("", meaning.without(part), part, meaning.of(part, choices[0]["name" if part == "project" else "id"]) if len(choices) == 1 else None)
+        elif error == "no_exact_match": asked = Asked("", meaning.without(part), part, completed(meaning, part, choices[0]) if len(choices) == 1 else None)
         else: return
         self.wait_for_answer(call.request, asked._replace(sentence=sentence))
+
+    def end_for_status(self, r):
+        """What came of a request for another status, if code hasn't said that yet. Dory's own sentences about it aren't said."""
+        if r.told_by_code or not self.for_status(r): return
+        if self.awaited and self.awaited[0] is r: return self.say_itself(r, self.awaited[1].sentence)
+        news = [*r.news, *self.memory.news()]   # Or Dory would get a turn of its own for it.
+        calls = [call for call in self.memory.calls if call.change and call.outcome and (call.request is r or call in news)]
+        if r.by_app and not calls: return
+        unclear = NOT_SURE_WHICH if r.checked else NO_NAMES
+        said = [self.confirmation(call) or (in_a_sentence(call) if call.sent_as else NOT_THIS) for call in calls]
+        self.say_itself(r, " ".join([*said, *([] if any(call.name == TOOL for call in calls) else [NO_STATUS if calls else unclear])]))
 
     def statuses_before(self):
         """What to say to "never mind" right after a change of status: what came of each task."""

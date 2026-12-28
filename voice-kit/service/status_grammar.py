@@ -9,6 +9,8 @@ from typing import NamedTuple
 NOBODY, ANYONE, HERE, THIS_TASK = "nobody", "anyone", "this project", "this task"
 UNFINISHED = "unfinished"   # Every status before done.
 LONGEST = 60                # Words and marks. Nobody says more to change a status.
+ANY_AGENT = "any agent"     # How to read words of which any may be an agent's name.
+SURELY_NONE = set("all of the every everything whatever that in".split())
 NAME = 8                    # Words of an agent's or project's name.
 
 # An order, for the tasks as they are called in it or, after they have been named, for "them".
@@ -42,6 +44,7 @@ this     = this (task | one) {{task=this task; project=}}
 numbers  = task [number] [#] <ONE NUMBER> | (number | #) <ONE NUMBER> | (task | tasks | numbers) <list>
 list     = <item> [,] and <item> | <item> , <list>
 item     = [task] [number] [#] <NUMBER>
+range    = [task] [number] [#] <RANGE>
 titled   = [the] task (called | named | titled) <TITLE> | the <TITLE> task
 
 many     = [all [of]] [the] <kinds> tasks <details>
@@ -63,9 +66,11 @@ has      = [still] has | is doing
 state    = <at> | ready {{status=Ready}} | (done | finished) {{status=Done}} | closed {{status=Closed}} | not (done | finished) {{status=unfinished}}
 at       = (in | under) review {{status=In review}} | in progress {{status=In progress}} | in the backlog {{status=Backlog}} | (open | unfinished) {{status=unfinished}}
 
-which one = <some> <kinds> (task | tasks) <details> {{which=one}} | <some> of <many> {{which=one}} | (task | tasks | number | numbers) <either> {{which=one}}
+which one = <some> <kinds> (task | tasks) <details> {{which=one}} | <some> of <many> {{which=one}} | (task | tasks | number | numbers | #) <either> {{which=one}}
 some     = any [one] | one | some | either | another | a | an | most | half | a few | a couple | <COUNT> | the (first | last | next | other) [<COUNT>]
-either   = <item> or <item> | <item> , <either> | <item> [,] and <either>
+either   = <range> | <range> (, | [,] and | [,] or) (<item> | <either>)
+         | <item> , <item> | <item> [,] or <item> | <item> (, | [,] and | [,] or) <either>
+figures  = [task | tasks | number | numbers | #] (<list> | <either> | <ONE NUMBER>) | <this>
 
 told     = <many> can [all] (be closed {{to=Closed}} | be (marked [as] | set to | moved [back] to) <new> | go [back] to <new>)
          | i don't need anything [that] <agent> <has> <details> (anymore | any more) [,] so close (it [all] | all of it | everything) {{to=Closed}}
@@ -84,13 +89,16 @@ known project = <KNOWN PROJECT>
 yes      = (yes | yeah | yep | yup | sure | right | correct | exactly | that 's (right | it)) <end>
 answer   = [it 's | i mean] (<this> | <numbers> [<place>] | <NUMBER> [<place>] | <titled> [<place>] | <place> | <project> | this (one | project) {{project=this project}} | <agent>) <end>
 """
-GROUPS = re.compile(r"[1-9]\d? \d\d|[1-9](?: (?:\d|oh|o)){2,3}")   # "Task 2 12" and "task 2 oh 9" are one number. No task is called by two.
+GROUPS = re.compile(r"[1-9]\d? \d\d|[1-9](?: (?:\d|oh|o)){2,3}")   # "Task 2 12" and "task 2 oh 9" are one number. With anything but spaces in it, it is none.
+NUMERAL = re.compile(r"\d+(?:[.,]\d+)*|oh|o")
+BETWEEN = set("to through thru till until dash hyphen slash minus plus point dot task tasks number numbers".split())   # And every sign except a comma.
 
 
 class Meaning(NamedTuple):
-    """One way to read what was said. `task`: what each single one is called, or none if it is for all that fit."""
+    """One way to read what was said. With neither `task` nor `title`, it is for all that fit."""
     to: str = ""
-    task: tuple = ()
+    task: tuple = ()     # "#4" for each of them, or `THIS_TASK`.
+    title: str = ""      # What one is called. Build only gets the number that it has.
     agent: str = ""
     status: str = ""
     project: str = ""
@@ -99,17 +107,20 @@ class Meaning(NamedTuple):
     whole: tuple = ()    # What the task may be called as well: "Log in in Pear" is "Log in" in Pear, or a task of that title.
 
     @property
-    def lacks_project(self): return not self.task and not self.project and self.agent in ("", NOBODY)
+    def names_tasks(self): return bool(self.task or self.title)
 
-    def without(self, part): return self._replace(**{part: type(getattr(self, part))()}, **({"whole": ()} if part == "task" else {}))
+    @property
+    def lacks_project(self): return not self.names_tasks and not self.project and self.agent in ("", NOBODY)
+
+    def without(self, part): return self._replace(**{part: type(getattr(self, part))()}, **({"title": "", "whole": ()} if part == "task" else {}))
 
     def of(self, part, name): return self.without(part)._replace(**{part: (name,) if part == "task" else name})
 
     def given(self):
         """What `change_status` needs. What wasn't said of all the tasks is said openly."""
         said = {key: value for key, value in (("agent", self.agent), ("status", self.status), ("project", self.project)) if value}
-        if not self.task: return {"to": self.to, "agent": ANYONE, **said}
-        return {"to": self.to, "task": ", ".join(self.task), **said, **({"whole": "\n".join(self.whole)} if self.whole else {})}
+        if self.title: return {"to": self.to, "title": self.title, **said, **({"whole": "\n".join(self.whole)} if self.whole else {})}
+        return {"to": self.to, "task": ", ".join(self.task), **said} if self.task else {"to": self.to, "agent": ANYONE, **said}
 
 
 def rules(text):
@@ -142,8 +153,7 @@ RULES = rules(GRAMMAR)
 WORD = re.compile(r"'s\b|\d+(?:[.,]\d+)+|[^\W_]+(?:'(?!s\b)[^\W_]+)*|\S")
 PLURAL = re.compile(r"\w.*[^\Ws]s")
 ENDS = set(".!?:;…\"")                # No name or title goes on after these.
-# Build takes these for the task on screen or for a number, so voice asks which task has such a title.
-NO_TITLE = re.compile(r"#? ?\d+|this|(?:this|the current|the open) task|(?:task|agent|project)-\w+", re.I)
+NO_TITLE = re.compile(r"this|(?:the current|the open) task|(?:task|agent|project)-\w+", re.I)   # These may be meant for a title or for something else, like <figures>.
 NO_NAME = set(re.findall(r"[a-z']+", re.sub(r"\{.*?\}|<.*?>", " ", GRAMMAR))) | set("everyone everybody anyone anybody no never but except unless if maybe perhaps said was were me my mine we our us or".split())   # In a name that Build doesn't have.
 
 
@@ -153,10 +163,12 @@ def squeezed(name):
 
 
 class Reading:
-    """One sentence, read with the names that Build has. `guessing`: with names in it that Build doesn't have, only to say so."""
+    """One sentence, read with the names that Build has. `guessing`: with names in it that Build doesn't have, only to say so.
+    With `ANY_AGENT`, an agent may be called anything."""
 
     def __init__(self, words, agents, projects, guessing=False):
-        self.words, self.guessing = re.sub(r"(?<=\w)-(?=\w)", " ", words.replace("’", "'")), guessing
+        self.original, self.guessing = words.replace("’", "'"), guessing
+        self.words = re.sub(r"(?<=\w)-(?=\w)", " ", self.original)   # Every word is in the same place in both.
         # Parakeet may leave out the apostrophe: "builders" is that word, or "builder" and "'s". `cut`: where such a word was taken apart.
         found = [(one[0].lower(), *one.span()) for one in WORD.finditer(self.words)]
         parts = [part for word, start, end in found for part in ([(word[:-1], start, end - 1, word), ("s", end - 1, end, word)] if PLURAL.fullmatch(word) else [(word, start, end, word)])]
@@ -180,7 +192,7 @@ class Reading:
     def meaning(said):
         found = dict(said)
         task = found.pop("task", ())
-        if not task and "to" in found and "which" not in found: found.setdefault("status", UNFINISHED)   # "All tasks" and "all open tasks" are the same.
+        if not task and "to" in found and not {"title", "which"} & found.keys(): found.setdefault("status", UNFINISHED)   # "All tasks" and "all open tasks" are the same.
         return Meaning(**found, task=tuple(dict.fromkeys((task,) if isinstance(task, str) else task)))
 
     def of(self, rule, start):
@@ -202,23 +214,41 @@ class Reading:
     def named(self, what, start):
         """The places where a number, a title or a name that begins at `start` may end."""
         if start in self.cut: return ()
+        if what == "RANGE": return self.several_numbers(start)
         if "NUMBER" in what or what == "COUNT": return self.numbers(what, start)
         ends = range(start + 1, 1 + next((end for end in range(start, len(self.marks)) if self.marks[end] in ENDS), len(self.marks)))
-        parts = [(end, self.words[self.at[start][0]:self.at[end - 1][1]]) for end in ends]
-        if what == "TITLE": return ((end, (("which", "one") if NO_TITLE.fullmatch(said) else ("task", (said,)),)) for end, said in parts)
+        parts = [(end, self.as_said(start, end)) for end in ends]
+        if what == "TITLE": return ((end, (("which", "one") if NO_TITLE.fullmatch(said) or Reading(said, (), ()).meanings("figures") else ("title", said),)) for end, said in parts)
         return ((end, meant) for end, said in parts[:2 * NAME] for meant in self.called(what, said, set(self.whole[start:end])))
+
+    def as_said(self, start, end): return self.original[self.at[start][0]:self.at[end - 1][1]]
+
+    def one_number(self, start, end):
+        """ "2 12" is 212; None if these words are no such number."""
+        said = " ".join(self.as_said(start, end).lower().split())
+        return int(re.sub("oh?", "0", said.replace(" ", ""))) if GROUPS.fullmatch(said) else None
+
+    def several_numbers(self, start):
+        """ "17-18", "17 to 18" and "4 5": more than one number, or one that isn't clear. They only lead to a question."""
+        count = 0
+        for at, mark in enumerate(self.marks[start:], start):
+            if NUMERAL.fullmatch(mark): count += len(re.findall(r"\d+|oh?", mark))
+            elif at == start or mark == "," or mark[0].isalnum() and mark not in BETWEEN: return
+            if count > 1 and NUMERAL.fullmatch(mark) and not self.one_number(start, at + 1): yield at + 1, ()
 
     def numbers(self, what, start):
         if what == "ONE NUMBER":
-            for end in range(start + 2, start + 5):
-                if GROUPS.fullmatch(" ".join(self.marks[start:end])): yield end, (("task", (f"#{re.sub('oh?', '0', ''.join(self.marks[start:end]))}",)),)
+            for end in range(start + 2, min(start + 4, len(self.marks)) + 1):
+                if number := self.one_number(start, end): yield end, (("task", (f"#{number}",)),)
         if self.marks[start:start + 1] and self.marks[start].isdecimal(): yield start + 1, () if what == "COUNT" else (("task", (f"#{int(self.marks[start])}",)),)
 
     def called(self, what, said, words):
         """Who or what these words may name."""
         kind = "agent" if what in ("AGENT", "KNOWN AGENT") else "project"
         for name in self.names[kind].get(squeezed(said), ()): yield ("agent", f"Project agent for {name}") if what == "PROJECT'S AGENT" else (kind, name),
-        if self.guessing and what in ("AGENT", "PROJECT") and len(words) <= 4 and not NO_NAME & words: yield ("unknown", (kind, said)), (kind, said)
+        if self.guessing == ANY_AGENT:
+            if kind == "agent" and what != "PROJECT'S AGENT" and not words <= SURELY_NONE: yield ("unknown", (kind, said)), (kind, said)
+        elif self.guessing and what in ("AGENT", "PROJECT") and len(words) <= 4 and not NO_NAME & words: yield ("unknown", (kind, said)), (kind, said)
 
 
 def joined(before, after):
@@ -237,10 +267,10 @@ def readings(words, agents=(), projects=()):
 
 def as_one_title(found):
     """Titles that may go on to different ends are one task called this or that. It is for Build's list to say which there is."""
-    if len(found) < 2 or not all(one.task and not one.task[0].startswith("#") and one.task != (THIS_TASK,) and not one.which for one in found): return found
-    first, *others = sorted(found, key=lambda one: (not one.project, len(one.task[0])))
-    if any(one.project or one.to != first.to or not one.task[0].startswith(first.task[0]) for one in others): return found
-    return {first._replace(whole=tuple(one.task[0] for one in others))}
+    if len(found) < 2 or not all(one.title and not one.which for one in found): return found
+    first, *others = sorted(found, key=lambda one: (not one.project, len(one.title)))
+    if any(one.project or one.to != first.to or not one.title.startswith(first.title) for one in others): return found
+    return {first._replace(whole=tuple(one.title for one in others))}
 
 
 def unknown_names(words, agents, projects):
@@ -249,9 +279,17 @@ def unknown_names(words, agents, projects):
     return found if all(one.unknown for one in found) else set()
 
 
+def names_in(words, agents, projects, rule="said"):
+    """Every part of it that is an agent, if there is one of that name."""
+    return {one.unknown[1] for one in Reading(words, agents, projects, guessing=ANY_AGENT).meanings(rule) if one.unknown}
+
+
+def with_tasks(words): return re.sub(r"\btest(s?)\b", r"task\1", words, flags=re.I)
+
+
 def tests_for_tasks(words, agents, projects):
     """ "Close all tests" may be how "tasks" was heard. That is only good for a question."""
-    other = re.sub(r"\btest(s?)\b", r"task\1", words, flags=re.I)
+    other = with_tasks(words)
     return readings(other, agents, projects) if other != words else set()
 
 
@@ -261,4 +299,4 @@ def agrees(words): return bool(Reading(words, (), ()).meanings("yes"))
 def answers(words, lacks, agents=(), projects=()):
     """What an answer names of what the question was for: "agent", "project" or "task". A task may come with its project."""
     found = Reading(words, agents, projects).meanings("answer")
-    return as_one_title({one for one in found if getattr(one, lacks) and (lacks == "task" or not one.task)})
+    return as_one_title({one for one in found if (one.names_tasks or one.which if lacks == "task" else getattr(one, lacks) and not one.names_tasks)})

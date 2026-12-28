@@ -2,6 +2,7 @@
 import unittest
 
 from build_side import NEEDS, SEVEN, Side
+from wording import spelled
 
 MAP = ('The names, as JSON.\n{"devices":[{"name":"Laptop","environments":[{"name":"Garden","projects":["Garden","Tundra Backup"]}]},'
        '{"name":"Tower","environments":[{"name":"Work","projects":["Orchard"]}]}]}')
@@ -9,6 +10,12 @@ MAP = ('The names, as JSON.\n{"devices":[{"name":"Laptop","environments":[{"name
 
 def row(ident, name, **more):
     return {"id": ident, "name": name, "project": "Garden", "environment": "Garden", "device": "Laptop", **more}
+
+
+OPEN_PROJECT = "status", {"name": "this project"}
+
+
+def task(number, name, **more): return row(f"task-{number:04}", name, number=number, **{"status": "Backlog", **more})
 
 
 def found(*rows, **more):
@@ -339,55 +346,62 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         await self.check("change_status", {"to": "Closed", "agent": "Orchard's agent"}, ("change_task_status", {"to": "Closed", "agent": "Project agent for Orchard"}))
 
     async def test_a_status_is_changed_by_number_or_for_the_open_task(self):
-        for task in ("#212", "212", "this task", "task-ab12"):
+        for task in ("#212", "212", "this task"):
             with self.subTest(task): await self.check("change_status", {"to": "Done", "task": task}, ("change_task_status", {"to": "Done", "task": task}))
 
-    async def test_a_task_called_by_its_title_is_found_first(self):
-        fix, look = row("task-0001", "Soup", status="Backlog"), ("find_tasks", {"project": "Garden", "query": "soup"})
-        given = {"to": "Closed", "task": "soup", "project": "Garden"}
-        for rows in ([fix], [fix, row("task-0002", "Cook the soup", status="Done")]):
-            self.answers = {"find_tasks": [found(*rows)]}
-            await self.check("change_status", given, look, ("change_task_status", {**given, "task": "Soup"}))
-        self.answers = {"find_tasks": [found(fix, row("task-0003", "Soup", status="In review"))]}
-        self.assertEqual((await self.check("change_status", given, look))["error"], "ambiguous")
-        self.answers = {"change_task_status": [no_match()]}
-        self.assertEqual((await self.check("change_status", given, look, ("change_task_status", given)))["error"], "no_exact_match")
+    async def test_a_title_becomes_the_number_of_its_task(self):
+        """Build would read "42" and "#41 and #42" as numbers, and a title may be anything."""
+        for title in ("soup", "42", "task 42", "#41 and #42", "this task", "in review", "mira", "fix the soup " * 8):
+            with self.subTest(title):
+                title = title.strip()
+                fix = task(60, title.capitalize())
+                for rows in ([fix], [fix, task(61, f"cook {title}", status="Done")]):
+                    self.answers = {"find_tasks": [found(*rows)]}
+                    look = [("find_tasks", {"project": "Garden", "query": words}) for words in dict.fromkeys((title, spelled(title)))]
+                    self.answers["find_tasks"] *= len(look)
+                    await self.check("change_status", {"to": "Closed", "title": title, "project": "Garden"}, *look, ("change_task_status", {"to": "Closed", "project": "Garden", "task": "#60"}))
 
-    async def test_a_part_of_a_title_is_only_asked_about(self):
-        given, look = {"to": "Closed", "task": "soup", "project": "Garden"}, ("find_tasks", {"project": "Garden", "query": "soup"})
-        for names in (["Fix the soup recipe"], ["Fix the soup recipe", "Cook the soup"]):
-            self.answers = {"find_tasks": [found(*(row(f"task-000{n}", name, status="Backlog") for n, name in enumerate(names)))]}
-            answer = await self.check("change_status", given, look)
-            self.assertEqual((answer["error"], [one["name"] for one in answer["choices"]]), ("no_exact_match", names))
+    async def test_a_title_that_does_not_name_one_task(self):
+        given, look = {"to": "Closed", "title": "soup", "project": "Garden"}, ("find_tasks", {"project": "Garden", "query": "soup"})
+        unread = {"error": "failed", "hint": "Try later."}
+        for answer, why, choices in ((found(task(1, "Soup"), task(3, "Soup", status="In review")), "ambiguous", [1, 3]), (found(task(1, "Fix the soup recipe")), "no_exact_match", [1]), (found(), "no_exact_match", []),
+                                     (found(task(1, "Soup"), note="Build could not read every task there just now, so some may be missing."), "task_list_not_read", None), (unread, "failed", None),
+                                     (found(row("task-0001", "Soup")), "ambiguous", [])):
+            with self.subTest(why, choices=choices):
+                self.answers = {"find_tasks": [answer]}
+                result = await self.check("change_status", given, look)
+                self.assertEqual((result["error"], choices and [one["number"] for one in result["choices"]]), (why, choices))
+
+    async def test_another_task_with_the_title_may_be_further_down_the_list(self):
+        first, look = found(task(1, "Soup"), total=2, next_offset=1), {"project": "Garden", "query": "soup"}
+        looks = ("find_tasks", look), ("find_tasks", {**look, "offset": 1})
+        for second, why in ((found(task(2, "Soup")), "ambiguous"), ({"error": "failed"}, "failed")):
+            with self.subTest(why):
+                self.answers = {"find_tasks": [first, second]}
+                self.assertEqual((await self.check("change_status", {"to": "Closed", "title": "soup", "project": "Garden"}, *looks))["error"], why)
 
     async def test_the_project_may_be_a_part_of_the_title(self):
         """ "Close the task called Log in in Garden" is "Log in" there or "Log in in Garden" somewhere. If there are both, voice asks."""
-        short, long = row("task-0001", "Log in", status="Backlog"), row("task-0002", "Log in in Garden", status="Backlog")
-        given = {"to": "Closed", "task": "Log in", "project": "Garden"}
+        short, long = task(1, "Log in"), task(2, "Log in in Garden")
+        given = {"to": "Closed", "title": "Log in", "project": "Garden", "whole": "Log in in Garden"}
         looks = ("find_tasks", {"project": "Garden", "query": "Log in"}), ("find_tasks", {"query": "Log in in Garden"})
-        for answers, change in (([found(short), found()], given), ([found(), found(long)], {"to": "Closed", "task": "Log in in Garden"}), ([found(short), found(long)], None)):
-            self.answers = {"find_tasks": answers}
-            answer = await self.check("change_status", {**given, "whole": "Log in in Garden"}, *looks, *([("change_task_status", change)] if change else []))
-            if not change: self.assertEqual(answer["error"], "ambiguous")
+        for answers, change, why in (([found(short), found()], "#1", None), ([found(), found(long)], None, "missing_target"), ([found(short), found(long)], None, "ambiguous")):
+            with self.subTest(change=change, why=why):
+                self.answers = {"find_tasks": answers}
+                answer = await self.check("change_status", given, *looks, *([("change_task_status", {"to": "Closed", "task": change, "project": "Garden"})] if change else [OPEN_PROJECT] if why == "missing_target" else []))
+                self.assertEqual(answer.get("error"), why)
 
     async def test_a_number_in_a_title_may_be_written_as_a_word(self):
         """What was heard is written in figures, before anybody knows that it is a title."""
         for heard, title in (("tunnel 9", "tunnel nine"), ("9 of the 42 cups", "nine of the forty two cups"), ("route 60", "route sixty")):
             with self.subTest(heard):
                 look = [("find_tasks", {"project": "Garden", "query": words}) for words in (heard, title)]
-                given = {"to": "Closed", "task": heard, "project": "Garden"}
-                self.answers = {"find_tasks": [found(), found(row("task-0001", title.capitalize(), status="Backlog"))]}
-                await self.check("change_status", given, *look, ("change_task_status", {**given, "task": title.capitalize()}))
+                self.answers = {"find_tasks": [found(), found(task(1, title.capitalize()))]}
+                await self.check("change_status", {"to": "Closed", "title": heard, "project": "Garden"}, *look, ("change_task_status", {"to": "Closed", "project": "Garden", "task": "#1"}))
 
-    async def test_a_title_that_build_would_not_know_as_one(self):
-        """A title is given to Build whole, so that it can see to it that the task is in the open project. A long one is cut in lists, and "this task" is the open one."""
-        for name, said in (("Fix the soup " * 10, ("Fix the soup " * 10).strip()), ("This task", "this-task")):
-            for project in ({}, {"project": "Garden"}):
-                with self.subTest(name, project=project):
-                    self.answers = {"find_tasks": [found(row("task-0001", name, status="Backlog"))]}
-                    given, look = {"to": "Closed", "task": said, **project}, ("find_tasks", {**project, "query": said})
-                    if project: await self.check("change_status", given, look, ("change_task_status", {**given, "task": "task-0001"}))
-                    else: self.assertEqual((await self.check("change_status", given, look))["error"], "missing_target")
+    async def test_a_title_without_a_project_is_only_for_the_open_one(self):
+        self.answers = {"find_tasks": [found(task(1, "Soup"))]}
+        self.assertEqual((await self.check("change_status", {"to": "Closed", "title": "soup"}, ("find_tasks", {"query": "soup"}), OPEN_PROJECT))["error"], "missing_target")
 
     async def test_several_numbers_have_one_answer(self):
         closed = lambda **more: {"status": "status_changed", "to": "Closed", "project": "Garden", "changed": 1, "already_there": 0, "failed": 0, "unknown": 0, **more}

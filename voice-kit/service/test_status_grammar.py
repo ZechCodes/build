@@ -1,5 +1,5 @@
 """What the user may say to change a task's status, word for word: `python -m unittest test_status_grammar`."""
-import random, re, unittest
+import random, re, string, unittest
 
 import status_grammar as G
 
@@ -13,8 +13,8 @@ CHANGES = {
     "Close this task.": {**CLOSED, "task": "this task"}, "Mark this one as done.": {"to": "Done", "task": "this task"}, "Okay, please put this one back in the backlog.": {"to": "Backlog", "task": "this task"},
     "Can you close this task?": {**CLOSED, "task": "this task"}, "Close task 62.": {**CLOSED, "task": "#62"}, "Close #62, please.": {**CLOSED, "task": "#62"}, "Move task 212 to in review.": {"to": "In review", "task": "#212"},
     "Close tasks 62 and 63 in Pear.": {**CLOSED, "task": "#62, #63", **IN_PEAR}, "In Pear, close tasks 62, 63 and 64.": {**CLOSED, "task": "#62, #63, #64", **IN_PEAR},
-    "Move task 62 in Pear to in review.": {"to": "In review", "task": "#62", **IN_PEAR}, "Put the task called Soup in Pear back in the backlog.": {"to": "Backlog", "task": "Soup", **IN_PEAR, "whole": "Soup in Pear\nSoup in Pear back"},
-    "Close the task called Soup in Pear.": {**CLOSED, "task": "Soup", **IN_PEAR, "whole": "Soup in Pear"}, "Close the Soup task.": {**CLOSED, "task": "Soup"},
+    "Move task 62 in Pear to in review.": {"to": "In review", "task": "#62", **IN_PEAR}, "Put the task called Soup in Pear back in the backlog.": {"to": "Backlog", "title": "Soup", **IN_PEAR, "whole": "Soup in Pear\nSoup in Pear back"},
+    "Close the task called Soup in Pear.": {**CLOSED, "title": "Soup", **IN_PEAR, "whole": "Soup in Pear"}, "Close the Soup task.": {**CLOSED, "title": "Soup"},
     "Close all of Mira's tasks.": MIRA, "Close all tasks for Mira in Pear.": {**MIRA, **IN_PEAR}, "Close Mira's tasks.": MIRA, "Close all of Mira's tasks in this project.": {**MIRA, "project": "this project"},
     "Mark everything Photo sorter has in Red Bicycle as done.": {"to": "Done", "agent": "Photo sorter", "project": "Red Bicycle", **OPEN}, "Move Mira's in review tasks to done.": {"to": "Done", "agent": "Mira", "status": "In review"},
     "Close every unassigned task in Pear.": {**ALL, "agent": "nobody", **IN_PEAR}, "Close everything nobody has in Pear.": {**ALL, "agent": "nobody", **IN_PEAR},
@@ -63,7 +63,7 @@ class Sentences(unittest.TestCase):
                 for at in range(len(parts) + 1):
                     longer = " ".join([*parts[:at], added, *parts[at:]])
                     given, title = only(longer), titled(longer)
-                    if title and given: self.assertIn(title, [given["task"], *given.get("whole", "").splitlines()], longer)
+                    if title and given: self.assertIn(title, [given.get("title"), *given.get("whole", "").splitlines()], longer)
                     else: self.assertEqual(given, STILL_MEANS.get(longer), longer)
 
     def test_a_missing_beginning_or_end_changes_nothing(self):
@@ -109,6 +109,20 @@ class Sentences(unittest.TestCase):
         for words in ("Close tasks 2 12.", "Close task 2, 12.", "Close task 62 63 64."):
             with self.subTest(words): self.assertNotIn(only(words), ({**CLOSED, "task": "#212"}, {**CLOSED, "task": "#626364"}))
 
+    def test_digits_are_only_one_number_across_spaces(self):
+        """Anything else between them may be a range, a list or a slip."""
+        between = ["-", "/", "–", "—", "−", "‑", " - ", " to ", " through ", " until ", " or ", ".", ". ", ":", "+", "&", "=", "~", "_", "*", "x", "?", "'", "|", "\\", " till ", "...", ", ", ",", ";", " versus ", " and not "]
+        pick = random.Random(17)
+        for one in [*between, *("".join(pick.choices(string.punctuation + "–—… ", k=pick.randint(1, 3))) for _ in range(400))]:
+            for words in (f"Close task 17{one}18 in Pear.", f"Close task 2{one}12.", f"In Pear, close tasks 17{one}18 and 20.", f"Mark task 17{one}18 as done."):
+                given = only(words)
+                if not given: continue
+                with self.subTest(words):
+                    separate = re.sub(r"\s+", " ", words.replace(one, " and " if one.strip() in (",", "&") else " "))
+                    self.assertTrue(not one.strip() or one.strip() in (",", "&", "#") and "tasks" in words, "not only spaces")
+                    self.assertEqual(re.findall(r"\d+", given["task"]), re.findall(r"\d+", separate if one.strip() else re.sub(r"(?<=\d) (?=\d)", "", separate)))
+        for one in ("", " ", "  ", "   "): self.assertEqual(only(f"Close task 2{one}12."), {**CLOSED, "task": "#212"})
+
     def test_a_project_is_missing(self):
         for words, lacks in {"Close the backlog.": True, "Close all unassigned tasks.": True, "Close all tasks.": True, "Close Mira's backlog.": False, "Close task 62.": False, "Close the backlog in Pear.": False}.items():
             with self.subTest(words): self.assertEqual([one.lacks_project for one in G.readings(words, AGENTS, PROJECTS)], [lacks])
@@ -140,7 +154,7 @@ class GeneratedNames(unittest.TestCase):
             return SAID[to].format(what + there), {**meant, "task": ", ".join(f"#{number}" for number in dict.fromkeys(numbers))}
         if kind == 1:
             title = pick.choice(NAMES)
-            return SAID[to].format(pick.choice([f"the task called {title}", f"the {title} task"]) + there), {**meant, "task": title}
+            return SAID[to].format(pick.choice([f"the task called {title}", f"the {title} task"]) + there), {**meant, "title": title}
         status = pick.choice(list(KINDS))
         meant["status"] = status or "unfinished"
         if kind == 2: return SAID[to].format(f"all {KINDS[status]}tasks{there}"), {**meant, "agent": "anyone"}
@@ -155,7 +169,7 @@ class GeneratedNames(unittest.TestCase):
             given = only(words, set(agents), set(projects))
             if given is None: continue   # Voice asks, or changes nothing.
             understood += 1
-            if meant.get("task") in given.pop("whole", "").splitlines(): continue   # Only a task that is called exactly so is changed.
+            if meant.get("title") in given.pop("whole", "").splitlines(): continue   # Only a task that is called exactly so is changed.
             self.assertEqual(given, meant, (words, agents, projects))
         self.assertGreater(understood, 750)
 

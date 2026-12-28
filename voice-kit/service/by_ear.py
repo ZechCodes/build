@@ -3,15 +3,18 @@
 A name is only put right where the user says who or what they mean, and never inside a message. When two names fit about equally well,
 none is chosen: the user is asked which one they mean.
 """
-import asyncio, json, re, time
+import asyncio, json, math, re, time
 
+from build_side import GAPS
 from lost_verb import THAT, name_starts
 
 SURE, LIKELY = .87, .7   # How well a name has to fit what was heard: to be taken for it, and to be asked about.
 CLEARLY = .1             # The next best has to fit this much worse.
 TELLING = 5              # Consonants in a name. Shorter names sound like too many other words.
 WORDS = 7                # The longest that a name is looked for.
-ANSWER, PAGES, OFTEN, SOON = 3.0, 8, 60, 5   # Build's list of agents: seconds to wait for a page of it, how many pages, and seconds until it is fetched again, or after a failure.
+ANSWER, PAGES, OFTEN, SOON = 3.0, 12, 60, 5   # Build's lists of names: seconds to wait for a page, how many pages, and seconds until they are fetched again, or after a failure.
+ENDED_PAGES, SEARCHES = 3, 6   # Of agents that have finished, for one name; and for how many names of one request.
+REFUSED = {"denied", "declined", "unavailable"}
 
 SOUNDS = [(re.compile(letters), sound) for letters, sound in (
     ("^kn|^gn", "n"), ("^wr", "r"), ("ph", "f"), ("tch|ch", "C"), ("sh|ti(?=o)", "S"), ("th", "0"), ("ck|q", "k"), ("x", "ks"), ("c(?=[eiy])", "s"), ("c", "k"),
@@ -144,7 +147,9 @@ class Known:
 
     def __init__(self, call, note):
         self.call, self.note, self.places, self.agents, self.fetch_at = call, note, [], [], 0.0
-        self.asked = asyncio.Event()   # Build has said once who there is, or won't.
+        self.seen, self.projects = {}, set()   # Every agent that Build has named, also those that have finished, and every project.
+        self.whole = False                     # Build has just given all of the agents that it lists, and all of the projects.
+        self.fetching, self.looked = asyncio.Lock(), {}   # `looked`: when an agent of that name was last looked for among those that have finished.
 
     @property
     def names(self): return [row["name"] for row in [*self.places, *self.agents]]
@@ -162,25 +167,49 @@ class Known:
         """The agents that a name which Build doesn't know may stand for."""
         return [one.row for _, one in Names(self.agents).best(name, LIKELY)]
 
-    async def fetch(self):
-        """Now and then, and never again in this conversation once Build has refused it."""
-        begun = time.monotonic()
-        if begun < self.fetch_at: return
-        self.fetch_at = float("inf")
-        rows, whole = await self.pages()
-        self.asked.set()
-        if rows is None: return
-        self.fetch_at = begun + (OFTEN if whole else SOON)
-        self.agents = rows or self.agents
-        self.note("agents_known", agents=len(self.agents), whole=whole, seconds=time.monotonic() - begun)
+    async def fetch(self, again=False):
+        """Now and then, or `again` if names were missing; never again in this conversation once Build has refused it."""
+        async with self.fetching:
+            begun = time.monotonic()
+            if begun < self.fetch_at and (self.whole or not again or self.fetch_at == math.inf): return
+            self.whole = False
+            rows, all_agents = await self.pages("list_agents")
+            if rows is None:
+                self.fetch_at = math.inf
+                return
+            projects, all_projects = await self.pages("list_projects")
+            self.whole = all_agents and all_projects
+            self.fetch_at = begun + (OFTEN if self.whole else SOON)
+            self.agents = rows if all_agents else list({row["id"]: row for row in [*self.agents, *rows]}.values())
+            self.seen.update((row["id"], row) for row in rows)
+            self.projects = {row["name"] for row in projects or ()} | (set() if all_projects else self.projects)
+            self.note("agents_known", agents=len(self.agents), whole=self.whole, seconds=time.monotonic() - begun)
 
-    async def pages(self):
-        """The agents, and whether that is all of them; None if Build doesn't say."""
-        rows, offset = [], 0
-        for _ in range(PAGES):
-            answer = await self.call("list_agents", json.dumps({"offset": offset}), ANSWER)
-            if not answer or answer.get("error") == "dropped": return rows, False   # The user talked over a reply, or Build is busy.
-            if "error" in answer: return None, False
+    async def finished(self, names):
+        """Build's list leaves out agents that have finished, but they still have tasks. Looks for those that may be called one of these. False if
+        there may be one that Build didn't say."""
+        queries = []
+        for name in sorted(names, key=lambda name: (len(name.split()), name)):
+            if not any(set(one.lower().split()) <= set(name.lower().split()) for one in queries): queries.append(name)
+        if len(queries) > SEARCHES: return False
+        async with self.fetching:
+            for query in queries:
+                begun = time.monotonic()
+                if begun < self.looked.get(query, -math.inf) + OFTEN: continue
+                rows, whole = await self.pages("list_agents", ENDED_PAGES, query=query, status="ended")
+                self.seen.update((row["id"], row) for row in rows or ())
+                if not whole: return False
+                self.looked[query] = begun
+        return True
+
+    async def pages(self, tool, most=PAGES, **only):
+        """What Build lists, and whether that is all of it; None if it won't."""
+        rows, offset, whole = [], 0, True
+        for _ in range(most):
+            answer = await self.call(tool, json.dumps({"offset": offset, **only}), ANSWER)
+            if not answer or "error" in answer:   # The user talked over a reply, or Build is busy.
+                return None if not rows and answer and answer["error"] in REFUSED else rows, False
             rows += [row for row in answer.get("rows") or [] if row.get("id") and row.get("name")]
-            if not (offset := answer.get("next_offset")): break
-        return rows, True
+            whole = whole and not GAPS.search(str(answer.get("note", "")))
+            if not (offset := answer.get("next_offset")): return rows, whole and len(rows) >= (answer.get("total") or 0)
+        return rows, False

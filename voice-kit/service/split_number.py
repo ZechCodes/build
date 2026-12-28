@@ -57,6 +57,7 @@ class JoinsNumbers:
         self.note("split_number", there=there)
         if there:
             if not number.sure and (sends or D.wants_change(r.text)): r.which = f"Do you mean task {number.whole}?"
+            r.put_together = number.said, number.meant
             r.text = r.text.replace(number.said, number.meant)
             r.message["content"] = r.message["content"].replace(number.said, number.meant)
         elif number.exact and D.OPENS.match(r.text): r.which = number.missing

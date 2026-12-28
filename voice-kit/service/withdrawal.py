@@ -9,7 +9,7 @@ With a bridge that drops the calls itself (`line.keeps` is False) none of this h
 import asyncio, re
 
 import status_told
-from build_side import UNSURE
+from build_side import COUNTED, UNSURE
 
 ENDED = {"send_instruction": ("Your message was already sent.", "I haven't sent your message."), "create_task": ("The task was already filed.", "I haven't filed the task."),
          "answer_request": ("Your answer was already given.", "I haven't given that answer."), "submit_verdict": ("Your verdict was already given.", "I haven't given the verdict."),
@@ -24,6 +24,7 @@ def is_unsure(answer): return not answer or answer.get("error") == "dropped" or 
 
 def how_it_ended(tool, answer):
     """What Dory is told of a change that Build answered so."""
+    if tool == "change_task_status" and answer and any(answer.get(key) for key in COUNTED): return answer   # It says of each task how it ended.
     if is_unsure(answer):
         what, where = UNSURE[tool]
         return {"error": "not_known", "hint": f"It is not known whether {what}. Tell the user that you're not sure, and that {where} will show it. Do not try again unless they ask."}

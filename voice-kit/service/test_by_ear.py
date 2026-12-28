@@ -2,7 +2,7 @@
 import unittest
 
 from by_ear import Known, Names, owner, put_right, sound
-from stand_ins import Conversation, NAMES
+from stand_ins import Conversation
 
 FIXER = {"id": "agent-2", "name": "Relay fixer", "project": "Pear", "device": "Workshop"}
 OTHERS = ["Notes tidier", "Quarry Maps", "Lantern Sync", "Shop builder", "Copper Ledger", "Build", "Harbor", "The Tower", "Laptop"]
@@ -94,7 +94,7 @@ class Fetching(unittest.IsolatedAsyncioTestCase):
 
         async def call(tool, arguments, longest):
             self.asked.append((tool, arguments))
-            return left.pop(0)
+            return left.pop(0) if tool == "list_agents" else {"rows": [], "total": 0}
         known = Known(call, lambda event, **facts: self.notes.append((event, facts)))
         await known.fetch()
         await known.fetch()
@@ -102,7 +102,7 @@ class Fetching(unittest.IsolatedAsyncioTestCase):
 
     async def test_every_page_is_fetched_once(self):
         known = await self.fetch({"rows": [FIXER], "next_offset": 1}, {"rows": [{**FIXER, "id": "agent-3", "name": "Relay fixers"}]})
-        self.assertEqual(self.asked, [("list_agents", '{"offset": 0}'), ("list_agents", '{"offset": 1}')])
+        self.assertEqual(self.asked, [("list_agents", '{"offset": 0}'), ("list_agents", '{"offset": 1}'), ("list_projects", '{"offset": 0}')])
         self.assertEqual(len(known.agents), 2)
 
     async def test_a_refusal_is_the_last_time(self):
@@ -112,7 +112,7 @@ class Fetching(unittest.IsolatedAsyncioTestCase):
     async def test_no_answer_is_tried_again_later(self):
         for answer in (None, {"error": "dropped"}):
             known = await self.fetch(answer)
-            self.assertEqual(len(self.asked), 1)
+            self.assertEqual((self.asked, known.whole), ([("list_agents", '{"offset": 0}'), ("list_projects", '{"offset": 0}')], False))
             self.assertLess(known.fetch_at, float("inf"))
 
     async def test_no_words_are_logged(self):
@@ -202,7 +202,7 @@ class Conversations(Conversation):
     async def test_names_are_not_fetched_before_build_shows_the_screen(self):
         self.answers["get_context"] = {"error": "denied"}
         await self.ask("Hello there.")
-        self.assertNotIn(NAMES, self.fetched())
+        self.assertFalse([call for call in self.fetched() if self.is_for_names(*call)])
 
 
 if __name__ == "__main__": unittest.main()

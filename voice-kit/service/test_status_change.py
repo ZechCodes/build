@@ -3,6 +3,7 @@ import asyncio, unittest
 
 import dory_words as D
 from stand_ins import AGENT, NOTHING_OPEN, SOFT, Conversation
+from status_change import NOT_SURE_WHICH
 
 MIRA, KITE = {**AGENT, "id": "agent-2", "name": "Mira"}, {**AGENT, "id": "agent-3", "name": "Kite maker"}
 OPEN = {"agent": "anyone", "status": "unfinished"}   # What Build is told of all the tasks when neither was said.
@@ -132,13 +133,18 @@ class FirstThing(InAConversation):
             self.assertEqual((self.sent(), self.said()[-1]), ([], "Nothing was moved."))
             self.assertNotIn(untrue, self.said())
 
-    async def test_closing_is_only_announced_while_build_does_it(self):
-        self.answers["list_tasks"], self.helpers.says_aside, self.takes = {"rows": [], "total": 0}, "I'm closing the task in Pear.", .9
+    async def test_dory_announces_nothing(self):
+        self.answers["list_tasks"], self.helpers.says_aside, self.takes = {"rows": [], "total": 0}, "I'm closing the task in Pear.", .2
         self.helpers.replies |= {"flour": 'search("task")', "Result of search": "Which task do you mean?"}
         await self.ask("Mira is done with the flour. Close that task in Pear.")
-        self.assertEqual((self.sent(), self.said()), ([], ["One moment.", "Which task do you mean?"]))
+        self.assertEqual((self.sent(), self.said()), ([], ["One moment.", NOT_SURE_WHICH]))
         await self.ask("Close task 62 in Pear.")
-        self.assertEqual((len(self.sent()), self.said()[2]), (1, "I'm closing the task in Pear."))
+        self.assertEqual((len(self.sent()), self.said()[2]), (1, "One moment."))
+
+    async def test_a_screen_that_is_slow_to_come_is_waited_for(self):
+        self.takes = .4
+        await self.ask("Close all tasks for Mira in Pear.")
+        self.assertEqual(self.sent(), [{**OPEN, "to": "Closed", "agent": "Mira", "project": "Pear"}])
 
     async def test_names_that_never_come_hold_nothing_up(self):
         self.answers["list_agents"] = lambda given: None
@@ -271,8 +277,7 @@ class DorysCalls(InAConversation):
     async def test_a_word_that_isnt_understood_changes_nothing(self):
         self.helpers.replies |= {"Close all the purple": 'change("Closed", project="Pear")', "[Result": "What do you mean by purple?"}
         await self.ask("Close all the purple tasks in Pear.")
-        self.assertEqual(self.sent(), [])
-        self.assertIn("purple", " ".join(self.said()))
+        self.assertEqual((self.sent(), self.said()), ([], [NOT_SURE_WHICH]))
 
     async def test_a_change_with_something_else_is_left_to_the_user(self):
         self.helpers.replies |= {"Close all of": 'change("Closed", agent="Mira")', "[Result": "Nothing was changed. Please say only that."}

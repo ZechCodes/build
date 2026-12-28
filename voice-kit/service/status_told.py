@@ -14,7 +14,9 @@ OTHER_PROJECT = "I haven't changed anything, because that task isn't in the proj
 WHICH_PROJECT = "In which project?"
 NO_TASK_OPEN = "I see no task open on your screen. Which task do you mean?"
 TO_DORY = re.compile(r"Ask which (\w+) they mean\b.*", re.S)   # What a reason of Build ends with if the user has to say more.
-TURNED_DOWN = {"declined": "All right, I haven't changed anything.", "denied": "I haven't changed anything, because voice isn't allowed to change the status of tasks."}
+TURNED_DOWN = {"declined": "All right, I haven't changed anything.", "denied": "I haven't changed anything, because voice isn't allowed to change the status of tasks.",
+               **dict.fromkeys(("interrupted", "cut_off", "not_asked"), "I haven't changed anything."), "already_done": "That was already done."}
+NOT_DONE = "I haven't changed anything, because that didn't work just now."
 NOT_SURE = "I'm not sure whether {what} changed. The task list will show it."
 # Dory says that tasks will get another status, are getting it, or have got it.
 PROMISE = re.compile(r"(?:\b(?:let me|I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |then |go ahead and )*(?:close|move|mark|cancel)"
@@ -29,6 +31,9 @@ def listed(names): return f"{', '.join(names[:-1])} and {names[-1]}" if len(name
 
 
 def count(number): return "one task" if number == 1 else f"{number} tasks"
+
+
+def named_task(given): return str(given.get("title") or given.get("task") or "")
 
 
 def part_of(result):
@@ -59,7 +64,7 @@ def named(result, outcome, number):
 def changed(given, result):
     number, names = result["changed"], named(result, "changed", result["changed"])
     if number == 1 and names: return done(names[0], result["to"])
-    if given.get("task"): return done(listed(names) or count(number), result["to"])
+    if named_task(given): return done(listed(names) or count(number), result["to"])
     return done(count(number) + whose(given, result), result["to"])[:-1] + (f": {listed(names)}." if names else ".")
 
 
@@ -105,18 +110,18 @@ def each(given, result):
 
 
 def told(given, result):
-    """The sentence for an answer of Build; None if Dory should put it in words."""
+    """The sentence for an answer of Build. Dory never puts it in words."""
     if result.get("repeated"): return told(given, result["first_result"]) if result.get("first_result") else NOT_SURE.format(what="that was")
     error = result.get("error")
-    if not error or result.get("tasks") or error == "status_not_changed" and not result.get("hint"): return outcome(given, result) or None
+    if not error or result.get("tasks") or error == "status_not_changed" and not result.get("hint"): return outcome(given, result) or NOT_SURE.format(what="that was")
     if error in TURNED_DOWN: return TURNED_DOWN[error]
     if error == "not_known": return NOT_SURE.format(what="that was")
     if error == "task_not_in_open_project": return OTHER_PROJECT + in_that_project(projects_of(result), "Which project is it in?")
-    if error == "missing_target" and given.get("task"): return WHICH_PROJECT if lacks_project(result) else NO_TASK_OPEN
+    if error == "missing_target" and named_task(given): return WHICH_PROJECT if lacks_project(result) else NO_TASK_OPEN
     if error == "unknown_status" and result.get("choices"): return f"Nothing was changed, because there is no such status. You can say {listed([str(one) for one in result['choices']])}."
     if error == "no_exact_match": return not_found(given, result)
     if error == "ambiguous": return f"I haven't changed anything yet. {question(result.get('choices') or []) or f'Which {part_of(result)} do you mean?'}"
-    return TO_DORY.sub(r"Which \1 do you mean?", str(result["hint"])) if error in FOR_THE_USER and result.get("hint") else None
+    return TO_DORY.sub(r"Which \1 do you mean?", str(result["hint"])) if error in FOR_THE_USER and result.get("hint") else NOT_DONE
 
 
 def lacks_project(result):
@@ -136,8 +141,8 @@ def in_that_project(projects, otherwise=WHICH_PROJECT, several=False):
 
 def not_found(given, result):
     part, choices = part_of(result), result.get("choices") or []
-    name = str(given.get(part, ""))
-    if not name: return None
+    name = named_task(given) if part == "task" else str(given.get(part, ""))
+    if not name: return NOT_DONE
     what = f"{'an' if part == 'agent' else 'a'} {part}"
     return f"I haven't changed anything, because I can't find {what} called {name}. " + (f"Do you mean {in_speech(choices[0]['name'])}?" if len(choices) == 1 else "What is it called?")
 
@@ -147,6 +152,6 @@ def in_words(meaning):
     whose = f"of {in_speech(meaning.agent)}'s " if meaning.agent and meaning.agent != "nobody" else ""
     tasks = f"all {whose}{'' if meaning.status in ('', UNFINISHED) else meaning.status.lower() + ' '}tasks{' without an agent' if meaning.agent == 'nobody' else ''}"
     numbers = [task[1:] for task in meaning.task if task.startswith("#")]
-    if meaning.task: tasks = f"task{'s' if len(numbers) > 1 else ''} {listed(numbers)}" if numbers else meaning.task[0] if meaning.task[0] == "this task" else f"the task called {meaning.task[0]}"
+    if meaning.names_tasks: tasks = f"the task called {meaning.title}" if meaning.title else f"task{'s' if len(numbers) > 1 else ''} {listed(numbers)}" if numbers else meaning.task[0]
     what = f"{tasks} in {in_speech(meaning.project)}" if meaning.project else tasks
     return f"close {what}" if meaning.to == "Closed" else f"mark {what} as done" if meaning.to == "Done" else f"move {what} to {meaning.to.lower()}"

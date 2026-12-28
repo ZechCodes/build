@@ -22,7 +22,6 @@ MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19
 QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08, "GOES_ON": 5.0},
          M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0}, L: {"AHEAD": .05}, E: {"LATEST": .5, "PLAYS": .1, "AT_ONCE": .1, "A_WORD": .05}, V: {"PACE": 48, "QUICK": 80, "LEAD": 0}}
 NOTHING_OPEN = {"status": "looked_up", "project": None, "workspace": None, "task": None, "agent": None, "in_front": "both", "chat_panel": None, "workspace_area": None, "questions_on_screen": []}
-NAMES = "list_agents", {"offset": 0}   # Fetched to know the names of the agents.
 AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Workshop", "status": "working"}
 
 
@@ -229,7 +228,13 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
     def fetched(self): return [(m["name"], json.loads(m["arguments"])) for m in self.app if m["type"] == "response.function_call_arguments.done"]
     def called(self):
         """What was called for a request, without what is fetched for each one."""
-        return [call for call in self.fetched() if call[0] != "get_context" and call != NAMES]
+        return [call for call in self.fetched() if call[0] != "get_context" and not self.is_for_names(*call)]
+
+    @staticmethod
+    def is_for_names(tool, given):
+        """What anybody is called: everybody who works, every project, and who has finished and may be meant."""
+        return tool in ("list_agents", "list_projects") and (given == {"offset": 0} or given.get("status") == "ended" and {"query", "offset"} <= given.keys())
+
     def changes(self): return [name for name, _ in self.called() if name in ("send_instruction", "create_task", "answer_request", "submit_verdict", "change_task_status")]
     def last_read(self): return self.helpers.read[-1][-1]["content"]
     def remembered(self): return "\n".join(m["content"] for m in self.mode.memory.messages)

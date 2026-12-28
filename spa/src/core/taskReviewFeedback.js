@@ -71,7 +71,9 @@ export function mountTaskReviewFeedback(host, options) {
       paint();
     } });
   const composer = createReviewInlineComposer({ batch, snapshotNumber: snapshot.number, placeComposer: (row, anchor) => {
-    if (!placeComposer?.(row, anchor)) host.querySelector('[data-review-reply-composer] tbody').append(row);
+    if (placeComposer?.(row, anchor)) return;
+    if (!row.parentNode) options.onFallbackComposer?.();
+    host.querySelector('[data-review-reply-composer] tbody').append(row);
   } });
   const commentButton = host.querySelector('[data-review-comment-batch]');
 
@@ -105,6 +107,8 @@ export function mountTaskReviewFeedback(host, options) {
     summary.disabled = !allowComments() || busy();
     paintSubmission();
     onCount(drafts.length);
+    options.onFeedbackState?.({ count: drafts.length, summary: Boolean(state.summary?.trim()),
+      pending: Boolean(state.submission), error: Boolean(state.error) });
   }
 
   const opinionAllowed = () => allowComments() && allowOpinion && !historical();
@@ -123,7 +127,9 @@ export function mountTaskReviewFeedback(host, options) {
   }
 
   function reportSent() {
-    if (!disposed) void Promise.resolve(onSent?.()).catch(() => {});
+    if (disposed) return;
+    options.onSubmitted?.();
+    void Promise.resolve(onSent?.()).catch(() => {});
   }
 
   function canSend(verdict) {
@@ -168,11 +174,15 @@ export function mountTaskReviewFeedback(host, options) {
     try { await batch.recover(); }
     catch (error) { notifyError("Could not edit pending comments", messageOf(error)); }
   };
+  function leaveDialog(target, draft) {
+    if (draft.anchor && target.closest('[data-review-draft-jump], [data-review-draft-edit]')) options.onDraftJump?.();
+  }
   host.onclick = (event) => {
     const row = event.target.closest('[data-review-draft]');
     if (!row) return;
     const draft = state.drafts.find((draft) => draft.id === row.dataset.reviewDraft);
     if (!draft) return;
+    leaveDialog(event.target, draft);
     if (event.target.closest('[data-review-draft-jump]')) { onJump?.(draft.anchor, draft.view); return; }
     if (state.submission) return;
     if (event.target.closest('[data-review-draft-edit]')) {

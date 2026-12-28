@@ -135,8 +135,9 @@ chips can be removed and sent chips contain metadata only.
 
 ## Conversation identity · #1661
 
-Use the topic as the title with the agent’s icon and name beneath it. Until
-there’s a topic, use the name as the title and leave the icon below.
+Use the topic as the title with the agent’s icon and name beneath it.
+Show “Starting” while the agent sets its topic. If the header has no
+heading, use the name as the title and leave the icon below.
 Keep the name and controls in place when the topic changes.
 
 Link the project once in the chat action bar. Put the folders icon inside

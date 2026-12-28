@@ -101,23 +101,15 @@ it.each([320, 390].flatMap((width) => [
   }, { width, height: 760 });
 }, 45_000);
 
-// The most a phone's bar ever holds (#575): the bell beside the …, with the
-// terminal and Done for a workspace's agent, or the way to the project for the
-// project's own agent opened from a workspace. That one can never be removed.
-it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ width, extra }))))(
-  "fits the bell beside every other control at $width px: $extra", async ({ width, extra }) => {
+// A workspace agent can have both terminal and removal controls beside the bell.
+it.each([320, 390])("fits the bell beside every other control at %i px", async (width) => {
     await withLayoutPage(async ({ page, basePath }) => {
-      await mountChatMenu(page, basePath, `head-full-${extra}`, { theme: "light", bigCounts: false, levels: true, names, others,
+      await mountChatMenu(page, basePath, "head-full", { theme: "light", bigCounts: false, levels: true, names, others,
         agentOver: { has_terminal: true } });
       page.setDefaultTimeout(5000);
       const head = page.locator(".rail-head");
       await head.locator("[data-level-bell]").waitFor();
-      if (extra === "project") await head.evaluate((node, name) => {
-        const chip = document.createElement("a");
-        Object.assign(chip, { className: "rail-project-chip", href: "#", textContent: name });
-        node.querySelector(".rail-remove").replaceWith(chip);
-      }, names.project);
-      await captureLayout(page, `chat-head-full-${extra}-${width}.png`);
+      await captureLayout(page, `chat-head-full-${width}.png`);
       const seen = await head.evaluate((node) => {
         const box = (part) => part.getBoundingClientRect();
         const bar = node.querySelector(".chat-head-bar");
@@ -135,7 +127,7 @@ it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ widt
       });
       const said = JSON.stringify(seen);
       expect(seen.controls.map(({ name }) => name).slice(-5), said).toEqual(["TUI",
-        extra === "done" ? expect.stringMatching(/^Remove /) : names.project, "Notify me about: Messages & Alerts", "Conversation menu", "Close chat"]);
+        expect.stringMatching(/^Remove /), "Notify me about: Messages & Alerts", "Conversation menu", "Close chat"]);
       for (const [index, control] of seen.controls.entries()) {
         expect(control.reached, `${control.name}: ${said}`).toBe(true);
         expect(control.right).toBeLessThanOrEqual(seen.right + 0.5);
@@ -143,10 +135,7 @@ it.each([320, 390].flatMap((width) => ["done", "project"].map((extra) => ({ widt
       }
       expect(seen).toMatchObject({ bell: 28, more: 28, sideways: false });
       expect(seen.bar, said).toBeLessThanOrEqual(30); // one line
-      // The chip repeats the project's name, so the name before it may shrink
-      // to a letter; one of the two is always readable.
-      const chip = seen.controls.find(({ name }) => name === names.project);
-      expect(Math.max(seen.project, chip ? chip.right - chip.left : 0), said).toBeGreaterThanOrEqual(30);
+      expect(seen.project, said).toBeGreaterThanOrEqual(30);
       expect(seen.title).toBeGreaterThan(width - 60);
     }, { width, height: 740 });
   }, 45_000);

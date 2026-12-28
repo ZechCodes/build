@@ -8775,7 +8775,7 @@ describe("cached project worker rail", () => {
     const workspacePage = railAddress({
       kind: "workspace", workspaceId: "ws", openAgentId: "project-pin", projectAgent: { projectId: "p1" },
     });
-    const projectLink = () => panel()?.querySelector(".chat-head-project");
+    const projectLink = () => panel()?.querySelector(".chat-head-project > span:last-child");
     await mount({ ...projectPage, projectName: project.name, hosted: true }, () => waitForRailPaint(() => {
       expect(railHost().querySelector('[data-agent="project-pin"]')).toBeTruthy();
       expect(projectLink()?.textContent).toBe("Build");
@@ -8796,8 +8796,10 @@ describe("cached project worker rail", () => {
     expect(projectBubble()?.dataset.agent).toBe(owner);
 
     projectBubble().click();
-    await waitForRailPaint(() => expect(panel()?.querySelector(".chat-head-scope")?.dataset.scope).toBe("project"));
+    await waitForRailPaint(() => expect(panel()?.querySelector(".rail-who-name")?.textContent).toBe("Coordinator"));
     expect(projectLink()?.textContent).toBe("Renamed Build");
+    expect(panel().querySelectorAll(".rail-head a")).toHaveLength(1);
+    expect(panel().querySelector(".chat-head-project .lucide-folders")).not.toBeNull();
     expect(callsTo("project.ensure_conversation")).toEqual([]);
   });
 

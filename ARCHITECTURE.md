@@ -8795,8 +8795,9 @@ pin. Current greetings additionally gate worker creation and new-worker task
 assignment, including a retained picker caller after a capability downgrade.
 
 An agent conversation uses the topic as its title, with the agent icon and
-name below it. Until there is a topic, the name serves as the title. Only
-the topic changes during title animation. In a hosted chat, `chatHeader.js`
+name below it. The rail shows “Starting” while an agent sets its topic.
+Without a heading, the name serves as the title and the icon stays below.
+Only the topic changes during title animation. In a hosted chat, `chatHeader.js`
 links the folders icon and project name together in the action bar.
 Workspace agents also link their workspace below the title. A rail on its
 own page has no action bar, so it keeps the project or workspace link below

@@ -83,7 +83,9 @@ describe("the conversation's header on a panel of its own", () => {
     const crumbs = bar.querySelector(".chat-head-crumbs");
     expect(crumbs.getAttribute("aria-label")).toBe("Conversation");
     const project = crumbs.querySelector("a.chat-head-project[data-chat-head-link]");
-    expect(project.textContent).toBe("Build");
+    expect(project.querySelector('[aria-hidden="true"] svg.lucide-folders')).not.toBeNull();
+    expect(project.lastElementChild.textContent).toBe("Build");
+    expect(project.title).toBe("Go to project Build");
     expect(project.getAttribute("href")).toBe("#/project/p1");
     expect(project.getAttribute("aria-label")).toBe("Go to project Build");
     expect(bar.textContent).not.toContain("mint-agent");
@@ -148,7 +150,7 @@ describe("what a header says when there is less to say", () => {
       scope: { kind: "workspace", label: "<i>w</i>", href: "#/w" }, project: { name: "<u>p</u>", href: "#/p" } });
     expect(head.querySelector(".rail-who-name").textContent).toBe("<b>x</b>");
     expect(head.querySelector('.chat-head-scope[data-scope="workspace"]').textContent.trim()).toBe("<i>w</i>");
-    expect(head.querySelector(".chat-head-project").textContent).toBe("<u>p</u>");
+    expect(head.querySelector(".chat-head-project").textContent.trim()).toBe("<u>p</u>");
     expect(head.querySelector("b, i, u")).toBeNull();
   });
 
@@ -199,10 +201,29 @@ describe("what the rail knows, as what a head says", () => {
     });
   });
 
-  it("names the project's own name, with this agent open, for the project's own agents", () => {
-    const place = chatHeadPlace({ ...WORKSPACE, kind: "project", workspaceId: null, workspaceName: "" });
+  const PROJECT = { ...WORKSPACE, kind: "project", workspaceId: null, workspaceName: "" };
+
+  it.each(["single", "two-column"])("links the project just once in a hosted %s header", (layout) => {
+    const place = chatHeadPlace({ ...PROJECT, layout });
     expect(place.project).toEqual({ name: "Build", href: "#/device/d1/project/p1" });
-    expect(place.scope).toEqual({ kind: "project", label: "Build", href: "#/device/d1/project/p1?agent=a1" });
+    expect(place.scope).toBeNull();
+    const head = headOf(place);
+    expect(head.querySelectorAll("a")).toHaveLength(1);
+    expect(head.querySelector(".chat-head-meta .rail-who-name").textContent).toBe("Reviewer");
+    expect(head.querySelector(".chat-head-meta a")).toBeNull();
+  });
+
+  it("leaves just the agent icon below a name used as the title", () => {
+    const head = headOf({ ...chatHeadPlace(PROJECT), heading: null });
+    expect(head.querySelector(".chat-head-title").textContent).toBe("Reviewer");
+    expect(head.querySelector(".chat-head-meta [data-harness-icon]")).not.toBeNull();
+    expect(head.querySelector(".chat-head-meta").textContent.trim()).toBe("");
+  });
+
+  it("keeps the project link with the agent selected on a standalone rail", () => {
+    const head = headOf(chatHeadPlace({ ...PROJECT, hosted: false }));
+    expect(head.querySelector(".chat-head-bar")).toBeNull();
+    expect(head.querySelector(".chat-head-scope").getAttribute("href")).toBe("#/device/d1/project/p1?agent=a1");
   });
 
   it("leaves out a name it has not learned yet", () => {

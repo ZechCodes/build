@@ -66,7 +66,7 @@ describe("the head a conversation is given", () => {
     });
     expect(head.dataset.chatHeader).toBe("single");
     expect(head.querySelector("[data-chat-back]")).not.toBeNull();
-    expect([...head.querySelectorAll(".chat-head-crumb")].map((crumb) => crumb.textContent)).toEqual(["Build"]);
+    expect([...head.querySelectorAll(".chat-head-crumb")].map((crumb) => crumb.textContent.trim())).toEqual(["Build"]);
     expect(head.querySelector(".chat-head-project").getAttribute("href")).toBe("#/project/p1");
     const scope = head.querySelector(".chat-head-scope");
     expect(scope.textContent.trim()).toBe("mint-agent");

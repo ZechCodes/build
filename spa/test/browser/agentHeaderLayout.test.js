@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { openLayoutSession } from "./layoutHarness.mjs";
-import { navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
-import { agentHeaderModuleGroups, mountAgentHeader } from "./agentHeaderSeed.mjs";
+import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { mountNavigationBreadcrumbs, navigationAppShim } from "./navigationBreadcrumbSeed.mjs";
+import { agentHeaderModuleGroups, mountAgentHeader, standHeaderChat } from "./agentHeaderSeed.mjs";
 
 let session;
 beforeAll(async () => {
@@ -139,5 +139,41 @@ for (const width of [320, 390, 1280]) for (const directory of [true, false]) for
       expect(hits.slice(1).every((control) => control.width >= 44 && control.height === 44)).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }, { width, height: 844 });
+  }, 30_000);
+}
+
+for (const kind of ["project", "workspace"]) {
+  it.each([
+    { width: 320, theme: "light", longNames: true },
+    { width: 390, theme: "dark", longNames: true },
+    { width: 390, theme: "light" },
+    { width: 390, theme: "dark" },
+    { width: 1280, theme: "light" },
+  ])(`links the project once in a ${kind} chat at $width px, $theme, long names $longNames`, async ({ width, theme, longNames }) => {
+    await session.withPage(async ({ page, basePath }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await mountNavigationBreadcrumbs(page, basePath, { kind, theme, longNames, duplicateNames: true, inboxHeader: true });
+      await standHeaderChat(page, basePath, kind);
+      const head = page.locator("#conversation-host .rail-head");
+      await head.locator(".chat-head-device").waitFor();
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        window.__layoutModules.attention.publishUnreadConversations(2, { asks: 1 });
+      });
+      await head.locator('[data-chat-back] .back-badge[data-says="ask"]').waitFor();
+      expect(await head.getByRole("link", { name: /^Go to project / }).count()).toBe(1);
+      expect(await head.getByRole("link", { name: /^Go to workspace / }).count()).toBe(kind === "workspace" ? 1 : 0);
+      const link = head.locator(".chat-head-project");
+      const icon = link.locator("svg.lucide-folders");
+      expect(await icon.isVisible()).toBe(true);
+      const bounds = await icon.boundingBox();
+      const label = link.locator("span:last-child");
+      const text = await label.boundingBox();
+      expect([bounds.width, bounds.height, text.x - bounds.x - bounds.width]).toEqual([13, 13, 5]);
+      expect(text.width).toBeGreaterThanOrEqual(30);
+      expect(await label.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(Boolean(longNames));
+      expect(text.x + text.width).toBeLessThanOrEqual((await head.locator(".chat-head-device").boundingBox()).x);
+      await captureLayout(page, `chat-${kind}-${width}-${theme}${longNames ? "-long" : ""}.png`);
+    }, { width, height: 844, hasTouch: width < 400 });
   }, 30_000);
 }

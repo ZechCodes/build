@@ -81,9 +81,7 @@ the first unread item.
 
 Inbox opens with Unread expanded and Working, Idle and Done folded at the
 foot of the rail. Each watched agent chat and task appears once, ordered
-within its group by the latest sent message or comment. Chat headings show
-the agent’s name, with Project Agent for an unnamed coordinator. The project
-and workspace stay underneath as the topic changes. Completed chats and
+within its group by the latest sent message or comment. Completed chats and
 Done or closed tasks leave Unread and its counts immediately. Done shows
 recent completions and Closed shows recent discards, both for 72 hours. When reading would hide an open row in a
 folded group, it stays visible until five seconds after leaving. Project
@@ -137,11 +135,18 @@ chips can be removed and sent chips contain metadata only.
 
 ## Conversation identity · #1661
 
-Use the topic as the title. Show the harness glyph, agent name and project
-or workspace scope beneath it. When the account has multiple devices, show
-the conversation's device name from the cached account inventory on that
-same line. Keep the name and controls in place when
-the topic changes. Show model controls in the composer. The Agents
+Use the topic as the title with the agent’s icon and name beneath it. Until
+there’s a topic, use the name as the title and leave the icon below.
+Keep the name and controls in place when the topic changes.
+
+Link the project once in the chat action bar. Put the folders icon inside
+the link before the name and shorten the name first when space runs out.
+For accounts with multiple devices, show the cached device name in a chip
+beside the link. Workspace agents keep a separate workspace link below the
+title. A rail on its own page has no action bar, so keep the project or
+workspace link below the title there.
+
+Show model controls in the composer. The Agents
 menu in the page header lists every agent. In Workspace layout
 keep the inbox opener on the left. Ctrl+K or ⌘K opens search from any view.
 

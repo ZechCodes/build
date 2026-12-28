@@ -127,7 +127,7 @@ describe.each(SIZES)("the Back badge on a %s", (_name, size) => {
   });
 });
 
-it("fits a mark and two digits at 320px, widening and blending in place", async () => {
+it("centres one and two digits at 320px and blends colours without changing the number", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath);
     await settledAt(page, 0);
@@ -136,15 +136,14 @@ it("fits a mark and two digits at 320px, widening and blending in place", async 
       const button = document.querySelector(selector);
       function step() {
         const arm = button.querySelector(".back-badge-arm");
-        const { left, right } = arm.getBoundingClientRect();
-        const halves = [...button.querySelectorAll(".back-badge-number > span")];
-        const fits = halves.length === 2 && halves.every((part) => {
-          const bounds = part.getBoundingClientRect();
-          return bounds.left >= left && bounds.right <= right && bounds.width > 0;
-        });
-        return { ...read(), fits, frame: frame(), fill: getComputedStyle(arm).backgroundColor };
+        const shape = arm.getBoundingClientRect();
+        const text = button.querySelector(".back-badge-number > span:last-child").getBoundingClientRect();
+        const centred = text.width > 0 && text.width <= shape.width
+          && Math.abs(text.left + text.width / 2 - shape.left - shape.width / 2) < 0.5
+          && Math.abs(text.top + text.height / 2 - shape.top - shape.height / 2) < 0.5;
+        return { ...read(), centred, frame: frame(), fill: getComputedStyle(arm).backgroundColor };
       }
-      publish(0, { asks: 1, updates: 1 }); finish(); const ask = step();
+      publish(3, { asks: 3, updates: 0 }); finish(); const ask = step();
       publish(111, { asks: 1, updates: 1 }); hold(40); const growing = step();
       finish(); const both = step();
       publish(111, { asks: 0, updates: 1 }); hold(40); const blending = step();
@@ -152,20 +151,22 @@ it("fits a mark and two digits at 320px, widening and blending in place", async 
       publish(111); finish(); const unread = step();
       return { ask, growing, both, blending, update, unread };
     }, BACK);
-    expect(seen.ask.number).toBe("?");
+    expect(seen.ask).toMatchObject({ number: "3", arm: { width: 18, height: 18 }, centred: true });
     expect(seen.growing.arm.width).toBeGreaterThan(seen.ask.arm.width);
     expect(seen.growing.arm.width).toBeLessThan(seen.both.arm.width);
-    expect(seen.both.number).toBe("?99");
-    expect(seen.both.arm.width).toBeLessThanOrEqual(seen.both.frame.button.width);
-    expect(seen.update.number).toBe("!99");
-    expect(seen.both.fits && seen.update.fits).toBe(true);
-    expect(seen.unread.number).toBe("99");
+    for (const step of [seen.both, seen.blending, seen.update, seen.unread]) {
+      expect(step).toMatchObject({ number: "99", arm: { width: 22, height: 18 }, centred: true });
+    }
+    expect(seen.both.fill).toBe(seen.ask.fill);
+    expect(seen.ask.fill).toBe("rgb(255, 159, 28)");
+    expect(seen.update.fill).toBe("rgb(85, 143, 255)");
+    expect(seen.unread.fill).toBe("rgb(90, 255, 194)");
     expect(new Set([seen.ask.fill, seen.blending.fill, seen.update.fill, seen.unread.fill]).size).toBe(4);
     for (const step of Object.values(seen)) expect(step.frame).toEqual(seen.ask.frame);
   }, { width: 320, height: 640, hasTouch: true });
 });
 
-it("slides a number into the mark and keeps the same control through a mid-change clear", async () => {
+it("slides in a new number and keeps the same control through a mid-change clear", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath);
     const result = await page.evaluate(async (selector) => {
@@ -173,7 +174,7 @@ it("slides a number into the mark and keeps the same control through a mid-chang
       const { publish, finish, hold } = window.__badge;
       const pill = document.querySelector(selector).querySelector(".back-badge-number");
       const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      publish(0, { asks: 1 });
+      publish(7, { asks: 1 });
       await frame();
       finish();
       await frame();
@@ -204,20 +205,20 @@ it("settles the chevron without motion while the conversation is off screen", as
       window.__badge.publish(12, { asks: 1 });
       return window.__badge.read();
     });
-    expect(hidden).toMatchObject({ moving: 0, number: "?12", arm: { width: 28 } });
+    expect(hidden).toMatchObject({ moving: 0, number: "12", arm: { width: 22 } });
   });
 });
 
 it("changes at once with reduced motion", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath, { motion: "reduce" });
-    const steps = await page.evaluate(() => [[0], [5], [5, { asks: 1 }], [0, { updates: 1 }], [0]].map(([count, alerts]) => {
+    const steps = await page.evaluate(() => [[0], [5], [5, { asks: 1 }], [5, { updates: 1 }], [0]].map(([count, alerts]) => {
       window.__badge.publish(count, alerts);
       return window.__badge.read();
     }));
     expect(steps.map((step) => step.moving)).toEqual([0, 0, 0, 0, 0]);
     expect(steps.map((step) => step.arm.height > 17)).toEqual([false, true, true, true, false]);
-    expect(steps.slice(1, 4).map((step) => step.number)).toEqual(["5", "?5", "!"]);
+    expect(steps.slice(1, 4).map((step) => step.number)).toEqual(["5", "5", "5"]);
   });
 });
 

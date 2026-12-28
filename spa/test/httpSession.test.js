@@ -175,6 +175,7 @@ describe("HTTP session adapter and fences", () => {
     expect(withheld).toHaveLength(178);
     const at = (api_version, operation_ids) => ({ ...opening, greeting: { ...opening.greeting, api_version }, transport: { ...resources.transport, operation_ids } });
     expect(() => validateHttpOpening(at(currentGreeting.result.api_version, all), routes)).not.toThrow();
+    expect(() => validateHttpOpening(at("3.82.0", beforeSnooze), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.81.0", beforeSnooze), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.81.0", withoutVoice), routes)).not.toThrow();
     expect(() => validateHttpOpening(at("3.80.0", withoutVoice), routes)).not.toThrow();

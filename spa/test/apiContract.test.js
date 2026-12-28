@@ -52,6 +52,15 @@ describe("the v1 adapter against fixtures/api/v1", () => {
     ]);
   });
 
+  it("offers snooze only with alerts and both operations", () => {
+    const greeting = readJson(fixtureDirectory + "session.hello.json").result;
+    expect(v1.capabilitiesOf(greeting).alerts).toEqual({ v1: true, snooze: true });
+    for (const missing of ["alerts.v1", "alerts.snooze", "alerts.unsnooze"]) {
+      const capabilities = greeting.capabilities.filter((name) => name !== missing);
+      expect(v1.capabilitiesOf({ ...greeting, capabilities }).alerts.snooze).toBe(false);
+    }
+  });
+
   it("retains device roster and pooled directory session facts in the current wire release", () => {
     expect(versions.current).toBe("3.84.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;

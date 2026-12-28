@@ -234,6 +234,7 @@ it("keeps the first message clear of the pill", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath);
     await page.evaluate(() => { document.querySelector("[data-task-chat-scroll]").scrollTop = 0; });
+    await settle(page);
     const { bar, first } = await page.evaluate(seen);
     expect(first.top).toBeGreaterThanOrEqual(bar.bottom);
   }, { width: 390, height: 844 });

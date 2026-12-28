@@ -120,13 +120,13 @@
    changes size as the row pins or lets go. Padding does not collapse with the
    next block's margin as the old 4px margin did, so that margin gives up the
    part the gap already holds. */
-.task-chat-message .task-entry-head {
+.task-chat-transcript .task-entry-head {
   --task-chat-head-air: 9px;
   top: calc(0px - var(--task-chat-scroll-top));
   margin-top: calc(0px - var(--task-chat-head-air)); padding-top: var(--task-chat-head-air);
   margin-bottom: 0; padding-bottom: 4px;
 }
-.task-chat-message .task-entry-head + .task-chat-body { margin-top: 0; }
+.task-chat-transcript .task-entry-head + :is(.task-chat-body, .alert-answer-body) { margin-top: 0; }
 .task-chat-message .task-entry-head + .task-chat-question { margin-top: 2px; }
 .task-chat-scroll .task-entry-head .chat-time { font-size: 11px; }
 .task-chat-scroll .task-comment-author > .chat-avatar { flex: 0 0 18px; width: 18px; height: 18px; }

@@ -11660,9 +11660,10 @@ a continuation reaches it, the repeated name shares the body's grid cell
 and the existing buttons keep their place in the text flow as they pin.
 The activity layer and jump targets leave room for a pinned speaker.
 
-Task chat uses its own `.task-entry-head` for comments and answers. Its
-related tasks panel follows the visible author at the transcript edge.
-Task detail pages keep their own header offset.
+Task chat uses `.task-entry-head` for the task description, comments,
+answers and action lists with a named actor. Its related tasks panel
+follows the visible author at the transcript edge. Task detail pages keep
+their own header offset.
 
 ### Message replies (#693)
 

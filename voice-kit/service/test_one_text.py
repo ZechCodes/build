@@ -131,6 +131,8 @@ class DeafToo(OneText):
 BREATHS = 0, .6, 1.2, 1.8, 2.4, 3.0
 MIXES = list(itertools.product((OneText, DeafToo), (ROOM, NOISE), (False, True), range(-1000, 2600, 200), range(1, len(SENTENCE)), BREATHS))
 LATER = [mix for mix in itertools.product((DeafToo,), (ROOM, NOISE), (False, True), range(-5000, -1000, 200), range(1, 4), BREATHS)]
+# Voice is certain that nobody talks, but they go on with the sentence before `GOES_ON` seconds have passed.
+LONGER = list(itertools.product((OneText,), (ROOM, NOISE), (False, True), range(1000, 3800, 200), range(1, 4), (3.2, 3.6, 3.9)))
 
 
 async def one(kind, method, *how, **about):
@@ -147,7 +149,7 @@ class AfterTheQuestion(unittest.TestCase):
             asyncio.run(one(kind, "is_asked_again", into / 1000, after, breath, room=room, echoes=echoes))
 
     def test_what_is_left_of_a_sentence_with_a_breath_in_it_is_not_sent(self):
-        for mix in random.Random(1).sample(MIXES, 16) + random.Random(2).sample(LATER, 16): self.check(*mix)
+        for mix in random.Random(1).sample(MIXES, 16) + random.Random(2).sample(LATER, 16) + random.Random(3).sample(LONGER, 8): self.check(*mix)
 
 
 if __name__ == "__main__": unittest.main()

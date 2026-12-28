@@ -2,7 +2,9 @@
 import asyncio, unittest
 
 import dory_words as D
+from asks_again import ENDLESS
 from began import LONGEST
+from hearing import GOES_ON
 from test_crossing import LOUDLY, REPEAT, SENTENCE, Crossing, Speaker
 
 QUESTION = 5.0   # Seconds that it lasts.
@@ -112,6 +114,40 @@ class Unsure(Crossing):
         await self.until_quiet(self.sent)
         self.assertEqual((self.sent(), self.asked_times()), ([set()], 1))
         self.assertNotIn("again", self.last_read())
+
+    async def test_a_misheard_word_of_ours_does_not_keep_voice_waiting(self):
+        await self.asked()
+        await self.wait(QUESTION - .4)
+        self.helpers.listener("Sorry, this computer is busy and I couldn't keep up, so I missed bat", False)
+        await self.wait(.2)
+        self.helpers.listener("Sorry, this computer is busy and I couldn't keep up, so I missed that. Please say", True)
+        await self.listens()
+        self.assertLess(self.now(), self.began + QUESTION + 1)
+
+    async def test_words_that_pause_for_a_moment_may_go_on(self):
+        """Also if the recogniser has ended their text."""
+        await self.asked()
+        await self.wait(QUESTION)
+        self.helpers.listener("Don't", True)
+        await self.wait(GOES_ON - .4)
+        self.assertTrue(self.mode.hearing.lost)
+        self.helpers.listener("tell Paper Mill to run the tests.", True)
+        await self.listens()
+        await self.until_quiet(lambda: not self.mode.voice.busy)
+        self.assertEqual((self.sent(), self.count("request")), ([], 0))
+        await self.repeat()
+
+    async def test_a_text_without_an_end_is_dropped_in_the_end(self):
+        """Its words have paused for long, but they may still go on. So voice begins afresh, and asks without being certain."""
+        await self.asked()
+        await self.wait(QUESTION - .4)
+        self.helpers.listener("Don't", False)
+        await self.wait(ENDLESS)
+        self.assertEqual((self.mode.hearing.lost, self.asked_times()), (True, 1))
+        await self.until_quiet(lambda: self.asked_times() == 2)
+        self.assertEqual((self.facts("asked_again")[-1], self.mode.hearing.lost), ({"certain": False}, True))
+        await self.listens()
+        await self.repeat()
 
     async def test_a_network_that_stands_still_is_no_pause(self):
         """The user goes on, but nothing arrives for a while, and then all of it at once."""

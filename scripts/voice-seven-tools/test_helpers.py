@@ -77,5 +77,18 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
         for _ in range(3): it.hear(bytes(2 * second // 5))
         self.assertAlmostEqual(it.waited, 1.2)
 
+    def test_it_knows_how_long_ago_the_sound_began_that_the_words_were_heard_in(self):
+        it = self.made()
+        it.listen(None)
+        it.hear(bytes(4 * 48_000))
+        it.on_line(1, 3 * helpers.RATE, "tell mira", since=2 * helpers.RATE)
+        self.assertEqual(it.span, 2)
+        it.on_line(1, 4 * helpers.RATE)
+        it.hear(bytes(48_000))
+        self.assertEqual(it.span, 3)
+        it.start_again()
+        it.hear(bytes(48_000))
+        self.assertEqual(it.span, 1)
+
 
 if __name__ == "__main__": unittest.main()

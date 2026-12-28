@@ -92,6 +92,7 @@ class Request:
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
         self.not_all_heard = False   # Parakeet missed some of it, so nothing is sent or changed for it.
+        self.in_part = False         # Some of its sound was lost on the way, so the user is asked for all of it again.
         self.back = bool(W.TAKEN_BACK.search(own))
         self.message, self.prefix, self.task, self.aside = None, "", None, None
         self.meanwhile = None        # What is said while they wait: `aside` is Dory writing it.
@@ -326,7 +327,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         """Once Parakeet hears again and the user has finished, they are asked for it again."""
         if self.lag.lost_at or not self.hearing.finished() or self.voice.busy: return
         self.hearing.lost = False
-        self.voice.say(D.MISSED)
+        self.voice.say(D.MISSED, first=lambda _: self.hearing.ask_again())
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
@@ -433,7 +434,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         talking = bool(text) and not (r and r.open and r.raw == text) and not D.ASIDE.fullmatch(text) and not self.is_echo(text)
         if talking == self.talking: return
         if talking and not (r and r.open): self.look()
-        self.talking, at = talking, max(1, self.hearing.milliseconds - 500)
+        self.talking, at = talking, self.hearing.began.at if talking else max(1, self.hearing.milliseconds - 500)
         self.start(self.line.tell({"type": f"input_audio_buffer.speech_{'started' if talking else 'stopped'}", f"audio_{'start' if talking else 'end'}_ms": at}))
 
     def talked_over(self, text):
@@ -515,7 +516,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         self.memory.trim()
         self.memory.news(speaking=True)
         r.message = self.memory.request(r.prefix + r.text)
-        r.answers = self.asked() or bool(old and old.unchosen and self.spoke_lately())
+        r.answers = self.asked() or bool(old and (old.unchosen or old.in_part and old.answers) and self.spoke_lately())
         if old: r.before, r.loud_before = old.before if old.open else (old.unchosen or old).text, self.loud_until(old)
         self.unclear.begin(r)
         self.prefix, self.held, self.current, self.left_off = "", "", r, None
@@ -574,7 +575,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
                 if calls: self.unwanted(r)
                 if not calls and not self.wanted(): break
                 await self.wait_for_news(r)
-                if self.told_all(r) or self.confirm(r, calls): break
+                if self.ask_for_all(r) or self.told_all(r) or self.confirm(r, calls): break
             else: self.say(r, NOT_FINISHED)
             if self.is_left_alone(r): return self.leave_alone(r)
             self.sum_up(r)
@@ -583,6 +584,18 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
             await self.line.release()
             self.reading = self.start(self.read_ahead(ASIDE))
         finally: self.report(r)
+
+    def ask_for_all(self, r):
+        """Build did nothing, because sound was lost shortly before these words or in them. The user is asked for all of it again, and what was
+        heard is forgotten: a "yes" to that must not send half of what they said."""
+        calls = [call for call in self.memory.calls if call.request is r]
+        errors = [(call.outcome or {}).get("error") for call in calls]
+        if "part_not_heard" not in errors or any(call.change and not error for call, error in zip(calls, errors)): return False
+        self.forget(r)
+        r.in_part, r.text = True, r.before
+        self.words("by_code", text=D.HEARD_IN_PART)
+        self.say(r, D.HEARD_IN_PART)
+        return True
 
     def stuck(self, r, calls):
         """Dory writes a call again that was refused. It would go on like that, and the user would hear nothing for long."""
@@ -939,6 +952,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def sounded(self, r, now):
         self.close_request(r)
+        if r.in_part: self.hearing.ask_again()
         if r.carried: self.prefix = ""   # They hear the rest after all.
         if not r.heard_at:
             r.now_doing(None)
@@ -1145,6 +1159,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         """Sends or changes something, once: only for what the user said, and only when they have finished."""
         r = call.request
         if r.by_app or r.back or self.only_read_about(call): return {"error": "not_asked", "hint": "Nothing was done. Only do this when the user asks for it."}
+        if self.may_be_others(r): return {"error": "not_asked", "hint": "Nothing was done, because that may have been somebody else."}
         if self.repeats(call):
             r.changed.add((tool, text))
             return {"error": "already_done", "hint": "This was already done before, and the user didn't ask for it a second time. Tell them that it was."}
@@ -1161,6 +1176,11 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         answer = await self.line.call(tool, text, CHANGE, change=True, owner=call)
         if is_unsure(answer): self.note("change_dropped", tool=tool)
         return how_it_ended(tool, answer)
+
+    @staticmethod
+    def may_be_others(r):
+        """Only words that are taken to be the user's own answer a question or agree to something."""
+        return r.far and (r.answers or not D.wants_change(r.text))
 
     async def finished(self, r):
         while not r.not_all_heard and not self.settled(r): await asyncio.sleep(TICK)

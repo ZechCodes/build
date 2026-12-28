@@ -92,7 +92,7 @@ class Voices(unittest.TestCase):
 class Quiet(unittest.TestCase):
     def test_the_user_has_finished_while_a_quieter_voice_goes_on(self):
         now = 100.0
-        ears = mock.Mock(behind=0)
+        ears = mock.Mock(behind=0, span=0)
         with mock.patch.object(H.time, "monotonic", lambda: now):
             hearing = H.Hearing(ears)
             def hear(blocks):

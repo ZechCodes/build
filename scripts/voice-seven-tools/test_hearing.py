@@ -12,7 +12,7 @@ class Mutes(unittest.TestCase):
         clock = mock.patch.object(H.time, "monotonic", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
-        self.hearing = H.Hearing(mock.Mock(behind=0))
+        self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
 
     def hear(self, *blocks):
         for block in blocks:
@@ -66,7 +66,7 @@ class Mutes(unittest.TestCase):
     def test_a_sentence_that_broke_off_is_whole_again_if_the_rest_comes_soon(self):
         for pause, whole in ((2.5, "tell mira to run the tests"), (6.0, "tests")):
             with self.subTest(pause):
-                self.hearing = H.Hearing(mock.Mock(behind=0))
+                self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
                 self.hearing.on_words("tell mira to run the", False)
                 self.now += pause
                 self.hearing.give_up()
@@ -88,6 +88,40 @@ class Mutes(unittest.TestCase):
             self.hear(*[quiet] * 3)
             self.assertTrue(self.hearing.finished())
             self.assertEqual(self.hearing.take(), "tell mira to run the tests")
+
+
+def block(loud): return round(loud * 32768).to_bytes(2, "little") * 960
+
+
+class Dropped(unittest.TestCase):
+    """Which sound that Parakeet never listened to may have had words of the user's in it."""
+
+    def setUp(self): self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+
+    def hear(self, *parts):
+        for loud, seconds in parts:
+            for _ in range(round(seconds * 25)): self.hearing.on_sound(block(loud))
+
+    def test_soft_speech_counts(self):
+        self.hear((.002, 4.8), (.0078, .32))
+        self.assertTrue(self.hearing.missed(5.12))
+
+    def test_a_quiet_room_does_not(self):
+        self.hear((.05, 1), (.002, 6.2))
+        self.assertFalse(self.hearing.missed(5.12))
+
+    def test_nor_does_what_was_listened_to(self):
+        self.hear((.05, 1), (.002, 5))
+        self.assertTrue(self.hearing.missed(5.12))
+        self.hear((.002, 1.3))
+        self.assertFalse(self.hearing.missed(5.12))
+
+    def test_words_that_were_heard_before_a_quiet_stretch_are_kept(self):
+        self.hear((.05, 1), (.002, 6.2))
+        self.hearing.on_words("don't", False)
+        self.assertFalse(self.hearing.missed(5.12))
+        self.hearing.on_words("tell mira to stop", True)
+        self.assertEqual(self.hearing.text, "don't tell mira to stop")
 
 
 if __name__ == "__main__": unittest.main()

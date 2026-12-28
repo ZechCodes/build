@@ -1,10 +1,11 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
 import time
 
+from began import Began
 from cut_off import begins_anew
 from far import Far, marked, users
 from lag import USUAL
-from near import Near, loudness
+from near import SOUND, Near, loudest, loudness
 
 LOUD = .01          # Sound above this is taken as somebody talking.
 NOISE = .04         # Above this the app may stop a reply. It is measured a little differently there.
@@ -17,6 +18,7 @@ QUIET_WORDS = 2.2   # ...or without new words, where it is never quiet.
 GOES_ON = 4.0       # Seconds of silence in the middle of a sentence after which more words may still be the rest of it.
 SETTLED = .6        # A word can still come this long after the last one.
 SECOND = 48_000     # Bytes.
+MUCH = SECOND // 2   # More than this at once came late.
 MUTED = 19_200      # Bytes of exact silence (.4 s) that mean muted, or a phone that filters the sound. A microphone can give a little of it between words.
 
 
@@ -37,6 +39,8 @@ class Hearing:
         self.lost = False         # Parakeet missed some of what the user may be saying, so none of it is used.
         self.loud_at = self.noise_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
         self.bytes = self.words = 0
+        self.passed = self.audible = 0   # Bytes that Parakeet was given, and up to where there was sound in them that it takes in.
+        self.began = Began()
 
     @property
     def text(self): return f"{self.resumed} {self.fresh}" if self.goes_on else self.fresh
@@ -76,8 +80,14 @@ class Hearing:
         loud = loudness(sound)
         if loud > NOISE: self.noise_at = time.monotonic()
         if self.is_talking(loud, ago): self.loud_at = time.monotonic() - (ago or 0)
-        self.ears.hear(passed)
+        self.pass_on(passed)
         return closed
+
+    def pass_on(self, sound):
+        self.passed += len(sound)
+        if loudest(sound) >= SOUND: self.audible = self.passed
+        if len(sound) > MUCH: self.began.came_late(self.passed / SECOND)
+        self.ears.hear(sound)
 
     def falls_silent(self, sound):
         """Keeps count of exact silence. True when it has just come to mean that the user has muted."""
@@ -133,9 +143,16 @@ class Hearing:
 
     def new_words(self, now):
         self.words_at, self.said_at, self.ended = now, now - self.late(), False
+        self.began.words(self.milliseconds - 1000 * self.ears.span, self.passed / SECOND - self.ears.behind)
         if self.only_far: return
         (words, broke_off), self.unfinished = self.unfinished, ("", 0.0)
-        if words and self.said_at - broke_off < GOES_ON: self.resumed = words
+        if words and self.said_at - broke_off < GOES_ON:
+            self.resumed = words
+            self.began.go_on()
+
+    def ask_again(self):
+        """Voice asks the user to say all of it again."""
+        self.began.ask_again(self.milliseconds, self.passed / SECOND)
 
     def give_up(self):
         """The user broke off in the middle of a sentence. Some phones make a pause look like that, so what comes soon may be the rest."""
@@ -148,12 +165,15 @@ class Hearing:
         text, self.unfinished, self.resumed = self.text, ("", 0.0), ""
         self.said, self.partial, self.ended, self.peak = [], [], False, self.near.take()
         self.spent = len(self.heard)
+        self.began.take()
         return text
 
     def missed(self, seconds):
-        """Parakeet begins again after the last seconds of sound. True when the user may have said something in them."""
+        """Parakeet begins again after the last seconds of sound. True when there was any that it would have taken in, however soft."""
+        self.said += self.partial
         self.partial, self.heard, self.spent = [], [], 0
-        if self.quiet() > seconds + 1: return False
+        if self.passed - self.audible >= (seconds + 1) * SECOND: return False
+        self.began.take()
         self.lost, self.said, self.ended, self.words_at = True, [], False, time.monotonic()
         self.unfinished, self.resumed = ("", 0.0), ""
         return True

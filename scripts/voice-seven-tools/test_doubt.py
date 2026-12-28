@@ -1,12 +1,13 @@
 """A message that may have come from a TV is read back, in whole conversations: `python -m unittest test_doubt`."""
-import unittest
+import base64, unittest
 
 import dory_mode as M
 from doubt import NO, YES
 from near import Near
-from stand_ins import Conversation
+from stand_ins import LOUD, Conversation
 
 USER, TV, ASKED = .1, .03, "What should I tell Paper Mill?"
+BACKGROUND = {"type": "input_audio_buffer.append", "audio": base64.b64encode((400).to_bytes(2, "little") * 960).decode()}
 READ_BACK = "Should I tell Paper Mill: The winter penalty?"
 
 
@@ -37,6 +38,37 @@ class Doubt(Conversation):
         await self.wanted()
         await self.say("Yeah, send it.", TV)
         self.assertEqual((self.changes(), self.called()[-1][1]), (["send_instruction"], {"agent": "Paper Mill", "text": "The winter penalty."}))
+
+    async def in_the_background(self, words):
+        for _ in range(130): await self.mode.from_app(BACKGROUND)
+        self.helpers.listener(words, True)
+        await self.until(lambda: self.count("answered") > self.asked)
+        self.asked += 1
+        self.assertEqual(self.count("not_taken"), 1)
+
+    async def test_a_yes_in_the_background_sends_nothing_and_the_users_own_still_does(self):
+        await self.wanted()
+        await self.in_the_background("Thanks.")
+        self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], READ_BACK))
+        for _ in range(5): await self.mode.from_app(LOUD)
+        await self.say("Yes.", USER)
+        self.assertEqual(self.changes(), ["send_instruction"])
+
+    async def test_what_dory_makes_of_an_answer_in_the_background_changes_nothing_either(self):
+        self.replies |= {"Of course": 'send("Paper Mill", "The winter penalty.")', "Result of send": "I haven't sent it."}
+        await self.wanted()
+        await self.in_the_background("Of course it will snow.")
+        self.assertEqual((self.changes(), self.helpers.spoken[-1]), ([], READ_BACK))
+
+    async def test_nor_does_it_agree_to_what_dory_offers(self):
+        self.answers["create_task"] = {"status": "filed", "number": 7}
+        self.replies |= {"Delete the old": "Should I file a task for that?", "Yes": 'create("Delete the old files.")', "Result of create": "I've filed it."}
+        await self.say("Delete the old files.", USER)
+        await self.in_the_background("Yes, go on then.")
+        self.assertEqual(self.changes(), [])
+        for _ in range(5): await self.mode.from_app(LOUD)
+        await self.say("Yes, go on then.", USER)
+        self.assertEqual(self.changes(), ["create_task"])
 
     async def test_a_no_sends_nothing(self):
         await self.wanted()

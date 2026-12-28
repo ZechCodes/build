@@ -62,8 +62,9 @@ class Helpers:
         finally:
             if not ready.done(): ready.set_exception(RuntimeError("Parakeet ended"))
 
-    def on_line(self, n, until, words=None, end=False, took=0):
+    def on_line(self, n, until, words=None, end=False, took=0, since=None):
         self.heard = until
+        if since is not None: self.since = since
         if self.behind <= CAUGHT_UP: self.came_late = 0.0
         if words is not None and self.listener: self.listener(words, end)
 
@@ -71,6 +72,11 @@ class Helpers:
     def behind(self):
         """Seconds of sound that Parakeet hasn't listened to yet."""
         return (self.sent - self.heard) / RATE
+
+    @property
+    def span(self):
+        """Seconds of sound since the last silence before the words that Parakeet wrote last."""
+        return (self.sent - self.since) / RATE
 
     @property
     def waited(self):
@@ -89,7 +95,7 @@ class Helpers:
     def start_again(self):
         """Parakeet drops the sound that it hasn't listened to."""
         self.conversation += 1
-        self.sent = self.heard = 0
+        self.sent = self.heard = self.since = 0
         self.came_late = 0.0
         self.ears.stdin.write(struct.pack("<I", 0))
 

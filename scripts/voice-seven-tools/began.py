@@ -1,0 +1,36 @@
+"""When the user began to speak, as the bridge is told: never later than they really did.
+
+After sound was lost on the way, the bridge lets a request change something only if it began clearly after that. Parakeet writes its first
+word a while after the sound of it, and where it is never quiet nothing shows how long. So this is the earliest that it can have been: when
+there was last sound after a silence. If that is before the loss, nothing is sent, and voice asks for all of it again. What comes after
+that question is known to be new.
+"""
+
+CLEAR = 1.0   # Words that come this many seconds of sound after voice asked again were said after it.
+
+
+class Began:
+    def __init__(self):
+        self.earliest = self.before = None   # Milliseconds: for the words since the last request was taken, and for those that were taken then.
+        self.asked = None                    # Milliseconds, and seconds of sound that Parakeet had been given, when voice asked again.
+
+    @property
+    def at(self): return max(1, int(self.earliest or 0))
+
+    def words(self, earliest, place):
+        """There are words. Only the first count, which came from the sound up to `place` seconds."""
+        if self.earliest is not None: return
+        if self.asked and place >= self.asked[1] + CLEAR: earliest = max(earliest, self.asked[0])
+        self.earliest = earliest
+
+    def go_on(self):
+        """They are the rest of what was taken last."""
+        if self.before is not None: self.earliest = min(self.earliest, self.before)
+
+    def take(self): self.before, self.earliest = self.earliest, None
+
+    def ask_again(self, milliseconds, place): self.asked = milliseconds, place
+
+    def came_late(self, place):
+        """Much sound came at once, so what is in it may have been said before voice asked."""
+        if self.asked: self.asked = self.asked[0], max(place, self.asked[1])

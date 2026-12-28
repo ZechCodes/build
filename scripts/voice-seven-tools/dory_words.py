@@ -195,6 +195,7 @@ STUCK = "Sorry, I couldn't work out how to do that. Could you say it another way
 NO_MORE = "Sorry, that didn't work. Please say it again."
 MISSED = "Sorry, this computer is busy and I couldn't keep up, so I missed that. Please say it again."
 HEARD_WRONG = "The name was misheard. This is about {name}. Say that name in your answer."
+HEARD_IN_PART = "I missed part of that, so I haven't done it. Please say it again."
 NOT_HEARD = "I missed some of what you were saying, so I haven't done that."
 
 

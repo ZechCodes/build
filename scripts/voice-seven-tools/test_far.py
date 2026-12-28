@@ -18,7 +18,7 @@ class Words(unittest.TestCase):
         clock = mock.patch.object(H.time, "monotonic", lambda: self.now)
         clock.start()
         self.addCleanup(clock.stop)
-        self.hearing = H.Hearing(mock.Mock(behind=0))
+        self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
         self.hear(USER, 2)
         self.hearing.take()
         self.hearing.near.was_user(self.hearing.peak)
@@ -96,10 +96,8 @@ class Words(unittest.TestCase):
         self.assertFalse(self.hearing.only_far)
 
     def test_typing_is_not_taken_for_talking(self):
-        """Or voice says that it missed something, when Parakeet has fallen behind."""
         for sound in (TV, silence(.04)[0]) * 8: self.hear(sound, .8)
         self.assertGreater(self.hearing.quiet(), 6)
-        self.assertFalse(self.hearing.missed(4))
 
 
 class Television(Conversation):

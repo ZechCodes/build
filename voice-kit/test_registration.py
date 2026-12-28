@@ -1,9 +1,10 @@
 """Build is led to each service once, by a file that it takes and that the user may have edited."""
-import json, os, unittest
+import json, os, signal, unittest
 from unittest import mock
 
 from test_careful import WAITS, Careful, free_port, full
 from installer import registration, running
+from installer.place import Place
 
 SAME = "has the same address"
 
@@ -95,6 +96,66 @@ class OneAddressEach(Careful):
         self.assertIn("other.json", self.fails(SAME, "doctor", "desk"))
 
 
+class WhatElseIsThere(Careful):
+    """Other programs put files there too, and not all of them are whole."""
+    def setUp(self):
+        super().setUp()
+        self.port = free_port()
+        self.use_port(self.port)
+        self.entry.parent.mkdir(mode=0o700)
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, self.waits))
+        signal.alarm(20)
+        self.addCleanup(signal.alarm, 0)
+
+    def waits(self, *_): raise AssertionError("it waits for a file that never ends")
+
+    def put(self, name, text=None):
+        self.entry.with_name(name).write_text(json.dumps({"version": 1, "name": "Other", "port": self.port}) if text is None else text)
+        self.entry.with_name(name).chmod(0o600)
+
+    def test_only_what_build_reads_is_a_service(self):
+        for name in (".backup", "other.json.old", "other.json~", ".other.json.voice-kit-0123456789abcdef", "other"): self.put(name)
+        for command in ("install", "doctor", "update", "back", "remove"): self.works(command, "desk")
+
+    def broken(self):
+        """Before and after the others, in whatever order they are read. Build takes none of them, so an address in them doesn't count either."""
+        pipe, same = self.base / "pipe", json.dumps({"port": self.port})
+        (self.base / "same.json").write_text(same)
+        os.mkfifo(pipe, 0o600)
+        for n in "az":
+            for name, text in (("nul", '{"socket": "a\\u0000b"}'), ("half", '{"socket": "\\ud800"}'), ("deep", "[" * 30000), ("long", '{"port": ' + "9" * 5000 + "}"), ("empty", ""), ("cut", "{"),
+                               ("list", "[]"), ("huge", same + " " * 70000), ("odd", '{"socket": ["a"], "port": {}}')): self.put(f"{n}-{name}.json", text)
+            self.entry.with_name(f"{n}-bytes.json").write_bytes(b"\xff\xfe{")
+            os.mkfifo(self.entry.with_name(f"{n}-pipe.json"), 0o600)
+            self.entry.with_name(f"{n}-link.json").symlink_to(pipe)
+            self.entry.with_name(f"{n}-same.json").symlink_to(self.base / "same.json")
+            self.entry.with_name(f"{n}-folder.json").mkdir()
+
+    def test_a_broken_one_doesnt_matter(self):
+        self.broken()
+        for command in ("install", "doctor", "update", "back"): self.works(command, "desk")
+        self.put("m.json")
+        self.assertIn("m.json", self.fails(SAME, "doctor", "desk"))
+        self.fails(SAME, "update", "desk")
+        self.entry.with_name("m.json").unlink()
+        self.set(self.plain)
+        self.works("update", "desk")
+        self.put("m.json", json.dumps({"socket": str(self.runtime / "build-voice-desk/service.sock")}))
+        self.fails(SAME, "doctor", "desk")
+
+    def test_a_link_or_pipe_in_the_place_of_ours(self):
+        self.works("install", "desk")
+        pipe = self.base / "pipe"
+        os.mkfifo(pipe, 0o600)
+        for make in (lambda: self.entry.symlink_to(pipe), lambda: os.mkfifo(self.entry, 0o600)):
+            self.entry.unlink()
+            make()
+            self.fails("doesn't know this service", "doctor", "desk")
+            self.assertIn("stays as it is", self.works("update", "desk"))
+        self.assertIn("is still there too", self.works("remove", "desk"))
+        self.assertTrue(self.entry.is_fifo())
+
+
 class TheFile(Careful):
     def setUp(self):
         super().setUp()
@@ -154,6 +215,44 @@ class TheFile(Careful):
         for command, name in (("update", "Updated"), ("back", "Desk voice")):
             self.works(command, "desk")
             self.assertEqual(self.name(), name)
+
+    def named(self, name): self.set(f'{self.plain}[service]\nname = "{name}"\n')
+
+    def test_the_users_name_may_be_one_that_an_older_version_had(self):
+        self.named("Desk 2")
+        self.works("update", "desk")
+        self.rename("Desk voice")
+        for command in ("update", "back", "update", "doctor"):
+            self.works(command, "desk")
+            self.assertEqual(self.name(), "Desk voice")
+        self.named("Desk 3")
+        self.works("update", "desk")
+        self.assertEqual(self.name(), "Desk voice")
+
+    def test_a_name_comes_back_with_its_version(self):
+        for name in ("Desk voice", "Renamed", "Desk 2"):   # The last is also the name in the settings that don't work.
+            with self.subTest(name):
+                self.rename(name)
+                self.named("Desk 2")
+                works, fails = Place.remember, [full]
+                def once(*about, **more): return (fails.pop() if fails else works)(*about, **more)
+                with mock.patch.object(Place, "remember", once): self.fails("No space left", "update", "desk")
+                self.assertEqual(self.name(), name)
+
+    def test_a_name_from_an_update_that_was_cut_off_isnt_the_users(self):
+        for command in ("update", "back"):
+            with self.subTest(command):
+                self.named("Desk 2")
+                self.works("update", "desk")
+                if command == "update": self.named("Desk 3")
+                self.cut_off(command, "installer.commands.Place.remember")
+                self.assertIn(self.name(), ("Desk 3", "Desk voice"))
+                self.named("Desk 4")
+                self.works("update", "desk")
+                self.assertEqual(self.name(), "Desk 4")
+                self.works("remove", "desk")
+                self.set(self.plain)
+                self.works("install", "desk")
 
     def test_a_full_disk_doesnt_keep_the_old_version_from_coming_back(self):
         self.entry.chmod(0o644)

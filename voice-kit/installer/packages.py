@@ -1,5 +1,5 @@
 """Python and the packages of each program, exactly those in `locks/`. Nothing is looked up or chosen here, and nothing is shared with other programs."""
-import hashlib, json, os, shutil, subprocess
+import contextlib, hashlib, json, os, shutil, subprocess
 from pathlib import Path
 
 from .trouble import COMPUTER, INSTALL, Trouble
@@ -16,7 +16,8 @@ SPARE = 1 << 30
 
 
 class Packages:
-    def __init__(self, folder):
+    def __init__(self, place):
+        folder, self.delete = place.folder, place.delete
         self.folder, self.python = folder / "parts", folder / "python" / PYTHON
         self.own_cache = folder / "cache"
 
@@ -40,11 +41,13 @@ class Packages:
         """What is missing. One after the other: each is mostly downloads, and the largest takes a lot of memory."""
         try:
             for name in self.missing(): self.make_part(name)
-        finally: shutil.rmtree(self.own_cache, ignore_errors=True)
+        finally:
+            with contextlib.suppress(OSError): self.delete(self.own_cache)
 
     def make_part(self, name):
         part = self.part(name)
-        self.uv("venv", "--quiet", "--clear", "--managed-python", "--python", PYTHON, part)
+        self.delete(part)   # One that was cut off.
+        self.uv("venv", "--quiet", "--managed-python", "--python", PYTHON, part)
         for lock in PARTS[name]:
             self.uv("pip", "install", "--quiet", "--no-deps", "--require-hashes", "--only-binary", ":all:", "--no-binary", SOURCE_ONLY,
                     "--build-constraints", LOCKS / "build.txt", "--compile-bytecode", "--default-index", FROM[lock],
@@ -63,7 +66,7 @@ class Packages:
         used = {Path(os.path.realpath(version / name)) for version in versions for name in PARTS}
         pythons = {python for part in used for python in Path(os.path.realpath(part / "bin/python")).parents}
         for one in (*self.folder.iterdir(), *self.python.parent.iterdir()):
-            if one not in used | pythons: shutil.rmtree(one)
+            if Path(os.path.realpath(one)) not in used | pythons: self.delete(one)
 
 
 def gigabytes(size): return f"{size / 1e9:.1f} GB"

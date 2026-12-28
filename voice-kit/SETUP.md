@@ -44,7 +44,8 @@ What hears has to work through each 0.16 s of sound in less than 0.16 s. On that
 quiet (a load of about 10; the load is the first number that `uptime` gives), 0.13 s at a load of about 20 and 0.15 s at about 30. Next to
 programs that also keep the memory busy it took 0.35 to 0.5 s.
 When it can't keep up, you notice that voice answers later. At more than 5 seconds behind, it leaves out some of what you said. It then
-changes and sends nothing for that request, and asks you to say it again. If it hasn't caught up 10 seconds later, the conversation ends.
+changes and sends nothing for that request, and asks you to say it again once you pause. If it hasn't caught up 10 seconds later, the
+conversation ends.
 `./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.
 
 ## The speech files

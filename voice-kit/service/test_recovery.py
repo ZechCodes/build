@@ -80,6 +80,16 @@ class Recovery(Conversation):
     def starts(self): return [m["audio_start_ms"] for m in self.app if m["type"] == "input_audio_buffer.speech_started"]
 
 
+    def slowly(self, seconds):
+        """The speech model takes this long for the first sound of a sentence."""
+        speak = self.mode.voice.speak
+        def slow(text):
+            sound = speak(text)
+            sound.first = seconds
+            return sound
+        self.mode.voice.speak = slow
+
+
 class AfterAnUpdate(Recovery):
     async def update(self):
         self.bridge.updated = True
@@ -175,6 +185,21 @@ class AfterALoss(Recovery):
         await self.request()
         self.assertEqual(self.sent()[1:], [set()])
 
+    async def test_what_follows_a_refusal_is_lost_until_the_user_was_asked_again(self):
+        self.slowly(.2)
+        await self.quiet(3000)
+        self.lose()
+        await self.sound(1600)
+        self.helpers.listener("Tell Paper Mill", True)
+        await self.until(lambda: self.mode.hearing.lost)
+        self.helpers.listener("Tell Paper Mill to run the tests.", True)
+        await self.until(lambda: self.count("answered"))
+        self.asked += 1
+        self.assertEqual((self.sent(), self.helpers.spoken, self.mode.hearing.text), ([{"incomplete"}], [D.HEARD_IN_PART], ""))
+        await self.quiet(1400)
+        await self.request()
+        self.assertEqual(self.sent()[1:], [set()])
+
     async def test_a_yes_afterwards_does_not_send_what_was_heard_in_part(self):
         self.replies["Yes"] = "Yes to what?"
         await self.quiet(3000)
@@ -243,12 +268,7 @@ class AfterParakeetFellBehind(Recovery):
                 self.mode.voice.lately.clear()
 
     async def test_nor_if_they_come_while_the_question_is_being_made(self):
-        speak = self.helpers.speak
-        def slowly(text):
-            sound = speak(text)
-            sound.first = .4
-            return sound
-        self.helpers.speak = slowly
+        self.slowly(.4)
         await self.fall_behind()
         await self.until(lambda: D.MISSED in self.helpers.spoken)
         self.late("Tell Paper Mill to run the tests.", True)
@@ -277,6 +297,79 @@ class AfterParakeetFellBehind(Recovery):
         await self.quiet(1400)
         await self.request()
         self.assertEqual(self.sent(), [set()])
+
+
+class WhileTheUserTalks(Recovery):
+    """Voice is about to ask for all of it again when the user begins to speak. The question would cut their sentence in two, and what is left
+    of "don't tell Paper Mill to run the tests" is the opposite. Everything here lasts as long as it does in a real conversation."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        for module, name, value in self.before: setattr(module, name, value)
+
+    async def live(self, milliseconds, block=LOUD, words=()):
+        """Sound as it comes. `words`: what Parakeet writes, and after how many milliseconds. It writes nothing that it was given before it began again."""
+        words, starts = dict(words), self.helpers.starts
+        for at in range(0, milliseconds, BLOCK):
+            await self.sound(BLOCK, block)
+            self.helpers.heard += 960
+            if at in words and self.helpers.starts == starts: self.helpers.listener(*words[at])
+            await asyncio.sleep(BLOCK / 1000)
+
+    async def about_to_ask(self, block=SOFT):
+        """What was said is lost, and the question has no sound yet."""
+        self.slowly(.6)
+        await self.quiet(4800)
+        await self.sound(320)
+        self.helpers.behind = 5.12
+        await self.until(lambda: self.count("fell_behind"))
+        self.helpers.heard = 1
+        while D.MISSED not in self.helpers.spoken: await self.live(BLOCK, block)
+
+    def asked_again(self): return any(saying.text == D.MISSED for saying in self.mode.voice.lately)
+
+    async def crosses(self, talks, words):
+        await self.about_to_ask()
+        await self.live(talks, words=words)
+        self.assertFalse(self.asked_again(), "Voice speaks while the user does.")
+        self.assertEqual(self.helpers.starts, 1)
+        await self.live(2000, SOFT)
+        self.assertEqual((self.sent(), self.count("request"), self.asked_again(), self.helpers.spoken), ([], 0, True, [D.MISSED]))
+        await self.until(lambda: not self.mode.voice.busy)
+        await self.live(2600, words={1000: ("Tell Paper Mill", False), 1600: ("Tell Paper Mill to run the tests.", True)})
+        await self.live(2000, SOFT)
+        await self.until(self.sent)
+        self.assertEqual(self.sent(), [set()], "The repeat is whole.")
+
+    async def test_a_sentence_that_voice_has_words_of_is_not_cut(self): await self.crosses(2400, {320: ("don't", False), 1320: ("don't tell", False), 2000: ("don't tell Paper Mill to run the tests.", False)})
+    async def test_nor_with_words_that_are_final(self): await self.crosses(2400, {320: ("don't", True), 1360: ("tell", True), 2000: ("Paper Mill to run the tests.", True)})
+    async def test_nor_one_that_has_no_words_yet(self): await self.crosses(2400, {920: ("don't tell", False), 2000: ("don't tell Paper Mill to run the tests.", True)})
+
+    async def test_words_soon_after_the_question_may_belong_to_what_was_said_before(self):
+        for first, sent in ((960, []), (1040, [set()])):
+            with self.subTest(first=first):
+                self.bridge.calls.clear()
+                self.mode.hearing.ask_again()
+                await self.live(2000, words={first - BLOCK: ("Tell", False), 1600: ("Tell Paper Mill to run the tests.", True)})
+                await self.live(2000, SOFT)
+                await self.until(lambda: self.count("answered") > self.asked)
+                self.asked += 1
+                self.assertEqual(self.sent(), sent)
+
+    async def noise(self, block):
+        await self.about_to_ask(block)
+        await self.live(1400, block)
+        self.assertEqual((self.asked_again(), self.helpers.spoken), (True, [D.MISSED]))
+
+    async def test_steady_noise_does_not_keep_voice_silent(self): await self.noise(LOUD)
+
+    async def test_nor_does_a_knock_now_and_then(self):
+        await self.about_to_ask()
+        for _ in range(3):
+            await self.live(80)
+            await self.live(1400, SOFT)
+        self.assertEqual((self.asked_again(), self.helpers.spoken), (True, [D.MISSED]))
+        self.assertFalse(self.mode.hearing.lost)
 
 
 if __name__ == "__main__": unittest.main()

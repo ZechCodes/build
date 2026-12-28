@@ -16,6 +16,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `installer/chat.py` | written for this folder |
 | `installer/checks.py` | written for this folder |
 | `installer/commands.py` | written for this folder |
+| `installer/deleting.py` | written for this folder |
 | `installer/http.py` | written for this folder |
 | `installer/packages.py` | written for this folder |
 | `installer/place.py` | written for this folder |
@@ -133,6 +134,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `test_careful.py` | written for this folder |
 | `test_chat.py` | written for this folder |
 | `test_commands.py` | written for this folder |
+| `test_deleting.py` | written for this folder |
 | `test_docs.py` | written for this folder |
 | `test_registration.py` | written for this folder |
 | `test_settings.py` | written for this folder |

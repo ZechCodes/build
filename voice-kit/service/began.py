@@ -3,10 +3,32 @@
 After sound was lost on the way, the bridge lets a request change something only if it began clearly after that. Parakeet writes its first
 word a while after the sound of it, and where it is never quiet nothing shows how long. So this is the earliest that it can have been: when
 there was last sound after a silence. If that is before the loss, nothing is sent, and voice asks for all of it again. What comes after
-that question is known to be new.
+that question is known to be new, because voice doesn't ask while the user talks. `Onset` tells it so before there are any words.
 """
+import collections, time
+
+from near import SOUND
 
 CLEAR = 1.0   # Words that come this many seconds of sound after voice asked again were said after it.
+ONSET = 1.0   # Parakeet writes the first word .7 to .9 seconds after the user begins.
+LOUDER = 2    # A voice begins where it is this many times as loud...
+BEFORE = 10   # ...as the loudest of as many blocks (.4 s)...
+RISING = 3    # ...with these in between, because a word can begin softly.
+
+
+class Onset:
+    """Did the sound go from quiet to loud a moment ago? Then the user may have begun to talk. Steady noise alone never does."""
+
+    def __init__(self): self.past, self.at = collections.deque(maxlen=BEFORE + RISING), -ONSET
+
+    def hear(self, loud):
+        before = list(self.past)[:-RISING]
+        if before and loud > max(SOUND, LOUDER * max(before)): self.at = time.monotonic()
+        self.past.append(loud)
+
+    def lately(self, late):
+        """`late`: how many seconds later than usual words come."""
+        return time.monotonic() - self.at < ONSET + late
 
 
 class Began:

@@ -29,7 +29,7 @@
 .review-task-template .task-review-summary:is([data-review-status="open"],[data-review-status="approved"]) { background:var(--selected); color:var(--selected-text); }
 .review-task-template .task-review-icon svg { width:16px; height:16px; }
 .review-task-template .review-refs { flex-wrap:wrap; max-width:100%; }
-.review-branch { padding:2px 4px 2px 7px; border-radius:6px; background:var(--panel2); max-width:min(38cqw, 32ch); box-sizing:border-box; }
+.review-branch { gap:2px; padding:0 1px 0 6px; border-radius:6px; background:var(--panel2); max-width:min(38cqw, 32ch); box-sizing:border-box; }
 .review-branch code { font:12px/20px var(--mono); color:var(--ink); overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .review-branch .commit-copy, .review-tools .commit-copy { opacity:1; }
 .review-task-template [data-review-delivery-host]:empty { display:none; }
@@ -87,6 +87,7 @@
 .review-task-template .task-review-range { display:inline-flex; width:auto; }
 .review-task-template .review-tools :is(.btn,select) { font-size:13px; font-weight:550; min-height:36px; min-width:0; }
 .review-task-template .review-tools select { width:auto; max-width:min(35cqw,220px); }
+.review-task-template .review-tools selectedcontent { white-space:nowrap; }
 .review-task-template .review-tools selectedcontent span { display:none; }
 .review-task-template [data-review-directories] { width:100%; }
 .review-task-template .task-review-facts { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:0; }
@@ -101,43 +102,6 @@
 .review-task-template .task-review-more-body [data-review-sidebar] { display:block; }
 .task-page.task-review-reading { grid-template-columns:minmax(0,1fr); max-width:var(--task-review-reading-width); }
 .task-review-reading .task-review > [data-review-sidebar] { display:none; }
-@container (max-width:799px) {
-  .task-page.review-task-template { grid-template-columns:minmax(0,1fr); }
-  .review-task-template .task-page-title { font-size:21px; }
-  .review-task-template .task-review-header { font-size:13px; gap:6px; padding-block:8px; }
-  .review-task-template .task-review-views { margin-bottom:14px; }
-  .review-task-template .review-tools { margin-bottom:6px; }
-  .review-task-template .review-tools [data-review-stat] { display:none; }
-  .review-task-template .review-tools [data-review-open-feedback] { margin-left:auto; }
-}
-@container (max-width:600px) {
-  .review-task-template .task-review-header .task-review-summary { font-size:12px; padding:4px 8px; }
-  .review-task-template .task-review-more > summary { padding:4px; font-size:12px; border:0; gap:3px; min-height:30px; }
-  .review-task-template .task-review-views { gap:4px; justify-content:space-between; overflow-x:auto; scrollbar-width:none; }
-  .review-task-template .task-review-views button { gap:4px; font-size:12.5px; min-height:44px; padding:8px 2px; }
-  .review-task-template .task-review-views button svg { display:none; }
-  .review-task-template [data-tab-count] { font-size:11px; min-width:16px; padding-inline:4px; }
-  .review-task-template .review-tools :is(.btn,select) { min-height:40px; font-size:12px; padding-inline-start:6px; }
-  .review-task-template .review-tools select { max-width:30cqw; --select-arrow-room:18px; --select-chevron-inset:4px; --select-fade:3px; padding-inline-end:18px; }
-  .review-task-template .review-tools [data-review-snapshot] { width:90px; }
-  .review-task-template .review-tools [data-review-comparison] select { width:104px; }
-  .review-task-template .review-tools [data-review-open-feedback] { font-size:12px; }
-  .review-task-template .review-tools [data-review-open-feedback] { gap:3px; padding-inline:7px; }
-  .review-task-template [data-review-open-feedback] svg { display:none; }
-  .review-task-template .review-tools { gap:5px; }
-  .review-task-template .review-refs { font-size:12px; gap:4px; }
-}
-@container (max-width:322px) {
-  .review-task-template .task-review-views button { font-size:11.5px; padding-inline:0; gap:2px; letter-spacing:-.2px; }
-  .review-task-template .task-review-views { gap:2px; }
-  .review-task-template .review-tools :is(.btn,select) { font-size:11px; }
-  .review-task-template .review-tools select { max-width:29cqw; }
-  .review-task-template .task-page-title { font-size:18px; }
-}
-.review-task-template .task-review [data-review-content] { overflow:visible; }
-
-
-.review-task-template .review-branch { gap:2px; padding:0 1px 0 6px; }
 .review-branch .copy-button.commit-copy { width:26px; height:28px; min-height:0; min-width:0; }
 .review-task-template .review-tools :is([data-review-directories],[data-review-stat]):empty,
 .review-task-template .review-tools [data-review-directories]:not(:has(.workspace-dirtabs,p)) { display:none; }
@@ -153,10 +117,48 @@
   content:""; display:block; margin:auto; width:19px; height:19px; background:currentColor;
   mask:url("lucide-static/icons/arrow-down.svg") center / contain no-repeat;
 }
+
+@container (max-width:799px) {
+  .task-page.review-task-template { grid-template-columns:minmax(0,1fr); }
+  .review-task-template .task-page-title { font-size:21px; }
+  .review-task-template .task-review-header { font-size:13px; gap:6px; padding-block:8px; }
+  .review-task-template .task-review-views { margin-bottom:14px; }
+  .review-task-template .review-tools { margin-bottom:6px; }
+  .review-task-template .review-tools [data-review-stat] { display:none; }
+  .review-task-template .review-tools [data-review-open-feedback] { margin-left:auto; }
+}
 @container (max-width:600px) {
+  .review-task-template .task-review-header .task-review-summary { font-size:12px; padding:4px 8px; }
+  .review-task-template .task-review-more > summary { padding:4px; font-size:12px; border:0; gap:3px; min-height:34px; height:auto; }
+  .review-task-template .task-review-views { gap:4px; justify-content:space-between; overflow-x:auto; scrollbar-width:none; }
+  .review-task-template .task-review-views button { gap:4px; font-size:12.5px; min-height:44px; padding:8px 2px; }
+  .review-task-template .task-review-views button svg { display:none; }
+  .review-task-template [data-tab-count] { font-size:11px; min-width:16px; padding-inline:4px; }
+  .review-task-template .review-tools :is(.btn,select) { min-height:40px; font-size:12px; padding-inline-start:6px; }
+  .review-task-template .review-tools select { max-width:30cqw; --select-arrow-room:18px; --select-chevron-inset:4px; --select-fade:3px; padding-inline-end:18px; }
+  .review-task-template .review-tools [data-review-snapshot] { width:90px; }
+  .review-task-template .review-tools [data-review-comparison] select { width:104px; }
+  .review-task-template .review-tools [data-review-open-feedback] { gap:3px; padding-inline:7px; }
+  .review-task-template [data-review-open-feedback] svg { display:none; }
+  .review-task-template .review-tools { gap:5px; }
+  .review-task-template .review-refs { font-size:12px; gap:4px; flex:1 1 auto; }
   .review-task-template .review-branch code { font-size:11px; }
   .review-task-template .review-branch { max-width:34cqw; }
-  .review-task-template .review-branch:first-of-type { max-width:20cqw; }
-  .review-task-template .review-refs { flex:1 1 auto; }
-  .review-task-template .task-review-header .task-review-more > summary { min-height:34px; }
+  .review-task-template .review-branch:first-of-type { max-width:25cqw; }
 }
+@container (max-width:322px) {
+  .review-task-template .task-review-views button { font-size:11.5px; padding-inline:0; gap:2px; letter-spacing:-.2px; }
+  .review-task-template .task-review-views { gap:2px; }
+  .review-task-template .review-tools :is(.btn,select) { font-size:11px; }
+  .review-task-template .review-tools select.snug {
+    max-width:33cqw; padding-inline:4px 15px; --select-arrow-room:15px; --select-chevron-inset:2px; --select-fade:1px;
+  }
+  .review-task-template .review-tools [data-review-snapshot] { width:77px; }
+  .review-task-template .review-tools [data-review-comparison] select { width:84px; }
+  .review-task-template .review-tools [data-review-open-feedback] { padding-inline:4px; }
+  .review-task-template .review-tools { gap:4px; }
+  .review-task-template .task-review-header { font-size:12px; gap:5px; }
+  .review-task-template .review-refs { gap:3px; }
+  .review-task-template .task-page-title { font-size:18px; }
+}
+.review-task-template .task-review [data-review-content] { overflow:visible; }

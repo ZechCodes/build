@@ -29,7 +29,7 @@ const detail = {
   ],
 };
 
-async function mountReviewTask(page, basePath, legacy = false, status = "open") {
+async function mountReviewTask(page, basePath, legacy = false, status = "open", lines = 2) {
   await mountLayout(page, '<div id="shell"><div id="view"><header id="toolbar">Build · Review</header><div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface"></div></div></main></div></div></div>', {
     basePath,
     styles: `@import url("${basePath}src/styles/tasks.css"); #shell{height:100vh;box-sizing:border-box} #view-body,#root,#tabbody,#task-pane{min-width:0} #task-pane{height:100%;overflow:auto}`,
@@ -43,7 +43,7 @@ async function mountReviewTask(page, basePath, legacy = false, status = "open") 
     reads: "src/core/taskReviewReads.js", files: "src/core/taskReviewFiles.js",
     support: "src/core/taskReviewSupport.js", local: "src/core/localCache.js",
   }, basePath);
-  await page.evaluate(async ({ saved, detail, commit, path, legacy, status }) => {
+  await page.evaluate(async ({ saved, detail, commit, path, legacy, status, lines }) => {
     const { page: taskPage, tasks, reviews, reads, files, support, local } = window.__layoutModules;
     window.__layoutModules.copy.installCopyControls(document, {
       clipboard: () => ({ writeText: async text => { window.__copied = text; } }),
@@ -52,9 +52,9 @@ async function mountReviewTask(page, basePath, legacy = false, status = "open") 
     const snapshot = saved.snapshots[1];
     const directory = snapshot.directories[0];
     const identity = { ...scope, snapshot, directory };
-    const changed = [{ path, status: "Modified", additions: 2, deletions: 1, content_key: "code-v2" }];
-    const patch = `diff --git a/${path} b/${path}\nindex 111..222 100644\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,2 @@\n-export const review = null;\n+export const review = "ready";\n+export const selection = "preserved";\n`;
-    const listing = { files: changed, stat: { files_changed: 1, insertions: 2, deletions: 1 }, diff_key: "base:head", files_truncated: false };
+    const changed = [{ path, status: "Modified", additions: lines, deletions: 1, content_key: "code-v2" }];
+    const patch = `diff --git a/${path} b/${path}\nindex 111..222 100644\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,${lines} @@\n-export const review = null;\n+export const review = "ready";\n+export const selection = "preserved";\n` + "+// Review changes\n".repeat(lines - 2);
+    const listing = { files: changed, stat: { files_changed: 1, insertions: lines, deletions: 1 }, diff_key: "base:head", files_truncated: false };
     detail.task.review_summary.status = status;
     await tasks.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, detail);
     await reviews.writeReviewRecord(scope, { ...saved, mode: legacy ? "snapshot" : "pull_request",
@@ -88,7 +88,7 @@ async function mountReviewTask(page, basePath, legacy = false, status = "open") 
       navigate: (route) => { window.__reviewNavigation.push(route); },
       markReviewRoute: (route) => { window.__reviewNavigation.push(route); },
     });
-  }, { saved, detail, commit, path, legacy, status });
+  }, { saved, detail, commit, path, legacy, status, lines });
   await page.waitForSelector(".review-task-template");
   await page.waitForSelector(`[data-review-commit="${commit}"]`, { state: "attached" });
   await page.waitForSelector(`[data-review-path="${path}"]`, { state: "attached" });
@@ -291,7 +291,7 @@ for (const width of [320, 390, 768, 1024, 1440]) {
   it(`keeps tabs accessible above long task comments and diffs at ${width}px`, async () => {
     await withLayoutPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(6000);
-      await mountReviewTask(page, basePath);
+      await mountReviewTask(page, basePath, false, "open", 60);
       await page.evaluate(async () => {
         const { tasks } = window.__layoutModules;
         const scope = ["review-layout", "p1", "task-1"];
@@ -318,17 +318,23 @@ for (const width of [320, 390, 768, 1024, 1440]) {
       expect(icons).toHaveLength(2);
       expect(Math.abs(icons[0] - icons[1])).toBeLessThanOrEqual(1);
       await assertNoOverflow(page);
-      await tabs.locator('[data-review-view="changes"]').click();
+      // A locator click can scroll sticky elements to the centre first.
+      // Use the visible tab, so the saved position is the reader's position.
+      const pressTab = async view => {
+        const rect = await tabs.locator(`[data-review-view="${view}"]`).boundingBox();
+        await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      };
+      const before = await comment.boundingBox();
+      await pressTab("changes");
       await page.waitForSelector("tr[data-new-line]");
       await page.locator(".task-review-file").evaluate(file => {
-        for (let i = 0; i < 8; i++) file.after(file.cloneNode(true));
         const pane = file.closest("#task-pane");
         pane.scrollTop = pane.scrollHeight;
       });
       expect((await tabs.boundingBox()).y).toBeCloseTo(frame.y, 0);
       await assertNoOverflow(page);
-      await tabs.locator('[data-review-view="comments"]').click();
-      expect((await comment.boundingBox()).y).toBeLessThanOrEqual(author.y);
+      await pressTab("comments");
+      expect((await comment.boundingBox()).y).toBeCloseTo(before.y, 0);
     }, { width, height: 844, hasTouch: width < 500, plugins: [deviceShim] });
   }, 45_000);
 }

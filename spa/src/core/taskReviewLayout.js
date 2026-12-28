@@ -48,38 +48,57 @@ const short = (ref) => ref?.replace(/^refs\/heads\//, "");
 const countOf = (items, more) => items ? items.length + (more ? "+" : "") : "";
 const numberLabel = (count, noun) => `${count} ${noun}${String(count) === "1" ? "" : "s"}`;
 
-function byline(review, task, support, dir, count) {
-  if (!review) return `${taskReviewSummaryHtml(task.review_summary, support)}<span role="status">Loading review…</span>`;
-  if (review.mode !== "pull_request") return '<button class="btn" type="button" data-review-refresh>Refresh</button>';
-  const status = review.pull_request?.status;
-  const state = taskReviewSummaryHtml({ status }, support);
-  const binding = review.bindings?.find(row => row.directory_id === dir?.id);
-  if (!dir?.is_git && !binding) return state;
-  const base = dir?.base?.name || short(binding?.base_branch_ref);
-  const head = dir?.branch || short(binding?.dedicated_branch_ref);
-  const names = base && head ? `<span class="review-refs">into ${branch("base", base)} from ${branch("head", head)}</span>` : "";
-  const who = reviewAuthorLabel(review, task, support);
-  const action = status === "merged" ? "merged" : ["closed", "rejected"].includes(status) ? "proposed merging" : "wants to merge";
-  const what = count ? numberLabel(count, "commit") : "changes";
-  return `${state}<span data-review-people><b>${esc(who)}</b> ${action} <b>${what}</b></span>${names}`;
+function branchPair(review, dir) {
+  if (!dir) return "";
+  const binding = review.bindings?.find(row => row.directory_id === dir.id);
+  const base = dir.base?.name || short(binding?.base_branch_ref);
+  const head = dir.branch || short(binding?.dedicated_branch_ref);
+  return base && head ? `<span class="review-refs">into ${branch("base", base)} from ${branch("head", head)}</span>` : "";
 }
 
-function sidebarHtml({ review, task, saved, support, scope, workspaces }) {
-  if (!saved) return "";
+const actionLabel = status => status === "merged" ? "merged" : ["closed", "rejected"].includes(status) ? "proposed merging" : "wants to merge";
+
+function byline(review, task, support, dir, count) {
+  if (!review) return `${taskReviewSummaryHtml(task.review_summary, support)}<span role="status">Loading review…</span>`;
+  if (review.mode !== "pull_request") return support.get ? '<button class="btn" type="button" data-review-refresh>Refresh</button>' : "";
   const status = review.pull_request?.status;
-  const verdict = taskReviewStatusLabel(status) || "";
+  const state = taskReviewSummaryHtml({ status }, support);
+  const names = branchPair(review, dir);
+  if (!names && !dir?.is_git) return state;
+  const who = reviewAuthorLabel(review, task, support);
+  const what = count ? numberLabel(count, "commit") : "changes";
+  return `${state}<span data-review-people><b>${esc(who)}</b> ${actionLabel(status)} <b>${what}</b></span>${names}`;
+}
+
+function reviewerHtml(task, status) {
   const reviewer = task.assignee;
   const name = reviewer?.agent_id ? task.identities?.[reviewer.agent_id]?.name || reviewer.agent_id : reviewer ? "You" : "Choose reviewer";
-  const person = review.mode === "pull_request" ? `<section><button type="button" class="review-assign" data-review-reviewer aria-label="Choose reviewer">
+  return `<section><button type="button" class="review-assign" data-review-reviewer aria-label="Choose reviewer">
     <strong>Reviewer ${ICON_CHEVRON_DOWN}</strong><span>${ICON_USER} ${esc(name)}</span></button>
-    <div class="review-outcome">${status === "open" ? "Pending" : esc(verdict)}</div></section>` : "";
+    <div class="review-outcome">${status === "open" ? "Pending" : esc(taskReviewStatusLabel(status))}</div></section>`;
+}
+
+function parentHtml(task, scope) {
   const parent = task.parent;
   const taskId = task.links?.parent_task_id || parent?.id;
-  const work = taskId ? `<section><strong>Work task</strong><a href="${esc(hashFromRoute({ name: "trackerTask", ...scope, taskId }))}">${ICON_SQUARE_CHECK}${esc(parent?.title || "Open task")}${parent?.number ? " #" + Number(parent.number) : ""}</a></section>` : "";
+  if (!taskId) return "";
+  const link = hashFromRoute({ name: "trackerTask", ...scope, taskId });
+  return `<section><strong>Work task</strong><a href="${esc(link)}">${ICON_SQUARE_CHECK}${esc(parent?.title || "Open task")}${parent?.number ? " #" + Number(parent.number) : ""}</a></section>`;
+}
+
+function workspaceHtml({review, saved, task, scope, workspaces}) {
   const workspaceId = review.workspace_id || saved.workspace_id || task.links?.workspace_ids?.[0];
+  if (!workspaceId) return "";
   const workspace = workspaces.find(row => (row.workspace_id || row.id) === workspaceId);
-  const workspaceLink = workspaceId ? `<section><strong>Workspace</strong><a href="${esc(hashFromRoute({ name: "workspace", deviceId: scope.deviceId, projectId: scope.projectId, workspaceId, tab: "changes" }))}">${ICON_WORKSPACE}${esc(workspace?.name || review.workspace_name || "Open workspace")}</a></section>` : "";
-  return `${person}${work}<section><strong>Revision</strong><div>${ICON_HISTORY} Revision ${saved.number} of ${review.snapshots.at(-1).number}</div></section>${workspaceLink}`;
+  const link = hashFromRoute({ name: "workspace", deviceId: scope.deviceId, projectId: scope.projectId, workspaceId, tab: "changes" });
+  return `<section><strong>Workspace</strong><a href="${esc(link)}">${ICON_WORKSPACE}${esc(workspace?.name || "Open workspace")}</a></section>`;
+}
+
+function sidebarHtml(model) {
+  const { review, task, saved, scope } = model;
+  if (!saved) return "";
+  const person = review.mode === "pull_request" ? reviewerHtml(task, review.pull_request?.status) : "";
+  return `${person}${parentHtml(task, scope)}<section><strong>Revision</strong><div>${ICON_HISTORY} Revision ${saved.number} of ${review.snapshots.at(-1).number}</div></section>${workspaceHtml(model)}`;
 }
 
 function comparisonHtml({ selection, baseline, support }) {
@@ -129,21 +148,25 @@ export function mountReviewLayout(host, { choose, setHtml }) {
     count("changes", files);
     setHtml(get("stat"), stat ? `<span>${numberLabel(Number(files), "file")} changed</span><b>+${Number(stat.insertions)}</b><strong>−${Number(stat.deletions)}</strong>` : "");
   }
-  function update(model) {
-    const { review, task, saved, support, dir, selection, commits, rows } = model;
-    const total = countOf(commits?.commits, commits?.next_cursor || commits?.commits_truncated);
-    count("comments", rows.filter(row => row.type === "comment").length);
-    count("commits", total);
-    setHtml(get("head"), byline(review, task, support, dir, total));
-    setHtml(get("delivery-host"), reviewDeliveryHtml(review, support));
-    setHtml(sidebar, sidebarHtml(model));
-    setHtml(get("picker"), saved ? snapshotPickerHtml(review, saved, true) : "");
+  function updateChoices(model) {
+    const { saved, dir, support } = model;
+    setHtml(get("picker"), saved ? snapshotPickerHtml(model.review, saved, true) : "");
     setHtml(get("comparison"), saved && dir?.is_git ? comparisonHtml(model) : "");
     const select = get("comparison").querySelector("select");
     if (select) select.onchange = () => choose(select.value === "files"
       ? { view: "files" } : { mode: select.value, view: "changes" });
     tabs.querySelector('[data-review-view="commits"]').disabled = !support.commits || !dir?.is_git;
     tabs.querySelector('[data-review-view="changes"]').disabled = !saved || !support.diff;
+  }
+  function update(model) {
+    const { review, task, support, dir, commits, rows } = model;
+    const total = countOf(commits?.commits, commits?.next_cursor || commits?.commits_truncated);
+    count("comments", rows.filter(row => row.type === "comment").length);
+    count("commits", total);
+    setHtml(get("head"), byline(review, task, support, dir, total));
+    setHtml(get("delivery-host"), reviewDeliveryHtml(review, support));
+    setHtml(sidebar, sidebarHtml(model));
+    updateChoices(model);
   }
   // Tab switches keep each reader’s own position.
   const places = new Map();

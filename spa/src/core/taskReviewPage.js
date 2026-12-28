@@ -34,6 +34,18 @@ function postedBatchAnchors(rows, snapshotId) {
   return own.slice(lastVerdict + 1).filter((row) => row.anchor?.snapshot_id === snapshotId).map((row) => row.anchor);
 }
 
+function initialSelection(options, dedicated) {
+  const selection = options.reviewRoute || (dedicated ? { view: "comments" } : {});
+  return options.initialView ? { ...selection, view: options.initialView } : selection;
+}
+
+function standaloneHosts(options, node) {
+  return {
+    gitHost: node("git-actions"), verdictHost: node("verdict-host"),
+    feedbackHost: options.feedbackHost || node("feedback-host"),
+  };
+}
+
 /** Saved review content is drawn from cache; the URL owns the reading place. */
 export function mountTaskReviewPage(host, options) {
   if (options.dedicated === false) return mountTaskReviewCreate(host, options);
@@ -43,10 +55,9 @@ export function mountTaskReviewPage(host, options) {
   let record = null;
   let support = NO_REVIEW_SUPPORT;
   const dedicated = Boolean(options.taskHeaderOutside);
-  let selection = options.reviewRoute || (dedicated ? { view: "comments" } : {});
-  if (options.initialView) selection = { ...selection, view: options.initialView };
-  // The conversation and commit list hide the centre pane without losing its reader.
-  let contentView = options.reviewRoute?.view === "files" ? "files" : "changes";
+  let selection = initialSelection(options, dedicated);
+  // Conversation and Commits hide the centre pane without losing its reader.
+  let contentView = selection.view === "files" ? "files" : "changes";
   let rows = [];
   let commits = null;
   let commitsReader = null;
@@ -93,7 +104,8 @@ export function mountTaskReviewPage(host, options) {
     decisionHost: layout().querySelector("[data-review-decision]"),
     feedbackHost: node("feedback-host"), trigger: node("open-feedback"),
   }) : null;
-  const gitHost = decision?.gitHost || node("git-actions");
+  const { gitHost, verdictHost, feedbackHost, feedbackOptions } = decision || standaloneHosts(options, node);
+  const onListing = tabs ? tabs.listing : undefined;
 
   function choose(changes, transition = {}) {
     if (disposed) return;
@@ -115,7 +127,8 @@ export function mountTaskReviewPage(host, options) {
   function selectReview(changes) {
     leaveReadingLayout();
     choose(changes);
-    if (tabs && !changes.line) tabs.restoreScroll();
+    if (!tabs) setSheet(false);
+    else if (!changes.line) tabs.restoreScroll();
   }
 
   function legacyWorkspaceId() {
@@ -220,10 +233,10 @@ export function mountTaskReviewPage(host, options) {
     feedbackKey = key;
     feedback?.dispose();
     feedback = null;
-    const target = decision?.feedbackHost || options.feedbackHost || node("feedback-host");
+    const target = feedbackHost;
     target.innerHTML = "";
     if (key) feedback = mountTaskReviewFeedback(target, {
-      ...scope, ...decision?.feedbackOptions, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost: decision?.verdictHost || node("verdict-host"), feed: options.feed, projectKey: options.projectKey,
+      ...scope, ...feedbackOptions, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost, feed: options.feed, projectKey: options.projectKey,
       keepReadingPlace: options.keepReadingPlace, allowComments: () => !isTerminal(), onTerminal: options.onTaskChanged,
       onSent: async () => { await repository.refresh(); await options.onTaskChanged?.(); },
       latestSnapshotId: () => review()?.snapshots.at(-1)?.id,
@@ -313,7 +326,7 @@ export function mountTaskReviewPage(host, options) {
       return;
     }
     const params = { ...identity(), workspaceId: review().workspace_id, keepReadingPlace: options.keepReadingPlace, callRpc,
-      path: selection.path || "", anchor: selection.anchor, comparison: comparison(), comments: rows, identities: taskIdentities(), onListing: tabs ? tabs.listing : undefined, reviewSupport: support, reviewAssignee: currentTask().assignee,
+      path: selection.path || "", anchor: selection.anchor, comparison: comparison(), comments: rows, identities: taskIdentities(), onListing, reviewSupport: support, reviewAssignee: currentTask().assignee,
       onOpenFile: openFiles,
       ...commentCallbacks(), priorRevision: baseline()?.number,
       onBeforePaint: () => feedback?.captureComposerFocus(),
@@ -334,16 +347,17 @@ export function mountTaskReviewPage(host, options) {
     else queueMicrotask(() => feedback?.placeComposer());
   }
 
+  const canMountPane = () => !commitPending && !selection.fileRef;
   function paintPane(saved, dir, view) {
     const key = JSON.stringify([saved?.id, dir?.id, view, support.diff, canCompose(), commitPending, comparison(), support.reject, currentTask().assignee]);
     if (key !== paneKey) {
-      if (tabs && view === "changes") tabs.listing(null);
+      if (view === "changes") onListing?.(null);
       paneKey = key;
       panePlace = "";
       pane?.dispose();
       pane = null;
       node("content").innerHTML = "";
-      if (!commitPending && !selection.fileRef) mountPane(saved, dir, view);
+      if (canMountPane()) mountPane(saved, dir, view);
       // Each pane restores the supplied path/anchor during its own cache read.
       // Starting a second open here can outlive a subsequent tree selection.
       panePlace = JSON.stringify([selection.path, selection.anchor]);

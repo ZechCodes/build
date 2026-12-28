@@ -388,6 +388,16 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         self.answers = {"change_task_status": [elsewhere, closed()]}
         self.assertEqual((await self.side.do("change_status", both))["error"], "task_not_in_open_project")
 
+    async def test_a_reason_that_build_leaves_out_is_the_whole_answer(self):
+        """Once a device isn't shared any more, Build's code still says what was wrong, but nothing may be told or asked about it."""
+        given, hint = {"to": "Closed", "task": "#62"}, "That was not done. The reason is left out, because it is about a device that voice may not use any more."
+        for error in ("task_not_in_open_project", "missing_target", "no_exact_match", "no_such_number", "ambiguous"):
+            with self.subTest(error):
+                self.answers = {"change_task_status": [{"error": error, "hint": hint}]}
+                self.assertEqual(await self.side.do("change_status", given), {"error": "not_shared", "hint": hint})
+        self.answers = {"change_task_status": [{"status": "already_done", "repeated": True, "first_result": {"error": "missing_target", "hint": hint}}]}
+        self.assertEqual((await self.side.do("change_status", given))["first_result"]["error"], "not_shared")
+
     async def test_the_only_task_of_an_agent(self):
         given, look = {"to": "Closed", "task": "the only task", "agent": "Mira"}, ("find_tasks", {"agent": "Mira"})
         one, two = row("task-0001", "Fix the soup recipe", status="Backlog"), row("task-0002", "Cook the soup", status="In review")

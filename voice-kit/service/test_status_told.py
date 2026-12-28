@@ -65,6 +65,10 @@ class StatusToldTest(unittest.TestCase):
                   ({"to": "Closed", "task": "this task"}, {"error": "open_task_changed", "hint": "The open task changed after the user began speaking, so nothing was changed. Ask which task they mean, then use its ID."},
                    "The open task changed after the user began speaking, so nothing was changed. Which task do you mean?"))
 
+    def test_a_reason_that_build_leaves_out(self):
+        hint = "That was not done. The reason is left out, because it is about a device that voice may not use any more."
+        self.says((BULK, {"error": "not_shared", "hint": hint}, hint), ({"to": "Closed", "task": "#62"}, {"status": "already_done", "repeated": True, "first_result": {"error": "not_shared", "hint": hint}}, hint))
+
     def test_what_was_done_before_is_told_as_it_ended(self):
         first = answer(changed=1, tasks=tasks("changed", "Paint the gate"))
         self.says(({"to": "Closed", "task": "#62"}, {"status": "already_done", "repeated": True, "first_result": first}, "I closed Paint the gate."),

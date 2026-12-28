@@ -91,7 +91,8 @@ NOT_A_TITLE = re.compile(r"#?\d+|(?:this|the current|the open) task")
 CUT_FROM = 117       # Bytes. Build cuts a longer title in its lists.
 SEVERAL_NUMBERS = re.compile(r"#?\d+(?:(?:,| and|, and) #?\d+)+")
 NO_PROJECT = {"task_not_in_open_project", "missing_target"}   # Build doesn't know which project a task is in.
-STOPPED = {"interrupted", "not_asked", "already_done", "not_heard", "cut_off", "not_known", *NO_PROJECT}
+STOPPED = {"interrupted", "not_shared", "not_asked", "already_done", "not_heard", "cut_off", "not_known", *NO_PROJECT}
+REASON_LEFT_OUT = "The reason is left out,"   # What Build says instead of its reason about a device that voice may not use any more.
 ONLY_ONE = "the only task"   # For "Mira's task", which is meant for one, whatever it is called.
 FINISHED = {"Done", "Closed"}
 UNFINISHED = "unfinished"   # Every other status. Build changes such tasks by this word, but its lists have none for them.
@@ -241,6 +242,13 @@ def shared_places(answer):
     return {**answer, **shared, "rows": [{k: v for k, v in row.items() if k not in shared} for row in rows]}
 
 
+def without_code(answer):
+    """The same answer, with the code for a reason that Build leaves out taken out as well, so that nothing is made of it."""
+    if REASON_LEFT_OUT in str(answer.get("hint", "")): return {**answer, "error": "not_shared"}
+    first = answer.get("first_result")
+    return {**answer, "first_result": without_code(first)} if isinstance(first, dict) else answer
+
+
 def brief(answer, offset=0, whole=False):
     """An answer of Build short enough to talk about."""
     answer = dict(answer)
@@ -297,7 +305,7 @@ class Side:
 
     def remembering(self, use):
         async def remembered(called, arguments):
-            answer = await use(called, arguments)
+            answer = without_code(await use(called, arguments))
             listed = [*(answer.get("rows") or []), *(answer.get("choices") or [])]
             self.names.update({row["id"]: row["name"] for row in listed if isinstance(row, dict) and "id" in row and "name" in row})
             return answer

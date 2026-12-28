@@ -10,7 +10,7 @@ from which import in_speech
 PLACES = {"Backlog": "in the backlog", "Ready": "ready", "In progress": "in progress", "In review": "in review", "Done": "done", "Closed": "closed"}
 NAMED_AT_MOST = 3        # Of the tasks that were changed. More are only counted.
 LETTERS_AT_MOST = 150    # That much of their titles together.
-SPOKEN = {"no_task_fits", "no_such_number", "task_is_not_that", "task_list_not_read", "task_not_there", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
+SPOKEN = {"no_task_fits", "not_shared", "no_such_number", "task_is_not_that", "task_list_not_read", "task_not_there", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
 OTHER_PROJECT = "I haven't changed anything, because that task isn't in the project open on your screen. "
 WHICH_PROJECT = "In which project?"
 NO_TASK_OPEN = "I see no task open on your screen. Which task do you mean?"

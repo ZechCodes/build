@@ -34,12 +34,8 @@
   :root[data-window-controls-overlay] body:not(.inbox-collapsed) .inbox-head {
     padding-left:max(10px, var(--window-controls-inset));
   }
-  /* Anchor the floating card's remaining scale at the native inset when
-     docking. Fade the list in place under a chat so the pill never travels
-     left through the window buttons. */
-  :root[data-window-controls-overlay] body:not(.inbox-collapsed) #side-panel {
-    transform-origin:var(--window-controls-inset) top;
-  }
+  /* Fade the list in place under a chat so the pill never travels left
+     through the window buttons. */
   :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"] #inbox-rail {
     transform:none;
   }

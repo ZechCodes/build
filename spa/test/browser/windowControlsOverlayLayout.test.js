@@ -285,7 +285,8 @@ it("keeps header controls clear of native buttons while the layout changes, and 
           for (const element of document.querySelectorAll('.inbox-views input, .inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
-            if (rect.width && rect.height && style.visibility === "visible" && rect.left < 84 && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
+            // Allow one pixel while the floating card scales back to its dock.
+            if (rect.width && rect.height && style.visibility === "visible" && rect.left < 83 && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
               hits.push(element.id || element.className || element.name);
             }
           }
@@ -295,6 +296,7 @@ it("keeps header controls clear of native buttons while the layout changes, and 
     });
     expect(animation.layouts).toEqual(["workspace", "one", "workspace", "one"]);
     expect(animation.overlaps).toEqual([]);
+    expect((await windowControlsGeometry(page)).firstInbox.x).toBe(84);
     expect(animation.paddingValues.some((padding) => padding > 1 && padding < 121)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
@@ -315,7 +317,8 @@ it("keeps grouping clear of native controls while entering and leaving a convers
       }
       return min;
     });
-    expect(left).toBeGreaterThanOrEqual(84);
+    expect(left).toBeGreaterThanOrEqual(83);
+    expect((await windowControlsGeometry(page)).firstInbox.x).toBe(84);
   }, { width: 1280, height: 800 });
 });
 

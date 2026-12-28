@@ -22,6 +22,25 @@ class Log:
     def close(self): self.file.close()
 
 
+class CappedLog(Log):
+    """The same, in at most two files: when this one is full, it takes the place of the one before."""
+
+    def __init__(self, path, most=5_000_000):
+        super().__init__(path)
+        self.path, self.most = path, most
+
+    def __call__(self, event, **facts):
+        try:
+            if self.file.tell() >= self.most: self.begin_again()
+            super().__call__(event, **facts)
+        except OSError: pass   # A full disk doesn't end a conversation.
+
+    def begin_again(self):
+        self.close()
+        os.replace(self.path, f"{self.path}.1")
+        super().__init__(self.path)
+
+
 def words_of(note):
     """Where a mode writes words down, if they are kept."""
     return getattr(note, "words", lambda event, **facts: None)

@@ -54,6 +54,7 @@ class Sound:
 
 class Helpers(helpers.Helpers):
     NEEDS = ("ears", "speech", "speech-model")
+    voice = "alba"   # The file with the voice, beside the speech model.
 
     def __init__(self, note, state=None, server=None):
         super().__init__(note, state)
@@ -65,7 +66,7 @@ class Helpers(helpers.Helpers):
 
     # Speech
     async def load_speech(self):
-        self.speech = await self.run(SANDBOX, HERE / "speech.py", "speech-model")
+        self.speech = await self.run(SANDBOX, HERE / "speech.py", "speech-model", self.voice)
         if await self.speech.stdout.readexactly(8) != bytes(8): raise RuntimeError("the speech model didn't start")
         self.read(self.read_speech())
 
@@ -93,9 +94,11 @@ class Helpers(helpers.Helpers):
     # Dory
     async def load_dory(self):
         """Dory's server is there already. Whoever starts one of its own does that first."""
-        self.http = aiohttp.ClientSession(self.server.base, connector=self.server.connector(), trust_env=False)
+        self.connect()
         while not await self.answers(): await asyncio.sleep(.1)
         await self.begin_with_profile()
+
+    def connect(self): self.http = aiohttp.ClientSession(self.server.base, connector=self.server.connector(), trust_env=False)
 
     async def answers(self):
         """Has Dory's server loaded its model?"""

@@ -25,6 +25,7 @@ fix there reaches both. Files without a folder below are in this one.
 - `needle_mode.py`: the Needle mode. `needle_words.py` holds what it knows about wording, and what EdgeIn is told.
 - `own_dory.py` starts Dory for the Dory mode, with `serve-dory.sh`, and stops it.
 - `transcript.py` keeps the text of conversations.
+- `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs. `voice-kit/locks` has shorter lists for the service on its own.
 
 In `voice-kit/service`:
 
@@ -53,7 +54,6 @@ In `voice-kit/service`:
   takes from what Build answered and never from what Dory writes.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox, Parakeet on one and Nemotron on two. All use weights of
   8 bits, so they keep up while the computer is busy with other things. `helpers.py` starts and watches the helpers.
-- `requirements-*.txt` (one is in this folder) and `dory.sha256`: exactly what `setup.sh` installs.
 
 In the Needle mode a message or change waits until EdgeIn has finished talking. If the user speaks and its question on screen goes
 away all the same, EdgeIn says that it isn't sure whether it was sent: only the page knows if Approve had just been pressed. It is

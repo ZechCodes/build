@@ -13,3 +13,14 @@ reviews.
 | Both greetings withhold the capability. Old requests preserve their shape. The new identities are catalog-only and have no launch path. Legacy Pi keeps its identity and startup. | 20/20 | `dynamic_catalog_has_an_additive_wire_shape_and_a_reserved_capability`, `dynamic_catalog_is_an_explicit_models_list_opt_in`, `models_list_serves_the_catalog_and_effort_levels`, and `pi_specs_use_the_configured_store_state_root`. |
 
 **Total 100/100.**
+
+## Picker and transport consumption (#2060)
+
+| Control | Score | Evidence |
+|---|---:|---|
+| Dynamic reads require advertised support. The HTTPS browser and desktop map only the typed model-list option to the fixed Accept header. Legacy requests keep their default header and GET stays bodyless. Arbitrary headers and unsupported Openings are refused. | 25/25 | `httpBrowserEndpoint.test.js`, `desktop/test/bridge-http.test.mjs` |
+| Only sanitized offer fields enter model controls. Model IDs preserve their exact provider and suffix. Labels and IDs are escaped as markup. Search and recently chosen IDs remain local to the browser. | 25/25 | `dynamicModelFixture.js`, `dynamicModelPicker.test.js` |
+| The last authorized offer paints from cache. Failed refreshes mark it stale, downgrade hides it, and a reconnect can restore it. Current greeting admission covers explicit selections and retained project creation. | 25/25 | `modelCatalogAuthority.test.js`, `deviceContexts.test.js`, `dynamicModelSurfaces.test.js` |
+| A missing choice remains explicit. Partial offers, signed-out providers and overflow have separate messages. Exact matches keep their own efforts. Terminal Pi keeps its stored identity. | 25/25 | `dynamicModelPicker.test.js`, `dynamicModelSurfaces.test.js`, `agentChoice.test.js` |
+
+**Total 100/100.**

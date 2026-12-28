@@ -16,6 +16,7 @@ import { createChatRepository } from "./chatRepository.js";
 import { CHAT_REPLY_UPDATE_REQUIRED } from "./chatReply.js";
 import { deviceView, feedHoldsDevice } from "./feedMerge.js";
 import { createModelCatalog } from "./modelCatalog.js";
+import { dynamicCatalogAdvertised, DYNAMIC_MODEL_UPDATE, requestUsesDynamicModel } from "./dynamicModelCatalog.js";
 import { disarmChangeEvents, watchSecretInventory } from "./changeEvents.js";
 import { deviceAwayMark } from "./deviceAway.js";
 import { dropFeedDevice } from "./taskFeed.js";
@@ -95,8 +96,23 @@ const asking = (context, transport) => (...asked) => {
   if (usesWebhooks(asked[0])) return askWebhooks(context, transport, asked);
   const dispatch = () => asked[0] === "tasks.dismiss_ask"
     ? askTaskDismissal(context, transport, asked) : askContext(context, transport, asked);
-  return context.active() ? wrapTaskMutationCall(context.deviceId, asked[0], dispatch) : dispatch();
+  const guarded = () => requestUsesDynamicModel(asked[1]) || asked[2]?.dynamicModel
+    ? askDynamicModelSelection(context, transport, asked) : dispatch();
+  return context.active() ? wrapTaskMutationCall(context.deviceId, asked[0], guarded) : guarded();
 };
+
+async function askDynamicModelSelection(context, transport, [method, params, options]) {
+  const request = await whenGreeted(context, (stands) => {
+    if (!dynamicCatalogAdvertised(context.adapter?.capabilities)) throw new ApiError("unsupported_feature", DYNAMIC_MODEL_UPDATE);
+    const assertCurrent = () => {
+      options?.assertCurrent?.();
+      if (!stands()) throw new ApiError("scope_ended", "The model selection lost its device greeting.");
+    };
+    return askContext(context, transport, [method, params, { ...taskSecretCallOptions(options), assertCurrent }]);
+  });
+  if (!request) throw new Error(deviceAwayMark(context));
+  return request.sent;
+}
 
 function askContext(context, transport, asked) {
   if (usesTaskSecrets(asked[0], asked[1])) return askTaskSecrets(context, transport, asked);
@@ -400,7 +416,7 @@ export function adoptBridgeSelection(context, selection, adapter, authority = gr
   rememberSecretManagementGreeting(context, authority);
   releaseGreeting(context, authority); // only this greeting has said what it speaks
   announceDeviceState(); // an unsupported bridge is a machine that cannot answer
-  context.answering?.(); // what a surface wanted while it could not be asked
+  context.answering?.(authority.stands); // refresh wanted catalogs and withdraw cached support on downgrade
   return context;
 }
 

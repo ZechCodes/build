@@ -25,6 +25,8 @@ import {
   providerOptionsHtml,
 } from "./modelPicker.js";
 import { providerInSameFamily } from "./providerCatalog.js";
+import { isDynamicHarness } from "./dynamicModelCatalog.js";
+import { dynamicModelPickerHtml } from "./dynamicModelPicker.js";
 
 /** No stored preferences; the provider resolves against the displayed offer. */
 export const NO_AGENT_CHOICE = { provider: "", model: "", effort: "" };
@@ -42,6 +44,7 @@ const offeredProviderId = (providers, providerId) =>
 export function chosenProviderId(catalog, choice) {
   const providers = (catalog && catalog.providers) || [];
   const named = choice && choice.provider;
+  if (isDynamicHarness(named)) return named;
   const chosen = offeredProviderId(providers, named);
   if (chosen) return chosen;
   const fallback = catalog && catalog.default_provider;
@@ -65,8 +68,10 @@ export function chosenProviderId(catalog, choice) {
  */
 function creationModelHtml(provider, modelId, prefix) {
   const models = provider.models || [];
+  const id = `${prefix}-model`;
+  if (provider.dynamic) return `<label for="${esc(id)}">Model</label>${dynamicModelPickerHtml(provider, modelId, { id })}`;
   return `<label for="${esc(prefix)}-model">Model</label>
-      <select id="${esc(prefix)}-model"${creationModelSupported(provider) ? "" : " disabled"}>${modelOptionsHtml(models, modelId, provider)}</select>
+      <select id="${esc(id)}"${creationModelSupported(provider) && !isDynamicHarness(provider.id) ? "" : " disabled"}>${modelOptionsHtml(models, modelId, provider)}</select>
       ${modelNoteHtml(provider)}`;
 }
 
@@ -83,10 +88,10 @@ export function agentChoicePanelHtml(catalog, choice, { prefix = "agent-choice",
       <span class="disclosure-caret" aria-hidden="true">${open ? "▾" : "▸"}</span> Agent, model and effort</button>
     <div class="agent-choice-fields"${open ? "" : " hidden"}>
       <label for="${esc(prefix)}-provider">Agent</label>
-      <select id="${esc(prefix)}-provider">${providerOptionsHtml(offered.providers, providerId)}</select>
+      <select id="${esc(prefix)}-provider">${providerOptionsHtml(offered.providers, providerId, { keepSaved: true })}</select>
       ${creationModelHtml(forProvider, modelId, prefix)}
       <label for="${esc(prefix)}-effort">Effort</label>
-      <select id="${esc(prefix)}-effort"${effortSupported(models, modelId) ? "" : " disabled"}>${effortOptionsHtml(
+      <select id="${esc(prefix)}-effort"${effortSupported(models, modelId, forProvider) ? "" : " disabled"}>${effortOptionsHtml(
         forProvider.efforts || [],
         choice.effort,
         model,
@@ -236,6 +241,7 @@ export const shortModelNameOr = (modelId, fullLabel) =>
 /** The model as a compact row wears it (#257). Blank only when there is no
  *  model. Full names stay in tooltips and the picker. */
 export function shortModelLabel(catalog, providerId, modelId) {
+  if (isDynamicHarness(providerId)) return activeModelLabel(catalog, providerId, modelId);
   return shortModelNameOr(modelId, activeModelLabel(catalog, providerId, modelId));
 }
 

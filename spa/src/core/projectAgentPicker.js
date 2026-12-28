@@ -6,6 +6,8 @@ import { catalogForProvider, creatableCatalog, providerInSameFamily, providerLab
 import { scrollWithin } from "./scrollWithin.js";
 import { esc } from "./text.js";
 import "../styles/projectAgentPicker.css";
+import { DYNAMIC_MODEL_UPDATE, isDynamicHarness } from "./dynamicModelCatalog.js";
+import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicModelPicker.js";
 
 const PROVIDER_BUTTON = "[data-agent-picker-provider]";
 const MODEL_BUTTON = "[data-agent-picker-model]";
@@ -33,6 +35,7 @@ function supportedEfforts(provider, model) {
 
 function clampChoice(catalog, choice, defaultChoice) {
   const provider = offeredProvider(catalog, choice.provider);
+  if (isDynamicHarness(choice.provider || defaultChoice.provider)) return choice;
   if (choice.provider && !provider) return NO_AGENT_CHOICE;
   const offer = providerFor(catalog, provider, defaultChoice);
   const model = matchCatalogModel(offer.models, choice.model);
@@ -42,7 +45,8 @@ function clampChoice(catalog, choice, defaultChoice) {
 
 /** The selected override; omitted fields let the device supply its defaults. */
 export function projectAgentParams(catalog, choice, defaultChoice) {
-  if (!catalog || !choice) return {};
+  if (!choice) return {};
+  if (!catalog) return isDynamicHarness(choice.provider) ? modelParams([], choice.model, choice.effort, choice.provider) : {};
   const offered = installedCatalog(catalog);
   const selected = clampChoice(offered, choice, defaultChoice);
   const provider = providerFor(offered, selected.provider, defaultChoice);
@@ -79,18 +83,25 @@ function effortHtml(provider, choice) {
     <select>${effortOptionsHtml(provider.efforts, choice.effort, model)}</select></label>`;
 }
 
-function popupHtml(catalog, choice, defaultChoice) {
+function popupHtml(catalog, choice, defaultChoice, id) {
   const provider = providerFor(catalog, choice.provider, defaultChoice);
   const providers = [defaultOption, ...catalog.providers];
-  const models = [defaultOption, ...(provider.models || [])];
+  const models = provider.dynamic
+    ? dynamicModelPickerHtml(provider, choice.model, { id: `${id}-model` })
+    : legacyModelChoices(provider, choice.model);
   return `<div class="project-agent-picker-columns">
     <div class="project-agent-picker-harnesses" role="group" aria-label="Harness">
       ${providers.map(option => providerButton(option, choice.provider)).join("")}
     </div>
     <div class="project-agent-picker-models" role="group" aria-label="Model">
-      ${models.map(option => modelButton(option, choice.model)).join("")}
+      ${models}
     </div>
   </div>${effortHtml(provider, choice)}`;
+}
+
+function legacyModelChoices(provider, model) {
+  if (isDynamicHarness(provider.id)) return `<p class="model-update-note">${esc(DYNAMIC_MODEL_UPDATE)}</p>`;
+  return [defaultOption, ...(provider.models || [])].map((option) => modelButton(option, model)).join("");
 }
 
 function sameChoice(left, right) {
@@ -140,14 +151,22 @@ export function mountProjectAgentPicker(host, options = {}) {
     if (event.relatedTarget && !host.contains(event.relatedTarget)) hide(false);
   });
   popup.onclick = selectOption;
-  popup.onchange = event => commit({ ...browsing, effort: event.target.value });
+  popup.onchange = ({ target }) => {
+    if (!target.matches("select")) return;
+    if (target.closest("dynamic-model-picker")) selectModel(target.value);
+    else commit({ ...browsing, effort: target.value });
+  };
   const keyActions = {
     Escape: () => hide(true),
     Enter: button => button.click(),
     ArrowUp: button => moveInColumn(button, -1),
     ArrowDown: button => moveInColumn(button, 1),
     ArrowLeft: () => focusButton(popup, PROVIDER_BUTTON),
-    ArrowRight: () => focusButton(popup, MODEL_BUTTON),
+    ArrowRight: () => {
+      const search = popup.querySelector("dynamic-model-picker input");
+      if (search) search.focus();
+      else focusButton(popup, MODEL_BUTTON);
+    },
   };
   host.addEventListener("keydown", event => {
     const action = keyActions[event.key];
@@ -159,6 +178,7 @@ export function mountProjectAgentPicker(host, options = {}) {
 
   function update(next) {
     const refresh = !catalog || changedInputs(inputs, next);
+    const keepOpen = dynamicPopupStays(next);
     inputs = next;
     if (!refresh) return;
     const hadFocus = popup.contains(document.activeElement);
@@ -166,8 +186,14 @@ export function mountProjectAgentPicker(host, options = {}) {
     defaultChoice = next.defaultChoice || NO_AGENT_CHOICE;
     choice = clampChoice(catalog, next.choice || defaultChoice, defaultChoice);
     trigger.disabled = Boolean(next.disabled);
-    hide(hadFocus);
+    if (keepOpen && providerFor(catalog, browsing.provider, defaultChoice).dynamic) paintPopup();
+    else hide(hadFocus);
     paintValue();
+  }
+
+  function dynamicPopupStays(next) {
+    return !popup.hidden && inputs.deviceId === next.deviceId && !next.disabled
+      && isDynamicHarness(browsing?.provider || defaultChoice?.provider);
   }
 
   function paintValue() {
@@ -206,7 +232,7 @@ export function mountProjectAgentPicker(host, options = {}) {
   }
 
   function paintPopup() {
-    popup.innerHTML = popupHtml(catalog, browsing, defaultChoice);
+    replaceModelPickerContents(popup, popupHtml(catalog, browsing, defaultChoice, id));
     const selected = popup.querySelector(`${MODEL_BUTTON}[aria-pressed="true"]`);
     if (selected) scrollWithin(selected.parentElement, selected, { block: "nearest", behavior: "auto" });
   }

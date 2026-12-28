@@ -1,5 +1,13 @@
 import { httpFailure } from "./httpEndpoint.js";
 
+function extractModelOptIn(route, body) {
+  if (route.method !== "models.list" || !Object.hasOwn(body, "include_dynamic")) return false;
+  const optIn = body.include_dynamic;
+  if (typeof optIn !== "boolean") throw httpFailure("protocol");
+  delete body.include_dynamic;
+  return optIn;
+}
+
 function validateRoute(route) {
   if (!route || typeof route.method !== "string" || typeof route.operationId !== "string") throw httpFailure("protocol");
   if (!new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]).has(route.verb)) throw httpFailure("protocol");
@@ -29,6 +37,7 @@ export function createHttpRoutes(manifest) {
       const route = methods.get(method);
       if (!route) throw httpFailure("unsupported");
       const body = { ...params };
+      const dynamicModels = extractModelOptIn(route, body);
       const path = route.path.replace(/\{([^}]+)\}/g, (_, key) => {
         const value = body[key];
         if (!["string", "number"].includes(typeof value) || value === "" || value === "." || value === "..") throw httpFailure("protocol");
@@ -37,6 +46,7 @@ export function createHttpRoutes(manifest) {
       });
       if (route.verb === "GET" && Object.keys(body).length) throw httpFailure("protocol");
       const request = { operationId: route.operationId, method: route.verb, path, ...(route.verb === "GET" ? {} : { body }),
+        ...(dynamicModels && { dynamicModels }),
         ...(route.requestMaxBytes ? { requestMaxBytes: route.requestMaxBytes } : {}),
         ...(route.responseMaxBytes ? { responseMaxBytes: route.responseMaxBytes } : {}),
       };

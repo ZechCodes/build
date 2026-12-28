@@ -29,7 +29,7 @@ export const emptyAgentDraft = () => ({
 
 /** Whether nothing has been chosen or typed in `draft`. */
 export const isBlankAgentDraft = (draft) =>
-  Object.entries(emptyAgentDraft()).every(([field, blank]) => (draft?.[field] || blank) === blank);
+  !draft?.agentChoice && Object.entries(emptyAgentDraft()).every(([field, blank]) => (draft?.[field] || blank) === blank);
 
 const byLabel = (left, right) =>
   left.label.localeCompare(right.label, undefined, { sensitivity: "base" }) || left.key?.localeCompare(right.key || "") || 0;

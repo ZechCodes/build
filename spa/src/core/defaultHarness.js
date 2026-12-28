@@ -4,11 +4,13 @@
 // The bridge's provider catalog supplies this selector's choices and labels.
 
 import { ICON_AGENT } from "./icons.js";
-import { providerOptionsHtml } from "./modelPicker.js";
+import { normalizeModelCatalog, providerOptionsHtml } from "./modelPicker.js";
+import { isDynamicHarness } from "./dynamicModelCatalog.js";
 import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 export function defaultHarnessOf(settings, providers) {
   const defaultHarness = settings?.default_harness;
+  if (isDynamicHarness(defaultHarness)) return defaultHarness;
   if (typeof defaultHarness !== "string" || !providers.some((provider) => provider.id === defaultHarness)) {
     throw new Error("settings.default_harness is missing, malformed, or absent from models.list.providers");
   }
@@ -34,7 +36,7 @@ export function defaultHarnessPanelHtml() {
 /** Wire the panel to the bridge: paint from settings.get, save with
  *  settings.set, and repaint from whatever the bridge answers. The control
  *  shows what the account actually holds, never what was merely attempted. */
-export async function mountDefaultHarness(host, { callRpc, deviceId = "", onSaved = async () => {} }) {
+export async function mountDefaultHarness(host, { callRpc, deviceId = "", onSaved = async () => {}, loadCatalog }) {
   const select = host.querySelector("#defaultharness");
   const saved = host.querySelector("#harnesssaved");
   const error = host.querySelector("#harnesserr");
@@ -51,6 +53,7 @@ export async function mountDefaultHarness(host, { callRpc, deviceId = "", onSave
     select.innerHTML = providerOptionsHtml(
       catalogProviders,
       defaultHarnessOf(cachedSettings, catalogProviders),
+      { keepSaved: true },
     );
     select.disabled = false;
     error.textContent = "";
@@ -66,7 +69,7 @@ export async function mountDefaultHarness(host, { callRpc, deviceId = "", onSave
       error.textContent = "models.list.providers is missing, malformed, or empty";
       return;
     }
-    catalogProviders = catalog.providers;
+    catalogProviders = normalizeModelCatalog(catalog, deviceId).providers;
     try { renderConfirmedSettings(); } catch (failure) { clearUnconfirmedSelection(); error.textContent = failure.message; }
   }, { owner: select });
   select.onchange = async () => {
@@ -97,7 +100,7 @@ export async function mountDefaultHarness(host, { callRpc, deviceId = "", onSave
   try {
     await Promise.all([
       settingsRecord.pull(() => callRpc("settings.get")),
-      catalogRecord.pull(() => callRpc("models.list")),
+      loadCatalog ? loadCatalog() : catalogRecord.pull(() => callRpc("models.list")),
     ]);
   } catch (e) {
     if (!cachedSettings || !catalogProviders) {

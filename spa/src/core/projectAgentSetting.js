@@ -19,8 +19,11 @@ import {
   modelInCatalog,
   modelNoteHtml,
   modelOptionsHtml,
+  normalizeModelCatalog,
   providerOptionsHtml,
 } from "./modelPicker.js";
+import { isDynamicHarness } from "./dynamicModelCatalog.js";
+import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicModelPicker.js";
 import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 const word = (value) => (typeof value === "string" ? value : "");
@@ -51,8 +54,9 @@ export function projectAgentPanelHtml() {
       <div class="field-row" style="display:flex;gap:10px;flex-wrap:wrap">
         <div class="field" style="flex:1;min-width:150px"><label for="projectagentharness">Agent</label>
           <select id="projectagentharness" disabled><option>loading…</option></select></div>
-        <div class="field" style="flex:1;min-width:150px"><label for="projectagentmodel">Model</label>
+        <div class="field" style="flex:1;min-width:150px"><label data-project-agent-model-label for="projectagentmodel">Model</label>
           <select id="projectagentmodel" disabled><option>loading…</option></select>
+          <div data-project-agent-dynamic-model hidden></div>
           <div id="projectagentmodelnote"></div></div>
         <div class="field" style="flex:1;min-width:150px"><label for="projectagenteffort">Reasoning effort</label>
           <select id="projectagenteffort" disabled><option>loading…</option></select></div>
@@ -66,6 +70,7 @@ export function projectAgentPanelHtml() {
  *  machine offers: a provider the catalog does not carry is a Settings error,
  *  not a silent move to another one. */
 function offeredHarness(providers, providerId) {
+  if (isDynamicHarness(providerId)) return providerId;
   if (!providers.some((provider) => provider.id === providerId)) {
     throw new Error(
       "the project agent's harness is missing, malformed, or absent from models.list.providers",
@@ -76,10 +81,12 @@ function offeredHarness(providers, providerId) {
 
 /** Wire the panel to the bridge: paint from settings.get, save on every change,
  *  and repaint from the answer. */
-export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", onSaved = async () => {} }) {
+export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", onSaved = async () => {}, loadCatalog }) {
   const harness = host.querySelector("#projectagentharness");
   const model = host.querySelector("#projectagentmodel");
   const modelNote = host.querySelector("#projectagentmodelnote");
+  const dynamicModel = host.querySelector("[data-project-agent-dynamic-model]");
+  const modelLabel = host.querySelector("[data-project-agent-model-label]");
   const effort = host.querySelector("#projectagenteffort");
   const saved = host.querySelector("#projectagentsaved");
   const error = host.querySelector("#projectagenterr");
@@ -89,26 +96,40 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
   let cachedSettings;
 
   const clearUnconfirmedSelection = () => {
+    if (dynamicModel) dynamicModel.replaceChildren();
     for (const control of controls) {
       control.innerHTML = "";
       control.disabled = true;
     }
+  };
+  const renderModel = (offered, choice) => {
+    if (dynamicModel) {
+      dynamicModel.hidden = !offered.dynamic;
+      model.hidden = Boolean(offered.dynamic);
+      modelLabel.htmlFor = offered.dynamic ? "projectagentmodel-dynamic" : model.id;
+      replaceModelPickerContents(dynamicModel, offered.dynamic
+        ? dynamicModelPickerHtml(offered, choice.model, { id: "projectagentmodel-dynamic" }) : "");
+      const control = dynamicModel.querySelector("select");
+      if (control) control.onchange = () => save({ provider: offered.id, model: control.value || null, effort: null });
+    }
+    model.innerHTML = modelOptionsHtml(offered.models || [], choice.model, offered);
+    if (modelNote) modelNote.innerHTML = modelNoteHtml(offered);
   };
   const renderConfirmedSettings = () => {
     if (!cachedSettings || !providers.length) return;
     const choice = projectAgentChoiceOf(cachedSettings);
     const offered = catalogForProvider({ providers }, offeredHarness(providers, choice.provider));
     const models = offered.models || [];
-    const takesEffort = effortSupported(models, choice.model);
-    harness.innerHTML = providerOptionsHtml(providers, choice.provider);
-    model.innerHTML = modelOptionsHtml(models, choice.model, offered);
-    if (modelNote) modelNote.innerHTML = modelNoteHtml(offered);
+    const takesEffort = effortSupported(models, choice.model, offered);
+    harness.innerHTML = providerOptionsHtml(providers, choice.provider, { keepSaved: true });
+    renderModel(offered, choice);
     effort.innerHTML = effortOptionsHtml(
       offered.efforts || [],
       takesEffort ? choice.effort : "",
       modelInCatalog(models, choice.model),
     );
     for (const control of controls) control.disabled = false;
+    model.disabled = isDynamicHarness(choice.provider);
     effort.disabled = !takesEffort;
   };
   const settingsRecord = watchSettingsRecord(deviceSettingsAddress(deviceId), (settings) => {
@@ -122,7 +143,7 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       error.textContent = "models.list.providers is missing, malformed, or empty";
       return;
     }
-    providers = catalog.providers;
+    providers = normalizeModelCatalog(catalog, deviceId).providers;
     try { renderConfirmedSettings(); } catch (failure) { clearUnconfirmedSelection(); error.textContent = failure.message; }
   }, { owner: harness });
 
@@ -131,11 +152,13 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
    *  machine never took. */
   const save = async (patch) => {
     for (const control of controls) control.disabled = true;
+    dynamicModel?.querySelector("dynamic-model-picker")?.setAttribute("inert", "");
     error.textContent = "";
     saved.textContent = "Saving…";
     try {
       const settings = await callRpc("settings.set", { project_agent: patch });
       await settingsRecord.write(settings);
+      renderConfirmedSettings();
       await onSaved(settings);
       saved.textContent = "Saved. New project agents start here.";
     } catch (saveError) {
@@ -146,6 +169,7 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       } catch (reloadError) {
         error.textContent = `${saveError.message}. Reload failed: ${reloadError.message}`;
       }
+      renderConfirmedSettings();
     }
   };
 
@@ -154,12 +178,12 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
   // preference", which on the wire is the `null` that clears the word.
   harness.onchange = () => save({ provider: harness.value, model: null, effort: null });
   model.onchange = () => save({ model: model.value || null, effort: null });
-  effort.onchange = () => save({ effort: effort.value || null });
+  effort.onchange = () => save({ ...(isDynamicHarness(harness.value) && { provider: harness.value }), effort: effort.value || null });
 
   try {
     await Promise.all([
       settingsRecord.pull(() => callRpc("settings.get")),
-      catalogRecord.pull(() => callRpc("models.list")),
+      loadCatalog ? loadCatalog() : catalogRecord.pull(() => callRpc("models.list")),
     ]);
   } catch (readError) {
     if (!cachedSettings || !providers.length) {

@@ -9,6 +9,7 @@
 
 import { ICON_AGENT } from "./icons.js";
 import { esc } from "./text.js";
+import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicModelPicker.js";
 import { chosenProviderId } from "./agentChoice.js";
 import { harnessDefaultsFor, loadHarnessDefaults, saveDefaultHarness, saveHarnessDefault } from "./agentDefaults.js";
 import {
@@ -56,12 +57,16 @@ export function harnessDefaultsPanelHtml({
  *  silently dropped. */
 function harnessRowHtml(provider, preference, prefix) {
   const models = provider.models || [];
-  const supported = effortSupported(models, preference.model);
+  const supported = effortSupported(models, preference.model, provider);
+  const id = `${prefix}model-${provider.id}`;
+  const attributes = `data-harness-model="${esc(provider.id)}"`;
+  const model = provider.dynamic
+    ? dynamicModelPickerHtml(provider, preference.model, { id, label: `${provider.label} model`, selectAttributes: attributes })
+    : `<select id="${esc(id)}" ${attributes}>${modelOptionsHtml(models, preference.model, provider)}</select>${modelNoteHtml(provider)}`;
   return `<div class="field-row" data-harness="${esc(provider.id)}" style="display:flex;gap:10px;flex-wrap:wrap">
       <div class="field" style="${FIELD_STYLE}">
         <label for="${esc(prefix)}model-${esc(provider.id)}">${esc(provider.label)} model</label>
-        <select id="${esc(prefix)}model-${esc(provider.id)}" data-harness-model="${esc(provider.id)}">${modelOptionsHtml(models, preference.model, provider)}</select>
-        ${modelNoteHtml(provider)}
+        ${model}
       </div>
       <div class="field" style="${FIELD_STYLE}">
         <label for="${esc(prefix)}effort-${esc(provider.id)}">${esc(provider.label)} reasoning effort</label>
@@ -86,10 +91,10 @@ export function mountHarnessDefaults(host, { catalog, storage = localStorage, pr
 
   const paint = () => {
     const defaults = loadHarnessDefaults(storage);
-    rows.innerHTML = offered.providers
+    replaceModelPickerContents(rows, offered.providers
       .map((provider) => harnessRowHtml(provider, harnessDefaultsFor(defaults, provider.id), prefix))
-      .join("");
-    providerSelect.innerHTML = providerOptionsHtml(offered.providers, chosenProviderId(offered, defaults));
+      .join(""));
+    providerSelect.innerHTML = providerOptionsHtml(offered.providers, chosenProviderId(offered, defaults), { keepSaved: true });
     wireRows();
   };
   const store = (write) => {

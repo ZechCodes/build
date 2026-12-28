@@ -100,7 +100,8 @@ function mountAgentDefaults(root, isCurrent) {
     shownDeviceId = deviceId;
     if (!deviceId) return mountHarnessDefaults(root, { catalog: EMPTY_CATALOG });
     record = watchSettingsRecord(deviceModelsAddress(deviceId), (catalog) => {
-      if (isCurrent() && catalog) mountHarnessDefaults(root, { catalog: normalizeModelCatalog(catalog) });
+      if (!isCurrent()) return;
+      mountHarnessDefaults(root, { catalog: catalog ? normalizeModelCatalog(catalog, deviceId) : EMPTY_CATALOG });
     });
     void deviceCatalog(deviceId);
   };

@@ -54,7 +54,7 @@ describe("the harnesses an agent can be created on", () => {
       "Claude Code TUI",
       "Codex",
       "Codex TUI",
-      "Pi",
+      "Pi TUI",
     ]);
   });
 
@@ -63,7 +63,7 @@ describe("the harnesses an agent can be created on", () => {
     expect(providerLabel("claude")).toBe("Claude Code TUI");
     expect(providerLabel("codex_app_server")).toBe("Codex");
     expect(providerLabel("codex")).toBe("Codex TUI");
-    expect(providerLabel("pi")).toBe("Pi");
+    expect(providerLabel("pi")).toBe("Pi TUI");
   });
 
   it("says what an unnamed or unknown provider is, rather than nothing", () => {

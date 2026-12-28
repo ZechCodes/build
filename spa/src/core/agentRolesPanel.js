@@ -10,7 +10,11 @@
 
 import { ICON_AGENT } from "./icons.js";
 import { esc } from "./text.js";
-import { deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
+import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
+import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicModelPicker.js";
+import { normalizeModelCatalog, providerOptionsHtml } from "./modelPicker.js";
+import { isDynamicHarness } from "./dynamicModelCatalog.js";
+import { providerLabel } from "./providerCatalog.js";
 import {
   AGENT_CAPABILITIES,
   AGENT_ROLES,
@@ -36,6 +40,8 @@ export function agentRolesPanelHtml() {
         <th scope="col"><span class="sr-only">Order</span></th>
       </tr></thead><tbody data-aroles-rows></tbody></table>
       <form class="aroles-add" data-aroles-add>
+        <label data-aroles-harness hidden>Harness <select aria-label="Role model harness"></select></label>
+        <div data-aroles-catalog hidden></div>
         <input type="text" name="model" ${fieldTraits("identifier", "go")} placeholder="claude-opus-5" aria-label="Model id" required>
         <button class="btn mini" type="submit">Add model</button>
       </form>
@@ -45,7 +51,7 @@ export function agentRolesPanelHtml() {
 }
 
 const rowHtml = (row, index, last) => `<tr data-row="${index}" title="${esc(rowSummary(row))}">
-    <th scope="row">${esc(row.model)}${row.provider ? ` <span class="dim">${esc(row.provider)}</span>` : ""}</th>
+    <th scope="row">${esc(row.model)}${row.provider ? ` <span class="dim">${esc(providerLabel(row.provider))}</span>` : ""}</th>
     ${AGENT_ROLES.map(
       (role) => `<td class="aroles-role"><label class="aroles-role-label" for="arole-${index}-${esc(role.id)}">${esc(role.label)}</label>
         <input type="checkbox" id="arole-${index}-${esc(role.id)}" data-role="${esc(role.id)}"${(row.roles || []).includes(role.id) ? " checked" : ""}></td>`,
@@ -70,12 +76,14 @@ const rowHtml = (row, index, last) => `<tr data-row="${index}" title="${esc(rowS
  * so the panel shows what the device actually holds and never what somebody
  * merely tried to put there.
  */
-export async function mountAgentRoles(host, { callRpc, deviceId = "", onSaved = async () => {} }) {
+export async function mountAgentRoles(host, { callRpc, deviceId = "", onSaved = async () => {}, loadCatalog }) {
   const root = host.querySelector(".aroles");
   if (!root) return;
   const body = root.querySelector("[data-aroles-rows]");
   const saved = root.querySelector("#arolessaved");
   const failed = root.querySelector("#aroleserr");
+  const form = root.querySelector("[data-aroles-add]");
+  const picker = mountRoleModelPicker(form, deviceId, loadCatalog);
   let models = [];
 
   const paint = () => {
@@ -122,13 +130,11 @@ export async function mountAgentRoles(host, { callRpc, deviceId = "", onSaved = 
     else if (event.target.dataset.move) save(moved(models, row, Number(event.target.dataset.move)));
   };
 
-  root.querySelector("[data-aroles-add]").onsubmit = (event) => {
+  form.onsubmit = (event) => {
     event.preventDefault();
-    const field = event.target.elements.model;
-    const model = field.value.trim();
+    const { model, provider } = picker.selection();
     if (!model) return;
-    field.value = "";
-    save(withModel(models, { model }));
+    save(withModel(models, { model, provider }));
   };
 
   try {
@@ -136,5 +142,42 @@ export async function mountAgentRoles(host, { callRpc, deviceId = "", onSaved = 
   } catch (error) {
     failed.textContent = String(error?.message || error);
   }
-  return { dispose: record.dispose };
+  return { dispose() { record.dispose(); picker.dispose(); } };
+}
+
+function mountRoleModelPicker(form, deviceId, loadCatalog) {
+  const label = form.querySelector("[data-aroles-harness]");
+  const harness = label.querySelector("select");
+  const slot = form.querySelector("[data-aroles-catalog]");
+  const field = form.elements.model;
+  let providers = [];
+  let provider = "";
+  let draft = "";
+  const paint = () => {
+    const offer = providers.find(({ id }) => id === provider);
+    const dynamic = isDynamicHarness(provider);
+    label.hidden = !providers.length && !dynamic;
+    harness.innerHTML = providerOptionsHtml([{ id: "", label: "Any compatible harness" }, ...providers], provider, { keepSaved: true });
+    field.hidden = dynamic;
+    field.required = !dynamic;
+    slot.hidden = !dynamic;
+    replaceModelPickerContents(slot, offer ? dynamicModelPickerHtml(offer, draft, { id: "aroles-model", label: "Role model" }) : "");
+    const control = slot.querySelector("select");
+    if (control) control.onchange = () => { draft = control.value; };
+  };
+  harness.onchange = () => { provider = harness.value; draft = ""; paint(); };
+  const record = loadCatalog && watchSettingsRecord(deviceModelsAddress(deviceId), (catalog) => {
+    providers = normalizeModelCatalog(catalog, deviceId).providers.filter(({ dynamic }) => dynamic);
+    paint();
+  }, { owner: form });
+  if (loadCatalog) void loadCatalog().catch(() => {});
+  return {
+    selection() {
+      if (provider) return { model: slot.querySelector("select")?.value || "", provider };
+      const model = field.value.trim();
+      field.value = "";
+      return { model };
+    },
+    dispose: () => record?.dispose(),
+  };
 }

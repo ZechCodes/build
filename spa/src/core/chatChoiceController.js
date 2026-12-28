@@ -1,3 +1,5 @@
+import { isDynamicHarness } from "./dynamicModelCatalog.js";
+
 const revisionOf = (agent) => (Number.isSafeInteger(agent.choice_revision) ? agent.choice_revision : 0);
 
 const choiceValue = (pending, acknowledged, field, settled) => {
@@ -98,6 +100,7 @@ export function createChatChoiceController({ repository, identityOf, announce, i
       expectedRevision: state.revision,
       address: identityOf(),
       call: repository.currentCall(),
+      dynamicModel: isDynamicHarness(state.provider),
       scopeEpoch: repository.epoch,
     });
     state = { ...state, requestedModel: model, effort, pendingIntent: intent };
@@ -161,14 +164,17 @@ export function createChatChoiceController({ repository, identityOf, announce, i
   const send = async (intent) => {
     repository.assertSubmissionActive(intent);
     dispatched.add(intent.sequence);
-    const answered = await intent.call("agent.choose", {
+    const params = {
       entity_id: intent.address.entityId,
       agent_id: intent.address.agentId,
       ...(intent.address.threadId ? { thread_id: intent.address.threadId } : {}),
       model: intent.model,
       effort: intent.effort,
       expected_choice_revision: state.revision,
-    });
+    };
+    const answered = intent.dynamicModel
+      ? await intent.call("agent.choose", params, { dynamicModel: true })
+      : await intent.call("agent.choose", params);
     repository.assertSubmissionActive(intent);
     const answer = answered?.agent_id ? answered : strictRevision ? answered : legacyAcknowledgement(intent, answered);
     return acknowledge(intent, answer);

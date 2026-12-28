@@ -13,8 +13,12 @@ import { agentNameRefusal } from "./agentName.js";
 import { agentNameInputAttributes, agentNameNoteHtml, wireAgentNameField } from "./agentNameField.js";
 import { chosenLevel, levelFieldHtml } from "./levelField.js";
 import { createInboxAgent } from "./inboxCreateAgent.js";
+import { agentChoicePanelHtml, agentChoiceParams, NO_AGENT_CHOICE, readAgentChoice, reconcileAgentChoice } from "./agentChoice.js";
+import { deviceCatalog, followDeviceCatalog } from "./inboxDevices.js";
+import { replaceModelPickerContents } from "./dynamicModelPicker.js";
 
 const NAME_ID = "inbox-create-agent-name";
+const CHOICE_PREFIX = "inbox-agent-choice";
 
 const PLACEMENT_LABELS = [
   [AGENT_PLACEMENTS.project, "In the project", "Works beside the project's coordinator."],
@@ -50,6 +54,7 @@ const formHtml = (draft, choices, deviceId) => `<form class="inbox-create-agent"
       ${agentNameNoteHtml(NAME_ID, draft.name)}
     </div>
     ${levelFieldHtml(deviceId, draft.level)}
+    <div data-create-agent-choice hidden></div>
     <div class="inbox-create-recovery" data-create-recovery hidden>
       <p class="sub" role="status"></p>
       <button class="btn" type="button" data-create-start-over>Start over</button>
@@ -99,6 +104,7 @@ export function mountAgentForm(host, {
   const nameInput = form.querySelector("[name=agent-label]");
   const recoveryNote = form.querySelector("[data-create-recovery]");
   const startOverButton = form.querySelector("[data-create-start-over]");
+  const models = mountAgentModelChoice(form, project?.deviceId, draft, onChange);
   let busy = false;
 
   const say = (text) => {
@@ -164,7 +170,7 @@ export function mountAgentForm(host, {
     const page = location.hash;
     say("");
     setBusy(true);
-    const submitted = { ...draft };
+    const submitted = { ...draft, agentParams: models.params() };
     try {
       const workspaceRequest = await onSubmit();
       const made = await createInboxAgent({
@@ -209,6 +215,45 @@ export function mountAgentForm(host, {
   return {
     say,
     focus: () => form.querySelector("[name=inbox-create-placement]:checked")?.focus({ preventScroll: true }),
-    dispose: () => { host.innerHTML = ""; },
+    dispose: () => { models.dispose(); host.innerHTML = ""; },
+  };
+}
+
+function mountAgentModelChoice(form, deviceId, draft, onChange) {
+  const slot = form.querySelector("[data-create-agent-choice]");
+  let catalog;
+  let open = false;
+  let disposed = false;
+  const paint = () => {
+    const visible = draft.agentChoice || catalog?.providers.some(({ dynamic }) => dynamic);
+    slot.hidden = !visible;
+    if (visible) replaceModelPickerContents(slot, agentChoicePanelHtml(catalog, draft.agentChoice || NO_AGENT_CHOICE, { prefix: CHOICE_PREFIX, open }));
+  };
+  const follow = (offered) => {
+    if (disposed) return;
+    catalog = offered;
+    paint();
+  };
+  const stop = followDeviceCatalog(deviceId, follow);
+  void deviceCatalog(deviceId).then(follow).catch(() => {});
+  paint();
+  slot.onclick = (event) => {
+    if (!event.target.closest("[data-agent-choice-toggle]")) return;
+    open = !open;
+    paint();
+  };
+  slot.onchange = ({ target }) => {
+    if (!target.matches("select")) return;
+    const choice = readAgentChoice(slot, CHOICE_PREFIX);
+    draft.agentChoice = reconcileAgentChoice(choice, {
+      providerChanged: target.id === `${CHOICE_PREFIX}-provider`,
+      modelChanged: target.id === `${CHOICE_PREFIX}-model`,
+    });
+    onChange(draft);
+    paint();
+  };
+  return {
+    params: () => draft.agentChoice ? agentChoiceParams(catalog, draft.agentChoice) : {},
+    dispose() { disposed = true; stop(); },
   };
 }

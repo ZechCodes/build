@@ -3,6 +3,7 @@
 // model means the selected agent CLI's own configured default.
 
 import { esc } from "./text.js";
+import { dynamicHarnessLabel, isDynamicHarness, DYNAMIC_MODEL_UPDATE } from "./dynamicModelCatalog.js";
 import {
   catalogForProvider,
   creatableCatalog,
@@ -19,10 +20,14 @@ export {
   STARTABLE_PROVIDERS,
 };
 
-export function providerOptionsHtml(providers, selectedId) {
-  return providers
+export function providerOptionsHtml(providers, selectedId, { keepSaved = false } = {}) {
+  const options = providers
     .map((provider) => `<option value="${esc(provider.id)}"${provider.id === selectedId ? " selected" : ""}>${esc(provider.label)}</option>`)
     .join("");
+  if (keepSaved && isDynamicHarness(selectedId) && !providers.some(({ id }) => id === selectedId)) {
+    return options + `<option value="${esc(selectedId)}" selected disabled>${esc(dynamicHarnessLabel(selectedId))} (unavailable)</option>`;
+  }
+  return options;
 }
 
 /** Pure: the harnesses as a card picker. Used where the choice is made BEFORE
@@ -52,7 +57,7 @@ export function modelInCatalog(models, modelId) {
 export function matchCatalogModel(models, modelId) {
   if (!modelId) return null;
   const exact = modelInCatalog(models, modelId);
-  if (exact) return exact;
+  if (exact || modelId.includes("/")) return exact;
   const undated = modelId.replace(/-\d{6,8}$/, "");
   return undated === modelId ? null : modelInCatalog(models, undated);
 }
@@ -104,7 +109,7 @@ export function modelUpdateNote(provider) {
 }
 
 export function modelNoteHtml(provider) {
-  const note = modelUpdateNote(provider);
+  const note = isDynamicHarness(provider?.id) && !provider.dynamic ? DYNAMIC_MODEL_UPDATE : modelUpdateNote(provider);
   return note ? `<div class="model-update-note">${esc(note)}</div>` : "";
 }
 
@@ -126,7 +131,8 @@ function sentenceList(words) {
 /** Whether the effort select applies to the chosen model. Unknown ids pass
  *  through (the bridge validates); only catalog models that declare no effort
  *  support disable it. */
-export function effortSupported(models, selectedId) {
+export function effortSupported(models, selectedId, provider) {
+  if (isDynamicHarness(provider?.id)) return modelInCatalog(models, selectedId)?.supports_effort === true;
   if (!selectedId) return true;
   const entry = models.find((m) => m.id === selectedId);
   return entry ? entry.supports_effort : true;

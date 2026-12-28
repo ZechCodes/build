@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBrowserHttpEndpoint } from "../src/core/httpBrowserEndpoint.js";
+import { createHttpRoutes } from "../src/core/httpRoutes.js";
 
 const origin = "https://bridge.example";
 const opening = { session_id: "session", opening_generation: "generation", grant_expires_at: new Date(Date.now() + 30000).toISOString(), greeting: {} };
@@ -116,4 +117,40 @@ describe("browser HTTP endpoint", () => {
     await expect(endpoint.open("old range")).rejects.toMatchObject({ code: "unsupported", uncertain: false });
     endpoint.close();
   });
+});
+
+it("maps only the advertised model catalog opt-in to a fixed GET Accept header", async () => {
+  const held = { ...opening, greeting: { capabilities: ["models.dynamicCatalog"] } };
+  const fetchImpl = vi.fn().mockResolvedValueOnce(json(held)).mockImplementation(async () => json({ ok: true }));
+  const endpoint = createBrowserHttpEndpoint({ grant: grant(), fetchImpl });
+  try {
+    await endpoint.open("range");
+    const routes = createHttpRoutes({ version: 1, operations: [{
+      method: "models.list", operationId: "models_list", verb: "GET",
+      path: "/v1/models", pathParams: [], body: "remaining",
+    }] });
+    await endpoint.request(held, routes.request("models.list", { include_dynamic: true }), {});
+    await endpoint.request(held, routes.request("models.list"), {});
+    const [, dynamic, legacy] = fetchImpl.mock.calls;
+    expect(dynamic[0]).toBe(origin + "/v1/models");
+    expect(dynamic[1].body).toBeUndefined();
+    expect(new Headers(dynamic[1].headers).get("Accept")).toBe("application/json; build-model-catalog=dynamic");
+    expect(new Headers(legacy[1].headers).get("Accept")).toBe("application/json");
+    expect(() => routes.request("models.list", { include_dynamic: "arbitrary" })).toThrow();
+    expect(() => routes.request("models.list", { headers: { Accept: "arbitrary" } })).toThrow();
+    await expect(endpoint.request(held, routes.request("models.list"), { headers: { Accept: "arbitrary" } })).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+  } finally { endpoint.close(); }
+});
+
+it("refuses a dynamic catalog GET on an older Opening without sending it", async () => {
+  const fetchImpl = vi.fn().mockResolvedValueOnce(json(opening)).mockImplementation(async () => new Response(null, { status: 204 }));
+  const endpoint = createBrowserHttpEndpoint({ grant: grant(), fetchImpl });
+  try {
+    const held = await endpoint.open("range");
+    await expect(endpoint.request(held, {
+      path: "/v1/models", method: "GET", operationId: "models_list", dynamicModels: true,
+    }, {})).rejects.toMatchObject({ code: "unsupported" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  } finally { endpoint.close(); }
 });

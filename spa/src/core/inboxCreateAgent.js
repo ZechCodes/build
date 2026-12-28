@@ -18,6 +18,7 @@ import { levelParam } from "./levelField.js";
 import { conversationRoute } from "./router.js";
 import { AGENT_PLACEMENTS } from "./inboxCreateModel.js";
 import { newWorkspaceRequest, requestedWorkspace } from "./inboxCreateWorkspace.js";
+import { DYNAMIC_MODEL_UPDATE, dynamicCatalogAdvertised, isDynamicHarness } from "./dynamicModelCatalog.js";
 
 const ownerOf = (answer, verb) => {
   const entityId = answer?.entity_id || answer?.run_id;
@@ -47,6 +48,12 @@ const OWNERS = Object.freeze({
   },
 });
 
+function requireSupportedAgentChoice(choice, capabilities) {
+  if (isDynamicHarness(choice?.provider) && !dynamicCatalogAdvertised(capabilities)) {
+    throw new Error(DYNAMIC_MODEL_UPDATE);
+  }
+}
+
 /**
  * Create the agent the draft describes. Answers the agent and the route to its
  * conversation.
@@ -59,6 +66,7 @@ const OWNERS = Object.freeze({
  * the first one made.
  */
 export async function createInboxAgent({ call, project, draft, capabilities, creationId, workspaceRequest = null, onWorkspaceCreated = null }) {
+  requireSupportedAgentChoice(draft.agentParams, capabilities);
   const findOwner = OWNERS[draft.placement] || OWNERS[AGENT_PLACEMENTS.project];
   const owner = await findOwner({ call, project, draft, capabilities, workspaceRequest, onWorkspaceCreated });
   const name = normalizedAgentName(draft.name);
@@ -66,6 +74,7 @@ export async function createInboxAgent({ call, project, draft, capabilities, cre
     entity_id: owner.entityId,
     creation_id: creationId,
     ...owner.roleParams,
+    ...draft.agentParams,
     ...(name ? { name } : null),
     ...levelParam(project.deviceId, draft.level),
   });

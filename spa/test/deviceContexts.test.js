@@ -644,3 +644,22 @@ it("waits for current compaction support and refuses a cached capability after d
   await expect(context.rpc("project.set_compaction", params)).rejects.toMatchObject({ code: "unknown_method", message: "Update the bridge to set compaction defaults by harness." });
   expect(replacement.call).not.toHaveBeenCalled();
 });
+
+it("keeps the exact dynamic assignment and refuses to send it after the bridge downgrades", async () => {
+  const session = fakeSession("dev-a");
+  const context = adoptDeviceSession(session);
+  const params = { task_id: "task-2060", assignee: {
+    kind: "new_project_agent", provider: "pi_rpc", model: "mock/~org/模型@local", effort: "high",
+  } };
+  adoptBridgeSelection(context, { version: "3.82.0" }, { capabilities: {
+    models: { dynamicCatalog: true }, tasks: { assignProjectAgent: true },
+  } });
+  await context.rpc("tasks.assign", params);
+  expect(session.call).toHaveBeenCalledExactlyOnceWith("tasks.assign", params, { assertCurrent: expect.any(Function) });
+
+  const replacement = fakeSession("dev-a");
+  adoptDeviceSession(replacement);
+  adoptBridgeSelection(context, { version: "3.81.0" }, { capabilities: { tasks: { assignProjectAgent: true } } });
+  await expect(context.rpc("tasks.assign", params)).rejects.toMatchObject({ code: "unsupported_feature" });
+  expect(replacement.call).not.toHaveBeenCalled();
+});

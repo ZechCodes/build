@@ -22,6 +22,10 @@ const baseCapabilitiesFingerprint = ["c145e235", "4d66b912", "53f579b5", "0c9d69
 // #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
+  // #2060: check current advertised catalog support at both SPA admission boundaries.
+  "core/dynamicModelCatalog.js": [
+    ["models.dynamicCatalog","const DYNAMIC_CATALOG_CAPABILITY = [\"models.dynamicCatalog\"] ; export const","14b40b94b14b90987d1cf463cec813bee517c0544a54f72b2579451c015046a8"],
+  ],
   // #689: the feature capability beside the four actual RPC methods.
   "core/transcriptionSettings.js": [
     ["transcription.live","LIVE_TRANSCRIPTION = [ [\"transcription.live\"] , \"transcription.live_start\" ,","41a571bee1e5f1417ff2c963f8784b7076bf4831f171afbac844a26870427535"],
@@ -436,6 +440,10 @@ const stagedConsumerExclusions = {};
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
+  // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
+  // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.
+  "core/dynamicModelCatalog.js": ["7c7e0fbc", "b9c358df", "c22e2f8c", "e11b5b61", "ee339452", "f09c2271", "6500dc60", "630a6887"],
+  "core/httpRoutes.js": ["6fe03c10", "e3885f12", "64f2d1ef", "dd2af7b2", "c284d617", "87ec0e8a", "942ac8a5", "53022522"],
   // #719: tasks.commentReads gates comment_reads on changes.subscribe. Reconnect
   // and overflow reuse sync.snapshot for open tasks. Timeline pages and write
   // overlays keep readers locally. No new RPC methods or dispatch targets.
@@ -535,7 +543,7 @@ const sourceFingerprintParts = {
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
-  "core/agentRolesPanel.js": ["b6973efe", "7a403c75", "c2b3f8fc", "486a8e48", "420d3276", "b3403c28", "9cabab7c", "90553ed6"],
+  "core/agentRolesPanel.js": ["1ab764a6", "f8df1410", "dd8c6ca5", "8be206a1", "cdd11efa", "3e1cc3ff", "733129cb", "cbb5070b"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["555c2aef", "fa2a3f77", "8f26a8b3", "d77a88a3", "802f5e9d", "ae4585ab", "a9a0623b", "413bb4ec"],
   // #205: Validate the harness_default value and refuse it locally on older bridges; the gated methods are unchanged.
@@ -586,7 +594,7 @@ const sourceFingerprintParts = {
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
-  "core/chatChoiceController.js": ["d257b6c5", "f32d9067", "226af14c", "bd8ec71e", "718bf188", "1e994ef1", "66edcceb", "4499fa61"],
+  "core/chatChoiceController.js": ["1c505eec", "38114b55", "d7083e7c", "37362954", "b469ed8b", "5cb0e8b0", "e535e7fb", "6a7f99b2"],
   // #1471: Recovery reuses thread.post and the greeting-selected thread.operation ledger.
   // #260: Retry takes its queue place on the press and rewrites the cached row; thread.post, thread.operation and thread.dismiss_failed are unchanged.
   // #261: A recording sends beside the unsent words, which stay in the draft; thread.post arguments and dispatch are unchanged.
@@ -610,11 +618,11 @@ const sourceFingerprintParts = {
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
   // #463: adds a pure filter for activity digests by detail level; the settings call is unchanged.
   "core/conversationDetail.js": ["36f12ee4", "f2196396", "a4a3795e", "3a91da0f", "d91199c5", "f379ea96", "a9a0a5f1", "a2a5630c"],
-  "core/defaultHarness.js": ["81d6a998", "94a141a9", "c152fa10", "f12b2cf8", "8696aa84", "09493261", "bf9789f8", "be3eca7b"],
+  "core/defaultHarness.js": ["f4834450", "eed968f6", "0d743dc6", "a9fbc03f", "b1bfd023", "b92cbc52", "0cc67283", "0c364584"],
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["256f9c63", "4fdbfde9", "8b07e6fc", "f0eb0828", "2c66736f", "d5809432", "db0452ac", "92d5d9f6"],
+  "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #402: the navigation stands in the header and collapses into a menu. DOM, focus and keyboard only; it calls no RPC method.
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
@@ -637,7 +645,7 @@ const sourceFingerprintParts = {
   "core/gitPane.js": ["fce28f31", "deb53fdd", "3631772f", "d17d682c", "8bd69922", "f5fbe941", "e2aad4f5", "f6464cbd"],
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
-  "core/httpBrowserEndpoint.js": ["ea3d9462", "df5960fb", "36d106ae", "a2802d96", "a8fb0927", "16ed37fb", "23f1d733", "96623f10"],
+  "core/httpBrowserEndpoint.js": ["e63f1d8c", "3b87c923", "d5c786ac", "cc5655c7", "b47e022c", "fa6d54fb", "a8187032", "cd6b8370"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -661,7 +669,7 @@ const sourceFingerprintParts = {
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
-  "core/inboxCreateAgent.js": ["71bde106", "c33b3fea", "73e63f70", "b7f315ad", "c1c18dc4", "56983f4f", "caaef658", "3a79dce7"],
+  "core/inboxCreateAgent.js": ["e55396b1", "edcccc9e", "9475ed5f", "bf4b3fed", "96093b35", "f7a2b92c", "46bb8ade", "343560a7"],
   // #410: hands the composer the words a page's request opens on; tasks.create is unchanged.
   "core/inboxCreateTaskPanel.js": ["072a59ce", "c45c75f4", "ab8b7324", "093b6467", "4cca0942", "145c09d7", "b1ced60d", "92ef52ef"],
   // #272: Sends workspace.create once under its saved operation id, then reads the durable write service.
@@ -698,7 +706,7 @@ const sourceFingerprintParts = {
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
   "core/markdownFences.js": ["c4fb8548", "aa8a4d7c", "aa46c9a5", "0635ead8", "1e305deb", "9f9fdb70", "f463dcc2", "09793655"],
   // #220: models.list is also asked on a reconnect and a picker open; the method, its params and its dispatch are unchanged.
-  "core/modelCatalog.js": ["ef24c12f", "563b87e7", "23849f76", "c0ddad57", "ada34afd", "5e68f35d", "7f620ad2", "7407c0fd"],
+  "core/modelCatalog.js": ["acddf0ea", "a7932013", "c744370d", "f2f8dc96", "b7aa04de", "305f7c9d", "d572332a", "684aac75"],
   // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.
   "core/navigationVisits.js": ["e822648f", "e5473bed", "0039a13f", "090ddad5", "8e6a878a", "23ca508c", "e5bf3278", "169a455a"],
   "core/optimistic.js": ["664afc7e", "9083408c", "39d1e085", "5a531484", "9d315ad7", "dcbe2655", "b119e508", "6f3ef787"],
@@ -709,7 +717,7 @@ const sourceFingerprintParts = {
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   "core/projectAgentsCache.js": ["a7c5f4b5", "321ecafb", "b30fd292", "07302c6b", "1f62638a", "c16708ff", "94bfaa24", "4e46db17"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
-  "core/projectAgentSetting.js": ["d7a730e9", "89492a02", "6caa5c03", "de70ec63", "aa3d5947", "63ede5d1", "a7cf9938", "6d46faa8"],
+  "core/projectAgentSetting.js": ["6ca6a5cf", "ca6f667a", "1e147c2c", "d7316775", "aa322f56", "352af7b8", "03f13d46", "27ef7ea5"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   "core/projectConsole.js": ["0fa4c64d", "37fc0269", "c7ad6375", "319a8233", "cd85e0f0", "7370e348", "880d723b", "8f2adcfa"],
   // #697 reads project.delete_preview or the legacy workspace.list. The saved project.delete stays in settingsDeletion.
@@ -1111,8 +1119,8 @@ const sourceFingerprintParts = {
   // each using its own creation operation ID retained across Resume and retries.
   // No new method or resource.
   // #1088: project/workspace names are separate and blank workspace names are omitted; RPC methods and target dispatch edges remain unchanged.
-  "core/createWorkspaceTargets.js": ["cbd1c72d", "3b21a2b5", "6e574b4f", "1e23d321", "48c7e42f", "b4aaea7e", "22efc512", "172a2505"],
-  "core/writeOperationProgress.js": ["aef83974", "414afb37", "e19e7b18", "f4465e87", "9bb7739a", "9c348497", "e0145528", "0976ba23"],
+  "core/createWorkspaceTargets.js": ["d0cd00d5", "5aff6659", "8571716e", "5c73a8cf", "3ec6fa46", "c20cd98c", "8745059a", "6d73398d"],
+  "core/writeOperationProgress.js": ["b9b772a7", "5a3414ab", "0d62e1e9", "72ec36ed", "053bbb26", "28063cd4", "1c1e1f88", "b8300944"],
   // #1088: optionalProjectName derives the project label while the workspace draft name stays independent; RPC dispatch is unchanged.
   "core/createWorkspaceWizardModel.js": ["eeb2ef39", "2947a98d", "4eace6ce", "4783eb09", "a9f8e70b", "59d2c417", "9016882f", "3b4c2bba"],
   // #276: Reads device.metrics_history while the device page is open, one read per device and range at a time.

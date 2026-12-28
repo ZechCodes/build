@@ -20,6 +20,7 @@ const ICONS_BY_PROVIDER = new Map([
   ["codex_app_server", codexIcon],
   ["opencode", opencodeIcon],
   ["pi", piIcon],
+  ["pi_rpc", piIcon],
 ]);
 
 /** Bundled icon markup for a wire provider id, neutral when it is unknown. */

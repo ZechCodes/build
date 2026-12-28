@@ -4893,7 +4893,7 @@ describe("the chat tab of a branch with no agent", () => {
     }));
     payload = agentless();
     await mount();
-    await vi.waitFor(() => expect(cards().map((entry) => entry.textContent.trim())).toEqual(["Claude Code", "Codex", "Pi"]));
+    await vi.waitFor(() => expect(cards().map((entry) => entry.textContent.trim())).toEqual(["Claude Code", "Codex", "Pi TUI"]));
     card("pi").click();
     await flush();
     expect(chosenCard().dataset.provider).toBe("pi");

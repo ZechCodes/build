@@ -7,6 +7,11 @@ import { modelFamilyName, modelMenuSelection, modelMenuTitle, shortModelLabel } 
 import { paintOptions } from "./composerSettingsOptions.js";
 import { openComposerPopover } from "./composerPopover.js";
 import { ICON_CHEVRON_DOWN } from "./icons.js";
+import { isDynamicHarness } from "./dynamicModelCatalog.js";
+import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicModelPicker.js";
+import { catalogForProvider } from "./providerCatalog.js";
+import { effortOptionsHtml, modelInCatalog } from "./modelPicker.js";
+import { esc } from "./text.js";
 
 const SETTINGS_HTML = `<div class="composer-settings-body"></div>
   <div class="composer-settings-actions">
@@ -18,8 +23,27 @@ const SETTINGS_HTML = `<div class="composer-settings-body"></div>
 function settingsHtml(document, standing, draft) {
   const shell = document.createElement("div");
   shell.innerHTML = SETTINGS_HTML;
-  paintOptions(shell.firstElementChild, standing, draft);
+  paintSettingsOptions(shell.firstElementChild, standing, draft);
   return shell.innerHTML;
+}
+
+function paintSettingsOptions(list, standing, draft, options) {
+  if (!isDynamicHarness(standing.provider)) return paintOptions(list, standing, draft, options);
+  const offer = catalogForProvider(standing.catalog || {}, standing.provider);
+  if (!offer.dynamic) {
+    list.innerHTML = `<p role="status">This device does not currently offer ${esc(offer.label)} models.</p>
+      ${draft.model ? `<p class="model-update-note">Saved model: ${esc(draft.model)}</p>` : ""}`;
+    return;
+  }
+  const model = modelInCatalog(offer.models, draft.model);
+  replaceModelPickerContents(list, `<div data-settings-field="model">
+    <label for="composer-dynamic-model">Model</label>
+    ${dynamicModelPickerHtml(offer, draft.model, { id: "composer-dynamic-model" })}
+    </div>
+    <label for="composer-dynamic-effort">Reasoning effort</label>
+    <select id="composer-dynamic-effort" data-settings-field="effort"${model?.efforts.length ? "" : " disabled"}>
+      ${effortOptionsHtml([], draft.effort, model)}
+    </select>`);
 }
 
 const chosenInput = (list, name) => list.querySelector(`input[name="${name}"]:checked`);
@@ -55,19 +79,24 @@ export function mountComposerSettings(slot, { onChoose, onOpen = () => {}, hold 
     const short = shortModelLabel(catalog, provider, choice.model || activeModel) || "Model";
     const title = modelMenuTitle(catalog, provider, choice, activeModel);
     // The family alone fits a phone; the version is in the name it is read out by.
-    name.textContent = modelFamilyName(short) || short;
+    name.textContent = isDynamicHarness(provider) ? short : modelFamilyName(short) || short;
     button.title = title;
     button.setAttribute("aria-label", `${short}. ${title}`);
   };
 
   const optionsList = () => popover.element.querySelector(".composer-settings-body");
+  const updateApply = () => {
+    popover.element.querySelector('[data-settings="apply"]').disabled =
+      isDynamicHarness(standing.provider) && !catalogForProvider(standing.catalog || {}, standing.provider).dynamic;
+  };
 
   /** Redraw the options where the reader left them. `refreshed`: the catalog
    *  is what changed, so models that come and go are seen to. */
   const paintPopover = (refreshed = false) => {
     const list = optionsList();
     const arriving = !list.querySelector("input");
-    paintOptions(list, standing, draft, { place: popover.place, animate: refreshed && !arriving });
+    paintSettingsOptions(list, standing, draft, { place: popover.place, animate: refreshed && !arriving });
+    updateApply();
     if (arriving) revealChosen(list, "composer-model");
   };
 
@@ -89,11 +118,12 @@ export function mountComposerSettings(slot, { onChoose, onOpen = () => {}, hold 
     });
     popover.element.addEventListener("change", ({ target }) => {
       const field = target.closest("[data-settings-field]")?.dataset.settingsField;
-      if (!field) return;
+      if (!field || target.matches('input[type="search"]')) return;
       draft = modelMenuSelection(`${field}:${target.value}`, draft);
       paintPopover();
       revealChosen(optionsList(), target.name);
     });
+    updateApply();
     popover.element.addEventListener("click", ({ target }) => {
       PRESSES[target.closest("[data-settings]")?.dataset.settings]?.();
     });

@@ -1,0 +1,88 @@
+// The dynamic extension names a harness and its upstream providers separately.
+const LABELS = Object.freeze({ opencode: "OpenCode", pi_rpc: "Pi" });
+export const DYNAMIC_MODEL_UPDATE = "This device does not offer this harness. Update or reconnect the bridge, or choose another harness.";
+const DYNAMIC_CATALOG_CAPABILITY = "models.dynamicCatalog";
+
+export const isDynamicHarness = (id) => Object.hasOwn(LABELS, id);
+export const dynamicHarnessLabel = (id) => isDynamicHarness(id) ? LABELS[id] : "";
+export const dynamicCatalogAdvertised = (capabilities) => capabilities?.models?.dynamicCatalog === true;
+export const advertisesDynamicModels = (greeting) =>
+  Array.isArray(greeting?.capabilities) && greeting.capabilities.includes(DYNAMIC_CATALOG_CAPABILITY);
+
+// Explicit selections can survive a reconnect in form drafts or a durable
+// creation request. Read the harness from their wire placement.
+export function requestUsesDynamicModel(params) {
+  if (!params) return false;
+  const { provider, default_harness, assignee, reviewer, project_agent, project, role_models } = params;
+  return [provider, default_harness, assignee?.provider, reviewer?.provider,
+    project_agent?.provider, project?.project_agent?.provider].some(isDynamicHarness)
+    || Array.isArray(role_models) && role_models.some((row) => isDynamicHarness(row.provider));
+}
+
+export function dynamicModelProviderId(modelId) {
+  const slash = modelId.indexOf("/");
+  return slash > 0 ? modelId.slice(0, slash) : "";
+}
+
+export function dynamicHarnesses(catalog, deviceId) {
+  if (catalog?.dynamic_catalog_supported !== true || !Array.isArray(catalog.dynamic_harnesses)) return [];
+  const seen = new Set();
+  return catalog.dynamic_harnesses.flatMap((offer) => {
+    if (!isDynamicHarness(offer?.id) || seen.has(offer.id)) return [];
+    seen.add(offer.id);
+    return [projectHarness(offer, deviceId, catalog.dynamic_catalog_stale === true)];
+  });
+}
+
+function projectHarness(offer, deviceId, stale) {
+  const upstream = Array.isArray(offer.providers) ? offer.providers : [];
+  return {
+    id: offer.id, label: dynamicHarnessLabel(offer.id), installed: true, deviceId,
+    dynamic: { discovery: offer.discovery, upstream, dropped: offer.dropped_models > 0, stale },
+    models: upstream.flatMap((provider) => (provider.models || []).map((model) => ({
+      ...model, supports_effort: model.efforts?.length > 0,
+    }))),
+    efforts: [],
+  };
+}
+
+const DISCOVERY_MESSAGES = {
+  unavailable: "Model discovery is unavailable on this device.",
+  unsupported_version: "Update the harness on this device to load its models.",
+  timed_out: "Model discovery timed out.",
+  failed: "Model discovery failed.",
+  catalog_too_large: "The catalog is too large to load.",
+};
+
+export function dynamicDiscoveryNote(offer) {
+  const { discovery, stale, dropped } = offer.dynamic;
+  if (discovery?.state === "error") {
+    return Object.hasOwn(DISCOVERY_MESSAGES, discovery.code) ? DISCOVERY_MESSAGES[discovery.code] : DISCOVERY_MESSAGES.failed;
+  }
+  if (discovery?.state !== "ready") return "Loading models…";
+  if (stale) return "Showing cached models. Refresh to check for changes.";
+  if (dropped) return "This model list is incomplete.";
+  if (!offer.models.length) return "No models were found on this device.";
+  return "";
+}
+
+export function dynamicProviderRemedy(harness, provider) {
+  if (provider?.auth === "signed_out") {
+    return harness === "opencode"
+      ? `Sign in on this device with opencode auth login ${provider.id}.`
+      : `Sign in on this device with /login ${provider.id} in Pi.`;
+  }
+  if (provider?.availability === "unavailable") return "This provider is unavailable on the device. Check its configuration, then refresh.";
+  return "";
+}
+
+export function dynamicModelIssue(offer, modelId) {
+  if (!modelId) return "";
+  const provider = offer.dynamic.upstream.find(({ id }) => id === dynamicModelProviderId(modelId));
+  const remedy = dynamicProviderRemedy(offer.id, provider);
+  if (remedy) return remedy;
+  if (offer.dynamic.discovery?.state !== "ready") return dynamicDiscoveryNote(offer);
+  if (offer.models.some(({ id }) => id === modelId)) return "";
+  if (offer.dynamic.dropped || offer.dynamic.stale) return "Model could not be confirmed in this list.";
+  return "Model is missing from the device catalog.";
+}

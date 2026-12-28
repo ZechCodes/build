@@ -1,3 +1,5 @@
+import { advertisesDynamicModels } from "./dynamicModelCatalog.js";
+
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
 import { boundedJson, httpRequest, jsonHeaders } from "./httpFetch.js";
 import { createStreamWatch, readTransientEvents } from "./httpSse.js";
@@ -248,6 +250,7 @@ export function createBrowserHttpEndpoint({
       check();
       if (!sameOpening(heldOpening, opening)) throw httpFailure("scope_ended");
       const extra = resourceHeaders(opening, options);
+      if (route.dynamicModels) extra.Accept = dynamicModelAccept(opening, route);
       return json(route.path, route.method, route.body, { ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES });
     },
     subscribe, openTerminal, close,
@@ -273,6 +276,7 @@ function assertLifecycle(value) {
 }
 
 function resourceHeaders(opening, options) {
+  if (Object.hasOwn(options, "headers")) throw httpFailure("protocol");
   const extra = {
     "X-Build-Session": opening.session_id, "X-Build-Request-Id": options.requestId || crypto.randomUUID(),
     "X-Build-Priority": options.priority === "background" ? "background" : "user",
@@ -283,6 +287,14 @@ function resourceHeaders(opening, options) {
     if (options.write.after !== undefined) extra["X-Build-After"] = JSON.stringify(options.write.after);
   }
   return extra;
+}
+
+function dynamicModelAccept(opening, route) {
+  if (route.operationId !== "models_list" || route.method !== "GET" || route.path !== "/v1/models" || route.body !== undefined) {
+    throw httpFailure("protocol");
+  }
+  if (!advertisesDynamicModels(opening.greeting)) throw httpFailure("unsupported");
+  return "application/json; build-model-catalog=dynamic";
 }
 
 function terminalEpoch(opening) {

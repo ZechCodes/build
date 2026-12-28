@@ -30,19 +30,21 @@ export async function renderDeviceSettingsPage(call, openSession) {
   vi.resetModules();
   document.body.innerHTML = bodyHtml;
   const { App } = await import("../src/app.js");
-  const { adoptDeviceSession } = await import("../src/core/deviceContexts.js");
+  const { adoptBridgeSelection, adoptDeviceSession } = await import("../src/core/deviceContexts.js");
   const { renderDeviceSettings } = await import("../src/views/deviceSettings.js");
   const bridge = { call: vi.fn(call) };
   App.devices = [{ id: "dev-1", name: "Laptop", status: "online" }];
   App.selectedDeviceId = "dev-1";
   App.route = { name: "device", id: "dev-1" };
   openSession.mockResolvedValue(sessionAnswering(bridge));
-  adoptDeviceSession(sessionAnswering(bridge));
+  const context = adoptDeviceSession(sessionAnswering(bridge));
+  adoptBridgeSelection(context, { version: "3.81.0" }, { capabilities: {} });
   await renderDeviceSettings();
   await vi.waitFor(() => {
     const path = document.querySelector("#device-projects-path");
     expect(path).toBeTruthy();
     expect(path.textContent).not.toBe("Loading…");
   });
+  await context.modelCatalog();
   return { App, call: bridge.call };
 }

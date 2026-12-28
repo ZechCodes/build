@@ -1,3 +1,5 @@
+import { dynamicHarnesses, dynamicHarnessLabel, isDynamicHarness } from "./dynamicModelCatalog.js";
+
 const PROVIDER_FAMILIES = [
   {
     key: "claude",
@@ -28,7 +30,7 @@ const PROVIDER_FAMILIES = [
     fallbackCarrierId: "pi",
     modeCarrierIds: {},
     requiresInstalled: true,
-    carriers: [{ id: "pi", label: "Pi" }],
+    carriers: [{ id: "pi", label: "Pi TUI" }],
   },
 ];
 
@@ -42,7 +44,7 @@ const PROVIDER_LABELS = Object.fromEntries(
 
 export function providerLabel(providerId) {
   if (!providerId) return "Agent";
-  return PROVIDER_LABELS[providerId] || String(providerId);
+  return PROVIDER_LABELS[providerId] || dynamicHarnessLabel(providerId) || String(providerId);
 }
 
 function providerFamilyForCarrier(providerId) {
@@ -99,6 +101,7 @@ function selectedCarrierId(family, catalog) {
 }
 
 function flatCatalogProviderId(defaultProviderId) {
+  if (isDynamicHarness(defaultProviderId)) return STARTABLE_PROVIDERS[0].id;
   const family = providerFamilyForCarrier(defaultProviderId);
   const carrier = family?.carriers.find(({ id }) => id === defaultProviderId);
   return carrier?.requiresProviderCatalog
@@ -106,8 +109,15 @@ function flatCatalogProviderId(defaultProviderId) {
     : defaultProviderId || STARTABLE_PROVIDERS[0].id;
 }
 
-export function normalizeModelCatalog(catalog) {
-  if (catalog?.providers?.length) return { ...catalog };
+export function normalizeModelCatalog(catalog, deviceId = "") {
+  if (catalog?.providers?.length) {
+    const legacy = catalog.providers.filter(({ id }) => !isDynamicHarness(id));
+    const providers = [
+      ...legacy.map((provider) => provider.id === "pi" ? { ...provider, label: providerLabel("pi") } : provider),
+      ...dynamicHarnesses(catalog, deviceId),
+    ];
+    return { ...catalog, providers };
+  }
   const id = flatCatalogProviderId(catalog?.default_provider);
   return {
     default_provider: id,
@@ -122,7 +132,10 @@ export function normalizeModelCatalog(catalog) {
 
 export function catalogForProvider(catalog, providerId) {
   const providers = catalog.providers || [];
-  return providers.find((provider) => provider.id === providerId) || providers[0] || { models: [], efforts: [] };
+  const offer = providers.find((provider) => provider.id === providerId);
+  if (offer) return offer;
+  if (isDynamicHarness(providerId)) return { id: providerId, label: providerLabel(providerId), models: [], efforts: [] };
+  return providers[0] || { models: [], efforts: [] };
 }
 
 function familyAvailable(family, providers) {
@@ -137,7 +150,7 @@ export function creatableCatalog(catalog) {
     const servedProvider = servedProviders.find((provider) => provider.id === id) || {};
     return {
       id,
-      label: family.genericLabel,
+      label: id === "pi" ? providerLabel(id) : family.genericLabel,
       installed: servedProvider.installed,
       models: servedProvider.models || [],
       efforts: servedProvider.efforts || [],
@@ -146,5 +159,6 @@ export function creatableCatalog(catalog) {
       unavailable: servedProvider.unavailable || [],
     };
   });
+  providers.push(...servedProviders.filter(({ dynamic }) => dynamic));
   return { ...catalog, providers };
 }

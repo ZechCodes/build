@@ -13,6 +13,7 @@ import { stampProject, stampWorkspace } from './feedMerge.js';
 import { upsertSessionRow } from './sessionListCache.js';
 import { cacheCreatedProjectConversation } from './createdProjectConversation.js';
 import { deviceSettingsAddress, deviceModelsAddress } from './settingsRecords.js';
+import { normalizeModelCatalog } from './providerCatalog.js';
 import { workspaceRoute } from './projectModel.js';
 import { isCreationWrite, creationSupportForMethod, creationMethodForTarget, creationMethodForRecovery } from './writeOperationProgress.js';
 import { readEnvironmentSupport } from './environmentSupport.js';
@@ -28,7 +29,7 @@ async function readDeviceTargets(device) {
     cachedList(device.id,'projects'),readCachedEnvironments(device.id),cachedList(device.id,'workspaces'),readEnvironmentSupport(device.id),deviceWriteOperations(device.id)?.list() || [],
     readCached(deviceSettingsAddress(device.id)),readCached(deviceModelsAddress(device.id)),
   ]);
-  return { agentOptions:{settings:settings?.value,catalog:catalog?.value}, projects:projects.map(row=>stampProject(row,device.id)),
+  return { agentOptions:{settings:settings?.value,catalog:catalog && normalizeModelCatalog(catalog.value,device.id)}, projects:projects.map(row=>stampProject(row,device.id)),
     environments:environments.map(row=>({...row,id:row.environment_id || row.id,deviceId:device.id})),
     workspaces:workspaces.map(row=>stampWorkspace(row,device.id)), environmentsSupported:creationSupportForMethod(support,"environment.create_project"),features:support,attempts:attempts.filter(recoverableCreation) };
 }

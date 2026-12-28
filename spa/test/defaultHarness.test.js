@@ -111,7 +111,7 @@ describe("the fallback-agent panel", () => {
     expect(callRpc).toHaveBeenCalledWith("models.list");
     expect(host.querySelectorAll("select")).toHaveLength(1);
     expect(select().value).toBe("pi");
-    expect(optionText(select())).toEqual(["Claude Code", "Claude Code TUI", "Codex", "Codex TUI", "Pi"]);
+    expect(optionText(select())).toEqual(["Claude Code", "Claude Code TUI", "Codex", "Codex TUI", "Pi TUI"]);
     // Not one visible word about how any of them is carried.
     expect(host.textContent).not.toMatch(/headless/i);
     expect(host.textContent).not.toMatch(/carrier/i);
@@ -313,7 +313,7 @@ describe("the device's settings page", () => {
       "Claude Code TUI",
       "Codex",
       "Codex TUI",
-      "Pi",
+      "Pi TUI",
     ]);
   }, SLOW_IMPORT_MS);
 

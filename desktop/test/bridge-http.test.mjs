@@ -873,3 +873,37 @@ test("HTTP 429 overloaded remains retryable and leaves the opening usable", asyn
   assert.deepEqual(await h.bridge.request(h.owner, identity.handle, "listTasks", { project_id: "p" }), refused);
   assert.deepEqual(await h.bridge.request(h.owner, identity.handle, "listTasks", { project_id: "p" }), { ok: true, result: { alive: true } });
 });
+
+test("native model catalog opt-in is gated by the Opening and sends only a fixed Accept", async (t) => {
+  for (const supported of [false, true]) {
+    const h = harness(t, {
+      manifest: { version: 1, operations: [{
+        method: "models.list", operationId: "models_list", verb: "GET",
+        path: "/v1/models", pathParams: [], body: "remaining", responseMaxBytes: 1024,
+      }] },
+      fetch: (url) => url.endsWith("/v1/sessions") && json({
+        ...opening(),
+        greeting: { ...opening().greeting, capabilities: supported ? ["models.dynamicCatalog"] : [] },
+        transport: { ...opening().transport, operation_ids: ["models_list"] },
+      }),
+    });
+    const { handle } = await h.bridge.discover(h.owner, "https://bridge.test");
+    await h.bridge.open(h.owner, handle, "1");
+    const request = (params, options) => h.bridge.request(h.owner, handle, "models_list", params, options);
+    await request({});
+    assert.equal(new Headers(h.requests.at(-1).opts.headers).get("Accept"), "application/json");
+    await assert.rejects(request({ include_dynamic: "arbitrary" }), { code: "invalid_params" });
+    await assert.rejects(request({}, { headers: { Accept: "arbitrary" } }), { code: "invalid_options" });
+    if (!supported) {
+      await assert.rejects(request({ include_dynamic: true }), { code: "unsupported_operation" });
+      assert.equal(h.requests.filter(({ url }) => url.endsWith("/v1/models")).length, 1);
+    } else {
+      await request({ include_dynamic: true });
+      const { url, opts } = h.requests.at(-1);
+      assert.equal(url, "https://bridge.test/v1/models");
+      assert.equal(opts.method, "GET");
+      assert.equal(opts.body, undefined);
+      assert.equal(new Headers(opts.headers).get("Accept"), "application/json; build-model-catalog=dynamic");
+    }
+  }
+});

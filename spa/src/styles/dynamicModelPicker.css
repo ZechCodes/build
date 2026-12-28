@@ -1,0 +1,38 @@
+dynamic-model-picker {
+  display: grid;
+  gap: .375rem;
+  min-width: 0;
+}
+
+dynamic-model-picker input,
+dynamic-model-picker select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+dynamic-model-picker input[type="search"] {
+  min-height: 2.25rem;
+  font-size: 16px;
+}
+
+dynamic-model-picker [role="status"] {
+  overflow-wrap: anywhere;
+}
+
+.dynamic-model-picker-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .375rem .75rem;
+}
+
+.dynamic-model-picker-actions details {
+  font-size: .8125rem;
+  overflow-wrap: anywhere;
+}
+
+.dynamic-model-picker-actions ul {
+  margin: .375rem 0;
+  padding-inline-start: 1.25rem;
+}

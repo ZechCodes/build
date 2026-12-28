@@ -390,6 +390,12 @@ export function createBridgeHttp({
       fail("unsupported_operation");
     const route = buildRoute(manifest, operationId, params);
     const extra = requestOptions(options);
+    if (route.dynamicModels) {
+      const capabilities = handle.opening.greeting?.capabilities;
+      if (!Array.isArray(capabilities) || !capabilities.includes("models.dynamicCatalog"))
+        fail("unsupported_operation");
+      extra.Accept = "application/json; build-model-catalog=dynamic";
+    }
     Object.assign(extra, events.requestHeader(handle, route.requiresEvents));
     let dispatched = false;
     try {

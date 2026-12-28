@@ -1,5 +1,7 @@
 // Creation requirements and progress evidence; only terminal records establish outcomes.
 // Cached offers and live admission use the same per-method requirement.
+import { advertisesDynamicModels, requestUsesDynamicModel } from "./dynamicModelCatalog.js";
+
 const creationMethods = new Map([
   ["environment.create", {kind:"new-environment", flag:"create", capability:"environments.create"}],
   ["environment.create_project", {kind:"environment", flag:"createProject", capability:"environments", recoveryAction:"resume"}],
@@ -28,6 +30,7 @@ export function creationWritesSupported(greeting, method, params) {
   const requirement = creationMethods.get(method);
   if (!requirement) return true;
   if (!greeting?.capabilities?.includes(requirement.capability)) return false;
+  if (requestUsesDynamicModel(params) && !advertisesDynamicModels(greeting)) return false;
   return projectRequestSupported(greeting,method,params);
 }
 function projectRequestSupported(greeting,method,params) {

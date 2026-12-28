@@ -154,14 +154,14 @@ describe("the choice as params", () => {
   it("offers the installed Pi harness without models or a CLI version and creates on its default model", () => {
     const offered = creatableCatalog(piAccountCatalog);
     expect(offered.providers.find(({ id }) => id === "pi")).toMatchObject({
-      label: "Pi", installed: true, models: [], cli_version: null,
+      label: "Pi TUI", installed: true, models: [], cli_version: null,
       efforts: piAccountCatalog.providers[0].efforts,
     });
     const host = mount(agentChoicePanelHtml(offered, NO_AGENT_CHOICE, { open: true }));
     expect([...host.querySelectorAll("#agent-choice-provider option")].map((option) => option.textContent)).toEqual([
       "Claude Code",
       "Codex",
-      "Pi",
+      "Pi TUI",
     ]);
     expect(host.querySelector("#agent-choice-provider").value).toBe("pi");
     expect(host.querySelector("#agent-choice-model").disabled).toBe(true);

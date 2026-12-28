@@ -167,6 +167,14 @@ function placedBody(route, body) {
   }
   return body;
 }
+function extractModelOptIn(route, body) {
+  if (route.operationId !== "models_list" || !Object.hasOwn(body, "include_dynamic")) return false;
+  const optIn = body.include_dynamic;
+  if (typeof optIn !== "boolean") fail("invalid_params");
+  delete body.include_dynamic;
+  return optIn;
+}
+
 export function buildRoute(manifest, operationId, params) {
   object(params);
   const route = manifest?.operations?.find(
@@ -178,6 +186,7 @@ export function buildRoute(manifest, operationId, params) {
   const body = Object.fromEntries(
     Object.entries(params).filter(([, value]) => value !== undefined),
   );
+  const dynamicModels = extractModelOptIn(route, body);
   for (const key of route.pathParams) {
     path = path.replaceAll(`{${key}}`, parameterSegment(params[key]));
     delete body[key];
@@ -191,6 +200,7 @@ export function buildRoute(manifest, operationId, params) {
     path,
     method: route.verb,
     body: placedBody(route, body),
+    ...(dynamicModels && { dynamicModels }),
     maxBytes: route.responseMaxBytes,
     maxBody: route.requestMaxBytes ?? MAX_JSON_BYTES,
     requiresEvents: route.requires_events === true,

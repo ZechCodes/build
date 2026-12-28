@@ -47,3 +47,44 @@ it("rechecks the answer's authority at the cache write, and reasks after superse
   await vi.waitFor(async () => expect((await readCached(address)).value.providers[0].id).toBe("current"));
   expect((await catalog.modelCatalog()).providers[0].id).toBe("current");
 });
+
+it("opts in only on an advertised greeting and hides cached dynamic offers before a downgrade answers", async () => {
+  const legacy = offering("claude_adk");
+  const dynamic = { ...legacy, dynamic_harnesses: [{ id: "pi_rpc", discovery: { state: "ready" }, providers: [] }] };
+  const answers = [];
+  const context = {
+    deviceId: "dev-a", active: () => true,
+    adapter: { capabilities: { models: { dynamicCatalog: true } } },
+    rpc: vi.fn(() => new Promise((resolve) => answers.push(resolve))),
+  };
+  catalog = createModelCatalog(context);
+  const first = catalog.modelCatalog();
+  await vi.waitFor(() => expect(context.rpc).toHaveBeenCalledWith("models.list", { include_dynamic: true }));
+  answers[0](dynamic);
+  expect((await first).providers.map(({ id }) => id)).toContain("pi_rpc");
+
+  context.adapter = { capabilities: { models: { dynamicCatalog: false } } };
+  catalog.answering();
+  await vi.waitFor(() => expect(context.rpc).toHaveBeenLastCalledWith("models.list"));
+  await vi.waitFor(async () => expect((await catalog.modelCatalog()).providers.map(({ id }) => id)).not.toContain("pi_rpc"));
+  answers[1](dynamic); // Stray extension data does not authorize the feature.
+  await vi.waitFor(async () => expect((await readCached(address)).value.dynamic_harnesses).toBeUndefined());
+});
+
+it("marks a failed refresh stale and clears the mark when the device recovers", async () => {
+  const dynamic = { ...offering("claude_adk"), dynamic_harnesses: [
+    { id: "pi_rpc", providers: [], discovery: { state: "ready" } },
+  ] };
+  const rpc = vi.fn().mockResolvedValueOnce(dynamic).mockRejectedValueOnce(new Error("fixture disconnected")).mockResolvedValueOnce(dynamic);
+  catalog = createModelCatalog({
+    deviceId: "dev-a", active: () => true, rpc,
+    adapter: { capabilities: { models: { dynamicCatalog: true } } },
+  });
+  const available = (await catalog.modelCatalog()).providers.find(({ id }) => id === "pi_rpc");
+  expect(available.dynamic.stale).toBe(false);
+  await expect(catalog.refreshModelCatalog()).rejects.toThrow("fixture disconnected");
+  const stale = (await catalog.modelCatalog()).providers.find(({ id }) => id === "pi_rpc");
+  expect(stale.dynamic.stale).toBe(true);
+  const recovered = (await catalog.refreshModelCatalog()).providers.find(({ id }) => id === "pi_rpc");
+  expect(recovered.dynamic.stale).toBe(false);
+});

@@ -12,6 +12,8 @@
 // each ask with what it holds and looks behind it, so a picker never waits.
 
 import { followModelArrivals } from "./modelArrivals.js";
+import { dynamicCatalogAdvertised } from "./dynamicModelCatalog.js";
+import { mergeCachedRecordsTogether } from "./localCache.js";
 import { normalizeModelCatalog } from "./modelPicker.js";
 import { createRefreshClaim } from "./modelRefreshClaim.js";
 import { deviceModelsAddress, watchSettingsRecord } from "./settingsRecords.js";
@@ -23,7 +25,16 @@ const catalogsByDevice = new Map();
  *  its catalog is asked again, if any surface has wanted it, and the answer
  *  lands in the cache like any other. */
 export function modelsChangedOn(deviceId) {
-  catalogsByDevice.get(deviceId)?.();
+  catalogsByDevice.get(deviceId)?.changed();
+}
+
+export function retryModelCatalog(deviceId) {
+  return catalogsByDevice.get(deviceId)?.retry();
+}
+
+function catalogReply(value, dynamic) {
+  const { dynamic_harnesses, dynamic_catalog_supported, dynamic_catalog_stale, ...legacy } = value;
+  return dynamic ? { ...legacy, dynamic_harnesses, dynamic_catalog_supported: true } : legacy;
 }
 
 /** What a bridge that cannot be asked offers: the harness's own default, and
@@ -66,7 +77,7 @@ export const UNASKED_CATALOG = Object.freeze({ default_provider: "", providers: 
  */
 export function createModelCatalog(context, {
   canAsk = () => true,
-  whenGreeted = async (dispatch) => (canAsk() ? { sent: dispatch(), stands: canAsk } : null),
+  whenGreeted = async (dispatch) => (canAsk() ? { sent: dispatch(canAsk), stands: canAsk } : null),
 } = {}) {
   let offered = null; // the record, as the machine answered it
   let held = null; // and with when its models arrived
@@ -87,10 +98,16 @@ export function createModelCatalog(context, {
     for (const listener of [...listeners]) listener(held);
   };
   const arrivals = followModelArrivals(context, hold);
-  const record = watchSettingsRecord(deviceModelsAddress(context.deviceId), (catalog) => {
-    offered = catalog ? normalizeModelCatalog(catalog) : null;
+  const address = deviceModelsAddress(context.deviceId);
+  const record = watchSettingsRecord(address, (catalog) => {
+    offered = catalog ? normalizeModelCatalog(catalog, context.deviceId) : null;
     if (offered) void arrivals.note(offered);
     hold();
+  });
+
+  const reviseDynamic = (stands, revise) => mergeCachedRecordsTogether([address], ([held]) => {
+    if (!context.active() || !stands() || !held?.value?.dynamic_catalog_supported) return null;
+    return [revise(held.value)];
   });
 
   /** models.list, answered by a session whose greeting still stands. */
@@ -98,11 +115,16 @@ export function createModelCatalog(context, {
     for (;;) {
       const asking = await whenGreeted(() => {
         asked = true;
-        return context.rpc("models.list");
+        const dynamic = dynamicCatalogAdvertised(context.adapter?.capabilities);
+        const sent = dynamic ? context.rpc("models.list", { include_dynamic: true }) : context.rpc("models.list");
+        return sent.then((value) => catalogReply(value, dynamic));
       });
       if (!asking) throw new Error("the machine cannot be asked for its catalog");
-      const answer = await asking.sent.catch((error) => {
-        if (asking.stands()) throw error;
+      const answer = await asking.sent.catch(async (error) => {
+        if (asking.stands()) {
+          await reviseDynamic(asking.stands, (value) => ({ ...value, dynamic_catalog_stale: true })).catch(() => {});
+          if (asking.stands()) throw error;
+        }
       });
       if (asking.stands()) return { answer, stands: asking.stands };
     }
@@ -130,18 +152,21 @@ export function createModelCatalog(context, {
 
   /** One ask for everyone who wants one now. An answer in flight when the
    *  catalog moved may be the old one, so it is asked for again after it. */
-  const readQuietly = async () => {
+  const readLatest = async () => {
+    let failure;
     do {
       again = false;
-      await read().catch(() => {});
+      failure = null;
+      try { await read(); } catch (error) { failure = error; }
     } while (again && canAsk());
+    if (failure) throw failure;
     return held || EMPTY_CATALOG;
   };
 
-  const askOnce = () => {
+  const askOnce = (quiet = true) => {
     if (!canAsk()) return Promise.resolve(held || EMPTY_CATALOG);
-    if (!asking) asking = readQuietly().finally(() => { asking = null; });
-    return asking;
+    if (!asking) asking = readLatest().finally(() => { asking = null; });
+    return quiet ? asking.catch(() => held || EMPTY_CATALOG) : asking;
   };
 
   const askAgain = () => {
@@ -149,7 +174,15 @@ export function createModelCatalog(context, {
     if (asking) again = true;
     else void askOnce();
   };
-  catalogsByDevice.set(context.deviceId, askAgain);
+  const catalogService = {
+    changed: askAgain,
+    retry() {
+      wanted = true;
+      if (!canAsk()) return null;
+      return askOnce(false);
+    },
+  };
+  catalogsByDevice.set(context.deviceId, catalogService);
 
   return {
     /** This device's catalog, asked for once. */
@@ -167,7 +200,9 @@ export function createModelCatalog(context, {
      *  catalog reports, so what was held is out of date. Refuses out loud —
      *  the page that asked is the one that can say the refresh did not land. */
     refreshModelCatalog() {
-      return read();
+      if (!canAsk()) return Promise.reject(new Error("the machine cannot be asked for its catalog"));
+      if (asking) again = true;
+      return askOnce(false);
     },
     /** The model picker opened over what is held: check behind it, at most
      *  once a minute. A machine that cannot be asked is asked when it greets,
@@ -181,17 +216,26 @@ export function createModelCatalog(context, {
     /** The machine's bridge has greeted: ask it now if any surface has wanted
      *  its catalog. One asked before may have restarted since, and what it
      *  pushed meanwhile was never heard. */
-    answering() {
-      if (!wanted) return;
-      owed = true;
-      void askOnce();
+    answering(stands = canAsk) {
+      const refresh = () => {
+        if (!wanted || !stands()) return;
+        owed = true;
+        void askOnce();
+      };
+      if (dynamicCatalogAdvertised(context.adapter?.capabilities)) refresh();
+      else void reviseDynamic(stands, (value) => catalogReply(value, false)).then((withdrawn) => {
+        // A legacy read can have started before the cache withdrawal. If
+        // the write overtakes its result, arrange a read after this one.
+        if (withdrawn && asking) again = true;
+        refresh();
+      }, refresh);
     },
     onModelCatalogChanged(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     disposeModelCatalog() {
-      if (catalogsByDevice.get(context.deviceId) === askAgain) catalogsByDevice.delete(context.deviceId);
+      if (catalogsByDevice.get(context.deviceId) === catalogService) catalogsByDevice.delete(context.deviceId);
       record.dispose();
       arrivals.dispose();
       listeners.clear();

@@ -7060,6 +7060,24 @@ startup. See the
 [dynamic catalog security checklist](planning/v2/Dynamic%20Model%20Catalog%20Security%20Checklist.md)
 for the publication bounds and evidence.
 
+The browser and native desktop map the typed opt-in for `models.list` to
+the fixed Accept value on `GET /v1/models` without a body. The device context
+stores the authorized projection with its ordinary model catalog. A failed
+refresh keeps the last list and marks it stale. A current greeting without
+the capability withdraws the extension from cache, even if the legacy
+request has yet to answer. Live selection writes and retained project
+creation writes check the current greeting before dispatch.
+
+Chat, creation, defaults, and role and task forms reuse the same dynamic
+model control. It groups exact IDs by upstream provider, filters by label
+or ID, and remembers up to five recent choices per device and harness.
+An explicit saved ID stays visible through discovery changes. Only a
+complete, ready, fresh list confirms a missing model. Optional
+`dropped_models` (zero when omitted) leaves a missing choice unconfirmed.
+Matched models still offer their own effort levels. Known sign-out,
+unavailability and catalog overflow have their own messages. The app displays
+`pi_rpc` as Pi and `pi` as Pi TUI.
+
 ### Messages to agents
 
 A post owns its acceptance receipt and any secret binding through the same

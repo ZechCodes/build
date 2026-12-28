@@ -1,12 +1,12 @@
 {
-  "sourceTask": 697,
-  "sourceCommit": "1da34a29d3ccb4ecb5d9fd3ab930190b1419ebc3",
+  "sourceTask": 2042,
+  "sourceCommit": "20dae95c3702c20bb866f46437b03d6c7c921d87",
   "sourcePath": "fixtures/api/http/resource-manifest.json",
-  "sha256": "1bf05c30000ec916c3d847e31f97c3564ed498112977e7eb577af022c053b764",
+  "sha256": "998f111a11a6e2e3c59d9b9b728d43a6aa410bf4c1f3c24ab7d409e118be62d6",
   "predecessor": {
-    "sourceTask": 689,
-    "sourceCommit": "256f72722d5de6a48461a800f537d64fb3f2a2a6",
-    "sha256": "f08c8d54800f71d062a0b463d67285a43b9cfdd310f0b773c455529b55fd017a"
+    "sourceTask": 697,
+    "sourceCommit": "1da34a29d3ccb4ecb5d9fd3ab930190b1419ebc3",
+    "sha256": "1bf05c30000ec916c3d847e31f97c3564ed498112977e7eb577af022c053b764"
   },
-  "scope": "#697 adds the optional project deletion preview. Earlier bridges still open without it."
+  "scope": "#2042 adds the optional voice service query for authorized Openings."
 }

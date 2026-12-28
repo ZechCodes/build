@@ -172,7 +172,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     const everyAlert = alertsOnDevices(deviceIds);
     paintAppIcon(appIconCount({ rows, deviceIds, totalUnread: result.totalUnread }));
     publishInboxAttentionCount(result.totalUnread, everyAlert);
-    publishUnreadConversations(result.unreadConversations, everyAlert);
+    publishUnreadConversations(result.unreadConversations, alertsAtPlaces(result.unreadRows.map(alertPlace)));
     header.paint({ list, visible, face, workspace, activeCount: activeFilterCount(filters),
       menu: { devices: deviceChoices(projects, devices, filters.deviceIds), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;

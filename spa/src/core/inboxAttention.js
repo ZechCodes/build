@@ -1,7 +1,6 @@
 // The inbox view owns the meaning of its counts; whoever shows one owns how it
 // appears. These small channels keep those two jobs separate without making a
-// reader inspect painted rows. Beside its number each says the open alerts of
-// every device, because "?" and "!" stand before a number (core/attentionBubble.js).
+// reader inspect painted rows.
 
 import { NO_ALERTS } from "./attentionBubble.js";
 
@@ -24,10 +23,10 @@ function createCountChannel() {
   };
 }
 
-/** Unread messages, shown on the shell's Inbox opener while the rail is away. */
+/** Unread messages and all devices' alerts on the shell's Inbox opener. */
 export const { publish: publishInboxAttentionCount, subscribe: subscribeInboxAttentionCount } = createCountChannel();
 
-/** Agents and tasks with unread messages, each once (core/backBadge.js). */
+/** Waiting Inbox entries and the distinct alerts on those entries (core/backBadge.js). */
 export const {
   publish: publishUnreadConversations, subscribe: subscribeUnreadConversations, current: unreadConversations,
 } = createCountChannel();

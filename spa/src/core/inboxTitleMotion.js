@@ -61,19 +61,30 @@ function roll(title, groupings, timing, done) {
     // A press can reverse the roll while the finish event is queued.
     if (first.playState === "finished") settle();
   };
-  return { settle, reverse: () => animations.forEach(animation => animation.reverse()) };
+  function reverse() {
+    // At time zero reverse() would jump to the other end of the timeline.
+    const target = first.playbackRate > 0 ? 0 : timing.duration;
+    if (first.currentTime === target) return settle();
+    for (const animation of animations) animation.reverse();
+  }
+  return { settle, reverse };
+}
+
+function rollDuration(title) {
+  if (!title.animate || title.checkVisibility?.() === false) return 0;
+  return 2 * motionMs("panel", title.ownerDocument);
 }
 
 export function createInboxTitleMotion(title, groupings) {
-  const label = title.firstElementChild;
+  const label = title.querySelector(".inbox-title-word");
   let running = null;
   return (face, switching) => {
     const word = groupings[face].title;
     const previous = label.textContent;
     if (word === previous) return;
     label.textContent = word;
-    const duration = switching && previous ? 2 * motionMs("panel", title.ownerDocument) : 0;
-    if (!duration || !title.animate || title.checkVisibility?.() === false) {
+    const duration = switching && previous ? rollDuration(title) : 0;
+    if (!duration) {
       running?.settle();
     } else if (running) {
       running.reverse();

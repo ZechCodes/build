@@ -125,3 +125,19 @@ it("plays the return trip backwards and settles if reduced motion changes mid-ro
     expect(await title(page).locator("[aria-hidden]").count()).toBe(0);
   }, { width: 1440, height: 820 });
 });
+
+it("does not rewind to the far end for a second press before the first frame", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountGroupedInbox(page, basePath, false);
+    await groupInboxBy(page, "projects");
+    await title(page).evaluate(el => {
+      for (const animation of el.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = 0;
+      }
+    });
+    await groupInboxBy(page, "inbox");
+    expect(await count(page)).toBe(0);
+    expect(await title(page).innerText()).toBe("Inbox");
+  }, { width: 1440, height: 820 });
+});

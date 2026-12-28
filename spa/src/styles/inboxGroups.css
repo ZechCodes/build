@@ -21,7 +21,7 @@
 /* The plain word sizes and names the heading even while the two rows roll.
    Leave room for the descender and the soft edge at the top and bottom. */
 .inbox-title:has(.inbox-title-roll) { position:relative; overflow:clip; overflow-clip-margin:4px; }
-.inbox-title:has(.inbox-title-roll) > :first-child { opacity:0; }
+.inbox-title-word:not(:only-child) { opacity:0; }
 .inbox-title-roll { position:absolute; inset:0; display:grid; pointer-events:none; user-select:none; }
 .inbox-title-roll > span { grid-area:1/1; }
 .inbox-title-roll [data-letter] { display:inline-block; }

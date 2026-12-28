@@ -15,7 +15,7 @@ import { ICON_FILTER } from "./inboxIcons.js";
 import { createInboxTitleMotion } from "./inboxTitleMotion.js";
 import { inboxMotion } from "./inboxMotion.js";
 
-const TITLE = '<h2 class="inbox-title"><span></span></h2>';
+const TITLE = '<h2 class="inbox-title"><span class="inbox-title-word"></span></h2>';
 const GROUPINGS = {
   inbox: { title: "Inbox", label: "Group by status", icon: ICON_INBOX },
   projects: { title: "Projects", label: "Group by project", icon: ICON_FOLDERS },

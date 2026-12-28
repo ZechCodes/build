@@ -33,6 +33,7 @@ function converse(socket) {
   const send = (type, fields) => socket.send(JSON.stringify({ type, ...fields }));
   let turn = 0;
   let reply = null;
+  let heardSamples = 0;
 
   function endReply() {
     if (!reply) return;
@@ -79,11 +80,13 @@ function converse(socket) {
     "session.update": ({ session: wanted }) => send("session.updated", { session: { ...wanted, audio } }),
     "input_audio_buffer.append": (event) => {
       const pcm = Buffer.from(event.audio, "base64");
+      const startMs = Math.floor(heardSamples * 1000 / RATE);
+      heardSamples += pcm.length / 2;
       session.pcm.push(pcm);
       if (loudness(pcm) < HEARD_RMS) return;
       session.heardBlocks += 1;
       if (reply) return;
-      send("input_audio_buffer.speech_started");
+      send("input_audio_buffer.speech_started", { audio_start_ms: startMs });
       send("input_audio_buffer.speech_stopped");
       startReply();
     },

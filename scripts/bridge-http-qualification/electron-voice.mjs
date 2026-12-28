@@ -93,8 +93,12 @@ async function assertUpdateIsSpoken() {
   console.log("PASS the provider spoke an update, and the page refused the change it then tried to make");
 
   await click("[data-voice-action=mute]");
-  await wait(async () => (await provider(0)).toolOutputs.length > 1, "an answer to a call after speech");
-  assert.equal(JSON.parse((await provider(0)).toolOutputs[1]).error, "invalid_arguments");
+  // The looping speech was already going on as the microphone opened, so what is
+  // said in the first second may lack its beginning, and the page refuses it.
+  const answers = async () => (await provider(0)).toolOutputs.slice(1).map((output) => JSON.parse(output).error);
+  const isHalfHeard = (error) => error === "part_not_heard";
+  await wait(async () => !(await answers()).every(isHalfHeard), "an answer to a call after later speech");
+  assert.equal((await answers()).find((error) => !isHalfHeard(error)), "invalid_arguments");
   console.log("PASS the page considered changes again once it heard speech");
 }
 

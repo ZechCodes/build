@@ -70,7 +70,7 @@ it("shows short revision IDs and copies the complete base and head", () => {
   const head = "0123456" + "2".repeat(33);
   const directory = { id: "src", name: "Source", branch: "feature", base: { name: "main", oid: base }, head };
   const root = document.createElement("div");
-  root.innerHTML = reviewDirectoryHtml({ directories: [directory] }, directory, "changes");
+  root.innerHTML = reviewDirectoryHtml({ directories: [directory] }, directory);
   const facts = root.querySelector(".task-review-facts");
   for (const [label, oid] of [["base", base], ["head", head]]) {
     expect(facts.textContent).toContain(oid.slice(0, 7));
@@ -79,7 +79,7 @@ it("shows short revision IDs and copies the complete base and head", () => {
     expect(copy.dataset.copyText).toBe(oid);
   }
   directory.base = { kind: "empty_tree" };
-  root.innerHTML = reviewDirectoryHtml({ directories: [directory] }, directory, "changes");
+  root.innerHTML = reviewDirectoryHtml({ directories: [directory] }, directory);
   expect(root.textContent).toContain("Empty tree");
   expect(root.querySelectorAll(".copy-button")).toHaveLength(1);
 });

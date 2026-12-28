@@ -48,11 +48,12 @@
 /* Reserve room for the comment marker, keeping both numbers and code still. */
 .task-review :is([data-review-comment], [data-review-file-comment]) {
   display: flex; align-items: center; justify-content: flex-end; gap: 3px;
-  width: 100%; min-height: 24px; padding: 0 6px 0 3px; border: 0; border-radius: 4px;
+  width: 100%; min-height: 24px; padding: 0 5px 0 3px; border: 0; border-radius: 4px;
   font: inherit; background: transparent; color: inherit; cursor: pointer;
 }
 .task-review :is([data-review-comment], [data-review-file-comment])::before {
-  content: "+"; opacity: 0; font-weight: 700;
+  content: ""; opacity: 0; width: 13px; height: 13px; flex: none; background: currentColor;
+  mask: url("lucide-static/icons/message-square-plus.svg") center / contain no-repeat;
 }
 .task-review :is([data-review-comment], [data-review-file-comment]):is(:hover, :focus-visible) {
   background: var(--accent); color: var(--panel); outline-offset: -2px;
@@ -72,6 +73,7 @@
 @container (max-width: 300px) {
   .task-review-file-head { gap: 4px; padding: 6px; }
   .task-review-file-head .btn { font-size: 11px; padding-inline: 4px; }
+  .task-review-file-head [data-review-viewed] { margin-left: 0; }
   .task-review-file-status { padding-inline: 4px; }
 }
 @media (max-width: 640px) {

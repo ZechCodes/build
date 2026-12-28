@@ -5,7 +5,7 @@ import { wipeCache } from "../src/core/localCache.js";
 import { rememberReviewSupport, readReviewSupport, canReviewOperation } from "../src/core/taskReviewSupport.js";
 import { capabilitiesOf } from "../src/core/bridgeApi/v1/index.js";
 import { writeReviewRecord } from "../src/core/taskReviewCache.js";
-import { reviewHeadHtml } from "../src/core/taskReviewRender.js";
+import { reviewDirectoryHtml, reviewHeadHtml } from "../src/core/taskReviewRender.js";
 import { mountTaskReviewPage } from "../src/core/taskReviewPage.js";
 
 const scope = { deviceId: "loop", projectId: "p", taskId: "t" };
@@ -63,4 +63,23 @@ it("gates Rejected and Legacy header chips independently of cached metadata", ()
   const legacy = { ...saved, mode: "snapshot" };
   expect(reviewHeadHtml(legacy, revisions[1], support)).toContain("Legacy review");
   expect(reviewHeadHtml(legacy, revisions[1], {})).not.toContain("Legacy review");
+});
+
+it("shows short revision IDs and copies the complete base and head", () => {
+  const base = "abcdef0" + "1".repeat(33);
+  const head = "0123456" + "2".repeat(33);
+  const directory = { id: "src", name: "Source", branch: "feature", base: { name: "main", oid: base }, head };
+  const root = document.createElement("div");
+  root.innerHTML = reviewDirectoryHtml({ directories: [directory] }, directory);
+  const facts = root.querySelector(".task-review-facts");
+  for (const [label, oid] of [["base", base], ["head", head]]) {
+    expect(facts.textContent).toContain(oid.slice(0, 7));
+    expect(facts.textContent).not.toContain(oid);
+    const copy = facts.querySelector(`button[aria-label="Copy ${label} commit ID"]`);
+    expect(copy.dataset.copyText).toBe(oid);
+  }
+  directory.base = { kind: "empty_tree" };
+  root.innerHTML = reviewDirectoryHtml({ directories: [directory] }, directory);
+  expect(root.textContent).toContain("Empty tree");
+  expect(root.querySelectorAll(".copy-button")).toHaveLength(1);
 });

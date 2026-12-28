@@ -1,3 +1,5 @@
+import { commitCopyButtonHtml } from "./copyButton.js";
+import { ICON_GIT_COMMIT, ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
 import { directoryTabsHtml } from "./workspaceDirectoryTabs.js";
 import { hashFromRoute } from "./router.js";
@@ -17,9 +19,9 @@ function workTaskHtml(task, scope) {
   return id ? `<a href="${esc(hashFromRoute({ name: "trackerTask", ...scope, taskId: id }))}">Work task</a>` : "";
 }
 function headerActionsHtml(snapshot, support, isPr) {
-  const reviewer = snapshot && isPr ? '<button class="btn" data-review-reviewer>Choose reviewer</button>' : "";
+  const reviewer = snapshot && isPr ? `<button class="btn" type="button" data-review-reviewer title="Choose reviewer" aria-label="Choose reviewer">${ICON_USER}<span>Choose reviewer</span></button>` : "";
   const refresh = support.get && !isPr ? '<button class="btn" data-review-refresh>Refresh</button>' : "";
-  return `<div data-review-header-actions>${reviewer}${refresh}</div>`;
+  return reviewer + refresh;
 }
 export function reviewHeadHtml(review, snapshot, support, { task = {}, scope = {}, sinceCount = null, showTitle = true } = {}) {
   const picker = snapshot ? snapshotPickerHtml(review, snapshot) : "";
@@ -29,7 +31,11 @@ export function reviewHeadHtml(review, snapshot, support, { task = {}, scope = {
     return review || showTitle ? legacyStatusHtml(review, support) : "";
   }
   const facts = isPr ? reviewBranchesHtml(review, snapshot) + reviewPeopleHtml(review, task, support) + reviewDeliveryHtml(review, support) : completionHtml(review);
-  return `${titleFor(task, showTitle)}<div class="task-review-head">${status}${picker}${sinceCountHtml(sinceCount)}${workTaskHtml(task, scope)}<button class="btn task-review-phone-commits" data-review-commits-open type="button" aria-expanded="false">Commits</button></div><div class="task-review-header-facts">${facts}</div>${headerActionsHtml(snapshot, support, isPr)}`;
+  return `${titleFor(task, showTitle)}
+    <div class="task-review-head">
+      ${status}${picker}${headerActionsHtml(snapshot, support, isPr)}
+      <button class="btn task-review-phone-commits" data-review-commits-open type="button" aria-label="Commits" title="Commits" aria-expanded="false">${ICON_GIT_COMMIT}<span>Commits</span></button>
+    </div><div class="task-review-header-facts">${sinceCountHtml(sinceCount)}${workTaskHtml(task, scope)}${facts}</div>`;
 }
 
 const completionHtml = (review) => review?.completion ? `<p class="task-review-completion">Completed: ${esc(review.completion.description)}</p>` : "";
@@ -38,8 +44,8 @@ const revisionTime = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
-const snapshotPickerHtml = (review, snapshot) => `<label><span class="sr-only">Revision</span><select data-review-snapshot aria-label="Revision">${review.snapshots.map((row) =>
-  `<option value="${esc(row.id)}"${row.id === snapshot.id ? " selected" : ""}>Revision ${row.number} of ${review.snapshots.at(-1).number} · ${esc(revisionTime(row.created_at))}</option>`).join("")}</select></label>`;
+const snapshotPickerHtml = (review, snapshot) => `<label><span class="sr-only">Revision</span><select data-review-snapshot aria-label="Revision"><button type="button"><selectedcontent></selectedcontent></button>${review.snapshots.map((row) =>
+  `<option value="${esc(row.id)}"${row.id === snapshot.id ? " selected" : ""}>Revision ${row.number} of ${review.snapshots.at(-1).number}<span> · ${esc(revisionTime(row.created_at))}</span></option>`).join("")}</select></label>`;
 const shortBranch = (ref = "") => ref.replace(/^refs\/heads\//, "");
 
 export function reviewAuthorLabel(review, task = {}, support = {}) {
@@ -82,11 +88,10 @@ function bindingFactsHtml(binding, snapshot) {
   return `<p>${esc(directory?.name || binding.directory_id)} · <code>${esc(base)} ← ${esc(branch)}</code></p>`;
 }
 
-export function reviewDirectoryHtml(snapshot, directory, view) {
+export function reviewDirectoryHtml(snapshot, directory) {
   if (!directory) return '<p class="sub">No directories in this revision.</p>';
   const tabs = directoryTabsHtml(snapshot.directories.map((row) => ({ sourceId: row.id, label: row.name, current: row.id === directory.id })));
-  const viewTabs = ["changes", "files"].map((name) => `<button type="button" class="btn${view === name ? " primary" : ""}" data-review-view="${name}" aria-pressed="${view === name}">${name === "changes" ? "Changes" : "Files"}</button>`).join("");
-  return `${tabs}<div class="task-review-facts">${directoryFacts(directory)}</div><div class="task-review-views" role="group" aria-label="Directory view">${viewTabs}</div>`;
+  return `${tabs}<div class="task-review-facts">${directoryFacts(directory)}</div>`;
 }
 
 function directoryFacts(directory) {
@@ -97,10 +102,15 @@ function directoryFacts(directory) {
   return `${gitFacts(directory)}${dirty}`;
 }
 
+function commitFact(label, name, oid) {
+  const commit = oid ? `<code title="${esc(oid)}">${esc(oid.slice(0, 7))}</code>${commitCopyButtonHtml(label.toLowerCase(), oid)}` : "";
+  return `<div class="task-review-ref"><span>${label}</span>${commit}<code>${esc(name)}</code></div>`;
+}
+
 function gitFacts(directory) {
   const base = directory.base;
-  const baseName = base?.name || (base?.kind === "empty_tree" ? "Empty tree" : "Base");
-  return `<p>${esc(directory.branch || "Detached HEAD")} · Base ${esc(baseName)} <code>${esc(base?.oid || "")}</code> → Head <code>${esc(directory.head || "")}</code></p>`;
+  const baseName = base?.name || (base?.kind === "empty_tree" ? "Empty tree" : "");
+  return commitFact("Base", baseName, base?.oid) + commitFact("Head", directory.branch || "Detached HEAD", directory.head);
 }
 
 /** Only the user's opinion establishes their comparison baseline. */

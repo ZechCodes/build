@@ -303,9 +303,10 @@ position.
 The task composer uses the chat input surface. It stays at the bottom of the
 reading column and lifts above the phone keyboard. An empty field sits inline
 with Attach and Comment. When the reader enters text, the field expands above
-the controls and scrolls internally past 40% of the visible viewport. When the
-review header offers verdicts, the bar mirrors its Approve action and puts the
-other verdicts in an upward-opening menu on phones.
+the controls and scrolls internally past 40% of the visible viewport. Desktop reviews group
+the verdicts in the header. On phones the composer bar shows Approve and
+puts the other verdicts in an upward-opening menu. Each layout has one
+visible place to decide.
 
 On a finished task, the same composer shows why comments are off. Change
 status opens Task info. Closed reviews offer Reopen review when available,

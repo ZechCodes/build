@@ -1,6 +1,7 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
 import time
 
+from began import Began
 from cut_off import begins_anew
 from far import Far, marked, users
 from lag import USUAL
@@ -26,7 +27,7 @@ def in_line(words): return " ".join(word.text for word in words)
 class Hearing:
     def __init__(self, ears):
         self.ears, self.near, self.peak = ears, Near(), 0.0   # `peak`: how loud the last request was.
-        self.far = Far(self.near)
+        self.far, self.starts = Far(self.near), Began()
         self.said, self.partial, self.ended = [], [], False   # The words since the last request was taken, each with whether it is from further off.
         self.unfinished, self.resumed = ("", 0.0), ""         # A sentence that broke off and when, and the same once more words have come.
         self.heard, self.spent = [], 0                        # Parakeet's words since its last end mark, and how many of them are taken.
@@ -67,9 +68,15 @@ class Hearing:
     @property
     def milliseconds(self): return self.bytes // 48
 
+    @property
+    def began(self):
+        """The earliest that the words which have just come can have begun, in milliseconds of sound."""
+        return self.starts.before(self.milliseconds - 1000 * self.ears.behind)
+
     def on_sound(self, sound, alone=True):
         """Passes the sound on. `alone`: voice isn't talking. True when the user has just muted, or so it seems."""
         self.bytes += len(sound)
+        self.starts.hear(sound, self.milliseconds)
         closed = self.falls_silent(sound)
         passed, ago = self.near.hear(sound, alone)
         self.far.hear(alone)

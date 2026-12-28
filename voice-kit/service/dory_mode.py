@@ -432,7 +432,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         talking = bool(text) and not (r and r.open and r.raw == text) and not D.ASIDE.fullmatch(text) and not self.is_echo(text)
         if talking == self.talking: return
         if talking and not (r and r.open): self.look()
-        self.talking, at = talking, max(1, self.hearing.milliseconds - 500)
+        self.talking, at = talking, self.hearing.began if talking else max(1, self.hearing.milliseconds - 500)
         self.start(self.line.tell({"type": f"input_audio_buffer.speech_{'started' if talking else 'stopped'}", f"audio_{'start' if talking else 'end'}_ms": at}))
 
     def talked_over(self, text):

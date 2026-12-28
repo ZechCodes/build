@@ -784,6 +784,7 @@ class DoryModeTest(Conversation):
         await asyncio.sleep(.5)
         self.assertEqual((self.changes(), self.helpers.spoken, len(self.helpers.read)), ([], [D.MISSED], 1))
         self.assertEqual(self.facts("fell_behind"), [{"seconds": 5.5, "dropped": True}])
+        for _ in range(30): await self.mode.from_app(SOFT)
         await self.hear("Tell Paper Mill to run the tests.", True)
         await self.until(self.changes)
 

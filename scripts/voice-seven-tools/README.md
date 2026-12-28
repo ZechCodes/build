@@ -59,8 +59,8 @@ message or change waits for 1.6 seconds of quiet. Muting, or letting go of a but
 when a phone's filter gives pure silence in the middle of a sentence. Only a request that stops in the middle of a phrase ("tell
 Mira to") is dropped, without a sound, because the app plays its own on every mute. `CUT_OFF` in `chime.py` turns on two soft
 falling notes, for an app that doesn't. Two rising notes say once, at the start, that the user can talk. If Parakeet falls more
-than 5 seconds behind, what it missed is dropped along with the request it belonged to, and Dory asks for it again; the
-conversation ends if it hasn't caught up 10 seconds later. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how
+than 5 seconds behind, what it missed is dropped along with the request it belonged to, and Dory asks for it again. Nothing
+said before that question is used, however late its words come. The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a reply stop it, but "mm-hm" doesn't, and Dory is told how
 much was heard. If nothing has been heard after a while, Dory says what it is doing. If Parakeet, Dory or the voice stops working,
 the conversation ends. Choosing the mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one
 frees it.

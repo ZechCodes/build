@@ -80,6 +80,16 @@ class Voices(unittest.TestCase):
         for block in tone(.012, 20): self.near.hear(block, alone=False)
         self.is_heard(tone(.012, 2))
 
+    def test_what_is_held_back_can_be_forgotten(self):
+        for forgotten in (False, True):
+            with self.subTest(forgotten=forgotten):
+                self.near = N.Near()
+                self.request(.08)
+                self.through(tone(.012, 20))
+                if forgotten: self.near.forget_held()
+                theirs = tone(.012, 1)[0]
+                self.assertEqual(theirs in self.through(tone(.08, 1)), not forgotten)
+
     def test_what_was_held_back_is_counted_for_the_log(self):
         self.request(.08)
         self.through(tone(.012, 17))

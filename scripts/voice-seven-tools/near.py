@@ -99,6 +99,11 @@ class Near:
         self.kept.clear()
         return by_itself, ALONE * BLOCK / 48_000
 
+    def forget_held(self):
+        """What is held back now isn't given out any more."""
+        self.kept.clear()
+        self.quiet, self.top = 0, 0.0
+
     def remember(self, now):
         self.silent = self.silent + 1 if now < SOUND else 0
         if self.silent >= PAUSE: self.before.clear()

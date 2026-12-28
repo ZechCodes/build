@@ -218,5 +218,18 @@ class FrontTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["why"] for e in self.log() if e["event"] == "ended"], ["mode_failed"])
         self.assertNotIn("words", (self.root / "state/log.jsonl").read_text())
 
+    async def test_a_full_disk_neither_ends_a_conversation_nor_keeps_the_next_one_out(self):
+        await self.choose("dory")
+        await self.front.starting["dory"]
+        self.front.note.close()
+        self.front.note = program.Log("/dev/full")
+        for _ in range(2):
+            async with self.talk() as ws:
+                for _ in range(200): self.front.note("tried")
+                await ws.send_json({"type": "hello"})
+                self.assertEqual(await ws.receive_json(), {"type": "hello"})
+            await asyncio.sleep(.1)
+        self.assertFalse(self.front.talking)
+
 
 if __name__ == "__main__": unittest.main()

@@ -151,7 +151,11 @@ class Hearing:
             self.began.go_on()
 
     def ask_again(self):
-        """Voice asks the user to say all of it again."""
+        """Voice asks the user to say all of it again. Nothing from before this moment is used, also if its words are still to come."""
+        self.near.forget_held()
+        self.ears.start_again()
+        self.take()
+        self.lost, self.heard, self.spent = False, [], 0
         self.began.ask_again(self.milliseconds, self.passed / SECOND)
 
     def give_up(self):

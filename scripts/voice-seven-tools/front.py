@@ -19,6 +19,7 @@ A mode that works alone talks to the bridge itself, without EdgeIn. In place of 
 conversation, and only one conversation is held at a time.
 """
 import argparse, asyncio, importlib, json, logging, os, re, signal, sys, time
+from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -50,7 +51,8 @@ LARGEST = 1 << 20  # The bridge itself allows 256 KB.
 
 
 class Log:
-    """One JSON line per event. Only numbers, yes/no and short plain words are let through."""
+    """One JSON line per event. Only numbers, yes/no and short plain words are let through. What can't be written is left out: a full disk
+    neither ends a conversation nor keeps it from ending."""
 
     PLAIN = re.compile(r"[A-Za-z0-9_.:-]{0,64}")
 
@@ -64,9 +66,10 @@ class Log:
             if value is None or isinstance(value, (bool, int, float)) or isinstance(value, str) and self.PLAIN.fullmatch(value):
                 kept[key] = value
             else: kept[key] = "(left out)"
-        self.file.write(json.dumps(kept) + "\n")
+        with suppress(OSError): self.file.write(json.dumps(kept) + "\n")
 
-    def close(self): self.file.close()
+    def close(self):
+        with suppress(OSError): self.file.close()
 
 
 class Choice:

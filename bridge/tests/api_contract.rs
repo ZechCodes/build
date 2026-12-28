@@ -3711,6 +3711,8 @@ fn comment_readers_are_the_only_3_79_addition() {
     assert_eq!(string_set(&released, "capabilities"), expected);
     let hello = read_json(&fixtures_root().join("v1/session.hello.json"));
     assert_eq!(hello["comment_reads"]["since"], "3.79.0");
+    // The base greeting stayed unchanged until single-alert snoozes in 3.84.
+    expected.extend(["alerts.snooze".to_string(), "alerts.unsnooze".to_string()]);
     assert_eq!(string_set(&hello["result"], "capabilities"), expected);
     let detail = read_json(&fixtures_root().join("v1/tasks.secretDetail.json"));
     let readers = &detail["result"]["timeline"][1]["readers"];

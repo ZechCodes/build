@@ -43,8 +43,8 @@ class Words(unittest.TestCase):
         self.assertEqual(how_it_went([], [], [a]), "I haven't sent that to anyone yet.")
 
     def test_what_is_promised(self):
-        for sentence, what in {"Frame robot is idle, so I'll ask it to help.": "send", "I will now tell both.": "send", "Let me check their details.": "do", "I'm going to open it.": "do"}.items(): self.assertEqual(promises(sentence), what, sentence)
-        for sentence in ("I'll let you know.", "I'll tell you when it's done.", "Say who it's for and I'll send it.", "If you like, I'll ask it.", "I'll send it once you approve it.", "Should I ask it?", "I'll need to know who.", "It says it will check that."):
+        for sentence in ("Frame robot is idle, so I'll ask it to help.", "I will now tell both.", "Let me ask its project agent what's left.", "I'm going to send that to each of them."): self.assertTrue(promises(sentence), sentence)
+        for sentence in ("I'll let you know.", "I'll tell you when it's done.", "Say who it's for and I'll send it.", "If you like, I'll ask it.", "I'll send it once you approve it.", "Should I ask it?", "Let me ask again with offset 8.", "Let me check their details.", "It says it will tell them."):
             self.assertFalse(promises(sentence), sentence)
 
 
@@ -135,25 +135,22 @@ class InAConversation(Conversation):
     async def test_the_user_isnt_asked_whether_to(self): await self.is_not_asked("Should I send that to each one?")
     async def test_the_user_isnt_asked_which_of_all(self): await self.is_not_asked("Which agent would you like me to tell? Paper Mill, Shop sign or Hourly rain?")
 
-    async def test_a_promise_to_tell_somebody_is_kept(self):
-        self.replies |= {"Which project": SEARCH, "Result of search": "Pear has the most. Let me ask its project agent what's left.", "called no tool": send("Paper Mill")}
+    async def test_a_promise_to_tell_somebody_isnt_taken_for_done(self):
+        self.replies |= {"Which project": SEARCH, "Result of search": "Pear has the most. Let me ask its project agent what's left.", "Yes.": 'send("Paper Mill", "What is left?")'}
         await self.ask("Which project has the most agents working? Ask its project agent what's left.")
-        self.assertEqual((self.told(), self.facts("corrected")), (["Paper Mill"], [{"why": "promised"}]))
-
-    async def test_a_promise_that_isnt_kept_is_taken_back(self):
-        self.replies |= {"Which project": SEARCH, "Result of search": "Pear has the most. Let me ask its project agent what's left.", "called no tool": "I'll ask its project agent."}
-        await self.ask("Which project has the most agents working? Ask its project agent what's left.")
-        self.assertEqual((self.told(), self.helpers.spoken[-1]), ([], "Sorry, nothing was sent."))
+        self.assertEqual((self.told(), self.helpers.spoken[-1], self.count("corrected")), ([], "I haven't sent that yet. Should I?", 0))
+        await self.ask("Yes.")
+        self.assertEqual(self.told(), ["Paper Mill"])
 
     async def test_what_was_done_isnt_done_again(self):
         self.replies |= {"Tell Paper Mill": f"{send('Paper Mill')}\n{SEARCH}", "Result of": "Three are working. I'll let them know."}
         await self.ask("Tell Paper Mill to stop, and look who else is working in Pear.")
-        self.assertEqual((self.told(), self.facts("corrected")), (["Paper Mill"], []))
+        self.assertEqual((self.told(), self.count("unkept")), (["Paper Mill"], 0))
 
     async def test_a_promise_after_a_question_waits_for_the_answer(self):
         self.replies |= {"Which project": SEARCH, "Result of search": "Is it Pear or Plum? I'll ask its project agent."}
         await self.ask("Which project has the most agents working? Ask its project agent what's left.")
-        self.assertEqual(self.facts("corrected"), [])
+        self.assertEqual(self.count("unkept"), 0)
 
     async def test_a_question_that_may_be_needed_is_asked(self):
         for request, question in {"Tell all agents on the footer in Pear to stop.": "Should I send that to all three?", "Tell every agent in Pear to stop.": "Which project do you mean?"}.items():

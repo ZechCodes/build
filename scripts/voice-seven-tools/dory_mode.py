@@ -60,7 +60,7 @@ ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a t
 MOMENT = "One moment."    # Said instead, if Dory names something from its examples or says again what it said last time.
 STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "raw": D.STUCK, "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
 NOBODY_YET = "I haven't sent that to anyone yet. Who should I tell first?"
-NOT_SENT, NOT_FINISHED = "Sorry, nothing was sent.", "Sorry, I couldn't finish that."
+NOT_YET, NOT_FINISHED = "I haven't sent that yet. Should I?", "Sorry, I couldn't finish that."
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
 NOT_THEM = plain({"error": "not_asked", "hint": "Nothing was sent, because the user named someone else. Never pick another agent for them."})
@@ -828,11 +828,14 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         why = not calls and not reply.ours and not self.is_left_alone(r) and self.wrong(r, reply)
         if not why: return False
         if why == "asked_again": return self.leave(r, reply)
-        if why in ("raw", "claimed", "promised") and self.wanted() or why == "claimed" and self.told(r): return False   # What Build says decides.
+        if why in ("raw", "claimed", "unkept") and self.wanted() or why == "claimed" and self.told(r): return False   # What Build says decides.
+        if why == "unkept":     # Not sent now: Dory may have the wrong agent in mind, and the user has just heard which.
+            self.note("unkept")
+            self.say(r, NOT_YET)
+            return False
         if r.corrected:
             if why == "raw" and self.told(r): return False
             if why == "unsent" and self.group(r): self.say(r, NOBODY_YET)
-            elif why == "promised" and (left := self.left_undone(r, reply)): self.say(r, NOT_SENT if left == "send" else NOT_FINISHED)
             elif why in STILL_WRONG and (why in reply.held or not reply.sayings): self.say(r, STILL_WRONG[why])
             return False
         self.note("corrected", why=why)
@@ -856,13 +859,13 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         text = reply.message["content"]
         asks = text.endswith("?") or bool(question_in(reply.sayings))   # Another reply would only ask again.
         if self.wants_message(r) and not r.sends and not r.back and not asks: return "unsent"
-        if self.left_undone(r, reply): return "promised"
+        if self.left_undone(r, reply): return "unkept"
         if r.tried: return None
         if reply.sayings and len(reply.sayings) < 3 and W.PROMISED.search(text): return "promised"
         return "unopened" if D.OPENS.match(r.text) and not asks else None
 
     def left_undone(self, r, reply):
-        """Does it end with "I'll tell them.", though nothing was done? The user would think that it was."""
+        """Does it end with "I'll tell them.", though nothing was sent? The user would think that it was."""
         return reply.sayings and not question_in(reply.sayings) and not self.did_change(r) and D.promises(reply.sayings[-1].text)
 
     def not_to_say(self, r, sentence):

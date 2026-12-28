@@ -11,16 +11,20 @@ const replies = {
   5: { role: "agent", body },
 };
 
-function scrollIntoMessage(row, distance) {
+async function scrollIntoMessage(row, distance) {
   const scroller = row.closest(".rail-body");
   scroller.scrollTop += row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + distance;
+  await new Promise(requestAnimationFrame);
 }
 
 function checkHead(row) {
   const box = (el) => el.getBoundingClientRect();
   const bar = document.querySelector("[data-floating-panels-bar]");
   const edge = Math.max(box(document.querySelector(".rail-head")).bottom, box(row.closest(".rail-body")).top);
-  const head = box(row.querySelector(".thread-speaker"));
+  const speaker = row.querySelector(".thread-speaker");
+  const head = box(speaker);
+  const fill = getComputedStyle(speaker, "::before");
+  const panel = getComputedStyle(document.querySelector(".rail-head"));
   const parts = [...row.querySelectorAll(".chat-avatar, .chat-author, .chat-time, .message-copy svg:first-child, .message-reply svg")];
   const controls = parts.map((part) => {
     const rect = box(part);
@@ -28,7 +32,10 @@ function checkHead(row) {
     const hit = document.elementFromPoint(x, y);
     return { offset: y - edge, visible: (part.closest("button") || part).contains(hit) };
   });
-  return { controls, gap: head.top - edge, clearance: bar.offsetHeight ? box(bar).top - head.bottom : null };
+  return {
+    controls, gap: head.top - edge, clearance: bar.offsetHeight ? box(bar).top - head.bottom : null,
+    seamless: fill.backgroundColor === panel.backgroundColor && fill.backdropFilter === "none",
+  };
 }
 
 for (const { layout, size } of LAYOUTS) {
@@ -44,7 +51,8 @@ for (const { layout, size } of LAYOUTS) {
       expect(await page.locator(".rail-project-agents-update").isVisible()).toBe(layout === "phone");
       await page.locator("#rail-body").dispatchEvent("wheel");
       const expectPinned = async (row, count) => {
-        const { controls, gap, clearance } = await row.evaluate(checkHead);
+        const { controls, gap, clearance, seamless } = await row.evaluate(checkHead);
+        expect(seamless, "solid panel fill").toBe(true);
         expect(Math.abs(gap), "speaker touches the panel").toBeLessThan(1);
         if (clearance !== null) expect(clearance, "pill below the speaker").toBeGreaterThanOrEqual(0);
         expect(controls).toHaveLength(count);
@@ -59,6 +67,7 @@ for (const { layout, size } of LAYOUTS) {
       await agent.evaluate(scrollIntoMessage, 360);
       await expectPinned(agent, 5);
 
+      const reading = await agent.boundingBox();
       // Activity appears over the same transcript, then expands and closes.
       await page.evaluate(async () => {
         const { cache } = window.__layoutModules;
@@ -72,6 +81,7 @@ for (const { layout, size } of LAYOUTS) {
         if (await pill.getAttribute("aria-expanded") !== String(expanded)) await pill.click();
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         await expectPinned(agent, 5);
+        expect(await agent.boundingBox()).toEqual(reading);
         if (expanded) {
           await page.locator("#rail-body").evaluate(el => {
             window.__landed = new Promise(done => el.addEventListener("scrollend", () => done(), { once: true }));

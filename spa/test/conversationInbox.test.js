@@ -80,7 +80,7 @@ it("moves an active row into Unread without opening the group", () => {
   update({ feed, activeKey });
   feed.items[0].agents[1].unread_count = 1;
   update({ feed, activeKey });
-  expect(headingFor("unread").getAttribute("aria-label")).toBe("Unread, 3 conversations");
+  expect(headingFor("unread").getAttribute("aria-label")).toBe("Unread, 3 conversations, 4 unread");
   expect(headingFor("unread").getAttribute("aria-expanded")).toBe("false");
 });
 

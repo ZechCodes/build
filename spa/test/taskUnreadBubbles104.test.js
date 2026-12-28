@@ -27,10 +27,10 @@ function dashboard(one, over = {}) {
 
 describe("the list", () => {
   it("puts the bubble on line one, after the title", () => {
-    const row = parse(taskRowHtml(watched, context())).querySelector(".task-row");
-    const lineOne = [...row.querySelector(".task-row-open").children].map((one) => one.classList[0]);
-    expect(lineOne.slice(-2)).toEqual(["task-title", "badge"]);
-    expect(row.querySelector(".task-row-open .task-unread").textContent).toBe("3");
+    const line = parse(taskRowHtml(watched, context())).querySelector(".task-row-open");
+    const parts = [...line.children].map((one) => one.classList[0]);
+    expect(parts.slice(-2)).toEqual(["task-title", "task-row-attention"]);
+    expect(line.querySelector(".task-row-attention > attention-pill.task-unread").textContent).toBe("3");
   });
 
   it("wears none for an unwatched task", () => {

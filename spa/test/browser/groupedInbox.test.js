@@ -579,10 +579,13 @@ it("keeps collapsed groups in reach, the reader's place and focus when the expan
       record.value.items[0].agents[2].unread_count = 5;
       await cache.writeCached(key, record.value);
     });
-    await list.locator("#group-unread .conversation-row").nth(3).waitFor({ state: "attached", timeout: 4000 });
+    const pill = list.locator("#group-unread .conversation-row").filter({ hasText: "Drafts" }).locator("attention-pill");
+    await expect.poll(() => pill.textContent(), { timeout: 4000 }).toBe("5");
     const after = await heading("working").boundingBox();
     expect(Math.abs(after.y - before.y)).toBeLessThan(1);
-    expect(await scroll.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0);
+    // The new count can animate inside its pill without moving the Inbox.
+    expect(await pill.evaluate(node => node.closest(".inbox-scroll").getAnimations({ subtree: true })
+      .filter(({ effect }) => !node.contains(effect.target)).length)).toBe(0);
     await heading("idle").focus();
     await page.keyboard.press("ArrowUp");
     expect(await list.locator("#group-working .conversation-row button[data-conversation-key]").last().evaluate(el => document.activeElement === el)).toBe(true);

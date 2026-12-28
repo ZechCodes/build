@@ -8,7 +8,7 @@ import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
 import { notifyError, notifySuccess, notifyUnsettled } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
-import { createVoiceContext, openWhileSpeaking, tasksOpenWhileSpeaking, voiceDeviceName } from "./context.js";
+import { createVoiceContext, onlyProject, openWhileSpeaking, tasksOpenWhileSpeaking, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
 import { displayText } from "./displayText.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
@@ -19,7 +19,7 @@ import { wholeRequest } from "./requestText.js";
 import { createVoicePolicy } from "./policy.js";
 import { stopSummary } from "./stopSummary.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
-import { pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
+import { isIssued, pointedKinds, resolveVoiceTarget, sameVoiceTarget, saysNumber, voiceTargetRefusal } from "./resolve.js";
 import { statusChangePlan } from "./statusChange.js";
 import { notifyStatusChange } from "./statusChangeResult.js";
 import { startingMap } from "./startingMap.js";
@@ -48,6 +48,9 @@ const OPEN_CHANGED = Object.freeze({ agents: "open_chat_changed", projects: "ope
 
 const cover = (kind, info) => info.unloaded[kind].length === 0 && (kind !== "tasks" || info.projectsWithoutTasks === 0);
 
+/** Where a name is looked for unless the caller says otherwise. */
+const ANYWHERE = Object.freeze({ within: () => true, orOpen: false, live: false });
+
 const allowedDevice = (row, info) => info.devices.some(({ id }) => id === row.target.deviceId);
 
 function selectRows(info, kinds, remembered) {
@@ -75,18 +78,20 @@ async function directoryFor(held) {
   const named = { places: namesOf("projects", "devices"), rooms: namesOf("environments", "workspaces") };
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
 
+  const openAmong = (kinds, usable) => kinds.map((kind) => onScreen[kind]).find((row) => row && usable(row));
+
   /** `orOpen` lets a request that names nothing, or says "this project", mean
    * what is open on screen. `live` leaves archived projects out. `within` keeps
-   * only rows in a place already named. */
-  function resolve(value, kinds, { within = () => true, orOpen = false, live = false } = {}) {
+   * only rows in a place already named. `complete` says whether the app holds
+   * every row it could be, where the caller knows better than the whole list. */
+  function resolve(value, kinds, options) {
+    const { within, orOpen, live, complete } = { ...ANYWHERE, complete: kinds.every((kind) => cover(kind, info)), ...options };
     const usable = (row) => within(row) && !(live && row.target.archived);
     const pointed = value ? pointedKinds(value, kinds) : kinds;
     const rows = selectRows(info, kinds, remembered).filter(usable);
     const possible = orOpen && pointed.length === 1 && unsure[pointed[0]];
     if (possible) return { code: OPEN_CHANGED[pointed[0]], kinds, rows, choices: possible.filter(usable) };
-    const shown = orOpen ? onScreen : {};
-    const open = pointed.map((kind) => shown[kind]).find((row) => row && usable(row));
-    const complete = kinds.every((kind) => cover(kind, info));
+    const open = orOpen ? openAmong(pointed, usable) : undefined;
     const found = resolveVoiceTarget(value, { rows, ...named, kinds, complete, ids, open, pointing: pointed.length > 0 });
     return { ...found, kinds, rows };
   }
@@ -130,6 +135,9 @@ async function directoryFor(held) {
   return { ...info, ...requests, onScreen, unsure, openTasks: tasksOpenWhileSpeaking(info.sources, openSince), currentTasks,
     /** The same, from what the app holds once more was read. */
     again: () => directoryFor(held),
+    onlyProject: onlyProject(info, openSince),
+    isId: (value) => isIssued(value, ids),
+    saysNumber: (row, value) => saysNumber(row, value, named),
     scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open",
@@ -157,7 +165,7 @@ function report(plan, result) {
   } else if (result.status === "filed") {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
   } else if (result.status === "status_changed") {
-    notifyStatusChange(plan.target, result);
+    notifyStatusChange(plan.target, result, plan.outcomes);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {
     notifyError(OUTCOME_UNKNOWN, plan.target);
   } else if (resultText[result.status] && plan.reportDone !== false) {

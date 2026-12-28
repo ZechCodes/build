@@ -30,27 +30,37 @@ function overall(counts, tasks) {
   return counts.unknown ? LATE_CHANGE.status : ALREADY_THERE;
 }
 
-const reasonsOf = (tasks) => [...new Set(tasks.map(({ reason }) => reason).filter(Boolean))].slice(0, 2).join(" ");
+/** The reasons there were. One in the device's own words may name a task, and
+ * then `general` is there to be said instead. */
+const reasonsOf = (tasks, mayName) => [...new Set(tasks.map(({ reason, general }) => (mayName ? reason : general ?? reason)).filter(Boolean))]
+  .slice(0, 2).join(" ");
+
+const NAMES_LEFT_OUT = "Which tasks is left out, because voice may not look things up without asking just now.";
 
 /** The answer for a finished change, as long as its room allows: how many ended
- * which way, then which. `tasks` are `{ task, outcome, reason }`. */
-export function statusAnswer(tasks, { to, project }) {
+ * which way and, where voice `mayName` them, which. `tasks` are
+ * `{ task, outcome, reason, general }`. */
+export function statusAnswer(tasks, { to, project, mayName }) {
   const counts = summaryOf(tasks);
+  const reasons = reasonsOf(tasks, mayName);
   if (counts.failed && !counts.unknown && !tasks.some(isChange)) {
-    return () => ({ ...refused("status_not_changed", reasonsOf(tasks)), ...counts });
+    return () => ({ ...refused("status_not_changed", reasons), ...counts });
   }
   const told = tasks.map(({ task, outcome, reason }) => ({ task, outcome, ...(reason && { reason }) }))
     .toSorted((left, right) => TOLD_FIRST.indexOf(left.outcome) - TOLD_FIRST.indexOf(right.outcome));
   const status = overall(counts, tasks);
-  return (limit) => mostThatFit(told, (shown) => ({ status, ...(status === LATE_CHANGE.status && { hint: LATE_CHANGE.hint }), to, project, ...counts, tasks: shown,
+  const ended = { status, ...(status === LATE_CHANGE.status && { hint: LATE_CHANGE.hint }), to, project, ...counts };
+  if (!mayName) return () => ({ ...ended, ...(reasons && { reason: reasons }), note: NAMES_LEFT_OUT });
+  return (limit) => mostThatFit(told, (shown) => ({ ...ended, tasks: shown,
     ...(shown.length < told.length && { note: `${told.length - shown.length} more not shown.` }) }), limit);
 }
 
 const line = ({ task, outcome, reason }) =>
   `${task}: ${outcome === UNKNOWN ? "outcome unknown, check before asking again." : reason}`;
 
-/** Says how a change ended. Only the user can check what Build could not. */
-export function notifyStatusChange(target, { to, changed, failed, unknown, tasks }) {
+/** Says how a change ended, with every task's name, as it is only shown. Only the
+ * user can check what Build could not. */
+export function notifyStatusChange(target, { to, changed, failed, unknown }, tasks) {
   const missed = failed + unknown;
   if (!missed) return notifySuccess(`Changed ${taskCount(changed)} to ${to} · ${target}`);
   const shown = tasks.filter(({ outcome }) => outcome === FAILED || outcome === UNKNOWN).slice(0, NOTICE_TASKS);

@@ -39,6 +39,7 @@ async function seed({ permission, device, count }) {
     if (method === "project.list") return { projects: [project] };
     if (method === "workspace.list") return { workspaces: [] };
     if (method === "tasks.list") return { tasks: structuredClone(tasks), columns };
+    if (method === "tasks.get") return { task: structuredClone(tasks.find(({ id }) => id === params.task_id)), timeline: [] };
     if (method !== "tasks.update") throw Object.assign(new Error("Not on this device"), { error_code: "unavailable" });
     window.moves.push([params.task_id, params.status]);
     const held = tasks.find(({ id }) => id === params.task_id);

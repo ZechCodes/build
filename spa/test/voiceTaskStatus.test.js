@@ -55,6 +55,12 @@ function board(tasks = TASKS, { pageSize = 100 } = {}) {
     Object.assign(detail.task, movedTaskFields(status));
     return { task: structuredClone(detail.task) };
   };
+  server.lookups = [];
+  server.operations["tasks.lookup"] = async ({ project_id, number }) => {
+    server.lookups.push(number);
+    const task = [...server.tasks.values()].map((detail) => detail.task).find((row) => row.project_id === project_id && row.number === number) ?? null;
+    return { project_id, number, basis: "basis", identities: {}, task: structuredClone(task) };
+  };
   return server;
 }
 
@@ -91,6 +97,13 @@ const shownTasks = (found) => [...found.querySelectorAll(".voice-status-changes 
 /** A connection that failed carries no reply. A refusal is one. */
 const cutOff = () => Object.assign(new Error("The connection ended."), { uncertain: true });
 const refusedByBuild = (message) => Object.assign(new Error(message), { error_code: "conflict", bridgeRefusal: true });
+
+/** A second project, whose tasks the app has not loaded. */
+const addOrchard = () => voiceFeed().projects.push({ ...voiceFeed().projects[0], key: `${deviceId}:orchard`,
+  projectKey: deviceKey(deviceId, "orchard"), id: "orchard", projectId: "orchard", name: "Orchard" });
+const PEAR = { number: 21, title: "Prune the pear", status: "backlog", project_id: "orchard" };
+const holdOrchard = (...tasks) => writeTasksRecord(deviceId, "orchard",
+  { tasks: tasks.map((over) => wireTask({ id: `task-${over.number}`, project_id: "orchard", ...over })), columns: COLUMNS });
 
 beforeEach(() => { giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ben")); });
 
@@ -152,8 +165,8 @@ it.each([
   ["an unknown new status", { to: "Parked", status: "Backlog", agent: "Ana" }, "unknown_status", /"to"/u],
   ["an unknown task", { to: "Closed", task: "Tame the lion" }, "no_exact_match", /No task has that name/u],
   ["nothing that fits", { to: "Closed", status: "In review", agent: "Ana" }, "no_task_fits", /no In review tasks of Ana in Build Relay/u],
-  ["a task someone else has", { to: "Closed", task: "#4", agent: "Ana" }, "task_is_not_that", /#4 Sweep the path/u],
-  ["a task in another status", { to: "Closed", task: "#4", status: "In review" }, "task_is_not_that", /#4 Sweep the path/u],
+  ["a task someone else has", { to: "Closed", task: "#4", agent: "Ana" }, "task_is_not_that", /not what was asked for/u],
+  ["a task in another status", { to: "Closed", task: "#4", status: "In review" }, "task_is_not_that", /not what was asked for/u],
   ["\"it\", with a task open", { to: "Closed", task: "it" }, "missing_target", /which task/u],
 ])("refuses %s, and says which part", async (_, args, error, hint) => {
   const server = board();
@@ -288,8 +301,7 @@ it.each([
 });
 
 it("reads a project whose tasks were never loaded", async () => {
-  voiceFeed().projects.push({ ...voiceFeed().projects[0], key: `${deviceId}:orchard`, projectKey: deviceKey(deviceId, "orchard"),
-    id: "orchard", projectId: "orchard", name: "Orchard" });
+  addOrchard();
   const server = board([...TASKS, { number: 21, title: "Prune the pear", status: "backlog", project_id: "orchard" }]);
   const change = await voice(server, { held: only(1, 2, 3, 4, 5, 6) });
   expect(await change({ ...ANYONES, project: "Orchard" })).toMatchObject({ status: "status_changed", project: "Orchard", changed: 1 });
@@ -367,9 +379,9 @@ it("changes nothing when the tasks can't be read again after approval", async ()
   const change = await voice(server, { permission: "ask" });
   const answer = change(ALL_OF_ANA);
   await dialog(".voice-action-preview");
-  server.operations["tasks.list"] = async () => { throw cutOff(); };
+  server.operations["tasks.lookup"] = async () => { throw cutOff(); };
   await press("[data-voice-choice]");
-  expect(await answer).toMatchObject({ error: "status_not_changed", hint: expect.stringMatching(/could not read the tasks/u) });
+  expect(await answer).toMatchObject({ error: "status_not_changed", hint: expect.stringMatching(/could not read it/u) });
   expect(server.moves).toEqual([]);
 });
 
@@ -478,6 +490,9 @@ function slowMove(server, number) {
   return { arrived: arrived.promise, go: go.resolve };
 }
 
+/** The other three of the first four, while one is held up. */
+const restOfFirstGroup = (server) => vi.waitFor(() => expect(server.moves).toHaveLength(3));
+
 /** Loses the answer to every change of these tasks, and counts what was sent. */
 function loseAnswers(server, ...numbers) {
   const move = server.operations["tasks.update"];
@@ -493,14 +508,16 @@ function loseAnswers(server, ...numbers) {
 const SIX = Array.from({ length: 6 }, (_, index) => ({ number: index + 1, title: `Bed ${index + 1}`, status: "backlog" }));
 const NOBODYS = { to: "Closed", status: "Backlog", agent: "nobody", project: "Build Relay" };
 
-it("reads the list again before a later group when the last read is old", async () => {
+it("reads only the tasks of a later group again when what it knows is old", async () => {
   const server = board(SIX);
   const { arrived, go } = slowMove(server, 6);
   const change = await voice(server);
   const answer = change(NOBODYS);
   await arrived;
+  await restOfFirstGroup(server);
   changeOnBridge(server, 1, { status: "in_progress" });
   server.pages.length = 0;
+  server.lookups.length = 0;
   const now = performance.now.bind(performance);
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_100);
   try {
@@ -508,21 +525,23 @@ it("reads the list again before a later group when the last read is old", async 
     expect(await answer).toMatchObject({ changed: 5, failed: 1, tasks: [{ task: "#1 Bed 1", outcome: "failed" }, {}, {}, {}, {}, {}] });
   } finally { clock.mockRestore(); }
   expect(movedTasks(server)).toEqual([2, 3, 4, 5, 6]);
-  expect(server.pages).toEqual(["first"]);
+  expect(server.lookups.toSorted()).toEqual([1, 2]);
+  expect(server.pages).toEqual([]);
 });
 
-it("sends no later group when the list can't be read again", async () => {
+it("sends no later task that can't be read again", async () => {
   const server = board(SIX);
   const { arrived, go } = slowMove(server, 6);
   const change = await voice(server);
   const answer = change(NOBODYS);
   await arrived;
-  server.operations["tasks.list"] = async () => { throw cutOff(); };
+  await restOfFirstGroup(server);
+  server.operations["tasks.lookup"] = async () => { throw cutOff(); };
   const now = performance.now.bind(performance);
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_100);
   try {
     go();
-    expect(await answer).toMatchObject({ changed: 4, failed: 2, tasks: [{ reason: expect.stringMatching(/could not read the tasks/u) }, {}, {}, {}, {}, {}] });
+    expect(await answer).toMatchObject({ changed: 4, failed: 2, tasks: [{ reason: expect.stringMatching(/could not read it/u) }, {}, {}, {}, {}, {}] });
   } finally { clock.mockRestore(); }
   expect(movedTasks(server)).toEqual([3, 4, 5, 6]);
 });
@@ -688,21 +707,21 @@ function olderBoard({ onReopen = () => {} } = {}) {
 
 it.each([
   ["Build refused the rest", refusedByBuild("Not now."), { status: "status_changed", changed: 0, failed: 1, unknown: 0 }, /reopened and is now in Backlog, but was not moved to In progress\. Not now\./u],
-  ["the last answer was lost", cutOff(), { status: "unknown", changed: 0, failed: 0, unknown: 1 }, undefined],
+  ["the last answer was lost", cutOff(), { status: "unknown", changed: 0, failed: 0, unknown: 1 }, /reopened.*not known/u],
 ])("says how far a reopened task got when %s", async (_, error, counts, reason) => {
   const server = olderBoard();
   server.operations["tasks.update"] = async () => { throw error; };
   const change = await voice(server);
   const answer = await change({ to: "In progress", task: "#1" });
   expect(answer).toMatchObject(counts);
-  expect(answer.tasks[0].reason).toEqual(reason && expect.stringMatching(reason));
+  expect(answer.tasks[0].reason).toMatch(reason);
 });
 
 it("says that a task was reopened when voice stopped before it was moved", async () => {
   let live = true;
   const run = await inOneRequest(olderBoard({ onReopen: () => { live = false; } }));
   const answer = await run({ to: "In progress", task: "#1" }, { isCurrent: () => live });
-  expect(answer).toMatchObject({ failed: 1, unknown: 0, tasks: [{ outcome: "failed", reason: expect.stringMatching(/reopened and is now in Backlog/u) }] });
+  expect(answer).toMatchObject({ failed: 1, unknown: 0, reason: expect.stringMatching(/reopened and is now in Backlog/u) });
 });
 
 it("knows nothing of a change that Build answered with nothing", async () => {
@@ -715,9 +734,203 @@ it("knows nothing of a change that Build answered with nothing", async () => {
 it.each([["Ben", 0], ["Ana", 1]])("finds #1 for %s only when they have it", async (agent, count) => {
   const server = board();
   const call = await listed(server);
-  server.operations["tasks.lookup"] = async ({ project_id, number }) =>
-    ({ project_id, number, basis: "basis", identities: {}, task: server.tasks.get(`task-${number}`).task });
   const { rows, note } = await call({ query: "#1", agent, project: "Build Relay" });
   expect(rows).toHaveLength(count);
   if (!count) expect(note).toMatch(/#1 is not one of the tasks of Ben/u);
+});
+
+/* ---- which project a task is looked for in ---- */
+
+it.each(["Other", "#2"])("asks which project %s is in when none is open", async (task) => {
+  addOrchard();
+  const server = board([{ number: 1, title: "Oil the hinges", status: "backlog" }, { number: 2, title: "Other", status: "backlog" }]);
+  const change = await voice(server);
+  await holdOrchard({ number: 21, title: "Prune the pear" });
+  expect(await change({ to: "Done", task })).toMatchObject({ error: "missing_target", hint: expect.stringMatching(/which project/u),
+    choices: [{ name: "Build Relay" }, { name: "Orchard" }] });
+  expect(server.moves).toEqual([]);
+});
+
+it.each([["#2", 1], ["Paint the fence", 1], ["#21", 0], ["Prune the pear", 0]])("looks for %s in the project on screen only", async (task, changed) => {
+  addOrchard();
+  const server = board([...TASKS, PEAR]);
+  const change = await voice(server, { held: only(1, 2, 3, 4, 5, 6) });
+  await holdOrchard(PEAR);
+  openPage(6);
+  const answer = await change({ to: "Done", task });
+  if (changed) expect(answer).toMatchObject({ changed });
+  else expect(answer).toMatchObject({ error: "task_not_in_open_project", hint: expect.stringMatching(/which project/u) });
+  expect(server.moves).toHaveLength(changed);
+});
+
+it("asks which task when another project has one of that title, but not for a number", async () => {
+  addOrchard();
+  const server = board();
+  const change = await voice(server);
+  await holdOrchard({ number: 2, title: "Sweep the path" });
+  openPage(6);
+  const answer = await change({ to: "Done", task: "Sweep the path" });
+  expect(answer).toMatchObject({ error: "ambiguous", choices: [{}, {}] });
+  expect(server.moves).toEqual([]);
+  expect(await change({ to: "Done", task: "Sweep the path", project: "Build Relay" })).toMatchObject({ changed: 1 });
+  expect(await change({ to: "Done", task: "#2" })).toMatchObject({ changed: 1 });
+  expect(movedTasks(server)).toEqual([2, 4]);
+});
+
+it("needs only the named project's tasks", async () => {
+  addOrchard();
+  const server = board([...TASKS, PEAR]);
+  const change = await voice(server, { held: only(2) });
+  expect(await change({ to: "Done", task: "#2", project: "Build Relay" })).toMatchObject({ changed: 1 });
+  expect(await change({ to: "Done", task: "#21", project: "Orchard" })).toMatchObject({ changed: 1 });
+  expect(movedTasks(server)).toEqual([2, 21]);
+});
+
+it("never takes its one visible project for the one on a device that voice can't see", async () => {
+  voiceFeed().projects.push({ ...voiceFeed().projects[0], key: "away:orchard", projectKey: deviceKey("away", "orchard"),
+    deviceId: "away", id: "orchard", projectId: "orchard", name: "Orchard" });
+  const server = board();
+  const change = await voice(server);
+  App.route = { name: "project", deviceId: "away", projectId: "orchard" };
+  window.dispatchEvent(new Event("hashchange"));
+  expect(await change({ to: "Done", task: "#2" })).toMatchObject({ error: "missing_target" });
+  expect(server.moves).toEqual([]);
+});
+
+/* ---- numbers and titles ---- */
+
+it.each(["99", "99.", "9-9", "The 99", "Task 99", "#99."])("never takes #99 for the title \"%s\"", async (title) => {
+  const server = board([{ number: 1, title, status: "backlog" }]);
+  const change = await voice(server);
+  for (const task of ["#99", "task #99", "#99 in Build Relay"]) {
+    expect((await change({ to: "Done", task })).error).toBe("no_exact_match");
+  }
+  expect(server.moves).toEqual([]);
+});
+
+it.each([["its title", "Oil the hinges", []], ["its title and project", "Oil the hinges in Build Relay", []], ["its number", "#1", [1]]])(
+  "under Always, when a task named by %s is renamed just before it is sent", async (_, task, sent) => {
+    const server = board();
+    const run = await inOneRequest(server);
+    const call = { name: "change_task_status", id: "call_x", arguments: { to: "Done", task }, spokenSince: performance.now() };
+    await run.limits.run(call, (request) => run.handler({ ...call, request: { ...request, async change(...rest) {
+      changeOnBridge(server, 1, { title: "Oil the door" });
+      await holdTasks(server);
+      return request.change(...rest);
+    } } }, steadyCall()));
+    expect(movedTasks(server)).toEqual(sent);
+  });
+
+/* ---- what an answer may name ---- */
+
+const PRIVATE = [{ number: 1, title: "Private title", status: "backlog", assignee: heldBy(ANA) },
+  { number: 2, title: "Private fence", status: "backlog", assignee: heldBy(ANA) },
+  { number: 3, title: "Private review", status: "in_review", assignee: heldBy(ANA), review_summary: { task_id: "task-3", mode: "pull_request", status: "open" } }];
+const OF_ANA = { status: "Backlog", agent: "Ana", project: "Build Relay" };
+
+it.each(["ask", "never"].flatMap((lookup) => [
+  ["Backlog to Backlog", { ...OF_ANA, to: "Backlog" }],
+  ["a task someone else has", { task: "#1", agent: "Ben", to: "Done" }],
+  ["a task that is there already", { task: "#1", to: "Backlog" }],
+  ["a pull request", { task: "#3", to: "Done" }],
+  ["a title that nothing has", { task: "Private titel", to: "Done" }],
+  ["a description that nothing fits", { ...OF_ANA, status: "In progress", to: "Done" }],
+  ["tasks that are changed", { ...OF_ANA, to: "Done" }],
+  ["tasks that Build refuses", { ...OF_ANA, to: "Closed" }],
+].flatMap(([what, args]) => ["ask", "always"].map((permission) => [lookup, permission, what, args]))))(
+  "with lookups on %s and changes on %s, names no task for %s", async (lookup, permission, _, args) => {
+    const server = board(PRIVATE);
+    const move = server.operations["tasks.update"];
+    server.operations["tasks.update"] = async (params) => {
+      if (params.status === "closed") throw refusedByBuild("Private title has open work.");
+      return move(params);
+    };
+    const change = await voice(server, { permission });
+    voiceSettings().permissions.lookup = lookup;
+    const answer = change(args);
+    const approved = permission === "ask" && await Promise.race([answer.then(() => null), dialog("[data-voice-choice]")]);
+    if (approved) approved.click();
+    const said = await answer;
+    expect(JSON.stringify(said)).not.toMatch(/private/iu);
+    expect(said.error ?? said.status).toBeTruthy();
+  });
+
+/* ---- one task's own read ---- */
+
+it("leaves the one task alone whose own read takes too long after approval", async () => {
+  const server = board();
+  const lookup = server.operations["tasks.lookup"];
+  server.operations["tasks.lookup"] = async (params) => (params.number === 2 ? new Promise(() => {}) : lookup(params));
+  const change = await voice(server, { permission: "ask" });
+  const answer = change(ALL_OF_ANA);
+  await dialog(".voice-action-preview");
+  server.pages.length = 0;
+  const approvedAt = performance.now();
+  await press("[data-voice-choice]");
+  const said = await answer;
+  // Far less than the 12 seconds that the whole request has.
+  expect(performance.now() - approvedAt).toBeLessThan(6_000);
+  expect(said).toMatchObject({ changed: 1, failed: 1,
+    tasks: [{ task: "#2 Paint the fence", outcome: "failed", reason: expect.stringMatching(/could not read it/u) }, {}] });
+  expect(movedTasks(server)).toEqual([1]);
+  expect(server.pages).toEqual([]);
+});
+
+it("counts a read's age from when it began", async () => {
+  const server = board();
+  const lookup = server.operations["tasks.lookup"];
+  const now = performance.now.bind(performance);
+  let clock;
+  server.operations["tasks.lookup"] = async (params) => {
+    const answer = await lookup(params);
+    clock ??= vi.spyOn(performance, "now").mockImplementation(() => now() + 2_100);
+    return answer;
+  };
+  const change = await voice(server, { permission: "ask" });
+  const answer = change({ to: "Closed", task: "#1" });
+  await press("[data-voice-choice]");
+  try { expect(await answer).toMatchObject({ error: "status_not_changed", hint: expect.stringMatching(/could not read it/u) }); }
+  finally { clock.mockRestore(); }
+  expect(server.moves).toEqual([]);
+});
+
+it("reads the whole task on a bridge that can't look one up", async () => {
+  const server = Object.assign(board(), { without: ["tasks.lookup"] });
+  const change = await voice(server, { permission: "ask" });
+  const answer = change(ALL_OF_ANA);
+  await dialog(".voice-action-preview");
+  changeOnBridge(server, 1, { status: "in_progress" });
+  await press("[data-voice-choice]");
+  expect(await answer).toMatchObject({ changed: 1, failed: 1 });
+  expect(movedTasks(server)).toEqual([2]);
+  expect(server.lookups).toEqual([]);
+});
+
+/* ---- a task that has to be reopened first ---- */
+
+it("claims no reopening that Build did not confirm, and stops there", async () => {
+  const server = olderBoard();
+  server.operations["tasks.reopen"] = async () => null;
+  const update = vi.fn(async () => { throw refusedByBuild("Not now."); });
+  server.operations["tasks.update"] = update;
+  const answer = await (await voice(server))({ to: "In progress", task: "#1" });
+  expect(answer).toMatchObject({ status: "unknown", unknown: 1 });
+  expect(JSON.stringify(answer)).not.toMatch(/reopened/u);
+  expect(update).not.toHaveBeenCalled();
+});
+
+it("says that Build left a task closed when reopening changed nothing", async () => {
+  const server = olderBoard();
+  server.operations["tasks.reopen"] = async ({ task_id: id }) => ({ task: structuredClone(server.tasks.get(id).task) });
+  const answer = await (await voice(server))({ to: "In progress", task: "#1" });
+  expect(answer).toMatchObject({ error: "status_not_changed", hint: expect.stringMatching(/left it in Closed/u) });
+  expect(server.moves).toEqual([]);
+});
+
+it("keeps that a task was reopened when the move then changes nothing", async () => {
+  const server = olderBoard();
+  server.operations["tasks.update"] = async ({ task_id: id }) => ({ task: structuredClone(server.tasks.get(id).task) });
+  const answer = await (await voice(server))({ to: "In progress", task: "#1" });
+  expect(answer).toMatchObject({ status: "status_changed", changed: 0, failed: 1,
+    tasks: [{ reason: expect.stringMatching(/reopened and is now in Backlog, but was not moved to In progress/u) }] });
 });

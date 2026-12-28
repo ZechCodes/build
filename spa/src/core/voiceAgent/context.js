@@ -177,6 +177,14 @@ export function openWhileSpeaking(sources, openSince) {
   return { open, unsure };
 }
 
+/** The user's only project, which is the one they mean without naming it. There
+ * is none when Build knows, or may not know, of another one. */
+export function onlyProject({ sources, hidden, unloaded }, { projects: { keys } }) {
+  const [project, ...others] = sources.projects.filter(({ target }) => !target.archived);
+  const mayBeOther = others.length > 0 || hidden || unloaded.projects.length > 0;
+  return project && !mayBeOther && keys.every((key) => key === projectKeyOf(project.target)) ? project : null;
+}
+
 /** The tasks "this task" could mean once another was opened while the user
  * spoke, and otherwise nothing. */
 export const tasksOpenWhileSpeaking = (sources, { tasks: { changed, keys } }) =>

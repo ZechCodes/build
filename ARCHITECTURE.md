@@ -2081,26 +2081,42 @@ without a description. A saved draft or an unknown result
 names them as `project` and `device`, because nothing is known to be filed.
 
 `change_task_status` moves one `task`, or every task of a project that fits a
-`status` and an `agent`. The model gives only that description. `statusChange.js`
-works out the tasks, so the model can't add one. It first reads the project's
-whole list from its device (`wholeTaskList.js`), because the cached list may be
-old or hold only some of the tasks. When that read fails, nothing is changed.
-All parts of a description are needed (`project` may be left out with a single agent),
-because one left out would fit more tasks than the user meant. A model whose user
-really named none says `unfinished` or `anyone`. Under Ask one dialog lists every
-task with its status now. `taskMoves.js` decides for each task, just before it is
-sent, whether it may still be sent. It reads the list again when the last read is
-over two seconds old, and always after an approval. A task is left alone when it
-no longer fits what the user said, or when it was approved and its title or
-status is no longer the one shown. Tasks go through the board's own move
-(`taskStatusMove.js`), four at a time. The request remembers every task it has
-sent to a status, so a repeated or overlapping call sends only the others. One
-with an unknown outcome is tried again only when the user asks again. The answer
-counts them
-as `changed`, `already_there`, `failed` and `unknown`, and names the last two
-first when there isn't room for all. `changed` needs the bridge's answer to show
-the new status. "This task" follows the rule for the open project
-(`open_task_changed`), and "it" never means the task on screen.
+`status` and an `agent`. The model gives only that description.
+`statusChange.js` works out the tasks, so the model can't add one. A number or
+title without a project means the project on screen, or the user's only one.
+Otherwise the user is asked which project, and also when another project has a
+task of that title. "#99" is only ever a task's number. The app then reads that
+project's whole list from its device (`wholeTaskList.js`), because the cached
+list may be old or hold only some of the tasks. When that read fails, nothing is
+changed.
+
+All parts of a description are needed (`project` may be left out with a single
+agent), because one left out would fit more tasks than the user meant. A model
+whose user really named none says `unfinished` or `anyone`. Under Ask one dialog
+lists every task with its status now. `taskMoves.js` decides for each task, just
+before it is sent, whether it may still be sent.
+
+The set of tasks is fixed once the list was read. When that is over two seconds
+old, and always after an approval, each task is read again on its own
+(`tasks.lookup`, or `tasks.get` on an older bridge) and sent straight after. A
+task is left alone when it can't be read within two seconds, when it no longer
+fits what the user said, when it was found by a title it no longer has, or when
+it was approved and its title or status is no longer the one shown. Tasks go
+through the board's own move (`taskStatusMove.js`), four at a time. The request
+remembers every task it has sent to a status, so a repeated or overlapping call
+sends only the others. That call counts a task it waits for as sent, so running
+out of time never reads as nothing done. One with an unknown outcome is tried
+again only when the user asks again.
+
+The answer counts tasks as `changed`, `already_there`, `failed` and `unknown`,
+and names the last two first when there isn't room for all. Tasks are named only
+where voice may look things up without asking. Otherwise the answer has counts
+and general reasons, and never the bridge's own words, which may hold a title.
+`changed` needs the bridge's answer to show the new status. An older bridge
+reopens a closed task first: the move goes on only when its answer shows the
+task open, and the answer still says it was reopened when the move then fails.
+"This task" follows the rule for the open project (`open_task_changed`), and
+"it" never means the task on screen.
 
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
 the start moves only once 500 ms of new speech has been heard, counting pauses

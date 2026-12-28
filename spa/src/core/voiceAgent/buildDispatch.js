@@ -89,6 +89,8 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const current = () => lifetime.isCurrent() && revision() === held;
     const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt };
     const gate = policy(current);
+    /** Whether an answer may name what Build found, by the same rule as `refusalOf`. */
+    owned.mayName = async () => (await gate.dispatch("get_context", () => true)).status === "ran";
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");
     const planNow = () => prepare(call.name, args, initial.settings, owned);

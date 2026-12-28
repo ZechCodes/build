@@ -24,6 +24,7 @@ const CHANGES = {
     server() {
       const server = taskBridge(waitingTask(7, "Retry uploads", []));
       server.moves = [];
+      server.operations["tasks.list"] = async () => ({ tasks: [...server.tasks.values()].map(({ task }) => structuredClone(task)), next_cursor: null });
       server.operations["tasks.update"] = async ({ task_id: id, status }) => {
         server.moves.push(status);
         return { task: { ...structuredClone(server.tasks.get(id).task), status } };

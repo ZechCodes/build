@@ -7,7 +7,7 @@ import { columnsOf, isFinished, taskStatus } from "../trackerModel.js";
 import { SHORT_BYTES, onItsOwn } from "./listAnswers.js";
 import { refused } from "./refusals.js";
 import { repeated } from "./requestLimits.js";
-import { pointedKinds, sameWords } from "./resolve.js";
+import { pointedKinds, sameVoiceTarget, sameWords } from "./resolve.js";
 import { ALREADY_THERE, FAILED, statusAnswer, taskCount } from "./statusChangeResult.js";
 import { agentNamed, isNoOneAgent, isOneOf } from "./taskHolder.js";
 import { LEFT_TO_REVIEW, asShown, earlierMove, mayMove, moveAll, namedTask, statusName } from "./taskMoves.js";
@@ -63,45 +63,81 @@ function projectNamed(value, directory) {
   return found.row ? { project: found.row } : asPlan(directory.refuse(found));
 }
 
-/** The task that `find` finds, as the list just read has it. */
-function foundOnList(find, held, directory) {
-  const found = find(directory);
-  if (!found.row) return asPlan(directory.refuse(found));
-  const entry = held.entries.find(({ task }) => task.id === found.row.target.taskId);
-  if (!entry) return asPlan(refused("task_not_there", { task: found.row.name, project: held.project.name }));
-  return { entry, target: found.row.qualified };
+/** The project that a task's number or title means when none was said: the one
+ * open on screen, or else the user's only one. */
+function projectOpen(directory) {
+  const found = directory.resolve(undefined, ["projects"], { orOpen: true, live: true });
+  const project = found.row ?? (found.code === "missing_target" ? directory.onlyProject : null);
+  return project ? { project } : asPlan(directory.refuse(found));
 }
 
-/** The one task named, and only if everything else said of it is true. It is
- * looked up again once the whole list was read, which may hold others of that
- * name. */
-async function oneTask(args, directory, lifetime) {
-  const { project, refusal } = projectNamed(args.project, directory);
-  if (refusal) return { refusal };
+/** Says that the open project has no such task, and offers those of that name
+ * in others. */
+function notInOpenProject(found, value, directory) {
+  if (directory.onlyProject || found.named) return directory.refuse(found);
+  const { row, named, choices = [] } = directory.resolve(value, ["tasks"], { complete: true });
+  const elsewhere = named ? choices : [row].filter(Boolean);
+  return directory.refuse({ ...found, code: "task_not_in_open_project", choices: elsewhere });
+}
+
+/** The tasks that a title could mean, over every project the app knows, when
+ * those are not just `row`. */
+function sharedTitle(row, value, directory) {
+  const { row: only, choices = [], ...found } = directory.resolve(value, ["tasks"], { complete: true });
+  if (only && sameVoiceTarget(only, row)) return null;
+  const others = [only, ...choices].filter((other) => other && !sameVoiceTarget(other, row));
+  return directory.refuse({ ...found, code: "ambiguous", named: true, choices: [row, ...others] });
+}
+
+/** The task the user named, on the project's list as it was just read. `exact`
+ * is an ID or the task on screen, which is one task whatever it is called. */
+function foundOnList({ task: value, project: named }, { held, exact, orOpen }, directory) {
+  const found = directory.resolve(value, ["tasks"], { orOpen, within: sameProject(held.project.target), complete: true });
+  if (!found.row) return asPlan(named || exact ? directory.refuse(found) : notInOpenProject(found, value, directory));
+  const byTitle = !exact && !directory.saysNumber(found.row, value);
+  const shared = byTitle && !named && sharedTitle(found.row, value, directory);
+  if (shared) return asPlan(shared);
+  const entry = held.entries.find(({ task }) => task.id === found.row.target.taskId);
+  return entry ? { entry, byTitle, target: found.row.qualified } : asPlan(refused("task_not_there", held.project.name));
+}
+
+/** Which project the task is in, and whether the task is already certain. */
+function placeOf(args, directory) {
   // Only "this task" is the one on screen. "It" may be something they spoke of.
   const orOpen = pointedKinds(args.task, ["tasks"]).length > 0;
   if (orOpen && directory.openTasks) {
     return asPlan({ ...refused("open_task_changed"), choices: directory.openTasks.map(directory.describe) });
   }
-  const find = (among) => among.resolve(args.task, ["tasks"], { orOpen, within: project ? sameProject(project.target) : undefined });
-  const saved = find(directory);
-  if (!saved.row && !project) return asPlan(directory.refuse(saved));
-  const { held, refusal: notHeld } = await heldTasks(project ?? saved.row, directory, lifetime);
+  const exact = orOpen || directory.isId(args.task);
+  if (args.project) return { ...projectNamed(args.project, directory), exact, orOpen };
+  if (!exact && !sameWords(args.task, "it")) return { ...projectOpen(directory), exact, orOpen };
+  const found = directory.resolve(args.task, ["tasks"], { orOpen });
+  return found.row ? { project: found.row, exact, orOpen } : asPlan(directory.refuse(found));
+}
+
+/** The one task named, and only if everything else said of it is true. It is
+ * looked up once the whole list of its project was read, which may hold others
+ * of that name. */
+async function oneTask(args, directory, lifetime) {
+  const { project, refusal, ...place } = placeOf(args, directory);
+  if (refusal) return { refusal };
+  const { held, refusal: notHeld } = await heldTasks(project, directory, lifetime);
   if (notHeld) return asPlan(notHeld);
-  const { entry, target, refusal: notThere } = foundOnList(find, held, await directory.again());
+  const { refusal: notThere, target, ...found } = foundOnList(args, { held, ...place }, await directory.again());
   if (notThere) return asPlan(notThere);
-  const { still, refusal: isNot } = saidOfTask(args, entry, held, directory);
-  return isNot ? asPlan(isNot) : { held, fitting: [entry], still, target };
+  const { still, refusal: isNot } = saidOfTask(args, found, held, directory);
+  return isNot ? asPlan(isNot) : { held, fitting: [found.entry], still, target };
 }
 
 /** `{ still }`, which is true while the task is what the user said it was, or a
- * refusal when it isn't. */
-function saidOfTask({ agent: who, status: now }, entry, held, directory) {
+ * refusal when it isn't. One found by its title has to keep that title. */
+function saidOfTask({ agent: who, status: now }, { entry, byTitle }, held, directory) {
   const { agent, refusal: noAgent } = who ? agentNamed(who, directory) : {};
   const { status, refusal: noStatus } = now ? statusNamed(now, held.columns) : {};
   if (noAgent || noStatus) return asPlan(noAgent ?? noStatus);
-  const still = (task) => (!agent || agent.has(assigneeOf({ ...entry, task }))) && (!status || status.has(task));
-  return still(entry.task) ? { still } : asPlan(refused("task_is_not_that", taskTitle(entry.task)));
+  const still = (task) => (!byTitle || taskTitle(task) === taskTitle(entry.task))
+    && (!agent || agent.has(assigneeOf({ ...entry, task }))) && (!status || status.has(task));
+  return still(entry.task) ? { still } : asPlan(refused("task_is_not_that"));
 }
 
 /** Every task that fits the description, in one project. */
@@ -163,15 +199,16 @@ async function changePlan({ held, fitting, still, target }, to, directory, lifet
   const known = [...there.map((entry) => ({ task: namedTask(entry), outcome: ALREADY_THERE })),
     ...review.map((entry) => ({ task: namedTask(entry), outcome: FAILED, reason: LEFT_TO_REVIEW })),
     ...await Promise.all(tried.map(async (entry) => ({ task: namedTask(entry), ...await earlierMove(entry, to, lifetime) })))];
-  const answer = (outcomes) => statusAnswer([...outcomes, ...known], { to: to.name, project: project.name });
+  const answer = async (outcomes) => statusAnswer(outcomes, { to: to.name, project: project.name, mayName: await lifetime.mayName() });
   if (!moving.length) {
-    const ended = answer([])(SHORT_BYTES);
+    const ended = (await answer(known))(SHORT_BYTES);
     return tried.length && !ended.error ? repeated(ended) : ended;
   }
-  const change = { to, still, columns, target: project.target };
-  const executeWith = (how) => async (commit, fit = onItsOwn) =>
-    fit(answer(await moveAll(moving, { ...change, ...how }, { lifetime, account, commit })));
-  return {
+  const executeWith = (how) => async (commit, fit = onItsOwn) => {
+    plan.outcomes = [...await moveAll(moving, { to, still, columns, ...how }, { lifetime, account, commit }), ...known];
+    return fit(await answer(plan.outcomes));
+  };
+  const plan = {
     title: `Change ${taskCount(moving.length)} to ${to.name}`, target,
     confirmLabel: `Change ${taskCount(moving.length)}`,
     statusChanges: moving.map(({ task }) => ({ title: taskTitle(task), from: statusName(taskStatus(task), columns) })),
@@ -179,9 +216,10 @@ async function changePlan({ held, fitting, still, target }, to, directory, lifet
     change: [to.id, project.key, ...moving.map(({ task }) => task.id).toSorted()], inPieces: true,
     revalidate: () => stillAsShown(moving, still, directory),
     execute: executeWith({ list: held.list }),
-    // The user may have taken a while to approve it, so the list is read again.
+    // The user may have taken a while to approve it, so each task is read again.
     executeApproved: executeWith({ approved: true }),
   };
+  return plan;
 }
 
 export async function statusChangePlan(args, directory, lifetime, account) {

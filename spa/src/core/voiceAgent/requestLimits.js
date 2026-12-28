@@ -11,7 +11,7 @@ export const REQUEST_LIMITS = Object.freeze({ refusals: 3, changes: 10, calls: 3
 /** The user answered, or the call was cut short. The model did nothing wrong. */
 const NOT_REFUSED = new Set(["declined", "held", "cancelled", "interrupted", "no_room"]);
 /** The user has to settle these. Asking them once is right; calling again is not. */
-const ASK_THE_USER = new Set(["ambiguous", "open_chat_changed", "open_project_changed", "user_must_ask", "part_not_heard"]);
+const ASK_THE_USER = new Set(["ambiguous", "open_chat_changed", "open_project_changed", "task_not_in_open_project", "user_must_ask", "part_not_heard"]);
 
 const REPEATED = Object.freeze({
   done: "This was already done for this request, so it was not done again.",
@@ -98,19 +98,26 @@ function createRequest() {
     /** Do one piece of a change, unless this request already did. Whoever names
      * the same piece shares how it ended, also while it runs or when nobody
      * knows. Only one that did nothing, by `statusOf`, can be tried again. It
-     * runs with what `ready` gives, and counts from then on. */
-    once(parts, { ready, run, statusOf }) {
+     * runs with what `ready` gives, and counts from then on. `call` is the one
+     * that wants it done. */
+    once(parts, { ready, run, statusOf }, call) {
       const key = keyOf(parts);
       if (!pieces.has(key)) {
-        pieces.set(key, ready.then((given) => counted(run(given), statusOf)).then((value) => {
+        const attempt = ready.then((given) => counted(run(given), statusOf)).then((value) => {
           if (!statusOf(value)) pieces.delete(key);
           return value;
-        }));
+        });
+        pieces.set(key, { attempt, call });
       }
-      return pieces.get(key);
+      return request.earlier(parts, call);
     },
-    /** How a piece that this request already did ended, or nothing. */
-    earlier: (parts) => pieces.get(keyOf(parts)),
+    /** How a piece that this request already did ended, or nothing. While `call`
+     * waits for that, the piece being sent counts for it as well. */
+    earlier(parts, call) {
+      const first = pieces.get(keyOf(parts));
+      if (first && first.call !== call) call.shares(first.call);
+      return first?.attempt;
+    },
     /** Whether the model did something it was told not to, rather than what was asked. */
     refuses({ error, repeated: again }) {
       if (again) return true;

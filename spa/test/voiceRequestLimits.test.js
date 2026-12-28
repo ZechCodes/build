@@ -258,6 +258,36 @@ describe("changes and calls in one request", () => {
   });
 });
 
+describe("a task that two calls of a request change", () => {
+  /** One request, and a way for one of its calls to change a task. */
+  function sharing() {
+    let request;
+    createRequestLimits({ onStop: () => {} }).run({ id: "call_1" }, (current) => { request = current; return read; });
+    const changeTask = (run, call) => request.once(["task-7", "done"], { ready: Promise.resolve(), run, statusOf: ({ status }) => status }, call);
+    return { changeTask, request };
+  }
+
+  it("is changed once, and counts for the second call as whatever the first sent", async () => {
+    const { changeTask, request } = sharing();
+    const [first, second, third] = times(3, () => steadyCall({ shares: vi.fn() }));
+    const run = vi.fn(async () => ({ status: "status_changed" }));
+    expect(await Promise.all([changeTask(run, first), changeTask(run, second)])).toEqual(times(2, () => ({ status: "status_changed" })));
+    await request.earlier(["task-7", "done"], third);
+    expect(run).toHaveBeenCalledOnce();
+    expect(first.shares).not.toHaveBeenCalled();
+    for (const { shares } of [second, third]) expect(shares).toHaveBeenCalledExactlyOnceWith(first);
+  });
+
+  it("is the second call's own to change once the first did nothing", async () => {
+    const { changeTask, request } = sharing();
+    const [first, second] = times(2, () => steadyCall({ shares: vi.fn() }));
+    await changeTask(async () => ({ status: null }), first);
+    expect(request.earlier(["task-7", "done"], second)).toBeUndefined();
+    expect(await changeTask(async () => ({ status: "status_changed" }), second)).toEqual({ status: "status_changed" });
+    expect(second.shares).not.toHaveBeenCalled();
+  });
+});
+
 describe("what the user is told", () => {
   it.each([
     [{ limit: "changes", done: times(10, () => "filed") }, "Voice stopped after filing 10 tasks", /limit of 10 changes/u],

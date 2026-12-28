@@ -34,21 +34,22 @@ function sameName(row, value) {
   return ownNames(row).some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
 }
 
-const NUMBER_ONLY = /^#?(\p{N}+)$/u;
-
-/** Whether "#99" was said and 99 is this task's title, not its number. A number
- * said as one never means a title. */
-function isTitledAsNumber({ kind, name, number }, value) {
-  const [, title] = NUMBER_ONLY.exec(folded(name)) ?? [];
-  return kind === "task" && Boolean(title) && title !== String(number ?? "").replace("#", "")
-    && [...value.matchAll(/(?<![\p{L}\p{M}\p{N}+#])#(\p{N}+)/gu)].some(([, said]) => said === title);
-}
-
 const NOUNS = Object.freeze({ devices: "device", environments: "environment", projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
 
 /** Words that join a name to its place and say nothing about either. */
 const JOINING = new Set(["in", "on", "from", "at", "of", "for", "the"]);
 const COMMON = new Set([...JOINING, ...Object.values(NOUNS)]);
+
+/** Whether "#99" was said and 99 is this task's title, however that is written,
+ * and not its number. A number said as one never means a title. */
+function isTitledAsNumber({ kind, name, number, project, device }, value) {
+  if (kind !== "task") return false;
+  const aside = new Set([...COMMON, "number", ...wordsOf(project), ...wordsOf(device)]);
+  const title = wordsOf(name).filter((word) => !aside.has(word)).join("");
+  return title !== wordsOf(number).join("")
+    && [...value.matchAll(/(?<![\p{L}\p{M}\p{N}+#])#(\p{N}+)/gu)].some(([, said]) => said === title);
+}
+
 const ONE_LETTER = /^\p{L}\p{M}*$/u;
 const TWO_LETTERS = /\p{L}.*\p{L}/u;
 /** Stands where words were taken out, so what was around them never reads as one name. */
@@ -169,6 +170,12 @@ function namedWithPlace(rows, value, { places = [], rooms = [] }) {
   return [...new Set([...fitting, ...alsoMeant, ...saidLonger(rows, fitting, said)])];
 }
 
+/** Whether `value` says the row's number, whatever the row is called. */
+export function saysNumber({ name: _, aliases, exactAliases, ...row }, value, named) {
+  const said = folded(value);
+  return sameName(row, said) || namedWithPlace([row], said, named).length > 0;
+}
+
 /** The most names offered for one that nothing has. */
 const MOST_NEAR = 5;
 /** How much of two names has to be shared for one to be close to the other. */
@@ -200,6 +207,9 @@ export function nearNames(rows, value) {
     .sort((left, right) => right.near - left.near || Boolean(left.row.finished) - Boolean(right.row.finished))
     .slice(0, MOST_NEAR).map(({ row }) => row);
 }
+
+/** Whether `value` is an ID that voice was given, and not a name. */
+export const isIssued = (value, ids) => ids.issued(folded(value));
 
 const POINTING = /^(?:the )?(?:this|current|open|currently open)(?: (\p{L}+))?$/u;
 
@@ -254,6 +264,7 @@ const nextStep = Object.freeze({
   no_exact_match: (noun) => `No ${noun} has that name. Ask which ${noun} they mean, by name.`,
   ambiguous: (noun) => `More than one matches. Ask which ${noun} they mean, by name and place, then use the ID of that choice.`,
   incomplete: (noun) => `Build has not loaded every ${noun} yet. Ask which ${noun} they mean, by name.`,
+  task_not_in_open_project: () => "That task is not in the project open on screen, so nothing was changed. Ask which project it is in, by name.",
   request_unavailable: () => "That task has no open request Build can use.",
   request_not_read: () => "Build could not read what that task is asking just now.",
   request_changed: () => "Nothing was done, because the user has not heard what that task is asking now. Read the request to them, then wait for their answer.",

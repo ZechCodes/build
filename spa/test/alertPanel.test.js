@@ -3,9 +3,10 @@
 // in any order, with a half-written answer kept while the reader moves.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { alertOf, deferred, listed } from "./alertsFixture.js";
+import { task as wireTask } from "./trackerWireFixture.js";
 
 const call = vi.hoisted(() => vi.fn());
-vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), deviceCall: () => call }));
+vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), deviceCall: () => call, verbCall: () => call }));
 
 const { readAlertRecord, rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
 const { resumeAlertWrites } = await import("../src/core/alertActions.js");
@@ -13,6 +14,7 @@ const { alertDrafts } = await import("../src/core/alertDrafts.js");
 const { createAlertPanelSlot } = await import("../src/core/alertPanel.js");
 const { panelAlerts, panelSummary, standOn, stepFrom } = await import("../src/core/alertPanelModel.js");
 const { wantAlert } = await import("../src/core/alertWanted.js");
+const { writeTaskRecord } = await import("../src/core/trackerCache.js");
 
 const AGENT = { kind: "agent", agentId: "agent-1" };
 const TASK = { kind: "task", taskId: "task-1" };
@@ -159,6 +161,33 @@ describe("snoozing in the panel", () => {
     part("fold").click();
     expect(part("snoozed").textContent).toBe("1 snoozed");
     expect(part("fold").getAttribute("aria-label")).toContain("1 update, 1 snoozed");
+  });
+
+  it("unsnoozes the alert and its task separately, using the same primary action", async () => {
+    const snooze = { until: null };
+    const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12 });
+    const alert = free({
+      source: { kind: "task", task_id: task.id, number: task.number },
+      place: { project_id: task.project_id, task_ids: [task.id] },
+    });
+    await writeTaskRecord(deviceId, task.project_id, task.id, { task: { ...task, snooze }, timeline: [] });
+    call.mockImplementation((method) => method === "alerts.unsnooze"
+      ? Promise.resolve({ alert: { ...alert, revision: alert.revision + 1 }, applied: true })
+      : Promise.resolve({ task }));
+    await open([{ ...alert, snooze }], { place: TASK, snooze: true });
+    const control = part("snooze");
+    await vi.waitFor(() => expect(part("unsnooze").textContent).toBe("Unsnooze task"));
+    expect(control.getAttribute("aria-label")).toBe("Unsnooze alert");
+    control.click();
+    await vi.waitFor(() => expect(control.getAttribute("aria-label")).toBe("Unsnooze task"));
+    expect(slot.classList.contains("is-snoozed")).toBe(true);
+    control.click();
+    await vi.waitFor(() => expect(sent()).toEqual([
+      ["alerts.unsnooze", { alert_id: alert.id }],
+      ["tasks.unsnooze", { task_id: task.id }],
+    ]));
+    await vi.waitFor(() => expect(control.textContent.trim()).toBe("Snooze"));
+    expect(slot.classList.contains("is-snoozed")).toBe(false);
   });
 });
 

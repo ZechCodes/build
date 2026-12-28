@@ -1,0 +1,100 @@
+{
+  "format": 1,
+  "readiness": [
+    {
+      "name": "minimal",
+      "status": 200,
+      "body": {
+        "versions": [
+          1
+        ],
+        "features": []
+      }
+    },
+    {
+      "name": "future_offers",
+      "status": 200,
+      "body": {
+        "versions": [
+          1,
+          9
+        ],
+        "features": [
+          "tools",
+          "vendor_future"
+        ],
+        "vendor_metadata": true
+      }
+    },
+    {
+      "name": "starting",
+      "status": 503,
+      "body": {
+        "state": "starting"
+      }
+    },
+    {
+      "name": "busy",
+      "status": 503,
+      "body": {
+        "state": "busy"
+      }
+    },
+    {
+      "name": "unsupported_version",
+      "status": 200,
+      "body": {
+        "versions": [
+          9
+        ],
+        "features": []
+      },
+      "reject": "incompatible"
+    },
+    {
+      "name": "malformed_readiness",
+      "status": 200,
+      "body": {
+        "versions": [
+          1
+        ],
+        "features": "tools"
+      },
+      "reject": "protocol"
+    },
+    {
+      "name": "redirect",
+      "status": 302,
+      "body": {},
+      "reject": "protocol"
+    }
+  ],
+  "requests": [
+    {
+      "name": "unix",
+      "transport": "unix",
+      "host": "127.0.0.1"
+    },
+    {
+      "name": "tcp",
+      "transport": "tcp",
+      "port": 18741,
+      "host": "127.0.0.1:18741"
+    },
+    {
+      "name": "browser_origin",
+      "transport": "tcp",
+      "port": 18741,
+      "host": "127.0.0.1:18741",
+      "origin": "https://example.invalid",
+      "status": 403
+    },
+    {
+      "name": "wrong_host",
+      "transport": "tcp",
+      "port": 18741,
+      "host": "localhost:18741",
+      "status": 400
+    }
+  ]
+}

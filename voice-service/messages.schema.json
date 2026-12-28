@@ -1,0 +1,360 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Build voice service v1 WebSocket message",
+  "oneOf": [
+    {"$ref": "#/$defs/update"},
+    {"$ref": "#/$defs/gate"},
+    {"$ref": "#/$defs/append"},
+    {"$ref": "#/$defs/gap"},
+    {"$ref": "#/$defs/truncate"},
+    {"$ref": "#/$defs/hold"},
+    {"$ref": "#/$defs/cancel"},
+    {"$ref": "#/$defs/result"},
+    {"$ref": "#/$defs/context"},
+    {"$ref": "#/$defs/announcement"},
+    {"$ref": "#/$defs/roundError"},
+    {"$ref": "#/$defs/terminalError"},
+    {"$ref": "#/$defs/created"},
+    {"$ref": "#/$defs/updated"},
+    {"$ref": "#/$defs/speechStarted"},
+    {"$ref": "#/$defs/speechStopped"},
+    {"$ref": "#/$defs/responseCreated"},
+    {"$ref": "#/$defs/delta"},
+    {"$ref": "#/$defs/done"},
+    {"$ref": "#/$defs/stop"},
+    {"$ref": "#/$defs/call"},
+    {"$ref": "#/$defs/withdraw"}
+  ],
+  "$defs": {
+    "sample": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "turn": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"},
+    "toolName": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}(?![\\s\\S])"},
+    "featureOffer": {"type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}(?![\\s\\S])"},
+    "offers": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 64,
+      "items": {"$ref": "#/$defs/featureOffer"},
+      "uniqueItems": true
+    },
+    "selected": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 4,
+      "items": {"enum": ["tools", "context", "announcements", "local_debug"]},
+      "uniqueItems": true
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^([^\u0000-\u001f\u007f-\u009f])+(?![\\s\\S])"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 64,
+      "pattern": "^([^\u0000-\u001f\u007f-\u009f])*(?![\\s\\S])"
+    },
+    "pcm": {"type": "string", "minLength": 4, "maxLength": 5120, "contentEncoding": "base64"},
+    "parameter": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {"enum": ["string", "integer", "boolean"]},
+        "description": {"$ref": "#/$defs/description"}
+      },
+      "additionalProperties": false
+    },
+    "tool": {
+      "type": "object",
+      "required": ["type", "name", "description", "parameters"],
+      "properties": {
+        "type": {"const": "function"},
+        "name": {"$ref": "#/$defs/toolName"},
+        "description": {"$ref": "#/$defs/description"},
+        "parameters": {"type": "object", "required": ["type", "properties", "required", "additionalProperties"], "properties": {"type": {"const": "object"}, "properties": {"type": "object", "propertyNames": {"$ref": "#/$defs/toolName"}, "additionalProperties": {"$ref": "#/$defs/parameter"}, "maxProperties": 12}, "required": {"type": "array", "minItems": 0, "maxItems": 12, "items": {"$ref": "#/$defs/toolName"}, "uniqueItems": true}, "additionalProperties": {"const": false}}, "additionalProperties": false}
+      },
+      "additionalProperties": false
+    },
+    "environment": {
+      "type": "object",
+      "required": ["name", "projects"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "projects": {"type": "array", "minItems": 0, "items": {"$ref": "#/$defs/name"}}
+      },
+      "additionalProperties": false
+    },
+    "device": {
+      "type": "object",
+      "required": ["name", "environments"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "environments": {"type": "array", "minItems": 0, "items": {"$ref": "#/$defs/environment"}},
+        "projects": {"type": "array", "minItems": 0, "items": {"$ref": "#/$defs/name"}}
+      },
+      "additionalProperties": false
+    },
+    "created": {
+      "type": "object",
+      "required": ["type", "version", "features", "format"],
+      "properties": {
+        "type": {"const": "session.created"},
+        "version": {"const": 1},
+        "features": {"$ref": "#/$defs/offers"},
+        "format": {"const": "pcm_s16le_24000_mono"}
+      },
+      "additionalProperties": true
+    },
+    "update": {
+      "type": "object",
+      "required": ["type", "version", "features", "tools"],
+      "properties": {
+        "type": {"const": "session.update"},
+        "version": {"const": 1},
+        "features": {"$ref": "#/$defs/selected"},
+        "tools": {"type": "array", "minItems": 0, "maxItems": 32, "items": {"$ref": "#/$defs/tool"}},
+        "debug_id": {"$ref": "#/$defs/id"}
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {"if": {"properties": {"features": {"contains": {"const": "context"}}}}, "then": {"properties": {"features": {"contains": {"const": "tools"}}}}},
+        {"if": {"properties": {"features": {"contains": {"const": "tools"}}}}, "else": {"properties": {"tools": {"maxItems": 0}}}},
+        {"if": {"properties": {"features": {"contains": {"const": "local_debug"}}}}, "then": {"required": ["debug_id"]}, "else": {"properties": {"debug_id": false}}}
+      ]
+    },
+    "updated": {
+      "type": "object",
+      "required": ["type", "version", "features", "tools"],
+      "properties": {
+        "type": {"const": "session.updated"},
+        "version": {"const": 1},
+        "features": {"$ref": "#/$defs/selected"},
+        "tools": {"type": "array", "minItems": 0, "maxItems": 32, "items": {"$ref": "#/$defs/tool"}},
+        "debug_id": {"$ref": "#/$defs/id"}
+      },
+      "additionalProperties": true,
+      "allOf": [
+        {"if": {"properties": {"features": {"contains": {"const": "context"}}}}, "then": {"properties": {"features": {"contains": {"const": "tools"}}}}},
+        {"if": {"properties": {"features": {"contains": {"const": "tools"}}}}, "else": {"properties": {"tools": {"maxItems": 0}}}},
+        {"if": {"properties": {"features": {"contains": {"const": "local_debug"}}}}, "then": {"required": ["debug_id"]}, "else": {"properties": {"debug_id": false}}}
+      ]
+    },
+    "gate": {
+      "type": "object",
+      "required": ["type", "open"],
+      "properties": {
+        "type": {"const": "input.gate"},
+        "open": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "append": {
+      "type": "object",
+      "required": ["type", "start", "audio"],
+      "properties": {
+        "type": {"const": "input_audio_buffer.append"},
+        "start": {"$ref": "#/$defs/sample"},
+        "audio": {"$ref": "#/$defs/pcm"}
+      },
+      "additionalProperties": true
+    },
+    "gap": {
+      "type": "object",
+      "required": ["type", "at"],
+      "properties": {
+        "type": {"const": "input.gap"},
+        "at": {"$ref": "#/$defs/sample"}
+      },
+      "additionalProperties": true
+    },
+    "speechStarted": {
+      "type": "object",
+      "required": ["type", "start"],
+      "properties": {
+        "type": {"const": "input_audio_buffer.speech_started"},
+        "start": {"$ref": "#/$defs/sample"}
+      },
+      "additionalProperties": true
+    },
+    "speechStopped": {
+      "type": "object",
+      "required": ["type", "end"],
+      "properties": {
+        "type": {"const": "input_audio_buffer.speech_stopped"},
+        "end": {"$ref": "#/$defs/sample"}
+      },
+      "additionalProperties": true
+    },
+    "responseCreated": {
+      "type": "object",
+      "required": ["type", "turn"],
+      "properties": {
+        "type": {"const": "response.created"},
+        "turn": {"$ref": "#/$defs/turn"}
+      },
+      "additionalProperties": true
+    },
+    "delta": {
+      "type": "object",
+      "required": ["type", "turn", "start", "delta"],
+      "properties": {
+        "type": {"const": "response.output_audio.delta"},
+        "turn": {"$ref": "#/$defs/turn"},
+        "start": {"$ref": "#/$defs/sample"},
+        "delta": {"$ref": "#/$defs/pcm"}
+      },
+      "additionalProperties": true
+    },
+    "done": {
+      "type": "object",
+      "required": ["type", "turn", "status"],
+      "properties": {
+        "type": {"const": "response.done"},
+        "turn": {"$ref": "#/$defs/turn"},
+        "status": {"enum": ["completed", "cancelled"]}
+      },
+      "additionalProperties": true
+    },
+    "stop": {
+      "type": "object",
+      "required": ["type", "turn"],
+      "properties": {
+        "type": {"const": "playback.stop"},
+        "turn": {"$ref": "#/$defs/turn"}
+      },
+      "additionalProperties": true
+    },
+    "truncate": {
+      "type": "object",
+      "required": ["type", "turn", "played_samples"],
+      "properties": {
+        "type": {"const": "conversation.item.truncate"},
+        "turn": {"$ref": "#/$defs/turn"},
+        "played_samples": {"$ref": "#/$defs/sample"}
+      },
+      "additionalProperties": true
+    },
+    "hold": {
+      "type": "object",
+      "required": ["type", "held"],
+      "properties": {
+        "type": {"const": "session.hold"},
+        "held": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "cancel": {
+      "type": "object",
+      "required": ["type", "turn"],
+      "properties": {
+        "type": {"const": "response.cancel"},
+        "turn": {"$ref": "#/$defs/turn"}
+      },
+      "additionalProperties": true
+    },
+    "call": {
+      "type": "object",
+      "required": ["type", "turn", "call_id", "name", "arguments"],
+      "properties": {
+        "type": {"const": "response.function_call_arguments.done"},
+        "turn": {"$ref": "#/$defs/turn"},
+        "call_id": {"$ref": "#/$defs/id"},
+        "name": {"$ref": "#/$defs/toolName"},
+        "arguments": {"type": "object"}
+      },
+      "additionalProperties": true
+    },
+    "result": {
+      "type": "object",
+      "required": ["type", "item"],
+      "properties": {
+        "type": {"const": "conversation.item.create"},
+        "item": {"type": "object", "required": ["type", "call_id", "output"], "properties": {"type": {"const": "function_call_output"}, "call_id": {"$ref": "#/$defs/id"}, "output": {"type": "string", "minLength": 1, "maxLength": 4096}}, "additionalProperties": false}
+      },
+      "additionalProperties": true
+    },
+    "withdraw": {
+      "type": "object",
+      "required": ["type", "turn", "call_ids"],
+      "properties": {
+        "type": {"const": "tools.cancel"},
+        "turn": {"$ref": "#/$defs/turn"},
+        "call_ids": {"type": "array", "minItems": 1, "maxItems": 8, "items": {"$ref": "#/$defs/id"}, "uniqueItems": true}
+      },
+      "additionalProperties": true
+    },
+    "context": {
+      "type": "object",
+      "required": ["type", "devices", "complete"],
+      "properties": {
+        "type": {"const": "session.context"},
+        "devices": {"type": "array", "minItems": 0, "items": {"$ref": "#/$defs/device"}},
+        "complete": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "announcement": {
+      "type": "object",
+      "required": ["type", "text"],
+      "properties": {
+        "type": {"const": "announcement"},
+        "text": {"type": "string", "minLength": 1, "maxLength": 512, "pattern": "^([^\u0000-\u001f\u007f-\u009f\u2028\u2029])+(?![\\s\\S])"}
+      },
+      "additionalProperties": true
+    },
+    "roundError": {
+      "type": "object",
+      "required": ["type", "code", "turn"],
+      "properties": {
+        "type": {"const": "error"},
+        "code": {"const": "results_too_long"},
+        "turn": {"$ref": "#/$defs/turn"}
+      },
+      "additionalProperties": true
+    },
+    "terminalError": {
+      "type": "object",
+      "required": ["type", "code"],
+      "properties": {
+        "type": {"const": "error"},
+        "code": {"enum": ["backend_unavailable", "protocol", "slow_connection"]},
+        "turn": false
+      },
+      "additionalProperties": true
+    },
+    "bridge": {
+      "oneOf": [
+        {"$ref": "#/$defs/update"},
+        {"$ref": "#/$defs/gate"},
+        {"$ref": "#/$defs/append"},
+        {"$ref": "#/$defs/gap"},
+        {"$ref": "#/$defs/truncate"},
+        {"$ref": "#/$defs/hold"},
+        {"$ref": "#/$defs/cancel"},
+        {"$ref": "#/$defs/result"},
+        {"$ref": "#/$defs/context"},
+        {"$ref": "#/$defs/announcement"},
+        {"$ref": "#/$defs/terminalError"}
+      ]
+    },
+    "service": {
+      "oneOf": [
+        {"$ref": "#/$defs/created"},
+        {"$ref": "#/$defs/updated"},
+        {"$ref": "#/$defs/speechStarted"},
+        {"$ref": "#/$defs/speechStopped"},
+        {"$ref": "#/$defs/responseCreated"},
+        {"$ref": "#/$defs/delta"},
+        {"$ref": "#/$defs/done"},
+        {"$ref": "#/$defs/stop"},
+        {"$ref": "#/$defs/call"},
+        {"$ref": "#/$defs/withdraw"},
+        {"$ref": "#/$defs/roundError"},
+        {"$ref": "#/$defs/terminalError"}
+      ]
+    }
+  }
+}

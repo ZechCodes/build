@@ -211,11 +211,15 @@
   content: "";
   position: absolute;
   inset: 0;
-  clip-path: inset(var(--diff) 33% 30.45% 16.5%);
+  clip-path: inset(var(--diff) 28.36% 41.09% 18.16%);
   background: white;
 }
-[data-motion] .changes:not([data-manual]) .commented {
-  clip-path: inset(0 0 calc(44% * (1 - var(--comment))) 0);
+[data-motion] .changes:not([data-manual]) .commented picture {
+  /* Reveal below line 18 and below the existing sidebar comment. Keep
+     the capture's white background in place as the new comment opens. */
+  --inline: calc(50.22% + 49.78% * var(--comment));
+  --sidebar: calc(70% + 30% * var(--comment));
+  clip-path: polygon(0 0, 100% 0, 100% var(--sidebar), 72.5% var(--sidebar), 72.5% var(--inline), 0 var(--inline));
 }
 [data-motion] .changes:not([data-manual]) .merged {
   clip-path: circle(calc(100% * var(--merge)) at 46% 54%);
@@ -280,7 +284,8 @@
   [data-motion] .pair { width: min(82vw, 46svh); left: 50%; translate: -50% 0; top: 37svh; }
   [data-motion] .pair p { font-size: min(4.2vw, 2.1svh); background: #ffffffe8; padding: 1em; border-radius: 14px; }
   [data-motion] .changes { width: min(88vw, 39.5svh); }
-  [data-motion] .changes:not([data-manual]) .review::after { clip-path: inset(var(--diff) 2% 21.7% 2%); }
+  [data-motion] .changes:not([data-manual]) .review::after { clip-path: inset(var(--diff) 3.28% 21.14%); }
+  [data-motion] .changes:not([data-manual]) .commented picture { clip-path: inset(0 0 calc(32.37% * (1 - var(--comment))) 0); }
   [data-motion] .changes:not([data-manual]) .merged::after { inset: 42% 4% 43%; }
 }
 

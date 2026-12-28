@@ -7,7 +7,7 @@ import { createHttpRoutes } from "../src/core/httpRoutes.js";
 describe("reviewed REST manifest consumption", () => {
   it("pins the coordinator-released bytes and exact operation IDs", () => {
     const bytes = readFileSync(new URL("../../fixtures/api/http/resource-manifest.json", import.meta.url));
-    expect(createHash("sha256").update(bytes).digest("hex")).toBe("15cb92944b44adb6785c91a5d76677933ff4bd843df52ed4bf7c87c031fec6ae");
+    expect(createHash("sha256").update(bytes).digest("hex")).toBe("7bdb1b98ef25e60356c9f86264405fb1a0425ef958e72b2f124e7edbaa07a436");
     expect(manifest.operations.find(({ method }) => method === "models.list")).toMatchObject({
       operationId: "models_list", contract: { params: "ModelsListParams" },
     });

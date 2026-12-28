@@ -2,7 +2,7 @@
 // open ones, and the answers on their way. Every surface that shows an alert
 // paints from this one record through core/alertStore.js.
 //
-//   { supported, alerts: { [id]: alert }, revision, pending: { [id]: resolve } }
+//   { supported, snoozeSupported, alerts: { [id]: alert }, revision, pending: { [id]: resolve } }
 //
 // The newest resolved copies stay (ENDED_ALERTS_KEPT): a list or push slower than
 // one cannot open its alert again, and its message can say how it ended. `pending` is what this
@@ -16,7 +16,7 @@ import { mergeCachedAtomically, readCached } from "./localCache.js";
 export const alertsAddress = (deviceId) => ({ deviceId, entityId: "", kind: "alerts" });
 
 /** What a device with nothing stored reads as. */
-export const NO_ALERT_RECORD = Object.freeze({ supported: false, alerts: {}, revision: 0, pending: {} });
+export const NO_ALERT_RECORD = Object.freeze({ supported: false, snoozeSupported: false, alerts: {}, revision: 0, pending: {} });
 
 export async function readAlertRecord(deviceId) {
   const stored = (await readCached(alertsAddress(deviceId)))?.value;
@@ -34,10 +34,12 @@ const update = (deviceId, change) => mergeCachedAtomically(alertsAddress(deviceI
 export function rememberAlertSupport(deviceId, capabilities, current = () => true) {
   if (!deviceId) return Promise.resolve(false);
   const supported = capabilities?.alerts?.v1 === true;
+  const snoozeSupported = supported && capabilities.alerts.snooze === true;
   const forgotten = supported ? null : { alerts: {}, revision: 0 };
   return update(deviceId, (held) => {
-    const stands = held.supported === supported && (supported || !Object.keys(held.alerts).length);
-    return current() && !stands ? { supported, ...forgotten } : null;
+    const stands = held.supported === supported && held.snoozeSupported === snoozeSupported
+      && (supported || !Object.keys(held.alerts).length);
+    return current() && !stands ? { supported, snoozeSupported, ...forgotten } : null;
   });
 }
 

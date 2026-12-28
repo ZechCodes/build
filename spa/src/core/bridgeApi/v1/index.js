@@ -205,6 +205,11 @@ export function capabilitiesOf(greeting, version = greeting?.api_version || "0.0
   return { ...base, rift, tasks: { ...base.tasks, secretAttachments, asks, waitingOnReviewApproval }, secrets: { ...base.secrets, management } };
 }
 
+function alertCapabilities(names, greeting) {
+  const v1 = names.has("alerts.v1") && eventsOf(greeting).includes("alerts.changed");
+  return { v1, snooze: v1 && names.has("alerts.snooze") && names.has("alerts.unsnooze") };
+}
+
 function baseCapabilitiesOf(greeting, names, version) {
   const subscriptions = names.has("changes.subscriptions");
   const kinds = greeting?.changes?.kinds;
@@ -315,7 +320,7 @@ function baseCapabilitiesOf(greeting, names, version) {
     },
     workspaces: { measureSizes: names.has("workspace.measure_sizes"), setLocked: names.has("workspace.set_locked") },
     webhooks: { v1: names.has("webhooks.v1") && eventsOf(greeting).includes("webhooks.changed") },
-    alerts: { v1: names.has("alerts.v1") && eventsOf(greeting).includes("alerts.changed") },
+    alerts: alertCapabilities(names, greeting),
   };
 }
 

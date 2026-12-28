@@ -30,3 +30,26 @@ Repeat the build and browser checks after replacing files. Inspect the first
 screen through a full loop on desktop and phone, including the left fade on
 desktop and the right edge of the sleeve on the phone. Commit the refreshed
 assets. The masters stay out of the repository.
+
+## Check the scroll story
+
+With motion enabled, scroll from the hero to the footer at 1440 × 900 and
+390 × 844. Stop on the two glass assignments and check the lettering. Follow
+#208 from Tasks to the phone answer, voice exchange, editor, tests and review.
+Scrub backwards as well. The chat has a pause and replay control. Later steps
+follow the scroll position, and choosing a radio button takes manual control
+of that example. Tabbing into an example should bring it into view.
+
+The still page uses the same captures and radio buttons in document order.
+Check it with reduced motion, data saver or JavaScript disabled. Short windows
+under 650 pixels high also use this layout.
+
+### Replacing app captures
+
+Keep the light theme and update the dimensions in
+`src/components/Capture.astro` if the crop changes. For new diff frames,
+check the percentage bounds in `review()` in `src/scripts/journey.js` and
+the desktop and phone masks in `src/styles/journey.css`. They follow the
+exact line heights in the captures. Check the red line, all five green lines
+and the closing brace at both widths. The comment should open below line 18,
+then the final highlight should surround the merged #208 row in Done.

@@ -535,16 +535,13 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     assert_eq!(bridge.ticket(&reader).await.status(), StatusCode::FORBIDDEN);
     let owner = bridge.open("write").await;
     assert_eq!(owner["greeting"]["voice"]["adapter"], "edgeinstant");
+    let registry_contract: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/api/voice/services.json"
+    ))
+    .unwrap();
     assert_eq!(
         owner["greeting"]["capabilities"],
-        json!([
-            "voice.duplex.v1",
-            "voice.tools.v1",
-            "voice.announcements.v1",
-            "voice.context.v1",
-            "voice.notices.v1",
-            "voice.clock.v1"
-        ])
+        registry_contract["greetings"]["opening_with_legacy"]["greeting"]["capabilities"]
     );
     assert_eq!(
         owner["transport"]["voice_websocket"],
@@ -603,14 +600,7 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     assert_eq!(rotated["opening_generation"], owner["opening_generation"]);
     assert_eq!(
         rotated["greeting"]["capabilities"],
-        json!([
-            "voice.duplex.v1",
-            "voice.tools.v1",
-            "voice.announcements.v1",
-            "voice.context.v1",
-            "voice.notices.v1",
-            "voice.clock.v1"
-        ])
+        owner["greeting"]["capabilities"]
     );
 
     crate::voice::send_synthetic_response(&mut provider, 97).await;

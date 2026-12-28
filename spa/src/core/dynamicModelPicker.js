@@ -139,7 +139,7 @@ function keepSelected(select, id, options) {
     const option = options.get(id)?.cloneNode(true) || select.ownerDocument.createElement("option");
     option.value = id;
     if (!option.text) option.textContent = id;
-    select.add(option, 1);
+    select.firstElementChild.after(option);
   }
   select.value = id;
 }

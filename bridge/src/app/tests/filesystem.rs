@@ -755,7 +755,7 @@ fn fs_upload_begin_stages_private_file_and_checks_size_and_destination() {
     );
     assert!(!repo.join("assets/new.bin").exists());
     let mut oversized = params.clone();
-    oversized["size"] = json!(256 * 1_048_576u64 + 1);
+    oversized["size"] = json!((1u64 << 30) + 1);
     assert_eq!(
         upload_call(&mut state, &sender, "fs.uploadBegin", oversized)["error_code"],
         "invalid_params"
@@ -2447,3 +2447,164 @@ mod lock_tests;
 mod race_tests;
 
 mod publication_guards;
+
+#[test]
+fn large_upload_limits_and_attachment_publication() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let project = state.project_at(0).id.clone();
+    let sender = SessionSender::detached("uploader");
+    let (_, run) = planned_run_in_review(&mut state, "attachment upload");
+    for mut params in [
+        json!({"project_id":project, "parent":""}),
+        json!({"attachment":{"project_id":project}}),
+        json!({"attachment":{"entity_id":run}}),
+    ] {
+        params["name"] = json!("video.mp4");
+        params["size"] = json!(1u64 << 30);
+        let begun = upload_call(&mut state, &sender, "fs.uploadBegin", params.clone());
+        assert_eq!(begun["ok"], true, "{begun}");
+        let id = &begun["result"]["upload_id"];
+        let abort = upload_call(
+            &mut state,
+            &sender,
+            "fs.uploadAbort",
+            json!({"upload_id":id}),
+        );
+        assert_eq!(abort["ok"], true, "{abort}");
+        params["size"] = json!((1u64 << 30) + 1);
+        assert_eq!(
+            upload_call(&mut state, &sender, "fs.uploadBegin", params)["error_code"],
+            "invalid_params"
+        );
+    }
+    for target in [json!({"project_id":project}), json!({"entity_id":run})] {
+        let begun = upload_call(
+            &mut state,
+            &sender,
+            "fs.uploadBegin",
+            json!({"attachment":target,"name":"../video.mp4","size":6}),
+        );
+        assert_eq!(begun["ok"], true, "{begun}");
+        let id = begun["result"]["upload_id"].as_str().unwrap();
+        for (offset, chunk) in [(0, b"abc"), (3, b"def")] {
+            let reply = upload_bytes(&mut state, &sender, id, offset, chunk);
+            assert_eq!(reply["ok"], true, "{reply}");
+        }
+        let finish = upload_call(
+            &mut state,
+            &sender,
+            "fs.uploadFinish",
+            json!({"upload_id":id}),
+        );
+        assert_eq!(finish["ok"], true, "{finish}");
+        let leaf = "bef57ec7f53a-video.mp4";
+        let local = state.local_attachments_dir().join(leaf);
+        assert_eq!(std::fs::read(&local).unwrap(), b"abcdef");
+        let path = if target.get("entity_id").is_some() {
+            let path = PathBuf::from(".build/attachments").join(leaf);
+            assert_eq!(
+                std::fs::read(state.runs[&run].worktree.path.join(&path)).unwrap(),
+                b"abcdef"
+            );
+            path
+        } else {
+            local
+        };
+        assert_eq!(
+            finish["result"],
+            json!({"name":"video.mp4","mime":"video/mp4","path":path,"size":6})
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "run alone for a meaningful process high-water mark; writes 384 MiB"]
+fn large_upload_peak_memory() {
+    use sha2::{Digest, Sha256};
+    fn peak_kib() -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("VmHWM:"))
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    // Never stage large test data on tmpfs, even when TMPDIR is unset.
+    let dir = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let repo = init_repo_named(dir.path(), "upload");
+    let mut state = qa_state(&repo, dir.path());
+    let project = state.project_at(0).id.clone();
+    let sender = SessionSender::detached("memory-probe");
+    const SIZE: u64 = 384 << 20;
+    let before = peak_kib();
+    let begun = upload_call(
+        &mut state,
+        &sender,
+        "fs.uploadBegin",
+        json!({"attachment":{"project_id":project},"name":"memory.bin","size":SIZE}),
+    );
+    assert_eq!(begun["ok"], true, "{begun}");
+    let id = begun["result"]["upload_id"].as_str().unwrap();
+    let mut hash = Sha256::new();
+    let mut chunk = vec![0u8; 256 << 10];
+    for offset in (0..SIZE).step_by(chunk.len()) {
+        chunk[..8].copy_from_slice(&offset.to_le_bytes());
+        hash.update(&chunk);
+        let answer = upload_bytes(&mut state, &sender, id, offset, &chunk);
+        assert_eq!(
+            answer["result"]["received"],
+            offset + chunk.len() as u64,
+            "{answer}"
+        );
+    }
+    let finish = upload_call(
+        &mut state,
+        &sender,
+        "fs.uploadFinish",
+        json!({"upload_id":id}),
+    );
+    assert_eq!(finish["result"]["size"], SIZE, "{finish}");
+    let path = PathBuf::from(finish["result"]["path"].as_str().unwrap());
+    assert!(path.starts_with(dir.path()));
+    let mut disk = Sha256::new();
+    assert_eq!(
+        std::io::copy(&mut std::fs::File::open(&path).unwrap(), &mut disk).unwrap(),
+        SIZE
+    );
+    assert_eq!(disk.finalize(), hash.finalize());
+    let peak = peak_kib();
+    eprintln!("384 MiB upload, peak RSS {peak} KiB (before {before} KiB)");
+    assert!(peak < before + 96 * 1024);
+    drop(state);
+    dir.close().unwrap();
+    assert!(!path.exists());
+}
+
+#[test]
+fn large_upload_rejects_ambiguous_and_stale_attachment_scopes() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let project = state.project_at(0).id.clone();
+    let sender = SessionSender::detached("uploader");
+    let (_, run) = planned_run_in_review(&mut state, "attachment guards");
+    for mut params in [
+        json!({"attachment":{"project_id":project}, "project_id":project, "parent":""}),
+        json!({"attachment":{"project_id":project,"entity_id":run}}),
+        json!({"attachment":{"project_id":project}, "replace":true}),
+        json!({"attachment":{"entity_id":run, "thread_id":"stale"}}),
+        json!({"attachment":{"project_id":"missing"}}),
+    ] {
+        params["name"] = json!("draft.txt");
+        params["size"] = json!(12);
+        let answer = upload_call(&mut state, &sender, "fs.uploadBegin", params);
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert!(state.uploads.is_empty());
+    }
+}

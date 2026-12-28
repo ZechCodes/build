@@ -1,6 +1,6 @@
 # Voice services plan
 
-Design for #2036 and #2037 · for review before implementation. Commands, screens, fields and release targets below are proposals unless marked current.
+Design for #2036 and #2037. Zech approved milestone 1 on 28 December 2026, with Goblin as the second computer, and Apache-2.0 for the kit, the API description and `voice-check`. Milestone 2 and any publication still need their go. Commands, screens, fields and release targets below are proposals unless marked current.
 
 ## What someone can do on a second computer
 
@@ -420,9 +420,9 @@ Zech chose a separate public repository for the kit. Create or publish it only u
 | Joint changes | Atomic upgrade hides version skew in development. | Add opt-in support on the receiving side first, then the sender. Before a tag, test real bridge plus pinned kit with fake backends, current and previous supported tags in both directions, old app/bridge/legacy combinations and a real local machine separately. Fail incompatible combinations before capture. |
 | Forks and licensing | A fork carries the entire product and its dependencies. | A fork can choose different models or replace the pipeline behind the same contract. Keep credentials, lab state, model assets and Build transport code out. |
 
-### Licence decision for Zech
+### Licence · Apache-2.0
 
-[AGPL-3.0-only like Build](../../LICENSE) keeps source-sharing obligations for distributed changes and modified network services, while [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) lets people distribute changes without opening their source, subject to its notice and other terms. I recommend Apache-2.0 for the kit, API description and `voice-check` so authors can reuse and adapt them freely while Build keeps its current licence.
+[AGPL-3.0-only like Build](../../LICENSE) keeps source-sharing obligations for distributed changes and modified network services, while [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) lets people distribute changes without opening their source, subject to its notice and other terms. Zech chose Apache-2.0 for the kit, API description and `voice-check` on 28 December 2026, so authors can reuse and adapt them freely while Build keeps its current licence. This settles the terms. Publishing still needs their go.
 
 **Provenance check.** The [current project terms](../../README.md#license) still apply until the owner authorizes a different release. Git history for the proposed extraction files at `cbb10c6d2` shows Zech Zimmerman as author and committer across 87 commits, with Claude co-author trailers. The profile folder history at `2aca6d0ab` also names Zech. No conflicting licence header, attribution to copied third-party code or import of Build's separately licensed transport surfaced in the inspected kit files. [CLA `4](../../CLA.md#4-right-to-relicense) allows the owner to relicense covered contributions. Git authorship alone does not prove rights. Recheck the final file list and any intervening contributions for ownership or signed grants before publication. Exclude or replace any uncertain material. Write the public specification, fixtures and checker under the chosen terms without importing bridge implementation code.
 
@@ -440,7 +440,7 @@ Include the chosen licence, copyright, modification and any applicable third-par
 
 ## Delivery order and release checks
 
-Review the config and API with Zech first. No public repository, release or published guide in milestone 1. The labels below describe proposed work.
+Zech has seen the config and API and approved milestone 1. No public repository, release or published guide in milestone 1. The labels below describe proposed work.
 
 | Order | Deliverable and dependency | Risk and acceptance evidence |
 |---|---|---|

@@ -9,7 +9,7 @@ pause (`Talk`). If it was certainly quiet then, what comes next is new once ther
 user may have been talking all the time, so voice waits for their next pause and asks once more. And if the pause itself may be a wrong
 guess, `asks_again.py` listens to nothing until the question is over.
 """
-import collections, math, time
+import collections, dataclasses, math, time
 
 from near import SOUND
 
@@ -19,7 +19,17 @@ ABOVE = 1.25  # What is this many times as loud as the room may be a voice.
 PAUSE = 1.0   # Seconds after the question in which there was no voice, so that nobody was talking when it began.
 SOONEST = .5  # Parakeet's first word comes .7 to .9 seconds after the voice begins, never sooner than this...
 LATEST = 2.5  # ...and hardly ever later than this. A voice that is no louder than the room is only noticed by its words.
+GAP = .3      # A voice that is quiet for less than this goes on.
+LATELY = 20.0 # Seconds for which it is remembered when there was a voice.
 LONGEST = 6.0 # Seconds of knocks, or other sound that comes and goes without any words, after which voice asks anyway.
+
+
+@dataclasses.dataclass
+class Burst:
+    """Something that was louder than the room, a voice or a knock, in seconds of sound. `ours`: it began while voice was talking, so it may be that."""
+    begins: float
+    ends: float
+    ours: bool = False
 
 
 class Talk:
@@ -33,14 +43,22 @@ class Talk:
         self.since = None                                  # When somebody began to talk, in seconds of sound; None if nobody seems to.
         self.quiet_room = None                             # How loud the room was before something was taken for noise; None if it is so again.
         self.loud = False                                  # Is it louder than the room?
+        self.bursts = collections.deque()                  # Voices of the last seconds, or knocks.
         self.began_at = self.rose_at = self.loud_at = self.words_at = -math.inf   # `rose_at`: when it was last as quiet as the room before that.
 
-    def hear(self, loud, place):
+    def hear(self, loud, place, lasts=0.0, ours=False):
         was, self.loud = self.loud, loud > self.above(self.level())
         if not loud: return   # Exact silence comes from a mute or a filter, so it says nothing about the room.
         self.lately.append(loud)
-        if self.loud: self.rise(place, was)
+        if self.loud:
+            self.rise(place, was)
+            self.remember(place, place + lasts, ours)
         else: self.fall(loud)
+
+    def remember(self, begins, ends, ours):
+        while self.bursts and self.bursts[0].ends < begins - LATELY: self.bursts.popleft()
+        if self.bursts and begins < self.bursts[-1].ends + GAP: self.bursts[-1].ends = ends
+        else: self.bursts.append(Burst(begins, ends, ours))
 
     def level(self): return max(list(self.room)[:-LAG], default=0)
 
@@ -66,6 +84,15 @@ class Talk:
         if now - self.loud_at >= quiet: self.since = None
         elif self.since is not None and (without_words(self.rose_at) >= no_words or without_words(self.began_at) >= LONGEST): self.is_noise()
         return self.since is not None or now - self.words_at < quiet
+
+    @property
+    def certain(self):
+        """Is no noise there that a voice could be taken for?"""
+        return self.quiet_room is None
+
+    def hides(self, loud):
+        """Is the room so loud that a voice of this loudness isn't noticed?"""
+        return self.above(self.level()) > loud
 
     def quiet_for(self, late):
         """For how many seconds nobody has talked; 0 if that isn't certain."""

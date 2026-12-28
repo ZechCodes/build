@@ -50,7 +50,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/doubt.py` | moved, then changed |
 | `service/ears.py` | moved, then changed |
 | `service/echo.py` | moved, then changed |
-| `service/far.py` | moved, unchanged |
+| `service/far.py` | moved, then changed |
 | `service/gaps.py` | moved, unchanged |
 | `service/hearing.py` | moved, then changed |
 | `service/helpers.py` | moved, then changed |
@@ -66,7 +66,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/notes.py` | split out of `front.py` and `transcript.py`; the log with a largest size is new |
 | `service/on_screen.py` | moved, unchanged |
 | `service/one_profile.py` | written for this folder |
-| `service/overheard.py` | moved, unchanged |
+| `service/overheard.py` | moved, then changed |
 | `service/own_words.py` | moved, then changed |
 | `service/pointing.py` | moved, unchanged |
 | `service/profiles/standard.json` | moved, unchanged |

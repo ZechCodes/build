@@ -1,10 +1,11 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
-import dataclasses, math, time
+import dataclasses, time
 
 from began import Began, Talk
 from cut_off import Before
 from far import Far, marked, users
 from lag import USUAL
+from lone_no import GOES_ON, REST, UNCLEAR, Kept
 from near import SOUND, Near, loudest, loudness
 from taken import count
 
@@ -16,8 +17,6 @@ PAUSE = .3          # Seconds without a new word after which a request may be co
 SURE = 1.0          # The same, before anything is said in reply.
 QUIET = 1.6         # Seconds of quiet before anything is sent or changed...
 QUIET_WORDS = 2.2   # ...or without new words, where it is never quiet.
-GOES_ON = 4.0       # Seconds of silence in the middle of a sentence after which more words may still be the rest of it.
-WRITTEN = 1.2       # Seconds from the beginning of a word until it is written, at most.
 SETTLED = .6        # A word can still come this long after the last one.
 SECOND = 48_000     # Bytes.
 MUCH = SECOND // 2   # More than this at once came late.
@@ -33,6 +32,8 @@ class Hearing:
         self.far = Far(self.near)
         self.said, self.partial, self.ended = [], [], False   # The words since the last request was taken, each with whether it is from further off.
         self.before, self.resumed = Before(), Before()        # What was said last and not used, and the same once more words have come.
+        self.no, self.first = None, None                      # A "don't" that Dory has been given, and what the first words since then are to it.
+        self.written, self.since = (0, 0), (0, 0)             # How many words there are and where the last one was written; up to where the last two requests came.
         self.heard, self.spent = [], 0                        # Parakeet's words since its last end mark, and how many of them are taken.
         self.silent = MUTED
         self.shut = None          # Has the user muted? None where the bridge doesn't say, so that only exact silence shows it.
@@ -70,7 +71,7 @@ class Hearing:
     @property
     def goes_on(self):
         """Are these the rest of what was said before?"""
-        return not self.only_far and self.resumed.goes_on(self.fresh)
+        return (not self.only_far or self.first == REST) and self.resumed.goes_on(self.fresh)
 
     def only_new(self, text):
         """`text` without what was said before."""
@@ -86,7 +87,7 @@ class Hearing:
         passed, ago = self.near.hear(sound, alone)
         self.far.hear(alone)
         loud = loudness(sound)
-        self.talk.hear(loud, self.passed / SECOND)
+        self.talk.hear(loud, self.passed / SECOND, len(sound) / SECOND, ours=not alone)
         self.talking()   # It must be known at once when something was only noise.
         if loud > NOISE: self.noise_at = time.monotonic()
         if self.is_talking(loud, ago): self.loud_at = time.monotonic() - (ago or 0)
@@ -96,7 +97,8 @@ class Hearing:
     def pass_on(self, sound):
         self.passed += len(sound)
         if loudest(sound) >= SOUND: self.audible = self.passed
-        if len(sound) > MUCH: self.began.came_late(self.passed / SECOND)
+        if len(sound) > MUCH:
+            for asked in filter(None, (self.began, self.no)): asked.came_late(self.passed / SECOND)
         self.ears.hear(sound)
 
     def falls_silent(self, sound):
@@ -175,11 +177,20 @@ class Hearing:
     def new_words(self, now):
         self.words_at, self.said_at, self.ended = now, now - self.late(), False
         self.began.words(self.milliseconds - 1000 * self.ears.span, self.place, self.talk.since)
-        if self.only_far: return
+        if len(self.fresh.split()) != self.written[0]: self.written = len(self.fresh.split()), self.place
+        if self.no and not self.first: self.first = self.no.what_is(self.place)
+        if self.only_far and not (self.no and self.first == REST): return
         before, self.before = self.before, Before()
-        if before.words and self.said_at - before.at < GOES_ON and self.said_at < before.until:
+        if self.said_at - before.at >= GOES_ON: before = Before()
+        if self.no and self.first == REST: before, self.no = dataclasses.replace(before, words=f"{self.no.words} {before.words}".rstrip()), None
+        if before.words:
             self.resumed = before
             self.began.go_on()
+
+    @property
+    def halved(self):
+        """May these be the rest of something of which the beginning is dealt with?"""
+        return self.began.halved and not self.only_far or self.first == UNCLEAR
 
     def ask_again(self, in_time=True):
         """Voice asks the user to say all of it again. Nothing from before this moment is used, also if its words are still to come.
@@ -189,7 +200,7 @@ class Hearing:
         certain = in_time and quiet >= QUIET
         self.near.forget_held()
         self.ears.start_again()
-        self.take()
+        self.use()
         self.lost, self.heard, self.spent, self.unused, self.dropped_before = not certain, [], 0, "", self.dropped_at
         self.began.ask_again(self.milliseconds, place, GOES_ON - quiet)
         return certain
@@ -210,28 +221,33 @@ class Hearing:
         self.before = before.without(ours).then(users, self.said_at, aside)
         return text
 
-    def keep(self, words):
-        """A request was made of these words, and more of the same sentence may still come."""
-        now = time.monotonic()
-        self.before = Before(words, now, until=now + GOES_ON)
+    def use(self):
+        """A request is made of the words, or they are dropped for good."""
+        self.no, self.since = None, (self.since[1], self.place)
+        return self.take()
 
-    def answered(self):
-        """Voice says something, so an "okay" from before belongs to nothing that comes next. What was kept is only for words that the user
-        had begun by now."""
-        until = min(self.before.until, time.monotonic() + WRITTEN) if self.before.until < math.inf else math.inf
-        self.before = Before() if self.before.aside else dataclasses.replace(self.before, until=until)
+    def keep(self, words):
+        """A request was made of these words, a "don't", and more of the same sentence may still come."""
+        since = max((place for place in self.since if place < self.written[1]), default=0)
+        self.no = Kept(words, self.talk, since, self.written[1], self.passed / SECOND)
+
+    def answered(self, at):
+        """Voice's reply is heard then, so an "okay" from before belongs to nothing that comes next."""
+        if self.before.aside: self.before = Before()
+        if self.no: self.no.answered(self.passed / SECOND + max(0, at - time.monotonic()), at)
 
     def take(self):
         """What was said is dealt with. Parakeet says the words since its last end mark again together with the next ones."""
-        text, self.before, self.resumed = self.text, Before(), Before()
+        text, self.before, self.resumed, self.first = self.text, Before(), Before(), None
         self.said, self.partial, self.ended, self.peak = [], [], False, self.near.take()
+        self.written = 0, self.written[1]
         self.spent = len(self.heard)
         self.began.take()
         return text
 
     def lose(self):
         """What the user is saying, and all that they say until voice asks for it again, isn't used."""
-        self.take()
+        self.use()
         self.lost = True
 
     def missed(self, seconds):

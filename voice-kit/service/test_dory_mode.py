@@ -820,6 +820,10 @@ class DoryModeTest(Conversation):
         self.helpers.heard = 100
         await self.ask("Tell Paper Mill to run the tests.")
         self.assertEqual((self.changes(), self.facts("fell_behind")), (["send_instruction"], [{"seconds": 5.5, "dropped": False}]))
+        self.assertIsNone(self.mode.failed)
+        self.expect_end = True
+        self.running.cancel()   # `serve.py` closes it after it has ended too.
+        await asyncio.gather(self.running, return_exceptions=True)
         await self.mode.close()   # What is written then is read by `voice-kit doctor`.
         self.assertEqual([(facts["behind"], facts["losses"]) for facts in self.facts("listened")], [(5.5, 1)])
 

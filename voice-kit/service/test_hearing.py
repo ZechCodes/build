@@ -123,23 +123,28 @@ class Mutes(unittest.TestCase):
                 self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
                 self.hearing.on_words("okay", True)
                 self.hearing.skip("okay", aside=True)
-                if said: self.hearing.answered()
+                if said: self.hearing.answered(self.now)
                 self.hearing.on_words("stop there", True)
                 self.assertEqual(self.hearing.text, whole)
 
-    def test_what_was_kept_from_a_request_is_only_for_words_that_were_begun_before_the_answer(self):
-        echo, words = ("", "the shop", False), ("tell", "", False)
-        for skipped, late, whole in (((), 0, "don't stop there"), ((), 2, "stop there"), ((echo,), 2, "stop there"), ((words,), 2, "don't tell stop there")):
-            with self.subTest(skipped=skipped, late=late), mock.patch("hearing.time.monotonic", return_value=100) as now:
+    def test_a_dont_that_was_given_to_dory_belongs_to_what_began_before_the_answer(self):
+        for later, whole in ((.2, "don't stop there"), (3, "stop there")):
+            with self.subTest(later):
                 self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+                def quiet(seconds): self.hear(*[b"\1\0" * 960] * round(seconds * 25))
+                quiet(1)
+                self.hearing.on_words("don't", True)
+                self.hearing.use()
                 self.hearing.keep("don't")
-                self.hearing.answered()
-                for users, ours, apart in skipped:
-                    self.hearing.on_words(users or ours, True)
-                    self.hearing.skip(users, ours, aside=apart)
-                now.return_value += late
+                quiet(1)
+                self.hearing.answered(self.now)
+                if later < 1: self.hearing.passed -= 5 * BLOCK   # The recogniser is still at the sound from before the answer.
+                else:
+                    quiet(later)
+                    self.hear(*[b"\0\x20" * 960] * 20)
                 self.hearing.on_words("stop there", True)
                 self.assertEqual(self.hearing.text, whole)
+                self.assertFalse(self.hearing.halved)
 
     def test_the_silence_before_the_first_sound_is_no_mute(self):
         self.hear(*[bytes(BLOCK)] * 20, b"\1\1" * 960)

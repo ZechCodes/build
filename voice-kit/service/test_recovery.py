@@ -55,7 +55,7 @@ class Recovery(Conversation):
         self.bridge, self.position, self.next_at = Bridge(), 0, 0
         await super().asyncSetUp()
         for module, name, value in self.before: setattr(module, name, value)
-        self.helpers.lengths = {D.MISSED: 5.0, D.HEARD_IN_PART: 3.0}
+        self.helpers.lengths = {D.MISSED: 5.0, D.HEARD_IN_PART: 3.0, D.MISSED_THE_BEGINNING: 3.8}
         self.replies |= {"Delete": "I've asked.", "An update": 'read("Paper Mill", "messages")', "Tell Paper Mill": 'send("Paper Mill", "Run the tests.")',
                          "Result of": "Fine."}
         self.answers["send_instruction"] = lambda _: REFUSED if "incomplete" in self.sent()[-1] else {"status": "queued", "sent_to": {"agent": "Paper Mill"}}

@@ -17,6 +17,8 @@ our own code and a list of the packages that it needs.
 - It never downloads or changes a model, the chat server, llama.cpp or CUDA.
 - It never changes, stops or deletes what it didn't make. The service says its name when it is asked, and the installer leaves everything
   else at that address alone. A unit or registration that somebody replaced stays as it is, and so does any file of yours.
+- It never carries out what follows a "don't" as if the "don't" hadn't been said. Where it can't tell whether your next words belong to one that
+  it has answered, it does nothing and asks for all of it again. SETUP.md says when that happens, and how often ("Your computer").
 - No command interrupts a conversation, and a version that works goes only when another one is known to work, or when you remove the service.
 
 ## Folders

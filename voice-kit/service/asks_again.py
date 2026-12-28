@@ -84,12 +84,13 @@ class AsksAgain:
     def is_halved(self, text):
         """May this be the rest of something that the user was saying when voice asked again? Our own voice comes back as soon as that."""
         text = self.hearing.only_new(text)
-        if not text or not self.hearing.began.halved or self.hearing.only_far or self.is_echo(text): return False
+        if not text or not self.hearing.halved or self.is_echo(text): return False
         return self.hearing.paused() or not self.voice.playing or not self.echo.may_be_one(text, self.voice.maybe_said())
 
     def ask_once_more(self, text):
         """All that they say until their next pause is dropped, and then voice asks for it once more."""
+        repeat = self.repeat if self.hearing.began.halved else (D.MISSED_THE_BEGINNING, None)
         self.note("halved", words=len(text.split()))
         self.throw_away(text, "halved")
-        self.ask_for_it(*self.repeat)
+        self.ask_for_it(*repeat)
         if self.voice.playing: self.interrupt()

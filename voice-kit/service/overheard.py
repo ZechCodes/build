@@ -1,5 +1,6 @@
 """What voice does about talk from further off (`far.py`): it doesn't answer it, stop for it or let it into what the user said."""
 import dory_words as D
+from lone_no import is_lone
 
 
 class LeavesAlone:
@@ -15,7 +16,9 @@ class LeavesAlone:
 
     def leave_alone(self, r):
         """It is as if it hadn't been heard."""
-        if r.raw == self.hearing.text: self.ignore("far")
+        if r.raw == self.hearing.text:
+            self.ignore("far")
+            if is_lone(r.own): self.hearing.keep(r.own)   # It may have been the user's, and nothing answers it.
         self.forget(r)
         r.open, self.current, self.prefix, self.left_off = False, r.earlier, r.prefix, r.left_off
 

@@ -53,6 +53,16 @@ it hasn't caught up 10 seconds later, the conversation ends.
 If you say only "don't", "do not" or "never" and nothing was asked or is being sent, the answer comes 4 seconds later: it waits for the rest
 of the sentence.
 
+Right after voice has answered such a "don't", it sometimes says "I may have missed the beginning of that" and asks for all of it again. It
+can't tell then whether your next words belong to the "don't", and without it they would mean the opposite. In simulated conversations, with
+a new request up to 4 seconds after the reply, this happened:
+
+- after "No.", almost half a second of silence and "Don't.": 168 of 288 times. After "don't", "no, don't", "please don't" and "never":
+  0 of 1,152 times;
+- in steady noise, after any of them: about 58% of the time (842 of 1,440). From 4 seconds after the reply it is rare.
+
+It asks only once: said again, the sentence was carried out in all 432 tries in steady noise.
+
 ## The speech files
 
 | File | From | Bytes |

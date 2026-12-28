@@ -9,7 +9,7 @@ import asyncio, re, time
 import status_told as T
 import status_words as S
 import whom
-from build_side import identity
+from build_side import UNFINISHED, identity
 from dory_calls import written
 from dory_memory import plain
 
@@ -20,10 +20,13 @@ NOT_ASKED = "Nothing was changed, because the user didn't ask for another status
 NOT_CLEAR = "Nothing was changed, because it isn't clear what the user means by \"{rest}\". It is no agent, project or status that Build knows. Ask them what they mean by it, in one short question."
 ONCE = "This was already done for this request. Don't do it again."
 HEARD = "The user has just been told how this ended. Say nothing more about it. Go on with what else they asked for."
+NO_VERDICT = "Nothing was approved or rejected, because the user asked for another status of tasks and not for a verdict. "
+TO_CHANGE = "Use change for that."
 SAME_LIST = "You have looked this up already. The answer is above. Use it, or tell the user what is missing."
 LATELY = 60.0        # Seconds in which "it" can still be about what was said before.
 NUMBER = re.compile(r"#(\d+)\b")
 ONLY_IT = re.compile(r"\bit\b", re.I)
+VERDICT = re.compile(r"\b(?:approv\w+|reject\w*|accept\w*|declin\w+|verdict|sign\w* off|request changes)\b", re.I)
 WHOSE = re.compile(r"\b(?:its|their|his|her) ", re.I)
 
 
@@ -67,8 +70,11 @@ class StatusChange:
 
     def status_asked(self, r, words):
         """The change in the words, by the names known here."""
-        projects = {place["name"] for place in self.side.places if place["kind"] == "project"}
-        return S.understood(words, {row["name"] for row in self.known.agents}, projects)
+        return S.understood(words, *self.names_known())
+
+    def names_known(self):
+        """The names of the agents and of the projects."""
+        return {row["name"] for row in self.known.agents}, {place["name"] for place in self.side.places if place["kind"] == "project"}
 
     def placed(self, r):
         """ "Orchard", "this one" or "yes" after voice asked in which project."""
@@ -153,6 +159,21 @@ class StatusChange:
     def refuse(self, call, why, hint):
         self.note("status_refused", why=why)
         call.instead = plain({"error": why, "hint": hint})
+
+    def by_verdict(self, r, call):
+        """ "They're fine. Please close them." is no approval of a review."""
+        change = call.name == "submit_verdict" and not VERDICT.search(r.text) and self.status_asked(r, r.text)
+        if change: self.refuse(call, "not_asked", NO_VERDICT + (NOT_CLEAR.format(rest=change.rest) if change.rest else TO_CHANGE))
+
+    def by_list(self, r, call):
+        """An agent's tasks are looked up for that agent, and "still open" is every status before done. Dory leaves out the one and takes the other for "in progress"."""
+        given = call.arguments
+        if call.name != "search" or given.get("kind") != "task": return
+        agent = not given.get("agent") and S.whose_list(r.text, *self.names_known())
+        if agent: given = {**given, "agent": agent}
+        if not given.get("words") and S.asks_for_open(r.text): given = {**given, "status": UNFINISHED}
+        if given != call.arguments: self.note("put_right", what="list", refused=False)
+        call.arguments = given
 
     def by_same_search(self, r, call):
         """The same list isn't looked up twice for one request."""

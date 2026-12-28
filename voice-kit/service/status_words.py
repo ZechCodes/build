@@ -6,11 +6,11 @@ that nothing here understands are handed back, and whoever asked for the change 
 import re
 from typing import NamedTuple
 
-from build_side import ONLY_ONE, folded, letters
+from build_side import ONLY_ONE, UNFINISHED, folded, letters
 from status_asks import BACKLOG, CLOSED, CLOSES, MOVES, OPENING, SETS, STATUS, TICKS, as_asked, parts_of, status_of
 from tells import LEAD, in_line
 
-UNFINISHED, NOBODY, ANYONE, HERE, THIS_TASK = "unfinished", "nobody", "anyone", "this project", "this task"
+NOBODY, ANYONE, HERE, THIS_TASK = "nobody", "anyone", "this project", "this task"
 
 # Which tasks.
 THAT = r"(?:(?:that|which|who)(?:'s)? )?"
@@ -145,6 +145,27 @@ def someone(said):
     if not name or set(name.lower().split()) & NO_ONE or all(word in FILLER for word in name.lower().split()): return ""
     said.words = f" {line.replace(found[0], re.sub(rf"{re.escape(name)}(?:'s)?", " ; ", found[0], count=1), 1)} "
     return re.sub(r"'s$", "", name)
+
+
+TASKS = r"(?:tasks|tickets|issues|items|jobs|assignments|stuff|work|everything|anything|whatever)"
+HOLDS = (rf"{{name}}(?:'s|') (?:[\w-]+ ){{{{0,3}}}}?{TASKS}|{{name}} (?:(?:still|now|currently|already|all) )*(?:has|have|got|owns|is (?:still )?(?:doing|working on)|working on|doing)"
+         rf"|(?:assigned to|belong(?:s|ing)? to|{TASKS} (?:for|of|from|with)) (?:the )?{{name}}")
+DENIED = re.compile(r"n't\b|\b(?:not|never|nobody|no|without|except|but|besides)\b", re.I)
+
+
+def whose_list(words, agents=(), projects=()):
+    """The agent whose tasks the words are about, as in "Which tasks does Mira have?"; "" if it is none that is known here, or several."""
+    line = in_line(words)
+    said = Named(line)
+    first, second = (names_in(said, agents, projects)[0] for _ in range(2))
+    holds = first in agents and not second and not DENIED.search(line) and re.search(rf"(?<![\w'])(?:{HOLDS.format(name=spelled(first))})(?![\w'])", line, re.I)
+    return first if holds else ""
+
+
+def asks_for_open(words):
+    """Do they ask for the tasks that aren't finished, and for no status in particular?"""
+    said = Named(in_line(words))
+    return bool(MANY.search(said.words) and said.take(NOT_FINISHED) and not said.take(HAS_NOW))
 
 
 def pointed_at(said):

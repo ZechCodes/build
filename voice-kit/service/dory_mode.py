@@ -998,7 +998,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         first = not r.tried
         r.tried, r.sends = r.tried or tool != "say", r.sends or tool == "send_message"
         if arguments and not exactly:
-            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.as_asked, self.by_same_search, self.only_the_message, self.by_status): put_right(r, call)
+            for put_right in (self.by_number, self.by_user, self.by_project, self.by_device, self.by_choice, self.by_place, self.as_asked, self.by_list, self.by_same_search, self.only_the_message, self.by_status, self.by_verdict): put_right(r, call)
         call.line = line if exactly or call.arguments == arguments and call.name == tool else written(call.name, call.arguments)
         if arguments and not exactly:
             for put_right in (self.by_task, self.by_screen, self.by_question, self.by_words, self.by_loudness): put_right(r, call)   # The IDs aren't for Dory.

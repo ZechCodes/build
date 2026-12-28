@@ -407,6 +407,29 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         await self.check("search", {"kind": "task", "agent": "Mira", "status": "in review"}, ("find_tasks", {"status": "in review", "agent": "Mira"}))
         await self.check("search", {"kind": "task", "agent": "Orchard's agent"}, ("find_tasks", {"agent": "Project agent for Orchard"}))
 
+    async def test_unfinished_tasks_are_picked_from_all_of_them(self):
+        """Build's lists know one status at a time. "In progress" alone said that an agent with a task in review had nothing open."""
+        def page(*statuses, **more): return {**found(*(row(f"task-{n:04}", f"Task {n}", status=status) for n, status in statuses)), "total": 12, **more}
+        self.answers = {"find_tasks": [page(*((n, "Ready") for n in range(6)), (6, "Done"), next_offset=7, note="5 more not shown."), page((7, "Closed"), *((n, "In review") for n in range(8, 12)))]}
+        result = await self.side.do("search", {"kind": "task", "agent": "Mira", "status": "unfinished"})
+        self.assertEqual((result["total"], len(result["rows"]), result["next_offset"]), (10, 8, 8))
+        self.answers["find_tasks"] = [page((1, "Ready"), (2, "Done"), (3, "In review"))]
+        rest = await self.side.do("search", {"kind": "task", "status": "unfinished", "offset": 1})
+        self.assertEqual([one["id"] for one in rest["rows"]], ["task-0003"])
+        self.answers["find_tasks"] = [page((1, "Done"))]
+        none = await self.side.do("search", {"kind": "task", "status": "unfinished"})
+        self.assertEqual((none["total"], none["rows"]), (0, []))
+        self.answers["find_tasks"] = [{"error": "no_match", "hint": "No such agent."}]
+        self.assertEqual((await self.side.do("search", {"kind": "task", "agent": "Nora", "status": "unfinished"}))["error"], "no_match")
+
+    async def test_too_many_tasks_to_sort_out_come_as_build_gives_them(self):
+        def page(at): return {**found(*(row(f"task-{n:04}", f"Task {n}", status="Done") for n in range(at, at + 20))), "total": 90, "next_offset": at + 20}
+        self.answers = {"find_tasks": [page(0), page(20), page(8)]}
+        result = await self.side.do("search", {"kind": "task", "status": "unfinished", "offset": 8})
+        self.assertEqual((result["total"], len(result["rows"])), (90, 8))
+        self.assertIn("The total counts finished tasks too.", result["note"])
+        self.assertEqual(self.calls[-1], ("find_tasks", {"offset": 8}))
+
     async def test_hints_name_the_seven_tools(self):
         self.answers = {"answer_request": [{"error": "request_ended", "hint": "Use list_requests, then use read_task with its ID."}]}
         result = await self.side.do("answer_request", {"name": "Gate", "answer": "Yes"})

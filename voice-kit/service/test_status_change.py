@@ -282,6 +282,43 @@ class DorysCalls(InAConversation):
         await self.ask("Which of Mira's tasks is about a gate?")
         self.assertEqual(len([one for one in self.called() if one[0] == "find_tasks"]), 1, self.called())
 
+    async def looked_up(self, words, written):
+        """What Build was asked to list, when Dory wrote this for these words."""
+        self.answers["find_tasks"] = {"rows": [{"id": "task-1", "name": "Paint the gate", "status": "Ready"}, {"id": "task-2", "name": "Oil the hinges", "status": "Done"}], "total": 2}
+        self.helpers.replies |= {words: written, "[Result": "There is one, Paint the gate."}
+        before = len(self.called())
+        await self.ask(words)
+        return [given for name, given in self.called()[before:] if name == "find_tasks"][:1]
+
+    async def test_the_agent_whose_tasks_they_ask_about_is_put_back(self):
+        """Without the agent, the list was somebody else's, and voice said that this one had nothing."""
+        for words in ("Which tasks does Mira still have open in Pear?", "What are Mira's tasks in Pear?", "List everything that's assigned to Mira in Pear.", "How many tasks has Mira got in Pear?"):
+            with self.subTest(words): self.assertEqual(await self.looked_up(words, 'search("task", status="in progress", project="Pear")'), [{"agent": "Mira", "project": "Pear"}])
+
+    async def test_a_status_that_they_did_say_stays(self):
+        self.assertEqual(await self.looked_up("Which of Mira's tasks are in review?", 'search("task", status="in review")'), [{"agent": "Mira", "status": "in review"}])
+        self.assertEqual(await self.looked_up("Which tasks is Mira working on?", 'search("task", status="in progress")'), [{"agent": "Mira", "status": "in progress"}])
+
+    async def test_an_agent_that_has_nothing_to_do_with_the_list_stays_out(self):
+        for words in ("Which tasks are in review in Pear? I'll tell Mira.", "Which tasks mention Mira?", "Do Mira's or Kite maker's tasks come first?", "Which tasks doesn't Mira have?"):
+            with self.subTest(words): self.assertNotIn("agent", (await self.looked_up(words, 'search("task")'))[0])
+
+    async def test_open_tasks_are_all_that_arent_finished(self):
+        """Not only those in progress."""
+        self.assertEqual(await self.looked_up("How many tasks are still open in Pear?", 'search("task", status="in progress", project="Pear")'), [{"project": "Pear"}])
+        told = str(self.helpers.read[-1])
+        self.assertIn("Paint the gate", told)
+        self.assertNotIn("Oil the hinges", told)
+
+    async def test_another_status_is_no_verdict(self):
+        """ "They're fine. Please close them." made Dory approve the review of one of them."""
+        self.answers["read_review"] = {"status": "review_ready", "revision": 3, "files": []}
+        self.helpers.replies |= {"I looked at": 'approve("Nightly backup")', "[Result": "Which ones do you mean?", "Approve": 'approve("Nightly backup")'}
+        await self.ask("I looked at the tasks in review and they're fine. Please close them.")
+        self.assertEqual([name for name, _ in self.called() if name in ("submit_verdict", "read_review", "change_task_status")], [])
+        await self.ask("Approve the nightly backup and close task 62.")
+        self.assertIn("submit_verdict", [name for name, _ in self.called()])
+
 
 class SpokenOf(InAConversation):
     async def test_those_are_the_ones_of_the_list_before(self):

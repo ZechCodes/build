@@ -94,6 +94,8 @@ NO_PROJECT = {"task_not_in_open_project", "missing_target"}   # Build doesn't kn
 STOPPED = {"interrupted", "not_asked", "already_done", "not_heard", "cut_off", "not_known", *NO_PROJECT}
 ONLY_ONE = "the only task"   # For "Mira's task", which is meant for one, whatever it is called.
 FINISHED = {"Done", "Closed"}
+UNFINISHED = "unfinished"   # Every other status. Build changes such tasks by this word, but its lists have none for them.
+WITH_FINISHED = "The total counts finished tasks too. Each row says its status."
 IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request)-[a-z0-9]+")
 
 NO_DESCRIPTION = "Filed with a title only. It has no description."
@@ -478,9 +480,19 @@ class Side:
         return kind == "task" and words and not answer.get("rows") and await self.agent_called(words) or answer
 
     async def listed(self, called, wanted):
+        if wanted.get("status") != UNFINISHED: return await self.pages(called, wanted, self.whole)
+        start, wanted = wanted.get("offset", 0), {key: value for key, value in wanted.items() if key not in ("status", "offset")}
+        answer = await self.pages(called, wanted, True)
+        if answer.get("next_offset"):   # Too many to sort out here.
+            answer = await self.pages(called, {**wanted, "offset": start}, self.whole)
+            return {**answer, "note": f"{WITH_FINISHED} {answer.get('note', '')}".strip()}
+        rows = [row for row in answer.get("rows") or [] if row.get("status") not in FINISHED]
+        return {**answer, "total": len(rows), "rows": rows[start:]} if "rows" in answer else answer
+
+    async def pages(self, called, wanted, whole):
         """What Build lists, with the pages after the first if the user wants all of it."""
         answer = await self.use(called, wanted)
-        while self.whole and answer.get("next_offset") and len(answer["rows"]) < MOST_OF_ALL:
+        while whole and answer.get("next_offset") and len(answer["rows"]) < MOST_OF_ALL:
             more = await self.use(called, {**wanted, "offset": answer["next_offset"]})
             if not more.get("rows"): break
             answer = {**answer, "rows": [*answer["rows"], *more["rows"]], "next_offset": more.get("next_offset"), "note": more.get("note", "")}

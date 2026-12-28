@@ -1,8 +1,9 @@
 import { dynamicDiscoveryNote, dynamicModelIssue, dynamicModelProviderId, dynamicProviderRemedy } from "./dynamicModelCatalog.js";
 import { scopeFor } from "./cacheScope.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { mergeCachedRecordsTogether, readCached } from "./localCache.js";
+import { mergeCachedRecordsTogether } from "./localCache.js";
 import { retryModelCatalog } from "./modelCatalog.js";
+import { watchSettingsRecord } from "./settingsRecords.js";
 import { esc } from "./text.js";
 import "../styles/dynamicModelPicker.css";
 
@@ -212,12 +213,11 @@ function mount(picker) {
   const refreshButton = picker.querySelector("[data-model-refresh]");
   refreshButton.onclick = () => void refresh(picker, refreshButton);
   if (scope) {
-    const address = recentAddress(picker);
-    void readCached(address).then((held) => {
-      if (!scope.active() || !picker.isConnected || !Array.isArray(held?.value)) return;
-      recent = held.value;
+    watchSettingsRecord(recentAddress(picker), (value) => {
+      if (!scope.active() || !picker.isConnected || !Array.isArray(value)) return;
+      recent = value;
       filter();
-    }).catch(() => {});
+    }, { owner: picker });
   }
 }
 

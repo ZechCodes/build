@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createInboxAgent } from "../src/core/inboxCreateAgent.js";
 import { withCreatedAgents } from "../src/core/createdAgents.js";
 import { AGENT_PLACEMENTS, emptyAgentDraft } from "../src/core/inboxCreateModel.js";
+import { exactModel } from "./dynamicModelFixture.js";
 
 const project = { key: "dev-1/proj-1", deviceId: "dev-1", projectId: "proj-1", label: "Build" };
 const workers = { agents: { projectWorkers: true } };
@@ -24,6 +25,18 @@ function bridge(answers = {}) {
 const draft = (over) => ({ ...emptyAgentDraft(), ...over });
 
 describe("createInboxAgent", () => {
+  it("preserves an explicit dynamic choice and refuses it before creating on a legacy device", async () => {
+    const call = bridge();
+    const agentParams = { provider: "opencode", model: exactModel, effort: "big" };
+    const input = { call, project, draft: draft({ agentParams }), creationId: "c-1" };
+    await expect(createInboxAgent({ ...input, capabilities: workers })).rejects.toThrow("This device does not offer this harness");
+    expect(call).not.toHaveBeenCalled();
+    await createInboxAgent({ ...input, capabilities: { ...workers, models: { dynamicCatalog: true } } });
+    expect(call.mock.calls[1]).toEqual(["agent.add", {
+      entity_id: "run-p", creation_id: "c-1", project_role: "worker", ...agentParams,
+    }]);
+  });
+
   it("adds a named project worker on the project's own conversation", async () => {
     const call = bridge();
     const made = await createInboxAgent({ call, project, draft: draft({ name: " Rail " }), capabilities: workers, creationId: "c-1" });

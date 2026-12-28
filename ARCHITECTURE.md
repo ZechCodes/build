@@ -10981,14 +10981,19 @@ Retry takes a new snapshot using the filters and cached details then in
 effect. It can include activity received between clicks. Switching filters
 clears the previous selection's retry notice.
 
-The Inbox header's Filter and Search icons each open a full-width panel
+The Inbox header (`inboxHeader.js`) has a grouping toggle immediately left of
+Filter. The inbox icon groups by status and the folders icon groups by project.
+`chooseView` in `inboxShell.js` saves the choice as `inbox` (the default) or
+`projects` in the existing Inbox view preference.
+
+Filter and Search each open a full-width panel
 (`inboxPanel.js`) that hangs below the header over the list, so rows and the
-scroll position stay put. The filter panel (`inboxFilterPanel.js`) holds Group
-by, Projects, Type and Devices, four across where the Inbox is wide enough and
-two by two otherwise. Status is the default grouping, and Project is remembered
-using the existing Inbox view preference. Projects and Devices each take several
-choices; choosing none means all. The filters apply in either grouping. Reset
-clears them and keeps the grouping. `deviceFilter.js` stores the devices as
+scroll position stay put. Opening Filter focuses Projects. The filter panel
+(`inboxFilterPanel.js`) shows Projects, Type and Devices in one row where they
+fit. In a narrow Inbox, Projects spans the first row with Type and Devices
+below. Projects and Devices each accept multiple choices. Choosing none means
+all. The filters apply in either grouping. Reset clears them and keeps the
+grouping. `deviceFilter.js` stores the devices as
 `{ deviceIds }` and still reads the older `{ deviceId }`. The filter leaves the
 selected, home and creation devices alone, and creating from the Inbox starts
 on a device only when exactly one is chosen.

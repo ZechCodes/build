@@ -94,6 +94,20 @@ for (const width of [1280, 901, 900, 600]) for (const layout of ["one", "workspa
   }, 30_000);
 }
 
+it("fits the grouping toggle and Layout beside native controls in the narrowest dock", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountWindowControls(page, basePath, { layout: "two" });
+    await showProjects(page);
+    const header = page.locator("#inbox-header");
+    const bounds = await header.boundingBox();
+    expect(bounds.width).toBe(272);
+    expect((await header.getByRole("radio", { name: "Group by status" }).boundingBox()).x).toBeGreaterThanOrEqual(84);
+    const layout = await header.locator("[data-layout-menu]").boundingBox();
+    expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+  }, { width: 1280, height: 800 });
+}, 30_000);
+
 it("follows geometry changes, fullscreen restore and a docked inbox crossing the overlay breakpoint", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });

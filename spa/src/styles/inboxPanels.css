@@ -10,10 +10,10 @@
   box-shadow:0 16px 28px -14px rgb(0 0 0 / .45); }
 .inbox-panel[hidden] { display:none; }
 
-/* Filters: two rows of two, or one row where all four fit side by side. The
-   first column holds the longest default words, so it is a little wider. */
+/* Give project names the full first row in a narrow Inbox. */
 .inbox-filter-row { position:relative; display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:var(--panel-gap); }
 .inbox-filter-row > * { min-width:0; }
+.inbox-filter-row > [data-inbox-filter="project"] { grid-column:1 / -1; }
 .inbox-filter-row > select { width:100%; max-width:none; }
 .inbox-filter-row > select, .inbox-filter-row .select-face { --select-field-bg:var(--input, var(--panel)); }
 .inbox-filter-row .fmenu-caret { display:none; }
@@ -28,13 +28,9 @@
   color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; }
 [data-inbox-filter-reset] { border:0; padding:2px 4px; background:none; color:var(--accent); font:inherit; font-weight:600; cursor:pointer; }
 
-/* The Inbox is 472px at its widest (layout.css), which leaves 452 in here. The
-   columns are weighed by their default words, so all four are read whole. */
-@container inbox-panel (min-width:444px) {
-  .inbox-filter-row { --panel-gap:6px;
-    grid-template-columns:minmax(0,1.22fr) minmax(0,.99fr) minmax(0,1.12fr) minmax(0,.99fr); }
-  /* "Build & 1 more" needs the arrow's room as well. */
-  .inbox-filter-row .select-face:has(.fmenu-press-more) { --select-chevron:none; --select-arrow-room:2px; }
+@container inbox-panel (min-width:400px) {
+  .inbox-filter-row { grid-template-columns:repeat(3, minmax(0,1fr)); }
+  .inbox-filter-row > [data-inbox-filter="project"] { grid-column:auto; }
 }
 @media (pointer:coarse) {
   .inbox-filter-row { --select-height:44px; }

@@ -69,7 +69,7 @@ export const INBOX_SCOPE = "inbox";
 // find it here.
 export { markSeen, noteSelfAction };
 
-/** Paint the grouping chosen in the Inbox filter menu. */
+/** Paint the grouping chosen in the Inbox header. */
 export function setInboxView(next) {
   if (next === view) return;
   view = next;

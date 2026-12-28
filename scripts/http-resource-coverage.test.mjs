@@ -687,7 +687,8 @@ const sourceFingerprintParts = {
   // #425: redraws from the alert cache; no RPC edge changed.
   // #647 inboxView.js: openProjectPage goes to the project's own page through the toolbar's projectReturnTarget; no RPC or mutation dispatch.
   // #2033: updates nobody asked for are drawn together through updatePace; no RPC or mutation dispatch.
-  "core/inboxView.js": ["f332f454", "78232345", "521bb7cc", "54c1ce61", "f0cfc534", "d3f9834d", "482957d4", "4edf9e7b"],
+  // #728: only the grouping control's location in a comment changed.
+  "core/inboxView.js": ["f11b0429", "99c4ba16", "2f94fd3f", "18db1652", "1187194f", "61d92083", "a3d0e0e9", "9f2d29da"],
   // #1065: isolation readers follow the settings opening lifetime; RPC methods and parameter producers are unchanged.
   // #179: hands the mounted device's caller to the Rift install panel; no new method or dispatch.
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],

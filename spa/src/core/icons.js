@@ -20,7 +20,8 @@
 // adds the plus). test/thingIcons.test.js keeps a surface from picking its own.
 // A provider's logo and a task's status mark say who runs it and how far it has
 // got, so they are not in this list.
-export { default as ICON_PROJECT } from "lucide-static/icons/folders.svg?raw";
+// The Inbox grouping toggle calls the same glyph ICON_FOLDERS.
+export { default as ICON_PROJECT, default as ICON_FOLDERS } from "lucide-static/icons/folders.svg?raw";
 export { default as ICON_WORKSPACE } from "lucide-static/icons/monitor.svg?raw";
 export { default as ICON_AGENT } from "lucide-static/icons/bot.svg?raw";
 export { default as ICON_TASK } from "lucide-static/icons/square-check.svg?raw";

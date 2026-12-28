@@ -1,11 +1,7 @@
-/** Select a grouping through the production filter panel. */
+/** Select a grouping through the shared Inbox header. */
 export async function groupInboxBy(page, grouping) {
-  const filter = page.locator("[data-inbox-filter-open]");
-  await filter.click();
-  const groupBy = page.locator("[data-inbox-group-by]");
-  await groupBy.selectOption(grouping);
-  await page.keyboard.press("Escape");
-  await page.locator(".inbox-filter-panel").waitFor({ state: "hidden" });
+  const name = grouping === "projects" ? "Group by project" : "Group by status";
+  await page.getByRole("radio", { name }).click();
   // The choice is saved first and painted from the cache after that.
   await page.locator(`#inbox-list[data-view="${grouping}"]`).waitFor({ state: "attached" });
 }

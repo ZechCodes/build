@@ -19,7 +19,7 @@ export const SELECT_SOURCES = {
   "core/httpTransportControls.js": "device settings",
   "core/inboxCreate.js": "groupedInbox.test.js / project picker",
   "core/inboxCreateAgentForm.js": "groupedInbox.test.js / workspace picker",
-  "core/inboxFilterPanel.js": "groupedInbox.test.js / grouping and type filters",
+  "core/inboxFilterPanel.js": "groupedInbox.test.js / type filter",
   "core/isolation.js": "device settings / project settings",
   "core/levelField.js": "alertBubblesLayout.test.js / level of a new agent or task",
   "core/projectAgentPicker.js": "createProject.test.js / project agent effort",

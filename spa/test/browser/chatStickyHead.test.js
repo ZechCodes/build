@@ -19,14 +19,16 @@ function scrollIntoMessage(row, distance) {
 function checkHead(row) {
   const box = (el) => el.getBoundingClientRect();
   const bar = document.querySelector("[data-floating-panels-bar]");
-  const edge = Math.max(box(document.querySelector(".rail-head")).bottom, box(row.closest(".rail-body")).top, box(bar).bottom);
+  const edge = Math.max(box(document.querySelector(".rail-head")).bottom, box(row.closest(".rail-body")).top);
+  const head = box(row.querySelector(".thread-speaker"));
   const parts = [...row.querySelectorAll(".chat-avatar, .chat-author, .chat-time, .message-copy svg:first-child, .message-reply svg")];
-  return parts.map((part) => {
+  const controls = parts.map((part) => {
     const rect = box(part);
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
     const hit = document.elementFromPoint(x, y);
     return { offset: y - edge, visible: (part.closest("button") || part).contains(hit) };
   });
+  return { controls, gap: head.top - edge, clearance: bar.offsetHeight ? box(bar).top - head.bottom : null };
 }
 
 for (const { layout, size } of LAYOUTS) {
@@ -42,9 +44,11 @@ for (const { layout, size } of LAYOUTS) {
       expect(await page.locator(".rail-project-agents-update").isVisible()).toBe(layout === "phone");
       await page.locator("#rail-body").dispatchEvent("wheel");
       const expectPinned = async (row, count) => {
-        const parts = await row.evaluate(checkHead);
-        expect(parts).toHaveLength(count);
-        for (const { offset, visible } of parts) {
+        const { controls, gap, clearance } = await row.evaluate(checkHead);
+        expect(Math.abs(gap), "speaker touches the panel").toBeLessThan(1);
+        if (clearance !== null) expect(clearance, "pill below the speaker").toBeGreaterThanOrEqual(0);
+        expect(controls).toHaveLength(count);
+        for (const { offset, visible } of controls) {
           expect(offset).toBeGreaterThan(0);
           expect(offset).toBeLessThan(32);
           expect(visible).toBe(true);
@@ -76,7 +80,8 @@ for (const { layout, size } of LAYOUTS) {
           await page.evaluate(() => window.__landed);
           const firstLine = await user.locator(".thread-body").boundingBox();
           const speaker = await user.locator(".chat-msg-head").boundingBox();
-          await expectPinned(user, 4);
+          const bar = await pill.boundingBox();
+          expect(speaker.y).toBeGreaterThanOrEqual(bar.y + bar.height);
           expect(firstLine.y).toBeGreaterThanOrEqual(speaker.y + speaker.height);
           await agent.evaluate(scrollIntoMessage, 360);
         }

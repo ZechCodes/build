@@ -43,13 +43,15 @@ class Hesitates(Crossing):
         await self.sounds(speaker)
         if self.held: return
         now = self.reached()
-        words = " ".join(word for one in self.speakers for word, begin, _ in one.words if self.since <= begin <= now - self.writes)
+        words = " ".join(word for one in self.speakers for word, begin, _ in one.words if self.since <= begin and self.is_written(begin, now))
         ends = max((end for one in self.speakers for _, _, end in one.words if end <= now), default=0)
         ended = bool(words) and now - max(ends, self.since) >= RESTS and not (speaker and speaker.level(now))
         if words != self.written or ended:
             self.written = words
             self.helpers.listener(words[:1].upper() + words[1:], ended)
-        if ended: self.written, self.since = "", min([begin for one in self.speakers for _, begin, _ in one.words if begin > now - self.writes] + [now - .2])
+        if ended: self.written, self.since = "", min([begin for one in self.speakers for _, begin, _ in one.words if not self.is_written(begin, now)] + [now - .2])
+
+    def is_written(self, begins, now): return begins <= now - self.writes
 
     def reached(self):
         """Up to where the recogniser has the sound."""
@@ -336,7 +338,12 @@ class Belongs(unittest.TestCase):
             with self.subTest(how): self.assertEqual([self.verdict((begins, 6.0), at=5.8, **how) for begins in (4.95, 5.05)], [N.UNCLEAR, N.NEW])
 
     def test_also_when_the_words_come_much_later(self):
-        self.assertEqual([self.verdict((3.0, 3.4), (4.3, 9.0), at=8.2, under_way=(way, way)) for way in (0, .4)], [N.NEW, N.UNCLEAR])
+        """A sound that began at 4.3 may have words until 8.8. Later ones are from another."""
+        self.assertEqual([self.verdict((4.3, 9.0), at=at) for at in (8.2, 9.05, 9.15)], [N.UNCLEAR, N.UNCLEAR, N.NEW])
+        self.assertEqual([self.verdict((4.3, 9.0), at=9.15, under_way=(way, way)) for way in (0, .4)], [N.NEW, N.UNCLEAR])
+
+    def test_and_when_the_user_pauses_after_the_first_of_them(self):
+        self.assertEqual([self.verdict((3.95, 4.2), (4.7, 7.0), at=at) for at in (8.2, 8.45, 8.55)], [N.UNCLEAR, N.UNCLEAR, N.NEW])
 
     def test_a_loud_room_shows_a_voice_later(self):
         self.assertEqual([self.verdict((begins, 7.0), at=6.8, hides=True) for begins in (4.5, 5.5)], [N.UNCLEAR, N.NEW])
@@ -345,7 +352,7 @@ class Belongs(unittest.TestCase):
         self.assertEqual([self.verdict((1.5, ends, True), (5.0, 6.0), at=5.8) for ends in (2.2, 2.6)], [N.NEW, N.UNCLEAR])
 
     def test_a_while_after_the_answer_only_a_voice_from_before_it_counts(self):
-        self.assertEqual([self.verdict(at=8.1), self.verdict((3.0, 9.0), at=8.1), self.verdict((3.0, 3.4), (7.0, 9.0), at=8.1)], [N.NEW, N.UNCLEAR, N.NEW])
+        self.assertEqual([self.verdict(at=8.6), self.verdict((3.0, 9.0), at=8.6), self.verdict((3.0, 3.4), (7.0, 9.0), at=8.6)], [N.NEW, N.UNCLEAR, N.NEW])
 
     def test_without_an_answer_it_is_kept_for_a_few_seconds(self):
         self.assertEqual([self.verdict((begins, 9.0), at=begins + .8, answered=None) for begins in (4.0, 6.5)], [N.REST, N.NEW])

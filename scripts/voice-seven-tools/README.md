@@ -100,15 +100,21 @@ opposite.
   neither is certain, nothing is sent and voice asks for all of it again. So it does with all that begins less than 0.6 seconds after the
   reply does (`HEARD`), because nobody can have heard it by then. In simulated conversations, with a new request 0.7 to 4 seconds after the
   beginning or the end of the reply, it did so in two cases:
-  - after "No." and, almost half a second later, "Don't." in 216 of 360, because the second sound could also be the next sentence. After
+  - after "No." and, almost half a second later, "Don't." in 270 of 360, because the second sound could also be the next sentence. After
     "don't", "no, don't", "please don't" and "never" it never did (1,440 times);
-  - in steady noise after any of them in about 60% (1,046 of 1,800), because the noise may hide a voice. From 4 seconds after the reply this is rare.
+  - in steady noise after any of them in about 70% (1,252 of 1,800), because the noise may hide a voice. In another 7% the "don't" went in front
+    of the new request, and nothing was sent.
 
-  It asks only once: the sentence that was then said again was carried out in all 432 tries, 216 in a quiet room and 216 in steady noise.
+  From 4.5 seconds after the reply it no longer did so in a quiet room, and in about 9% (126 of 1,350) in steady noise.
+
+  It asks only once: what was then said again, half of the time with a "don't", was understood as it was said in all 648 tries, 216 in a
+  quiet room and 432 in steady noise.
 - Sound may still be on its way when voice replies. How much, shows once some comes sooner (`Arrival` in `lag.py`). What was said in it could
   belong to the "don't", so voice asks again there too, however the network cuts the sound.
 - Known limit: when all sound comes equally late, nothing shows it. `HEARD` allows for up to 0.4 seconds of that. With a steady delay above
   it, a sentence that began just before the reply can be sent without its "don't".
+- Known limit: after such a "don't", voice expects words at most 4.5 seconds after their sound began (`WRITES`), plus the lateness it knows of.
+  If the recognizer writes them later than that, a sentence that began before the reply can be sent without its "don't".
 
 The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
 reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it

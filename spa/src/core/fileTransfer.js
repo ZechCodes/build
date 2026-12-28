@@ -117,16 +117,15 @@ function beginFor(file, params, { callRpc, retryHandle }) {
   const saved = pendingRetries.get(retryHandle);
   pendingRetries.delete(retryHandle);
   return saved?.file === file && saved.target === JSON.stringify(params)
-    ? saved.begin : callRpc.uploadParameters?.(params) ?? params;
+    ? saved.begin : callRpc.uploadParameters(params);
 }
 
 /** Shared by Files and composer drafts. An abort during a pending begin
  * also cleans up the staging file if that begin succeeds after cancellation. */
 export async function transferFile(file, params, options) {
-  const { callRpc, signal } = options;
+  const { callRpc, signal, retryHandle } = options;
   signal.throwIfAborted();
-  const { retryHandle } = options;
-  const begin = await beginFor(file, params, options);
+  const begin = callRpc.uploadParameters ? await beginFor(file, params, options) : params;
   let currentId;
   const abort = () => {
     if (!currentId) return;

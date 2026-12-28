@@ -216,3 +216,36 @@ it("offers New workspace on the first paint if grouping by Project supports it",
   workspace.click();
   expect(calls.create).toHaveBeenCalledWith("workspace", add);
 });
+
+it("rolls only a requested grouping change, leaving repaints and cache changes quiet", () => {
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const animate = vi.fn(() => ({ cancel: vi.fn(), reverse: vi.fn() }));
+  const original = Element.prototype.animate;
+  Element.prototype.animate = animate;
+  try {
+    const { host, header } = hosted({}, { face: "projects" });
+    const heading = host.querySelector("h2");
+    const paint = face => header.paint({ visible: true, activeCount: 0, menu, face });
+    paint("inbox");
+    expect(heading.textContent).toBe("Inbox");
+    expect(animate).not.toHaveBeenCalled();
+    host.querySelector('[value="projects"]').click();
+    paint("inbox"); // an unrelated update while the saved choice is in flight
+    expect(animate).not.toHaveBeenCalled();
+    paint("projects");
+    expect(heading.textContent).toBe("Projects");
+    const roll = heading.querySelector('[aria-hidden="true"]');
+    expect(roll).not.toBeNull();
+    expect(animate).toHaveBeenCalled();
+    animate.mockClear();
+    paint("projects");
+    expect(heading.querySelector('[aria-hidden="true"]')).toBe(roll);
+    paint("inbox"); // a change from a different tab
+    expect(heading.textContent).toBe("Inbox");
+    expect(heading.querySelector('[aria-hidden="true"]')).toBeNull();
+    expect(animate).not.toHaveBeenCalled();
+  } finally {
+    if (original) Element.prototype.animate = original;
+    else delete Element.prototype.animate;
+  }
+});

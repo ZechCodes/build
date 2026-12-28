@@ -502,7 +502,7 @@ it.each([390, 1280])("picks and enables a cached service while offline at %s px 
       const { settings, account } = window.__layoutModules;
       return (await settings.readVoiceSettings(account.captureSettingsAccount())).permissions.message;
     })).toBe("never");
-    expect(await page.getByText("A slow microphone", { exact: false }).isVisible()).toBe(true);
+    expect(await page.getByText("A slow microphone, such as some Bluetooth headsets, can still send the last moment of a mute.", { exact: true }).isVisible()).toBe(true);
     expect(await page.getByText("Private socket.", { exact: false }).isVisible()).toBe(true);
     expect(await page.locator("#voice-agent-readiness").textContent()).toMatch(/^Ready · checked/);
     await expectNoSidewaysScroll(page);

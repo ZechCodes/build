@@ -69,11 +69,12 @@ function speakerAtEdge(scroller) {
   if (!head || !width) return null;
   const edge = Math.max(top, head.getBoundingClientRect().bottom);
   const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 1);
-  const row = stack.find(el => el.matches(".chat-msg") && scroller.contains(el));
-  if (!row) return null;
+  const hit = stack.find(el => el.matches(".thread-speaker, .thread-continues") && scroller.contains(el));
+  const row = hit?.closest(".thread-continues");
+  if (!row) return hit ?? null;
   // A grouped row starts with words. Let its first line scroll past
   // before revealing the repeated name over the body.
-  if (row.matches(".thread-continues") && row.getBoundingClientRect().top > edge - SPEAKER_ROOM) return null;
+  if (row.getBoundingClientRect().top > edge - SPEAKER_ROOM) return null;
   return row.querySelector(":scope > .thread-speaker");
 }
 

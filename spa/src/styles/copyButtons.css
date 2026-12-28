@@ -84,3 +84,12 @@
      controls above it, including when the same speaker continues. */
   .thread-message .message-actions:has(+ .reply-quote) { position:relative; z-index:1; }
 }
+
+/* Continuations keep the same controls and float footprint as they pin.
+   Align the icons with the 20px line under the speaker's 10px top inset. */
+.thread-continues > .thread-speaker[data-pinned] + .thread-comment-card > :is(.message-copy, .message-actions) {
+  position:sticky; z-index:4; top:calc(var(--speaker-top) + 30px - var(--copy-button-size));
+}
+.thread-continues > .thread-speaker[data-pinned] + .thread-comment-card :is(.message-copy, .message-reply) {
+  padding-top:calc(var(--copy-button-size) - 20px);
+}

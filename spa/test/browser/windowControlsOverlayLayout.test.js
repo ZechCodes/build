@@ -286,7 +286,7 @@ it("keeps header controls clear of native buttons while the layout changes, and 
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
             if (rect.width && rect.height && style.visibility === "visible" && rect.left < 84 && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
-              hits.push(element.id || element.className);
+              hits.push(element.id || element.className || element.name);
             }
           }
         } while (performance.now() < until);
@@ -298,6 +298,26 @@ it("keeps header controls clear of native buttons while the layout changes, and 
     expect(animation.paddingValues.some((padding) => padding > 1 && padding < 121)).toBe(true);
   }, { width: 1280, height: 800 });
 }, 30_000);
+
+it("keeps grouping clear of native controls while entering and leaving a conversation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountWindowControls(page, basePath, { layout: "one" });
+    const left = await page.evaluate(async () => {
+      const pill = document.querySelector(".inbox-views");
+      let min = pill.getBoundingClientRect().left;
+      for (const face of ["detail", "list"]) {
+        window.__layoutModules.layout.revealFace(face);
+        const end = performance.now() + 300;
+        do {
+          await new Promise(requestAnimationFrame);
+          if (getComputedStyle(pill).visibility === "visible") min = Math.min(min, pill.getBoundingClientRect().left);
+        } while (performance.now() < end);
+      }
+      return min;
+    });
+    expect(left).toBeGreaterThanOrEqual(84);
+  }, { width: 1280, height: 800 });
+});
 
 // The pin's own slide kept the outgoing docked header dressed until it had
 // left. A layout change has no such stage: the panel is the floating card from

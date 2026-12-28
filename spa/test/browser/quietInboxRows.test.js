@@ -194,11 +194,15 @@ describe.each(TOUCH)("a finger at $label", (viewport) => {
   }));
 
   it("puts them away on a press elsewhere, which leaves that row closed to view", () => inInbox(viewport, async (page) => {
+    const current = await opened(page);
     await touchAt(page, rowNamed(page, AGENT));
-    expect(await shownNames(page)).toHaveLength(1);
-    await page.locator("#inbox-header").tap({ position: { x: 20, y: 5 } });
+    expect(await shownNames(page)).toEqual([`Actions for ${AGENT}`]);
+    await page.locator("#inbox-header").getByRole("heading", { name: "Projects", exact: true }).tap();
     expect(await shownNames(page)).toEqual([]);
+    expect(await page.getByRole("radio", { name: "Group by project" }).isChecked()).toBe(true);
+    expect(await opened(page)).toBe(current);
     await touchAt(page, rowNamed(page, AGENT));
+    expect(await shownNames(page)).toEqual([`Actions for ${AGENT}`]);
     await page.keyboard.press("Escape");
     expect(await shownNames(page)).toEqual([]);
   }));

@@ -74,7 +74,6 @@
   pointer-events: none;
   inset: calc(-1 * var(--rim));
   border-radius: 16px;
-
   box-shadow: inset 1px 1px 2px white, inset -2px -2px 3px #ffffffae;
 }
 
@@ -114,9 +113,13 @@
   transform: translate3d(var(--shine),0,0);
 }
 @media (max-width: 760px) {
-  .portal i:not(:first-child) { display: none; }
-  [data-motion] .bevel::before { background-size: 650px auto; }
-  [data-motion] .assignments li, [data-motion] .glass { transform-style: flat; }
+  /* Keep the lit edges, but avoid three full-screen frames and a
+     second masked copy of the vault for each moving pane on phones. */
+  [data-motion] .portal { display: none; }
+  [data-motion] :is(.sky img, .glass, .intro, .overview, .assignments li, .bevel i::after) { will-change: transform; }
+  [data-motion] .face { opacity: 1; }
+  [data-motion] .glass, [data-motion] .assignments li { transform-style: flat; backface-visibility: hidden; }
+  [data-motion] .bevel::before { mask: none; background: none; }
 }
 [data-motion] .brief, [data-motion] .timber, [data-motion] .overview { margin: 0; padding: 0; display: block; position: absolute; inset: 0; }
 [data-motion] .intro {

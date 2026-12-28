@@ -123,7 +123,8 @@ function camera() {
     const dive = ease(p, .15, .91);
     sky.style.transform = `scale(${1.06 + .42 * dive}) translateX(${2 - dive * 5}%)`;
     windows.forEach((el, i) => {
-      const fly = phone ? ease(p, .21, .66) : ease(p, .12 + i * .14, .56 + i * .14);
+      if (phone) return;
+      const fly = ease(p, .12 + i * .14, .56 + i * .14);
       const side = i === 1 ? -1 : 1;
       pose(el, side * (fly - .5) * .14, 0, .28 + 2.12 * fly, side * (42 - fly * 62),
         -12 + fly * 24, side * (16 - fly * 20), fly === 1 ? 0 : Math.sin(Math.PI * fly) * .85);

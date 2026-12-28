@@ -459,7 +459,7 @@ const sourceFingerprintParts = {
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
   "core/alertActions.js": ["410f2fe0", "49fdb65a", "3c2950e2", "f3f87fda", "692450af", "5fcd8633", "7fab0bbf", "8216ccc9"],
   // #748: literal alerts.snooze and alerts.unsnooze; source snoozes reuse inboxRowActions.
-  "core/alertSnooze.js": ["f671e60b", "9a9d6292", "9282e284", "00948b84", "d871a6e1", "2fd55f94", "e02f966f", "2fac037c"],
+  "core/alertSnooze.js": ["be4d5f71", "3d31b40a", "c5aa8730", "61267f5e", "38185a28", "feb59342", "eed30d54", "ff56eaea"],
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
   "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],

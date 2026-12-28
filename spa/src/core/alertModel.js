@@ -7,6 +7,8 @@
 //
 // No DOM, no app imports.
 
+import { snoozeActive } from "./snooze.js";
+
 export const isAsk = (alert) => alert?.kind === "ask";
 export const isOpen = (alert) => alert?.state === "open";
 export const heldByUser = (alert) => alert?.holder?.kind === "user";
@@ -68,8 +70,8 @@ export const sourceKey = ({ source } = {}) =>
   (source?.kind === "task" ? `task:${source.task_id}` : `agent:${source?.agent_id}`);
 
 /** Those that ask for the user's attention now, in Needs you and the bubbles. */
-export const attentionAlerts = (alerts, snoozed = new Set()) =>
-  alerts.filter((alert) => heldByUser(alert) && !snoozed.has(sourceKey(alert)));
+export const attentionAlerts = (alerts, snoozed = new Set(), now = Date.now()) =>
+  alerts.filter((alert) => heldByUser(alert) && !snoozeActive(alert, now) && !snoozed.has(sourceKey(alert)));
 
 /** Where an alert counts: the agent the bridge placed it on, else the task it
  *  asks from. Null for one that is on neither. */

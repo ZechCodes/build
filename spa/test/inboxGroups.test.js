@@ -466,3 +466,11 @@ describe("active-row hold", () => {
     expect([...expanded]).toEqual(["idle"]);
   });
 });
+
+it("lets a selected row leave Unread when its last alert is snoozed", () => {
+  const groups = createInboxGroups();
+  const options = opts({ activeKey: "a", expanded: new Set(["unread"]) });
+  groups.project([row("a", { alerts: { asks: 1, updates: 0 } })], options);
+  const result = groups.project([row("a", { hasSnoozedAlert: true })], options);
+  expect(keys(result)).toMatchObject({ unread: [], idle: ["a"] });
+});

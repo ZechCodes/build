@@ -145,7 +145,7 @@ export function createInboxGroups() {
    *  or the end they chose. A navigation hold also cannot retain a finished row
    *  in Unread or a discarded row in Done. */
   const endsHold = (row, natural, previous) => natural === "snoozed" || previous === "snoozed"
-    || finished(row) && previous === "unread" || row.closed && previous === "done";
+    || (finished(row) || row.hasSnoozedAlert) && previous === "unread" || row.closed && previous === "done";
 
   function project(rows, options) {
     trackNavigation(options);

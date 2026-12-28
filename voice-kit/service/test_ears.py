@@ -43,6 +43,22 @@ class ListeningTest(unittest.TestCase):
         self.listening.take(LOUD)
         self.assertEqual(self.model.starts, 2)
 
+    def test_words_say_where_the_sound_began_that_they_were_heard_in(self):
+        """Only what comes before a long silence is certain not to belong to them."""
+        def since(): return [m["since"] for m in self.told if "words" in m][-1]
+        for _ in range(20): self.listening.take(SILENT)
+        for _ in range(60): self.listening.take(LOUD)
+        began = 20 * 1920 - int(ears.BEFORE * ears.RATE_IN) // 1920 * 1920
+        self.assertEqual(since(), began)
+        for _ in range(30): self.listening.take(SILENT)
+        self.listening.take(LOUD)
+        self.assertEqual(since(), began)
+        silent = round(ears.REST / .08) + 5
+        for _ in range(silent): self.listening.take(SILENT)
+        self.assertEqual(since(), began)
+        self.listening.take(LOUD)
+        self.assertEqual(since(), (112 + silent) * 1920 - int(ears.BEFORE * ears.RATE_IN) // 1920 * 1920)
+
     def ends_in_noise(self):
         self.model.new = False   # Noise without words.
         for _ in range(round(ears.REST / .08) + 5): self.listening.take(LOUD)

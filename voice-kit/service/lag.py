@@ -15,11 +15,11 @@ class Lag:
 
     def lost(self):
         """Drops what waits when that has become too much. Returns how many seconds of sound were dropped now."""
-        behind = self.helpers.waited
+        behind, dropped = self.helpers.waited, self.helpers.behind
         self.worst = max(self.worst, behind)
         if behind > BEHIND:
             if self.lost_at is None: self.lost_at, self.losses = time.monotonic(), self.losses + 1
             self.helpers.start_again()
         elif self.lost_at and behind <= CAUGHT_UP and self.helpers.heard: self.lost_at = None
         if self.lost_at and time.monotonic() - self.lost_at > PATIENCE: raise RuntimeError(TOO_FAR)
-        return behind if behind > BEHIND else 0
+        return dropped if behind > BEHIND else 0

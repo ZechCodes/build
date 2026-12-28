@@ -17,7 +17,7 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.sockets, self.started = Path(folder.name), 0
+        self.sockets, self.started, self.moved = Path(folder.name), 0, False
 
     def server(self): return Server(str(self.sockets / f"dory{self.started}.sock"))
 
@@ -27,6 +27,7 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
         self.started += 1
 
         async def complete(request):
+            if self.moved: raise web.HTTPTemporaryRedirect("/elsewhere")
             asked.append(await request.json())
             if refuses and refuses in asked[-1]["messages"][0]["content"]: return web.Response(status=400)
             return web.Response(text='data: {"choices":[{"delta":{"content":"Hi"}}],"timings":{"prompt_n":5}}\n\n')
@@ -59,6 +60,19 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([one["messages"] for one in asked[:2]], [rules] * 2)  # The mode is ready as soon as it was before.
             await self.until(lambda: len(asked) == 4)
             self.assertEqual([(one["id_slot"], one["messages"]) for one in asked[2:]], [(MAIN, memory.to_warm_up()), (ASIDE, memory.to_warm_up())])
+
+    async def test_what_the_user_said_never_goes_on_to_another_address(self):
+        went_on = []
+        async def moved(_): raise web.HTTPTemporaryRedirect("/elsewhere")
+        async def elsewhere(request):
+            went_on.append(await request.json())
+            return web.json_response({"tokens": []})
+        helpers, _ = await self.start(web.post("/tokenize", moved), web.post("/elsewhere", elsewhere))
+        self.moved = True
+        with self.assertRaisesRegex(RuntimeError, "307"): await helpers.ask("tokenize", content="the user's words")
+        with self.assertRaisesRegex(RuntimeError, "307"):
+            async for _ in helpers.write([{"role": "user", "content": "the user's words"}]): pass
+        self.assertEqual(went_on, [])
 
     async def until(self, true):
         async with asyncio.timeout(2):

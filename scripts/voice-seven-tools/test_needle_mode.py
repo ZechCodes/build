@@ -84,7 +84,11 @@ class NeedleModeTest(unittest.IsolatedAsyncioTestCase):
     async def to_model(self, m):
         self.model.append(m)
         if m["type"] == "conversation.item.create": self.item = True
-        if m["type"] == "response.create": asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.reply(self.answering.pop(0) if self.answering else "I'm not sure it was sent." if "not known" in self.told()[-1] else "The answer.")))
+        if m["type"] == "response.create": asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(self.reply(self.next_answer())))
+
+    def next_answer(self):
+        if self.answering: return self.answering.pop(0)
+        return "I'm not sure it was sent." if "not known" in " ".join(self.told()[-1:]) else "The answer."
 
     async def reply(self, words, last=.05, cut=None):
         """`cut`: seconds after which the user talks over it. 0 is before its first sound."""

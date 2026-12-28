@@ -1,10 +1,11 @@
 """The service as systemd runs it for the user: it sees only its own files and those it needs, and nothing of what the user's session offers."""
 from .place import HOME
+from .trouble import INSTALL, Trouble
 
-FIRST = "# Made by voice-kit, for {folder}. `voice-kit remove {id}` takes it away.\n"
 # Voice can't wait: without the weight, other work that fills the processor would leave too little for it to keep up with the user.
 # RestrictSUIDSGID, ProtectHostname and the like are left out: with them, the helpers' own sandbox can't be made.
-TEXT = FIRST + """[Unit]
+TEXT = """# Made by voice-kit, for {folder}. `voice-kit remove {id}` takes it away.
+[Unit]
 Description=Build voice service "{id}"
 StartLimitIntervalSec=0
 
@@ -48,5 +49,14 @@ def text(place, version, settings):
                        hidden=" ".join(f"-%t/{one}" for one in HIDDEN.split()), alone="no" if settings.port or "port" in settings.chat else "yes")
 
 
-def is_ours(place):
-    return place.unit.is_file() and place.unit.read_text().startswith(FIRST.format(id=place.id, folder=place.folder))
+def version_of(place):
+    """The version that the unit on this computer runs. None if there is no unit, or if it isn't as voice-kit made it."""
+    if place.unit.is_symlink() or not place.unit.is_file(): return None
+    found = place.unit.read_bytes()
+    return next((one for one in place.whole() if (one / "unit").read_bytes() == found), None)
+
+
+def check_ours(place):
+    """Before it is changed or taken away."""
+    if place.unit.exists(follow_symlinks=False) and not version_of(place):
+        raise Trouble(f"{place.unit} isn't as voice-kit made it, so it stays as it is. Move it elsewhere or delete it, and try again.", INSTALL)

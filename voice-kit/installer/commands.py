@@ -4,17 +4,18 @@ from pathlib import Path
 
 from . import checks, registration, running, settings, unit, versions
 from .packages import Packages, gigabytes
-from .place import BRIDGES, MARKER, Place, config_home, drop_if_empty
-from .settings import PATH
+from .place import BRIDGES, Place, config_home, drop_if_empty
 from .trouble import INSTALL, Trouble
 
 
 def config_of(o): return Path(os.path.abspath(o.config)) if o.config else config_home() / f"build-voice/{o.id}.toml"
+def bridge_of(o): return Path(os.path.abspath(o.bridge_folder)) if o.bridge_folder else BRIDGES[o.channel]
 
 
 def check_all(place, config):
     """What a version needs before it is made. The settings, if everything is right."""
     wanted = settings.read(config, place.id)
+    checks.apart(place, config, wanted)
     if not checks.run((*checks.BEFORE, *checks.FILES, checks.CHAT), wanted): raise Trouble("Nothing was changed.", INSTALL)
     return wanted
 
@@ -32,127 +33,164 @@ def begin(place, version):
     """Has this version run, and waits until it can hold a conversation."""
     running.use(place, version)
     print("Starting. This takes up to a few minutes...", flush=True)
-    running.wait_until_ready(versions.where(version))
+    running.wait_until_ready(place)
+
+
+def after_failure(tidies, place):
+    """What failed is more important than what then can't be tidied up."""
+    try: tidies(place)
+    except (Trouble, OSError) as e: print(f"Not everything could be tidied up: {said(e)}")
 
 
 # Install
 def install(place, o):
-    check_free(place)
-    bridge = Path(os.path.abspath(o.bridge_folder)) if o.bridge_folder else BRIDGES[o.channel]
-    registration.check(place, bridge)
-    config = config_of(o)
+    start_over(place)
+    bridge, config = bridge_of(o), config_of(o)
+    checks.free(place)
     wanted = check_all(place, config)
+    at = versions.at(place, wanted)
+    registration.check_new(place, bridge, at)
+    running.check_address(place, at)
     checks.memory(None)
     try:
         place.remember(config=str(config), bridge=str(bridge))
         version = make_version(place, wanted)
-        place.point("current", version)
+        running.check_address(place, at)   # The packages took a while.
         begin(place, version)
-        registration.add(place, version)
+        registration.put(place, version)
+        place.point("current", version)   # Now it is installed.
     except BaseException:
         print("It didn't work, so everything is being removed again.", flush=True)
-        clear(place)
+        after_failure(clear, place)
         raise
     print(f'Installed. Build can now offer "{wanted.name}".')
 
 
-def check_free(place):
-    if not PATH.fullmatch(str(place.folder)): raise Trouble(f"The name of this folder has characters that systemd can't have: {place.folder}", INSTALL)
-    if place.folder.exists(follow_symlinks=False):
-        if not (place.folder / MARKER).is_file(): raise Trouble(f"{place.folder} is there already, and voice-kit didn't make it.", INSTALL)
-        if place.version("current"): raise Trouble(f'"{place.id}" is installed already. Use: voice-kit update {place.id}', INSTALL)
-        clear(place)   # What is left of an install that was cut off.
-    if place.unit.exists(follow_symlinks=False): raise Trouble(f"{place.unit} is there already. Choose another name for this service.", INSTALL)
+def start_over(place):
+    """Takes away what an install left that was cut off, by a power failure for one."""
+    if place.about is None: return
+    if place.version("current"): raise Trouble(f'"{place.id}" is installed already. Use: voice-kit update {place.id}', INSTALL)
+    print("The last install was cut off, so it starts over.", flush=True)
+    running.rest(place)
+    clear(place)
 
 
 # Update and back
 def update(place, o):
-    old = place.installed()
-    running.check_idle(versions.where(old))   # The checks would make voice slow.
+    check_can_change(place)
     config = config_of(o) if o.config else place.config
     wanted = check_all(place, config)
-    new = place.next_version()
-    try:
-        make_version(place, wanted)
-        change(place, old, new)
+    try: new = make_version(place, wanted)
     except BaseException:
-        tidy(place)
+        after_failure(tidy, place)
         raise
-    place.remember(config=str(config), bridge=str(place.bridge))
-    tidy(place)
+    change(place, new, {**place.about, "config": str(config)})
     print(f"Updated. To go back: voice-kit back {place.id}")
 
 
 def back(place, _):
-    old, new = place.installed(), place.version("previous")
+    check_can_change(place)
+    new = place.version("previous")
     if not new: raise Trouble("There is no earlier version to go back to.", INSTALL)
-    change(place, old, new)
+    change(place, new, place.about)
     print(f"Went back to version {versions.about(new)['kit']}, with the settings that it had. To undo this: voice-kit back {place.id}")
 
 
-def change(place, old, new):
-    """From one version to another while nobody is talking, and back again if the other doesn't work."""
-    known = registration.is_ours(place, old) or not registration.file(place).exists(follow_symlinks=False)
-    running.rest(versions.where(old))
-    before = place.version("previous")
-    try:
-        place.point("current", new)
-        place.point("previous", old)
-        begin(place, new)
+def check_can_change(place):
+    place.installed()
+    unit.check_ours(place)
+    registration.check_folder(place.bridge)
+    running.check_idle(place)   # The checks would make voice slow.
+
+
+def change(place, new, about):
+    """From one version to another while nobody is talking, and back again if the other doesn't work. No version goes before one is known to run."""
+    was = place.installed(), place.version("previous"), place.about
+    try: ours = check_change(place, new)
+    except BaseException:
+        after_failure(tidy, place)
+        raise
+    try: switch(place, new, was[0], about, ours)
     except BaseException:
         print("It didn't work, so the version that was there is started again.", flush=True)
-        place.point("current", old)
-        place.point("previous", before)
-        begin(place, old)
+        try: switch(place, *was, ours and registration.is_free(place))
+        except (Trouble, OSError) as e:
+            raise Trouble(f"The version that was there couldn't be brought back: {said(e)} Nothing was deleted. When that is put right, run: voice-kit update {place.id}", INSTALL) from None
+        after_failure(tidy, place)
         raise
-    if known: registration.add(place, new)
+    tidy(place)
+
+
+def check_change(place, new):
+    """The last checks, and the service rests from here on. False if Build is led to something that isn't ours: that stays so."""
+    ours = registration.is_free(place)
+    if ours: registration.check_put(place, new)
+    else: print(f"{registration.file(place)} leads to something else, so it stays as it is.")
+    running.check_address(place, versions.where(new))
+    running.rest(place)
+    return ours
+
+
+def switch(place, version, previous, about, ours):
+    """What says which version is in use comes last. Whatever is right already isn't written again: that works on a full disk too."""
+    begin(place, version)
+    if ours: registration.put(place, version)
+    place.remember(**about)
+    place.point("previous", previous)
+    place.point("current", version)
 
 
 def tidy(place):
     """Drops versions that are neither in use nor the one to go back to, and the packages that only those had."""
-    kept = [version for version in (place.version("current"), place.version("previous")) if version]
-    for version in place.versions.iterdir():
+    kept = [version for version in (place.version("current"), place.version("previous"), unit.version_of(place)) if version]
+    for version in place.numbered():
         if version not in kept: shutil.rmtree(version)
     Packages(place.folder).drop_unused(kept)
 
 
 # Remove
-def remove(place, _):
+def remove(place, o):
     if place.about is None: raise Trouble(f'There is no service "{place.id}" in {place.root}.', INSTALL)
-    version, config = place.version("current"), place.config
-    if version: running.rest(versions.where(version))
-    left = clear(place)
+    unit.check_ours(place)
+    registration.check_folder(place.bridge)
+    if not o.even_if_talking: running.rest(place)
+    config, left = place.config, clear(place)
     print(f"Removed. Your settings ({config}), the speech files and the chat server are still there: delete them yourself if you don't need them.")
-    if left: print(f"{left} is still there too, because it leads to something else.")
+    for one in left: print(f"{one} is still there too, because it holds something that voice-kit didn't make.")
 
 
 def clear(place):
-    """Takes away everything that was installed, however far it got. What isn't ours and was left: a file, or None."""
-    version, left = place.version("current"), None
-    if unit.is_ours(place): running.drop(place)
-    if version and not registration.remove(place, version): left = registration.file(place)
-    if place.folder.exists(): shutil.rmtree(place.folder)
-    drop_if_empty(place.root, place.unit.parent / "default.target.wants")
+    """Takes away everything that was installed, however far it got. What stays because it isn't ours: files and folders."""
+    left = []
+    if place.about:
+        running.drop(place)
+        if not registration.remove(place): left.append(registration.file(place))
+    if not place.erase(): left.append(place.folder)
+    drop_if_empty(place.root, running.at_login(place).parent)
     return left
 
 
 # Doctor
 def doctor(place, o):
     """Before the service is installed, and when it doesn't work."""
-    here = place.about is not None
-    config = config_of(o) if o.config or not here else place.config
+    begun, here = place.about is not None, place.version("current") is not None
+    config = config_of(o) if o.config or not begun else place.config
     good = checks.run(checks.BEFORE, None)
-    try: wanted = settings.read(config, place.id)
+    wanted = None
+    try:
+        wanted = settings.read(config, place.id)
+        checks.apart(place, config, wanted)
+        print("ok  Settings")
     except Trouble as e:
         print(f"--  {e}")
         good = False
-    else:
-        print("ok  Settings")
+    if wanted:
         good &= checks.run(checks.FILES, wanted)
-        busy = here and place.version("current") and (running.state(versions.where(place.version("current"))) or {}).get("talking")
-        if busy: print("    Chat server: not tried, because somebody is talking.")
+        if here and (running.state(place) or {}).get("talking"): print("    Chat server: not tried, because somebody is talking.")
         else: good &= checks.run([checks.CHAT], wanted)
-    good &= checks.run(checks.AFTER, place) if here else checks.run([checks.MEMORY_CHECK], None)
+    if here: good &= checks.run(checks.AFTER, place)
+    elif begun: print(f"    The last install was cut off. To start over: voice-kit install {place.id}")
+    else: good &= checks.run(checks.NEW, checks.New(place, bridge_of(o), wanted and versions.at(place, wanted)))
     print("Everything is right." if good else "Something has to be put right first.")
     return 0 if good else 1
 
@@ -174,10 +212,14 @@ def arguments():
         one.add_argument("id", type=service_id, help='the name of the service, such as "desk"')
         one.add_argument("--folder", help="where services are installed, if not in ~/.local/share/build-voice")
         if name in ("install", "doctor", "update"): one.add_argument("--config", help="the settings file, if not ~/.config/build-voice/NAME.toml")
-        if name == "install":
+        if name in ("install", "doctor"):
             one.add_argument("--channel", choices=BRIDGES, default="production", help="which of Build's bridges on this computer it is for")
             one.add_argument("--bridge-folder", help="the folder of the bridge, if it is another one")
+        if name == "remove": one.add_argument("--even-if-talking", action="store_true", help="don't ask the service whether somebody is talking")
     return p.parse_args()
+
+
+def said(e): return e.args[0] if isinstance(e, Trouble) else f"{e.strerror or e}{f' ({e.filename})' if e.filename else ''}."
 
 
 def stop(*_): sys.exit("voice-kit: stopped.")
@@ -193,6 +235,6 @@ def main():
         if command is doctor: return doctor(place, o)
         with place.alone(): command(place, o)
         return 0
-    except Trouble as e:
-        print(f"voice-kit: {e}")
-        return 1
+    except Trouble as e: print(f"voice-kit: {e}")
+    except OSError as e: print(f"voice-kit: {said(e)}")
+    return 1

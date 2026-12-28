@@ -31,6 +31,12 @@ def loudness(sound):
     return (sum(x * x for x in samples) / len(samples)) ** .5 / 32768 if samples else 0.0
 
 
+def loudest(sound):
+    """The same for the loudest block of it, of every sample, as Parakeet measures whether there is any sound."""
+    blocks = (array.array("h", sound[at:at + BLOCK]) for at in range(0, len(sound), BLOCK))
+    return max(((sum(x * x for x in block) / len(block)) ** .5 / 32768 for block in blocks), default=0.0)
+
+
 class Near:
     def __init__(self):
         self.requests = collections.deque(maxlen=REQUESTS)  # How loud those were that were acted on.

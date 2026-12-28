@@ -1,8 +1,10 @@
 """What the bridge makes of the start of speech that voice reports, after an update and after lost sound: `python -m unittest test_recovery`."""
-import unittest
+import base64, unittest
 
+import dory_words as D
 from stand_ins import LOUD, SOFT, Conversation
 
+REFUSED = {"error": "part_not_heard", "hint": "Nothing was changed."}
 BLOCK = 40           # Milliseconds in LOUD and in SOFT.
 CLEARLY_AFTER = 1000 # Milliseconds after a loss from which the bridge takes speech to have begun without it.
 
@@ -48,6 +50,7 @@ class Recovery(Conversation):
         await super().asyncSetUp()
         self.replies |= {"Delete": "I've asked.", "An update": 'read("Paper Mill", "messages")', "Tell Paper Mill": 'send("Paper Mill", "Run the tests.")',
                          "Result of": "Fine."}
+        self.answers["send_instruction"] = lambda _: REFUSED if "incomplete" in self.sent()[-1] else {"status": "queued", "sent_to": {"agent": "Paper Mill"}}
 
     async def to_app(self, m):
         self.bridge.to_app(m)
@@ -65,7 +68,10 @@ class Recovery(Conversation):
         await self.until(lambda: self.count("answered") > self.asked)
         self.asked += 1
 
-    def lose(self): self.bridge.lose(self.position)
+    def lose(self):
+        self.lost_at = self.position
+        self.bridge.lose(self.position)
+
     def sent(self): return [why for name, why in self.bridge.calls if name == "send_instruction"]
     def starts(self): return [m["audio_start_ms"] for m in self.app if m["type"] == "input_audio_buffer.speech_started"]
 
@@ -95,21 +101,33 @@ class AfterALoss(Recovery):
         await self.sound(before)
         await self.words("Tell Paper Mill to run the tests.")
 
+    async def refused_once(self, quiet=1400, before=1600):
+        """The first request changes nothing, voice asks for it again, and then it is whole."""
+        self.assertEqual((self.sent(), self.helpers.spoken), ([{"incomplete"}], [D.HEARD_IN_PART]))
+        self.assertLess(self.starts()[0], self.lost_at + CLEARLY_AFTER)
+        await self.quiet(quiet)
+        await self.request(before)
+        self.assertEqual(self.sent(), [{"incomplete"}, set()])
+
     async def test_the_words_that_come_late_do_not_hide_it(self):
         await self.quiet(3000)
         self.lose()
-        lost_at = self.position
         await self.request()
-        self.assertLess(self.starts()[0], lost_at + CLEARLY_AFTER)
-        self.assertEqual(self.sent(), [{"incomplete"}])
+        await self.refused_once()
+
+    async def test_however_late_the_first_of_them_comes(self):
+        await self.quiet(3000)
+        self.lose()
+        await self.request(4000)
+        await self.refused_once()
 
     async def test_nor_does_a_short_stop_after_the_lost_word(self):
         await self.quiet(3000)
         self.lose()
         await self.sound(120)
-        await self.quiet(600)
+        await self.quiet(2400)
         await self.request()
-        self.assertEqual(self.sent(), [{"incomplete"}])
+        await self.refused_once()
 
     async def test_nor_does_a_slow_computer(self):
         await self.quiet(3000)
@@ -125,27 +143,67 @@ class AfterALoss(Recovery):
         self.lose()
         await self.quiet(1600)
         await self.words("Tell Paper Mill to run the tests.")
-        self.assertEqual(self.sent(), [{"incomplete"}])
+        await self.refused_once()
 
-    async def test_the_same_request_said_again_is_whole(self):
+    async def test_where_it_is_never_quiet_a_request_is_whole_once_it_was_asked_for_again(self):
+        for before in (1600, 4000):
+            with self.subTest(before=before):
+                await self.sound(8000)
+                self.lose()
+                await self.request(before)
+                self.assertEqual(self.sent()[-1], {"incomplete"})
+                await self.sound(4000)
+                await self.request()
+                self.assertEqual(self.sent()[-1], set())
+
+    async def test_a_click_soon_after_a_loss_costs_one_refusal(self):
+        await self.quiet(4000)
+        self.lose()
+        await self.quiet(400)
+        await self.sound(40)
+        await self.quiet(800)
+        await self.request()
+        await self.refused_once()
+
+    async def test_words_that_come_too_soon_to_be_an_answer_are_refused_as_well(self):
+        await self.quiet(3000)
+        self.lose()
+        await self.request()
+        await self.request(400)
+        self.assertEqual(self.sent(), [{"incomplete"}] * 2)
+        await self.quiet(1400)
+        await self.request()
+        self.assertEqual(self.sent()[2:], [set()])
+
+    async def test_a_yes_afterwards_does_not_send_what_was_heard_in_part(self):
+        self.replies["Yes"] = "Yes to what?"
         await self.quiet(3000)
         self.lose()
         await self.request()
         await self.quiet(1400)
-        await self.request()
-        self.assertEqual(self.sent(), [{"incomplete"}, set()])
+        await self.sound(400)
+        await self.words("Yes, do it.")
+        self.assertEqual(self.sent(), [{"incomplete"}])
+        self.assertNotIn("run the tests", str(self.helpers.read[-1][-3:]).lower())
 
-    async def test_where_it_is_never_quiet_a_later_request_is_whole_as_well(self):
-        await self.sound(8000)
+    async def test_the_rest_of_a_sentence_that_broke_off_begins_where_that_did(self):
+        await self.quiet(4000)
+        await self.sound(800)
+        self.helpers.listener("Tell Paper Mill to", True)
+        await self.quiet(200)
+        await self.mode.from_app({"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()})
+        await self.until(lambda: self.count("cut_off"))
+        self.asked = self.count("answered")
         self.lose()
-        await self.request()
-        await self.sound(4000)
-        await self.request()
-        self.assertEqual(self.sent(), [{"incomplete"}, set()])
+        await self.quiet(4000)
+        await self.sound(1600)
+        await self.words("run the tests.")
+        self.assertEqual(self.sent(), [{"incomplete"}])
 
     async def test_a_loss_in_a_silence_costs_nothing(self):
+        await self.quiet(4000)
         self.lose()
-        await self.quiet(1200)
+        await self.quiet(1600)
         await self.request()
         self.assertEqual(self.sent(), [set()])
 

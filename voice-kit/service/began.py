@@ -1,30 +1,36 @@
-"""Where in the sound the user began to talk, for Build's bridge.
+"""When the user began to speak, as the bridge is told: never later than they really did.
 
-The words come late, so when they came says little. Where some sound was lost shortly before, the bridge has to know whether they may have
-begun in it: a request that lost its "don't" must change nothing. So this is the earliest they can have begun, not the likeliest.
+After sound was lost on the way, the bridge lets a request change something only if it began clearly after that. Parakeet writes its first
+word a while after the sound of it, and where it is never quiet nothing shows how long. So this is the earliest that it can have been: when
+there was last sound after a silence. If that is before the loss, nothing is sent, and voice asks for all of it again. What comes after
+that question is known to be new.
 """
-import collections
 
-from near import SOUND, loudness
-
-STOP = 1000     # Milliseconds of quiet that end what somebody was saying. In a shorter stop it goes on.
-EARLIEST = 3000 # Milliseconds before a word came in which it was said. Where it is never quiet, nothing else tells.
-RECENT = 16     # So many times that somebody talked are more than a late word can be behind.
+CLEAR = 1.0   # Words that come this many seconds of sound after voice asked again were said after it.
 
 
 class Began:
     def __init__(self):
-        self.now = 0
-        self.talks = collections.deque(maxlen=RECENT)   # When each began and ended.
+        self.earliest = self.before = None   # Milliseconds: for the words since the last request was taken, and for those that were taken then.
+        self.asked = None                    # Milliseconds, and seconds of sound that Parakeet had been given, when voice asked again.
 
-    def hear(self, sound, until):
-        """`until`: milliseconds of sound so far, with this."""
-        began, self.now = self.now, until
-        if loudness(sound) < SOUND: return
-        if self.talks and began - self.talks[-1][1] < STOP: self.talks[-1][1] = until
-        else: self.talks.append([began, until])
+    @property
+    def at(self): return max(1, int(self.earliest or 0))
 
-    def before(self, heard):
-        """The start of what was being said at `heard`, the milliseconds that had been listened to when its first word came. Never 0, which means unknown."""
-        latest = max((began for began, _ in self.talks if began <= heard), default=0)
-        return int(max(1, latest, heard - EARLIEST))
+    def words(self, earliest, place):
+        """There are words. Only the first count, which came from the sound up to `place` seconds."""
+        if self.earliest is not None: return
+        if self.asked and place >= self.asked[1] + CLEAR: earliest = max(earliest, self.asked[0])
+        self.earliest = earliest
+
+    def go_on(self):
+        """They are the rest of what was taken last."""
+        if self.before is not None: self.earliest = min(self.earliest, self.before)
+
+    def take(self): self.before, self.earliest = self.earliest, None
+
+    def ask_again(self, milliseconds, place): self.asked = milliseconds, place
+
+    def came_late(self, place):
+        """Much sound came at once, so what is in it may have been said before voice asked."""
+        if self.asked: self.asked = self.asked[0], max(place, self.asked[1])

@@ -1,5 +1,6 @@
 """What a conversation writes down: times, tool names and outcomes. Never sound, words, names or arguments."""
 import json, os, re, time
+from contextlib import suppress
 
 
 class Log:
@@ -30,15 +31,20 @@ class CappedLog(Log):
         self.path, self.most = path, most
 
     def __call__(self, event, **facts):
-        try:
+        """What can't be written is left out: a full disk neither ends a conversation nor keeps it from ending."""
+        with suppress(OSError):
             if self.file.tell() >= self.most: self.begin_again()
             super().__call__(event, **facts)
-        except OSError: pass   # A full disk doesn't end a conversation.
 
     def begin_again(self):
-        self.close()
-        os.replace(self.path, f"{self.path}.1")
+        """The old file goes on until there is a new one."""
+        with suppress(FileNotFoundError): os.replace(self.path, f"{self.path}.1")
+        old = self.file
         super().__init__(self.path)
+        with suppress(OSError): old.close()
+
+    def close(self):
+        with suppress(OSError): super().close()
 
 
 def words_of(note):

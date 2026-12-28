@@ -1,12 +1,17 @@
 """The service on its own, with stand-ins for what it needs: `python -m unittest test_serve`."""
-import asyncio, json, socket, tempfile, unittest
+import asyncio, errno, json, socket, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 import aiohttp
 
+import notes
 import serve
 import stand_ins
 from notes import CappedLog
+
+
+def full(*_, **__): raise OSError(errno.ENOSPC, "No space left on device")
 
 
 class Helpers(stand_ins.Helpers):
@@ -49,7 +54,7 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
 
     async def serve(self, port=None):
         self.over = asyncio.Event()
-        self.service = serve.Service(self.open_helpers, self.note, port)
+        self.service = serve.Service(self.open_helpers, self.note, port, "desk")
         at = {"port": port} if port else {"socket": str(self.folder / "service.sock")}
         self.running = asyncio.create_task(self.service.run(at, self.over))
         async def end():
@@ -72,6 +77,7 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
             while not await true(): await asyncio.sleep(.01)
 
     async def ready(self): return await self.status() == 200
+    async def free(self): return not (await self.state())["talking"]
 
     def events(self): return [json.loads(line) for line in (self.folder / "log.jsonl").read_text().splitlines()]
 
@@ -85,8 +91,7 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await self.state())["talking"])
             with self.assertRaises(aiohttp.WSServerHandshakeError) as refused: await self.http.ws_connect("/v1/realtime")
             self.assertEqual(refused.exception.status, 503)
-        async def free(): return not (await self.state())["talking"]
-        await self.until(free)
+        await self.until(self.free)
         async with self.http.ws_connect("/v1/realtime") as ws: await ws.receive(timeout=5)
 
     async def test_it_waits_for_the_chat_server_and_takes_it_back_after_it_was_gone(self):
@@ -170,6 +175,46 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.running, 5)
         self.assertTrue(self.all[0].stopped)
         self.assertFalse((self.folder / "service.sock").exists())
+
+    async def test_it_says_which_service_it_is(self):
+        await self.serve()
+        self.assertEqual((await self.state())["service"], "desk")
+
+    async def test_it_never_takes_the_place_of_what_is_there(self):
+        name = self.folder / "service.sock"
+        with socket.socket(socket.AF_UNIX) as other:
+            other.bind(str(name))
+            other.listen()
+            with self.assertRaises(OSError): await serve.Service(self.open_helpers, self.note).run({"socket": str(name)}, asyncio.Event())
+            with socket.socket(socket.AF_UNIX) as user: user.connect(str(name))   # The other one still has it.
+        self.assertTrue(name.exists())
+
+    async def test_at_the_end_it_only_takes_away_its_own_socket(self):
+        await self.serve()
+        name = self.folder / "service.sock"
+        name.unlink()
+        name.write_text("mine")
+        self.over.set()
+        await asyncio.wait_for(self.running, 5)
+        self.assertEqual(name.read_text(), "mine")
+
+    async def test_a_conversation_begins_and_ends_when_nothing_can_be_written_down(self):
+        self.note.most = 1   # Every line needs a new file.
+        await self.serve()
+        await self.until(self.ready)
+        with mock.patch.object(notes.Log, "__init__", full):
+            for _ in range(2):
+                async with self.http.ws_connect("/v1/realtime") as ws: await ws.receive(timeout=5)
+                await self.until(self.free)
+        self.note("tried")
+        self.assertEqual(self.events()[-1]["event"], "tried")
+
+    async def test_it_isnt_busy_for_ever_if_writing_down_fails_in_another_way(self):
+        await self.serve()
+        await self.until(self.ready)
+        with mock.patch.object(self.service, "note", side_effect=ValueError), self.assertLogs("aiohttp.server"):
+            with self.assertRaises(aiohttp.WSServerHandshakeError): await self.http.ws_connect("/v1/realtime")
+        self.assertTrue(await self.free())
 
 
 class LogTest(unittest.TestCase):

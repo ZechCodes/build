@@ -44,7 +44,7 @@ class TheSettingsFile(unittest.TestCase):
         notes = (Path(__file__).parent / "SETUP.md").read_text()
         example = notes.split("```toml\n")[1].split("```")[0]
         with mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000"):
-            self.assertEqual(self.read(example).chat, {"socket": "/run/user/1000/dory/server.sock"})
+            self.assertEqual(self.read(example).chat, {"socket": "/run/user/1000/dory-for-build/server.sock"})
             every_option = example.replace("# [", "[").replace("# name", "name").replace("# port", "port")
             found = self.read(every_option)
         self.assertEqual((found.name, found.port), ("Desk voice", 18741))

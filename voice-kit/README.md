@@ -15,6 +15,9 @@ our own code and a list of the packages that it needs.
 - It keeps no sound and no words. Its log has times, tool names and outcomes.
 - It never decides what is allowed: Build checks each call, and shows you what needs your approval.
 - It never downloads or changes a model, the chat server, llama.cpp or CUDA.
+- It never changes, stops or deletes what it didn't make. The service says its name when it is asked, and the installer leaves everything
+  else at that address alone. A unit or registration that somebody replaced stays as it is, and so does any file of yours.
+- No command interrupts a conversation, and a version that works goes only when another one is known to work, or when you remove the service.
 
 ## Folders
 
@@ -44,7 +47,10 @@ has to take `service/` from a fixed version of it.
     python -m unittest discover -s voice-kit                      # the installer, with stand-ins for uv, systemd and the service
     cd voice-kit/service && python -m unittest                    # the service, with a stand-in for each model
 
-The second needs the packages in `locks/front.txt`. A few tests also need an environment of `locks/ears.txt` or `locks/speech.txt`, and are
+`test_careful.py` has the installs and updates that go wrong half-way, and the files and services of others. `test_setup_notes.py` runs the
+commands in SETUP.md for a made-up user.
+
+The service's tests need the packages in `locks/front.txt`. A few also need an environment of `locks/ears.txt` or `locks/speech.txt`, and are
 skipped without it. `test_recovery.py` has the two tests for what must not go wrong: a request after a spoken update is an ordinary one
 again, and when sound was lost, the words around the gap never change anything ("don't" may have been in it).
 

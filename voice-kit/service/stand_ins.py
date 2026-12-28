@@ -8,6 +8,7 @@ import hearing as H
 import line as L
 import voice as V
 from dory_helpers import ASIDE, MAIN
+from near import SOUND, loudness
 from prompts import STANDARD
 
 MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
@@ -42,6 +43,7 @@ class Sound:
 class Helpers:
     """Dory answers with what the test has written down for the last thing it reads."""
     behind, heard, starts = 0, 0, 0
+    span, still = 0, 3.0   # Seconds, as in `ears.py`: since it last began to listen, and of silence.
     waited = property(lambda self: self.behind)
 
     def __init__(self, profile=STANDARD):
@@ -52,9 +54,15 @@ class Helpers:
     async def profile(self): return self.chosen
     async def remember(self, devices): self.kept.append(devices)
     def listen(self, listener): self.listener = listener
-    def start_again(self): self.behind, self.heard, self.starts = 0, 0, self.starts + 1
+    def start_again(self): self.behind, self.heard, self.starts, self.span, self.still = 0, 0, self.starts + 1, 0, 3.0
     def leave(self): self.listener = None
-    def hear(self, sound): pass
+
+    def hear(self, sound):
+        seconds, loud = len(sound) / 48_000, loudness(sound) >= SOUND
+        if loud and self.still >= 3: self.span = .5
+        self.still = 0 if loud else self.still + seconds
+        self.span += seconds
+
     def alive(self): return self.up
 
     def speak(self, text):

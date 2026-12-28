@@ -147,15 +147,15 @@ class Helpers(helpers.Helpers):
         return len((await self.ask("tokenize", content=prompt["prompt"], parse_special=True))["tokens"])
 
     async def ask(self, what, **about):
-        async with self.http.post(f"/{what}", json=about) as r:
-            r.raise_for_status()
+        async with self.http.post(f"/{what}", json=about, allow_redirects=False) as r:
+            if r.status != 200: raise RuntimeError(f"Dory answered with {r.status}")
             return await r.json()
 
     async def write(self, messages, place=MAIN, longest=300, **more):
         """Dory's next message as it is written: ("text", words) and at last ("done", times)."""
         ask = {"messages": messages, "stream": True, "temperature": .2, "max_tokens": longest, "cache_prompt": True, "id_slot": place, **more}
         times = {}
-        async with self.http.post("/v1/chat/completions", json=ask, timeout=aiohttp.ClientTimeout(total=60)) as r:
+        async with self.http.post("/v1/chat/completions", json=ask, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200: raise RuntimeError(f"Dory answered with {r.status}")
             async for line in r.content:
                 if not line.startswith(b"data: {"): continue

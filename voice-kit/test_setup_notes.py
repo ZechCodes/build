@@ -1,0 +1,123 @@
+"""The commands in SETUP.md, run as they stand there for a made-up user. Nothing is downloaded or built."""
+import os, re, signal, subprocess, tempfile, time, unittest
+from pathlib import Path
+
+NOTES = (Path(__file__).parent / "SETUP.md").read_text()
+BLOCKS = re.findall(r"^```sh\n(.*?)^```$", NOTES, re.M | re.S)
+MODELS, SETTINGS = "models/build-voice", ".config/build-voice"
+SPEECH = ("nemotron-speech-streaming-en-0.6b.nemo", "english/model.safetensors", "english/tokenizer.json", "english/alba.safetensors")
+SERVER = """#!/usr/bin/bash
+while (( $# )); do [[ $1 == --host ]] && socket=$2; shift; done
+: > "$socket"; echo "up" >> "$HOME/server.log"
+exec sleep "${SERVES:-0}\""""
+PROGRAMS = {
+    "curl": """[[ -e $HOME/no-network ]] && exit 6; echo "$*" >> "$HOME/curl.log"; printf downloaded > "${@: -1}" """,
+    "git": """case $1 in clone) mkdir llama.cpp;; rev-parse) echo c7a2009584dce855eb7dece379010e89f1ceb521;; esac""",
+    "cmake": f"""[[ $1 == --build ]] || exit 0
+mkdir -p build/bin; cat > build/bin/llama-server <<'END'
+{SERVER}
+END
+printf '#!/usr/bin/bash\\nprintf small > "$2"\\n' > build/bin/llama-quantize; chmod +x build/bin/*""",
+    # The files are made up, so only what it is asked for counts.
+    "sha256sum": """while read -r _ name; do [[ -s $name ]] || exit 1; done"""}
+
+
+def block(words):
+    """The one that holds these words."""
+    found, = (one for one in BLOCKS if words in one)
+    return found
+
+
+FETCH, BUILD, MODEL, START = block("english/alba.safetensors\nsha256sum"), block("git clone"), block("llama-quantize BF16"), block("mkdir \"$here\"")
+EMPTY, PROMPT, CLEAN, OLDER = block("desk.toml\"\n)"), block("mine.json\"\n)"), block("rm -rf llama.cpp"), block("<<JSON")
+ALL = (FETCH, BUILD, MODEL, START, EMPTY, PROMPT, OLDER, CLEAN)
+
+
+class TheCommands(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="notes-")
+        self.addCleanup(folder.cleanup)
+        self.home, self.runtime, bin = (Path(folder.name) / name for name in ("home", "run", "bin"))
+        for one in (self.home / ".build", self.runtime, bin): one.mkdir(parents=True)
+        for name, does in PROGRAMS.items():
+            (bin / name).write_text(f"#!/usr/bin/bash\n{does}\n")
+            (bin / name).chmod(0o755)
+        self.has = {"HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.runtime), "PATH": f"{bin}:/usr/bin:/bin"}
+
+    def run_in(self, shell, block, **more): return subprocess.run([shell, "-c", block], cwd=Path(__file__).parent, env=self.has | more, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+    def works(self, block, shell="bash"):
+        done = self.run_in(shell, block)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def files(self): return {str(one.relative_to(self.home)): one.read_text() for one in self.home.rglob("*") if one.is_file() and one.suffix != ".log"}
+
+    def mine(self, *names):
+        for name in names:
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text("mine")
+
+    def test_every_block_is_tried_here(self): self.assertEqual(sorted(BLOCKS), sorted(ALL))
+
+    def test_a_new_user_gets_everything_and_can_take_it_away(self):
+        for one in (FETCH, BUILD, MODEL, START, EMPTY, PROMPT, OLDER): self.works(one)
+        self.assertLessEqual({f"{MODELS}/{name}" for name in (*SPEECH, "dory.gguf")} | {f"{SETTINGS}/desk.toml", f"{SETTINGS}/prompt/mine.json"}, set(self.files()))
+        for name in ("desk.toml", "prompt/mine.json"): self.assertEqual((self.home / SETTINGS / name).stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.home / SETTINGS).stat().st_mode & 0o777, 0o700)
+        self.assertIn(str(self.runtime / "build-voice-desk/service.sock"), (self.home / ".build/voice.json").read_text())
+        self.assertEqual(list(self.runtime.iterdir()), [])   # The server ended by itself.
+        self.works(CLEAN)
+        self.assertEqual(list(self.files()), [".build/voice.json"])
+        self.assertFalse((self.home / MODELS).exists() or (self.home / SETTINGS).exists())
+
+    def test_nothing_that_is_there_is_changed(self):
+        self.mine(*(f"{MODELS}/{name}" for name in (*SPEECH, "BF16.gguf", "dory.gguf", "llama.cpp/build/bin/llama-server", "llama.cpp/mine.c")),
+                  f"{SETTINGS}/desk.toml", f"{SETTINGS}/prompt/mine.json", ".build/voice.json")
+        before = self.files()
+        for shell in ("bash", "zsh", "sh"):
+            if not Path(f"/usr/bin/{shell}").exists(): continue
+            for one in (FETCH, BUILD, MODEL, EMPTY, PROMPT, OLDER):
+                self.run_in(shell, one)
+                self.assertEqual(self.files(), before, (shell, one))
+
+    def test_a_download_that_stops_can_be_done_again(self):
+        (self.home / "no-network").touch()
+        self.assertNotEqual(self.run_in("bash", FETCH).returncode, 0)
+        (self.home / "no-network").unlink()
+        self.works(FETCH)
+        self.works(FETCH)
+        self.assertEqual(len((self.home / "curl.log").read_text().splitlines()), len(SPEECH))
+
+    def test_the_commands_that_take_away_leave_what_another_service_has(self):
+        self.works(FETCH)
+        others = (f"{MODELS}/english/mine.safetensors", f"{SETTINGS}/lab.toml", f"{SETTINGS}/prompt/lab.json", ".local/share/build-voice/lab/state/log.txt")
+        self.mine(*others)
+        self.works(EMPTY)
+        self.run_in("bash", CLEAN)
+        self.assertEqual(self.files(), dict.fromkeys(others, "mine"))
+
+    def test_the_older_file_is_moved_aside_and_put_back(self):
+        aside, back = re.findall(r"^    (mv -n .+)$", NOTES, re.M)
+        self.mine(".build/voice.json")
+        self.works(aside)
+        self.works(OLDER)
+        (self.home / ".build/voice.json").unlink()   # As the notes say.
+        self.works(back)
+        self.assertEqual(self.files(), {".build/voice.json": "mine"})
+
+    def test_a_server_that_is_stopped_leaves_no_folder_and_a_second_one_doesnt_begin(self):
+        for one in (FETCH, BUILD, MODEL): self.works(one)
+        # A test that runs in the background ignores Ctrl-C, and so would its children.
+        first = subprocess.Popen(["env", "--default-signal=INT", "bash", "-c", START], env=self.has | {"SERVES": "30"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            until = time.monotonic() + 10
+            while not (self.runtime / "dory-for-build/server.sock").exists() and time.monotonic() < until: time.sleep(.01)
+            self.assertNotEqual(self.run_in("bash", START).returncode, 0)
+            self.assertTrue((self.runtime / "dory-for-build/server.sock").exists())
+        finally:
+            os.killpg(first.pid, signal.SIGINT)   # As Ctrl-C does.
+            first.wait(10)
+        self.assertEqual(list(self.runtime.iterdir()), [])
+
+
+if __name__ == "__main__": unittest.main()

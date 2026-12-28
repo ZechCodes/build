@@ -3,7 +3,7 @@ import fcntl, json, os, unittest
 from unittest import mock
 
 from installer_stand_ins import SETTINGS, OneComputer
-from installer import packages
+from installer import packages, running
 
 BUSY = "Somebody is talking"
 
@@ -25,7 +25,7 @@ class Install(OneComputer):
 
     def test_build_is_told_only_when_it_is_ready(self):
         self.kit("broken")
-        self.patch(mock.patch("installer.registration.add", side_effect=AssertionError("too early")))
+        self.patch(mock.patch("installer.registration.put", side_effect=AssertionError("too early")))
         self.fails("isn't ready after", "install", "desk")
 
     def test_nothing_is_left_when_it_doesnt_work(self):
@@ -53,7 +53,7 @@ class Install(OneComputer):
         self.assertFalse((self.folder / "parts/half").exists())
 
     def test_what_isnt_ours_stays(self):
-        for what, path, why in (("a folder", self.folder / "mine", "didn't make it"), ("a unit", self.unit, "is there already"), ("a service in Build", self.entry, "already has another")):
+        for what, path, why in (("a folder", self.folder / "mine", "didn't make it"), ("a unit", self.unit, "There is another build-voice-desk.service"), ("a service in Build", self.entry, "already has another")):
             with self.subTest(what):
                 path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
                 path.write_text("mine")
@@ -221,8 +221,9 @@ class Later(OneComputer):
         self.entry.unlink()
         self.assertIn("Build doesn't know this service", self.fails("Something has to be put right", "doctor", "desk"))
         self.unit.unlink()
-        said = self.fails("The service doesn't run", "doctor", "desk")
-        self.assertIn("build-voice-desk.service is missing", said)
+        self.fails("build-voice-desk.service is missing", "doctor", "desk")
+        running.systemctl("stop", self.unit.name)
+        self.fails("The service doesn't run", "doctor", "desk")
 
     def test_doctor_tells_whether_it_kept_up_with_the_user(self):
         def heard(behind, losses): (self.folder / "state/log.jsonl").write_text("".join(json.dumps(one) + "\n" for one in (
@@ -245,7 +246,7 @@ class Later(OneComputer):
 class DoctorBeforeInstall(OneComputer):
     def test_all_is_right(self):
         before = self.files()
-        self.assertNotIn("Build", self.works("doctor", "desk"))
+        self.assertIn("ok  Build\n", self.works("doctor", "desk"))
         self.assertEqual(self.files(), before)
 
     def test_without_a_settings_file(self):

@@ -88,6 +88,7 @@ describe("the adapter a greeting selects", () => {
       git: { projectSources: false, showPaths: false },
       term: { projectSources: false },
       fs: { treePaged: false, projectSources: false, projectSourcePath: false, uploads: false, createDirectory: false, createFile: false },
+      models: { dynamicCatalog: false },
       requests: { priority: true },
       rtc: { clientLanCache: false },
       errors: { codes: true },

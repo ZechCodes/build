@@ -12,12 +12,10 @@ import { onItsOwn } from "./listAnswers.js";
 import { refused } from "./refusals.js";
 import { pointedKinds, sameWords } from "./resolve.js";
 import { ALREADY_THERE, CHANGED, FAILED, UNKNOWN, statusAnswer, taskCount } from "./statusChangeResult.js";
-import { assigneeOf, taskTitle, workersOf } from "./voiceRows.js";
+import { agentNamed, isNoOneAgent, isOneOf } from "./taskHolder.js";
+import { assigneeOf, taskTitle } from "./voiceRows.js";
 
-const NOBODY = ["nobody", "no one", "none", "unassigned"];
-const ANYONE = ["anyone", "anybody", "everyone", "everybody", "any", "all"];
 const UNFINISHED = ["unfinished", "not finished", "open"];
-const isOneOf = (words, value) => words.some((word) => sameWords(word, value));
 
 /** Changes sent at the same time to one device. */
 const AT_ONCE = 4;
@@ -35,20 +33,9 @@ const asPlan = (refusal) => ({ refusal });
 /** Each part the user could have named has to be there, because a part left out
  * would change more tasks than they meant. */
 function missingParts({ agent, status, project }) {
-  const oneAgent = agent && !isOneOf([...NOBODY, ...ANYONE], agent);
+  const oneAgent = agent && !isNoOneAgent(agent);
   return [!status && 'status (the status they have now, or "unfinished")', !agent && 'agent (who has them, "nobody" or "anyone")',
     !project && !oneAgent && "project"].filter(Boolean);
-}
-
-/** `{ agent }`, whose `has(entry)` is true for the tasks it means. */
-function agentNamed(value, directory, options) {
-  if (isOneOf(NOBODY, value)) return { agent: { words: " that nobody has", has: (entry) => !entry.task.assignee } };
-  if (isOneOf(ANYONE, value)) return { agent: { words: "", has: () => true } };
-  const found = directory.addressee(value, options);
-  if (!found.row) return asPlan(directory.refuse(found));
-  const { row } = found;
-  const workers = new Set(workersOf(row));
-  return { agent: { row, words: ` of ${row.name}`, has: (entry) => workers.has(assigneeOf(entry)) } };
 }
 
 const columnNamed = (value, columns) => columns.find(({ id, name }) => sameWords(name, value) || sameWords(id, value));
@@ -106,7 +93,7 @@ function saidOfTask({ agent: who, status: now }, entry, held, directory) {
   const { agent, refusal: noAgent } = who ? agentNamed(who, directory) : {};
   const { status, refusal: noStatus } = now ? statusNamed(now, held.columns) : {};
   if (noAgent || noStatus) return asPlan(noAgent ?? noStatus);
-  const isSo = (!agent || agent.has(entry)) && (!status || status.has(entry.task));
+  const isSo = (!agent || agent.has(assigneeOf(entry))) && (!status || status.has(entry.task));
   return isSo ? null : asPlan(refused("task_is_not_that", taskTitle(entry.task)));
 }
 
@@ -123,7 +110,7 @@ function describedTasks(args, directory) {
   const { status, refusal: noStatus } = statusNamed(args.status, held.columns);
   if (noStatus) return asPlan(noStatus);
   const description = `${status.words} tasks${agent.words}`;
-  const fits = (task) => agent.has({ project: held.entries[0]?.project, task }) && status.has(task);
+  const fits = (task) => agent.has(assigneeOf({ project: held.entries[0]?.project, task })) && status.has(task);
   return { held, fitting: held.entries.filter(({ task }) => fits(task)), still: fits, whose: agent, description,
     target: [description, held.project.qualified].join(" · ") };
 }
@@ -131,7 +118,7 @@ function describedTasks(args, directory) {
 /** Says what was looked for, and how many of theirs already are where the user
  * wants them, as after a call that is made again. */
 function nothingFits({ held, whose, description }, to) {
-  const there = held.entries.filter((entry) => whose.has(entry) && taskStatus(entry.task) === to.id).length;
+  const there = held.entries.filter((entry) => whose.has(assigneeOf(entry)) && taskStatus(entry.task) === to.id).length;
   return refused("no_task_fits", { description: `${description} in ${held.project.name}`, there, to: to.name });
 }
 

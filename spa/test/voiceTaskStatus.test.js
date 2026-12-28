@@ -53,6 +53,12 @@ async function voice(server, { permission = "always", ...options } = {}) {
   return (args, heard) => call("change_task_status", args, undefined, heard);
 }
 
+async function listed(server) {
+  const call = await voiceOn(server);
+  await holdTasks(server);
+  return (args) => call("find_tasks", args);
+}
+
 const movedTasks = ({ moves }) => moves.map(([number]) => number).sort((left, right) => left - right);
 const openPage = (number) => {
   App.route = { name: "task", deviceId, projectId: "relay", taskId: `task-${number}` };
@@ -260,4 +266,29 @@ it("answers for a long list within its room, and sends a few at a time", async (
   expect(server.moves).toHaveLength(40);
   expect(most).toBeLessThanOrEqual(4);
   await vi.waitFor(() => expect(notices()).toEqual([expect.stringMatching(/^Changed 40 tasks/u)]));
+});
+
+it.each([
+  ["one agent", { agent: "Ana" }, [1, 2]],
+  ["one agent and a status", { agent: "Ana", status: "Backlog" }, [1]],
+  ["one agent and a finished status", { agent: "Ana", status: "Done" }, [3]],
+  ["nobody", { agent: "nobody", project: "Build Relay" }, [5, 6]],
+])("lists the tasks of %s", async (_, args, numbers) => {
+  giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ben"));
+  const call = await listed(board());
+  const { rows } = await call(args);
+  expect(rows.map(({ number }) => number).sort()).toEqual(numbers);
+});
+
+it("says whose tasks it looked for, and refuses an agent it doesn't know", async () => {
+  giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ben"));
+  const call = await listed(board());
+  expect((await call({ agent: "Ben", status: "Done" })).note).toMatch(/no task of Ben has the status Done/iu);
+  expect((await call({ agent: "Carla" })).error).toBe("no_exact_match");
+});
+
+it("asks which agent when two have the name", async () => {
+  giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ana"));
+  const answer = await (await listed(board()))({ agent: "Ana" });
+  expect(answer).toMatchObject({ error: "ambiguous", choices: [{ name: "Ana" }, { name: "Ana" }] });
 });

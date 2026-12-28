@@ -13,6 +13,7 @@ import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
 import { nearNames } from "./resolve.js";
 import { targetIdentity } from "./targetIds.js";
+import { agentNamed } from "./taskHolder.js";
 import { chatRequestReading, taskReading, withComments } from "./taskReading.js";
 import { taskTitle } from "./voiceRows.js";
 
@@ -50,27 +51,35 @@ function unfoundWords(noun, among, query, filtered) {
 
 /** What an empty list looked for, so that nothing found isn't taken for more
  * than it is, such as words that name a status searched for in titles. */
-function emptyNote(noun, args, status) {
+function emptyNote(noun, args, status, whose = "") {
   const place = placeAsked(args);
-  const where = place ? ` in that ${place}` : "";
+  const where = `${whose}${place ? ` in that ${place}` : ""}`;
   if (args.query) return unfoundWords(noun, status ? `${where} with the status ${status}` : where, args.query, status);
   if (status) return `No ${noun}${where} has the status ${status}.`;
-  return place && `Only that ${place} was searched.`;
+  return whose ? `No ${noun}${where}.` : place && `Only that ${place} was searched.`;
 }
 
-/** One kind of thing, narrowed by place, status and words. */
+/** The rows of the agent named, or all of them when none is. */
+function heldRows(rows, args, directory, within) {
+  if (!args.agent) return { rows };
+  const { agent, refusal } = agentNamed(args.agent, directory, placeAsked(args) && { within });
+  return agent ? { rows: rows.filter(({ holder }) => agent.has(holder)), whose: agent.words } : { refusal };
+}
+
+/** One kind of thing, narrowed by place, status, words and who has it. */
 function listPlan(title, kind, args, directory) {
   const { within, refusal: noPlace } = namedPlaces(args, directory);
   const { status, refusal: noStatus } = namedStatus(args.status, kind, directory);
   if (noPlace || noStatus) return noPlace ?? noStatus;
-  const inPlace = directory.sources[kind].filter(within);
+  const { rows: inPlace, whose, refusal: noAgent } = heldRows(directory.sources[kind].filter(within), args, directory, within);
+  if (noAgent) return noAgent;
   return lookedUp(title, directory.scopeLabel, () => {
     const wanted = status ? inPlace.filter((row) => row.status === status) : inPlace;
     const rows = rankedRows(wanted, { query: args.query, finished: Boolean(status) });
     const finished = args.query || status ? 0 : inPlace.filter((row) => row.finished).length;
     const closest = rows.length || !args.query ? [] : nearNames(wanted, args.query);
     const described = rows.map(directory.describe);
-    const notes = [!rows.length && emptyNote(NOUNS[kind].slice(0, -1), args, status), finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean);
+    const notes = [!rows.length && emptyNote(NOUNS[kind].slice(0, -1), args, status, whose), finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean);
     const near = closest.map(directory.describe);
     return (limit) => withClosest(packedList(described, { at: args.offset, notes, limit }), near, limit);
   });

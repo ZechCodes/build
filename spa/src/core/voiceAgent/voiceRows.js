@@ -101,7 +101,7 @@ export function placedRows(sources, { devices, projects, environments, taskLists
     [taskConversationKey({ projectKey: entry.project.projectKey, taskId: entry.task.id }), entry]));
   const tasks = toldApart(sources.tasks.map(placed).map((row) => {
     const entry = rawTasks.get(row.key);
-    return { ...row, waiting: asking(row.target) ?? asksInTask(entry), assignee: workers.get(assigneeOf(entry)),
+    return { ...row, waiting: asking(row.target) ?? asksInTask(entry), holder: assigneeOf(entry), assignee: workers.get(assigneeOf(entry)),
       qualified: joined(taskTitle(row), row.project, row.device) };
   }));
   return { agents, tasks, environments: environmentRows, devices: devices.map(deviceRow),

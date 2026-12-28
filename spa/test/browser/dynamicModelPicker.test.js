@@ -28,7 +28,7 @@ async function mountPicker(page, basePath, model) {
     catalog.onModelCatalogChanged(show);
   }, model);
   await page.locator(".composer-model-button").click();
-  return page.getByRole("dialog", { name: "Model settings" });
+  return page.getByRole("dialog", { name: "Model settings" }).and(page.locator(".composer-settings:not([inert])"));
 }
 
 it("searches grouped cached models and applies model-specific effort by keyboard on mobile", async () => {

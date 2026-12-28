@@ -45,6 +45,9 @@ export async function renderDeviceSettingsPage(call, openSession) {
     expect(path).toBeTruthy();
     expect(path.textContent).not.toBe("Loading…");
   });
-  await context.modelCatalog();
+  await vi.waitFor(() => {
+    const harness = document.getElementById("defaultharness");
+    if (harness.disabled) expect(document.getElementById("harnesserr").textContent).not.toBe("");
+  });
   return { App, call: bridge.call };
 }

@@ -185,15 +185,15 @@ export function createModelCatalog(context, {
   catalogsByDevice.set(context.deviceId, catalogService);
 
   return {
-    /** This device's catalog, asked for once. */
-    async modelCatalog() {
+    /** Settings can wait for the current read and display its refusal. */
+    async modelCatalog({ quiet = true } = {}) {
       wanted = true;
       await Promise.all([record.read(), arrivals.read()]);
-      if (held) {
+      if (quiet && held) {
         if (!asked) void askOnce();
         return held;
       }
-      return askOnce();
+      return askOnce(quiet);
     },
 
     /** Ask again, and keep the new answer: the account changed something the

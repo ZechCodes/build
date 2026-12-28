@@ -706,7 +706,7 @@ const sourceFingerprintParts = {
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
   "core/markdownFences.js": ["c4fb8548", "aa8a4d7c", "aa46c9a5", "0635ead8", "1e305deb", "9f9fdb70", "f463dcc2", "09793655"],
   // #220: models.list is also asked on a reconnect and a picker open; the method, its params and its dispatch are unchanged.
-  "core/modelCatalog.js": ["acddf0ea", "a7932013", "c744370d", "f2f8dc96", "b7aa04de", "305f7c9d", "d572332a", "684aac75"],
+  "core/modelCatalog.js": ["9eaca751", "dddfb757", "d7bb1f24", "ffa04320", "d3ce794e", "93582397", "b104b320", "dd75f878"],
   // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.
   "core/navigationVisits.js": ["e822648f", "e5473bed", "0039a13f", "090ddad5", "8e6a878a", "23ca508c", "e5bf3278", "169a455a"],
   "core/optimistic.js": ["664afc7e", "9083408c", "39d1e085", "5a531484", "9d315ad7", "dcbe2655", "b119e508", "6f3ef787"],
@@ -1071,7 +1071,7 @@ const sourceFingerprintParts = {
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
   // #1960: Says it is connecting while the page waits for its machine; methods are unchanged.
   // #672: stands the Projects category; its own calls are unchanged.
-  "views/deviceSettings.js": ["3d619828", "9ec54325", "538ad48b", "f68cf04c", "c4ac956f", "74732a4b", "93a765ca", "605825b8"],
+  "views/deviceSettings.js": ["3765fcb0", "c206f156", "ef22e659", "bc7ab68b", "1d9ec273", "177062eb", "30fbbade", "cbfd2349"],
   // #672: forwards the shared project list's existing project.list and project.create to the device's own context, as the overview did.
   "views/deviceSettings/projects.js": ["41847da0", "a7b521bb", "0ae5caa3", "4f8e18d5", "52384030", "d0e3fe49", "04ef5a49", "131d1a15"],
   // #275: The existing settings.set projects_dir write, moved from views/deviceSettings.js.

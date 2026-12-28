@@ -103,7 +103,7 @@ function mountDevice(root, device, { onDeviceDeactivated, registerDispose = (dis
   mountDeactivateDevice(root, { id, deviceName, isActive, release });
   const callRpc = connection.call;
   const compaction = mountScopedCompactionEditor(root, { scope: "device", prefix: "device-compaction", deviceId: id, callRpc });
-  const loadCatalog = () => connection.whenOpen(() => knownDeviceContext(id).modelCatalog());
+  const loadCatalog = () => connection.whenOpen(() => knownDeviceContext(id).modelCatalog({ quiet: false }));
   const panels = bridgePanels(root, { device, deviceName, callRpc, loadCatalog });
   const webhooks = mountDeviceWebhooks(root.querySelector("#device-webhooks-panel"), id);
   stops.push(

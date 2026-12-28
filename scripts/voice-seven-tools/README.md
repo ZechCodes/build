@@ -99,9 +99,9 @@ opposite.
   `lone_no.py`). If they did, the "don't" goes in front. If it was certainly quiet then and a voice rose later, it is a new request. If
   neither is certain, nothing is sent and voice asks for all of it again. In simulated conversations, with a new request up to 4 seconds
   after the reply, it did so in two cases:
-  - after "No." and, almost half a second later, "Don't." in 168 of 288, because the second sound could also be the next sentence. After
-    "don't", "no, don't", "please don't" and "never" it never did (1,152 times);
-  - in steady noise after any of them in about 58% (842 of 1,440), because the noise may hide a voice. From 4 seconds after the reply this is rare.
+  - after "No." and, almost half a second later, "Don't." in 222 of 360, because the second sound could also be the next sentence. After
+    "don't", "no, don't", "please don't" and "never" it never did (1,440 times);
+  - in steady noise after any of them in about 60% (1,071 of 1,800), because the noise may hide a voice. From 4 seconds after the reply this is rare.
 
   It asks only once: the sentence that was then said again was carried out in all 432 tries in steady noise.
 

@@ -216,6 +216,33 @@ describe.each(SIZES)("on a %s", (name, size) => {
   }, 60_000);
 });
 
+it.each(["light", "dark"])("keeps both desktop snooze actions text-only on hover in %s", async (theme) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath, { alerts: [choice], theme, snooze: true });
+    const button = page.locator("[data-alert-snooze]");
+    const appearance = () => button.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { color: style.color, fill: style.backgroundColor, shadow: style.boxShadow };
+    });
+    for (const label of ["Snooze", "Unsnooze"]) {
+      if (label === "Unsnooze") {
+        await page.evaluate((alert) => window.__writeAlerts([alert]), { ...choice, revision: choice.revision + 1, snooze: { until: null } });
+        await page.getByRole("button", { name: "Unsnooze alert" }).waitFor();
+      }
+      const rest = await appearance();
+      await button.hover();
+      const hover = await appearance();
+      expect(hover.color).not.toBe(rest.color);
+      expect(hover.fill).toBe("rgba(0, 0, 0, 0)");
+      expect(hover.shadow).toBe("none");
+      await page.mouse.move(0, 0);
+      await page.locator("[data-alert-clear]").focus();
+      await page.keyboard.press("Shift+Tab");
+      expect(await button.evaluate((el) => el.matches(":focus-visible") && getComputedStyle(el).outlineWidth === "2px")).toBe(true);
+    }
+  }, { width: 1100, height: 800 });
+}, 60_000);
+
 it.each([320, 768])("keeps the understated snooze control on the action row at %i px with touch", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     await open(page, basePath, { alerts: [choice], snooze: true });

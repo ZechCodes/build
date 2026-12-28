@@ -6,10 +6,14 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { dialog, everyTransport, PERMISSIONS, press, taskBridge, voiceFeed, voiceOn, voiceSettings } from "./voiceTaskFixture.js";
 import { deviceId } from "./voiceBridgeFixture.js";
 import { columns, task as wireTask } from "./trackerWireFixture.js";
+import { steadyCall } from "./voiceRequest.js";
 import { App } from "../src/appState.js";
 import { deviceKey } from "../src/core/deviceKey.js";
 import { readTasksRecord, writeTasksRecord } from "../src/core/trackerCache.js";
 import { movedTaskFields } from "../src/core/trackerBoardModel.js";
+import { createRequestLimits } from "../src/core/voiceAgent/requestLimits.js";
+import { stopSummary } from "../src/core/voiceAgent/stopSummary.js";
+import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
 
 const COLUMNS = [...columns(), { id: "closed", name: "Closed" }];
 const ANA = "agent-ana";
@@ -29,11 +33,22 @@ const TASKS = [
   { number: 6, title: "Rake the leaves", status: "in_review" },
 ];
 
-/** A bridge that moves tasks as Build does, and what it was asked to move. */
-function board(tasks = TASKS) {
+/** A bridge that lists tasks in pages and moves them as Build does, and what
+ * it was asked to move. */
+function board(tasks = TASKS, { pageSize = 100 } = {}) {
   const server = taskBridge(...tasks.map(({ number, ...over }) =>
     ({ task: wireTask({ id: `task-${number}`, number, project_id: "relay", ...over }), timeline: [] })));
   server.moves = [];
+  server.pages = [];
+  server.operations["tasks.columns"] = async () => ({ columns: COLUMNS });
+  server.operations["tasks.list"] = async ({ project_id: projectId, cursor }) => {
+    server.pages.push(cursor ?? "first");
+    const rows = [...server.tasks.values()].map(({ task }) => task)
+      .filter((task) => task.project_id === projectId && (!cursor || task.number < Number(cursor)))
+      .sort((left, right) => right.number - left.number);
+    const page = structuredClone(rows.slice(0, pageSize));
+    return { tasks: page, next_cursor: rows.length > pageSize ? String(page.at(-1).number) : null };
+  };
   server.operations["tasks.update"] = async ({ task_id: id, status }) => {
     server.moves.push([Number(id.slice(5)), status]);
     const detail = server.tasks.get(id);
@@ -44,20 +59,27 @@ function board(tasks = TASKS) {
 }
 
 const holdTasks = (server, change = (tasks) => tasks) => writeTasksRecord(deviceId, "relay",
-  { tasks: change([...server.tasks.values()].map(({ task }) => structuredClone(task))), columns: COLUMNS });
+  { tasks: change([...server.tasks.values()].map(({ task }) => structuredClone(task))), columns: server.columns ?? COLUMNS });
 
-async function voice(server, { permission = "always", ...options } = {}) {
+/** `held` is the part of the bridge's tasks that the app has saved. */
+async function voice(server, { permission = "always", held, ...options } = {}) {
   voiceSettings().permissions.status = permission;
   const call = await voiceOn(server, options);
-  await holdTasks(server);
+  await holdTasks(server, held);
   return (args, heard) => call("change_task_status", args, undefined, heard);
 }
 
-async function listed(server) {
+async function listed(server, held) {
   const call = await voiceOn(server);
-  await holdTasks(server);
+  await holdTasks(server, held);
   return (args) => call("find_tasks", args);
 }
+
+/** Something else changes a task on the bridge, which the app hasn't heard of. */
+const changeOnBridge = (server, number, over) => Object.assign(server.tasks.get(`task-${number}`).task, over);
+const addOnBridge = (server, number, over) => server.tasks.set(`task-${number}`,
+  { task: wireTask({ id: `task-${number}`, number, project_id: "relay", ...over }), timeline: [] });
+const only = (...numbers) => (tasks) => tasks.filter(({ number }) => numbers.includes(number));
 
 const movedTasks = ({ moves }) => moves.map(([number]) => number).sort((left, right) => left - right);
 const openPage = (number) => {
@@ -79,13 +101,13 @@ it.each(everyTransport(PERMISSIONS))("over %s with %s, changes exactly the tasks
   if (permission === "ask") {
     const found = await dialog(".voice-action-preview");
     expect(found.querySelector("h3").textContent).toBe("Change 2 tasks to Closed");
-    expect(shownTasks(found)).toEqual([["#1 Oil the hinges", "Backlog"], ["#2 Paint the fence", "In progress"]]);
+    expect(shownTasks(found)).toEqual([["#2 Paint the fence", "In progress"], ["#1 Oil the hinges", "Backlog"]]);
     expect(server.moves).toEqual([]);
     await press("[data-voice-choice]");
   }
   expect(await answer).toEqual({ status: "status_changed", to: "Closed", project: "Build Relay",
     changed: 2, already_there: 0, failed: 0, unknown: 0,
-    tasks: [{ task: "#1 Oil the hinges", outcome: "changed" }, { task: "#2 Paint the fence", outcome: "changed" }] });
+    tasks: [{ task: "#2 Paint the fence", outcome: "changed" }, { task: "#1 Oil the hinges", outcome: "changed" }] });
   expect(document.querySelector(".voice-action-preview")).toBeNull();
   expect(server.moves.toSorted()).toEqual([[1, "closed"], [2, "closed"]]);
   const { tasks } = await readTasksRecord(deviceId, "relay");
@@ -214,13 +236,25 @@ it("changes only what was approved when the list changes while the dialog is ope
   const change = await voice(server, { permission: "ask" });
   const answer = change({ to: "Closed", status: "Backlog", agent: "anyone", project: "Build Relay" });
   const found = await dialog(".voice-action-preview");
-  expect(shownTasks(found).map(([title]) => title)).toEqual(["#1 Oil the hinges", "#4 Sweep the path", "#5 Plant the bulbs"]);
-  await holdTasks(server, (tasks) => [...tasks.map((task) => task.number === 4 ? { ...task, status: "in_progress" } : task),
-    wireTask({ id: "task-9", number: 9, title: "Latecomer", project_id: "relay", status: "backlog" })]);
+  expect(shownTasks(found).map(([title]) => title)).toEqual(["#5 Plant the bulbs", "#4 Sweep the path", "#1 Oil the hinges"]);
+  changeOnBridge(server, 4, { status: "in_progress" });
+  addOnBridge(server, 9, { title: "Latecomer", status: "backlog" });
   await press("[data-voice-choice]");
   expect(await answer).toMatchObject({ status: "status_changed", changed: 2, failed: 1,
     tasks: [{ task: "#4 Sweep the path", outcome: "failed", reason: expect.stringMatching(/changed after/u) }, {}, {}] });
   expect(movedTasks(server)).toEqual([1, 5]);
+});
+
+it("says that a task was deleted while the dialog was open", async () => {
+  const server = board();
+  const change = await voice(server, { permission: "ask" });
+  const answer = change(ALL_OF_ANA);
+  await dialog(".voice-action-preview");
+  server.tasks.delete("task-1");
+  await press("[data-voice-choice]");
+  expect((await answer).tasks).toEqual([
+    { task: "#1 Oil the hinges", outcome: "failed", reason: "It is no longer in that project." }, { task: "#2 Paint the fence", outcome: "changed" }]);
+  expect(movedTasks(server)).toEqual([2]);
 });
 
 it("leaves pull requests to the review controls", async () => {
@@ -238,14 +272,127 @@ it("leaves pull requests to the review controls", async () => {
   expect(movedTasks(server)).toEqual([2]);
 });
 
-it("refuses while the project's tasks are not loaded", async () => {
+const ALL_OF_ANA = { to: "Closed", status: "unfinished", agent: "Ana", project: "Build Relay" };
+const ANYONES = { to: "Closed", status: "Backlog", agent: "anyone", project: "Build Relay" };
+
+it.each([
+  ["on one page", 100, ["first"]],
+  ["over three pages", 2, ["first", "5", "3"]],
+])("changes every task that fits when the app has only some of them, %s", async (_, pageSize, pages) => {
+  const server = board(TASKS, { pageSize });
+  const change = await voice(server, { held: only(2, 6) });
+  server.pages.length = 0;
+  expect(await change(ALL_OF_ANA)).toMatchObject({ status: "status_changed", changed: 2 });
+  expect(movedTasks(server)).toEqual([1, 2]);
+  expect(server.pages).toEqual(pages);
+});
+
+it("reads a project whose tasks were never loaded", async () => {
   voiceFeed().projects.push({ ...voiceFeed().projects[0], key: `${deviceId}:orchard`, projectKey: deviceKey(deviceId, "orchard"),
     id: "orchard", projectId: "orchard", name: "Orchard" });
+  const server = board([...TASKS, { number: 21, title: "Prune the pear", status: "backlog", project_id: "orchard" }]);
+  const change = await voice(server, { held: only(1, 2, 3, 4, 5, 6) });
+  expect(await change({ ...ANYONES, project: "Orchard" })).toMatchObject({ status: "status_changed", project: "Orchard", changed: 1 });
+  expect(movedTasks(server)).toEqual([21]);
+});
+
+it("goes by who has a task now, not by who had it before a reconnect", async () => {
   const server = board();
   const change = await voice(server);
-  expect(await change({ to: "Closed", status: "Backlog", agent: "anyone", project: "Orchard" }))
-    .toMatchObject({ error: "task_list_not_loaded", hint: expect.stringMatching(/Orchard/u) });
+  changeOnBridge(server, 1, { assignee: heldBy(BEN) });
+  changeOnBridge(server, 5, { assignee: heldBy(ANA) });
+  expect(await change({ to: "Closed", task: "#1", agent: "Ana" })).toMatchObject({ error: "task_is_not_that" });
+  expect(await change({ to: "Closed", task: "#1", status: "Backlog", agent: "Ben" })).toMatchObject({ changed: 1 });
+  expect(await change(ALL_OF_ANA)).toMatchObject({ changed: 2 });
+  expect(server.moves.map(([number]) => number).toSorted()).toEqual([1, 2, 5]);
+});
+
+it("asks which task when the device has another of that name, or none", async () => {
+  const server = board();
+  const change = await voice(server);
+  addOnBridge(server, 9, { title: "Sweep the path", status: "backlog" });
+  expect(await change({ to: "Closed", task: "Sweep the path" })).toMatchObject({ error: "ambiguous", choices: [{}, {}] });
+  server.tasks.delete("task-6");
+  expect((await change({ to: "Closed", task: "#6" })).error).toBeTruthy();
   expect(server.moves).toEqual([]);
+});
+
+/** Ways a device can fail to tell all of a project's tasks. */
+const UNREAD = [
+  ["the read fails", (list) => async (params) => { if (params) throw cutOff(); return list(params); }],
+  ["the second page fails", (list) => async (params) => { if (params.cursor) throw cutOff(); return list(params); }],
+  ["the second page is the first one again", (list) => async ({ cursor, ...params }) => ({ ...await list(params), next_cursor: "5" })],
+  ["the answer holds no list", () => async () => ({ next_cursor: null })],
+];
+
+it.each(UNREAD)("changes nothing when %s, though the app has a saved list", async (_, broken) => {
+  const server = board(TASKS, { pageSize: 2 });
+  const change = await voice(server);
+  server.operations["tasks.list"] = broken(server.operations["tasks.list"]);
+  for (const args of [ALL_OF_ANA, { to: "Closed", task: "#1" }]) {
+    expect(await change(args)).toMatchObject({ error: "task_list_not_read", hint: expect.stringMatching(/Build Relay.*nothing was changed/u) });
+  }
+  expect(server.moves).toEqual([]);
+});
+
+it("changes nothing when the device takes too long to tell its tasks", async () => {
+  const server = board();
+  const change = await voice(server);
+  server.operations["tasks.list"] = () => new Promise(() => {});
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const answer = change(ALL_OF_ANA);
+    await vi.waitFor(async () => { await vi.advanceTimersByTimeAsync(6_000); expect(await Promise.race([answer, "waiting"])).not.toBe("waiting"); });
+    expect(await answer).toMatchObject({ error: "task_list_not_read" });
+  } finally { vi.useRealTimers(); }
+  expect(server.moves).toEqual([]);
+});
+
+it.each([
+  ["someone else has it", { assignee: heldBy(BEN) }],
+  ["it has another status", { status: "in_progress" }],
+])("leaves the one task alone when %s once the dialog is approved", async (_, over) => {
+  const server = board();
+  const change = await voice(server, { permission: "ask" });
+  const answer = change({ to: "Closed", task: "#1", agent: "Ana", status: "Backlog" });
+  await dialog(".voice-action-preview");
+  changeOnBridge(server, 1, over);
+  await press("[data-voice-choice]");
+  expect(await answer).toMatchObject({ error: "status_not_changed", hint: expect.stringMatching(/changed after/u) });
+  expect(server.moves).toEqual([]);
+});
+
+it("changes nothing when the tasks can't be read again after approval", async () => {
+  const server = board();
+  const change = await voice(server, { permission: "ask" });
+  const answer = change(ALL_OF_ANA);
+  await dialog(".voice-action-preview");
+  server.operations["tasks.list"] = async () => { throw cutOff(); };
+  await press("[data-voice-choice]");
+  expect(await answer).toMatchObject({ error: "status_not_changed", hint: expect.stringMatching(/could not read the tasks/u) });
+  expect(server.moves).toEqual([]);
+});
+
+it.each([
+  ["one agent", { agent: "Ana" }, [1, 2]],
+  ["nobody, in a project", { agent: "nobody", project: "Build Relay" }, [5, 6]],
+])("finds all the tasks of %s when the app has only some", async (_, args, numbers) => {
+  const call = await listed(board(TASKS, { pageSize: 2 }), only(2, 6));
+  const { rows, note } = await call(args);
+  expect(rows.map(({ number }) => number).sort()).toEqual(numbers);
+  expect(note ?? "").not.toMatch(/missing/u);
+});
+
+it.each([
+  ["the device doesn't tell them", { agent: "Ana" }, true, /could not read every task/u],
+  ["no project is named", { agent: "nobody" }, false, /Only the tasks Build has loaded/u],
+])("says that tasks may be missing when %s", async (_, args, fails, words) => {
+  const server = board();
+  const call = await listed(server, only(2, 6));
+  if (fails) server.operations["tasks.list"] = async () => { throw cutOff(); };
+  const { rows, note } = await call(args);
+  expect(rows).toHaveLength(1);
+  expect(note).toMatch(words);
 });
 
 it("answers for a long list within its room, and sends a few at a time", async () => {
@@ -291,4 +438,286 @@ it("asks which agent when two have the name", async () => {
   giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ana"));
   const answer = await (await listed(board()))({ agent: "Ana" });
   expect(answer).toMatchObject({ error: "ambiguous", choices: [{ name: "Ana" }, { name: "Ana" }] });
+});
+
+/** Calls of one spoken request, until `begin` starts the next. */
+async function inOneRequest(server, { permission = "always", ...options } = {}) {
+  voiceSettings().permissions.status = permission;
+  const { handler } = await voiceOn(server, options);
+  await holdTasks(server);
+  const stopped = vi.fn();
+  const limits = createRequestLimits({ onStop: (_, end) => stopped(end) });
+  let id = 0;
+  const run = (args, lifetime) => {
+    const call = { name: "change_task_status", id: `call_${id += 1}`, arguments: args, spokenSince: performance.now() };
+    return limits.run(call, (request) => handler({ ...call, request }, steadyCall(lifetime)));
+  };
+  return Object.assign(run, { limits, handler, stopped });
+}
+
+/** Holds the changes of one request until it has worked out this many. */
+function startsTogether(count) {
+  const [ready, all] = [[], Promise.withResolvers()];
+  return (request) => ({ ...request, async change(...change) {
+    if (ready.push(change) === count) all.resolve();
+    await all.promise;
+    return request.change(...change);
+  } });
+}
+
+/** Lets one task's change take as long as the test wants. */
+function slowMove(server, number) {
+  const move = server.operations["tasks.update"];
+  const [arrived, go] = [Promise.withResolvers(), Promise.withResolvers()];
+  server.operations["tasks.update"] = async (params) => {
+    if (params.task_id !== `task-${number}`) return move(params);
+    arrived.resolve();
+    await go.promise;
+    return move(params);
+  };
+  return { arrived: arrived.promise, go: go.resolve };
+}
+
+/** Loses the answer to every change of these tasks, and counts what was sent. */
+function loseAnswers(server, ...numbers) {
+  const move = server.operations["tasks.update"];
+  server.sent = [];
+  server.operations["tasks.update"] = async (params) => {
+    const number = Number(params.task_id.slice(5));
+    server.sent.push(number);
+    if (numbers.includes(number)) throw cutOff();
+    return move(params);
+  };
+}
+
+const SIX = Array.from({ length: 6 }, (_, index) => ({ number: index + 1, title: `Bed ${index + 1}`, status: "backlog" }));
+const NOBODYS = { to: "Closed", status: "Backlog", agent: "nobody", project: "Build Relay" };
+
+it("reads the list again before a later group when the last read is old", async () => {
+  const server = board(SIX);
+  const { arrived, go } = slowMove(server, 6);
+  const change = await voice(server);
+  const answer = change(NOBODYS);
+  await arrived;
+  changeOnBridge(server, 1, { status: "in_progress" });
+  server.pages.length = 0;
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_100);
+  try {
+    go();
+    expect(await answer).toMatchObject({ changed: 5, failed: 1, tasks: [{ task: "#1 Bed 1", outcome: "failed" }, {}, {}, {}, {}, {}] });
+  } finally { clock.mockRestore(); }
+  expect(movedTasks(server)).toEqual([2, 3, 4, 5, 6]);
+  expect(server.pages).toEqual(["first"]);
+});
+
+it("sends no later group when the list can't be read again", async () => {
+  const server = board(SIX);
+  const { arrived, go } = slowMove(server, 6);
+  const change = await voice(server);
+  const answer = change(NOBODYS);
+  await arrived;
+  server.operations["tasks.list"] = async () => { throw cutOff(); };
+  const now = performance.now.bind(performance);
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + 2_100);
+  try {
+    go();
+    expect(await answer).toMatchObject({ changed: 4, failed: 2, tasks: [{ reason: expect.stringMatching(/could not read the tasks/u) }, {}, {}, {}, {}, {}] });
+  } finally { clock.mockRestore(); }
+  expect(movedTasks(server)).toEqual([3, 4, 5, 6]);
+});
+
+it("goes by a change the app heard of during the first group", async () => {
+  const server = board(SIX);
+  const { arrived, go } = slowMove(server, 6);
+  const change = await voice(server);
+  const answer = change(NOBODYS);
+  await arrived;
+  await holdTasks(server, (tasks) => tasks.map((task) => (task.number === 1 ? { ...task, assignee: heldBy(BEN) } : task)));
+  go();
+  expect(await answer).toMatchObject({ changed: 5, failed: 1 });
+  expect(movedTasks(server)).not.toContain(1);
+});
+
+it.each([
+  ["has another title", { task: "#1" }, { title: "Oil the door" }],
+  ["has another status that still fits", ALL_OF_ANA, { status: "in_progress" }],
+  ["has another status, which nobody named", { task: "#1" }, { status: "in_progress" }],
+])("leaves a task alone that %s than the dialog showed", async (_, args, over) => {
+  const server = board();
+  const change = await voice(server, { permission: "ask" });
+  const answer = change({ to: "Closed", ...args });
+  await dialog(".voice-action-preview");
+  changeOnBridge(server, 1, over);
+  await press("[data-voice-choice]");
+  expect((await answer).failed).toBe(1);
+  expect(movedTasks(server)).not.toContain(1);
+});
+
+it.each([
+  ["the agent they named lost it", { agent: "Ana" }, { assignee: heldBy(BEN) }, []],
+  ["the status they named changed", { status: "Backlog" }, { status: "in_progress" }, []],
+  ["only something they never named changed", {}, { status: "in_progress", title: "Oil the door", assignee: heldBy(BEN) }, [1]],
+])("under Always, just before one task is sent, when %s", async (_, args, over, sent) => {
+  const server = board();
+  const run = await inOneRequest(server);
+  // The app hears of it between working out the task and sending it.
+  const change = (call, request) => run.handler({ ...call, request: { ...request, async change(...rest) {
+    changeOnBridge(server, 1, over);
+    await holdTasks(server);
+    return request.change(...rest);
+  } } }, steadyCall());
+  const call = { name: "change_task_status", id: "call_x", arguments: { to: "Closed", task: "#1", ...args }, spokenSince: performance.now() };
+  await run.limits.run(call, (request) => change(call, request));
+  expect(movedTasks(server)).toEqual(sent);
+});
+
+it.each(["All", "Any", "Nobody", "everyone"])("asks what is meant when an agent is called %s", async (name) => {
+  giveAgents(projectAgent(ANA, name), projectAgent(BEN, "Ben"));
+  const server = board();
+  const change = await voice(server);
+  const answer = await change({ ...ALL_OF_ANA, agent: name.toLowerCase() });
+  expect(answer).toMatchObject({ error: "ambiguous", hint: expect.stringMatching(/name of an agent/u), choices: [{ name }] });
+  expect(server.moves).toEqual([]);
+  expect(await change({ ...ALL_OF_ANA, agent: answer.choices[0].id })).toMatchObject({ changed: 2 });
+});
+
+it("takes #99 for a number only, never for a title", async () => {
+  const server = board([{ number: 1, title: "99", status: "backlog" }, { number: 2, title: "#99", status: "backlog" }]);
+  const change = await voice(server);
+  for (const task of ["#99", "task #99", "#99 in Build Relay"]) {
+    expect(await change({ to: "Closed", task })).toMatchObject({ error: "no_exact_match" });
+  }
+  expect(server.moves).toEqual([]);
+  addOnBridge(server, 99, { title: "Tie the vines", status: "backlog" });
+  await holdTasks(server);
+  expect(await change({ to: "Closed", task: "#99" })).toMatchObject({ changed: 1 });
+  expect(movedTasks(server)).toEqual([99]);
+});
+
+it("sends a task once for one request, also when nobody knows how it ended", async () => {
+  const server = board();
+  loseAnswers(server, 1);
+  const run = await inOneRequest(server);
+  expect(await run(ALL_OF_ANA)).toMatchObject({ changed: 1, unknown: 1 });
+  expect(await run(ALL_OF_ANA)).toMatchObject({ status: "unknown", repeated: true });
+  expect(await run({ to: "Closed", task: "#1" })).toMatchObject({ status: "unknown", repeated: true });
+  expect(server.sent.toSorted()).toEqual([1, 2]);
+  expect(await run(ANYONES)).toMatchObject({ changed: 2, unknown: 1 });
+  expect(server.sent.toSorted()).toEqual([1, 2, 4, 5]);
+  run.limits.begin();
+  await run({ to: "Closed", task: "#1" });
+  expect(server.sent.toSorted()).toEqual([1, 1, 2, 4, 5]);
+});
+
+it("shares a task's outcome with a call that overlaps it", async () => {
+  const server = board();
+  const { arrived, go } = slowMove(server, 1);
+  const run = await inOneRequest(server);
+  const all = run(ALL_OF_ANA);
+  await arrived;
+  const one = run({ to: "Closed", task: "#1" });
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  go();
+  expect(await all).toMatchObject({ changed: 2 });
+  expect(await one).toMatchObject({ status: "already_done", first_result: { changed: 1, tasks: [{ task: "#1 Oil the hinges", outcome: "changed" }] } });
+  expect(movedTasks(server)).toEqual([1, 2]);
+});
+
+it("sends a task once for two calls that both found it before either sent it", async () => {
+  const server = board();
+  const { limits, handler } = await inOneRequest(server);
+  const together = startsTogether(2);
+  const answers = await Promise.all([ALL_OF_ANA, ANYONES].map((args, index) => {
+    const call = { name: "change_task_status", id: `call_${index}`, arguments: args, spokenSince: performance.now() };
+    return limits.run(call, (request) => handler({ ...call, request: together(request) }, steadyCall()));
+  }));
+  expect(answers).toMatchObject([{ changed: 2 }, { changed: 3 }]);
+  expect(movedTasks(server)).toEqual([1, 2, 4, 5]);
+});
+
+it("tries a task again that Build refused", async () => {
+  const server = board();
+  const move = server.operations["tasks.update"];
+  server.operations["tasks.update"] = async () => { throw refusedByBuild("Not now."); };
+  const run = await inOneRequest(server);
+  expect(await run({ to: "Closed", task: "#1" })).toMatchObject({ error: "status_not_changed" });
+  server.operations["tasks.update"] = move;
+  expect(await run({ to: "Closed", task: "#1" })).toMatchObject({ changed: 1 });
+});
+
+it("counts tasks, and keeps the unknown ones, when a request is stopped", async () => {
+  const server = board(SIX);
+  loseAnswers(server, 6);
+  const run = await inOneRequest(server);
+  await run(NOBODYS);
+  for (const word of ["one", "two", "three"]) void run({ to: "Closed", task: `No such ${word}` });
+  await vi.waitFor(() => expect(run.stopped).toHaveBeenCalled());
+  const [{ limit, done }] = run.stopped.mock.lastCall;
+  expect(stopSummary({ limit, done }).text)
+    .toBe("Voice stopped after making 5 status changes and trying 1 change that Build could not confirm");
+});
+
+it("answers two identical calls of one reply, however long the answer", async () => {
+  const server = board(SIX.map((task) => ({ ...task, title: `${task.title} ${"x".repeat(86)}` })));
+  const run = await inOneRequest(server);
+  const tools = createToolDispatch({ handler: run.handler, signal: new AbortController().signal,
+    isLive: () => true, isHeld: () => false, isRegistered: () => true });
+  const together = startsTogether(2);
+  // A repeat that waited for the first answer would outlast the test.
+  const answers = await Promise.all(["one", "two"].map((id) => {
+    const call = { id, responseId: "reply", name: "change_task_status", arguments: NOBODYS, spokenSince: performance.now(), remainingMs: 60_000 };
+    return run.limits.run(call, (request) => tools.dispatch({ ...call, request: together(request) }));
+  }));
+  expect(answers.map(({ status }) => status).toSorted()).toEqual(["already_done", "status_changed"]);
+  expect(answers.find(({ first_result: first }) => first).first_result).toMatchObject({ status: "status_changed", changed: 6 });
+  expect(server.moves).toHaveLength(6);
+});
+
+/** An older bridge, which has to reopen a closed task before it can move it. */
+function olderBoard({ onReopen = () => {} } = {}) {
+  const server = board([{ number: 1, title: "Oil the hinges", status: "backlog", state: "closed" }]);
+  server.columns = columns();
+  server.operations["tasks.columns"] = async () => ({ columns: server.columns });
+  server.operations["tasks.reopen"] = async ({ task_id: id }) => {
+    onReopen();
+    return { task: structuredClone(Object.assign(server.tasks.get(id).task, { state: "open" })) };
+  };
+  return server;
+}
+
+it.each([
+  ["Build refused the rest", refusedByBuild("Not now."), { status: "status_changed", changed: 0, failed: 1, unknown: 0 }, /reopened and is now in Backlog, but was not moved to In progress\. Not now\./u],
+  ["the last answer was lost", cutOff(), { status: "unknown", changed: 0, failed: 0, unknown: 1 }, undefined],
+])("says how far a reopened task got when %s", async (_, error, counts, reason) => {
+  const server = olderBoard();
+  server.operations["tasks.update"] = async () => { throw error; };
+  const change = await voice(server);
+  const answer = await change({ to: "In progress", task: "#1" });
+  expect(answer).toMatchObject(counts);
+  expect(answer.tasks[0].reason).toEqual(reason && expect.stringMatching(reason));
+});
+
+it("says that a task was reopened when voice stopped before it was moved", async () => {
+  let live = true;
+  const run = await inOneRequest(olderBoard({ onReopen: () => { live = false; } }));
+  const answer = await run({ to: "In progress", task: "#1" }, { isCurrent: () => live });
+  expect(answer).toMatchObject({ failed: 1, unknown: 0, tasks: [{ outcome: "failed", reason: expect.stringMatching(/reopened and is now in Backlog/u) }] });
+});
+
+it("knows nothing of a change that Build answered with nothing", async () => {
+  const server = board();
+  server.operations["tasks.update"] = async () => null;
+  const change = await voice(server);
+  expect(await change({ to: "Closed", task: "#1" })).toMatchObject({ status: "unknown", unknown: 1, already_there: 0 });
+});
+
+it.each([["Ben", 0], ["Ana", 1]])("finds #1 for %s only when they have it", async (agent, count) => {
+  const server = board();
+  const call = await listed(server);
+  server.operations["tasks.lookup"] = async ({ project_id, number }) =>
+    ({ project_id, number, basis: "basis", identities: {}, task: server.tasks.get(`task-${number}`).task });
+  const { rows, note } = await call({ query: "#1", agent, project: "Build Relay" });
+  expect(rows).toHaveLength(count);
+  if (!count) expect(note).toMatch(/#1 is not one of the tasks of Ben/u);
 });

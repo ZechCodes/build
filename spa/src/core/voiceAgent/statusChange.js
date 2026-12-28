@@ -2,29 +2,19 @@
 // said. The model names a description, never a list: the app works out which
 // tasks fit it, and changes those and no others.
 
-import { refusedByBridge } from "../bridgeApi/v1/index.js";
 import { captureDeviceGreeting, knownDeviceContext } from "../deviceContexts.js";
-import { moveCachedTask } from "../taskStatusMove.js";
-import { columnsOf, isFinished, taskStatus, taskStatusChoices } from "../trackerModel.js";
-import { voiceRpc } from "./dataReads.js";
-import { displayText } from "./displayText.js";
-import { onItsOwn } from "./listAnswers.js";
+import { columnsOf, isFinished, taskStatus } from "../trackerModel.js";
+import { SHORT_BYTES, onItsOwn } from "./listAnswers.js";
 import { refused } from "./refusals.js";
+import { repeated } from "./requestLimits.js";
 import { pointedKinds, sameWords } from "./resolve.js";
-import { ALREADY_THERE, CHANGED, FAILED, UNKNOWN, statusAnswer, taskCount } from "./statusChangeResult.js";
+import { ALREADY_THERE, FAILED, statusAnswer, taskCount } from "./statusChangeResult.js";
 import { agentNamed, isNoOneAgent, isOneOf } from "./taskHolder.js";
+import { LEFT_TO_REVIEW, asShown, earlierMove, mayMove, moveAll, namedTask, statusName } from "./taskMoves.js";
 import { assigneeOf, taskTitle } from "./voiceRows.js";
+import { readWholeList } from "./wholeTaskList.js";
 
 const UNFINISHED = ["unfinished", "not finished", "open"];
-
-/** Changes sent at the same time to one device. */
-const AT_ONCE = 4;
-const REASON_BYTES = 160;
-const TASK_BYTES = 120;
-
-const LEFT_TO_REVIEW = "Only the review controls in Build can finish a pull request.";
-const NO_LONGER_FITS = "It changed after Build found it, so it was left as it is.";
-const NOT_REACHED = "Voice stopped before this one, so it was left as it is.";
 
 const asPlan = (refusal) => ({ refusal });
 
@@ -55,13 +45,16 @@ const sameProject = (target) => (row) => row.target.deviceId === target.deviceId
 
 const deviceIsConnected = (deviceId) => Boolean(captureDeviceGreeting(knownDeviceContext(deviceId)));
 
-/** The project's own tasks and columns, as the app holds them. */
-function heldTasks({ target }, directory) {
+/** The project's own tasks and columns, as its device has them now. The cached
+ * list may lack some, so it never says which tasks to change. */
+async function heldTasks({ target }, directory, lifetime) {
   const row = directory.sources.projects.find(sameProject(target));
-  const list = directory.taskLists.find(({ project }) => project.deviceId === target.deviceId && project.id === target.projectId);
-  if (!row || !list?.cached) return asPlan(refused("task_list_not_loaded", row?.name ?? "that project"));
+  if (!row) return asPlan(refused("task_list_not_read", "that project"));
   if (!deviceIsConnected(target.deviceId)) return asPlan(refused("status_device_away", row.device || "That device"));
-  return { held: { project: row, columns: columnsOf(list.columns), entries: list.tasks.map((task) => ({ project: list.project, task })) } };
+  const list = await readWholeList(target, lifetime);
+  if (!list) return asPlan(refused("task_list_not_read", row.name));
+  const project = { deviceId: target.deviceId, id: target.projectId };
+  return { held: { list, project: row, columns: columnsOf(list.columns), entries: list.tasks.map((task) => ({ project, task })) } };
 }
 
 function projectNamed(value, directory) {
@@ -70,8 +63,19 @@ function projectNamed(value, directory) {
   return found.row ? { project: found.row } : asPlan(directory.refuse(found));
 }
 
-/** The one task named, and only if everything else said of it is true. */
-function oneTask(args, directory) {
+/** The task that `find` finds, as the list just read has it. */
+function foundOnList(find, held, directory) {
+  const found = find(directory);
+  if (!found.row) return asPlan(directory.refuse(found));
+  const entry = held.entries.find(({ task }) => task.id === found.row.target.taskId);
+  if (!entry) return asPlan(refused("task_not_there", { task: found.row.name, project: held.project.name }));
+  return { entry, target: found.row.qualified };
+}
+
+/** The one task named, and only if everything else said of it is true. It is
+ * looked up again once the whole list was read, which may hold others of that
+ * name. */
+async function oneTask(args, directory, lifetime) {
   const { project, refusal } = projectNamed(args.project, directory);
   if (refusal) return { refusal };
   // Only "this task" is the one on screen. "It" may be something they spoke of.
@@ -79,33 +83,36 @@ function oneTask(args, directory) {
   if (orOpen && directory.openTasks) {
     return asPlan({ ...refused("open_task_changed"), choices: directory.openTasks.map(directory.describe) });
   }
-  const found = directory.resolve(args.task, ["tasks"], { orOpen, within: project ? sameProject(project.target) : undefined });
-  if (!found.row) return asPlan(directory.refuse(found));
-  const { held, refusal: away } = heldTasks(found.row, directory);
-  if (away) return asPlan(away);
-  const entry = held.entries.find(({ task }) => task.id === found.row.target.taskId);
-  if (!entry) return asPlan(refused("task_list_not_loaded", held.project.name));
-  return saidOfTask(args, entry, held, directory) ?? { held, fitting: [entry], still: () => true, target: found.row.qualified };
+  const find = (among) => among.resolve(args.task, ["tasks"], { orOpen, within: project ? sameProject(project.target) : undefined });
+  const saved = find(directory);
+  if (!saved.row && !project) return asPlan(directory.refuse(saved));
+  const { held, refusal: notHeld } = await heldTasks(project ?? saved.row, directory, lifetime);
+  if (notHeld) return asPlan(notHeld);
+  const { entry, target, refusal: notThere } = foundOnList(find, held, await directory.again());
+  if (notThere) return asPlan(notThere);
+  const { still, refusal: isNot } = saidOfTask(args, entry, held, directory);
+  return isNot ? asPlan(isNot) : { held, fitting: [entry], still, target };
 }
 
-/** A refusal when the task is not what the user said it was. */
+/** `{ still }`, which is true while the task is what the user said it was, or a
+ * refusal when it isn't. */
 function saidOfTask({ agent: who, status: now }, entry, held, directory) {
   const { agent, refusal: noAgent } = who ? agentNamed(who, directory) : {};
   const { status, refusal: noStatus } = now ? statusNamed(now, held.columns) : {};
   if (noAgent || noStatus) return asPlan(noAgent ?? noStatus);
-  const isSo = (!agent || agent.has(assigneeOf(entry))) && (!status || status.has(entry.task));
-  return isSo ? null : asPlan(refused("task_is_not_that", taskTitle(entry.task)));
+  const still = (task) => (!agent || agent.has(assigneeOf({ ...entry, task }))) && (!status || status.has(task));
+  return still(entry.task) ? { still } : asPlan(refused("task_is_not_that", taskTitle(entry.task)));
 }
 
 /** Every task that fits the description, in one project. */
-function describedTasks(args, directory) {
+async function describedTasks(args, directory, lifetime) {
   const missing = missingParts(args);
   if (missing.length) return asPlan(refused("tasks_not_described", missing.join("; ")));
   const { project, refusal: noProject } = projectNamed(args.project, directory);
   if (noProject) return asPlan(noProject);
   const { agent, refusal: noAgent } = agentNamed(args.agent, directory, project && { within: sameProject(project.target) });
   if (noAgent) return asPlan(noAgent);
-  const { held, refusal: notHeld } = heldTasks(project ?? agent.row, directory);
+  const { held, refusal: notHeld } = await heldTasks(project ?? agent.row, directory, lifetime);
   if (notHeld) return asPlan(notHeld);
   const { status, refusal: noStatus } = statusNamed(args.status, held.columns);
   if (noStatus) return asPlan(noStatus);
@@ -124,99 +131,61 @@ function nothingFits({ held, whose, description }, to) {
 
 /* ---- the change ---- */
 
-const mayMove = (task, columns, to) => taskStatusChoices(task, columns).some(({ id }) => id === to.id);
+const alsoSaid = ({ there, tried, review }, to) => [there.length && `${taskCount(there.length)} already in ${to.name}.`,
+  tried.length && `${taskCount(tried.length)} already tried for this request.`,
+  review.length && `${taskCount(review.length)} left out. ${LEFT_TO_REVIEW}`].filter(Boolean).join("\n");
 
-/** Tells whether each part of a change was sent, so that a failure after that
- * is never called a failure unless the bridge itself said no. */
-function trackedSend(lifetime, commit) {
-  const send = (effect) => commit(() => {
-    const result = effect();
-    send.count += 1;
-    lifetime.sent();
-    return result;
+/** The tasks that are to change, and those that are there already, that this
+ * request tried before, or that only a review can move. */
+function sorted(fitting, to, columns, lifetime) {
+  const isThere = ({ task }) => taskStatus(task) === to.id;
+  const groups = Object.groupBy(fitting, (entry) => {
+    if (isThere(entry)) return "there";
+    if (earlierMove(entry, to, lifetime)) return "tried";
+    return mayMove(entry.task, columns, to) ? "moving" : "review";
   });
-  send.count = 0;
-  return send;
+  return { there: [], tried: [], moving: [], review: [], ...groups };
 }
-
-function whyNotMoved(error, send, lifetime) {
-  if (send.count > 1 || send.count === 1 && !refusedByBridge(error)) return { outcome: UNKNOWN };
-  if (!send.count && !error.leftAlone && !lifetime.current()) return { outcome: FAILED, reason: NOT_REACHED };
-  return { outcome: FAILED, reason: displayText(error.message, REASON_BYTES) };
-}
-
-const leaveAlone = (reason) => { throw Object.assign(new Error(reason), { leftAlone: true }); };
-
-function movedTo(answer, { to, columns }) {
-  if (!answer) return { outcome: ALREADY_THERE };
-  if (!answer.task) return { outcome: UNKNOWN };
-  const now = taskStatus(answer.task);
-  return now === to.id ? { outcome: CHANGED } : { outcome: FAILED, reason: `Build left it in ${statusName(now, columns)}.` };
-}
-
-const statusName = (id, columns) => columns.find((column) => column.id === id)?.name ?? id;
-
-async function moveOne({ project, task }, change, { lifetime, account, commit }) {
-  const { to, still } = change;
-  const target = { deviceId: project.deviceId, projectId: project.id, taskId: task.id };
-  const send = trackedSend(lifetime, commit);
-  try {
-    // The answer may come after the call ended, and still says what became of it.
-    return movedTo(await moveCachedTask(target, to.id, voiceRpc(target, account, send), (now, columns) => {
-      if (taskStatus(now) === to.id) return;
-      if (!still(now)) leaveAlone(NO_LONGER_FITS);
-      if (!mayMove(now, columns, to)) leaveAlone(LEFT_TO_REVIEW);
-    }), change);
-  } catch (error) {
-    return whyNotMoved(error, send, lifetime);
-  }
-}
-
-const named = ({ task }) => displayText(taskTitle(task), TASK_BYTES);
-
-async function moveAll(moving, change, call) {
-  const outcomes = [];
-  for (let offset = 0; offset < moving.length; offset += AT_ONCE) {
-    outcomes.push(...await Promise.all(moving.slice(offset, offset + AT_ONCE)
-      .map(async (entry) => ({ task: named(entry), ...await moveOne(entry, change, call) }))));
-  }
-  return outcomes;
-}
-
-const alsoSaid = (there, review, to) => [there && `${taskCount(there)} already in ${to.name}.`,
-  review && `${taskCount(review)} left out. ${LEFT_TO_REVIEW}`].filter(Boolean).join("\n");
 
 /** Whether each task the user is about to approve is still as the dialog says. */
 async function stillAsShown(moving, still, directory) {
   const now = await directory.currentTasks(moving[0].project);
   return moving.every(({ task }) => {
     const latest = now.find(({ id }) => id === task.id);
-    return latest && taskStatus(latest) === taskStatus(task) && still(latest);
+    return latest && still(latest) && asShown(task, latest);
   });
 }
 
-function changePlan({ held, fitting, still, target }, to, directory, lifetime, account) {
+async function changePlan({ held, fitting, still, target }, to, directory, lifetime, account) {
   const { project, columns } = held;
-  const [there, others] = [true, false].map((yes) => fitting.filter(({ task }) => (taskStatus(task) === to.id) === yes));
-  const [moving, review] = [true, false].map((yes) => others.filter(({ task }) => mayMove(task, columns, to) === yes));
-  const known = [...there.map((entry) => ({ task: named(entry), outcome: ALREADY_THERE })),
-    ...review.map((entry) => ({ task: named(entry), outcome: FAILED, reason: LEFT_TO_REVIEW }))];
+  const groups = sorted(fitting, to, columns, lifetime);
+  const { there, tried, moving, review } = groups;
+  const known = [...there.map((entry) => ({ task: namedTask(entry), outcome: ALREADY_THERE })),
+    ...review.map((entry) => ({ task: namedTask(entry), outcome: FAILED, reason: LEFT_TO_REVIEW })),
+    ...await Promise.all(tried.map(async (entry) => ({ task: namedTask(entry), ...await earlierMove(entry, to, lifetime) })))];
   const answer = (outcomes) => statusAnswer([...outcomes, ...known], { to: to.name, project: project.name });
-  if (!moving.length) return answer([])();
-  const change = { to, still, columns };
+  if (!moving.length) {
+    const ended = answer([])(SHORT_BYTES);
+    return tried.length && !ended.error ? repeated(ended) : ended;
+  }
+  const change = { to, still, columns, target: project.target };
+  const executeWith = (how) => async (commit, fit = onItsOwn) =>
+    fit(answer(await moveAll(moving, { ...change, ...how }, { lifetime, account, commit })));
   return {
     title: `Change ${taskCount(moving.length)} to ${to.name}`, target,
     confirmLabel: `Change ${taskCount(moving.length)}`,
     statusChanges: moving.map(({ task }) => ({ title: taskTitle(task), from: statusName(taskStatus(task), columns) })),
-    detail: alsoSaid(there.length, review.length, to),
-    change: [to.id, project.key, ...moving.map(({ task }) => task.id).toSorted()],
+    detail: alsoSaid(groups, to),
+    change: [to.id, project.key, ...moving.map(({ task }) => task.id).toSorted()], inPieces: true,
     revalidate: () => stillAsShown(moving, still, directory),
-    execute: async (commit, fit = onItsOwn) => fit(answer(await moveAll(moving, change, { lifetime, account, commit }))),
+    execute: executeWith({ list: held.list }),
+    // The user may have taken a while to approve it, so the list is read again.
+    executeApproved: executeWith({ approved: true }),
   };
 }
 
-export function statusChangePlan(args, directory, lifetime, account) {
-  const tasks = args.task ? oneTask(args, directory) : describedTasks(args, directory);
+export async function statusChangePlan(args, directory, lifetime, account) {
+  const tasks = await (args.task ? oneTask : describedTasks)(args, directory, lifetime);
   if (tasks.refusal) return tasks.refusal;
   const to = columnNamed(args.to, tasks.held.columns);
   if (!to) return unknownStatus("to", tasks.held.columns).refusal;

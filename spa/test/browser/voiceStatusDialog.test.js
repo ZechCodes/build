@@ -105,6 +105,8 @@ it("lists every task on Ask, keeps the buttons in reach, and changes exactly tho
         expect(footer.y + footer.height).toBeLessThan(height);
         expect(await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
         expect(await list.evaluate((node) => node.scrollWidth <= node.clientWidth && node.scrollHeight > node.clientHeight)).toBe(true);
+        // The outline that shows the focus needs some room beside the text.
+        expect((await boxOf(rows.first())).x - (await boxOf(list)).x).toBeGreaterThanOrEqual(4);
         await list.focus();
         await page.keyboard.press("End");
         await expect.poll(async () => {

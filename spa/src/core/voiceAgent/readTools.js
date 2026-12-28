@@ -15,10 +15,13 @@ import { nearNames } from "./resolve.js";
 import { targetIdentity } from "./targetIds.js";
 import { agentNamed } from "./taskHolder.js";
 import { chatRequestReading, taskReading, withComments } from "./taskReading.js";
-import { taskTitle } from "./voiceRows.js";
+import { assigneeOf, taskTitle } from "./voiceRows.js";
+import { readWholeList } from "./wholeTaskList.js";
 
 const NOUNS = Object.freeze({ devices: "devices", environments: "environments", projects: "projects",
   workspaces: "workspaces", agents: "agents", tasks: "tasks" });
+/** The most projects whose whole list is read for one answer. */
+const MOST_LISTS = 3;
 /** The kinds a list can filter by status. */
 const HAS_STATUS = new Set(["task", "agent"]);
 const FINISHED = Object.freeze({
@@ -66,8 +69,9 @@ function heldRows(rows, args, directory, within) {
   return agent ? { rows: rows.filter(({ holder }) => agent.has(holder)), whose: agent.words } : { refusal };
 }
 
-/** One kind of thing, narrowed by place, status, words and who has it. */
-function listPlan(title, kind, args, directory) {
+/** One kind of thing, narrowed by place, status, words and who has it.
+ * `missing` says what may not be in it. */
+function listPlan(title, kind, args, directory, missing) {
   const { within, refusal: noPlace } = namedPlaces(args, directory);
   const { status, refusal: noStatus } = namedStatus(args.status, kind, directory);
   if (noPlace || noStatus) return noPlace ?? noStatus;
@@ -79,7 +83,7 @@ function listPlan(title, kind, args, directory) {
     const finished = args.query || status ? 0 : inPlace.filter((row) => row.finished).length;
     const closest = rows.length || !args.query ? [] : nearNames(wanted, args.query);
     const described = rows.map(directory.describe);
-    const notes = [!rows.length && emptyNote(NOUNS[kind].slice(0, -1), args, status, whose), finished && FINISHED[kind]?.(finished), ...gaps(directory, kind)].filter(Boolean);
+    const notes = [!rows.length && emptyNote(NOUNS[kind].slice(0, -1), args, status, whose), finished && FINISHED[kind]?.(finished), missing, ...gaps(directory, kind)].filter(Boolean);
     const near = closest.map(directory.describe);
     return (limit) => withClosest(packedList(described, { at: args.offset, notes, limit }), near, limit);
   });
@@ -116,7 +120,7 @@ const exactNumber = (text) => /^#?[1-9]\d{0,8}$/u.test(text ?? "") ? Number(text
 const inProject = ({ target: project }) => ({ target }) =>
   target.deviceId === project.deviceId && target.projectId === project.projectId;
 
-async function pointTask(project, number, directory, lifetime, commit) {
+async function pointTask(project, number, directory, lifetime, commit, holder) {
   const scope = { deviceId: project.target.deviceId, projectId: project.target.projectId };
   const context = knownDeviceContext(scope.deviceId);
   const reader = createTaskLookupReader({ scope, callRpc: voiceRpc(scope, lifetime, commit),
@@ -128,6 +132,9 @@ async function pointTask(project, number, directory, lifetime, commit) {
       : [`That project has no task with the number ${number}.`] });
   }
   const { task } = result;
+  if (holder && !holder.has(assigneeOf({ project: { id: scope.projectId, deviceId: scope.deviceId }, task }))) {
+    return packedList([], { notes: [`Task #${number} is not one of the tasks${holder.words}.`] });
+  }
   const listed = directory.sources.tasks.filter(inProject(project)).find(({ target }) => target.taskId === task.id);
   const row = listed ?? pointedRow(project, task);
   if (!listed) directory.remember(row);
@@ -171,14 +178,42 @@ async function reviewSummary(row, lifetime, commit) {
     reviewer: reviewerKind(task), incomplete, ...leftOut(directories.length - shown.length) }), limit);
 }
 
+const NOT_ALL_READ = "Build could not read every task there just now, so some may be missing.";
+const ONLY_LOADED = "Only the tasks Build has loaded were searched, so some may be missing.";
+
+/** Reads the whole list of the projects that a holder's tasks are in, and says
+ * what may still be missing. */
+async function readListsOf(args, directory, lifetime) {
+  const { within } = namedPlaces(args, directory);
+  const { agent } = agentNamed(args.agent, directory, placeAsked(args) && { within });
+  const projects = args.project ? directory.sources.projects.filter(within) : [agent.row].filter(Boolean);
+  if (!projects.length || projects.length > MOST_LISTS) return ONLY_LOADED;
+  const lists = await Promise.all(projects.map(({ target }) => readWholeList(target, lifetime)));
+  return lists.every(Boolean) ? null : NOT_ALL_READ;
+}
+
+/** Whose tasks they are can only be answered from the whole list: the saved one
+ * may hold some of them, and nothing on it says so. */
+function holderPlan(args, directory, lifetime) {
+  const plan = listPlan("Find tasks", "tasks", args, directory);
+  if (!plan.execute) return plan;
+  return { ...plan, execute: async (...call) => {
+    const missing = await readListsOf(args, directory, lifetime);
+    const latest = listPlan("Find tasks", "tasks", args, await directory.again(), missing);
+    return latest.execute ? latest.execute(...call) : { error: "stale" };
+  } };
+}
+
 /** A number names one task, so Build asks for it when the saved list lacks it. */
 function findTasks(args, directory, lifetime) {
   const number = exactNumber(args.query);
   const found = number && args.project ? directory.resolve(args.project, ["projects"], { orOpen: true }) : {};
-  if (!found.row) return listPlan("Find tasks", "tasks", args, directory);
+  if (!found.row) return args.agent ? holderPlan(args, directory, lifetime) : listPlan("Find tasks", "tasks", args, directory);
   const project = found.row;
+  const { agent: holder, refusal } = args.agent ? agentNamed(args.agent, directory, { within: inProject(project) }) : {};
+  if (refusal) return refusal;
   return planFor(found, directory, () =>
-    lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit)));
+    lookedUp(`Look up task #${number}`, project.qualified, (commit) => pointTask(project, number, directory, lifetime, commit, holder)));
 }
 
 const UNREAD_REQUESTS = "Rows without a request are waiting on the user too, but Build could not read what they ask.";

@@ -2082,13 +2082,21 @@ names them as `project` and `device`, because nothing is known to be filed.
 
 `change_task_status` moves one `task`, or every task of a project that fits a
 `status` and an `agent`. The model gives only that description. `statusChange.js`
-works out the tasks from the cached list, so the model can't add one. All parts
-of a description are needed (`project` may be left out with a single agent),
+works out the tasks, so the model can't add one. It first reads the project's
+whole list from its device (`wholeTaskList.js`), because the cached list may be
+old or hold only some of the tasks. When that read fails, nothing is changed.
+All parts of a description are needed (`project` may be left out with a single agent),
 because one left out would fit more tasks than the user meant. A model whose user
 really named none says `unfinished` or `anyone`. Under Ask one dialog lists every
-task with its status now. Each approved task is then read from the cache again
-just before it is sent, and is left alone if it no longer fits. Tasks go through
-the board's own move (`taskStatusMove.js`), four at a time. The answer counts them
+task with its status now. `taskMoves.js` decides for each task, just before it is
+sent, whether it may still be sent. It reads the list again when the last read is
+over two seconds old, and always after an approval. A task is left alone when it
+no longer fits what the user said, or when it was approved and its title or
+status is no longer the one shown. Tasks go through the board's own move
+(`taskStatusMove.js`), four at a time. The request remembers every task it has
+sent to a status, so a repeated or overlapping call sends only the others. One
+with an unknown outcome is tried again only when the user asks again. The answer
+counts them
 as `changed`, `already_there`, `failed` and `unknown`, and names the last two
 first when there isn't room for all. `changed` needs the bridge's answer to show
 the new status. "This task" follows the rule for the open project

@@ -62,7 +62,8 @@ function rememberRow(remembered, row) {
   if (remembered.size < 64) remembered.set(row.key, row);
 }
 
-async function directoryFor({ context, settings, ids, remembered, memory, preview, confirm, lifetime, tasks }) {
+async function directoryFor(held) {
+  const { context, settings, ids, remembered, memory, preview, confirm, lifetime, tasks } = held;
   const info = await context.directory(settings, { tasks });
   const requestsIn = (found) => pendingRequests({ sources: { ...found.sources, tasks: selectRows(found, ["tasks"], remembered) },
     alerts: found.alerts, taskLists: found.taskLists, lifetime });
@@ -127,6 +128,8 @@ async function directoryFor({ context, settings, ids, remembered, memory, previe
   }
 
   return { ...info, ...requests, onScreen, unsure, openTasks: tasksOpenWhileSpeaking(info.sources, openSince), currentTasks,
+    /** The same, from what the app holds once more was read. */
+    again: () => directoryFor(held),
     scopeLabel, ids, describe, resolve, addressee, refuse, currentRow, confirm,
     remember: (row) => rememberRow(remembered, row),
     choose: (found) => found.choices.length && found.choices.length <= MOST_BUTTONS ? preview({ title: "Choose what to open",

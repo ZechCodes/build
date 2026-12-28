@@ -1,5 +1,5 @@
 import { watchLateChange } from "./lateChange.js";
-import { onItsOwn } from "./listAnswers.js";
+import { SHORT_BYTES, onItsOwn } from "./listAnswers.js";
 import { voiceToolOnlyReads } from "./permissionRows.js";
 import { refused } from "./refusals.js";
 import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
@@ -28,12 +28,14 @@ async function lookupNow(plan, planNow) {
   return same ? latest.execute : refusal("stale");
 }
 
+/** A plan's `executeApproved` is for one that has to look again first, because
+ * the user may have taken a while. */
 async function chooseExecution({ call, plan, planNow, permission, asks, preview, owned, commit }) {
   if (asks && plan.confirm) return plan.confirm(commit, permission.revision);
   if (!asks) return plan.execute;
   const approved = await preview(plan, { ...owned, policyRevision: permission.revision });
   if (approved !== true) return refusal(approved === false ? "declined" : "stale");
-  return voiceToolOnlyReads(call.name) ? lookupNow(plan, planNow) : plan.execute;
+  return voiceToolOnlyReads(call.name) ? lookupNow(plan, planNow) : plan.executeApproved ?? plan.execute;
 }
 
 async function selectExecution({ call, gate, permission, asks, owned, ...rest }) {
@@ -67,6 +69,14 @@ function unfounded(call) {
 const needsScreen = (call, permission) =>
   permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 
+/** Tells a repeat how the change ended before this call's answer waits for its
+ * room, because that room waits for the repeat. */
+const tellingFit = (tell, fit = onItsOwn) => (packed) => {
+  const ended = packed(SHORT_BYTES);
+  if (!ended.error) tell(ended);
+  return fit(packed);
+};
+
 /** A plan's `change` identifies the effect within a spoken request. A repeat is
  * answered before anything is shown or sent again. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, reportLate, revision, definitions }) {
@@ -77,7 +87,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
     const held = revision();
     const current = () => lifetime.isCurrent() && revision() === held;
-    const owned = { ...lifetime, current, revision: held, spokenSince: call.spokenSince, heardAt: call.heardAt };
+    const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt };
     const gate = policy(current);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");
@@ -85,7 +95,8 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const plan = await planNow();
     if (!current()) return refusal("stale");
     if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate, owned.fit);
-    const execute = () => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned });
+    const execute = (tell) => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned,
+      fit: tell ? tellingFit(tell, owned.fit) : owned.fit });
     return plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute();
   };
 }
@@ -100,7 +111,7 @@ function tellPage({ plan, outcome, asked, takeBack, report, owned }) {
   if (outcome.status || (outcome.error && (asked || unheard))) report(plan, outcome);
 }
 
-async function executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned }) {
+async function executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned, fit }) {
   const permission = await gate.check(call.name);
   if (!allowed(permission) || permission.revision !== initial.revision) return refusal("stale");
   const approval = permission.choice === "ask" ? permission.revision : undefined;
@@ -113,7 +124,7 @@ async function executePlan({ call, gate, plan, planNow, initial, preview, report
   const execute = await selectExecution({ call, gate, plan, planNow, permission, asks, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
   const stopWatching = watchLateChange(owned, () => reportLate(plan));
-  const outcome = await runExecution(execute, commit, owned.fit);
+  const outcome = await runExecution(execute, commit, fit);
   tellPage({ plan, outcome, asked: asks, takeBack: stopWatching(), report, owned });
   return outcome;
 }

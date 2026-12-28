@@ -45,6 +45,17 @@ export function voiceRpc({ deviceId }, lifetime, commit, supports = () => true) 
   };
 }
 
+/** What `read` finds, or null when it takes too long. */
+export async function withinTime(lifetime, ms, read) {
+  const expiry = new AbortController();
+  const expired = Promise.withResolvers();
+  const timer = setTimeout(() => { expiry.abort(); expired.resolve(null); }, ms);
+  const signal = AbortSignal.any([lifetime.signal, expiry.signal].filter(Boolean));
+  const bounded = { ...lifetime, signal, current: () => lifetime.current() && !signal.aborted };
+  try { return await Promise.race([read(bounded), expired.promise]); }
+  finally { clearTimeout(timer); }
+}
+
 export async function taskDetail(target, lifetime, commit, { live = false } = {}) {
   const { deviceId, projectId, taskId } = target;
   const held = await readTaskRecord(deviceId, projectId, taskId);

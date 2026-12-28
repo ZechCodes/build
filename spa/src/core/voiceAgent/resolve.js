@@ -34,6 +34,16 @@ function sameName(row, value) {
   return ownNames(row).some((part) => spoken.has(joined(wordsOf(part), part)) || spoken.has(joined(withoutArticle(wordsOf(part)), part)));
 }
 
+const NUMBER_ONLY = /^#?(\p{N}+)$/u;
+
+/** Whether "#99" was said and 99 is this task's title, not its number. A number
+ * said as one never means a title. */
+function isTitledAsNumber({ kind, name, number }, value) {
+  const [, title] = NUMBER_ONLY.exec(folded(name)) ?? [];
+  return kind === "task" && Boolean(title) && title !== String(number ?? "").replace("#", "")
+    && [...value.matchAll(/(?<![\p{L}\p{M}\p{N}+#])#(\p{N}+)/gu)].some(([, said]) => said === title);
+}
+
 const NOUNS = Object.freeze({ devices: "device", environments: "environment", projects: "project", workspaces: "workspace", tasks: "task", agents: "agent", requests: "request" });
 
 /** Words that join a name to its place and say nothing about either. */
@@ -206,8 +216,9 @@ export function pointedKinds(value, kinds) {
  * `places` are the names of every project and device, and `rooms` those of what
  * is in them, so that one is never taken for another. `open` is the row on
  * screen, when the value may point at it. */
-export function resolveVoiceTarget(value, { rows, places, rooms, kinds, complete = true, ids, open, pointing }) {
+export function resolveVoiceTarget(value, { rows: all, places, rooms, kinds, complete = true, ids, open, pointing }) {
   const name = folded(value);
+  const rows = all.filter((row) => !isTitledAsNumber(row, name));
   const named = name ? rows.filter((row) => sameName(row, name)) : [];
   const pointed = pointing && (open || !named.length);
   if (!name || name === "it" || pointed) return resolveOpen(open, named);

@@ -55,26 +55,42 @@ async function firstWithColumns(first, columns) {
   return reads[0].value;
 }
 
+/** One walk of a project's list on its device, which can stop after its first
+ * page. Columns are read beside it when none are held. */
+function listWalk(context, projectId, { ask, priority }) {
+  const columns = projectColumns(context, projectId, ask, priority());
+  if (!pagesTasks(context.deviceId)) {
+    const whole = firstWithColumns(wholeList(context, projectId, ask, columns, priority()), columns);
+    return { first: whole, rest: () => whole };
+  }
+  const pull = createTaskPagePull({
+    deviceId: context.deviceId, projectId, params: { project_id: projectId },
+    active: context.active,
+    ask: (params) => ask(context, "tasks.list", params, priority(), taskReadScope(context, projectId, params)),
+    fold: (stretch, page) => foldPage(context, projectId, columns, stretch, page),
+  });
+  return { first: firstWithColumns(pull.first(), columns), rest: pull.rest };
+}
+
+/** Read and save a project's whole list, for someone waiting on it. Answers
+ * whether its last page was reached. */
+export async function readWholeTaskList(context, projectId, ask) {
+  const walk = listWalk(context, projectId, { ask, priority: () => "foreground" });
+  return await walk.first && walk.rest();
+}
+
 function projectPhases(context, projectId, { ask, readReviews, scopedRecovery }) {
   let priority = "foreground";
-  let pull = null;
+  let walk = null;
   let firstPromise = null;
   let restPromise = null;
   const begin = () => {
     if (projectScopedSyncOwns(context.deviceId, projectId)) {
       return scopedRecovery.then(() => true);
     }
-    const owner = context;
-    const reading = { ...owner, active: () => owner.active() && !projectScopedSyncOwns(owner.deviceId, projectId) };
-    const columns = projectColumns(reading, projectId, ask, priority);
-    if (!pagesTasks(context.deviceId)) return firstWithColumns(wholeList(reading, projectId, ask, columns, priority), columns);
-    pull = createTaskPagePull({
-      deviceId: context.deviceId, projectId, params: { project_id: projectId },
-      active: reading.active,
-      ask: (params) => ask(context, "tasks.list", params, priority, taskReadScope(context, projectId, params)),
-      fold: (stretch, page) => foldPage(reading, projectId, columns, stretch, page),
-    });
-    return firstWithColumns(pull.first(), columns);
+    const reading = { ...context, active: () => context.active() && !projectScopedSyncOwns(context.deviceId, projectId) };
+    walk = listWalk(reading, projectId, { ask, priority: () => priority });
+    return walk.first;
   };
   const first = (nextPriority) => {
     priority = nextPriority;
@@ -83,7 +99,7 @@ function projectPhases(context, projectId, { ask, readReviews, scopedRecovery })
   };
   const finish = async (nextPriority) => {
     if (!await first(nextPriority) || !context.active()) return false;
-    if (pull && !await pull.rest()) return false;
+    if (walk && !await walk.rest()) return false;
     if (!context.active()) return false;
     await readReviews(context, projectId, nextPriority);
     return true;

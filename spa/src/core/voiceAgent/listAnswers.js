@@ -1,6 +1,8 @@
 /** The bridge refuses a longer result, bridge/src/voice/tools.rs, and the model
  * takes no more for all the results of one reply together, replyRoom.js. */
 export const ANSWER_BYTES = 4096;
+/** What every call of a reply has room for, however many there are. */
+export const SHORT_BYTES = 300;
 
 const encoder = new TextEncoder();
 /** The bridge writes each `<` as \u003c, so that no name forges a model marker. */

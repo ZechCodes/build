@@ -21,28 +21,43 @@ const REPEATED = Object.freeze({
 /** Case, blanks and invisible characters don't make it a different change. */
 const folded = (value) => String(value ?? "").normalize("NFKC").replace(/\p{Cf}+/gu, "").replace(/\s+/gu, " ").trim().toLowerCase();
 
-const repeated = (first) => first.status === "unknown"
+/** What the model hears of a change that this request made before. */
+export const repeated = (first) => first.status === "unknown"
   ? { status: "unknown", repeated: true, note: REPEATED.unknown }
   : { status: "already_done", repeated: true, first_result: first, note: REPEATED.done };
 
 /** A plan with `differs` answers for itself when the first try had other content. */
 const isOther = (first, { content, differs }) => Boolean(differs) && content !== first.content;
 
+const keyOf = (parts) => JSON.stringify(parts.map(folded));
+
 function createRequest() {
   const changes = new Map();
+  /** Each task of a change, by what it is and what it becomes. */
+  const pieces = new Map();
   const changing = new Set();
   const refusedRounds = new Set();
   const goodRounds = new Set();
   const asked = new Set();
-  const outcomes = [];
+  const effects = new Set();
 
-  function start(key, run, call, content) {
-    const attempt = run().then((value) => {
+  /** What was begun counts as unknown until it ends, and as nothing when
+   * `statusOf` its value says that nothing was done. */
+  function counted(attempt, statusOf) {
+    const effect = { status: "unknown" };
+    const end = (status) => { if (status) effect.status = status; else effects.delete(effect); };
+    effects.add(effect);
+    return attempt.then((value) => { end(statusOf(value)); return value; }, (error) => { end(); throw error; });
+  }
+
+  function start(key, run, call, { content, inPieces }) {
+    const { promise: told, resolve: tell } = Promise.withResolvers();
+    const running = inPieces ? run(tell) : counted(run(tell), ({ error, status }) => error ? null : status);
+    const attempt = running.then((value) => {
       if (value.error) changes.delete(key);
-      else outcomes.push(value.status);
       return value;
     }, (error) => { changes.delete(key); throw error; }).finally(() => changing.delete(attempt));
-    changes.set(key, { attempt, call, content });
+    changes.set(key, { attempt, ended: Promise.race([told, attempt]).catch(() => ({ error: "failed" })), call, content });
     changing.add(attempt);
     return attempt;
   }
@@ -57,19 +72,21 @@ function createRequest() {
     calls: 0, running: new Set(), stopped: null,
     /** Make a change unless this request already made it. `parts` are the tool,
      * what it acts on and its content. A try that failed can be made again. While
-     * `call` waits for the first try, it stands or falls with that one. */
+     * `call` waits for the first try, it stands or falls with that one. `run` can
+     * tell how it ended before its own answer is ready. A plan `inPieces` is
+     * counted by what it does with `once`. */
     async change(parts, run, call, plan = {}) {
-      const key = JSON.stringify(parts.map(folded));
+      const key = keyOf(parts);
       for (;;) {
         const first = changes.get(key);
         if (first) {
           const other = isOther(first, plan);
           call.repeats(other ? null : first.call);
-          const value = await first.attempt.catch(() => ({ error: "failed" }));
+          const value = await first.ended;
           if (!value.error) return other ? plan.differs(first.content, value) : repeated(value);
           call.repeats(null);
         } else if (changes.size < REQUEST_LIMITS.changes) {
-          return start(key, run, call, plan.content);
+          return start(key, run, call, plan);
         } else if (changing.size) {
           await Promise.race([...changing].map((attempt) => attempt.catch(() => {})));
         } else {
@@ -78,6 +95,22 @@ function createRequest() {
         }
       }
     },
+    /** Do one piece of a change, unless this request already did. Whoever names
+     * the same piece shares how it ended, also while it runs or when nobody
+     * knows. Only one that did nothing, by `statusOf`, can be tried again. It
+     * runs with what `ready` gives, and counts from then on. */
+    once(parts, { ready, run, statusOf }) {
+      const key = keyOf(parts);
+      if (!pieces.has(key)) {
+        pieces.set(key, ready.then((given) => counted(run(given), statusOf)).then((value) => {
+          if (!statusOf(value)) pieces.delete(key);
+          return value;
+        }));
+      }
+      return pieces.get(key);
+    },
+    /** How a piece that this request already did ended, or nothing. */
+    earlier: (parts) => pieces.get(keyOf(parts)),
     /** Whether the model did something it was told not to, rather than what was asked. */
     refuses({ error, repeated: again }) {
       if (again) return true;
@@ -86,12 +119,12 @@ function createRequest() {
     succeeded(round, { status }) {
       goodRounds.add(round);
       refusedRounds.clear();
-      if (status === "opened") outcomes.push(status);
+      if (status === "opened") effects.add({ status });
     },
     refused(round) { if (!goodRounds.has(round)) refusedRounds.add(round); },
     keepsBeingRefused: () => refusedRounds.size >= REQUEST_LIMITS.refusals,
     /** The status of everything done so far. A change still under way is unknown. */
-    done: () => [...outcomes, ...Array.from(changing, () => "unknown")],
+    done: () => Array.from(effects, ({ status }) => status),
   };
   return request;
 }

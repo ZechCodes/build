@@ -13,11 +13,12 @@ export async function sendTaskAction({ deviceId, projectId, taskId, number }, ca
 }
 
 /** The device's answer, or nothing when the task has that status already.
- * `check(task, columns)` can refuse the task as it is now, by throwing. */
-export async function moveCachedTask(target, status, callRpc, check = () => {}) {
+ * `check(task)` can refuse the task as it is now, by throwing. An older bridge
+ * reopens a closed task first, and `onReopened` hears which column that left it in. */
+export async function moveCachedTask(target, status, callRpc, { check = () => {}, onReopened } = {}) {
   const { tasks = [], columns } = await readTasksRecord(target.deviceId, target.projectId) || {};
   const task = tasks.find(({ id }) => id === target.taskId);
   if (!task) throw new Error("This task is no longer on this device.");
-  check(task, columns);
-  return sendTaskAction({ ...target, number: task.number }, callRpc, (call) => writeTaskStatus(call, task, status, columns));
+  check(task);
+  return sendTaskAction({ ...target, number: task.number }, callRpc, (call) => writeTaskStatus(call, task, status, columns, onReopened));
 }

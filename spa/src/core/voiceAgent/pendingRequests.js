@@ -8,7 +8,7 @@ import { readTaskRecord } from "../trackerCache.js";
 import { changedSince } from "../trackerModel.js";
 import { alertRequestRows, sameSource } from "./alertRequests.js";
 import { fromDevices } from "./context.js";
-import { askedExactly, pendingTaskAsks, savedOriginal, taskDetail } from "./dataReads.js";
+import { askedExactly, pendingTaskAsks, savedOriginal, taskDetail, withinTime } from "./dataReads.js";
 
 const MOST_READS = 40;
 /** Voice gives up on a whole request after 12 seconds. */
@@ -44,16 +44,6 @@ function readEach(rows, read) {
   return Promise.all([...byDevice.values()].map((tasks) => fromDevices(tasks, read)));
 }
 
-async function withinTime(lifetime, read) {
-  const expiry = new AbortController();
-  const expired = Promise.withResolvers();
-  const timer = setTimeout(() => { expiry.abort(); expired.resolve(); }, READING_MS);
-  const signal = AbortSignal.any([lifetime.signal, expiry.signal].filter(Boolean));
-  const bounded = { ...lifetime, signal, current: () => lifetime.current() && !signal.aborted };
-  try { await Promise.race([read(bounded), expired.promise]); }
-  finally { clearTimeout(timer); }
-}
-
 async function readRequests(waiting, listed, lifetime) {
   const asked = new Map();
   for (const row of waiting) {
@@ -61,7 +51,7 @@ async function readRequests(waiting, listed, lifetime) {
     if (asks.length) asked.set(row, asks);
   }
   const unread = waiting.filter((row) => !asked.has(row));
-  if (unread.length) await withinTime(lifetime, (bounded) => readEach(unread.slice(0, MOST_READS), async (row) => {
+  if (unread.length) await withinTime(lifetime, READING_MS, (bounded) => readEach(unread.slice(0, MOST_READS), async (row) => {
     const asks = await bridgeAsks(row, bounded);
     if (asks) asked.set(row, asks);
   }));

@@ -22,8 +22,11 @@ const countOf = (tasks, outcome) => tasks.filter((task) => task.outcome === outc
 const summaryOf = (tasks) => Object.fromEntries([CHANGED, ALREADY_THERE, FAILED, UNKNOWN]
   .map((outcome) => [outcome, countOf(tasks, outcome)]));
 
-function overall(counts) {
-  if (counts.changed) return "status_changed";
+/** A task that was reopened but got no further did change. */
+const isChange = ({ outcome, reopened }) => outcome === CHANGED || Boolean(reopened);
+
+function overall(counts, tasks) {
+  if (tasks.some(isChange)) return "status_changed";
   return counts.unknown ? LATE_CHANGE.status : ALREADY_THERE;
 }
 
@@ -33,11 +36,12 @@ const reasonsOf = (tasks) => [...new Set(tasks.map(({ reason }) => reason).filte
  * which way, then which. `tasks` are `{ task, outcome, reason }`. */
 export function statusAnswer(tasks, { to, project }) {
   const counts = summaryOf(tasks);
-  if (counts.failed && !counts.changed && !counts.unknown) {
+  if (counts.failed && !counts.unknown && !tasks.some(isChange)) {
     return () => ({ ...refused("status_not_changed", reasonsOf(tasks)), ...counts });
   }
-  const told = tasks.toSorted((left, right) => TOLD_FIRST.indexOf(left.outcome) - TOLD_FIRST.indexOf(right.outcome));
-  const status = overall(counts);
+  const told = tasks.map(({ task, outcome, reason }) => ({ task, outcome, ...(reason && { reason }) }))
+    .toSorted((left, right) => TOLD_FIRST.indexOf(left.outcome) - TOLD_FIRST.indexOf(right.outcome));
+  const status = overall(counts, tasks);
   return (limit) => mostThatFit(told, (shown) => ({ status, ...(status === LATE_CHANGE.status && { hint: LATE_CHANGE.hint }), to, project, ...counts, tasks: shown,
     ...(shown.length < told.length && { note: `${told.length - shown.length} more not shown.` }) }), limit);
 }

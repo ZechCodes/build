@@ -6,7 +6,7 @@
     <root>/<id>/current, previous  links to two of them
     <root>/<id>/state/             the log
 """
-import fcntl, json, os, secrets, shutil
+import fcntl, json, os, re, secrets, shutil
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -32,6 +32,11 @@ class Place:
         self.unit_name = f"build-voice-{id}.service"
         self.unit = config_home() / "systemd/user" / self.unit_name
         self.socket = runtime() / f"build-voice-{id}" / "service.sock"
+
+    def check_folder(self):
+        """Before anything in it is believed or deleted: a link leads to what may be another service's."""
+        for one in (self.folder, self.versions, self.folder / "parts"):
+            if one.is_symlink(): raise Trouble(f"{one} is a link, and has to be a folder. voice-kit doesn't touch what it leads to.", INSTALL)
 
     # What is remembered
     @property
@@ -75,7 +80,7 @@ class Place:
         return self.version("current")
 
     def is_empty(self):
-        return self.folder.is_dir() and not self.folder.is_symlink() and all(one.name.startswith(half(self.folder / MARKER)) for one in self.folder.iterdir())
+        return self.folder.is_dir() and not self.folder.is_symlink() and set(self.folder.iterdir()) == set(halves(self.folder / MARKER))
 
     def erase(self):
         """Takes away what voice-kit made in its folder. False if something else is in there: that stays."""
@@ -113,10 +118,15 @@ def in_place_of(path):
 def half(path): return f".{path.name}.voice-kit-"
 
 
+def halves(path):
+    """Those that exist. A name that only begins like ours is somebody else's."""
+    return [one for one in path.parent.glob(f"{half(path)}*") if re.fullmatch("[0-9a-f]{16}", one.name.removeprefix(half(path)))]
+
+
 def drop_halves(*paths):
     """What a voice-kit that was killed didn't finish."""
     for path in paths:
-        for one in path.parent.glob(f"{half(path)}*"): one.unlink()
+        for one in halves(path): one.unlink()
 
 
 def write(path, text, mode=0o600):

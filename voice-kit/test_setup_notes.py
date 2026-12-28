@@ -88,6 +88,25 @@ class TheCommands(unittest.TestCase):
         self.works(FETCH)
         self.assertEqual(len((self.home / "curl.log").read_text().splitlines()), len(SPEECH))
 
+    def test_unfinished_files_of_others_stay_and_ours_go(self):
+        theirs = [f"{MODELS}/{name}" for name in (*(f"{one}.part" for one in (*SPEECH, "BF16.gguf")), "dory.part.gguf", "dory.gguf.part")]
+        self.mine(*theirs)
+        (self.home / "no-network").touch()
+        self.assertNotEqual(self.run_in("bash", FETCH).returncode, 0)
+        self.assertEqual(self.files().keys() - {"no-network"}, set(theirs))
+        (self.home / "no-network").unlink()
+        for one in (FETCH, BUILD): self.works(one)
+        quantize = self.home / MODELS / "llama.cpp/build/bin/llama-quantize"
+        does = quantize.read_text()
+        quantize.write_text(does + "exit 1\n")
+        self.assertNotEqual(self.run_in("bash", MODEL).returncode, 0)
+        quantize.write_text(does)
+        self.works(MODEL)
+        found = self.files()
+        self.assertEqual({name: found.pop(name) for name in theirs}, dict.fromkeys(theirs, "mine"))
+        self.assertEqual({name for name in found if "llama.cpp/" not in name}, {f"{MODELS}/{name}" for name in (*SPEECH, "BF16.gguf", "dory.gguf")})
+        self.assertEqual([one.name for one in (self.home / MODELS).iterdir() if one.is_dir() and one.name not in ("english", "llama.cpp")], [])
+
     def test_the_commands_that_take_away_leave_what_another_service_has(self):
         self.works(FETCH)
         others = (f"{MODELS}/english/mine.safetensors", f"{SETTINGS}/lab.toml", f"{SETTINGS}/prompt/lab.json", ".local/share/build-voice/lab/state/log.txt")

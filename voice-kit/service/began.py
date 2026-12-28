@@ -12,6 +12,7 @@ CLEAR = 1.0   # Words that come this many seconds of sound after voice asked aga
 class Began:
     def __init__(self):
         self.earliest = self.before = None   # Milliseconds: for the words since the last request was taken, and for those that were taken then.
+        self.too_soon = self.was_too_soon = False   # Of the same words: did they come so soon after voice asked again that they may have been begun before?
         self.asked = None                    # Milliseconds, and seconds of sound that Parakeet had been given, when voice asked again.
 
     @property
@@ -20,14 +21,17 @@ class Began:
     def words(self, earliest, place):
         """There are words. Only the first count, which came from the sound up to `place` seconds."""
         if self.earliest is not None: return
-        if self.asked and place >= self.asked[1] + CLEAR: earliest = max(earliest, self.asked[0])
-        self.earliest = earliest
+        self.too_soon = bool(self.asked) and place < self.asked[1] + CLEAR
+        self.earliest = max(earliest, self.asked[0]) if self.asked and not self.too_soon else earliest
 
     def go_on(self):
         """They are the rest of what was taken last."""
         if self.before is not None: self.earliest = min(self.earliest, self.before)
+        self.too_soon |= self.was_too_soon
 
-    def take(self): self.before, self.earliest = self.earliest, None
+    def take(self):
+        self.before, self.earliest = self.earliest, None
+        self.was_too_soon, self.too_soon = self.too_soon, False
 
     def ask_again(self, milliseconds, place): self.asked = milliseconds, place
 

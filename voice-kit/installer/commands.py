@@ -42,6 +42,17 @@ def after_failure(tidies, place):
     except (Trouble, OSError) as e: print(f"Not everything could be tidied up: {said(e)}")
 
 
+def can_stop(place, later):
+    """After a failure: is it certain that nobody has begun to talk meanwhile? Otherwise it goes on, and the user is told what to do later."""
+    try:
+        unit.check_ours(place)
+        running.rest_after_failure(place)
+    except Trouble as e:
+        print(f"It didn't work, but what runs now can't be stopped: {said(e)}\nSo it goes on, and nothing was deleted. When nobody is talking any more, run: {later}", flush=True)
+        return False
+    return True
+
+
 # Install
 def install(place, o):
     start_over(place)
@@ -55,13 +66,16 @@ def install(place, o):
     try:
         place.remember(config=str(config), bridge=str(bridge))
         version = make_version(place, wanted)
-        running.check_address(place, at)   # The packages took a while.
+        # The packages took a while.
+        registration.check_put(place, version)
+        running.check_address(place, at)
         begin(place, version)
         registration.put(place, version)
         place.point("current", version)   # Now it is installed.
     except BaseException:
-        print("It didn't work, so everything is being removed again.", flush=True)
-        after_failure(clear, place)
+        if can_stop(place, f"voice-kit remove {place.id}"):
+            print("It didn't work, so everything is being removed again.", flush=True)
+            after_failure(clear, place)
         raise
     print(f'Installed. Build can now offer "{wanted.name}".')
 
@@ -105,27 +119,35 @@ def check_can_change(place):
 
 def change(place, new, about):
     """From one version to another while nobody is talking, and back again if the other doesn't work. No version goes before one is known to run."""
-    was = place.installed(), place.version("previous"), place.about
+    was, entry = (place.installed(), place.version("previous"), place.about), registration.held(place)
     try: ours = check_change(place, new)
     except BaseException:
         after_failure(tidy, place)
         raise
     try: switch(place, new, was[0], about, ours)
     except BaseException:
-        print("It didn't work, so the version that was there is started again.", flush=True)
-        try: switch(place, *was, ours and registration.is_free(place))
-        except (Trouble, OSError) as e:
-            raise Trouble(f"The version that was there couldn't be brought back: {said(e)} Nothing was deleted. When that is put right, run: voice-kit update {place.id}", INSTALL) from None
-        after_failure(tidy, place)
+        if can_stop(place, f"voice-kit update {place.id}"):
+            # On a full disk it can't be written, and needn't be if it is as it was.
+            bring_back(place, was, ours and registration.held(place) != entry and registration.is_free(place))
+            after_failure(tidy, place)
         raise
     tidy(place)
+
+
+def bring_back(place, was, ours):
+    print("It didn't work, so the version that was there is started again.", flush=True)
+    try: switch(place, *was, ours)
+    except (Trouble, OSError) as e:
+        raise Trouble(f"The version that was there couldn't be brought back: {said(e)} Nothing was deleted. When that is put right, run: voice-kit update {place.id}", INSTALL) from None
 
 
 def check_change(place, new):
     """The last checks, and the service rests from here on. False if Build is led to something that isn't ours: that stays so."""
     ours = registration.is_free(place)
     if ours: registration.check_put(place, new)
-    else: print(f"{registration.file(place)} leads to something else, so it stays as it is.")
+    else:
+        print(f"{registration.file(place)} leads to something else, so it stays as it is.")
+        registration.check_address(place, place.bridge, versions.where(new))
     running.check_address(place, versions.where(new))
     running.rest(place)
     return ours
@@ -153,6 +175,7 @@ def remove(place, o):
     if place.about is None: raise Trouble(f'There is no service "{place.id}" in {place.root}.', INSTALL)
     unit.check_ours(place)
     registration.check_folder(place.bridge)
+    if running.runs(place): running.check_own_folder(place)
     if not o.even_if_talking: running.rest(place)
     config, left = place.config, clear(place)
     print(f"Removed. Your settings ({config}), the speech files and the chat server are still there: delete them yourself if you don't need them.")
@@ -232,6 +255,7 @@ def main():
     try:
         if "XDG_RUNTIME_DIR" not in os.environ: raise Trouble("voice-kit needs a login of the user that Build runs as, with systemd.", INSTALL)
         place, (command, _) = Place(o.id, o.folder), COMMANDS[o.command]
+        place.check_folder()
         if command is doctor: return doctor(place, o)
         with place.alone(): command(place, o)
         return 0

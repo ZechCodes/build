@@ -117,7 +117,7 @@ class Installed(Server):
         """After each command to systemd."""
         if restarted: self.close()
         up = (Path(os.environ["BASE"]) / "active" / self.unit.name).exists()
-        wanted = versions.where(self.version()) if up and self.unit.exists() else self.at if up else None
+        wanted = (self.at or versions.where(self.version())) if up else None   # A changed unit counts from the next start.
         if wanted == self.at: return
         self.close()
         if wanted: self.open(wanted)
@@ -166,7 +166,7 @@ class OneComputer(unittest.TestCase):
         self.patch(mock.patch.dict(os.environ, BASE=str(self.base), XDG_CONFIG_HOME=str(self.config), XDG_DATA_HOME=str(self.base / "data"),
                                    XDG_RUNTIME_DIR=str(self.runtime), PATH=f"{self.base}/bin:{os.environ['PATH']}"))
         os.environ.pop("UV_CACHE_DIR", None)
-        self.patch(mock.patch.object(running, "LONGEST", .6), mock.patch.dict(place.BRIDGES, production=self.bridge), mock.patch.object(commands.checks, "MEMORY", 0))
+        self.patch(mock.patch.object(running, "LONGEST", .6), mock.patch.dict(place.BRIDGES, production=self.bridge, dev=self.base / "dev"), mock.patch.object(commands.checks, "MEMORY", 0))
         for one in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): self.addCleanup(signal.signal, one, signal.getsignal(one))
         self.addCleanup(os.umask, os.umask(0o022))
         self.chat = ChatServer(self.runtime / "dory/server.sock")

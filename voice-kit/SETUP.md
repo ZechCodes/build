@@ -7,6 +7,9 @@ Three programs work together:
 2. **A chat server** with the model Dory answers and uses Build's tools. You run it yourself.
 3. **Pocket** reads the answer out. The service runs it, on the processor.
 
+Voice takes what it hears for yours. It can also hear someone farther away, or a television, and do what they seem to ask. Mute it or use
+push to talk while others speak, and have it ask first for what matters: see "Permissions" under "Let Build find it".
+
 voice-kit installs our own program and the Python packages it needs. It never downloads a model, a chat server or a driver: you get those
 yourself, as described here, under their makers' terms.
 
@@ -65,7 +68,9 @@ set -eu
 umask 077
 mkdir -p "$HOME/models/build-voice/english"
 cd "$HOME/models/build-voice"
-get() { test -e "$2" || { curl -fL --proto '=https' "$1" -o "$2.part" && mv -n "$2.part" "$2"; }; }
+new=
+trap 'rm -f "$new"' EXIT     # Only what isn't finished.
+get() { test -e "$2" || { new=$(mktemp "$2.XXXXXXXX"); curl -fL --proto '=https' "$1" -o "$new"; mv -n "$new" "$2"; }; }
 hub=https://huggingface.co
 asr=$hub/nvidia/nemotron-speech-streaming-en-0.6b/resolve/ebe59e5a817142986528bbbee5dba8db7b38ed50
 tts=$hub/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english
@@ -132,12 +137,16 @@ set -eu
 umask 077
 cd "$HOME/models/build-voice"
 test ! -e dory.gguf || { echo "dory.gguf is there already."; exit 1; }
-get() { test -e "$2" || { curl -fL --proto '=https' "$1" -o "$2.part" && mv -n "$2.part" "$2"; }; }
+new=
+trap 'rm -f "$new"' EXIT     # Only what isn't finished.
+get() { test -e "$2" || { new=$(mktemp "$2.XXXXXXXX"); curl -fL --proto '=https' "$1" -o "$new"; mv -n "$new" "$2"; }; }
 dory=https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF/resolve/a08b6fd522cfca5b2a5d63cb075073da944125c9
 get "$dory/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16.gguf" BF16.gguf
 echo '9cbc59e3100d768affe4372fb0cc5cbc2ed28c3e19529171aadd254f344ccd17  BF16.gguf' | sha256sum -c -
-./llama.cpp/build/bin/llama-quantize BF16.gguf dory.part.gguf Q5_K_M 6
-mv -n dory.part.gguf dory.gguf
+new=$(mktemp -d ./dory.XXXXXXXX)
+trap 'rm -rf "$new"' EXIT
+./llama.cpp/build/bin/llama-quantize BF16.gguf "$new/dory.gguf" Q5_K_M 6
+mv -n "$new/dory.gguf" dory.gguf
 )
 ```
 
@@ -247,10 +256,15 @@ over. For a development bridge on the same computer, add `--channel dev` to both
 None of them interrupts a conversation: they say so and do nothing while somebody is talking, or if the service doesn't say whether
 somebody is. `./voice-kit remove desk --even-if-talking` removes it without asking.
 
-Nor do they change what isn't theirs. If you replaced or changed one of the files below, they name it and leave it alone.
+If a new version fails after it was ready, somebody may have begun to talk with it already. Then it goes on, nothing is deleted, and
+voice-kit says what to run later.
+
+They don't change what isn't theirs. If you replaced or changed one of the files below, they name it and leave it alone. You can change
+the name in `voice.d/desk.json`: that stays. But keep no files of your own in `~/.local/share/build-voice/desk` or in
+`$XDG_RUNTIME_DIR/build-voice-desk`, because they are cleaned up with the service.
 
 `remove` leaves your settings file, prompt, speech files and chat server. If no other service uses them, you can delete what you made with
-this page:
+this page. Take out the names of files that you had before:
 
 ```sh
 (
@@ -291,6 +305,9 @@ JSON
 )
 ```
 
+This works only while the service has its private socket: with a `port`, voice-kit takes the file for another service's. When your bridge
+knows `voice.d`, delete the file.
+
 The bridge reads the file only when it starts. **A restart ends every agent session and terminal on this computer**, so pick a quiet
 moment and run this outside Build:
 
@@ -319,6 +336,9 @@ Start with `./voice-kit doctor desk`. It never records or prints what you say. T
 | "Doesn't answer, so somebody may be talking with it" | If you are sure that nobody is, stop the service as below, then try again. |
 | "Isn't as voice-kit made it" | Somebody changed or replaced that file. Move it elsewhere if you want to keep it, then try again. |
 | "Another program uses port …" | Choose another `port` in the settings file, or leave it out: then the service has a private socket. |
+| "Has the same address" | Another voice service has this port, even if it is stopped. Choose another `port`, or remove the service that you don't use. |
+| "Is a link, and has to be a folder" | voice-kit doesn't touch what the link leads to. Move the link elsewhere, then try again. |
+| "What runs now can't be stopped" | Do what it says when nobody is talking any more. Until then the version that runs now goes on. |
 | "What hears was up to … seconds behind" | Other programs kept the processor or the memory too busy. Run fewer of them while you talk. See "Your computer" for what it needs. |
 | Voice answers slowly | Look at what doctor says about "Hearing". Otherwise something else may be using the card or the chat server. The service goes before other work on the processor; the chat server does too if you start it with `systemd-run --user --scope -p CPUWeight=2000` before its command. |
 

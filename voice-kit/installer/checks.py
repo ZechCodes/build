@@ -143,9 +143,13 @@ def address(new):
 
 def apart(place, config, wanted):
     """What the user keeps is never where voice-kit or systemd clean up."""
-    for file in (config, wanted.speech, wanted.voice_folder, *([wanted.profile] if wanted.profile else [])):
-        if place.folder in (file, *file.parents, *file.resolve().parents): raise Trouble(f"{file} has to be somewhere else: {place.folder} is for voice-kit alone.", SETTINGS)
-    if place.socket.parent in Path(wanted.chat.get("socket", "/")).parents: raise Trouble(f"The chat server's socket has to be somewhere else: {place.socket.parent} is for this service alone.", SETTINGS)
+    files = [config, wanted.speech, wanted.voice_folder, *([wanted.profile] if wanted.profile else []), *([Path(wanted.chat["socket"])] if "socket" in wanted.chat else [])]
+    for folder, whose in ((place.folder, "voice-kit"), (place.socket.parent, "this service")):
+        for file in files:
+            if is_in(file, folder): raise Trouble(f"{file} has to be somewhere else: {folder} is for {whose} alone.", SETTINGS)
+
+
+def is_in(file, folder): return folder in (file, *file.parents) or folder.resolve() in (file.resolve(), *file.resolve().parents)
 
 
 BEFORE = (("Computer", computer), ("Sandbox", sandbox))

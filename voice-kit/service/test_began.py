@@ -24,10 +24,10 @@ class BeganTest(unittest.TestCase):
     def test_what_comes_clearly_after_voice_asked_again_is_new(self):
         self.began.ask_again(8000, 8)
         self.began.words(500, 8.9)
-        self.assertEqual(self.began.at, 500, "These may have been on their way.")
+        self.assertEqual((self.began.at, self.began.too_soon), (500, True), "These may have been on their way.")
         self.began.take()
         self.began.words(500, 9)
-        self.assertEqual(self.began.at, 8000)
+        self.assertEqual((self.began.at, self.began.too_soon), (8000, False))
 
     def test_silence_since_then_counts_as_well(self):
         self.began.ask_again(8000, 8)
@@ -40,6 +40,23 @@ class BeganTest(unittest.TestCase):
         self.began.words(9000, 11)
         self.began.go_on()
         self.assertEqual(self.began.at, 4000)
+
+    def test_nor_is_the_rest_of_what_came_too_soon_any_newer(self):
+        self.began.ask_again(8000, 8)
+        self.began.words(8000, 8.5)
+        self.began.take()
+        self.began.words(11_000, 12)
+        self.assertFalse(self.began.too_soon)
+        self.began.go_on()
+        self.assertTrue(self.began.too_soon)
+
+    def test_what_was_held_back_before_voice_asked_is_not_heard_afterwards(self):
+        ears = mock.Mock(behind=0, span=9)
+        hearing = H.Hearing(ears)
+        hearing.near.kept = [b"\x00\x20" * 960] * 5
+        hearing.ask_again()
+        ears.start_again.assert_called_once()
+        self.assertEqual(hearing.near.kept, [])
 
     def test_sound_that_came_late_may_be_from_before_voice_asked(self):
         ears = mock.Mock(behind=0, span=9)

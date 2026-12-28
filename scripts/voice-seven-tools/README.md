@@ -95,6 +95,15 @@ opposite.
 - A request that is only "don't", "do not" or "never" may be the beginning of one. If voice has asked nothing and is sending nothing, it
   waits up to 4 seconds for the rest, and is answered as it is if nothing follows. Otherwise it is dealt with at once, and what the user
   adds before they hear the reply makes one request with it.
+- Words are written up to a few seconds after they were said. So the sound decides whether the user went on before that reply (`Kept` in
+  `lone_no.py`). If they did, the "don't" goes in front. If it was certainly quiet then and a voice rose later, it is a new request. If
+  neither is certain, nothing is sent and voice asks for all of it again. In simulated conversations, with a new request up to 4 seconds
+  after the reply, it did so in two cases:
+  - after "No." and, almost half a second later, "Don't." in 168 of 288, because the second sound could also be the next sentence. After
+    "don't", "no, don't", "please don't" and "never" it never did (1,152 times);
+  - in steady noise after any of them in about 58% (842 of 1,440), because the noise may hide a voice. From 4 seconds after the reply this is rare.
+
+  It asks only once: the sentence that was then said again was carried out in all 432 tries in steady noise.
 
 The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
 reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it

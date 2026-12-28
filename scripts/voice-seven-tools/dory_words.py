@@ -196,6 +196,8 @@ NO_MORE = "Sorry, that didn't work. Please say it again."
 MISSED = "Sorry, this computer is busy and I couldn't keep up, so I missed that. Please say it again."
 HEARD_WRONG = "The name was misheard. This is about {name}. Say that name in your answer."
 HEARD_IN_PART = "I missed part of that, so I haven't done it. Please say it again."
+# It takes about 4 seconds to say. Where it is never quiet nothing is listened to for as long as that (`asks_again.CUT`), so whoever repeats it at once is heard.
+MISSED_THE_BEGINNING = "I may have missed the beginning of that, so I haven't done it. Please say all of it again."
 NOT_HEARD = "I missed some of what you were saying, so I haven't done that."
 
 

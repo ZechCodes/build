@@ -571,10 +571,10 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if r.open:
             r.open, self.came_of = False, "dealt_with"
             users = " ".join(filter(None, (r.kept, new_in(self.hearing.text, r.raw))))   # What came just now isn't in the request.
-            self.hearing.take()
+            self.hearing.use()
             r.peak = self.hearing.peak
-            if is_lone(r.own): self.hearing.keep(r.own)
-            if users: self.hearing.skip(users)
+            if is_lone(r.own) and not users: self.hearing.keep(r.own)
+            elif users: self.hearing.skip(f"{r.own} {users}" if is_lone(r.own) else users)
 
     async def work(self, r):
         try:
@@ -973,7 +973,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
 
     def sounded(self, r, now):
         self.close_request(r)
-        self.hearing.answered()
+        self.hearing.answered(now)
         if r.carried: self.prefix = ""   # They hear the rest after all.
         if not r.heard_at:
             r.now_doing(None)

@@ -5,6 +5,7 @@ word. Nothing is thrown away because of it that could be a request: Dory still l
 """
 import collections, statistics
 
+from lone_no import GOES_ON, is_lone
 from near import REQUESTS, SHARE, SOUND
 
 SECOND = 25       # Blocks.
@@ -58,8 +59,14 @@ def marked(words, far, now, before):
 
 def users(words):
     """The user's part of marked words: from their first to their last one, or all if none is theirs. Whatever is in between stays, because a
-    word that is missing there could turn what they said into its opposite. And so does what came just before: people often begin softly."""
+    word that is missing there could turn what they said into its opposite. And so does what came just before: people often begin softly. A
+    "don't" before that stays too, unless it is the end of something else."""
     theirs = [place for place, word in enumerate(words) if not word.far]
     if not theirs: return slice(None)
     first = next(place for place, word in enumerate(words) if words[theirs[0]].came - word.came <= SOFT)
-    return slice(first, theirs[-1] + 1)
+    return slice(next((start for start in range(first) if is_no(words, start, first)), first), theirs[-1] + 1)
+
+
+def is_no(words, start, end):
+    apart = not start or words[start].came - words[start - 1].came > SOFT
+    return apart and words[end].came - words[start].came < GOES_ON and is_lone(" ".join(word.text for word in words[start:end]))

@@ -120,6 +120,19 @@ class TalkTest(unittest.TestCase):
     def test_a_knock_leaves_the_room_as_it_was(self):
         self.assertEqual(self.talks(*self.ROOM, *[.2] * 20, *[.002] * 60, *[.02] * 5)[-5:], list(range(280, 285)))
 
+    def test_it_is_remembered_when_there_was_a_voice(self):
+        talk = Talk()
+        for block, loud in enumerate([.002] * 25 + [.1] * 10 + [.002] * 5 + [.1] * 10 + [.002] * 15 + [.1] * 5): talk.hear(loud, block * .04, .04, ours=block > 60)
+        self.assertEqual([(round(burst.begins, 2), round(burst.ends, 2), burst.ours) for burst in talk.bursts], [(1.0, 2.0, False), (2.6, 2.8, True)])
+        talk.hear(.1, 40, .04)
+        self.assertEqual(len(talk.bursts), 1)
+
+    def test_a_loud_room_hides_a_soft_voice(self):
+        for room, hidden in ((.002, False), (.03, True)):
+            talk = Talk()
+            talk.room.extend([room] * 100)
+            self.assertEqual(talk.hides(.01), hidden)
+
     def test_each_sound_after_a_silence_has_as_long(self):
         self.lasts(1.2 + H.QUIET_WORDS, 200, *self.ROOM, *[.1] * 2, *[.002] * 28, *[.1] * 300)
 

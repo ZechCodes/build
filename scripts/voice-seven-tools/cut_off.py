@@ -1,5 +1,5 @@
 """Do the user's words stop in the middle? Only when that is clear: otherwise they are a request."""
-import dataclasses, math, re
+import dataclasses, re
 
 from build_side import letters
 from tells import A_NOTE, LEAD, WHO, in_line
@@ -31,13 +31,12 @@ class Before:
     at: float = 0.0
     cut: bool = False     # They broke off in the middle. So what begins like a new sentence is one.
     aside: bool = False   # Only words like "okay", which belong to nothing that voice says after them.
-    until: float = math.inf   # A request was made of them already, so only words that are written before this belong to them.
 
     def goes_on(self, words): return bool(words and self.words) and not (self.cut and begins_anew(self.words, words))
 
     def then(self, words, at, aside=False):
         both = " ".join(filter(None, (self.words, words)))
-        return Before(both, at, self.cut and not words, aside and (self.aside or not self.words), math.inf if words else self.until)
+        return Before(both, at, self.cut and not words, aside and (self.aside or not self.words))
 
     def without(self, last):
         """`last`: words at the end that weren't the user's after all."""

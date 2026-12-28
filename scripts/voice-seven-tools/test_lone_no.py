@@ -2,12 +2,18 @@
 
 What is left of "don't... tell Paper Mill to run the tests" is the opposite. In these tests Dory does whatever the words ask for.
 """
-import asyncio, itertools, unittest
+import asyncio, base64, collections, itertools, time, types, unittest
+from unittest import mock
 
+import dory_words as D
 import lone_no as N
+from began import Burst
 from build_side import folded
+from dory_mode import DoryMode, Request
+from hearing import Hearing
 from stand_ins import in_a_moment
-from test_crossing import BEGINS, REPEAT, SENTENCE, Crossing, Speaker
+from test_crossing import BEGINS, NOISE, REPEAT, SENTENCE, Crossing, Speaker
+from test_recovery import BLOCK
 
 PAUSES = [n / 5 for n in range(20)]          # Up to 3.8 seconds.
 RESTS = 3                                    # After so many seconds of silence the recogniser ends its text.
@@ -21,10 +27,12 @@ ASKS = "Shall I open the next page?"
 
 class Hesitates(Crossing):
     writes = .7          # Seconds from the beginning of a word until it is written.
+    begins = "at once"   # How the rest of the sentence begins.
+    late = 0             # Seconds of sound that the network holds back, once, and then delivers all at once.
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.speakers, self.quiet_since = [], 0
+        self.speakers, self.held = [], []
         self.replies.clear()
         self.replies |= {"on't tell": "Alright.", "ever tell": "Alright.", "o not tell": "Alright.", "Tell Paper Mill to paint": 'send("Paper Mill", "Paint.")',
                          "tell Paper Mill": SENDS, "Tell Paper Mill": SENDS, "What is new": ASKS, "Result of": "Fine.", "": "Okay."}
@@ -33,13 +41,24 @@ class Hesitates(Crossing):
         """The recogniser ends its text after a silence, and begins the next one with a capital letter."""
         if speaker and speaker not in self.speakers: self.speakers.append(speaker)
         await self.sounds(speaker)
+        if self.held: return
         words = " ".join(word for one in self.speakers for word, begin, _ in one.words if self.since <= begin <= self.now() - self.writes)
         ends = max((end for one in self.speakers for _, _, end in one.words if end <= self.now()), default=0)
         ended = bool(words) and self.now() - max(ends, self.since) >= RESTS and not (speaker and speaker.level(self.now()))
         if words != self.written or ended:
             self.written = words
             self.helpers.listener(words[:1].upper() + words[1:], ended)
-        if ended: self.written, self.since = "", self.now() - .2
+        if ended: self.written, self.since = "", min([begin for one in self.speakers for _, begin, _ in one.words if begin > self.now() - self.writes] + [self.now() - .2])
+
+    async def sound(self, milliseconds, block):
+        if not self.late: return await super().sound(milliseconds, block)
+        self.held.append(base64.b64decode(block["audio"]))
+        await asyncio.sleep(max(0, self.next_at - time.monotonic()))
+        self.next_at = time.monotonic() + BLOCK / 1000
+        self.position += BLOCK
+        if len(self.held) * BLOCK < 1000 * self.late: return
+        block, self.held, self.late = dict(block, audio=base64.b64encode(b"".join(self.held)).decode()), [], 0
+        await self.mode.from_app(block)
 
     async def for_seconds(self, seconds):
         for _ in range(round(seconds / .04)): await self.block()
@@ -72,7 +91,7 @@ class Hesitates(Crossing):
     async def hesitates(self, what, first, pause):
         await self.before_it(what)
         no = Speaker(first, self.now(), BEGINS["at once"], .7)
-        rest = Speaker(REPEAT, no.ends + max(pause, .08), BEGINS["at once"], .7)
+        rest = Speaker(REPEAT, no.ends + max(pause, .08), BEGINS[self.begins], .7)
         while self.now() < rest.begins: await self.block(no)
         self.replied = self.count("first_sound") > self.earlier[1]
         await self.says(rest)
@@ -80,6 +99,7 @@ class Hesitates(Crossing):
 
     def sent_now(self): return self.changes()[self.earlier[0]:]
     def requests(self): return [facts["text"] for what, facts in self.kept if what == "heard"]
+    def asked_again(self): return sum(what == "said" and facts["text"] == D.MISSED_THE_BEGINNING for what, facts in self.kept)
     def is_one(self): return any("don't tell paper mill to run the tests" in folded(words).replace(" uh", "").replace("don't.", "don't") for words in self.requests())
 
 
@@ -145,6 +165,73 @@ class WithSomethingToAnswer(Told):
         one(Hesitates, body)
 
 
+def moments(most, step): return [round(n * step, 2) for n in range(round(most / step) + 1)]
+
+
+class AroundTheAnswer(unittest.TestCase):
+    """The user goes on just before or just after voice has answered the "don't", and the words may come much later than the sound."""
+
+    def outcome(self, pause, writes=.7, **how):
+        """`sent`: without the "don't"."""
+        async def body(it):
+            await it.hesitates(A_QUESTION, SENTENCE[:1], pause)
+            found = "sent" if it.sent_now() else "one" if it.is_one() else "asked" if it.asked_again() else "nothing"
+            return it.replied, found
+        return one(Hesitates, body, writes=writes, **how)
+
+    def sweep(self, pauses, delays, kinds=("one", "asked", "nothing"), **how):
+        """What had begun before the answer is never sent as if it were a request of its own. Returns what became of the rest. `nothing`: the
+        recogniser of these tests ended its text in the middle of the words, so that none of the pieces asks for anything."""
+        after = collections.Counter()
+        for pause, writes in itertools.product(pauses, delays):
+            replied, found = self.outcome(pause, writes, **how)
+            if replied: after[found] += 1
+            else:
+                with self.subTest(pause=pause, writes=writes, **how): self.assertIn(found, kinds)
+        return after
+
+    def test_what_had_begun_before_it_is_the_rest(self): self.assertEqual(self.outcome(2.4, 1.92), (False, "one"))
+    def test_however_late_the_words_are(self): self.sweep(moments(3, .5), (.8, 1.6, 2.4), kinds=["one"])
+    def test_or_too_soon_after_the_voice(self): self.sweep(moments(3, .5), [0, .3])
+    def test_in_steady_noise(self): self.sweep(moments(3, .5), (.8, 1.6), room=NOISE)
+    def test_when_the_rest_begins_softly(self): self.sweep((.8, 1.4, 2), (.7, 2.4), begins="slowly")
+    def test_or_with_a_soft_word_in_noise(self): self.sweep((.8, 1.4, 2), (.7, 2.4), begins="with a soft word", room=NOISE)
+
+    def test_what_begins_after_it_is_a_request_of_its_own(self):
+        """Voice answers about 1.5 s after the "don't"."""
+        self.assertEqual(set(self.sweep(moments(5, .5)[4:], (.7, .9))), {"sent"})
+
+    def test_in_noise_voice_asks_for_that_again_for_a_while(self):
+        """A voice from before the answer may be hidden there."""
+        self.assertEqual([self.outcome(pause, room=NOISE) for pause in (3, 5.5)], [(True, "asked"), (True, "sent")])
+
+    def test_all_of_it_said_again_is_carried_out(self):
+        """Voice doesn't ask a second time."""
+        async def says_again(it, first, after):
+            await it.before_it(A_QUESTION)
+            await it.says(Speaker(SENTENCE[:1], it.now(), BEGINS["at once"], .7))
+            await it.for_seconds(2.5)
+            await it.says(Speaker(REPEAT, it.now(), BEGINS["at once"], .7))
+            while not it.asked_again() or it.playing(): await it.block()
+            await it.for_seconds(after)
+            await it.says(Speaker((*first, *REPEAT), it.now(), BEGINS["at once"], .7))
+            await it.for_seconds(8)
+            self.assertEqual((it.sent_now(), it.is_one(), it.asked_again()), ([], True, 1) if first else (["send_instruction"], False, 1))
+        for first, after in itertools.product(((), SENTENCE[:1]), (0, .4, 1, 3)):
+            with self.subTest(first=first, after=after): one(Hesitates, lambda it: says_again(it, first, after), room=NOISE)
+
+    def test_sound_that_comes_late_may_be_either(self):
+        """The user goes on before the answer, but the network brings that only after it."""
+        async def body(it):
+            await it.before_it(A_QUESTION)
+            await it.says(Speaker(SENTENCE[:1], it.now(), BEGINS["at once"], .7))
+            it.late = 1.6
+            await it.says(Speaker(REPEAT, it.now(), BEGINS["at once"], .7))
+            await it.for_seconds(8)
+            self.assertEqual((it.sent_now(), it.asked_again()), ([], 1))
+        one(Hesitates, body)
+
+
 class Alone(unittest.TestCase):
     def says(self, words, what=NOTHING):
         """Seconds until the request begins and until voice says something, counted from the last word that is written."""
@@ -187,6 +274,53 @@ class Alone(unittest.TestCase):
             self.assertFalse(it.playing())
             self.assertEqual(it.count("interrupted"), 1)
         one(Hesitates, body)
+
+
+class Belongs(unittest.TestCase):
+    """A "don't" was said from 1.0 to 1.3 seconds and written at 1.8; voice answers at 4."""
+
+    def verdict(self, *bursts, at, answered=4.0, late=None, noisy=(), hides=False):
+        """`bursts`: when there were other sounds. `at`: when the first words come. `noisy`: "then", when voice answers, or "now"."""
+        talk = mock.Mock(bursts=[Burst(*burst) for burst in ((1.0, 1.3), *bursts)], certain="then" not in noisy, hides=lambda _: hides)
+        with mock.patch.object(N.time, "monotonic", return_value=50.0) as clock:
+            kept = N.Kept("don't", talk, 0, 1.8, 1.9)
+            if answered: kept.answered(answered, 50)
+            if late:
+                clock.return_value += .1
+                kept.came_late(late)
+        talk.certain = "now" not in noisy
+        return kept.what_is(at)
+
+    def test_what_is_written_before_the_answer_is_the_rest(self): self.assertEqual(self.verdict(at=3.9), N.REST)
+    def test_and_what_had_begun_before_it_however_late_it_is_written(self): self.assertEqual(self.verdict((3.8, 7.0), at=6.5), N.REST)
+    def test_a_voice_that_rises_after_it_begins_a_request(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.8), N.NEW)
+    def test_words_without_a_voice_may_be_either(self): self.assertEqual(self.verdict(at=5.8), N.UNCLEAR)
+    def test_or_too_soon_after_it(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.4), N.UNCLEAR)
+    def test_or_when_it_rose_with_the_answer(self): self.assertEqual(self.verdict((4.1, 6.0), at=5.8), N.UNCLEAR)
+    def test_or_when_there_was_one_before_and_after(self): self.assertEqual(self.verdict((3.0, 3.4), (5.0, 6.0), at=5.8), N.UNCLEAR)
+    def test_or_when_the_dont_was_two_sounds(self): self.assertEqual(self.verdict((.2, .5), (5.0, 6.0), at=5.8), N.UNCLEAR)
+    def test_or_in_noise(self): self.assertEqual([self.verdict((5.0, 6.0), at=5.8, noisy=[when]) for when in ("then", "now")], [N.UNCLEAR] * 2)
+    def test_or_when_sound_came_late(self): self.assertEqual(self.verdict((5.0, 6.0), at=5.8, late=4.5), N.UNCLEAR)
+    def test_a_loud_room_shows_a_voice_later(self):
+        self.assertEqual([self.verdict((begins, 7.0), at=6.8, hides=True) for begins in (4.5, 5.5)], [N.UNCLEAR, N.NEW])
+
+    def test_our_own_voice_is_no_word_of_theirs(self):
+        self.assertEqual([self.verdict((1.5, ends, True), (5.0, 6.0), at=5.8) for ends in (2.2, 2.6)], [N.NEW, N.UNCLEAR])
+
+    def test_a_while_after_the_answer_only_a_voice_from_before_it_counts(self):
+        self.assertEqual([self.verdict(at=8.1), self.verdict((3.0, 9.0), at=8.1), self.verdict((3.0, 3.4), (7.0, 9.0), at=8.1)], [N.NEW, N.UNCLEAR, N.NEW])
+
+    def test_without_an_answer_it_is_kept_for_a_few_seconds(self):
+        self.assertEqual([self.verdict((begins, 9.0), at=begins + .8, answered=None) for begins in (4.0, 6.5)], [N.REST, N.NEW])
+
+
+class Closed(unittest.TestCase):
+    def test_words_that_came_just_before_the_answer_belong_to_it_with_the_dont(self):
+        hearing, request = Hearing(mock.Mock(behind=0, span=0)), Request("Don't.", "Don't.", own="Don't.")
+        for words in ("Don't.", "Don't. Tell Mira"): hearing.on_words(words, False)
+        DoryMode.close_request(types.SimpleNamespace(hearing=hearing), request)
+        hearing.on_words("Don't. Tell Mira to stop.", True)
+        self.assertEqual(hearing.text, "Don't. Tell Mira to stop.")
 
 
 class Words(unittest.TestCase):

@@ -67,6 +67,25 @@ class Words(unittest.TestCase):
         self.says(USER, "it will rain which tasks are in review?", True, seconds=.5)
         self.assertEqual(self.hearing.text, "which tasks are in review?")
 
+    def test_so_does_a_dont_that_they_hesitate_after(self):
+        for first, pause, text in (("don't", 2, "don't tell mira to stop"), ("don't", 5, "tell mira to stop"), ("it will rain don't", 2, "tell mira to stop")):
+            with self.subTest(first=first, pause=pause):
+                self.setUp()
+                self.hear(TV, 7)
+                self.says(TV, first)
+                self.says(TV, first, seconds=pause)
+                self.says(USER, f"{first} tell mira to stop")
+                self.assertEqual(self.hearing.text, text)
+
+    def test_they_are_the_rest_of_a_dont_that_was_given_to_dory(self):
+        """The user may be talking softly."""
+        self.hear(TV, 7)
+        self.says(USER, "don't", True)
+        self.hearing.use()
+        self.hearing.keep("don't")
+        self.says(TV, "tell mira to stop")
+        self.assertEqual((self.hearing.text, self.hearing.only_far, self.hearing.goes_on), ("don't tell mira to stop", True, True))
+
     def test_they_are_not_the_rest_of_a_sentence_that_broke_off(self):
         self.hear(TV, 7)
         self.says(USER, "tell mira to run the")
@@ -147,6 +166,14 @@ class Television(Conversation):
         await self.tv("And now the weather for the north.")
         await self.until(self.left_alone)
         self.assertEqual((len(self.helpers.spoken), self.remembered()), (self.spoken, before))
+
+    async def test_a_dont_that_was_left_alone_still_belongs_to_what_the_user_says_next(self):
+        await self.known()
+        self.replies |= {"Don't.": "What do you need?", "Don't tell": "Alright."}
+        await self.tv("Don't.")
+        await self.until(self.left_alone)
+        await self.says("Tell Plum to stop.")
+        await self.until(lambda: "Don't tell Plum to stop." in [facts["text"] for what, facts in self.kept if what == "heard"])
 
     async def test_the_user_is_answered_with_it_on(self):
         await self.known()

@@ -146,8 +146,8 @@ class InAConversation(Conversation):
         self.assertEqual((self.told(), self.helpers.spoken[-1]), ([], "Sorry, nothing was sent."))
 
     async def test_what_was_done_isnt_done_again(self):
-        self.replies |= {"Tell Paper Mill": send("Paper Mill"), "Result of send": "I'll let them know."}
-        await self.ask("Tell Paper Mill to stop.")
+        self.replies |= {"Tell Paper Mill": f"{send('Paper Mill')}\n{SEARCH}", "Result of": "Three are working. I'll let them know."}
+        await self.ask("Tell Paper Mill to stop, and look who else is working in Pear.")
         self.assertEqual((self.told(), self.facts("corrected")), (["Paper Mill"], []))
 
     async def test_a_promise_after_a_question_waits_for_the_answer(self):

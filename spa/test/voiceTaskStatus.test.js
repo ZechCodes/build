@@ -105,7 +105,10 @@ const PEAR = { number: 21, title: "Prune the pear", status: "backlog", project_i
 const holdOrchard = (...tasks) => writeTasksRecord(deviceId, "orchard",
   { tasks: tasks.map((over) => wireTask({ id: `task-${over.number}`, project_id: "orchard", ...over })), columns: COLUMNS });
 
-beforeEach(() => { giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ben")); });
+beforeEach(() => {
+  voiceFeed().projects[0].name = "Build Relay";
+  giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ben"));
+});
 
 it.each(everyTransport(PERMISSIONS))("over %s with %s, changes exactly the tasks that fit", async (transport, permission) => {
   const server = board();
@@ -820,6 +823,16 @@ it.each([["Build Relay 99", "99", "#99"], ["Build Relay", "Task99", "task #99"],
     }
     expect(server.moves).toEqual([]);
   });
+
+/** Here "Garden 2" may be the project, a title, or the number 2 beside a name. */
+it.each([["Garden 2", 1, "Garden 2"], ["garden #2", 1, "Garden 2"], ["2 garden", 2, "Paint the fence"], ["task 2 garden", 2, "Paint the fence"],
+  ["2 garden", 1, "2"]])("in the project Garden 2, never takes \"%s\" for #%s %s", async (task, number, title) => {
+  voiceFeed().projects[0].name = "Garden 2";
+  const server = board([{ number, title, status: "backlog" }, { number: 7, title: "Oil the hinges", status: "backlog" }]);
+  const change = await voice(server);
+  expect(await change({ to: "Done", task })).toMatchObject({ error: "no_exact_match" });
+  expect(server.moves).toEqual([]);
+});
 
 it.each(["#2", "2", "task 2", "Task #2", "number 2", "task2", "\uFF12", "#2 in Build Relay", "task 2 in the Build Relay project", "Build Relay's task 2",
   "#2 in Relay", "#2 Paint the fence", "#2 Paint the fence in Build Relay"])("finds task 2 as %s", async (task) => {

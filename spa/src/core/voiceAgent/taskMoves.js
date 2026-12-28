@@ -112,8 +112,8 @@ function movedTo(answer, reopened, change) {
 
 /** Goes on after a reopening only when the device's answer says that it was. An
  * older bridge keeps the old status of a closed task, so `state` has to be there. */
-function assertReopened(task, { taskId }, { columns }) {
-  const isWhole = task?.id === taskId && [task.status, task.state].every((part) => typeof part === "string");
+function assertReopened(task, { columns }) {
+  const isWhole = [task?.status, task?.state].every((part) => typeof part === "string");
   if (!isWhole) stopWith({ outcome: UNKNOWN });
   if (isFinished(task)) stopWith(left(`Build left it in ${statusName(taskStatus(task), columns)}.`));
 }
@@ -134,7 +134,7 @@ async function sendKnown(known, target, entry, change, call) {
         if (ended) stopWith(ended);
       },
       onReopened: (status, task) => {
-        assertReopened(task, target, change);
+        assertReopened(task, change);
         reopenedTo = status;
       },
     });

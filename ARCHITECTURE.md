@@ -11610,7 +11610,7 @@ status is asked for again each second while an install runs.
 `.thread-speaker`. Each message bounds its sticky header, which pins
 against the conversation panel. Grouped messages keep their actions beside
 the text. `agentActivity.js` checks which speaker meets the panel edge and
-moves the floating activity layer below it. With activity visible, jumps
+leaves one line above the floating activity layer. With activity visible, jumps
 allow for both the layer and a preceding speaker that may still be pinned.
 The transcript keeps its reserved space and scroll position.
 

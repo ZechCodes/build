@@ -62,35 +62,39 @@ function rememberChoice(key, onChange) {
 }
 
 // Sample the panel edge even when the expanded activity list covers it.
-// Only the visible part of a departing speaker holds the overlay down.
 function speakerAtEdge(scroller) {
   const head = scroller.parentElement.querySelector(".rail-head");
   const { left, width, top } = scroller.getBoundingClientRect();
   const edge = Math.max(top, head.getBoundingClientRect().bottom);
   const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 1);
-  const speaker = stack.find(el => el.matches(".thread-speaker") && scroller.contains(el));
-  return { speaker, offset: speaker ? speaker.getBoundingClientRect().bottom - edge : 0 };
+  return stack.find(el => el.matches(".thread-speaker") && scroller.contains(el));
 }
 
-// The message itself sticks in CSS. Move only the floating layer, so neither
-// the transcript nor the space reserved for a jump changes as a speaker pins.
+// Leave room for one speaker above the pill. Ease into that space over
+// the first few pixels of history, then leave the overlay still even as
+// one speaker pushes out another. The transcript never changes size.
+const SPEAKER_ROOM = 36;
+
 function trackActivity(host) {
   const scroller = host.parentElement.querySelector(".rail-body");
   if (!scroller || typeof ResizeObserver !== "function") return null;
   const layer = host.querySelector(".floating-panels-layer");
   let pinned;
   function sync() {
-    const { speaker, offset } = speakerAtEdge(scroller);
+    const speaker = speakerAtEdge(scroller);
     if (speaker !== pinned) {
       pinned?.removeAttribute("data-pinned");
       pinned = speaker;
       pinned?.setAttribute("data-pinned", "");
     }
-    layer.style.top = speaker ? `${offset}px` : "";
+    layer.style.top = `${Math.min(SPEAKER_ROOM, Math.max(0, scroller.scrollTop))}px`;
   }
   const observer = new ResizeObserver(entries => {
     const activity = entries.find(entry => entry.target === layer);
-    if (activity) scroller.style.setProperty("--rail-activity-height", `${activity.contentRect.height}px`);
+    if (activity) {
+      const height = activity.contentRect.height;
+      scroller.style.setProperty("--rail-activity-height", `${height ? height + SPEAKER_ROOM : 0}px`);
+    }
     sync();
   });
   observer.observe(layer);

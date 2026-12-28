@@ -845,14 +845,13 @@
   --rail-activity-extra:calc(var(--rail-activity-height, 0px) - var(--rail-activity-room, 0px));
   /* A jump can leave the preceding speaker pinned above the activity
      layer. Reserve that line throughout the jump, even as speakers change. */
-  scroll-padding-top:calc(var(--rail-top) + max(0px, var(--rail-activity-extra) + var(--rail-speaker-room, 0px)));
+  scroll-padding-top:calc(var(--rail-top) + max(0px, var(--rail-activity-extra)));
   scroll-padding-bottom:var(--rail-composer-clearance, 0px); }
 /* What the agent is doing (core/agentActivity.js) hangs under the head and
    takes no room in the column. The conversation starts below its pill whether
    or not the pill is up, so its arrival never moves what is being read. */
 .rail-panel > .floating-panels { margin:var(--surface-head) 0 calc(-1 * var(--surface-head)); }
 .floating-panels + .rail-body { --rail-activity-room:42px; }
-.floating-panels:not([hidden]) + .rail-body { --rail-speaker-room:36px; }
 @media (any-pointer: coarse) { .floating-panels + .rail-body { --rail-activity-room:50px; } }
 /* A harness out of usage on this machine (#58, core/usageLimits.js): one line
    per harness, under the head, amber like the device strip because it is the

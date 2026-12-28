@@ -46,6 +46,7 @@ function longRecord(review = true) {
 }
 
 async function mountReadingPage(page, basePath, commentId = null, omitTarget = false, { review: savedReview = true } = {}) {
+  page.setDefaultTimeout(5_000);
   await mountLayout(page, SHELL, { basePath, styles: styles(basePath) });
   await loadBrowserModules(page, readingModules, basePath);
   await page.evaluate(async ({ record, commentId, omitTarget, savedReview }) => {
@@ -61,7 +62,7 @@ async function mountReadingPage(page, basePath, commentId = null, omitTarget = f
     await cache.writeTasksRecord(scope.deviceId, scope.projectId, { tasks: [record.task], columns: [] });
     await cache.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, record);
     // Already-review and first-review arrival cases share this real mount.
-    await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true } });
+    await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, diff: true } });
     if (savedReview) await review.writeReviewRecord(scope, { task_id: scope.taskId, workspace_id: "ws-reading", state: "open", version: 1,
       snapshots: [{ id: "snapshot-other", number: 6, created_at: "2026-10-07T12:00:00Z", author: record.task.assignee, directories: [] }],
       actions: [], destinations: [], completion: null,
@@ -80,7 +81,8 @@ async function mountReadingPage(page, basePath, commentId = null, omitTarget = f
     const mounted = taskPage.mountTaskPage(host, {
       ...scope, projectKey: `${scope.deviceId}/${scope.projectId}`, commentId, feed: () => feed,
       reviewRoute: savedReview ? { revision: 6, mode: "all", view: "comments" } : null,
-      callRpc: (method) => {
+      callRpc: (method, params) => {
+        if (method === "tasks.review.diff" && params.paths?.includes("file0.js")) window.__reading.requestedPatch = true;
         if (method === "tasks.attachment") return Promise.resolve(attachment);
         if (method === "tasks.review.close") return new Promise((resolve, reject) => { window.__reading.rejectClose = reject; });
         return new Promise(() => {});
@@ -88,12 +90,12 @@ async function mountReadingPage(page, basePath, commentId = null, omitTarget = f
       catalog: () => ({ providers: [] }), refreshCatalog: async () => ({ providers: [] }), navigate: () => {},
     });
     window.__reading = { record, fullRecord, scope, mounted, stopIndex, errors, scrollCalls };
-    // These are the real mounted boxes. Hidden phone panes must contribute
-    // zero geometry; visible desktop cache arrivals must change real content.
+    // These are the real mounted boxes. Content in a hidden tab must
+    // contribute zero geometry at all viewport sizes.
     window.__reading.reviewGeometry = () => {
       const height = (selector) => host.querySelector(selector)?.getBoundingClientRect().height || 0;
       return { content: height("[data-review-content]"), header: height(".task-review-header"),
-        feedback: height("[data-review-pending]"), failure: height("[data-review-lifecycle-error]") };
+        feedback: height("[data-review-open-drafts]"), failure: height("[data-review-lifecycle-error]") };
     };
   }, { record: longRecord(savedReview), commentId, omitTarget, savedReview });
   await page.waitForFunction(() => {
@@ -122,7 +124,7 @@ async function parkReader(page, fraction = 0.5, attachment = false) {
     const host = document.querySelector("#task-pane");
     const row = document.getElementById(id);
     const viewport = host.getBoundingClientRect();
-    const readingTop = Math.max(viewport.top, host.querySelector(".task-page-head, .task-review-header").getBoundingClientRect().bottom);
+    const readingTop = Math.max(viewport.top, (host.querySelector(".task-review-views") || host.querySelector(".task-page-head")).getBoundingClientRect().bottom);
     const body = row.querySelector(".task-comment-body");
     const content = attachment ? row.querySelector("img.thread-attachment-image") : [...body.querySelectorAll("p, pre, li, td, th, h1, h2, h3, h4, h5, h6")].find((element) => {
       const box = element.getBoundingClientRect();
@@ -169,7 +171,7 @@ async function measure(page, before, label) {
       contentTopDelta: saved.content.getBoundingClientRect().top - saved.contentTop,
       sameContent: saved.content.isConnected && row.contains(saved.content),
       reviewGeometry: window.__reading.reviewGeometry(), previousReviewGeometry: saved.reviewGeometry,
-      phoneComments: innerWidth <= 640 && host.querySelector(".review-task-template")?.dataset.reviewView === "comments",
+      conversation: host.querySelector(".review-task-template")?.dataset.reviewView === "comments",
       scrolls: window.__reading.scrolls, contentScrolls: window.__reading.contentScrolls };
   }, { id: READING_ROW, before });
   console.log(`${label}: ${JSON.stringify(result)}`);
@@ -177,16 +179,11 @@ async function measure(page, before, label) {
   expect.soft(result.contentScrolls.every((delta) => Math.abs(delta) <= 1), `${label}: transient content jump`).toBe(true);
   expect.soft(result.sameContent, `${label}: reading content replaced`).toBe(true);
   if (/delayed-(listing|patch|blob|tree|page-first|page-next|failure)$/.test(label)) {
-    if (result.phoneComments) {
-      expect.soft(result.previousReviewGeometry.content, `${label}: hidden pane previously contributed geometry`).toBe(0);
-      expect.soft(result.reviewGeometry.content, `${label}: hidden pane now contributes geometry`).toBe(0);
-    } else {
-      expect.soft(result.previousReviewGeometry.content, `${label}: previous real content box was visible`).toBeGreaterThan(0);
-      expect.soft(result.reviewGeometry.content, `${label}: updated real content box is visible`).toBeGreaterThan(0);
-      expect.soft(Math.abs(result.reviewGeometry.content - result.previousReviewGeometry.content), `${label}: visible cache arrival must change real review content height`).toBeGreaterThan(1);
-    }
+    expect.soft(result.conversation, `${label}: still on Conversation`).toBe(true);
+    expect.soft(result.previousReviewGeometry.content, `${label}: hidden pane previously contributed geometry`).toBe(0);
+    expect.soft(result.reviewGeometry.content, `${label}: hidden pane now contributes geometry`).toBe(0);
   }
-  if (label.endsWith("feedback-draft")) expect.soft(result.reviewGeometry.feedback - result.previousReviewGeometry.feedback, `${label}: real pending tray grew`).toBeGreaterThan(1);
+  if (label.endsWith("feedback-draft")) expect.soft(result.reviewGeometry.feedback - result.previousReviewGeometry.feedback, `${label}: pending draft action appeared`).toBeGreaterThan(1);
   if (label.endsWith("controls-failure")) expect.soft(result.reviewGeometry.failure - result.previousReviewGeometry.failure, `${label}: real control error grew`).toBeGreaterThan(1);
   if (!label.includes("metadata-")) expect.soft(Math.abs(result.rootTopDelta), `${label}: row geometry moved`).toBeLessThanOrEqual(1);
   if (label.endsWith("first-review")) {
@@ -519,11 +516,11 @@ async function writeDelayedReview(page, action) {
   }, action);
 }
 
-it("measures real phone Changes growth and zero contribution from the same pane on Comments", async () => {
+it.each([390, 1440])("measures real Files changed growth and zero contribution from the same pane in Conversation at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     await mountReadingPage(page, basePath);
     await mountDelayedReview(page);
-    await page.locator('[data-review-view="changes"]').evaluate((button) => button.click());
+    await page.locator('button[data-review-view="changes"]').evaluate((button) => button.click());
     const before = await page.locator("[data-review-content]").evaluate((node) => {
       window.__reading.visiblePane = node;
       return node.getBoundingClientRect().height;
@@ -532,7 +529,8 @@ it("measures real phone Changes growth and zero contribution from the same pane 
     await page.waitForFunction(() => document.querySelectorAll("[data-review-path]").length === 30);
     const after = await page.locator("[data-review-content]").evaluate((node) => node.getBoundingClientRect().height);
     expect(after).toBeGreaterThan(before + 1);
-    await page.locator('[data-review-view="comments"]').evaluate((button) => button.click());
+    await page.waitForFunction(() => window.__reading.requestedPatch);
+    await page.locator('button[data-review-view="comments"]').evaluate((button) => button.click());
     expect(await page.locator("[data-review-content]").evaluate((node) => node.getBoundingClientRect().height)).toBe(0);
     await writeDelayedReview(page, "patch");
     await page.locator('[data-review-path="file0.js"] tr[data-new-line="40"]').waitFor({ state: "attached" });
@@ -540,7 +538,7 @@ it("measures real phone Changes growth and zero contribution from the same pane 
     expect(await page.locator("[data-review-content]").evaluate((node) => node === window.__reading.visiblePane)).toBe(true);
     expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
     await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
-  }, { width: 390, height: 844 });
+  }, { width, height: 844 });
 }, 45_000);
 
 for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
@@ -553,23 +551,28 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
       await writeDelayedReview(page, "listing");
       await page.waitForFunction(() => document.querySelectorAll("[data-review-path]").length === 30);
       await measure(page, before, `${label}/delayed-listing`);
-      await page.locator('[data-review-path="file0.js"] [data-review-expand]').evaluate((button) => {
-        if (button.getAttribute("aria-expanded") !== "true") button.click();
-      });
+      // Loading starts when the first patch approaches the viewport. Leave
+      // Files changed before it arrives and inspect the same mounted pane.
+      await page.locator('button[data-review-view="changes"]').click();
+      await page.waitForFunction(() => window.__reading.requestedPatch);
+      await page.locator('button[data-review-view="comments"]').click();
       await settle(page);
       before = await parkReader(page);
       await writeDelayedReview(page, "patch");
       await page.locator('[data-review-path="file0.js"] tr[data-new-line="40"]').waitFor({ state: "attached" });
       await measure(page, before, `${label}/delayed-patch`);
       await writeDelayedReview(page, "tree-seed");
-      await page.locator('[data-review-view="files"]').evaluate((button) => button.click());
+      await page.locator("[data-review-comparison] select").evaluate((select) => {
+        select.value = "files";
+        select.dispatchEvent(new Event("change"));
+      });
       await page.locator('.trf-tree .frow[data-path="notes.txt"]').evaluate((row) => {
         row.click();
         row.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       });
       await page.locator(".trf-preview .throbber").waitFor({ state: "attached" });
       await page.evaluate(() => { window.__reading.filesPane = document.querySelector(".task-review-files"); });
-      await page.locator('[data-review-view="comments"]').evaluate((button) => button.click());
+      await page.locator('button[data-review-view="comments"]').evaluate((button) => button.click());
       expect(await page.evaluate(() => window.__reading.filesPane === document.querySelector(".task-review-files"))).toBe(true);
       await settle(page);
       before = await parkReader(page);
@@ -661,7 +664,7 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
         const host = document.querySelector("#task-pane");
         const box = window.__reading.saved.content.getBoundingClientRect();
         return box.height === 1200 && box.top < host.getBoundingClientRect().bottom &&
-          box.bottom > Math.max(host.getBoundingClientRect().top, host.querySelector(".task-page-head, .task-review-header").getBoundingClientRect().bottom);
+          box.bottom > Math.max(host.getBoundingClientRect().top, (host.querySelector(".task-review-views") || host.querySelector(".task-page-head")).getBoundingClientRect().bottom);
       })).toBe(true);
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });
@@ -739,12 +742,11 @@ for (const [label, width, height] of [["phone", 390, 844], ["desktop", 1440, 900
         const field = document.querySelector("[data-review-reply-composer] textarea");
         if (!field) return false;
         const box = field.getBoundingClientRect();
-        return document.activeElement === field && box.top >= Math.max(host.getBoundingClientRect().top, host.querySelector(".task-page-head, .task-review-header").getBoundingClientRect().bottom) &&
+        return document.activeElement === field && box.top >= Math.max(host.getBoundingClientRect().top, (host.querySelector(".task-review-views") || host.querySelector(".task-page-head")).getBoundingClientRect().bottom) &&
           box.bottom <= host.getBoundingClientRect().bottom;
       });
-      // The pending tray now precedes history, so intentional Reply travels
-      // upward from the long comment to its visible composer.
-      expect(await page.locator("#task-pane").evaluate((host) => host.scrollTop)).toBeLessThan(before - 1000);
+      // Reply opens a dialog without losing the reader’s place in history.
+      expect(Math.abs(await page.locator("#task-pane").evaluate((host) => host.scrollTop) - before)).toBeLessThanOrEqual(1);
       console.log(`${label}/intentional-reply: feedback composer focused and visible`);
       expect(await page.evaluate(() => window.__reading.errors)).toEqual([]);
       await page.evaluate(() => { window.__reading.mounted.dispose(); window.__reading.stopIndex(); });

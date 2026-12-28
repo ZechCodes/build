@@ -128,7 +128,7 @@ pub struct ProviderOutput {
 /// No proxy, DNS selection, credentials, redirects or provider-supplied URL.
 /// The caller owns the slot and both socket halves for the same lifetime.
 #[cfg(test)]
-async fn connect(
+pub(super) async fn connect(
     endpoint: &Endpoint,
     tools: ToolDefinitions,
 ) -> Result<(ProviderInput, ProviderOutput), ProviderError> {

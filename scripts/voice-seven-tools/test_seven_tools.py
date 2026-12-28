@@ -1,6 +1,7 @@
 """The mode between a made-up EdgeIn and a bridge that keeps the real one's rules: `python -m unittest test_seven_tools`."""
 import asyncio, json, unittest
 
+import shared  # noqa: F401 (says where the kit is)
 import seven_tools
 from build_side import NEEDS, SEVEN
 

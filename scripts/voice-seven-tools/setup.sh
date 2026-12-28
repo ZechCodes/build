@@ -4,7 +4,8 @@
 # VOICE_PROMPTS is the folder with Dory's prompts, if they are edited somewhere else. It is remembered, and nothing in it is changed here.
 # Dory and its llama.cpp are made beforehand, as the README says, and copied from DORY_FROM.
 set -euo pipefail
-here=$(cd -- "$(dirname -- "$0")" && pwd)
+here=$(cd -- "$(dirname -- "$0")" && pwd); kit=$(cd -- "$here/../../voice-kit/service" && pwd)
+ours() { if [[ -e $here/$1 ]]; then echo "$here/$1"; else echo "$kit/$1"; fi; }  # The Dory service's files are the kit's.
 into=${VOICE_MODELS:-$HOME/.local/share/build-voice-seven-tools}
 dory_from=${DORY_FROM:-$HOME/.cache/build-voice-seven-tools/dory}
 prompts=${VOICE_PROMPTS:-}
@@ -20,7 +21,8 @@ fetch() {  # fetch FILE SHA256 ADDRESS
 hub=https://huggingface.co
 
 environment() {  # environment NAME, with the versions that requirements-NAME.txt pins
-  local made="$into/$1/made-from" want="$here/requirements-$1.txt" python="$into/$1/bin/python"
+  local made="$into/$1/made-from" want python="$into/$1/bin/python"
+  want=$(ours "requirements-$1.txt")
   if [[ -x $python ]] && cmp -s "$want" "$made"; then return; fi
   uv venv -q --clear --python 3.12 "$into/$1"
   # Read by every start of this Python, and before anything is installed: usage counts stay off.
@@ -65,9 +67,9 @@ unzip -p "$into/engine/engine.whl" '*/libcactus.so' > "$into/engine/libcactus.so
 echo "239f2e5d2b7b58c82a6b2a6b2d226847db05b526394b5abe2fa732f798f7f1c9  $into/engine/libcactus.so" | sha256sum -c --status
 
 # The live voice runs from this copy, so changing the branch doesn't change it.
-for file in front.py page.html build_side.py seven_tools.py helpers.py ears.py needle_mode.py needle_words.py needle.py \
-    dory_mode.py pointing.py by_ear.py carry_on.py chosen.py doubt.py listing.py lost_verb.py overheard.py own_words.py unclear.py on_screen.py questions.py dory_words.py prompts.py prompt_folder.py remembered.py profiles/standard.json dory_calls.py raw_text.py several.py dory_memory.py dory_helpers.py which.py whom.py tells.py settles.py withdrawal.py split_number.py who_has.py no_choice.py hearing.py near.py far.py echo.py voice.py line.py chime.py cut_off.py gaps.py lag.py speech.py transcript.py conversation sandbox.sh serve-model.sh; do
-  install -m "$([[ $file == *.sh || $file == conversation ]] && echo 755 || echo 644)" "$here/$file" "$into/program/$file"
+for file in front.py shared.py page.html seven_tools.py needle_mode.py needle_words.py needle.py own_dory.py transcript.py conversation serve-dory.sh serve-model.sh \
+    build_side.py by_ear.py carry_on.py chime.py chosen.py cut_off.py dory_calls.py dory_helpers.py dory_memory.py dory_mode.py dory_words.py doubt.py ears.py echo.py far.py gaps.py hearing.py helpers.py lag.py line.py listing.py lost_verb.py near.py no_choice.py notes.py on_screen.py overheard.py own_words.py pointing.py prompt_folder.py prompts.py questions.py raw_text.py remembered.py settles.py several.py speech.py split_number.py talk.py tells.py unclear.py voice.py which.py who_has.py whom.py withdrawal.py wording.py profiles/standard.json jail.sh sandbox.sh; do
+  install -m "$([[ $file == *.sh || $file == conversation ]] && echo 755 || echo 644)" "$(ours "$file")" "$into/program/$file"
 done
 
 [[ -z $prompts ]] || readlink -f -- "$prompts" > "$into/state/prompts"
@@ -81,7 +83,7 @@ echo "Trying the helpers..."
 cd "$into/program"
 try=(needle_mode)
 # The live voice may have its own Dory loaded, so there has to be room for a second one.
-if (( $(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1) > 4500 )); then try+=(dory_helpers)
+if (( $(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -n 1) > 4500 )); then try+=(own_dory)
 else echo "The graphics card is too full to try Dory now. Everything for it is there."; fi
 VOICE_MODELS=$into PYTHONDONTWRITEBYTECODE=1 "$into/needle/bin/python" - "${try[@]}" <<'P'
 import asyncio, importlib, os, pathlib, sys, time
@@ -92,7 +94,7 @@ async def main(module):
     try:
         await helpers.start()
         assert helpers.alive()
-        print(f"{module.split('_')[0].capitalize()} was ready in {time.monotonic() - begun:.0f} s")
+        print(f"{module} was ready in {time.monotonic() - begun:.0f} s")
     finally: await helpers.stop()
 for module in sys.argv[1:]: asyncio.run(main(module))
 P

@@ -1,6 +1,7 @@
 """The Needle mode against stand-ins for the bridge, EdgeIn, Parakeet and Needle: `python -m unittest test_needle_mode`."""
 import asyncio, base64, json, unittest
 
+import shared  # noqa: F401 (says where the kit is)
 import needle_mode as M
 import needle_words as W
 

@@ -1,7 +1,7 @@
 """How the user's words are understood, and the sentences that need no Dory."""
 import json, re
 
-import needle_words as W
+import wording as W
 import whom
 from build_side import MORE, MOST_ROWS, identity
 from which import in_speech, question

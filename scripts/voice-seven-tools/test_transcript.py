@@ -3,6 +3,7 @@ import json, subprocess, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
+import shared  # noqa: F401 (says where the kit is)
 import transcript as T
 from stand_ins import AGENT, MUTED, Conversation
 

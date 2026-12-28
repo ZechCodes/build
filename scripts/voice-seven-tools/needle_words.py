@@ -1,6 +1,9 @@
 """What Needle is shown: the seven tools, and the words Parakeet heard, written the way Needle reads them best."""
 import re
 
+import shared  # noqa: F401 (says where the kit is)
+from wording import ASKS, DOING, DONE, FILLER, MISHEARD, PROMISED, TAKEN_BACK, figures, tidy  # noqa: F401 (the Needle mode takes them from here)
+
 KINDS = ["device", "environment", "project", "workspace", "agent", "task", "request"]
 STATUSES = ["working", "idle", "backlog", "in progress", "in review", "done"]
 
@@ -32,50 +35,6 @@ TOOLS = [
          task="The review's title or number, copied word for word.", verdict=(["approve", "reject"], "What the user said.")),
 ]
 
-UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split())}
-TENS = {w: 10 * i for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
-
-
-def figures(text):
-    """Number words as figures: "two hundred and twelve" becomes "212"."""
-    words, out, i = text.split(), [], 0
-    while i < len(words):
-        total = part = 0
-        j, last = i, None  # `last` says what may follow.
-        while j < len(words):
-            w = words[j]
-            if w in UNITS and last in (None, "hundred", "and", "thousand") or w in UNITS and 0 < UNITS[w] < 10 and last == "tens": part += UNITS[w]; last = "unit"
-            elif w in TENS and last in (None, "hundred", "and", "thousand"): part += TENS[w]; last = "tens"
-            elif w == "hundred" and last == "unit" and part < 10: part *= 100; last = "hundred"
-            elif w == "thousand" and last in ("unit", "tens", "hundred"): total += part * 1000; part = 0; last = "thousand"
-            elif w == "and" and last in ("hundred", "thousand") and j + 1 < len(words) and (words[j + 1] in UNITS or words[j + 1] in TENS): last = "and"
-            else: break
-            j += 1
-        if j > i and not (j == i + 1 and words[i] in ("one", "zero")): out.append(str(total + part)); i = j  # "the one in" stays as it is.
-        else: out.append(words[i]); i += 1
-    return " ".join(out)
-
-
-ASKS = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|do(?! not)|did|has|can|any|have (?:i|we|you|they|the|all|any\w*|those|these|there|my|our))\b", re.I)   # "Have Mira run the tests" is a request.
-
-
-def tidy(text, names=()):
-    """Figures, the capitals of known names that were heard exactly, a capital in front and an end mark. Nothing is guessed."""
-    t = figures(text.strip())
-    if not t: return t
-    for n in sorted(names, key=len, reverse=True):
-        p = r"\W+".join(map(re.escape, re.findall(r"[\w']+", n)))
-        if p: t = re.sub(rf"\b{p}\b", lambda _: n, t, flags=re.I)
-    t = t[0].upper() + t[1:]
-    return t if t[-1] in ".?!" else t + ("?" if ASKS.match(t) and len(t.split()) < 15 else ".")
-
-
-FILLER = re.compile(r"\b(um|uh|er|erm)\b,?\s*", re.I)
-
-
-# Parakeet often hears "test 212" and "which tests are in review".
-MISHEARD = re.compile(r"\btest(?:()(?= \d)|(s)(?= (?:are |is )?(?:in (?:review|progress|the backlog)|waiting|done)\b))", re.I)
-
 
 def opening(text, words=14):
     """The first sentence without filler words. Build still passes on everything that was said."""
@@ -85,8 +44,6 @@ def opening(text, words=14):
     return first if len(w) <= words else " ".join(w[:words]).rstrip(",;:") + "."
 
 
-# The user takes it back.
-TAKEN_BACK = re.compile(r"(\bnever ?mind|\bforget (it|that|about (it|that))|\bscratch that|\bcancel (it|that)|\b(don't|do not) (send|do|file|open|create) (it|that)|\b(no|wait|actually)\W+(don't|do not)|\bno wait|\bactually no|\bhold on|^(okay |ok |please )?stop( it| that)?)( please| thanks| thank you)?\W*$", re.I)
 # Said in passing; there is nothing to do.
 IN_PASSING = re.compile(r"^((oh|ah|okay|ok|yes|yeah|yep|no|nope|sure|right|great|good|nice|cool|perfect|awesome|thanks?|thank you|so much|very much|a lot|that's|it's|is|all|fine|good (morning|evening|afternoon|night)|hi|hey|hello|there|bye|goodbye|please|got it|how are you( doing)?( today)?|by the way|take your time|no (rush|hurry)|you|mm+|hm+|uh huh|alright)\W*)+$", re.I)
 # Needle sees an action in nearly everything. What it was unsure of is only followed when the words are about Build at all.
@@ -96,11 +53,6 @@ OPENS = re.compile(r"(please |can you |could you )*(open|show me|go to|take me) 
 # A question or a wish, not a remark.
 ASKED = re.compile(f"{ASKS.pattern}|{TELLS.pattern}|{OPENS.pattern}", re.I)
 TELLS_THEM = re.compile(r"(please )?(tell|ask) (him|her|them|it)\b", re.I)
-# EdgeIn said it would look something up.
-DOING = "opening|sending|telling|asking|creating|filing|adding|getting|finding|fetching|searching|approving|rejecting|answering|pulling up"
-PROMISED = re.compile(rf"(?:^|[.!?] )(?:{DOING})\b|\b(?:let me|i'll|i will|i'm going to|checking|looking|one (?:moment|second|sec)|just a|hang on|hold on|on it|i(?:'m| am) (?:{DOING}))\b", re.I)
-# What Build's word for a change that was made means to the user.
-DONE = {"queued": "The message was sent.", "delivered": "The message was sent.", "filed": "The task was filed.", "answered": "The answer was given."}
 # All that EdgeIn said was that it heard the user.
 ACKNOWLEDGES = re.compile(r"((sure( thing)?|okay|ok|all right|alright|of course|got it|certainly|absolutely|will do|on it|just|(one|a) (moment|second|sec)|hang on|hold on|please|(let me|i'll|i will) (check|look|see|do)( (that|it|this|on that|into that|that up|it up))?|for you|now)\W*)+$", re.I)
 # EdgeIn said that it isn't sure something was done.

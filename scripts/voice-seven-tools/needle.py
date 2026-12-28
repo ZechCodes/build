@@ -2,7 +2,8 @@
 import json, os, sys, time
 
 
-def main():
+def main(models):
+    os.environ.update(CACTUS_TELEMETRY="0", CACTUS_LIB_PATH=f"{models}/engine/libcactus.so", CACTUS_NEEDLE_WEIGHTS=f"{models}/engine/needle3.cact")
     out = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)  # Nothing the engine prints may reach the answers.
     from cactus import Cactus
@@ -20,4 +21,4 @@ def main():
         out.write(json.dumps(answer) + "\n")
 
 
-main()
+main(sys.argv[1])

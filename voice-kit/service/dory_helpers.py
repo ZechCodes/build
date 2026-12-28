@@ -1,18 +1,16 @@
-"""Parakeet, Dory and the speech model, each in its own sandbox."""
-import asyncio, json, os, shutil, struct, tempfile, time
-from pathlib import Path
+"""What the Dory mode needs: a program that listens and one that speaks, each in its own sandbox, and Dory's server."""
+import asyncio, json, struct, time
+from typing import NamedTuple
 
 import aiohttp
 
 import helpers
 from dory_memory import Memory
 from gaps import Making
+from helpers import HERE, SANDBOX
 from prompt_folder import Prompts
 from remembered import Remembered
 
-SETTINGS = ("--ctx-size", "16384", "--parallel", "2", "--kv-unified", "--reasoning", "off", "--checkpoint-min-step", "0",
-            "--no-cache-idle-slots", "--cache-ram", "0",  # Else it puts one place's memory away, and takes .1 s for it, whenever the other one is used.
-            "--cache-type-k", "f16", "--cache-type-v", "f16", "--override-kv", "dory2.num_loops=int:2,dory2.recurrent_kv_cache_mode=str:last_loop")
 MAIN, ASIDE = 0, 1  # Dory's two places: one for the conversation, one to say something short while it is busy.
 
 
@@ -20,6 +18,19 @@ def chosen_folder(state):
     """The folder with the profiles, if setup.sh was given one."""
     try: return (state / "prompts").read_text().strip() or None if state else None
     except (OSError, ValueError): return None
+
+
+class Server(NamedTuple):
+    """Where Dory's server answers: on a socket, or on a port of this computer."""
+    socket: str | None = None
+    port: int | None = None
+
+    @property
+    def base(self): return f"http://127.0.0.1:{self.port}" if self.port else "http://dory"
+
+    def connector(self):
+        """A new connection each time: the server closes one that was idle for 5 s, and a request sent just then would be lost."""
+        return aiohttp.TCPConnector(force_close=True) if self.port else aiohttp.UnixConnector(path=str(self.socket), force_close=True)
 
 
 class Sound:
@@ -42,12 +53,11 @@ class Sound:
 
 
 class Helpers(helpers.Helpers):
-    NEEDS = ("ears", "speech", "speech-model", "dory/dory.gguf")
-    MISSING = "Dory, the speech model or what voice listens with isn't installed. Run setup.sh first."
+    NEEDS = ("ears", "speech", "speech-model")
 
-    def __init__(self, note, state=None):
+    def __init__(self, note, state=None, server=None):
         super().__init__(note, state)
-        self.sounds, self.count, self.http, self.folder = {}, 0, None, None
+        self.server, self.http, self.sounds, self.count = server, None, {}, 0
         self.prompts, self.watching = Prompts(chosen_folder(state), self.tokens, note), None
         self.devices = Remembered(state, note)
 
@@ -55,7 +65,7 @@ class Helpers(helpers.Helpers):
 
     # Speech
     async def load_speech(self):
-        self.speech = await self.run("speech")
+        self.speech = await self.run(SANDBOX, HERE / "speech.py", "speech-model")
         if await self.speech.stdout.readexactly(8) != bytes(8): raise RuntimeError("the speech model didn't start")
         self.read(self.read_speech())
 
@@ -82,17 +92,16 @@ class Helpers(helpers.Helpers):
 
     # Dory
     async def load_dory(self):
-        self.folder = Path(tempfile.mkdtemp(prefix="dory-", dir=os.environ.get("XDG_RUNTIME_DIR")))
-        # A new connection each time: Dory closes one that was idle for 5 s, and a request sent just then would be lost.
-        self.http = aiohttp.ClientSession(connector=aiohttp.UnixConnector(path=str(self.folder / "dory.sock"), force_close=True))
-        server = await self.run("dory", str(self.folder), *SETTINGS, keep_output=False)
-        while server.returncode is None:
-            try:
-                async with self.http.get("http://dory/health") as r:
-                    if r.status == 200: return await self.begin_with_profile()
-            except aiohttp.ClientError: pass
-            await asyncio.sleep(.1)
-        raise RuntimeError("Dory didn't start")
+        """Dory's server is there already. Whoever starts one of its own does that first."""
+        self.http = aiohttp.ClientSession(self.server.base, connector=self.server.connector(), trust_env=False)
+        while not await self.answers(): await asyncio.sleep(.1)
+        await self.begin_with_profile()
+
+    async def answers(self):
+        """Has Dory's server loaded its model?"""
+        try:
+            async with self.http.get("/health", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=5)) as r: return r.status == 200
+        except (aiohttp.ClientError, asyncio.TimeoutError): return False
 
     async def begin_with_profile(self):
         profile = await self.profile()
@@ -135,7 +144,7 @@ class Helpers(helpers.Helpers):
         return len((await self.ask("tokenize", content=prompt["prompt"], parse_special=True))["tokens"])
 
     async def ask(self, what, **about):
-        async with self.http.post(f"http://dory/{what}", json=about) as r:
+        async with self.http.post(f"/{what}", json=about) as r:
             r.raise_for_status()
             return await r.json()
 
@@ -143,7 +152,7 @@ class Helpers(helpers.Helpers):
         """Dory's next message as it is written: ("text", words) and at last ("done", times)."""
         ask = {"messages": messages, "stream": True, "temperature": .2, "max_tokens": longest, "cache_prompt": True, "id_slot": place, **more}
         times = {}
-        async with self.http.post("http://dory/v1/chat/completions", json=ask, timeout=aiohttp.ClientTimeout(total=60)) as r:
+        async with self.http.post("/v1/chat/completions", json=ask, timeout=aiohttp.ClientTimeout(total=60)) as r:
             if r.status != 200: raise RuntimeError(f"Dory answered with {r.status}")
             async for line in r.content:
                 if not line.startswith(b"data: {"): continue
@@ -157,4 +166,3 @@ class Helpers(helpers.Helpers):
         if self.watching: self.watching.cancel()
         if self.http: await self.http.close()
         await super().stop()
-        if self.folder: shutil.rmtree(self.folder, ignore_errors=True)

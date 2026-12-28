@@ -41,7 +41,7 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
                 (self.state / file).touch()
                 await it.start()
                 (self.state / "ears").rmdir()
-            self.assertEqual((ran, self.notes[-1]), ([("ears", choice)], ("ears_ready", {"kind": choice})))
+            self.assertEqual((ran, self.notes[-1]), ([(helpers.SANDBOX, helpers.HERE / "ears.py", file, choice)], ("ears_ready", {"kind": choice})))
 
     def test_new_names_are_passed_on_once(self):
         it = self.made("nemotron")

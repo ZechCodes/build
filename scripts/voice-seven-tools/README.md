@@ -15,15 +15,24 @@ work as they do today.
 
 ## Files
 
+Everything the Dory mode needs is in `voice-kit/service`, which can also be installed without this trial (see `voice-kit/README.md`).
+There is one copy of it: `shared.py` finds it when the trial runs from the sources, and `setup.sh` copies both folders into one. So a
+fix there reaches both. Files without a folder below are in this one.
+
 - `front.py`: the program. Its first lines describe what a mode is.
 - `page.html`: the page to choose a mode, on `http://127.0.0.1:18612/`. A change applies the next time voice starts.
 - `seven_tools.py`: the mode in which EdgeIn has the seven tools.
 - `needle_mode.py`: the Needle mode. `needle_words.py` holds what it knows about wording, and what EdgeIn is told.
-- `ears.py` (Parakeet or Nemotron) and `needle.py`: the two helpers of the Needle mode. `sandbox.sh` runs them on the processor, with no
-  network, no home folder and nothing to write to.
+- `own_dory.py` starts Dory for the Dory mode, with `serve-dory.sh`, and stops it.
+- `transcript.py` keeps the text of conversations.
+
+In `voice-kit/service`:
+
+- `ears.py` (Parakeet or Nemotron): what hears. `sandbox.sh` runs it on the processor, with no network, no home folder and nothing to
+  write to. `needle.py` of this folder runs in the same way.
 - `dory_mode.py`: the Dory mode. `profiles/standard.json` holds what Dory is told, `prompts.py` reads such a
   profile, `prompt_folder.py` finds the chosen one, `dory_words.py` holds what the mode knows about wording, `dory_calls.py`
-  how Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` Dory's settings. `hearing.py`
+  how Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` finds Dory's server. `hearing.py`
   decides when the user is talking, `which.py` asks which of several things is meant, `tells.py` finds where a message is asked for, also after a condition, `settles.py` sees such a request through, `whom.py` takes the name of an agent
   from the user's own words, `raw_text.py` finds what Dory wrote that no user should hear, such as marks of its own or a result it made
   up, `several.py` keeps count of who was told when a message is for several agents, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
@@ -44,7 +53,7 @@ work as they do today.
   takes from what Build answered and never from what Dory writes.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox, Parakeet on one and Nemotron on two. All use weights of
   8 bits, so they keep up while the computer is busy with other things. `helpers.py` starts and watches the helpers.
-- `requirements-*.txt` and `dory.sha256`: exactly what `setup.sh` installs.
+- `requirements-*.txt` (one is in this folder) and `dory.sha256`: exactly what `setup.sh` installs.
 
 In the Needle mode a message or change waits until EdgeIn has finished talking. If the user speaks and its question on screen goes
 away all the same, EdgeIn says that it isn't sure whether it was sent: only the page knows if Approve had just been pressed. It is
@@ -202,4 +211,5 @@ nobody is talking: `ss -Htn state established '( sport = :18611 )'` prints nothi
 
 ## Tests
 
-    python -m unittest
+    python -m unittest                                 # in this folder, for the trial
+    cd ../../voice-kit/service && python -m unittest   # for the Dory mode

@@ -3,7 +3,7 @@ import functools, re
 
 from build_side import folded
 from by_ear import sound
-from needle_words import TENS, UNITS, figures
+from wording import TENS, UNITS, figures
 
 NUMBERS = (*UNITS, *TENS, "hundred", "thousand")
 ANSWERS = {"no", "not", "yes", "nope", "yeah", "stop", "wait", "cancel"}  # A user begins with one of these. What is played doesn't change into it.

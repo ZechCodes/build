@@ -1,11 +1,12 @@
-"""The programs a mode needs besides EdgeIn, each in a sandbox without a network. They stay loaded between conversations."""
+"""The programs that voice needs, each in a sandbox without a network. They stay loaded between conversations."""
 import asyncio, json, os, struct
 from pathlib import Path
 
 from ears import KINDS, NAMES
 
 HERE = Path(__file__).resolve().parent
-MODELS = Path(os.environ.get("VOICE_MODELS") or Path.home() / ".local/share/build-voice-seven-tools")
+SANDBOX, JAIL = HERE / "sandbox.sh", HERE / "jail.sh"
+MODELS = Path(os.environ.get("VOICE_MODELS", "/nonexistent"))  # See `sandbox.sh`.
 RATE = 24_000
 AT_ONCE = .5     # Longer pieces than this were held back for a while (`near.py`).
 CAUGHT_UP = 1.0  # Seconds behind at which Parakeet keeps up again, and none of such a piece is left.
@@ -22,7 +23,7 @@ class Helpers:
     """Parakeet or Nemotron, which every such mode listens with. A mode's own helpers add their programs and what reads from them."""
 
     NEEDS = ("ears",)
-    MISSING = "What voice listens with isn't installed. Run setup.sh first."
+    MISSING = "Something that voice needs isn't installed."
 
     def __init__(self, note, state=None):
         """`state`: the folder where the program keeps its settings."""
@@ -37,16 +38,17 @@ class Helpers:
         await asyncio.wait_for(self.load(), 120)
 
     async def load(self):
-        self.ears = await self.run("ears", self.kind)
+        self.ears = await self.run(SANDBOX, HERE / "ears.py", KINDS[self.kind].FILE, self.kind)
         ready = asyncio.get_running_loop().create_future()
         self.read(self.read_ears(ready))
         await ready
         self.note("ears_ready", kind=self.kind)
 
     async def run(self, *command, keep_output=True):
+        """Starts a program that stops with the others."""
         # What the helpers print about themselves might quote what they heard, so it is not kept.
         output = asyncio.subprocess.PIPE if keep_output else asyncio.subprocess.DEVNULL
-        program = await asyncio.create_subprocess_exec(str(HERE / "sandbox.sh"), *command, stdin=asyncio.subprocess.PIPE, stdout=output,
+        program = await asyncio.create_subprocess_exec(*map(str, command), stdin=asyncio.subprocess.PIPE, stdout=output,
                                                        stderr=asyncio.subprocess.DEVNULL, limit=1 << 20, env={"PATH": "/usr/bin", "VOICE_MODELS": str(MODELS)})
         self.programs.append(program)
         return program

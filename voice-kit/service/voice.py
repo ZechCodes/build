@@ -4,7 +4,7 @@ import asyncio, time
 from chime import Chime
 from gaps import Gaps, Reserve, waits, whole
 from line import BLOCK, RATE
-from transcript import words_of
+from notes import words_of
 
 PACE = 15  # Characters said in a second, for a sentence whose sound isn't finished yet.
 LEAD = 2   # Blocks of silence before a reply. The app plays the first block as soon as it has it, so what is late falls into these, and the speech model gets ahead.

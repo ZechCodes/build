@@ -18,7 +18,7 @@ which keeps them in a file of their own (`transcript.py`).
 A mode that works alone talks to the bridge itself, without EdgeIn. In place of `from_model` it has `run()`, which lasts as long as the
 conversation, and only one conversation is held at a time.
 """
-import argparse, asyncio, importlib, json, logging, os, re, signal, sys, time
+import argparse, asyncio, importlib.util, logging, os, signal, sys, time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -27,6 +27,9 @@ from aiohttp import web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # `python -I` leaves it out.
+import shared  # noqa: E402, F401 (says where the kit is)
+from notes import Log  # noqa: E402
+from talk import LARGEST, hand_over, sender, until_one_leaves  # noqa: E402
 from transcript import Notes, Transcript  # noqa: E402
 
 
@@ -35,38 +38,17 @@ class Kind(NamedTuple):
     about: str
     module: str | None = None
     mode: str | None = None
-    helpers: str | None = None
+    helpers: str | None = None   # The module with its `Helpers`.
     alone: bool = False
 
 
 MODES = {
     "today": Kind("EdgeIn today", "EdgeIn talks and acts, with all of Build's tools."),
     "seven": Kind("EdgeIn, 7 tools", "EdgeIn talks and acts, with the seven simpler tools.", "seven_tools", "SevenTools"),
-    "needle": Kind("Needle", "EdgeIn talks. Needle listens along and acts, with the seven tools.", "needle_mode", "NeedleMode", "Helpers"),
+    "needle": Kind("Needle", "EdgeIn talks. Needle listens along and acts, with the seven tools.", "needle_mode", "NeedleMode", "needle_mode"),
     "dory": Kind("Dory", "Parakeet listens, Dory thinks and acts with the seven tools, and a speech model talks. EdgeIn isn't used.",
-                 "dory_mode", "DoryMode", "Helpers", alone=True),
+                 "dory_mode", "DoryMode", "own_dory", alone=True),
 }
-LARGEST = 1 << 20  # The bridge itself allows 256 KB.
-
-
-class Log:
-    """One JSON line per event. Only numbers, yes/no and short plain words are let through."""
-
-    PLAIN = re.compile(r"[A-Za-z0-9_.:-]{0,64}")
-
-    def __init__(self, path):
-        self.file = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", buffering=1)
-
-    def __call__(self, event, **facts):
-        kept = {"at": round(time.time(), 3), "event": event}
-        for key, value in facts.items():
-            if isinstance(value, float): value = round(value, 3)
-            if value is None or isinstance(value, (bool, int, float)) or isinstance(value, str) and self.PLAIN.fullmatch(value):
-                kept[key] = value
-            else: kept[key] = "(left out)"
-        self.file.write(json.dumps(kept) + "\n")
-
-    def close(self): self.file.close()
 
 
 class Choice:
@@ -103,9 +85,8 @@ class Front:
         """The mode's class and its helpers' class; None when the mode isn't in this folder."""
         kind = MODES[name]
         if kind.module is None: return None, None
-        if not (HERE / f"{kind.module}.py").exists(): raise LookupError("This mode isn't installed.")
-        found = importlib.import_module(kind.module)
-        return getattr(found, kind.mode), getattr(found, kind.helpers) if kind.helpers else None
+        if not importlib.util.find_spec(kind.module): raise LookupError("This mode isn't installed.")
+        return getattr(importlib.import_module(kind.module), kind.mode), importlib.import_module(kind.helpers).Helpers if kind.helpers else None
 
     def load(self, name, to_app, to_model, note):
         mode, _ = self.parts(name)
@@ -214,31 +195,10 @@ class Front:
                     elif m.type is aiohttp.WSMsgType.BINARY: await target.send_bytes(m.data)
             sides, mode = {"app": pass_on(down, up), "model": pass_on(up, down)}, None
         else:
-            def sender(socket):
-                async def send(message): await socket.send_str(json.dumps(message, separators=(",", ":")))
-                return send
             mode = self.open_mode(name, sender(down), sender(up) if up else None, note)
-            async def hand_over(source, take):
-                async for m in source:
-                    if m.type is not aiohttp.WSMsgType.TEXT: raise ValueError("not a text message")
-                    await take(json.loads(m.data))
             sides = {"app": hand_over(down, mode.from_app), "model": hand_over(up, mode.from_model) if up else mode.run()}
-        tasks = {asyncio.create_task(run): side for side, run in sides.items()}
-        try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            first = next(iter(done))
-            if first.exception() is None: return f"{tasks[first]}_left"
-            e = first.exception()
-            if isinstance(e, (ConnectionError, aiohttp.ClientConnectionResetError)): return "lost"
-            # The traceback names code, not data: an exception's text may quote what was said.
-            at = e.__traceback__
-            while at.tb_next: at = at.tb_next
-            note("mode_failed", kind=type(e).__name__, file=Path(at.tb_frame.f_code.co_filename).name, line=at.tb_lineno)
-            note.words("failed", error=str(e))
-            return "mode_failed"
+        try: return await until_one_leaves(sides, note)
         finally:
-            for t in tasks: t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
             if mode: await mode.close()
 
     # The page

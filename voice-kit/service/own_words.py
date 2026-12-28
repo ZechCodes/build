@@ -7,7 +7,7 @@ becomes "you".
 import difflib, re
 
 from build_side import folded
-from needle_words import figures
+from wording import figures
 from questions import telling
 
 WORD = re.compile(r"[\w#]+(?:['’-]\w+)*")

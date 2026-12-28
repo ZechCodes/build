@@ -1,10 +1,10 @@
 """Starting Dory: `python -m unittest test_dory_helpers`."""
-import asyncio, json, tempfile, types, unittest
+import asyncio, json, tempfile, unittest
 from pathlib import Path
 
 from aiohttp import web
 
-from dory_helpers import ASIDE, MAIN, Helpers
+from dory_helpers import ASIDE, MAIN, Helpers, Server
 from dory_memory import Memory
 from prompts import STANDARD
 
@@ -14,26 +14,30 @@ async def tokenize(request): return web.json_response({"tokens": (await request.
 
 
 class StartTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.sockets, self.started = Path(folder.name), 0
+
+    def server(self): return Server(str(self.sockets / f"dory{self.started}.sock"))
+
     async def start(self, *routes, state=None, refuses=None):
         """Starts Dory, and tells what it was asked to write."""
         asked = []
+        self.started += 1
 
         async def complete(request):
             asked.append(await request.json())
             if refuses and refuses in asked[-1]["messages"][0]["content"]: return web.Response(status=400)
             return web.Response(text='data: {"choices":[{"delta":{"content":"Hi"}}],"timings":{"prompt_n":5}}\n\n')
 
-        async def run(name, folder, *settings, keep_output=True):
-            app = web.Application()
-            app.add_routes([web.get("/health", lambda request: web.Response()), web.post("/v1/chat/completions", complete), *routes])
-            runner = web.AppRunner(app)
-            await runner.setup()
-            self.addAsyncCleanup(runner.cleanup)
-            await web.UnixSite(runner, f"{folder}/dory.sock").start()
-            return types.SimpleNamespace(returncode=None)
-
-        helpers = Helpers(lambda *_, **__: None, state)
-        helpers.run = run
+        app = web.Application()
+        app.add_routes([web.get("/health", lambda request: web.Response()), web.post("/v1/chat/completions", complete), *routes])
+        runner = web.AppRunner(app)
+        await runner.setup()
+        self.addAsyncCleanup(runner.cleanup)
+        await web.UnixSite(runner, self.server().socket).start()
+        helpers = Helpers(lambda *_, **__: None, state, self.server())
         self.addAsyncCleanup(helpers.stop)
         await helpers.load_dory()
         return helpers, asked
@@ -93,16 +97,12 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
             await reader.read(1)
             writer.close()
 
-        async def run(name, folder, *settings, keep_output=True):
-            self.server = await asyncio.start_unix_server(answer_once, f"{folder}/dory.sock")
-            return types.SimpleNamespace(returncode=None)
-
-        helpers = Helpers(lambda *_, **__: None)
-        helpers.run = run
+        closes = await asyncio.start_unix_server(answer_once, self.server().socket)
+        helpers = Helpers(lambda *_, **__: None, server=self.server())
         self.addAsyncCleanup(helpers.stop)
         await asyncio.wait_for(helpers.load_dory(), 2)
         for _ in range(3): self.assertEqual([part async for part in helpers.write([])], [("done", {})])
-        self.server.close()
+        closes.close()
 
 
 if __name__ == "__main__": unittest.main()

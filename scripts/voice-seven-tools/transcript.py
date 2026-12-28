@@ -84,8 +84,3 @@ class Notes:
     def words(self, event, **facts):
         """Only for the transcript."""
         if self.transcript: self.transcript.write({"at": round(time.time(), 3), "conversation": self.number, "event": event, **facts})
-
-
-def words_of(note):
-    """Where a mode writes words down, if they are kept."""
-    return getattr(note, "words", lambda event, **facts: None)

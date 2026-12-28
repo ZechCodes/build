@@ -15,11 +15,14 @@ once more, unless the user has moved on.
 """
 import array, asyncio, base64, json, re, time
 from collections import deque
+from pathlib import Path
 
+import shared  # noqa: F401 (says where the kit is)
 import helpers, needle_words as W
 from lag import BEHIND, TOO_FAR
 from build_side import UNSURE, Side, closest, folded, places
 
+HERE = Path(__file__).resolve().parent
 LOUD = .01          # Sound above this is taken as somebody talking.
 PAUSE = .6          # Seconds without a new word after which Needle has a look, also without Parakeet's end mark...
 STILL = .4          # ...once it has been quiet this long, because Parakeet's words come a little after the sound...
@@ -93,7 +96,7 @@ class Helpers(helpers.Helpers):
         self.waiting, self.count = {}, 0
 
     async def load(self):
-        self.needle = await self.run("needle")
+        self.needle = await self.run(helpers.SANDBOX, HERE / "needle.py", "engine")
         self.read(self.read_needle())
         # Needle loads with its first request.
         await asyncio.gather(super().load(), self.pick("Open task 1."))

@@ -13,15 +13,15 @@ import asyncio, base64, functools, json, math, time
 import chime
 import dory_words as D
 import hearing as H
-import needle_words as W
 import raw_text
 import whom
+import wording as W
 from build_side import CHANGES, Side, letters, only_row, places, unknown
 from by_ear import Known
 from carry_on import CarryOn
 from chosen import Chosen
 from cut_off import cut_off
-from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
+from dory_helpers import ASIDE, MAIN
 from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
 from dory_memory import Call, Memory, plain
@@ -31,13 +31,13 @@ from lag import Lag
 from line import Line
 from listing import Listing
 from no_choice import NoChoice, question_in
+from notes import words_of
 from own_words import speaks_of, theirs
 from overheard import LeavesAlone
 from pointing import Pointing
 from settles import SETTLE, Settles
 from several import SHORTLY, Several
 from split_number import JoinsNumbers
-from transcript import words_of
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
 from withdrawal import TakesBack, how_it_ended, is_unsure

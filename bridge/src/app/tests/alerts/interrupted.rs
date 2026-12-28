@@ -115,7 +115,7 @@ fn snoozing_one_alert_persists_without_ending_it_or_quieting_neighbors() {
     let unchanged = scene.call("alerts.unsnooze", json!({ "alert_id": alert }));
     assert!(unchanged["alert"].get("snooze").is_none());
     scene.step();
-    assert_eq!(scene.sent_to_phone().len(), 1, "no phone replay");
+    assert!(scene.sent_to_phone().is_empty(), "no phone replay");
 }
 
 #[test]

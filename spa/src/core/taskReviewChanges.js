@@ -1,6 +1,7 @@
 // Saved Git review changes. The immutable snapshot and directory are part of
 // every cache address; the project is the registered entity that owns them.
 import "../styles/taskReviewChanges.css";
+import { ICON_CHEVRON_RIGHT } from "./icons.js";
 import { parseDiff } from "./diff.js";
 import { diffRowsHtml } from "./diffRender.js";
 import { createChangesetBodies } from "./changesetBodies.js";
@@ -85,7 +86,7 @@ function fileHeaderHtml(file, body, viewed) {
   const count = `<span class="task-review-count">+${Number(file.additions ?? 0)} −${Number(file.deletions ?? 0)}</span>`;
   const markLabel = viewed ? "Viewed" : "Mark viewed";
   const mark = `<button type="button" class="btn" data-review-viewed aria-pressed="${viewed}" aria-label="${viewed ? "Mark unread" : markLabel}"${file.content_key ? "" : " disabled"}>${markLabel}</button>`;
-  return `<div class="task-review-file-head"><button type="button" class="btn" data-review-expand aria-expanded="${Boolean(body?.open)}">${path}</button><span>${status}</span>${count}${mark}<button type="button" class="btn" data-open-file="${path}" aria-label="Open ${path} in Files">Open in Files</button></div>`;
+  return `<div class="task-review-file-head"><button type="button" class="btn" data-review-expand aria-expanded="${Boolean(body?.open)}">${ICON_CHEVRON_RIGHT}<span>${path}</span></button><span class="task-review-file-status">${status}</span>${count}${mark}<button type="button" class="btn" data-open-file="${path}" aria-label="Open ${path} in Files">Open in Files</button></div>`;
 }
 
 function fileHtml(file, body, viewed, commentable, context) {

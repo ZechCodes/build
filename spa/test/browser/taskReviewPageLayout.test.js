@@ -39,12 +39,15 @@ async function mountReviewTask(page, basePath, legacy = false, status = "open") 
     document.head.prepend(Object.assign(document.createElement("meta"), { name: "viewport", content: "width=device-width, initial-scale=1" }));
   });
   await loadBrowserModules(page, {
-    page: "src/core/trackerTaskPage.js", tasks: "src/core/trackerCache.js", reviews: "src/core/taskReviewCache.js",
+    page: "src/core/trackerTaskPage.js", copy: "src/core/copyControls.js", tasks: "src/core/trackerCache.js", reviews: "src/core/taskReviewCache.js",
     reads: "src/core/taskReviewReads.js", files: "src/core/taskReviewFiles.js",
     support: "src/core/taskReviewSupport.js", local: "src/core/localCache.js",
   }, basePath);
   await page.evaluate(async ({ saved, detail, commit, path, legacy, status }) => {
     const { page: taskPage, tasks, reviews, reads, files, support, local } = window.__layoutModules;
+    window.__layoutModules.copy.installCopyControls(document, {
+      clipboard: () => ({ writeText: async text => { window.__copied = text; } }),
+    });
     const scope = { deviceId: "review-layout", projectId: "p1", taskId: "task-1" };
     const snapshot = saved.snapshots[1];
     const directory = snapshot.directories[0];
@@ -132,6 +135,10 @@ async function assertNoOverflow(page) {
 
 async function openCommit(page, phone) {
   if (phone) await page.locator("[data-review-commits-open]").click();
+  const copy = page.getByRole("button", { name: "Copy head commit ID" });
+  if (phone) await copy.tap();
+  else await copy.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.__copied)).toBe(commit);
   await page.locator(`[data-review-commit="${commit}"]`).click();
   await page.waitForFunction(() => window.__reviewNavigation.at(-1)?.review?.mode === "commit");
 }
@@ -144,7 +151,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       expect(await page.locator(".task-review-title").textContent()).toContain("Make review navigation useful");
       const bar = page.locator("[data-task-comment-bar]");
       await bar.locator("[data-task-composer]").waitFor();
-      const primary = page.getByRole("button", { name: "Approve", exact: true });
+      const primary = page.locator("#task-pane").getByRole("button", { name: "Approve", exact: true });
       await page.locator('[data-task-comment-review]:not([hidden])').waitFor({ state: "attached" });
       expect(await primary.count()).toBe(1);
       expect(await bar.getByRole("button", { name: "Approve" }).count()).toBe(phone ? 1 : 0);
@@ -154,7 +161,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       const confirmation = page.locator("#confirm-scrim");
       await confirmation.getByRole("button", { name: "Approve", exact: true }).waitFor();
       expect(await headerApprove.isDisabled()).toBe(true);
-      expect(await primary.first().isDisabled()).toBe(true);
+      expect(await primary.isDisabled()).toBe(true);
       await confirmation.locator("[data-confirm-cancel]").click();
       await confirmation.waitFor({ state: "detached" });
       expect(await page.locator(".task-review-comments [data-review-pending]").count()).toBe(1);
@@ -210,7 +217,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await assertNoOverflow(page);
       await captureLayout(page, `review-page-anchor-${label}.png`);
       await page.evaluate(() => window.__reviewTaskPage.dispose());
-    }, { width, height: 900, plugins: [deviceShim] });
+    }, { width, height: 900, hasTouch: phone, plugins: [deviceShim] });
   }, 90_000);
 }
 

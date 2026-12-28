@@ -234,10 +234,9 @@ export function mountTaskReviewPage(host, options) {
 
   function paintDirectories(saved, dir) {
     // Directory facts and source switching sit above the commit list.
-    const html = saved ? reviewDirectoryHtml(saved, dir, selection.view) : "";
+    const html = saved ? reviewDirectoryHtml(saved, dir) : "";
     const template = document.createElement("template");
     template.innerHTML = html;
-    template.content.querySelector(".task-review-views")?.remove();
     if (saved?.directories.length < 2) template.content.querySelector(".workspace-dirtabs")?.remove();
     setHtml(node("directories"), template.innerHTML);
     const row = node("directories").querySelector('[role="tablist"]');

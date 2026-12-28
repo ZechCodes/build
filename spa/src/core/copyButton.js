@@ -42,6 +42,9 @@ const provided = new WeakMap();
 export const provideCopyText = (button, text) => void provided.set(button, text);
 export const providedCopyText = (button) => provided.get(button)?.();
 
+export const commitCopyButtonHtml = (label, oid) =>
+  buttonHtml("commit-copy", `Copy ${esc(label)} commit ID`, copyTextAttribute(oid), COPY_ICONS);
+
 export const quoteCopyButtonHtml = (text) =>
   buttonHtml("md-quote-copy", "Copy quote", copyTextAttribute(text), COPY_ICONS);
 

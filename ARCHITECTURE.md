@@ -6063,8 +6063,10 @@ bar measures its height for the
 scroller's bottom padding and uses `visualViewport` to lift above the phone
 keyboard. The padding also accounts for any part of the pane that the keyboard
 covers. The jump pill floats above the bar without taking up room inside it.
-The bar's Approve button and phone menu mirror the available verdicts and their
-state from the review header, invoking the same controls.
+Desktop reviews show verdicts in the review header. On phones the comment bar
+shows Approve and a menu for the remaining verdicts. They mirror the state of
+the header controls and invoke them directly. The header yields its place
+only while this group is available.
 
 **Review comment batches (#970).** A batch is the reviewer's anchored task
 comments on one saved revision, posted since their previous verdict on that

@@ -1,0 +1,221 @@
+.dispatch { position: relative; isolation: isolate; overflow: clip; }
+.brief {
+  display: grid;
+  grid-template-columns: 44% 1fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 36px 6%;
+  padding-block: var(--chapter);
+}
+.intro { align-self: end; }
+.timber {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  position: relative;
+  align-self: center;
+  display: grid;
+  justify-items: center;
+  padding-block: 6%;
+}
+.timber::before, .terrain {
+  position: absolute;
+  z-index: -1;
+  width: 164%;
+  height: 145%;
+  top: -22%;
+  pointer-events: none;
+}
+.timber::before {
+  content: "";
+  background:
+    radial-gradient(ellipse at 65% 60%, #82f5d2, transparent 41%),
+    radial-gradient(ellipse at 48% 57%, #b0e3f2, transparent 58%);
+}
+.terrain { opacity: .54; }
+.glass {
+  width: clamp(310px, 70%, 425px);
+  position: relative;
+  container-type: inline-size;
+}
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: -3.3%;
+  border-radius: 6%;
+  background: linear-gradient(125deg, #fff, #ffffff30 32%, #fff9 54%, #ffffff19 73%, #fff);
+  border: 1px solid white;
+  box-shadow: inset 2px 1px 4px white, inset -2px -2px 2px #599b921f, 0 32px 55px -16px #1373633d, 0 1px 6px #5ea18933;
+}
+.project { position: relative; border-radius: 3.6cqw; }
+.morning-control {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #ffffffed;
+  box-shadow: 0 4px 18px #146b5521, 0 0 0 1px #103e3217;
+}
+.morning-control svg { margin: auto; }
+.morning-control:hover { color: var(--green); }
+.morning-control path { display: none; }
+[data-playing] .pause, [data-paused] .resume, [data-complete] .replay { display: block; }
+.assignments {
+  padding: 0;
+  list-style: none;
+  display: grid;
+  align-self: start;
+  gap: 12px;
+  margin: 0;
+}
+.assignments li {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1vw, 17px);
+  font-size: clamp(14px, 1.18vw, 18px);
+  letter-spacing: -.03em;
+  padding: 12px 14px 12px 20px;
+  background: linear-gradient(115deg, #ffffffeb 45%, #e1fbf2b0);
+  border-radius: 17px;
+  border: 1px solid white;
+  box-shadow: 0 7px 20px #003c340b, 0 1px 4px #003c340a, 0 0 0 1px #1256401c;
+}
+.assignments span, .carrier span { font: 500 .84em var(--mono); color: var(--green); }
+.assignments b { margin-left: auto; font-weight: 500; font-size: .84em; white-space: nowrap; }
+.assignments i, .carrier i {
+  display: grid;
+  place-items: center;
+  background: white;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex: none;
+  box-shadow: 0 1px 6px #00524016;
+}
+.assignments svg, .carrier svg { width: 21px; height: 21px; }
+
+/* Exact boundaries in the 390 × 510 project capture. Keep all moving parts
+   in the image's coordinate system, independent of the surrounding grid. */
+.performance, .route, .arrival { display: none; pointer-events: none; }
+:is([data-playing], [data-paused]) .performance {
+  display: block;
+  position: absolute;
+  inset: 23% 0 0;
+  border-radius: 0 0 3.6cqw 3.6cqw;
+  background: white url("/landing/generated/app/project.webp") center bottom / 100% auto no-repeat;
+  overflow: hidden;
+}
+.performance::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 17%;
+  background: white;
+}
+.outgoing, .reply, .composer {
+  position: absolute;
+  width: 100%;
+  background: white url("/landing/generated/app/project.webp") top / 100% auto no-repeat;
+}
+.outgoing { top: 5.5cqw; height: 23cqw; background-position-y: -35.5cqw; }
+.reply { top: 32cqw; height: 46cqw; background-position-y: -62cqw; }
+.stream {
+  position: absolute;
+  inset: 8cqw 0 auto;
+  height: 9cqw;
+  background: white;
+  font-size: 3.59cqw;
+  line-height: 5.4cqw;
+  padding-left: 3.59cqw;
+  color: #1a1a1a;
+}
+.stream + .stream { top: 16cqw; height: 15cqw; }
+.stream:last-child { top: 31cqw; }
+.stream b { display: block; font-weight: 700; margin-bottom: .55cqw; }
+.composer {
+  bottom: 0;
+  height: 34.872cqw;
+  background-image: url("/landing/generated/app/composer.webp");
+}
+.draft {
+  position: absolute;
+  inset: 4.1cqw 5.39cqw auto;
+  padding: 2.56cqw;
+  height: 15.39cqw;
+  font: 400 4.103cqw/1.45 Inter, sans-serif;
+  color: #1a1a1a;
+  background: #f8f8f8;
+}
+.draft::after, .stream.writing::after {
+  content: "";
+  display: inline-block;
+  height: 1em;
+  width: 2px;
+  vertical-align: -.14em;
+  background: var(--green);
+}
+.composer i {
+  position: absolute;
+  width: 9.23cqw;
+  height: 9.23cqw;
+  right: 5.38cqw;
+  bottom: 5.13cqw;
+  border-radius: 40%;
+  box-shadow: 0 0 0 3px #0a986e;
+}
+.dispatch .overview p { max-width: min(40em, 70%); }
+.dispatch .tasks .steps { justify-content: start; }
+[data-routing] .route {
+  display: block;
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+}
+.route > svg path { stroke: #11bf91; stroke-width: 2px; stroke-linecap: round; }
+.carrier {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 16px 4px 4px;
+  border-radius: 50px;
+  font-size: 17px;
+  background: linear-gradient(110deg, #fff, #c6ffec);
+  box-shadow: 0 12px 22px #00423326, 0 2px 4px #003e3324, inset 0 0 0 2px #fff;
+}
+.tasks .screens { position: relative; }
+[data-routing] .arrival {
+  display: block;
+  position: absolute;
+  left: 36.2%;
+  width: 61.6%;
+  height: 7.7%;
+  top: 32.3%;
+  border-radius: 7px;
+  background: linear-gradient(100deg, #55ffd485, #b1ffe759);
+  box-shadow: inset 3px 0 #04a779;
+  transform-origin: left;
+}
+.arrival:last-child { top: 40%; }
+@media (max-width: 1100px) {
+  .assignments li { padding: 10px; gap: 7px; }
+  .assignments b { font-size: 11px; }
+  .assignments i { width: 28px; height: 28px; }
+  .assignments svg { width: 17px; height: 17px; }
+}
+@media (max-width: 760px) {
+  .brief { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; gap: 24px; }
+  .timber { grid-row: 2; grid-column: auto; padding-block: 5%; }
+  .glass { width: min(93%, 390px); }
+  .terrain, .timber::before { width: 208%; height: 135%; top: -18%; }
+  .assignments { width: min(100%, 430px); margin-inline: auto; }
+  .assignments li { font-size: clamp(12px, 3.55vw, 16px); }
+  .dispatch .overview :is(h2, p) { max-width: 85%; }
+  .carrier { padding: 3px; }
+  .carrier span { display: none; }
+  [data-routing] .arrival { left: 5.64%; top: 37.8%; width: 88.7%; height: 9.4%; }
+  .arrival:last-child { top: 47.2%; }
+}

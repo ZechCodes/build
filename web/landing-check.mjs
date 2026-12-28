@@ -76,6 +76,28 @@ async function showExample(group) {
   await group.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 
+async function checkDispatch() {
+  const { page, errors } = await open(390);
+  const control = page.getByRole("button", { name: "Pause morning example" });
+  await showExample(page.locator(".timber"));
+  await control.waitFor({ timeout: 2000 });
+  await control.press("Space");
+  const resume = page.getByRole("button", { name: "Resume morning example" });
+  await resume.waitFor();
+  const draft = page.locator(".draft");
+  const paused = await draft.textContent();
+  await page.waitForTimeout(240);
+  assert.equal(await draft.textContent(), paused);
+  await resume.press("Enter");
+  await page.waitForFunction(text => document.querySelector(".draft").textContent !== text, paused);
+  await showExample(page.locator(".tasks"));
+  await page.getByRole("button", { name: "Replay morning example" }).waitFor({ state: "attached" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator(".morning-control").waitFor({ state: "hidden" });
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function checkAutoplay() {
   const { page, errors } = await open(390);
   await page.clock.install();
@@ -135,7 +157,7 @@ async function checkFilm(width) {
   assert.equal(media[0], file + ".webp");
   assert.ok(media.includes(file + ".mp4"));
   assert.ok(await page.locator(".frames img").evaluate((img, file) => img.currentSrc.endsWith(file + ".webp"), file));
-  assert.ok(media.every(name => name === file + ".mp4" || name === file + ".webp" || name === "day.webp"));
+  assert.ok(media.every(name => name === file + ".mp4" || name === file + ".webp"));
   assert.ok(await video.evaluate(v => v.muted && v.loop && v.playsInline && v.videoWidth > 0));
   await checkLayout(page, width);
   await page.waitForFunction(() => document.querySelector("video").seekable.end(0) > 0);
@@ -172,7 +194,9 @@ async function checkPoster(mode) {
   }
   await page.locator("#privacy-summary summary").press("Enter");
   assert.ok(await page.locator("#privacy-summary p").first().isVisible());
-  assert.deepEqual(media, ["day-phone.webp", "day.webp"], mode);
+  await page.locator(".morning-control").waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".dispatch[data-playing]").count(), 0);
+  assert.deepEqual(media, ["day-phone.webp"], mode);
   assert.ok(await page.locator(".day button").isHidden());
   assert.deepEqual(errors, []);
   await page.close();
@@ -223,6 +247,7 @@ async function checkSignup() {
 
 try {
   await mkdir(output, { recursive: true });
+  await checkDispatch();
   await checkAutoplay();
   for (const width of widths) {
     console.log(`Checking ${width}px`);

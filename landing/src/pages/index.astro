@@ -2,6 +2,7 @@
 import "../styles/fonts.css";
 import "../styles/landing.css";
 import Sequence from "../components/Sequence.astro";
+import Morning from "../components/Morning.astro";
 import Scene from "../components/Scene.astro";
 import Day from "../components/Day.astro";
 import Capture from "../components/Capture.astro";
@@ -68,30 +69,17 @@ const repositoryTitle = "Build’s source code on GitHub";
         <Day />
       </section>
 
-      <section class="brief wrap" aria-labelledby="request">
-        <div>
-          <small>Morning</small>
-          <h2 id="request">One request.<br />Two agents.</h2>
-          <p>You’re building a hiking app. Ask your project agent to make maps work offline. It splits the work into tasks and assigns an agent to each one.</p>
-          <ol class="assignments">
-            <li><span>#208</span> Save maps for offline use <b>Codex</b></li>
-            <li><span>#209</span> Test in airplane mode <b>Claude Code</b></li>
-          </ol>
-        </div>
-        <div class="timber">
-          <img class="desk" src="/landing/generated/day.webp" width="1440" height="810" alt="" loading="lazy" />
-          <Capture name="project" alt="In Trailhead, you ask to let hikers save a map before they lose signal. The project agent assigns the map and the tests." />
-        </div>
-      </section>
-
-      <section class="overview wrap" aria-labelledby="tasks">
-        <h2 id="tasks">See who’s doing what.</h2>
-        <p>Follow both agents in Tasks. Search or filter by status, assignee or label. When a change is ready for review, it turns up in your Inbox.</p>
-        <Sequence name="tasks" legend="Watch task 208 move to review" frames={[
-          { name: "dashboard", label: "Working", alt: "Trailhead Tasks. Codex is saving map tiles and Claude Code is testing without Wi-Fi." },
-          { name: "dashboard-review", label: "Ready for review", alt: "Save maps for offline use is now in review. The Needs you count has gone up by one." },
-        ]} />
-      </section>
+      <div class="dispatch">
+        <Morning />
+        <section class="overview wrap" aria-labelledby="tasks">
+          <h2 id="tasks">See who’s doing what.</h2>
+          <p>Follow both agents in Tasks. Search or filter by status, assignee or label. When a change is ready for review, it turns up in your Inbox.</p>
+          <Sequence name="tasks" legend="Watch task 208 move to review" frames={[
+            { name: "dashboard", label: "Working", alt: "Trailhead Tasks. Codex is saving map tiles and Claude Code is testing without Wi-Fi." },
+            { name: "dashboard-review", label: "Ready for review", alt: "Save maps for offline use is now in review. The Needs you count has gone up by one." },
+          ]} />
+        </section>
+      </div>
 
       <section class="walk" aria-labelledby="away">
         <div class="landscape">

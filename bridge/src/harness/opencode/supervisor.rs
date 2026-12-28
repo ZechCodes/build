@@ -47,6 +47,16 @@ impl Lease {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn for_test(mut child: Child) -> Self {
+        let input = child.stdin.take().unwrap();
+        let output = child.stdout.take().unwrap();
+        Self {
+            input,
+            reaped: reap_after_output(child, output),
+        }
+    }
+
     pub(super) async fn shutdown(mut self) -> Result<(), Error> {
         drop(self.input);
         let result = self

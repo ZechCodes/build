@@ -23,10 +23,12 @@ use super::model::{AuthFacts, AuthMethod, AuthStatus};
 
 mod claude;
 mod codex;
+mod opencode;
 mod pi;
 
 pub use claude::CLAUDE_AUTH;
 pub use codex::CODEX_AUTH;
+pub(crate) use opencode::OPENCODE_AUTH;
 pub use pi::PI_AUTH;
 
 /// Why an observation found nothing it could stand behind. Its prior facts

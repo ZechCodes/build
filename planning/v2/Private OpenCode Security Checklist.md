@@ -22,3 +22,18 @@ cargo test --lib harness::opencode -- --ignored --nocapture --test-threads=1
 The fixtures create temporary homes, start only loopback fake providers and
 use a synthetic Build socket. Sharing session storage is exercised in these
 homes. The signed-in provider checks belong to #2064 and #2069.
+
+## Session adapter (#2062)
+
+| Control | Evidence |
+| --- | --- |
+| Resume admits the exact native ID and verifies the Build scope, root-session status and canonical checkout before adding MCP authority. The public model list and greeting remain withheld. | `live_restart_rejects_foreign_ids_and_preserves_one_mcp_call`, `saved_opencode_selection_roundtrips_without_a_public_offer`, `dynamic_catalog_has_an_additive_wire_shape_and_a_reserved_capability`. |
+| Delivery IDs remain separate from the native session ID. Inbox acknowledgments and repeated events leave receipt state unchanged until the exact persisted message appears. The coordinator periodically rechecks history and records uncertainty on unconfirmed exit. | `inbox_receipt_survives_lost_events_and_identical_followups` and the native restart fixture. |
+| The event stream has bounded frames and a bounded connection handshake. Parent events are accepted only for the bound session. Only verified child sessions are eligible for native permission handling. Tool details and provider error text stay out of diagnostics. | Parent filtering and frame limits in `opencode/worker.rs` and `opencode/events.rs`, the scoped transport fixtures above, and `distinguishes_auth_and_quota_without_repeating_provider_diagnostics`. |
+| Each private server and scoped MCP process ends with its Build agent. Temporary fixture homes contain synthetic provider and Build credentials. The full app fixture uses the ordinary frame handler, task store and scoped MCP socket. | `privately_registered_opencode_handles_build_chat` and the transport lifetime fixtures above. |
+
+Run the full-app fixture using the native binary and the documented Cargo gate.
+
+```text
+cargo test --test opencode_sessions -- --ignored --nocapture
+```

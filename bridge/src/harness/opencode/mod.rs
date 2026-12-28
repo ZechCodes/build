@@ -1,10 +1,15 @@
 //! Private OpenCode v2 transport. No harness or catalog is advertised here.
 
 mod catalog;
+mod chat;
 mod client;
+mod events;
 mod mcp;
+mod observations;
+mod session;
 #[doc(hidden)]
 pub mod supervisor;
+mod worker;
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -24,6 +29,12 @@ use mcp::{Binding, Mcp};
 
 pub use catalog::Catalog;
 pub use mcp::Binding as McpBinding;
+
+pub(super) fn open_session(
+    request: super::SessionOpenRequest,
+) -> Result<super::OpenedSession, super::HarnessError> {
+    session::OpenCodeSession::open(request)
+}
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(15);
@@ -49,14 +60,35 @@ pub enum Error {
     McpOverride,
     #[error("OpenCode did not connect to the scoped Build MCP server.")]
     Mcp,
-    #[error("OpenCode is waiting for a form response in this session.")]
+    #[error("OpenCode requested a form that Build cannot answer. The turn was stopped.")]
     FormPending,
     #[error("The OpenCode session is not owned by this transport.")]
     Session,
+    #[error("Choose an exact OpenCode provider/model ID.")]
+    ModelRequired,
+    #[error("OpenCode could not confirm that model and variant. Check the model and retry.")]
+    ModelRejected,
+    #[error(
+        "OpenCode has not discovered this model. Check the exact provider/model ID and retry."
+    )]
+    ModelUnavailable,
+    #[error("The OpenCode model does not offer this variant.")]
+    Variant,
+    #[error("Sign in to the selected OpenCode provider on this device and retry.")]
+    Auth,
+    #[error("The OpenCode session is still running. Stop it or wait before changing its model.")]
+    SessionBusy,
+    #[error("The OpenCode event stream could not reconnect. Start the agent again to resume its session.")]
+    Stream,
+    #[error("OpenCode did not confirm consumption of this message. Check the conversation before retrying.")]
+    InputUnconfirmed,
+    #[error("OpenCode refused this input. Check the model and session, then retry.")]
+    InputRejected,
 }
 
 pub struct OpenCode {
     client: Arc<Client>,
+    version: String,
     // The child owns a lease to the entire server tree. Dropping the bridge
     // end works on future cancellation, normal shutdown and bridge SIGKILL.
     child: supervisor::Lease,
@@ -154,9 +186,10 @@ impl OpenCode {
                 .map_err(|_| Error::TimedOut)?
                 .map_err(|_| Error::Startup)??;
         let client = Client::new(address, location, &password)?;
-        client.verify().await?;
+        let version = client.verify().await?;
         Ok(Self {
             client: Arc::new(client),
+            version,
             child,
             owned: Arc::default(),
             mcp: None,

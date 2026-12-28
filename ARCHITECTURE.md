@@ -7136,8 +7136,43 @@ model-specific variants and typed states. An empty initial snapshot and a
 timed-out discovery have separate outcomes. Providers can add models after
 initial activation, so absence is unresolved in the private catalog, even
 when the sanitizer discarded no rows. Publishing this distinction is part
-of the public catalog rollout. Harness registration and model publication
-belong to the later rollout.
+of the public catalog rollout. The catalog remains withheld from public clients.
+
+#### Private OpenCode sessions (#2062)
+
+The Linux session adapter starts the supervised transport and confirms an
+exact provider, model and variant through the private catalog and the session
+read-back. Model changes are frozen into queued turns and applied at native
+idle boundaries. Production greetings and model lists withhold OpenCode.
+On a bridge binary built with the testing feature, the internal fixture can
+submit the provider through the normal agent and thread RPCs by setting
+`BUILD_TEST_ENABLE_OPENCODE=1` and `BUILD_TEST_OPENCODE` to an absolute
+path to the native CLI.
+
+The native session ID is derived from the durable Build conversation and
+thread scope and the checkout. A resumed ID must match the expected ID, native
+location, parent status and Build binding metadata before the transport
+authorizes it. The deterministic ID covers a bridge restart before the roster
+has recorded the native session. Each delivery operation gets a stable,
+session-scoped prompt ID. The native inbox and persisted user messages remain
+separate. Build records consumption only after reading the matching message
+from history. The inbox can hold a prompt through a lost SSE connection. A
+reconnect starts with an authenticated subscription and rechecks durable
+history. Pending reconciliation is bounded and an unconfirmed exit is
+reported through Build's uncertain receipt state.
+
+SSE carries live text, tool lifecycle, compaction and retry activity.
+Execution notifications wake reconciliation. The session log supplies the
+terminal outcome, including the status of a manual compaction, and recovers
+activity and context after dropped events. Tool names and outcomes are
+shown without retaining tool arguments or output. Native diff counts point
+to Build's ordinary checkout Changes surface. OpenCode child sessions are
+observed through their verified parent relation. Ordinary permission
+requests follow the transport's one-time policy, and only the parent gets
+Build's MCP capability. The adapter cancels unsupported forms and reports
+the stopped turn. Provider error text stays private to OpenCode. Build
+reports typed authentication and limit failures and uses structured reset
+times when present.
 
 ### Messages to agents
 

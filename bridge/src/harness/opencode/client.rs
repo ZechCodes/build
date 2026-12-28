@@ -22,8 +22,8 @@ pub(super) struct Client {
 }
 
 #[derive(Deserialize)]
-struct Data<T> {
-    data: T,
+pub(super) struct Data<T> {
+    pub(super) data: T,
 }
 
 #[derive(Deserialize)]
@@ -50,6 +50,13 @@ struct Permission {
 }
 
 #[derive(Deserialize)]
+struct PendingForm {
+    id: String,
+    #[serde(rename = "sessionID")]
+    session_id: String,
+}
+
+#[derive(Deserialize)]
 struct Session {
     id: String,
 }
@@ -68,7 +75,6 @@ impl Client {
         let http = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(IO_TIMEOUT)
             .build()
             .map_err(|_| Error::Startup)?;
         let mut authorization = header::HeaderValue::from_str(&format!(
@@ -85,10 +91,11 @@ impl Client {
         })
     }
 
-    pub(super) async fn verify(&self) -> Result<(), Error> {
+    pub(super) async fn verify(&self) -> Result<String, Error> {
         let anonymous = self
             .http
             .get(self.url("/api/info"))
+            .timeout(IO_TIMEOUT)
             .send()
             .await
             .map_err(http_error)?;
@@ -105,7 +112,7 @@ impl Client {
         {
             return Err(Error::Unsupported);
         }
-        Ok(())
+        Ok(version.to_string())
     }
 
     pub(super) async fn discover(&self) -> Result<Catalog, Error> {
@@ -202,9 +209,18 @@ impl Client {
             // before our reply reaches OpenCode.
             status(response.status(), true)?;
         }
-        let forms: Data<Vec<serde::de::IgnoredAny>> =
-            self.read(&format!("/api/session/{session}/form")).await?;
+        let path = format!("/api/session/{session}/form");
+        let forms: Data<Vec<PendingForm>> = self.read(&path).await?;
         if !forms.data.is_empty() {
+            for form in forms.data {
+                if form.session_id != session || !valid_id(&form.id, "frm_") {
+                    return Err(Error::Request);
+                }
+                let response = self
+                    .send(Method::DELETE, &format!("{path}/{}", form.id), None)
+                    .await?;
+                status(response.status(), true)?;
+            }
             return Err(Error::FormPending);
         }
         Ok(())
@@ -223,6 +239,7 @@ impl Client {
         let mut request = self
             .http
             .request(method, self.url(path))
+            .timeout(IO_TIMEOUT)
             .header(header::AUTHORIZATION, self.authorization.clone());
         if let Some(body) = body {
             request = request.json(body);
@@ -235,6 +252,24 @@ impl Client {
         self.endpoint.port()
     }
 
+    pub(super) fn directory(&self) -> &str {
+        &self.directory
+    }
+
+    pub(super) async fn events(&self) -> Result<Response, Error> {
+        let request = self
+            .http
+            .get(self.url("/api/event"))
+            .header(header::AUTHORIZATION, self.authorization.clone())
+            .header(header::ACCEPT, "text/event-stream");
+        let response = tokio::time::timeout(IO_TIMEOUT, request.send())
+            .await
+            .map_err(|_| Error::TimedOut)?
+            .map_err(http_error)?;
+        status(response.status(), false)?;
+        Ok(response)
+    }
+
     fn url(&self, path: &str) -> Url {
         let mut url = format!("http://{}{path}", self.endpoint)
             .parse::<Url>()
@@ -245,7 +280,7 @@ impl Client {
     }
 }
 
-fn valid_id(id: &str, prefix: &str) -> bool {
+pub(super) fn valid_id(id: &str, prefix: &str) -> bool {
     id.strip_prefix(prefix).is_some_and(|suffix| {
         !suffix.is_empty()
             && suffix.len() <= 128
@@ -263,7 +298,7 @@ fn status(code: StatusCode, missing_is_settled: bool) -> Result<(), Error> {
     }
 }
 
-async fn decode<T: DeserializeOwned>(mut response: Response) -> Result<T, Error> {
+pub(super) async fn decode<T: DeserializeOwned>(mut response: Response) -> Result<T, Error> {
     status(response.status(), false)?;
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(http_error)? {

@@ -777,3 +777,108 @@ fn children(pid: u64) -> Vec<u64> {
         .map(|child| child.parse().unwrap())
         .collect()
 }
+
+#[tokio::test]
+#[ignore = "requires native OpenCode and the compiled build-bridge binary"]
+async fn live_restart_rejects_foreign_ids_and_preserves_one_mcp_call() {
+    use crate::harness::opencode::{
+        chat::{prompt_id, Model},
+        events::Events,
+    };
+    use crate::provider_recovery::RecoveryScope;
+
+    let paths = Paths::new();
+    let mut provider = Provider::start(&paths).await;
+    paths.configure(&provider.endpoint, false, false);
+    let (_daemon, mut actions) = synthetic_daemon(&paths).await;
+    let scope = RecoveryScope {
+        entity_id: "fixture-owner".into(),
+        agent_id: "fixture-agent".into(),
+        conversation_id: "fixture-build-conversation".into(),
+        thread_id: "fixture-thread".into(),
+    };
+    let model = Model {
+        provider: "fixture".into(),
+        id: "fast".into(),
+        variant: None,
+    };
+    let mut server = paths.launch().await;
+    server.attach_build_mcp(paths.binding()).await.unwrap();
+    let foreign = server.client.create_session().await.unwrap();
+    let id = server.verify_or_create(&scope, None, &model).await.unwrap();
+    let operation = "fixture-op-original";
+    let message_id = prompt_id(&id, operation);
+    let subscribed = Events::subscribe(&server.client).await.unwrap();
+    drop(subscribed);
+    assert!(!server.client.active(&id).await.unwrap());
+    let _subscribed = Events::subscribe(&server.client).await.unwrap();
+    let _permission = server.monitor_permissions(&id).unwrap();
+    server
+        .client
+        .start_input(
+            &id,
+            &message_id,
+            Some("fixture call Build"),
+            Some(operation),
+        )
+        .await
+        .unwrap();
+    assert_eq!(deadline(actions.recv()).await, Some(true));
+    assert!(provider.outcome().await.contains_mcp_result);
+    wait_until(async || !server.client.active(&id).await.unwrap()).await;
+    server.shutdown().await.unwrap();
+
+    let mut restarted = paths.launch().await;
+    restarted.attach_build_mcp(paths.binding()).await.unwrap();
+    assert_eq!(
+        restarted
+            .verify_or_create(&scope, Some(&foreign), &model)
+            .await,
+        Err(Error::Session)
+    );
+    assert_eq!(
+        restarted.monitor_permissions(&foreign).err(),
+        Some(Error::Session)
+    );
+    assert_eq!(
+        restarted
+            .verify_or_create(&scope, Some(&id), &model)
+            .await
+            .unwrap(),
+        id
+    );
+    let original = restarted
+        .client
+        .message(&id, &message_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original["metadata"]["buildOperation"], operation);
+    let variant = Model {
+        variant: Some("fixture-variant".into()),
+        ..model
+    };
+    restarted.client.set_model(&id, &variant).await.unwrap();
+    assert_eq!(
+        restarted.client.session(&id).await.unwrap().unwrap().model,
+        Some(variant)
+    );
+    let messages = restarted
+        .client
+        .messages_through(&id, &message_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| message["id"] == message_id)
+            .count(),
+        1
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(750), actions.recv())
+            .await
+            .is_err()
+    );
+    restarted.shutdown().await.unwrap();
+}

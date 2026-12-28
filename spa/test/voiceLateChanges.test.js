@@ -32,6 +32,11 @@ const CHANGES = {
     },
     made: ({ comments }) => comments, done: /^Sent review verdict for /u,
   },
+  "a verdict approved on screen": {
+    name: "submit_verdict", args: { task: "#7", revision: 1, verdict: "approve" }, method: "tasks.comment", permission: "ask",
+    server: () => CHANGES["a verdict"].server(), approve: () => press("#confirm-scrim [data-confirm-ok]"),
+    made: ({ comments }) => comments, done: /^Sent review verdict for /u,
+  },
   "a new task": {
     name: "create_task", args: { project: "Build Relay", title: "Water the plants" }, method: "tasks.file",
     server() {
@@ -50,7 +55,7 @@ const CHANGES = {
 async function started(kind, { transport, server = CHANGES[kind].server(), slowMethod = CHANGES[kind].method, isHeld } = {}) {
   const change = CHANGES[kind];
   voiceSettings().permissions.create = "always";
-  voiceSettings().permissions.verdict = "always";
+  voiceSettings().permissions.verdict = change.permission ?? "always";
   const slow = slowly(server.operations[slowMethod], isHeld ?? change.writes);
   const call = await voiceOn(server, { transport });
   if (change.first) await call.thenUserSpeaks(...change.first);
@@ -58,6 +63,7 @@ async function started(kind, { transport, server = CHANGES[kind].server(), slowM
   server.operations[slowMethod] = slow.answer;
   const tools = timedTools(call.handler);
   const answer = tools.call(change.name, change.args, call.heard());
+  if (slowMethod === change.method) await change.approve?.();
   const again = () => tools.again(change.name, change.args, call.heard());
   return { ...change, again, answer, server, slow, tools };
 }

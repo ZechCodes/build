@@ -25,6 +25,9 @@ const repeated = (first) => first.status === "unknown"
   ? { status: "unknown", repeated: true, note: REPEATED.unknown }
   : { status: "already_done", repeated: true, first_result: first, note: REPEATED.done };
 
+/** A plan with `differs` answers for itself when the first try had other content. */
+const isOther = (first, { content, differs }) => Boolean(differs) && content !== first.content;
+
 function createRequest() {
   const changes = new Map();
   const changing = new Set();
@@ -33,13 +36,13 @@ function createRequest() {
   const asked = new Set();
   const outcomes = [];
 
-  function start(key, run, call) {
+  function start(key, run, call, content) {
     const attempt = run().then((value) => {
       if (value.error) changes.delete(key);
       else outcomes.push(value.status);
       return value;
     }, (error) => { changes.delete(key); throw error; }).finally(() => changing.delete(attempt));
-    changes.set(key, { attempt, call });
+    changes.set(key, { attempt, call, content });
     changing.add(attempt);
     return attempt;
   }
@@ -55,17 +58,18 @@ function createRequest() {
     /** Make a change unless this request already made it. `parts` are the tool,
      * what it acts on and its content. A try that failed can be made again. While
      * `call` waits for the first try, it stands or falls with that one. */
-    async change(parts, run, call) {
+    async change(parts, run, call, plan = {}) {
       const key = JSON.stringify(parts.map(folded));
       for (;;) {
         const first = changes.get(key);
         if (first) {
-          call.repeats(first.call);
+          const other = isOther(first, plan);
+          call.repeats(other ? null : first.call);
           const value = await first.attempt.catch(() => ({ error: "failed" }));
-          if (!value.error) return repeated(value);
+          if (!value.error) return other ? plan.differs(first.content, value) : repeated(value);
           call.repeats(null);
         } else if (changes.size < REQUEST_LIMITS.changes) {
-          return start(key, run, call);
+          return start(key, run, call, plan.content);
         } else if (changing.size) {
           await Promise.race([...changing].map((attempt) => attempt.catch(() => {})));
         } else {

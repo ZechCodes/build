@@ -197,7 +197,9 @@ export const ACTION_TOOL_PLANS = {
     return row ? {
       title: `Submit review verdict · ${reviewVerdictLabel(args.verdict)}`, target: row.qualified,
       detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
-      change: [row.key, args.revision],
+      change: [row.key, args.revision], content: args.verdict,
+      differs: (first, { status }) => refused(status === "unknown" ? "review_other_verdict_unknown" : "review_other_verdict_sent",
+        { first: reviewVerdictLabel(first), asked: reviewVerdictLabel(args.verdict) }),
       confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account, directory.confirm),
       execute: (commit) => directVerdict({ target: row.target, args, lifetime, account, commit,
         read: () => readVerdict(row.target, args.revision, lifetime, commit),

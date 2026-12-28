@@ -545,6 +545,8 @@ and check the pending set before answering. `tasks.comment` has no ACK receipt h
 inspect the timeline or review state without resubmitting.
 
 One spoken request can send one verdict per review revision. A refusal that sent nothing can be corrected.
+If voice tries a different verdict in the same request, Build names the first verdict and its outcome
+and says that the second verdict was unsent.
 An Always verdict is sent directly on the current connection. The final check reads the draft's saved
 submission, if any, and refuses a new verdict while that submission is still pending. If disconnected
 before sending, say that the verdict was unsent. If the reply was lost, report an unknown outcome

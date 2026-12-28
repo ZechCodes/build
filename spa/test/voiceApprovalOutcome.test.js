@@ -121,12 +121,23 @@ it("sends a prompted Always verdict straight to its exact revision with only the
 it.each([
   ["reworded after a successful send", null, { summary: "Looks good." }, "verdict_sent", "already_done"],
   ["reworded after a lost reply", { uncertain: true }, { summary: "Approved as asked." }, "unknown", "unknown"],
-  ["opposite after a lost reply", { uncertain: true }, { verdict: "request_changes" }, "unknown", "unknown"],
 ])("sends only one verdict in a spoken request when the repeat is %s", async (_, loss, repeat, firstStatus, repeatStatus) => {
   if (loss) bridge.rpc.mockRejectedValueOnce(Object.assign(new Error("Connection dropped"), loss));
   const { run } = always();
   await expect(run(sayVerdict({ summary: "Good." }))).resolves.toMatchObject({ status: firstStatus });
   await expect(run(sayVerdict(repeat))).resolves.toMatchObject({ status: repeatStatus, repeated: true });
+  expect(bridge.rpc).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["was sent", null, "verdict_sent", "review_other_verdict_sent"],
+  ["has an unknown outcome", { uncertain: true }, "unknown", "review_other_verdict_unknown"],
+])("says a different verdict was not sent when the first one %s", async (_, loss, firstStatus, error) => {
+  if (loss) bridge.rpc.mockRejectedValueOnce(Object.assign(new Error("Connection dropped"), loss));
+  const { run } = always();
+  await expect(run(verdict)).resolves.toMatchObject({ status: firstStatus });
+  const second = await run(sayVerdict({ verdict: "reject", summary: "Too slow." }));
+  expect(second).toEqual({ error, hint: expect.stringMatching(/"Approve".*"Reject" was not sent/u) });
   expect(bridge.rpc).toHaveBeenCalledOnce();
 });
 

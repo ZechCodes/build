@@ -2089,13 +2089,71 @@ and device a task was filed in as `filed_in`, and says when a task was filed
 without a description. A saved draft or an unknown result
 names them as `project` and `device`, because nothing is known to be filed.
 
+`change_task_status` moves one `task`, or every task of a project that fits a
+`status` and an `agent`. The model gives only that description.
+`statusChange.js` works out the tasks, so the model can't add one. A number or
+title without a project means the project on screen, or the user's only one.
+Otherwise the user is asked which project, and also when another project has a
+task of that title. The names in `resolve.js` are matched more loosely than a
+change allows, so `taskWords.js` works out what the words for one task can mean:
+a number, a project's whole name and a number, a task's whole title, or words
+such as "this task" that only point. The whole value has to read one of these
+ways. No word is ever taken out of it to make it fit, because what is left could
+be another task's name. `oneTask.js` collects the tasks that all these readings
+lead to. One is changed, several are a question, and near names are only
+offered. The task on screen is collected in the same way, so "open task" is a
+question while another task is called "Open". A number alone is only ever a
+task's number, never a title. A number after a "#" binds, wherever it stands:
+no task of another number is taken, whichever way it was found. Every project
+that the words can mean has its list read, and nothing is changed while one of
+them can't be. Only a separate `project` rules the others out. Whatever was said
+of the task must still be true when it is sent. Voice looks through the
+tasks of 120 projects at once, among them the one on screen and the one that was
+named. With more projects than that, a title needs its project. The app then
+reads that project's whole list from its device (`wholeTaskList.js`), because
+the cached list may be old or hold only some of the tasks. When that read fails,
+nothing is changed.
+
+All parts of a description are needed (`project` may be left out with a single
+agent), because one left out would fit more tasks than the user meant. A model
+whose user really named none says `unfinished` or `anyone`. Under Ask one dialog
+lists every task with its status now. `taskMoves.js` decides for each task, just
+before it is sent, whether it may still be sent.
+
+The set of tasks is fixed once the list was read. When that is over two seconds
+old, and always after an approval, each task is read again on its own
+(`tasks.lookup`, or `tasks.get` on an older bridge) and sent straight after. A
+task is left alone when it can't be read within two seconds, when it no longer
+fits what the user said, when it was found by a title it no longer has, or when
+it was approved and its title or status is no longer the one shown. Tasks go
+through the board's own move (`taskStatusMove.js`), four at a time. The request
+remembers every task it has sent to a status, so a repeated or overlapping call
+sends only the others. That call counts a task it waits for as sent, so running
+out of time never reads as nothing done. Neither does a call with the same
+arguments that runs out of time before it found its task. One with an unknown
+outcome is tried again only when the user asks again.
+
+The answer counts tasks as `changed`, `already_there`, `failed` and `unknown`,
+and names the last two first when there isn't room for all. Tasks are named only
+where voice may look things up without asking, and while their device is shared.
+Otherwise the answer has counts and general reasons, and never the bridge's own
+words, which may hold a title. An answer can wait for its room or for other
+calls, so which of the two the model gets is settled when it is delivered
+(`delivery.js`). A refusal's reason goes the same way: once a device it is about
+isn't shared any more, the model hears the same error with a general reason,
+which names no agent, project or device. `changed` needs the bridge's answer to show the new status. An
+older bridge reopens a closed task first: the move goes on only when its answer
+has the task's status and shows it open, and the answer still says it was
+reopened when the move then fails. "This task" follows the rule for the open
+project (`open_task_changed`), and "it" never means the task on screen.
+
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
 the start moves only once 500 ms of new speech has been heard, counting pauses
 shorter than 500 ms as part of it. Until then the older start stands, so a single
 noise after a page change cannot make the new page look like the one that was
 meant. A push-to-talk press moves nothing by itself either: once real speech
-follows it, the start is the press. `openHistory.js` remembers which chat and
-project were open when.
+follows it, the start is the press. `openHistory.js` remembers which chat,
+project and task were open when.
 
 A model can repeat a call without end, so `requestLimits.js` bounds what one
 request may do (`REQUEST_LIMITS`). A request lasts from the user speaking (500 ms
@@ -2111,8 +2169,8 @@ allows:
   makes together are one try, and one that works starts the count again.
   Declining, Hold and an interruption don't count, nor does the first time the
   user has to settle something, such as which of two names was meant.
-- Each change once. `create_task`, `send_instruction`, `answer_request` and
-  `submit_verdict` with the same target and content, ignoring case, blanks and
+- Each change once. `create_task`, `change_task_status`, `send_instruction`,
+  `answer_request` and `submit_verdict` with the same target and content, ignoring case, blanks and
   invisible characters, get `already_done` and the first result, or `unknown` if
   the first outcome is unknown. A repeat counts as a refusal. A change that
   failed can be tried again.

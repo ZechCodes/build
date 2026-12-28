@@ -16,9 +16,7 @@ import { verbCall } from "./inboxDevices.js";
 import { inboxRowOptions, presetOf } from "./inboxRowOptions.js";
 import { onLevelPicked, pickLevel, shownLevel } from "./levelChanges.js";
 import { presetUntil } from "./snooze.js";
-import { captureTaskAction, dispatchTaskAction } from "./taskActionDispatch.js";
-import { writeTaskStatus } from "./trackerBoardModel.js";
-import { readTasksRecord } from "./trackerCache.js";
+import { moveCachedTask, sendTaskAction } from "./taskStatusMove.js";
 
 const SNOOZE_METHOD = "inbox.snooze";
 const COMPLETE_CHAT_METHOD = "inbox.completeChat";
@@ -37,19 +35,9 @@ const COMPLETE_WORDS = Object.freeze({ doing: "mark this chat done", failure: "C
 /** One task verb: sent on the row's own device, its full answer cached. The
  *  device's call fences the write (core/deviceContexts.js). Fencing the capture
  *  too would make the cache refuse the verb's own answer as an older read. */
-async function sendTaskVerb(row, words, send) {
-  const task = { id: row.taskId, number: row.number };
-  const owner = captureTaskAction({ deviceId: row.deviceId, projectId: row.projectId, taskId: row.taskId,
-    callRpc: verbCall(row, words.doing), task });
-  await send((method, params) => dispatchTaskAction(owner, method, params));
-}
+const sendTaskVerb = (row, words, send) => sendTaskAction(row, verbCall(row, words.doing), send);
 
-async function moveTask(row, status) {
-  const { tasks = [], columns } = await readTasksRecord(row.deviceId, row.projectId) || {};
-  const task = tasks.find(({ id }) => id === row.taskId);
-  if (!task) throw new Error("This task is no longer on this device.");
-  await sendTaskVerb(row, MOVE_WORDS, (call) => writeTaskStatus(call, task, status, columns));
-}
+const moveTask = (row, status) => moveCachedTask(row, status, verbCall(row, MOVE_WORDS.doing));
 
 const taskVerb = (words, method, paramsOf = () => ({})) => ({
   words,

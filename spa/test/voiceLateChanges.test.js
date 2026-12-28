@@ -19,6 +19,20 @@ const heardRequest = { args: { request: "#7", text: "Three." }, first: ["list_re
 /** What each change needs, the request of the bridge that makes it, and what
  * the page says when its reply does come. */
 const CHANGES = {
+  "a change of status": {
+    name: "change_task_status", args: { task: "#7", to: "In review" }, method: "tasks.update",
+    server() {
+      const server = taskBridge(waitingTask(7, "Retry uploads", []));
+      server.moves = [];
+      server.operations["tasks.list"] = async () => ({ tasks: [...server.tasks.values()].map(({ task }) => structuredClone(task)), next_cursor: null });
+      server.operations["tasks.update"] = async ({ task_id: id, status }) => {
+        server.moves.push(status);
+        return { task: { ...structuredClone(server.tasks.get(id).task), status } };
+      };
+      return server;
+    },
+    made: ({ moves }) => moves, done: /^Changed 1 task to In review/u,
+  },
   "an answer to an alert": { ...heardRequest, name: "answer_request", method: "alerts.answer",
     server: () => taskBridge(asking()), made: ({ answers }) => answers, done: /^Replied to /u },
   "an answer on an older bridge": { ...heardRequest, name: "answer_request", method: "tasks.comment",
@@ -55,6 +69,7 @@ const CHANGES = {
 async function started(kind, { transport, server = CHANGES[kind].server(), slowMethod = CHANGES[kind].method, isHeld } = {}) {
   const change = CHANGES[kind];
   voiceSettings().permissions.create = "always";
+  voiceSettings().permissions.status = "always";
   voiceSettings().permissions.verdict = change.permission ?? "always";
   const slow = slowly(server.operations[slowMethod], isHeld ?? change.writes);
   const call = await voiceOn(server, { transport });
@@ -114,7 +129,7 @@ it.each(kinds)("tells the model %s was made when it is withdrawn too late", asyn
   slow.release();
   const outcome = await answer;
   expect(outcome).not.toHaveProperty("error");
-  expect(outcome.status).toMatch(/^(?:answered|filed|sent|verdict_sent)$/u);
+  expect(outcome.status).toMatch(/^(?:answered|filed|sent|status_changed|verdict_sent)$/u);
   expect(made(server)).toHaveLength(1);
   await vi.waitFor(() => expect(notices()).toEqual([expect.stringMatching(done)]));
 });

@@ -191,6 +191,9 @@ export function nearNames(rows, value) {
     .slice(0, MOST_NEAR).map(({ row }) => row);
 }
 
+/** Whether `value` is an ID that voice was given, and not a name. */
+export const isIssued = (value, ids) => ids.issued(folded(value));
+
 const POINTING = /^(?:the )?(?:this|current|open|currently open)(?: (\p{L}+))?$/u;
 
 /** The kinds that "this project" or "the current one" can mean, and none for a name. */
@@ -243,6 +246,7 @@ const nextStep = Object.freeze({
   no_exact_match: (noun) => `No ${noun} has that name. Ask which ${noun} they mean, by name.`,
   ambiguous: (noun) => `More than one matches. Ask which ${noun} they mean, by name and place, then use the ID of that choice.`,
   incomplete: (noun) => `Build has not loaded every ${noun} yet. Ask which ${noun} they mean, by name.`,
+  task_not_in_open_project: () => "That task is not in the project open on screen, so nothing was changed. Ask which project it is in, by name.",
   request_unavailable: () => "That task has no open request Build can use.",
   request_not_read: () => "Build could not read what that task is asking just now.",
   request_changed: () => "Nothing was done, because the user has not heard what that task is asking now. Read the request to them, then wait for their answer.",

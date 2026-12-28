@@ -26,9 +26,10 @@ function environmentRow(row, device) {
 }
 
 const worker = (deviceId, projectId, id) => JSON.stringify([deviceId, projectId, id]);
-const assigneeOf = ({ project, task: { assignee } }) => assignee
+/** Who has a task, to compare with `workersOf` an agent. */
+export const assigneeOf = ({ project, task: { assignee } }) => assignee
   && worker(project.deviceId, project.id, assignee.agent_id ?? assignee.kind);
-const workersOf = ({ target }) => [target.agentId, target.projectAgent && "project_agent"].filter(Boolean)
+export const workersOf = ({ target }) => [target.agentId, target.projectAgent && "project_agent"].filter(Boolean)
   .map((id) => worker(target.deviceId, target.projectId, id));
 
 /** Unfinished tasks by who has them, started ones first. */
@@ -100,7 +101,7 @@ export function placedRows(sources, { devices, projects, environments, taskLists
     [taskConversationKey({ projectKey: entry.project.projectKey, taskId: entry.task.id }), entry]));
   const tasks = toldApart(sources.tasks.map(placed).map((row) => {
     const entry = rawTasks.get(row.key);
-    return { ...row, waiting: asking(row.target) ?? asksInTask(entry), assignee: workers.get(assigneeOf(entry)),
+    return { ...row, waiting: asking(row.target) ?? asksInTask(entry), holder: assigneeOf(entry), assignee: workers.get(assigneeOf(entry)),
       qualified: joined(taskTitle(row), row.project, row.device) };
   }));
   return { agents, tasks, environments: environmentRows, devices: devices.map(deviceRow),

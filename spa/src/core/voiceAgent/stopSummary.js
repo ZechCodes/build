@@ -3,6 +3,7 @@ import { REQUEST_LIMITS } from "./requestLimits.js";
 const DOING = [
   { statuses: ["filed"], verb: "filing", one: "task", many: "tasks" },
   { statuses: ["draft_saved"], verb: "saving", one: "task draft", many: "task drafts" },
+  { statuses: ["status_changed"], verb: "making", one: "status change", many: "status changes" },
   { statuses: ["delivered", "queued"], verb: "sending", one: "message", many: "messages" },
   { statuses: ["answered"], verb: "answering", one: "request", many: "requests" },
   { statuses: ["verdict_queued", "verdict_sent"], verb: "submitting", one: "review", many: "reviews" },

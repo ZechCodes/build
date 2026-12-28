@@ -30,10 +30,19 @@ const POINTED_AT = Object.freeze({
 const pointedAt = Object.entries(POINTED_AT);
 const projectKeyOf = ({ deviceId, projectId }) => projectId ? deviceKey(deviceId, projectId) : null;
 
+/** "This task" is told apart only for a change. Reading another task is harmless. */
+const openTaskKey = ({ deviceId, projectId, taskId } = App.route ?? {}) => taskId ? JSON.stringify([deviceId, projectId, taskId]) : null;
+
 const deviceOf = (row) => row.deviceId ?? row.target?.deviceId;
 
 export function voiceDevices(settings) {
   return App.devices.filter(({ id }) => settings.shareAcrossDevices || id === settings.provider?.deviceId);
+}
+
+/** Whether voice may still use what it was told of all these devices. */
+export function sharesDevices(ids, settings) {
+  const shared = new Set(voiceDevices(settings).map(({ id }) => id));
+  return ids.every((id) => shared.has(id));
 }
 
 export function voiceDeviceName(id) {
@@ -71,6 +80,15 @@ function observed(feed, id, kinds) {
   return kinds.every((kind) => feed.devices?.[id]?.listKnowledge?.[kind]?.present === true);
 }
 
+/** The projects whose tasks are read. The one on screen and the one that is
+ * needed `first` are always among them. */
+function projectsToRead(projects, first) {
+  if (projects.length <= PROJECT_LIMIT) return projects;
+  const wanted = [first, App.route].filter(Boolean).map(projectKeyOf);
+  const isWanted = ({ deviceId, id }) => wanted.includes(projectKeyOf({ deviceId, projectId: id }));
+  return [...projects.filter(isWanted), ...projects.filter((project) => !isWanted(project))].slice(0, PROJECT_LIMIT);
+}
+
 async function projectTaskLists(projects, ids) {
   return (await fromDevices(ids, async (id) => {
     const rows = [];
@@ -98,7 +116,8 @@ export function createVoiceContext() {
   let feed = {};
   let revision = 1;
   let route = App.route;
-  const histories = pointedAt.map(([kind, { openKey }]) => [kind, createOpenHistory(openKey)]);
+  const histories = [...pointedAt.map(([kind, { openKey }]) => [kind, createOpenHistory(openKey)]),
+    ["tasks", createOpenHistory(() => openTaskKey())]];
   const moved = () => { revision += 1; route = App.route; histories.forEach(([, history]) => history.note()); };
   const stopFeed = subscribeFeed((value) => { feed = value; });
   const stopView = App.viewingContext.subscribe(moved);
@@ -113,22 +132,25 @@ export function createVoiceContext() {
   // new route as soon as it has said that it will.
   const stopNavigation = onNavigationCommitted(() => queueMicrotask(currentRevision));
 
-  async function directory(settings, { tasks = false } = {}) {
+  async function directory(settings, { tasks = false, first } = {}) {
     const devices = voiceDevices(settings).map(({ id }) => ({ id, name: voiceDeviceName(id) }));
     const ids = devices.map(({ id }) => id);
     const scoped = scopeFeed(feed, ids);
     const projects = scoped.projects.filter((project) => !projectIsArchived(project));
     const catalog = navigationCatalog(scoped, { devices: voiceDevices(settings), route: App.route });
     const [taskLists, environmentLists, alerts] = await Promise.all([
-      tasks ? projectTaskLists(projects.slice(0, PROJECT_LIMIT), ids) : [], fromDevices(ids, listEnvironments), alertsFor(ids)]);
+      tasks ? projectTaskLists(projectsToRead(projects, first), ids) : [], fromDevices(ids, listEnvironments), alertsFor(ids)]);
     const { uncachedProjects, ...rows } = globalSearchSources({ feed: scoped, catalog, taskLists });
     const environments = environmentLists.flatMap((list) => list.rows);
+    const pastLimit = Math.max(0, projects.length - PROJECT_LIMIT);
     return {
       devices, taskLists, alerts,
       hidden: devices.length < App.devices.length && `The user's settings let voice see only ${devices.map(({ name }) => name).join(", ") || "no device"}.`,
       sources: placedRows(rows, { devices, projects: scoped.projects, environments, taskLists, asking: alerts.asking }),
       unloaded: unloadedDevices(scoped, devices, environmentLists),
-      projectsWithoutTasks: tasks ? uncachedProjects + Math.max(0, projects.length - PROJECT_LIMIT) : projects.length,
+      projectsWithoutTasks: tasks ? uncachedProjects + pastLimit : projects.length,
+      /** Whether there are projects whose tasks voice never looks at together with the others'. */
+      holdsEveryProject: pastLimit === 0,
     };
   }
 
@@ -172,6 +194,19 @@ export function openWhileSpeaking(sources, openSince) {
   }
   return { open, unsure };
 }
+
+/** The user's only project, which is the one they mean without naming it. There
+ * is none when Build knows, or may not know, of another one. */
+export function onlyProject({ sources, hidden, unloaded }, { projects: { keys } }) {
+  const [project, ...others] = sources.projects.filter(({ target }) => !target.archived);
+  const mayBeOther = others.length > 0 || hidden || unloaded.projects.length > 0;
+  return project && !mayBeOther && keys.every((key) => key === projectKeyOf(project.target)) ? project : null;
+}
+
+/** The tasks "this task" could mean once another was opened while the user
+ * spoke, and otherwise nothing. */
+export const tasksOpenWhileSpeaking = (sources, { tasks: { changed, keys } }) =>
+  changed ? sources.tasks.filter(({ target }) => keys.includes(openTaskKey(target))) : null;
 
 /** What the model hears when it cannot be told which one is meant. */
 function unsureContext(unsure, describe) {

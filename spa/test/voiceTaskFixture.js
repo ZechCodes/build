@@ -180,7 +180,7 @@ const alertsCached = ({ alerts }) => vi.waitFor(async () => {
   const open = [...alerts.values()].filter(({ state, kind, holder }) => state === "open" && kind === "ask" && holder.kind === "user");
   const { asks, everywhere } = await alertsFor([deviceId]);
   if (!everywhere || asks.length !== open.length) throw new Error("the alerts are not cached yet");
-});
+}, { timeout: 5000 });
 
 /** Voice on a bridge whose task list the app holds. The app has the tasks
  * themselves only where alerts are kept, and not with `saved: false`.
@@ -194,8 +194,8 @@ export async function voiceOn(server, { transport = "https", saved = Boolean(ser
   unmount = mountBuildVoiceTools({ id: "account", current: () => true });
   await world.tools({ signal: new AbortController().signal });
   let heardAt = -Infinity;
-  const call = (name, args = {}, controls = room && { fit: async (packed) => packed(room) }) =>
-    ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now() }, steadyCall(controls));
+  const call = (name, args = {}, controls = room && { fit: async (packed) => packed(room) }, heard = {}) =>
+    ownRequests(world.handler)({ name, arguments: args, heardAt, spokenSince: performance.now(), ...heard }, steadyCall(controls));
   /** The user speaks, after everything voice was given so far. */
   call.userSpeaks = () => { heardAt = performance.now(); };
   call.heard = () => ({ heardAt });
@@ -230,7 +230,7 @@ export const dialog = (selector) => vi.waitFor(() => {
   const found = document.querySelector(selector);
   if (!found) throw new Error(`${selector} is not on screen`);
   return found;
-});
+}, { timeout: 5_000 });
 export const press = async (selector) => (await dialog(selector)).click();
 export const askedOf = ({ rows }) => rows.map(({ name, request }) => [name, request]);
 

@@ -1,19 +1,25 @@
+import { sharesDevices } from "./context.js";
+import { delivered, isNamed, namedAnswer } from "./delivery.js";
 import { watchLateChange } from "./lateChange.js";
-import { onItsOwn } from "./listAnswers.js";
+import { SHORT_BYTES, onItsOwn } from "./listAnswers.js";
 import { voiceToolOnlyReads } from "./permissionRows.js";
 import { refused } from "./refusals.js";
 import { parseVoiceArguments, voiceToolUsage } from "./toolDefinitions.js";
 
 const refusal = (error) => ({ error });
 /** Names go to the model only where it may look things up without asking. A
- * plan's `packed` refuses with as many of them as there is room for. */
-async function refusalOf(plan, gate, fit = onItsOwn) {
-  if (!plan?.choices) return plan || refusal("unavailable");
-  const { choices, onShared, ...answer } = plan.packed ? await fit(plan.packed) : plan;
-  if (!choices.length) return answer;
+ * plan's `packed` refuses with as many of them as there is room for, and `from`
+ * are the devices they came from, for when the answer is delivered. */
+async function refusalFrom(plan, gate, fit = onItsOwn) {
+  const { choices = [], onShared, from = [], ...answer } = plan.packed ? await fit(plan.packed) : plan;
+  const withoutChoices = namedAnswer(answer, () => answer, from);
+  if (!choices.length) return withoutChoices;
   const shared = await gate.dispatch("get_context", () => { onShared?.(); return choices; });
-  return shared.status === "ran" ? { ...answer, choices: shared.value } : answer;
+  return shared.status === "ran" ? namedAnswer({ ...answer, choices: shared.value }, () => answer, from) : withoutChoices;
 }
+
+/** A plan that can't be carried out, as an answer. */
+const refusalOf = (plan, ...rest) => isNamed(plan) ? plan : refusalFrom(plan ?? refusal("unavailable"), ...rest);
 
 /** What the user approves of a lookup: the words they read, and the exact thing. */
 const APPROVED = ["title", "target", "identity"];
@@ -28,12 +34,14 @@ async function lookupNow(plan, planNow) {
   return same ? latest.execute : refusal("stale");
 }
 
+/** A plan's `executeApproved` is for one that has to look again first, because
+ * the user may have taken a while. */
 async function chooseExecution({ call, plan, planNow, permission, asks, preview, owned, commit }) {
   if (asks && plan.confirm) return plan.confirm(commit, permission.revision);
   if (!asks) return plan.execute;
   const approved = await preview(plan, { ...owned, policyRevision: permission.revision });
   if (approved !== true) return refusal(approved === false ? "declined" : "stale");
-  return voiceToolOnlyReads(call.name) ? lookupNow(plan, planNow) : plan.execute;
+  return voiceToolOnlyReads(call.name) ? lookupNow(plan, planNow) : plan.executeApproved ?? plan.execute;
 }
 
 async function selectExecution({ call, gate, permission, asks, owned, ...rest }) {
@@ -67,6 +75,32 @@ function unfounded(call) {
 const needsScreen = (call, permission) =>
   permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
 
+/** Changes of several things, each of which may have been sent for a call that
+ * asked for the same. */
+const IN_PIECES = new Set(["change_task_status"]);
+
+/** Joins the calls for the same, before anything is read for this one, as its
+ * time can run out meanwhile. */
+function joinAlike({ name, request }, args, owned) {
+  if (IN_PIECES.has(name)) request.alike([name, ...Object.entries(args).toSorted().flat()], owned);
+}
+
+/** Tells a repeat how the change ended before this call's answer waits for its
+ * room, because that room waits for the repeat. */
+const tellingFit = (tell, fit = onItsOwn) => (packed) => {
+  const ended = packed(SHORT_BYTES);
+  if (!ended.error) tell(ended);
+  return fit(packed);
+};
+
+/** What an answer may name now, decided from one read of the settings. Only they
+ * count: an answer can wait on after its own call is over. */
+const tellingRules = (gate) => async (from) => {
+  const { settings, choice } = await gate.check("get_context");
+  const places = Boolean(settings) && sharesDevices(from, settings);
+  return { places, names: places && choice === "always" };
+};
+
 /** A plan's `change` identifies the effect within a spoken request. A repeat is
  * answered before anything is shown or sent again. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, reportLate, revision, definitions }) {
@@ -77,16 +111,19 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
     const held = revision();
     const current = () => lifetime.isCurrent() && revision() === held;
-    const owned = { ...lifetime, current, revision: held, spokenSince: call.spokenSince, heardAt: call.heardAt };
+    const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt };
     const gate = policy(current);
+    const mayTell = tellingRules(policy());
+    joinAlike(call, args, owned);
     const initial = await gate.check(call.name);
     if (!allowed(initial)) return refusal("denied");
     const planNow = () => prepare(call.name, args, initial.settings, owned);
     const plan = await planNow();
     if (!current()) return refusal("stale");
-    if (!plan?.execute && !plan?.confirm) return refusalOf(plan, gate, owned.fit);
-    const execute = () => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned });
-    return plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute();
+    if (!plan?.execute && !plan?.confirm) return delivered(await refusalOf(plan, gate, owned.fit), mayTell);
+    const execute = (tell) => executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned,
+      fit: tell ? tellingFit(tell, owned.fit) : owned.fit });
+    return delivered(await (plan.change ? call.request.change([call.name, ...plan.change], execute, lifetime, plan) : execute()), mayTell);
   };
 }
 
@@ -100,7 +137,7 @@ function tellPage({ plan, outcome, asked, takeBack, report, owned }) {
   if (outcome.status || (outcome.error && (asked || unheard))) report(plan, outcome);
 }
 
-async function executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned }) {
+async function executePlan({ call, gate, plan, planNow, initial, preview, report, reportLate, owned, fit }) {
   const permission = await gate.check(call.name);
   if (!allowed(permission) || permission.revision !== initial.revision) return refusal("stale");
   const approval = permission.choice === "ask" ? permission.revision : undefined;
@@ -113,7 +150,7 @@ async function executePlan({ call, gate, plan, planNow, initial, preview, report
   const execute = await selectExecution({ call, gate, plan, planNow, permission, asks, preview, owned, commit });
   if (typeof execute !== "function") return execute || refusal("cancelled");
   const stopWatching = watchLateChange(owned, () => reportLate(plan));
-  const outcome = await runExecution(execute, commit, owned.fit);
+  const outcome = await runExecution(execute, commit, fit);
   tellPage({ plan, outcome, asked: asks, takeBack: stopWatching(), report, owned });
   return outcome;
 }

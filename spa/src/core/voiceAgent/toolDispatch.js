@@ -27,6 +27,7 @@ function callControls(lifetime, { isLive, isHeld, onApproved, room }, remainingM
   const isCurrent = () => isLive() && !isHeld() && !signal.aborted && budget.current();
   let sent = false;
   let firstWasSent = () => false;
+  const shared = new Set();
   /** Waiting for someone else takes nothing from the time this call has. */
   async function paused(wait) {
     budget.pause();
@@ -38,10 +39,15 @@ function callControls(lifetime, { isLive, isHeld, onApproved, room }, remainingM
     /** Build has sent the change this call is for, so it may go through whatever
      * becomes of the call. */
     sent() { sent = true; },
-    wasSent: () => sent || firstWasSent(),
+    /** Whether it did so itself, whatever the calls it stands or falls with did. */
+    hasSent: () => sent,
+    wasSent: () => sent || firstWasSent() || [...shared].some((first) => first.wasSent()),
     /** This call repeats a change another call is making, so that one being sent
      * counts for both, until it fails and this call makes the change itself. */
     repeats(first) { firstWasSent = first?.wasSent ?? (() => false); },
+    /** Part of this change is one that another call is making or has made, so
+     * that one being sent counts for both. */
+    shares(first) { shared.add(first); },
     waitForUser: async (show) => isCurrent() ? paused(() => room.away(show)) : false,
     /** What `packed` answers with within the bytes it is given. */
     fit: async (packed) => isCurrent() ? paused(() => room.fit(packed)) : onItsOwn(packed),

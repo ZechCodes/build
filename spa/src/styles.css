@@ -2096,7 +2096,8 @@ a.projrow:hover { background:var(--row-hover); }
 .modal-scrim[hidden], .modal[hidden] { display:none; }
 /* Keep the decision in reach while reading a whole message or review. */
 .modal.confirm-preview:not([hidden]) { display:flex; flex-direction:column; max-height:min(80dvh, 100%); overflow-wrap:anywhere; }
-.confirm-preview-body { min-height:0; overflow:auto; overscroll-behavior:contain; }
+/* The padding keeps the focus outline off the text without moving the text. */
+.confirm-preview-body { min-height:0; margin:-4px; padding:4px; overflow:auto; overscroll-behavior:contain; }
 .confirm-preview-body:focus-visible { outline:1px solid var(--accent); outline-offset:-1px; }
 .confirm-preview :is(.sub, .confirm-steps li) { white-space:pre-wrap; }
 .confirm-preview .create-label { display:grid; gap:4px; }

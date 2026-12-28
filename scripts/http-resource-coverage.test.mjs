@@ -669,7 +669,8 @@ const sourceFingerprintParts = {
   // #345: the Inbox row menu. Each verb names its method literally: task writes go through
   // dispatchTaskAction and agent writes through verbCall.
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
-  "core/inboxRowActions.js": ["b83811f6", "7be7e3c4", "81c15386", "056e68e0", "a7a51f4d", "27dba0a0", "69496e5d", "a5caca13"],
+  // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
+  "core/inboxRowActions.js": ["96bfe441", "2815c77c", "a0cf8e84", "f9850c75", "773d6228", "376a85db", "b88e8fbb", "fc9affcc"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
   "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
@@ -789,7 +790,8 @@ const sourceFingerprintParts = {
   "core/syncLists.js": ["3ec5f6bd", "8a60e37e", "19067862", "25306c63", "c4dbbc54", "c219e6a7", "2348f7b5", "faab500b"],
   "core/syncSuccessors.js": ["8f215712", "252114ce", "b5f282bf", "3b818ded", "2bfe5a52", "60ced14f", "965e228e", "9af31a83"],
   // #997 syncTaskPhases.js:25: task pages keep existing reads while session publication yields to the device owner.
-  "core/syncTaskPhases.js": ["e42e596f", "3e9948c8", "dc354c44", "59c9ca40", "130b447b", "b0de1b2f", "0a1b2484", "001c7781"],
+  // #2040: readWholeTaskList reads every page for someone waiting; still only tasks.columns and tasks.list.
+  "core/syncTaskPhases.js": ["168fd5b7", "82e2a2f4", "95d469d1", "739771c9", "e9658fed", "cb54fd37", "da87794f", "53efc3bd"],
   // #1694: the conversation host uses the selected device and keeps cache ownership.
   // Inbox marking uses existing thread seen and tasks.read_through operations.
   // Task chat shares its page's read cursors, ask, comment, body and attachment routes.
@@ -894,7 +896,8 @@ const sourceFingerprintParts = {
   "core/trackerTaskPage.js": ["77f702e0", "ba48d5d1", "74a9e023", "5b99c511", "8dff9305", "4aafcf0b", "94d11197", "4a9ce435"],
   // #1224: sub-task support record, top-level board, child scopes for drawn cards; no new resources.
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
-  "core/trackerBoardModel.js": ["ddd55456", "fe65adb6", "47ba731b", "5255b16d", "7e501fde", "78227b0a", "4e15c29c", "ee2224ac"],
+  // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
+  "core/trackerBoardModel.js": ["4d99e96b", "03d3028f", "520e43da", "051a7670", "96145e0b", "8c49bcfd", "855bac9a", "94d0624a"],
   // #345: a timer repaints when a snooze ends; RPC call sites are unchanged.
   // #425: places tasks and Needs you rows from the alert cache; no RPC edge changed.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
@@ -945,7 +948,8 @@ const sourceFingerprintParts = {
   // #1950: reading a task moved to taskReading.js; RPC call sites are unchanged.
   // #1976: fits recent messages to the room there is; RPC call sites are unchanged.
   // #1978: a request in an agent's chat is read with the thread window it already had; no new method.
-  "core/voiceAgent/dataReads.js": ["8defdd53", "2778ed66", "131e843e", "be7aee4a", "ade83f17", "ad13cbc2", "fb606807", "7b104c72"],
+  // #2040: adds a time limit for a read; RPC call sites are unchanged.
+  "core/voiceAgent/dataReads.js": ["154422cf", "c807dd56", "73e452fd", "cdd6e06a", "9df3b10b", "25b87975", "6a522c82", "a25b6e5f"],
   // #1968: files a task once per request and says when it has no description; RPC call sites are unchanged.
   // #705: Preview uses the task composer fields. Filing still uses tasks.file.
   "core/voiceAgent/filing.js": ["24a0d4b6", "0ba0f686", "362c3167", "2f074942", "b0d26fdb", "3262f885", "7a8f62d4", "0a22c819"],
@@ -957,7 +961,8 @@ const sourceFingerprintParts = {
   // #1976: fits each lookup to the room there is; RPC call sites are unchanged.
   // #1978: requests come from the alert cache where a device keeps one; RPC call sites are unchanged.
   // #2023: a lookup names the exact thing it is about, and its answer is made anew when given; RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["3f254ca9", "5d700f8f", "d2b81a01", "6f33a64b", "d05b4036", "581b274f", "7d590189", "806668c9"],
+  // #2040: finds tasks by agent from the whole list that wholeTaskList.js reads; its own RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["279e2fcd", "6d9b58d2", "8c0af6b9", "a1035386", "facd4012", "e152e777", "1dfe076d", "680cde46"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.
@@ -965,6 +970,11 @@ const sourceFingerprintParts = {
   // #2043 reads the bound service registry on the current greeted session.
   "core/voiceAgent/serviceList.js": ["5e0ae9ae", "12241676", "a71e0a68", "622ca3ed", "9708222d", "a6434673", "4f43a282", "55056cb4"],
   "core/voiceAgent/toolFrames.js": ["888c5525", "18407414", "ee14f30b", "57d1bb3d", "72d89943", "0b4b2352", "60f1eb94", "93cd3675"],
+  // #2040: reads one task again with literal tasks.lookup, or tasks.get on an older bridge, then moves it
+  // through taskStatusMove.js: tasks.update, and tasks.close or tasks.reopen with older columns.
+  "core/voiceAgent/taskMoves.js": ["b88e6683", "131b8be7", "83b913d8", "ba056049", "52984e1e", "42e020b7", "76f9f155", "cf823fe0"],
+  // #2040: reads a project's whole list through readWholeTaskList: tasks.columns and tasks.list only.
+  "core/voiceAgent/wholeTaskList.js": ["a811d838", "bfa0ae02", "373c9b32", "77294b0b", "b01db480", "f0555522", "19113d45", "e23bf317"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.
   // #1941: sends the starting map before the first audio; the ticket resource is unchanged.
@@ -1128,6 +1138,12 @@ const dynamicSites = {
   "core/voiceAgent/dataReads.js": ["context . rpc ( method )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( { deviceId } )"],
   "core/voiceAgent/filing.js": ["recoveryRpc ( account )", "recoveryRpc ( account )", "voiceRpc ( entry )", "voiceRpc ( target )", "voiceRpc ( target )"],
   "core/voiceAgent/readTools.js": ["voiceRpc ( scope )"],
+  // #2040: voiceRpc binds one device. Its calls are tasks.lookup or tasks.get, then taskStatusMove.js's
+  // tasks.update, tasks.close and tasks.reopen.
+  "core/voiceAgent/taskMoves.js": ["voiceRpc ( target )", "voiceRpc ( { deviceId } )"],
+  // #2040: readPages takes a project, not a method. rpc(method) passes on what syncTaskPhases.js asks:
+  // tasks.columns and tasks.list.
+  "core/voiceAgent/wholeTaskList.js": ["readPages ( target )", "rpc ( method )", "voiceRpc ( { deviceId } )"],
   // #1888: The ticket is presented as a Voice WebSocket subprotocol.
   "core/voiceAgent/wss.js": ["producer `ticket.${ticket}`"],
   // S2.5: exact project.delete / environment.delete, using the saved params and operationId.

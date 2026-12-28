@@ -22,21 +22,7 @@ pub(super) enum ClientMessage {
     #[serde(rename = "voice_begin_v1")]
     Begin { attempt: String },
     #[serde(rename = "voice_proof_v1")]
-    Proof {
-        role: String,
-        device_id: String,
-        session_id: String,
-        bridge_epoch: String,
-        attempt: String,
-        challenge: String,
-        peer: String,
-        #[serde(default)]
-        tools: Option<Value>,
-        #[serde(default, deserialize_with = "present_value")]
-        service_id: Option<Value>,
-        #[serde(default, deserialize_with = "present_value")]
-        binding: Option<Value>,
-    },
+    Proof(Box<Proof>),
     /// One `build.voice.v1` message, exactly as the HTTPS socket carries it.
     #[serde(rename = "voice_frame_v1")]
     Frame { attempt: String, frame: String },
@@ -44,6 +30,24 @@ pub(super) enum ClientMessage {
     Pong { attempt: String },
     #[serde(rename = "voice_end_v1")]
     End { attempt: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Proof {
+    role: String,
+    device_id: String,
+    session_id: String,
+    bridge_epoch: String,
+    attempt: String,
+    challenge: String,
+    peer: String,
+    #[serde(default)]
+    tools: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    service_id: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    binding: Option<Value>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -137,7 +141,7 @@ impl Admission {
     ) -> Step {
         match message {
             ClientMessage::Begin { attempt } => self.begin(attempt, now, legacy.cloned()),
-            ClientMessage::Proof { .. } => self.prove(message, codec, now),
+            ClientMessage::Proof(proof) => self.prove(*proof, codec, now),
             ClientMessage::End { attempt } => {
                 self.pending.take_if(|pending| pending.attempt == attempt);
                 Step::Nothing
@@ -160,9 +164,9 @@ impl Admission {
     }
 
     /// Any proof spends the challenge, whether or not it fits.
-    fn prove(&mut self, message: ClientMessage, codec: &VoiceCodec, now: Instant) -> Step {
+    fn prove(&mut self, proof: Proof, codec: &VoiceCodec, now: Instant) -> Step {
         let pending = self.pending.take();
-        let ClientMessage::Proof {
+        let Proof {
             role,
             device_id,
             session_id,
@@ -173,10 +177,7 @@ impl Admission {
             tools,
             service_id,
             binding,
-        } = message
-        else {
-            return Step::Malformed;
-        };
+        } = proof;
         let answers = pending.as_ref().is_some_and(|pending| {
             pending.attempt == attempt && pending.challenge == challenge && now < pending.expires
         });

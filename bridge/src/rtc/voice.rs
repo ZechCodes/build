@@ -401,9 +401,7 @@ impl<'a> VoiceLink<'a> {
                 | ClientMessage::Pong { .. }
                 | ClientMessage::End { .. },
             ) => Heard::Late,
-            Some(ClientMessage::Begin { .. } | ClientMessage::Proof { .. }) | None => {
-                Heard::Refused
-            }
+            Some(ClientMessage::Begin { .. } | ClientMessage::Proof(_)) | None => Heard::Refused,
         }
     }
 }

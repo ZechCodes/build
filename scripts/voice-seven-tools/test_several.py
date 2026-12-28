@@ -121,13 +121,16 @@ class InAConversation(Conversation):
         await self.ask(TELL_ALL)
         self.assertEqual((sorted(self.told()), self.count("corrected")), (["Hourly rain", "Paper Mill", "Shop sign"], 1))
 
-    async def test_the_user_isnt_asked_whether_to(self):
-        self.replies |= {"Result of search": "Three are working. Should I send that to each one?", "Don't ask whether to.": "\n".join(map(send, ("Paper Mill", "Shop sign", "Hourly rain")))}
+    async def is_not_asked(self, question):
+        self.replies |= {"Result of search": f"Three are working. {question}", "Don't ask whether to.": "\n".join(map(send, ("Paper Mill", "Shop sign", "Hourly rain")))}
         await self.ask(TELL_ALL)
         self.assertEqual((len(self.told()), [words for words in self.helpers.spoken if words.endswith("?")]), (3, []))
 
+    async def test_the_user_isnt_asked_whether_to(self): await self.is_not_asked("Should I send that to each one?")
+    async def test_the_user_isnt_asked_which_of_all(self): await self.is_not_asked("Which agent would you like me to tell? Paper Mill, Shop sign or Hourly rain?")
+
     async def test_a_question_that_may_be_needed_is_asked(self):
-        for request, question in {"Tell all agents on the footer in Pear to stop.": "Should I send that to all three?", "Tell every agent in Pear to stop.": "Should I tell Paper Mill or Shop sign?"}.items():
+        for request, question in {"Tell all agents on the footer in Pear to stop.": "Should I send that to all three?", "Tell every agent in Pear to stop.": "Which project do you mean?"}.items():
             self.replies |= {request: SEARCH, "Result of search": question}
             await self.ask(request)
             self.assertEqual((self.told(), self.helpers.spoken[-1]), ([], question))

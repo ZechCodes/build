@@ -18,6 +18,7 @@ EVERYONE = re.compile(r"\b(?:all|every\w*|each|both|them)\b", re.I)
 BUSY, IDLE = re.compile(r"\b(?:working|busy|running|active)\b", re.I), re.compile(r"\b(?:idle|free|inactive|sleeping)\b", re.I)
 DEPENDS = re.compile(r"\b(?:if|when|unless|while|who\w*|that|which|ones?)\b", re.I)
 WHETHER, WHICH = re.compile(r"\b(?:should|shall|may|can) I\b|\b(?:would you like|do you want) me to\b", re.I), re.compile(r"\b(?:which|who\w*|what|or)\b", re.I)
+WHICH_ONE = re.compile(r"\bwhich (?:one|of them|agent|robot)s?\b", re.I)
 NARROWER = re.compile(r"\b(?:on|with|about|for|by|who\w*|that|which|having|doing)\b", re.I)     # "The agents on the payment page": the list may hold more than those.
 TOLD = re.compile(r"\b(?:told|asked|informed|notified|messaged|let|(?:sent|passed|forwarded)\b.*? to)\b(.*?)(?=\b(?:that|to|if|about|know|with|for)\b|$)")    # Whom, in "I've told them to stop."
 THE_END = ("declined", "denied", "interrupted", "request_limit")   # After these nobody else is told.
@@ -135,9 +136,10 @@ class Several:
         who = self.group(r) and self.not_told_yet(r)
         return who and f"[Nothing has been sent yet. {who}{'' if NARROWER.search(self.group(r)) else " Don't ask whether to."}]"
 
-    def asks_whether(self, r, sentence):
-        """Does it ask "Should I send that to each of them?" though that's what the user has just asked for?"""
-        if r.corrected or self.sends(r) or not sentence.endswith("?") or not WHETHER.search(sentence) or WHICH.search(sentence): return False
+    def asks_for_nothing(self, r, sentence):
+        """Does it ask "Should I send that to each of them?" or "Which one?" though the user has just said that it's for all of them?"""
+        if r.corrected or self.sends(r) or not sentence.endswith("?"): return False
+        if not WHICH_ONE.search(sentence) and (WHICH.search(sentence) or not WHETHER.search(sentence)): return False
         who = self.group(r)
         return bool(who and not NARROWER.search(who) and self.not_told_yet(r))
 

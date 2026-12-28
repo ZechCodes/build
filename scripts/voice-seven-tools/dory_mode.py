@@ -862,7 +862,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         """Why a sentence is kept back: it says that something was done that wasn't, asks for what it was told, or gives up too early."""
         if D.WANTS_ID.search(sentence) and not D.WANTS_ID.search(r.text): return "asked_for_id"
         if self.more_than_true(r, sentence): return "claimed"
-        if self.asks_whether(r, sentence): return "unsent"
+        if self.asks_for_nothing(r, sentence): return "unsent"
         if not self.did_change(r) and not r.by_app and D.claims(sentence) and (
                 D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         if self.unclear.one_too_many(r, sentence): return "asked_again"
@@ -900,7 +900,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
     def say_reply(self, r, reply, sentence):
         sentence = D.aloud(sentence)
         if not sentence: return
-        given_up = "gave_up" in reply.held and "gave_up"  # What it says after that belongs to it.
+        given_up = next((why for why in ("gave_up", "unsent") if why in reply.held), None)  # What it says after that belongs to it.
         if why := given_up or self.not_to_say(r, sentence):
             reply.held.append(why)
             self.words("held_back", why=why, text=sentence)

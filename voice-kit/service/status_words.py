@@ -7,7 +7,7 @@ import re
 from typing import NamedTuple
 
 from build_side import ONLY_ONE, folded, letters
-from status_asks import BACKLOG, CLOSED, CLOSES, DONE, MOVES, OPENING, PROGRESS, REVIEW, SETS, STATUS, STATUSES, TICKS, as_asked, parts_of, status_of
+from status_asks import BACKLOG, CLOSED, CLOSES, MOVES, OPENING, SETS, STATUS, TICKS, as_asked, parts_of, status_of
 from tells import LEAD, in_line
 
 UNFINISHED, NOBODY, ANYONE, HERE, THIS_TASK = "unfinished", "nobody", "anyone", "this project", "this task"
@@ -63,11 +63,15 @@ ARE_FINISHED = re.compile(rf"(?P<what>\b{MANY.pattern}.*?)(?<!\bthat)(?<!\bwhich
 PLAIN = set("""i we you it it's this that that's these those they they're he she i'm we're is are isn't aren't was be been do does doing don't need needed want not no never happening going to works working work all
  looks look looked good fine great ok okay nice perfect approved done finished complete ready shipped cancelled canceled dropped any more anymore longer now already for me us of with and at since because as yep yes sure thanks everything there's nothing left the a one just
  through over good's think""".split())
+# "Task 64 is all set. Put it down as done": what a sentence about one task may say, so that "it" can only be that task.
+ONE_IS = re.compile(rf"(?:(?:the )?{NUMBERS.pattern}|(?P<this>this)(?P<task> one| task| ticket)?)(?P<so>(?: |').+)", re.I)
+IS_SO = PLAIN - set("those these they they're them everything there's and a one nothing with that that's this it it's he she i i'm we we're you".split()) | set("all set got started begun s".split())
+IT = re.compile(r"(?:it|that)(?: (?:down|back|over))?", re.I)
 THOSE_THAT = re.compile(rf"{MANY.pattern} (?:that|which)\b", re.I)
 A_SENTENCE = re.compile(r"\b(?:is|are|was|were|has|have|had|did|got|can|won't|will|isn't|aren't|don't|gave|made|went|came|\w+ed)\b|'(?:s|re|ve|m)\b", re.I)
 WHOSE = re.compile(r"\b(?:its|their|his|her|(?:it|they|he|she)(?:'s| (?:is|was|were|are|has|have|had|got)))(?![\w'])", re.I)
 THIS = re.compile(r"(?:(?:this|this one)(?:'s status)?|(?:the )?status of this)(?: all)?", re.I)
-QUESTION = re.compile(rf"(?:did|does|do|is|are|was|were|how|what|why|who|which|when|where|should|has|if|whether|have (?:i|you|we|they)|have\b.*\bbeen)\b", re.I)
+QUESTION = re.compile(r"(?:did|does|do|is|are|was|were|how|what|why|who|which|when|where|should|has|if|whether|have (?:i|you|we|they)|have\b.*\bbeen)\b", re.I)
 TAG = re.compile(r"(?:(?:would|will|could|can) you|if you (?:can|could|don't mind)|thank you)(?: please)?", re.I)
 NOT_THAT = re.compile(rf"(?:\b(?:don't|do not|never|not|no need to|without|stop|didn't|haven't|won't|shouldn't|can't)) (?:\w+ ){{0,2}}(?:{CLOSES}|{TICKS}|{SETS}|{MOVES}|clos\w+|mark\w+|mov\w+)\b", re.I)
 OTHER_WISH = re.compile(r"\b(?:tell|ask|message|remind|let|create|file|add|make|write|say|(?<!\btasks )(?<!\bis )(?<!\bare )open|show|read|approve|reject)\b", re.I)
@@ -172,13 +176,13 @@ def one_task(known, left, words):
 
 def told(to, words, agents=(), projects=()):
     """Which tasks the words mean, with whatever in them is not understood."""
-    said = Named(words)
+    said = Named(re.sub(r"(?<='s) name on (?:it|them)\b", "", words, flags=re.I))
     tasks = pointed_at(said)
     here = said.take(IN_THIS)
     agent, project = names_in(said, agents, projects)
     if not agent and said.take(NOBODY_HAS): agent = NOBODY   # Before the status: "that aren't assigned" is none.
     status = status_now(said)
-    many = bool(MANY.search(words)) or status == "Backlog" and not ONE.search(words)
+    many = bool(MANY.search(words)) or status == BACKLOG and not ONE.search(words)
     if many and not agent and not tasks: agent = someone(said)
     spoken_of = not tasks and bool(SPOKEN_OF.search(said.words))
     if spoken_of: said.words = SPOKEN_OF.sub(" ; ", said.words)
@@ -268,6 +272,17 @@ def reason(part, agents):
     return REASONS.sub(" ", IS_FINISHED.sub(r"\g<what>", part))
 
 
+def the_one_before(to, before):
+    """The one task that the sentences before "it" are about, and the sentences that are left; two of them if it could be either."""
+    about = {}
+    for part in before:
+        found = ONE_IS.fullmatch(re.sub(r" after all$", "", part))
+        if not found or not (found["this"] or found["all"].isdigit()) or not all(word in IS_SO for word in re.findall(r"[\w']+", found["so"].lower().replace("'s", " s"))): continue
+        if found["this"] and not found["task"] and to == CLOSED: continue   # "This isn't needed. Close it" may be a window.
+        about[part] = THIS_TASK if found["this"] else f"#{found['all']}"
+    return " ; ".join(dict.fromkeys(about.values())), [part for part in before if part not in about]
+
+
 def says_whose(which, agents, projects):
     """Do the words of the request say by themselves whose tasks are meant?"""
     if NUMBERS.search(which) or POINTS.search(which): return True
@@ -280,6 +295,9 @@ def understood(words, agents=(), projects=()):
     if not request: return None
     to, which, before, after, other = request
     if THIS.fullmatch(which) and not re.match(rf"{LEAD}cancel", in_line(words), re.I): which = THIS_TASK
+    if IT.fullmatch(which):
+        one, others = the_one_before(to, before)
+        if one: which, before = one, others
     whose = says_whose(which, agents, projects)
     around = []
     for part in before:

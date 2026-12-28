@@ -10,7 +10,7 @@ STATUS = rf"(?:the )?(?:{'|'.join(STATUSES.values())})(?: column| status| list)?
 ENDED = rf"{STATUSES[DONE]}|{STATUSES[CLOSED]}"
 
 # What is said around a request without changing what is asked for.
-SOUNDS = r"um+|uh+|uhm|er|erm|hm+|hey|hi|oh|yeah|yep|yes|no|nah|okay|ok|alright|all right|right|cool|great|perfect|good news|great news|you know what|well|so|now|then|and|also"
+SOUNDS = r"um+|uh+|uhm|er|erm|hm+|ugh|ah+|phew|hey|hi|oh|yeah|yep|yes|no|nah|okay|ok|alright|all right|right|cool|great|perfect|good news|great news|you know what|well|so|now|then|and|also"
 POLITE = (r"(?:can|could|would|will) you|(?:can|could) (?:we|i)|let's|let us|let me|(?:you|we|i) (?:can|could|may)|(?:i|we) (?:want|need|would like) (?:you )?to|(?:i|we)'d (?:like|love) (?:you )?to"
           r"|(?:go ahead|go on|do me a favou?r|try) and|feel free to|(?:(?:it's|it is) )?time to|i (?:think|guess)|(?:i'd|i would) appreciate it if you (?:could|would)|if you (?:don't mind|could|would|can|want|like)"
           r"|(?:would|is) it (?:be )?possible to|(?:make|be) sure to|(?:i'm|we're) ready to|please|just|kindly|do|simply")
@@ -20,12 +20,12 @@ OPENING = re.compile(rf"^{OPENS}", re.I)
 CLOSES = r"(?:close|cancel|shut)(?: (?:out|off|up|down))?"
 TICKS = r"(?:complete|tick off|check off)"
 SETS = r"(?:mark|set|flag|change|switch|turn|update|flip|make|call)"
-MOVES = r"(?:move|put|send|bring|take|shift|push|return|pull)"
+MOVES = r"(?:move|put|send|bring|take|shift|push|return|pull|park)"
 VERB = rf"(?:{CLOSES}|{TICKS}|{SETS}|{MOVES})"
 WAS_SET = r"(?:marked|set|flagged|changed|switched|turned|updated|flipped|moved|put|sent|brought|shifted|pushed|returned|pulled)(?: (?:back|over|down|off))*"
 BEGINS = re.compile(rf"{OPENS}(?:(?P<close>{CLOSES})|(?P<tick>{TICKS})|(?P<set>{SETS})|(?P<move>{MOVES}))\b(?P<rest> .+)", re.I)
 TO_LAST = re.compile(rf"(?P<one>.*)\b(?:back |over )*(?:to|into|as|to be|as being) (?P<to>{STATUS})(?![\w'-])(?P<two>.*)", re.I)
-IN_LAST = re.compile(rf"(?P<one>.+?)(?: back)? (?:in|on|into) (?P<to>{STATUS})(?P<two>(?: please| now)?)", re.I)
+IN_LAST = re.compile(rf"(?P<one>.+?)(?: back)? (?:in|on|into) (?P<to>{STATUS})(?P<two>(?: please| now)?)(?: for now)?", re.I)
 NOT_IS = r"(?<!\bare)(?<!\bis)(?<!'s)(?<!'re)(?<!\bnot)(?<!n't)(?<!\bwas)(?<!\bwere)(?<!\bhas)(?<!\bhave)(?<!\bhad)(?<!\bgot)(?<!\balready)"
 AT_END = re.compile(rf"(?P<one>.+){NOT_IS} (?P<to>{ENDED}|{STATUSES[READY]})(?P<two>(?: now| please| for me)*)", re.I)
 AT_FRONT = re.compile(rf"(?P<one>)(?:as )?(?P<to>{ENDED})(?P<two> (?:all|every|each|the|my|task|this|that|everything|whatever)\b.*)", re.I)

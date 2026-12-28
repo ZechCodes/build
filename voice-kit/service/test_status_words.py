@@ -79,6 +79,22 @@ class StatusWordsTest(unittest.TestCase):
             "Close this task and tell Mira about it.": {"to": "Closed", "tasks": ("this task",)},
             "Close this.": {"to": "Closed", "tasks": ("this task",)}})
 
+    def test_the_one_task_of_the_sentence_before(self):
+        self.reads(W.asked, {
+            "Task 64 is all set. Put it down as done.": {"to": "Done", "tasks": ("#64",)}, "Uh, task number 64 is all set. Put it down as done, please.": {"to": "Done", "tasks": ("#64",)},
+            "Task 62 just got started. Could you make that in progress?": {"to": "In progress", "tasks": ("#62",)},
+            "This isn't ready after all. It should go back to in progress.": {"to": "In progress", "tasks": ("this task",)}})
+        for words in ("Task 64 is all set. Put them down as done.", "Task 64 is all set except the login part. Close it.", "Tasks 62 and 64 are all set. Close it.",
+                      "Task 64 is blocked by the login task. Close it.", "Task 64 is blocked by 62. Close it.", "I moved the login page out of task 64. Close it.", "Task 64 is all set. Close the login one.",
+                      "Task 64 is all set. Mira's tasks were too. Close it.", "Task 64 is waiting on Mira. Close it.", "Task 64 isn't all set. Don't close it.", "Is task 64 all set? Close it.",
+                      "Task 64 gets closed when Mira says so. Close it.", "Task 64 duplicates the login page. Close that.", "This has nothing to do with task 64. Close it.", "Task 64 is all set. This one isn't. Close it."):
+            with self.subTest(words): self.assertIsNone(W.asked(words, AGENTS, PROJECTS))
+
+    def test_other_words_for_it(self):
+        self.reads(W.asked, {
+            "Park this in the backlog for now, would you?": {"to": "Backlog", "tasks": ("this task",)}, "Ugh. Close task 62.": {"to": "Closed", "tasks": ("#62",)},
+            "Everything with Mira's name on it in Pear should be closed.": {"to": "Closed", "agent": "Mira", "project": "Pear"}, "Park task 62.": None})
+
     def test_that_something_is_finished_is_no_status_to_look_for(self):
         """Its tasks are the ones that Build doesn't call done yet."""
         self.reads(W.understood, {

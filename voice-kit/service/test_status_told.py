@@ -30,11 +30,18 @@ class StatusToldTest(unittest.TestCase):
     def test_why_nothing_was_changed(self):
         self.says(
             (BULK, {"error": "status_not_changed", "hint": "Nothing was changed. Their device is offline.", "failed": 2, "changed": 0}, "Nothing was changed. Their device is offline."),
+            (BULK, {"error": "task_list_not_read", "hint": "Build could not read all the tasks of Pear."}, "Build could not read all the tasks of Pear."),
+            ({"to": "Closed", "task": "#62"}, {"error": "task_not_there", "hint": "Paint the gate is no longer in Pear."}, "Paint the gate is no longer in Pear."),
             (BULK, {"error": "no_task_fits", "hint": "Nothing was changed. No task fits."}, "Nothing was changed. No task fits."),
             (BULK, {"error": "unknown_status", "choices": ["Backlog", "Closed"]}, "Nothing was changed, because there is no such status. You can say Backlog and Closed."),
             (BULK, {"error": "no_exact_match", "hint": "No agent has that name."}, "I haven't changed anything, because I can't find an agent called Mira. What is it called?"),
             (BULK, {"error": "no_exact_match", "hint": "No project has that name.", "choices": [{"name": "Peach"}]}, "I haven't changed anything, because I can't find a project called Pear. Do you mean Peach?"),
             (BULK, {"error": "ambiguous", "hint": "More than one matches."}, None))
+
+    def test_what_was_done_before_is_told_as_it_ended(self):
+        first = answer(changed=1, tasks=tasks("changed", "Paint the gate"))
+        self.says(({"to": "Closed", "task": "#62"}, {"status": "already_done", "repeated": True, "first_result": first}, "I closed Paint the gate."),
+                  (BULK, {"status": "unknown", "repeated": True}, "I'm not sure whether that was changed. The task list will show it."))
 
     def test_dorys_own_claims(self):
         for sentence in ("I closed two tasks.", "I've marked it as done.", "All of them have been closed.", "They are now in review.", "I'll close all three tasks in Orchard.", "I will mark it as done."): self.assertTrue(CLAIM.search(sentence), sentence)

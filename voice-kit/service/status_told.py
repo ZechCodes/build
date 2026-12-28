@@ -10,7 +10,8 @@ from which import in_speech
 PLACES = {"Backlog": "in the backlog", "Ready": "ready", "In progress": "in progress", "In review": "in review", "Done": "done", "Closed": "closed"}
 NAMED_AT_MOST = 3        # Of the tasks that were changed. More are only counted.
 LETTERS_AT_MOST = 150    # That much of their titles together.
-SPOKEN = {"no_task_fits", "task_is_not_that", "task_list_not_loaded", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
+SPOKEN = {"no_task_fits", "task_is_not_that", "task_list_not_read", "task_not_there", "status_device_away", "status_not_changed", "tasks_not_described", "open_task_changed"}
+NOT_SURE = "I'm not sure whether {what} changed. The task list will show it."
 # Dory says that tasks have got another status.
 CLAIM = re.compile(r"^(?:closed|moved|marked)\b|\bI(?:['’]ve| have)?(?: just| now| already| also)* (?:closed|moved|marked|changed|set|put|cancell?ed|updated)\b"
                    r"|\b(?:has|have) (?:now |all |just |already )*been (?:closed|moved|marked|changed|set|cancell?ed|updated)\b|\b(?:is|are) now (?:closed|done|in|on)\b"
@@ -73,7 +74,7 @@ def failed(result):
 
 def unsure(result):
     number = result["unknown"]
-    return f"I'm not sure whether {listed(named(result, 'unknown', number)) or count(number)} {'was' if number == 1 else 'were'} changed. The task list will show it."
+    return NOT_SURE.format(what=f"{listed(named(result, 'unknown', number)) or count(number)} {'was' if number == 1 else 'were'}")
 
 
 def outcome(given, result):
@@ -84,6 +85,7 @@ def outcome(given, result):
 
 def told(given, result):
     """The sentence for an answer of Build; None if Dory should put it in words."""
+    if result.get("repeated"): return told(given, result["first_result"]) if result.get("first_result") else NOT_SURE.format(what="that was")
     error = result.get("error")
     if not error or result.get("tasks"): return outcome(given, result) or None
     if error == "unknown_status" and result.get("choices"): return f"Nothing was changed, because there is no such status. You can say {listed([str(one) for one in result['choices']])}."

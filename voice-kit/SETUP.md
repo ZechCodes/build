@@ -156,6 +156,15 @@ cmake --build build --config Release --target llama-server llama-quantize -j 4
 )
 ```
 
+**Without the toolkit or root.** voice-kit itself never needs root. Two things here do, if they are missing: `bubblewrap` and the driver of the
+card. The toolkit is needed only to build, and there are two ways around installing it for the whole computer. We haven't tried the first:
+
+- NVIDIA's installer, the `runfile` on the page above, can put the toolkit alone into a folder of your own:
+  `sh cuda_….run --silent --toolkit --toolkitpath="$HOME/cuda"`. If it complains about `/tmp` or wants to write elsewhere, it also has
+  `--tmpdir` and `--defaultroot`. Then add `-DCMAKE_CUDA_COMPILER="$HOME/cuda/bin/nvcc"` to the first `cmake` line above.
+- Copy a build of this exact version from another computer with the same Linux distribution: the whole folder `build/bin`, to the same place.
+  `ldd build/bin/llama-server | grep "not found"` prints the libraries that are still missing. It should print nothing.
+
 ### Get the model
 
 NVIDIA offers [Dory 2.0 4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF) in one size, 8,243,634,912 bytes, under
@@ -277,11 +286,22 @@ approval: Build decides that.
 anything goes wrong, or you stop it, it removes what it had done. If the computer goes off in the middle, run `install` again: it starts
 over. For a development bridge on the same computer, add `--channel dev` to both.
 
+With a fast connection, `install` took 2.5 to 3.5 minutes on two computers, `update` and `back` about 40 seconds, and `remove` up to half a
+minute. It takes longer while the computer is busy.
+
 | | |
 |---|---|
 | `./voice-kit update desk` | Installs this copy of voice-kit, with the settings as they are now. If the new version doesn't work, the old one goes on. If the computer went off in the middle, run it again. |
 | `./voice-kit back desk` | Goes back to the version and settings from before the last update. |
 | `./voice-kit remove desk` | Takes everything away that `install` made. |
+
+Three options say where things are. Give them once, to `doctor` and `install`:
+
+| Option | Without it | Remembered |
+|---|---|---|
+| `--config FILE` | the settings are in `~/.config/build-voice/desk.toml` | Yes. To change to another file, give it to `update`. |
+| `--folder FOLDER` | the service goes into `~/.local/share/build-voice` | Yes, once it is installed. If `install` was cut off early, give it again. |
+| `--bridge-folder FOLDER` | Build's bridge has its files in `~/.build` | Yes. To change it, remove the service and install it again. |
 
 None of them interrupts a conversation: they say so and do nothing while somebody is talking, or if the service doesn't say whether
 somebody is. `./voice-kit remove desk --even-if-talking` removes it without asking.
@@ -292,6 +312,9 @@ voice-kit says what to run later.
 They don't change what isn't theirs. If you replaced or changed one of the files below, they name it and leave it alone. You can change
 the name in `voice.d/desk.json`: that stays. But keep no files of your own in `~/.local/share/build-voice/desk` or in
 `$XDG_RUNTIME_DIR/build-voice-desk`, because they are cleaned up with the service.
+
+**Removing a service also resets what you allowed it.** If you install it again, even with the same name, its permissions in Build are the usual
+ones, so look at them before you talk. `update` and `back` keep them.
 
 `remove` leaves your settings file, prompt, speech files and chat server. If no other service uses them, you can delete what you made with
 this page. Take out the names of files that you had before:
@@ -307,7 +330,22 @@ rmdir english "$HOME/models/build-voice" "$HOME/.config/build-voice/prompt" "$HO
 )
 ```
 
-What is installed where:
+### A second service
+
+Give it another name, such as `den`, and a settings file of its own, `~/.config/build-voice/den.toml`. Under `[service]` in that file, choose
+another `name`, so that you can tell the two apart in Build, and another `port` if you use ports. Then:
+
+    ./voice-kit doctor den
+    ./voice-kit install den
+
+Each has its own version, settings, log and permissions. Each also takes its own 3.4 GB on the disk and about 4 GB of memory, also while
+nobody talks with it.
+
+Both can use the same speech files and the same chat server. We tried that with one conversation at a time, and never with both talking at
+once. The two places for conversations in the chat server are then used by both, so expect slow answers. If you want to talk with both at the
+same time, start a second chat server with its own socket.
+
+### What is installed where
 
 - `~/.local/share/build-voice/desk`: the program, its packages and its log. The log holds times, tool names and outcomes, and never
   what was said. Sound isn't kept either.

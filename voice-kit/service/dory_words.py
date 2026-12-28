@@ -1,6 +1,7 @@
 """How the user's words are understood, and the sentences that need no Dory."""
 import json, re
 
+import declined
 import wording as W
 import whom
 from build_side import MORE, MOST_ROWS, identity
@@ -205,6 +206,7 @@ NOT_HEARD = "I missed some of what you were saying, so I haven't done that."
 HINTS = {
     "no_exact_match": "Nothing has exactly that name. Tell the user so. If a choice sounds like it, ask whether they mean that one, and say its name.",
     "ambiguous": "More than one matches. Ask the user which one they mean, naming each by its project or device. Then call again with the name and that place.",
+    "declined": "The user declined this on the screen, so it wasn't done. If they haven't been told so, say it in one short sentence. Don't ask about it, and don't do it again unless they ask.",
     "stale": "It is not there any more. Look it up again by its name.",
     "wrong_kind": "That is something else. Look it up by its name.",
     "open_chat_changed": "The open chat changed after the user began speaking, so nothing was done. Ask which agent they mean, naming each choice.",
@@ -258,6 +260,7 @@ TOO_LATE = {"send_message": "It was already sent."}  # What was done can't be ta
 
 def confirmation(tool, given, result):
     """A sentence for what Build says it has done; None if Dory should put it in words."""
+    if result.get("error") == "declined": return declined.sentence(tool)
     if result.get("error") == "not_heard": return NOT_HEARD
     if result.get("error") == "request_limit": return NO_MORE
     if result.get("error") == "ambiguous": return question(result.get("choices") or [])

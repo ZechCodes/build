@@ -68,7 +68,7 @@ def install(place, o):
     if begun: start_over(place)
     checks.memory(None)
     try:
-        place.remember(config=str(config), bridge=str(bridge))
+        place.remember(config=str(config), bridge=str(bridge), root=os.path.abspath(place.given))
         version = make_version(place, wanted)
         # The packages took a while.
         registration.check_put(place, version)
@@ -187,7 +187,7 @@ def tidy(place):
 
 # Remove
 def remove(place, o):
-    if place.about is None: raise Trouble(f'There is no service "{place.id}" in {place.root}.', INSTALL)
+    if place.about is None: raise place.missing()
     check_only_ours(place)
     if not o.even_if_talking: running.rest(place)
     config, left = place.config, clear(place)
@@ -204,12 +204,12 @@ def check_only_ours(place):
 
 def clear(place):
     """Takes away everything that was installed, however far it got. What stays because it isn't ours: files and folders."""
-    left = []
+    left, root = [], (place.about or {}).get("root", place.given)   # As it was named then: a link of the user's stays, with its folder.
     if place.about:
         running.drop(place)
         if not registration.remove(place): left.append(registration.file(place))
     if not place.erase(): left.append(place.folder)
-    drop_if_empty(place.given, running.at_login(place).parent)
+    drop_if_empty(Path(root), running.at_login(place).parent)
     return left
 
 

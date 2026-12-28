@@ -15,6 +15,7 @@ from .trouble import INSTALL, Trouble
 
 HOME = Path.home()
 MARKER = "voice-kit.json"
+MADE_FOR = "# Made by voice-kit, for {folder}. `voice-kit remove {id}` takes it away."   # The first line of each unit.
 LINKS = ("current", "previous")
 MADE = (*LINKS, "versions", "parts", "python", "cache", "state")   # What voice-kit puts beside it.
 SHARED = ("versions", "parts", "python")   # Each holds one folder for every version or package.
@@ -30,13 +31,21 @@ def runtime(): return Path(os.environ["XDG_RUNTIME_DIR"])
 class Place:
     def __init__(self, id, root=None):
         self.id = id
-        self.given = Path(root) if root else data_home() / "build-voice"
+        self.unit_name = f"build-voice-{id}.service"
+        self.unit = config_home() / "systemd/user" / self.unit_name
+        self.given = Path(root) if root else self.root_in_use(data_home() / "build-voice")
         self.root = self.given.resolve()   # What is in it is compared by its real path.
         self.folder = self.root / id
         self.state, self.versions = self.folder / "state", self.folder / "versions"
-        self.unit_name = f"build-voice-{id}.service"
-        self.unit = config_home() / "systemd/user" / self.unit_name
         self.socket = runtime() / f"build-voice-{id}" / "service.sock"
+
+    def root_in_use(self, usual):
+        """Where the service was installed, as its unit says. Whether the unit is ours is checked before anything is changed."""
+        begins, ends = MADE_FOR.format(folder="\n", id=self.id).split("\n")
+        first = os.fsdecode(read(self.unit) or b"").split("\n")[0]
+        folder = Path(first.removeprefix(begins).removesuffix(ends))
+        named = first == f"{begins}{folder}{ends}" and folder.is_absolute() and folder.name == self.id
+        return folder.parent if named and folder.parent != usual.resolve() else usual
 
     def check_folder(self):
         """Before anything in it is believed or deleted: a link leads to what may be another service's."""
@@ -84,8 +93,10 @@ class Place:
 
     def installed(self):
         """The version in use."""
-        if self.about is None or not self.version("current"): raise Trouble(f'There is no service "{self.id}" in {self.root}.', INSTALL)
+        if self.about is None or not self.version("current"): raise self.missing()
         return self.version("current")
+
+    def missing(self): return Trouble(f'There is no service "{self.id}" in {self.root}. If you installed it in another folder, name that folder with --folder.', INSTALL)
 
     def is_empty(self):
         return self.folder.is_dir() and not self.folder.is_symlink() and set(self.folder.iterdir()) == set(halves(self.folder / MARKER))

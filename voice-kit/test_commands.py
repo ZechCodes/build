@@ -1,5 +1,5 @@
 """Install, update, go back, remove and doctor, from the command to the files. Only the programs that they call are stand-ins."""
-import fcntl, json, os, unittest
+import fcntl, json, os, shutil, unittest
 from unittest import mock
 
 from installer_stand_ins import SETTINGS, OneComputer
@@ -44,6 +44,17 @@ class Install(OneComputer):
         (self.base / "uv.stops").touch()
         code, said = self.run_kit("install", "desk")
         self.assertEqual((code, self.files()), ("voice-kit: stopped.", before), said)
+
+    def test_uv_leaves_nothing_with_the_users_temporary_files(self):
+        """Its lock files can be written by anybody, and it doesn't take them away."""
+        for how, ends in (("it works", 0), ("uv.fails", 1), ("uv.stops", "voice-kit: stopped.")):
+            with self.subTest(how):
+                if ends: (self.base / how).touch()
+                self.assertEqual(self.run_kit("install", "desk")[0], ends)
+                self.assertEqual(os.listdir(self.base / "tmp"), [])
+                self.assertEqual([one for one in self.files() if one.endswith(".lock")], [])
+                if ends: (self.base / how).unlink()
+                else: self.works("remove", "desk")
 
     def test_what_a_cut_off_install_left_is_no_trouble(self):
         self.folder.mkdir(parents=True)
@@ -277,6 +288,47 @@ class DoctorBeforeInstall(OneComputer):
 
     def test_root_is_refused(self):
         with mock.patch("installer.checks.os.getuid", return_value=0): self.fails("as root", "doctor", "desk")
+
+
+
+class InAnotherFolder(OneComputer):
+    """Installed with --folder, which the other commands needn't be told again."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = self.base / "other place"
+        self.works("install", "desk", "--folder", str(self.other))
+        self.folder = self.other / "desk"
+
+    def test_every_command_finds_it(self):
+        self.kit("1.1")
+        self.works("update", "desk")
+        self.assertEqual(self.running_version(), "1.1")
+        self.works("back", "desk")
+        self.assertEqual(self.running_version(), "1.0")
+        self.assertNotIn("cut off", self.works("doctor", "desk"))
+        self.fails("installed already", "install", "desk")
+        self.works("remove", "desk")
+        self.assertFalse(self.other.exists())
+        self.assertFalse((self.base / "data").exists())
+
+    def test_what_isnt_there_is_said_with_the_option_that_may_be_missing(self):
+        for command in ("update", "back", "remove"):
+            with self.subTest(command): self.fails("name that folder with --folder", command, "den")
+
+    def test_the_folder_that_is_given_counts(self):
+        self.fails(f'There is no service "desk" in {self.base / "none"}', "remove", "desk", "--folder", str(self.base / "none"))
+        self.assertTrue(self.folder.exists())
+
+    def test_a_unit_that_somebody_changed_leads_nowhere(self):
+        """It may name the folder of another service: nothing is stopped or deleted for it."""
+        mine = self.base / "mine/desk"
+        shutil.copytree(self.folder, mine, symlinks=True)
+        self.unit.write_text(self.unit.read_text().replace(f"for {self.folder}.", f"for {mine}."))
+        before = self.files(self.base / "mine", self.other, self.config, self.bridge)
+        for command in ("update", "back", "remove"):
+            with self.subTest(command): self.fails("isn't as voice-kit made it", command, "desk")
+        self.assertEqual(self.files(self.base / "mine", self.other, self.config, self.bridge), before)
 
 
 if __name__ == "__main__": unittest.main()

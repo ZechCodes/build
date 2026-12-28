@@ -1,5 +1,5 @@
 """voice-kit deletes what it made, and nothing that only a link leads to."""
-import re, shutil, unittest
+import os, re, shutil, unittest
 from unittest import mock
 
 from installer_stand_ins import KIT
@@ -122,6 +122,14 @@ class AFolderReachedThroughALink(Careful):
         shutil.copy(self.settings, self.disk / "mine")
         self.works("remove", "desk")
         self.assertEqual([one.name for one in self.disk.iterdir()], ["mine"])
+
+    def test_the_link_and_what_it_leads_to_stay_when_it_isnt_named_again(self):
+        disk, link = self.base / "another disk", self.base / "another"
+        disk.mkdir()
+        link.symlink_to(disk)
+        self.works("install", "desk", "--folder", os.path.relpath(link))
+        self.works("remove", "desk")
+        self.assertEqual((link.is_symlink(), disk.is_dir(), list(disk.iterdir())), (True, True, []))
 
 
 if __name__ == "__main__": unittest.main()

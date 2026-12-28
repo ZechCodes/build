@@ -124,7 +124,7 @@ class InAConversation(Conversation):
         self.fails["Shop sign"] = {"error": "declined"}
         self.replies["Result of search"] = f"{send('Paper Mill')}\n{send('Shop sign')}"
         await self.ask(TELL_ALL)
-        self.assertEqual((sorted(self.told()), self.helpers.spoken), (["Paper Mill", "Shop sign"], ["I've sent that to Paper Mill. I haven't told Shop sign or Hourly rain."]))
+        self.assertEqual((sorted(self.told()), self.helpers.spoken), (["Paper Mill", "Shop sign"], ["I've sent that to Paper Mill. You declined the message to Shop sign. I haven't told Hourly rain."]))
 
     async def test_more_agents_than_replies(self):
         rows = [{**ROWS[0], "id": f"agent-{n}", "name": f"Mill {n}"} for n in range(1, 11)]

@@ -42,6 +42,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/chime.py` | moved, unchanged |
 | `service/chosen.py` | moved, then changed |
 | `service/cut_off.py` | moved, then changed |
+| `service/declined.py` | written for this folder |
 | `service/dory_calls.py` | moved, then changed |
 | `service/dory_helpers.py` | moved, then changed |
 | `service/dory_memory.py` | moved, unchanged |
@@ -78,7 +79,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/sandbox.sh` | moved, then changed |
 | `service/serve.py` | written for this folder |
 | `service/settles.py` | moved, unchanged |
-| `service/several.py` | moved, unchanged |
+| `service/several.py` | moved, then changed |
 | `service/speech.py` | moved, then changed |
 | `service/split_number.py` | moved, unchanged |
 | `service/stand_ins.py` | moved, then changed |
@@ -94,6 +95,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_chosen.py` | moved, unchanged |
 | `service/test_crossing.py` | written for this folder |
 | `service/test_cut_off.py` | moved, then changed |
+| `service/test_declined.py` | written for this folder |
 | `service/test_dory_helpers.py` | moved, then changed |
 | `service/test_dory_mode.py` | moved, then changed |
 | `service/test_doubt.py` | moved, then changed |
@@ -135,6 +137,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_who_has.py` | moved, then changed |
 | `service/test_whom.py` | moved, then changed |
 | `service/test_withdrawal.py` | moved, unchanged |
+| `service/turned_down.py` | written for this folder |
 | `service/unclear.py` | moved, unchanged |
 | `service/voice.py` | moved, then changed |
 | `service/which.py` | moved, then changed |

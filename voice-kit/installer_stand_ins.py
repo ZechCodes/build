@@ -26,6 +26,7 @@ voice = "alba"
 # Each writes down what it was asked, and does as much of it as the installer relies on.
 PROGRAMS = {
     "uv": """echo "$*" >> "$BASE/uv.log"; env > "$BASE/uv.env"
+: > "$TMPDIR/uv-setuptools.lock"; chmod 666 "$TMPDIR/uv-setuptools.lock"   # As the real one: it stays.
 [[ -e $BASE/uv.stops ]] && { kill -TERM $PPID; sleep .2; }
 [[ -e $BASE/uv.fails ]] && exit 1
 mkdir -p "$UV_CACHE_DIR/wheels"
@@ -160,11 +161,11 @@ class OneComputer(unittest.TestCase):
         self.config, self.bridge, self.runtime = self.base / "config", self.base / "bridge", self.base / "run"
         self.settings, self.unit = self.config / "build-voice/desk.toml", self.config / "systemd/user/build-voice-desk.service"
         self.entry, self.folder = self.bridge / "voice.d/desk.json", self.base / "data/build-voice/desk"
-        for one in (self.settings.parent, self.unit.parent, self.bridge, self.runtime, self.base / "bin", self.base / "models/english"): one.mkdir(parents=True, mode=0o700)
+        for one in (self.settings.parent, self.unit.parent, self.bridge, self.runtime, self.base / "tmp", self.base / "bin", self.base / "models/english"): one.mkdir(parents=True, mode=0o700)
         self.make_files()
         self.kit("1.0")
         self.patch(mock.patch.dict(os.environ, BASE=str(self.base), XDG_CONFIG_HOME=str(self.config), XDG_DATA_HOME=str(self.base / "data"),
-                                   XDG_RUNTIME_DIR=str(self.runtime), PATH=f"{self.base}/bin:{os.environ['PATH']}"))
+                                   XDG_RUNTIME_DIR=str(self.runtime), TMPDIR=str(self.base / "tmp"), PATH=f"{self.base}/bin:{os.environ['PATH']}"))
         os.environ.pop("UV_CACHE_DIR", None)
         self.patch(mock.patch.object(running, "LONGEST", .6), mock.patch.dict(place.BRIDGES, production=self.bridge, dev=self.base / "dev"), mock.patch.object(commands.checks, "MEMORY", 0))
         for one in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): self.addCleanup(signal.signal, one, signal.getsignal(one))

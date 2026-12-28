@@ -1,10 +1,10 @@
 """The service as systemd runs it for the user: it sees only its own files and those it needs, and nothing of what the user's session offers."""
-from .place import HOME, read
+from .place import HOME, MADE_FOR, read
 from .trouble import INSTALL, Trouble
 
 # Voice can't wait: without the weight, other work that fills the processor would leave too little for it to keep up with the user.
 # RestrictSUIDSGID, ProtectHostname and the like are left out: with them, the helpers' own sandbox can't be made.
-TEXT = """# Made by voice-kit, for {folder}. `voice-kit remove {id}` takes it away.
+TEXT = MADE_FOR + """
 [Unit]
 Description=Build voice service "{id}"
 StartLimitIntervalSec=0

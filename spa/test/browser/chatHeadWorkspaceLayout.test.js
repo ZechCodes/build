@@ -102,7 +102,8 @@ it.each([320, 390].flatMap((width) => [
 }, 45_000);
 
 // A workspace agent can have both terminal and removal controls beside the bell.
-it.each([320, 390])("fits the bell beside every other control at %i px", async (width) => {
+it.each([320, 390])(
+  "fits the bell beside every other control at %i px", async (width) => {
     await withLayoutPage(async ({ page, basePath }) => {
       await mountChatMenu(page, basePath, "head-full", { theme: "light", bigCounts: false, levels: true, names, others,
         agentOver: { has_terminal: true } });
@@ -122,7 +123,7 @@ it.each([320, 390])("fits the bell beside every other control at %i px", async (
           });
         return { controls, bar: box(bar).height, right: box(node).right, title: box(node.querySelector(".chat-head-title")).width,
           bell: box(node.querySelector("[data-level-bell]")).width, more: box(node.querySelector(".rail-surface-menu .caret")).width,
-          project: box(node.querySelector(".chat-head-project")).width,
+          project: box(node.querySelector(".chat-head-project > span:last-child")).width,
           sideways: document.documentElement.scrollWidth > innerWidth };
       });
       const said = JSON.stringify(seen);

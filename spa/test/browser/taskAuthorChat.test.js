@@ -231,7 +231,7 @@ it.each([
       const project = page.locator("#conversation-host .rail-head").getByRole("link", { name: "Go to project Build" });
       const projectPage = "#/device/task-device/project/proj-1";
       expect(await project.getAttribute("href")).toBe(projectPage);
-      await project.click();
+      await project.locator("svg").click();
       await page.waitForFunction((hash) => location.hash === hash, projectPage);
     }
   }, { width, height: 844 });

@@ -35,8 +35,9 @@ In short:
 We tested it with systemd 262, bubblewrap 0.13.1, uv 0.13.4, Python 3.13 for voice-kit, and a 16-core processor with a 16 GB card. The
 Python packages are fixed, with their checksums, in `locks/`.
 
-What hears has to work through each 0.16 s of sound in less than 0.16 s. On that 16-core processor it took 0.13 s at a load of about 20
-(the first number that `uptime` gives), 0.15 s at a load of about 30, and 0.35 to 0.5 s next to programs that keep the memory busy as well.
+What hears has to work through each 0.16 s of sound in less than 0.16 s. On that 16-core processor it took 0.11 s while the computer was
+quiet (a load of about 10; the load is the first number that `uptime` gives), 0.13 s at a load of about 20 and 0.15 s at about 30. Next to
+programs that also keep the memory busy it took 0.35 to 0.5 s.
 When it can't keep up, you notice that voice answers later. At more than 5 seconds behind, it leaves out some of what you said. It then
 changes and sends nothing for that request, and asks you to say it again. If it hasn't caught up 10 seconds later, the conversation ends.
 `./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.

@@ -87,6 +87,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_by_ear.py` | moved, then changed |
 | `service/test_carry_on.py` | moved, unchanged |
 | `service/test_chosen.py` | moved, unchanged |
+| `service/test_crossing.py` | written for this folder |
 | `service/test_cut_off.py` | moved, then changed |
 | `service/test_dory_helpers.py` | moved, then changed |
 | `service/test_dory_mode.py` | moved, then changed |

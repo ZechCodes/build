@@ -239,6 +239,46 @@ class TheFile(Careful):
                 with mock.patch.object(Place, "remember", once): self.fails("No space left", "update", "desk")
                 self.assertEqual(self.name(), name)
 
+    def while_it_starts(self, *names):
+        """The user names it each time that a version starts."""
+        names = list(names)
+        def start(place):
+            WAITS(place)
+            if names: self.rename(names.pop(0))
+        return mock.patch.object(running, "wait_until_ready", start)
+
+    def test_a_name_that_the_user_gives_it_during_an_update_stays(self):
+        self.named("Desk 2")
+        self.works("update", "desk")
+        for command, name in (("update", "Renamed"), ("back", "Again"), ("update", "Desk 2"), ("update", "Desk voice")):   # The last two came with a version.
+            with self.subTest(name):
+                with self.while_it_starts(name): self.works(command, "desk")
+                self.assertEqual(self.name(), name)
+                self.works("doctor", "desk")
+
+    def test_also_during_one_that_fails(self):
+        self.named("Desk 2")
+        for names in (("Renamed",), ("Again", "Desk voice")):
+            with self.subTest(names):
+                works, fails = Place.remember, [full]
+                def once(*about, **more): return (fails.pop() if fails else works)(*about, **more)
+                with self.while_it_starts(*names), mock.patch.object(Place, "remember", once): self.fails("No space left", "update", "desk")
+                self.assertEqual(self.name(), names[-1])
+
+    def test_the_name_of_a_version_that_fails_isnt_the_users(self):
+        self.named("Desk 2")
+        write, fails = registration.write, [full]
+        def once(*about):
+            write(*about)
+            if fails: fails.pop()()
+        with mock.patch.object(registration, "write", once): self.fails("No space left", "update", "desk")
+        self.assertEqual(self.name(), "Desk voice")
+
+    def test_but_none_that_build_doesnt_take(self):
+        self.rename("Renamed")
+        with self.while_it_starts("No / name"): self.works("update", "desk")
+        self.assertEqual(self.name(), "Renamed")
+
     def test_a_name_from_an_update_that_was_cut_off_isnt_the_users(self):
         for command in ("update", "back"):
             with self.subTest(command):

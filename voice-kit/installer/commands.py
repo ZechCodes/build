@@ -134,32 +134,32 @@ def check_can_change(place):
 
 def change(place, new, about):
     """From one version to another while nobody is talking, and back again if the other doesn't work. No version goes before one is known to run."""
-    was, entry, name = (place.installed(), place.version("previous"), place.about), registration.held(place), registration.chosen(place, new)
-    try: ours = check_change(place, new, name)
+    was, entry, users = (place.installed(), place.version("previous"), place.about), registration.held(place), registration.UsersName(place, new)
+    try: ours = check_change(place, new, users)
     except BaseException:
         after_failure(tidy, place)
         raise
-    try: switch(place, new, was[0], about, ours, name)
+    try: switch(place, new, was[0], about, ours, users)
     except BaseException:
         if can_stop(place, f"voice-kit update {place.id}"):
             # On a full disk it can't be written, and needn't be if it is as it was.
-            bring_back(place, was, ours and registration.held(place) != entry and registration.is_free(place), name)
+            bring_back(place, was, ours and registration.held(place) != entry and registration.is_free(place), users)
             after_failure(tidy, place)
         raise
     tidy(place)
 
 
-def bring_back(place, was, ours, name):
+def bring_back(place, was, ours, users):
     print("It didn't work, so the version that was there is started again.", flush=True)
-    try: switch(place, *was, ours, name)
+    try: switch(place, *was, ours, users)
     except (Trouble, OSError) as e:
         raise Trouble(f"The version that was there couldn't be brought back: {said(e)} Nothing was deleted. When that is put right, run: voice-kit update {place.id}", INSTALL) from None
 
 
-def check_change(place, new, name):
+def check_change(place, new, users):
     """The last checks, and the service rests from here on. False if Build is led to something that isn't ours: that stays so."""
     ours = registration.is_free(place)
-    if ours: registration.check_put(place, new, name)
+    if ours: registration.check_put(place, new, users.now())
     else:
         print(f"{registration.file(place)} leads to something else, so it stays as it is.")
         registration.check_address(place, place.bridge, versions.where(new))
@@ -168,10 +168,10 @@ def check_change(place, new, name):
     return ours
 
 
-def switch(place, version, previous, about, ours, name):
+def switch(place, version, previous, about, ours, users):
     """What says which version is in use comes last. Whatever is right already isn't written again: that works on a full disk too."""
     begin(place, version)
-    if ours: registration.put(place, version, name)
+    if ours: registration.put(place, version, users)
     place.remember(**about)
     place.point("previous", previous)
     place.point("current", version)

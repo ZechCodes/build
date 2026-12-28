@@ -132,12 +132,28 @@ def check_file(place):
 
 
 # Writing it
-def chosen(place, new):
-    """The name that the user gave it there, or None. It isn't theirs if it came with the version in use, or with one that was cut off."""
-    name = parsed(file(place))["name"] if is_ours(place) else None
-    in_use, others = (place.version("current"), unit.version_of(place)), (place.version("previous"), new)
-    came = [name_of(one) for one in place.whole() if one in in_use or one not in others]
-    return name if is_name(name) and name not in came else None
+def given(place):
+    found = parsed(file(place))
+    return found.get("name") if found and is_ours(place) else None
+
+
+class UsersName:
+    """The name that the user gave it there, if they did. They may do that while a version starts, too."""
+
+    def __init__(self, place, new):
+        self.place, self.seen = place, given(place)
+        self.theirs = self.seen if is_name(self.seen) and self.seen not in self.came_with_a_version(new) else None
+
+    def came_with_a_version(self, new):
+        """With the version in use, or with one that was cut off."""
+        place = self.place
+        in_use, others = (place.version("current"), unit.version_of(place)), (place.version("previous"), new)
+        return [name_of(one) for one in place.whole() if one in in_use or one not in others]
+
+    def now(self):
+        found = given(self.place)
+        if is_name(found) and found != self.seen: self.seen = self.theirs = found
+        return self.theirs
 
 
 def wanted(version, name): return {**content(version), **({"name": name} if name else {})}
@@ -158,11 +174,15 @@ def check_put(place, version, name=None):
     if not is_right(place, version, name): check_room(place, place.bridge)
 
 
-def put(place, version, name=None):
-    check_put(place, version, name)
-    if is_right(place, version, name): return
+def put(place, version, users=None):
+    """`users`: the name that the user gave it. It is looked up as late as possible, because they may be giving it one now."""
+    check_put(place, version, users and users.now())
     file(place).parent.mkdir(mode=0o700, exist_ok=True)
-    write(file(place), json.dumps(wanted(version, name)) + "\n")
+    name = users and users.now()
+    if is_right(place, version, name): return
+    entry = wanted(version, name)
+    if users: users.seen = entry["name"]   # Before it is written, because it may be cut off right after that.
+    write(file(place), json.dumps(entry) + "\n")
 
 
 def remove(place):

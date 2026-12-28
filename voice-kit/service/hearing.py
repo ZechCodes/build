@@ -1,7 +1,7 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
 import time
 
-from began import Began, Onset
+from began import Began, Talk
 from cut_off import begins_anew
 from far import Far, marked, users
 from lag import USUAL
@@ -40,7 +40,7 @@ class Hearing:
         self.loud_at = self.noise_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
         self.bytes = self.words = 0
         self.passed = self.audible = 0   # Bytes that Parakeet was given, and up to where there was sound in them that it takes in.
-        self.began, self.onset = Began(), Onset()
+        self.began, self.talk = Began(), Talk()
 
     @property
     def text(self): return f"{self.resumed} {self.fresh}" if self.goes_on else self.fresh
@@ -78,7 +78,8 @@ class Hearing:
         passed, ago = self.near.hear(sound, alone)
         self.far.hear(alone)
         loud = loudness(sound)
-        self.onset.hear(loud)
+        self.talk.hear(loud, self.passed / SECOND)
+        self.talking()   # It must be known at once when something was only noise.
         if loud > NOISE: self.noise_at = time.monotonic()
         if self.is_talking(loud, ago): self.loud_at = time.monotonic() - (ago or 0)
         self.pass_on(passed)
@@ -132,6 +133,7 @@ class Hearing:
     def on_words(self, words, ended):
         """The words since Parakeet's last end mark, each time they change. Those around what Parakeet missed aren't used."""
         now, before = time.monotonic(), self.fresh
+        if words and words != in_line(self.heard): self.talk.words()
         self.heard = marked(words.split(), self.far.is_it(self.late()), now, self.heard)
         if self.lost: self.words_at, self.spent = now, len(self.heard)
         self.partial = self.heard[self.spent:]
@@ -144,7 +146,7 @@ class Hearing:
 
     def new_words(self, now):
         self.words_at, self.said_at, self.ended = now, now - self.late(), False
-        self.began.words(self.milliseconds - 1000 * self.ears.span, self.passed / SECOND - self.ears.behind)
+        self.began.words(self.milliseconds - 1000 * self.ears.span, self.passed / SECOND - self.ears.behind, self.talk.since, self.talk.noise_until)
         if self.only_far: return
         (words, broke_off), self.unfinished = self.unfinished, ("", 0.0)
         if words and self.said_at - broke_off < GOES_ON:
@@ -153,11 +155,12 @@ class Hearing:
 
     def ask_again(self):
         """Voice asks the user to say all of it again. Nothing from before this moment is used, also if its words are still to come."""
+        place = self.passed / SECOND
         self.near.forget_held()
         self.ears.start_again()
         self.take()
         self.lost, self.heard, self.spent = False, [], 0
-        self.began.ask_again(self.milliseconds, self.passed / SECOND)
+        self.began.ask_again(self.milliseconds, place, sure=place - self.talk.noise_until >= QUIET_WORDS)
 
     def give_up(self):
         """The user broke off in the middle of a sentence. Some phones make a pause look like that, so what comes soon may be the rest."""
@@ -205,8 +208,8 @@ class Hearing:
         return self.quiet() >= QUIET and self.no_words() >= SETTLED or self.no_words() >= QUIET_WORDS
 
     def talking(self):
-        """Is the user in the middle of saying something, or may they have begun to, so that voice must not ask them anything?"""
-        return not self.finished() or self.onset.lately(self.late())
+        """Is the user in the middle of saying something, or may they be, so that voice must not ask them anything?"""
+        return self.talk.goes_on(self.late(), QUIET, QUIET_WORDS, self.passed / SECOND)
 
     def last_sound(self):
         """When the user stopped talking, as well as it is known."""

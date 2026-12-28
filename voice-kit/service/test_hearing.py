@@ -75,6 +75,36 @@ class Mutes(unittest.TestCase):
                 self.assertEqual(self.hearing.text, whole)
                 self.assertEqual((self.hearing.take(), self.hearing.text), (whole, ""))
 
+    def test_what_was_skipped_begins_what_is_said_soon_after_it(self):
+        for pause, whole in ((2.5, "don't tell mira to stop"), (6.0, "tell mira to stop")):
+            with self.subTest(pause):
+                self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+                self.hearing.on_words("the shop is open don't", False)
+                self.assertEqual(self.hearing.skip("don't"), "the shop is open don't")
+                self.assertEqual(self.hearing.text, "")
+                self.now += pause
+                self.hearing.on_words("the shop is open don't tell mira to stop", True)
+                self.assertEqual((self.hearing.text, self.hearing.only_new(self.hearing.text)), (whole, "tell mira to stop"))
+                self.assertEqual((self.hearing.take(), self.hearing.text), (whole, ""))
+
+    def test_a_word_of_ours_does_not(self):
+        self.hearing.on_words("the shop is hopen", False)
+        self.hearing.skip("hopen")
+        self.hearing.on_words("the shop is hopen today", False)
+        self.hearing.skip("", ours="hopen")
+        self.hearing.on_words("the shop is hopen today tell mira to stop", True)
+        self.assertEqual(self.hearing.text, "tell mira to stop")
+
+    def test_an_okay_belongs_to_nothing_that_voice_says_after_it(self):
+        for said, whole in ((False, "okay stop there"), (True, "stop there")):
+            with self.subTest(said):
+                self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+                self.hearing.on_words("okay", True)
+                self.hearing.skip("okay", aside=True)
+                if said: self.hearing.forget_asides()
+                self.hearing.on_words("stop there", True)
+                self.assertEqual(self.hearing.text, whole)
+
     def test_the_silence_before_the_first_sound_is_no_mute(self):
         self.hear(*[bytes(BLOCK)] * 20, b"\1\1" * 960)
         self.assertIsNone(self.hearing.opened())

@@ -670,6 +670,19 @@ class DoryModeTest(Conversation):
         await self.hear("There are twenty Quince", True)
         await self.until(lambda: self.stops)
 
+    async def test_words_that_come_just_before_the_reply_is_heard_belong_to_the_next(self):
+        self.replies |= {"What is new": "Mira is done.", "": "Fine."}
+        sounded, late = self.mode.sounded, ["What is new? Don't"]
+        def just_before(r, now):
+            if late: self.mode.on_words(late.pop(), False)
+            sounded(r, now)
+        self.mode.sounded = just_before
+        await self.hear("What is new?")
+        await self.until(lambda: not late)
+        await self.hear("What is new? Don't tell Mira to stop.", ended=True)
+        await self.until(lambda: self.count("request") > 1)
+        self.assertEqual([facts["text"] for event, facts in self.kept if event == "heard"], ["What is new?", "Don't tell Mira to stop."])
+
     async def test_an_answer_before_its_word_is_played_is_no_echo(self):
         self.helpers.lasts = 2.0
         self.replies |= {"Look": "Do you mean the one that is on the tower or on Laptop?", "Laptop": "Laptop it is."}
@@ -784,7 +797,7 @@ class DoryModeTest(Conversation):
         await asyncio.sleep(.5)
         self.assertEqual((self.changes(), self.helpers.spoken, len(self.helpers.read)), ([], [D.MISSED], 1))
         self.assertEqual(self.facts("fell_behind"), [{"seconds": 5.5, "dropped": True}])
-        for _ in range(30): await self.mode.from_app(SOFT)
+        for _ in range(130): await self.mode.from_app(SOFT)
         await self.hear("Tell Paper Mill to run the tests.", True)
         await self.until(self.changes)
 

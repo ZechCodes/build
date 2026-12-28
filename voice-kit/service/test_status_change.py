@@ -1,9 +1,9 @@
 """Another status for tasks, in a conversation: `python -m unittest test_status_change`."""
-import unittest
+import asyncio, unittest
 from unittest import mock
 
 import dory_words as D
-from stand_ins import AGENT, NOTHING_OPEN, Conversation
+from stand_ins import AGENT, NOTHING_OPEN, SOFT, Conversation
 
 MIRA, KITE = {**AGENT, "id": "agent-2", "name": "Mira"}, {**AGENT, "id": "agent-3", "name": "Kite maker"}
 OPEN = {"agent": "anyone", "status": "unfinished"}   # What Build is told of all the tasks when neither was said.
@@ -78,12 +78,16 @@ class AtOnce(InAConversation):
         self.assertEqual(len(self.said()), 1)
 
     async def test_words_whose_beginning_may_be_missing_are_asked_for_again(self):
-        """ "Don't close task 62" may have been said. Build says so first; words right after voice's question are refused by voice itself."""
+        """ "Don't close task 62" may have been said. Build says so first. Words that come right after voice's question may be the rest of an earlier sentence, so voice drops them and asks once more."""
         self.helpers.replies["Yes"] = "Yes to what?"
         self.answers["change_task_status"] = {"error": "part_not_heard", "hint": "Nothing was changed."}
         await self.ask("Close all of Mira's tasks.")
         self.assertEqual((len(self.sent()), self.said()), (1, [D.HEARD_IN_PART]))
-        await self.ask("Close task 62.")
+        await self.hear("Close task 62.", True)
+        await self.until(lambda: self.count("asked_again") == 2)
+        for _ in range(130):   # Five quiet seconds, so what comes next is new.
+            await self.mode.from_app(SOFT)
+            await asyncio.sleep(.02)
         self.assertEqual((len(self.sent()), self.said()), (1, [D.HEARD_IN_PART] * 2))
         await self.ask("Yes, do it.")
         self.assertEqual((len(self.sent()), self.said()[2:]), (1, ["Yes to what?"]))

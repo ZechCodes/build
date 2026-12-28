@@ -14,8 +14,8 @@ FAR = 1.0  # The same for our own echo. In a list of ten seconds the guess was u
 
 
 class Saying:
-    def __init__(self, text, sound, message=None, gate=None, first=None):
-        self.text, self.sound, self.message, self.gate, self.first = text, sound, message, gate, first
+    def __init__(self, text, sound, message=None, gate=None, first=None, hold=None):
+        self.text, self.sound, self.message, self.gate, self.first, self.hold = text, sound, message, gate, first, hold
         self.turn, self.at, self.whole = None, 0, False
         self.request = None   # What the user asked that this belongs to.
         self.out = None       # What was played of it before it was cut off.
@@ -66,9 +66,10 @@ class Voice:
     @property
     def to_say(self): return any(saying.text for saying in (self.now, *self.waiting) if saying)
 
-    def say(self, text, message=None, gate=None, first=None):
-        """`gate()` is waited for before the sentence begins; `first(at)` is called when its first sound goes out, to be heard at `at`."""
-        saying = Saying(text, self.speak(text), message, gate, first)
+    def say(self, text, message=None, gate=None, first=None, hold=None):
+        """`gate()` is waited for before the sentence begins, and `hold()` once more when its first sound is there and would go out.
+        `first(at)` is called when that goes out, to be heard at `at`."""
+        saying = Saying(text, self.speak(text), message, gate, first, hold)
         self.waiting.append(saying)
         self.news.set()
         return saying
@@ -97,6 +98,7 @@ class Voice:
     async def play(self, saying):
         if saying.gate and not self.line.turn: await saying.gate()
         async for piece, waited in waits(whole(self.reserve.filled(saying.sound, self.line.left) if saying.text else saying.sound)):
+            if saying.hold and saying not in self.lately: await saying.hold()
             if saying.dropped: return saying.sound.stop()
             if saying.text and not self.line.turn: await self.line.play(bytes(LEAD * BLOCK * 2))
             self.chiming = not saying.text and (self.chiming or not self.line.turn)

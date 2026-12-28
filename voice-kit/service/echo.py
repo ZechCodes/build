@@ -41,9 +41,9 @@ def compare(words, spoken, row, same):
         yield row
 
 
-def anywhere(words, spoken):
-    """The words next to the stretch of `spoken` that is most like them. The last one may only have begun."""
-    return compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or len(words) > 1 and (alike(word, other) or n == len(words) and other.startswith(word)))
+def anywhere(words, spoken, begun=True):
+    """The words next to the stretch of `spoken` that is most like them. `begun`: the last one may only have begun."""
+    return compare(words, spoken, [0] * (len(spoken) + 1), lambda n, word, other: word == other or len(words) > 1 and (alike(word, other) or begun and n == len(words) and other.startswith(word)))
 
 
 def where(words, spoken):
@@ -57,6 +57,22 @@ def ends_in_others(words, spoken):
     """Someone talks over a long reply: few of all the words differ, but they come together at the end."""
     wrong = [0, *map(min, anywhere(words, spoken))]
     return any(wrong[-1] - wrong[-1 - last] >= max(OTHERS, last / 2) for last in range(OTHERS, len(words)))
+
+
+def odd_ones(words, spoken):
+    """How many words are before and after those that were spoken. A different word between them is a misheard one, and the last one may be the
+    beginning of one of ours."""
+    wrong = [0, *map(min, anywhere(words, spoken))]
+    after = next(n for n in range(len(words) + 1) if n == len(words) or wrong[-1 - n] == wrong[-2 - n])
+    words, before = words[:len(words) - after], 0
+    while before < len(words) - 1 and where(words[before + 1:], spoken)[0] < wrong[len(words)] - before: before += 1
+    return before, after
+
+
+def first_of(words, written, count):
+    """How many of the words are the first `count` of `written`, where figures stand for numbers."""
+    exactly = [n for n in range(len(words) + 1) if words_of(" ".join(words[:n])) == written[:count]]
+    return exactly[-1] if exactly else next(n for n in range(len(words) + 1) if len(words_of(" ".join(words[:n]))) >= count)
 
 
 def wrong_in(words, others):
@@ -77,7 +93,7 @@ def without_a_number(words):
 
 
 class Echo:
-    def __init__(self): self.spoken, self.until = [], 0   # What the last echo was of, and how far it got.
+    def __init__(self): self.spoken, self.until, self.odd = [], 0, ""   # What the last echo was of, how far it got, and the user's words after it.
 
     def is_it(self, text, spoken, since=None):
         """`since`: how long ago the voice ended; None while it is playing."""
@@ -142,4 +158,25 @@ class Echo:
     def came(self, text, spoken):
         """It was one, and its words are gone. The rest of it may follow."""
         self.spoken = words_of(spoken)
-        self.until = where(words_of(text), self.spoken)[1]
+        self.until, self.odd = where(words_of(text), self.spoken)[1], self.around(text, self.spoken)[1]
+
+    def around(self, text, said):
+        """The words of the user's before and after ours. What isn't certainly ours is theirs."""
+        raw, words = text.split(), words_of(text)
+        before, after = odd_ones(words, said)
+        first = first_of(raw, words, before)
+        last = max(first, first_of(raw, words, len(words) - after))
+        return " ".join(raw[:first]), " ".join(raw[last:])
+
+    def users(self, text, spoken): return " ".join(filter(None, self.around(text, words_of(spoken))))
+
+    def different(self, text, spoken):
+        """Every word that isn't as it was spoken: before, after and between ours."""
+        words = words_of(text)
+        wrong = [0, *map(min, anywhere(words, words_of(spoken), begun=False))]
+        return " ".join(word for n, word in enumerate(words) if wrong[n + 1] > wrong[n])
+
+    def misheard(self, text, spoken):
+        """The words after the last echo, if this one begins where one of ours for each of them would have ended. So they were ours."""
+        words, at = words_of(text), self.until
+        return self.odd if self.odd and self.spoken == words_of(spoken) and self.spoken[at:at + 1] == words[:1] else ""

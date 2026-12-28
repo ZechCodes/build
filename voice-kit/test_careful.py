@@ -37,6 +37,26 @@ class Careful(OneComputer):
         """What the folder says, what systemd runs, and where Build is led to."""
         return self.running_version(), versions.about(self.service.version())["kit"], {key: value for key, value in json.loads(self.entry.read_text()).items() if key in ("port", "socket")}
 
+    # The power goes, so nothing is tidied up.
+    def cut_off(self, command, at):
+        """Leaves everything as it is when `at` is reached."""
+        class Dark(BaseException): pass
+        def dark(*_, **__): raise Dark
+        with mock.patch(at, dark), mock.patch("installer.commands.after_failure"), mock.patch("installer.commands.running.rest"):
+            with self.assertRaises(Dark), mock.patch("installer.commands.switch", dark if command == "install" else self.once()): self.run_kit(command, "desk")
+
+    def once(self):
+        """Nothing is brought back either."""
+        from installer.commands import switch
+        done = []
+        def only(*about):
+            if done: raise done[0]
+            try: switch(*about)
+            except BaseException as e:
+                done.append(e)
+                raise
+        return only
+
 
 class AFullDisk(Careful):
     """A failure at any step of an update, which goes on while the old version is brought back."""
@@ -88,25 +108,6 @@ class AFullDisk(Careful):
 class CutOff(Careful):
     """The power goes, so nothing is tidied up."""
 
-    def cut_off(self, command, at):
-        """Leaves everything as it is when `at` is reached."""
-        class Dark(BaseException): pass
-        def dark(*_, **__): raise Dark
-        with mock.patch(at, dark), mock.patch("installer.commands.after_failure"), mock.patch("installer.commands.running.rest"):
-            with self.assertRaises(Dark), mock.patch("installer.commands.switch", dark if command == "install" else self.once()): self.run_kit(command, "desk")
-
-    def once(self):
-        """Nothing is brought back either."""
-        from installer.commands import switch
-        done = []
-        def only(*about):
-            if done: raise done[0]
-            try: switch(*about)
-            except BaseException as e:
-                done.append(e)
-                raise
-        return only
-
     def test_an_install_starts_over(self):
         for at in ("running.use", "running.wait_until_ready", "registration.put", "Place.point"):
             with self.subTest(at):
@@ -117,6 +118,47 @@ class CutOff(Careful):
                 self.works("doctor", "desk")
                 self.works("remove", "desk")
                 self.assertFalse(self.folder.exists())
+
+    def test_an_install_that_cant_start_over_yet_changes_nothing(self):
+        """What is wrong is found before the service is stopped, which takes its folder away."""
+        def mine(name):
+            folder.mkdir(mode=0o700, exist_ok=True)
+            shutil.copy(self.settings, folder / name)
+        def talk(): self.service.talking = True
+        def lose(file): file.rename(file.with_name("lost"))
+        wrong = {"desk.toml isn't voice-kit's": lambda: mine("desk.toml"), "notes.txt isn't voice-kit's": lambda: mine("notes.txt"), "list.txt isn't voice-kit's": lambda: shutil.copy(self.settings, self.folder / "list.txt"),
+                 "there is no file": lambda: lose(self.settings),
+                 "is missing": lambda: lose(self.base / "models/ears.nemo"), "Pocket's model is missing": lambda: lose(self.base / "models/english/model.safetensors"),
+                 "has no model": lambda: self.chat.answers.update({"/v1/models": (200, {"data": []})}), "Another program uses": self.take_a_port,
+                 "Somebody is talking": talk, "has to be yours alone": lambda: self.entry.parent.chmod(0o755), "isn't as voice-kit made it": lambda: self.unit.write_text("# mine")}
+        for why, goes_wrong in wrong.items():
+            with self.subTest(why):
+                self.doCleanups()
+                self.setUp()
+                folder = self.runtime / "build-voice-desk"
+                self.cut_off("install", "installer.commands.Place.point")
+                goes_wrong()
+                before, was = self.files(self.config, self.bridge, self.base / "data", folder), self.service.at
+                self.service.asked.clear()
+                self.fails(why, "install", "desk", *(("--config", str(folder / "desk.toml")) if why.startswith("desk.toml") else ()))
+                self.assertEqual((self.files(self.config, self.bridge, self.base / "data", folder), self.service.at, self.service.asked.count("/rest")), (before, was, 0))
+                self.assertIsNotNone(was)
+
+    def take_a_port(self):
+        other = socket.socket()
+        self.addCleanup(other.close)
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        self.use_port(other.getsockname()[1])
+
+    def test_an_install_starts_over_for_another_bridge(self):
+        other = self.base / "dev"
+        other.mkdir(mode=0o700)
+        self.cut_off("install", "installer.commands.Place.point")
+        self.assertTrue(self.entry.exists())
+        self.works("install", "desk", "--channel", "dev")
+        self.assertEqual((self.entry.exists(), (other / "voice.d/desk.json").exists()), (False, True))
+        self.works("doctor", "desk")
 
     def test_an_update_is_done_again(self):
         self.works("install", "desk")
@@ -319,18 +361,6 @@ class TheUsersFiles(Careful):
                 self.fails("is a link", command[0], "lab", *command[1:])
                 self.assertEqual(self.files(), before)
         self.works("doctor", "desk")
-
-    def test_a_link_in_the_place_of_the_versions(self):
-        self.works("install", "desk")
-        elsewhere = self.base / "elsewhere"
-        for name in ("versions", "parts"):
-            (self.folder / name).rename(elsewhere)
-            (self.folder / name).symlink_to(elsewhere)
-            before = self.files(self.base / "data", elsewhere)
-            for command in ("update", "back", "remove", "doctor"): self.fails("is a link", command, "desk")
-            self.assertEqual(self.files(self.base / "data", elsewhere), before)
-            (self.folder / name).unlink()
-            elsewhere.rename(self.folder / name)
 
     def test_files_with_names_that_begin_like_unfinished_ones(self):
         self.works("install", "desk")

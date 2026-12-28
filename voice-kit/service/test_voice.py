@@ -73,6 +73,22 @@ class Spoken(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(await asyncio.wait_for(began, 1), 7)
         await voice.close()
 
+    async def test_a_sentence_that_is_held_makes_no_sound_until_it_may(self):
+        sent, may = [], asyncio.Event()
+        class Line:
+            turn, until = None, 0.0
+            async def play(self, sound): sent.append(sound); self.turn = mock.Mock(samples=0)
+            def left(self): return 0.0
+        voice = V.Voice(Line(), lambda text: Made(3))
+        heard = asyncio.get_running_loop().create_future()
+        voice.say("Please say it again.", first=heard.set_result, hold=may.wait)
+        await asyncio.sleep(.1)
+        self.assertEqual((sent, voice.busy, voice.lately), ([], True, []))
+        may.set()
+        await asyncio.wait_for(heard, 1)
+        self.assertGreater(len(sent), 1)
+        await voice.close()
+
 
 class Position(unittest.TestCase):
     LIST = "On The Tower, you have Build App, Harbor Site, Quarry Maps, Tundra Backup, and Lantern Notes."

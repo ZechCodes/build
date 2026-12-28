@@ -1,5 +1,6 @@
 """Stand-ins for the bridge, Parakeet, Dory and the speech model, for the tests of the Dory mode."""
-import asyncio, base64, json, time, unittest
+import asyncio, base64, contextlib, json, selectors, time, unittest
+from unittest import mock
 
 import chime
 import dory_mode as M
@@ -23,6 +24,23 @@ QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET"
 NOTHING_OPEN = {"status": "looked_up", "project": None, "workspace": None, "task": None, "agent": None, "in_front": "both", "chat_panel": None, "workspace_area": None, "questions_on_screen": []}
 NAMES = "list_agents", {"offset": 0}   # Fetched to know the names of the agents.
 AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Workshop", "status": "working"}
+
+
+class Clock(selectors.DefaultSelector):
+    """Nobody has to wait: when there is nothing to do, the clock is put forward."""
+    now = 1000.0
+
+    def select(self, timeout=None):
+        ready = super().select(0)
+        if not ready: self.now += max(1e-6, timeout or 0)   # A real clock never stands still either.
+        return ready
+
+
+@contextlib.contextmanager
+def in_a_moment():
+    """A conversation of a minute takes a moment, though every time limit is as long as it really is."""
+    clock = Clock()
+    with mock.patch("time.monotonic", lambda: clock.now), mock.patch("asyncio.events.new_event_loop", lambda: asyncio.SelectorEventLoop(clock)): yield
 
 
 class Sound:
@@ -50,6 +68,7 @@ class Helpers:
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
         self.chosen, self.kept = profile, []
         self.lasts, self.thinks, self.aside_thinks, self.says_aside = .1, .01, .01, "I'm looking that up."
+        self.lengths = {}   # The sentences that last longer than that.
 
     async def profile(self): return self.chosen
     async def remember(self, devices): self.kept.append(devices)
@@ -67,7 +86,7 @@ class Helpers:
 
     def speak(self, text):
         self.spoken.append(text)
-        return Sound(self.lasts)
+        return Sound(self.lengths.get(text, self.lasts))
 
     def favour(self, names): self.favoured = names
 

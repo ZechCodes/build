@@ -1,5 +1,5 @@
 """The service as systemd runs it for the user: it sees only its own files and those it needs, and nothing of what the user's session offers."""
-from .place import HOME
+from .place import HOME, read
 from .trouble import INSTALL, Trouble
 
 # Voice can't wait: without the weight, other work that fills the processor would leave too little for it to keep up with the user.
@@ -51,9 +51,8 @@ def text(place, version, settings):
 
 def version_of(place):
     """The version that the unit on this computer runs. None if there is no unit, or if it isn't as voice-kit made it."""
-    if place.unit.is_symlink() or not place.unit.is_file(): return None
-    found = place.unit.read_bytes()
-    return next((one for one in place.whole() if (one / "unit").read_bytes() == found), None)
+    found = read(place.unit)
+    return next((one for one in place.whole() if read(one / "unit") == found is not None), None)
 
 
 def check_ours(place):

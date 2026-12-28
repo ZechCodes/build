@@ -16,6 +16,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `installer/chat.py` | written for this folder |
 | `installer/checks.py` | written for this folder |
 | `installer/commands.py` | written for this folder |
+| `installer/deleting.py` | written for this folder |
 | `installer/http.py` | written for this folder |
 | `installer/packages.py` | written for this folder |
 | `installer/place.py` | written for this folder |
@@ -33,13 +34,14 @@ is in Build's repository, and `git log --follow` shows it.
 | `locks/sizes.json` | measured for this folder |
 | `locks/speech-cpu.txt` | made for this folder from the names and checksums on pypi.org and download.pytorch.org |
 | `locks/speech.txt` | made for this folder from the names and checksums on pypi.org and download.pytorch.org |
+| `service/asks_again.py` | written for this folder |
 | `service/began.py` | written for this folder |
 | `service/build_side.py` | moved, then changed |
 | `service/by_ear.py` | moved, then changed |
 | `service/carry_on.py` | moved, unchanged |
 | `service/chime.py` | moved, unchanged |
 | `service/chosen.py` | moved, then changed |
-| `service/cut_off.py` | moved, unchanged |
+| `service/cut_off.py` | moved, then changed |
 | `service/dory_calls.py` | moved, then changed |
 | `service/dory_helpers.py` | moved, then changed |
 | `service/dory_memory.py` | moved, then changed |
@@ -85,11 +87,14 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/status_words.py` | written for this folder |
 | `service/talk.py` | split out of `front.py` |
 | `service/tells.py` | moved, unchanged |
+| `service/test_asks_again.py` | written for this folder |
 | `service/test_began.py` | written for this folder |
+| `service/test_beside_echo.py` | written for this folder |
 | `service/test_build_side.py` | moved, then changed |
 | `service/test_by_ear.py` | moved, then changed |
 | `service/test_carry_on.py` | moved, unchanged |
 | `service/test_chosen.py` | moved, unchanged |
+| `service/test_crossing.py` | written for this folder |
 | `service/test_cut_off.py` | moved, then changed |
 | `service/test_dory_helpers.py` | moved, then changed |
 | `service/test_dory_mode.py` | moved, then changed |
@@ -108,6 +113,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_near.py` | moved, then changed |
 | `service/test_no_choice.py` | moved, then changed |
 | `service/test_on_screen.py` | moved, then changed |
+| `service/test_one_text.py` | written for this folder |
 | `service/test_own_words.py` | moved, unchanged |
 | `service/test_pointing.py` | moved, unchanged |
 | `service/test_profiles_are_safe.py` | moved, unchanged |
@@ -141,6 +147,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `test_careful.py` | written for this folder |
 | `test_chat.py` | written for this folder |
 | `test_commands.py` | written for this folder |
+| `test_deleting.py` | written for this folder |
 | `test_docs.py` | written for this folder |
 | `test_registration.py` | written for this folder |
 | `test_settings.py` | written for this folder |

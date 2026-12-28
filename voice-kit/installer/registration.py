@@ -4,8 +4,9 @@ The bridge takes no service at all from a folder that others can use, or that ho
 """
 import json, os, stat
 
-from . import versions
-from .place import BRIDGES, drop_halves, drop_if_empty, write
+from . import unit, versions
+from .deleting import drop_if_empty
+from .place import BRIDGES, drop_halves, read, write
 from .settings import NAME
 from .trouble import REGISTER, Trouble
 
@@ -33,20 +34,25 @@ def check_folder(bridge):
 def check_room(place, bridge, spare=1):
     """Is there room for this service among the others? `spare` is for the moment in which its file is written."""
     others = others_in(place, bridge)
-    if sum(one.suffix == ".json" for one in others) >= SERVICES: raise Trouble(f"Build takes {SERVICES} voice services at most, and there are others enough in {bridge}/voice.d.", REGISTER)
+    if sum(map(is_service, others)) >= SERVICES: raise Trouble(f"Build takes {SERVICES} voice services at most, and there are others enough in {bridge}/voice.d.", REGISTER)
     if len(others) + 1 + spare > ENTRIES: raise Trouble(f"Build takes {ENTRIES} files at most in {bridge}/voice.d, and there are too many. Delete those that you don't need.", REGISTER)
 
 
 def others_in(place, bridge):
     folder = bridge / "voice.d"
-    return [one for one in folder.iterdir() if one != file(place, bridge)] if folder.is_dir() else []
+    return [one for one in folder.iterdir() if one != file(place, bridge)] if folder.is_dir() and not folder.is_symlink() else []
+
+
+def is_service(path): return path.name.endswith(".json")   # The bridge reads no others.
+def ours(place): return file(place, place.bridge.resolve()) if place.about and is_ours(place) else None
 
 
 def check_new(place, bridge, at):
     """Before anything is installed: can the service be added?"""
     if not bridge.is_dir(): raise Trouble(f"There is no Build bridge of yours in {bridge}.", REGISTER)
     check_folder(bridge)
-    if file(place, bridge).exists(follow_symlinks=False): raise Trouble(f'Build already has another service "{place.id}". Choose another name for this one.', REGISTER)
+    its = file(place, bridge.resolve())
+    if its != ours(place) and its.exists(follow_symlinks=False): raise Trouble(f'Build already has another service "{place.id}". Choose another name for this one.', REGISTER)
     check_room(place, bridge)
     if at: check_address(place, bridge, at)
 
@@ -54,14 +60,18 @@ def check_new(place, bridge, at):
 # Its address
 def check_address(place, bridge, at):
     """Is it for this service alone? A service that is stopped has its address still, and so has one of the other bridge on this computer."""
-    own = file(place, bridge.resolve())
+    own = (file(place, bridge.resolve()), ours(place))
     for root in {one.resolve() for one in (bridge, *BRIDGES.values())}:
-        for one in (*others_in(place, root), file(place, root)):
-            if one != own and same_address(parsed(one), at): raise shared(one)
+        for one in (*filter(is_service, others_in(place, root)), file(place, root)):
+            if one not in own and same_address(parsed(one), at): raise shared(one)
         if at != {"socket": str(place.socket)} and of_older_bridge(root / "voice.json", at): raise shared(root / "voice.json")
 
 
-def same_address(found, at): return bool(found) and all(key in found and plain(found[key]) == plain(value) for key, value in at.items())
+def same_address(found, at):
+    try: return bool(found) and all(key in found and plain(found[key]) == plain(value) for key, value in at.items())
+    except ValueError: return False   # No file can have such a name.
+
+
 def plain(value): return os.path.realpath(value) if isinstance(value, str) else value
 
 
@@ -77,8 +87,8 @@ def shared(path): return Trouble(f"The service in {path} has the same address. C
 # The file
 def parsed(path):
     """What a plain file holds. None if it is anything else, or says something twice."""
-    try: found = json.loads(path.read_text(), object_pairs_hook=once) if path.is_file() and not path.is_symlink() else None
-    except (OSError, ValueError): return None
+    try: found = json.loads((read(path) or b"").decode(), object_pairs_hook=once)
+    except (ValueError, RecursionError): return None
     return found if isinstance(found, dict) else None
 
 
@@ -104,10 +114,7 @@ def is_free(place):
     return not file(place).exists(follow_symlinks=False) or is_ours(place)
 
 
-def held(place):
-    """What is in it, whatever that is."""
-    try: return file(place).read_bytes()
-    except OSError: return None
+def held(place): return read(file(place))
 
 
 # Whether Build takes it, whoever made it
@@ -125,32 +132,57 @@ def check_file(place):
 
 
 # Writing it
-def wanted(place, version):
-    """What it should say. A name that the user gave it there stays."""
-    name = parsed(file(place))["name"] if is_ours(place) else None
-    return {**content(version), "name": name} if is_name(name) and name not in map(name_of, place.whole()) else content(version)
+def given(place):
+    found = parsed(file(place))
+    return found.get("name") if found and is_ours(place) else None
 
 
-def is_right(place, version):
-    if parsed(file(place)) != wanted(place, version): return False
+class UsersName:
+    """The name that the user gave it there, if they did. They may do that while a version starts, too."""
+
+    def __init__(self, place, new):
+        self.place, self.seen = place, given(place)
+        self.theirs = self.seen if is_name(self.seen) and self.seen not in self.came_with_a_version(new) else None
+
+    def came_with_a_version(self, new):
+        """With the version in use, or with one that was cut off."""
+        place = self.place
+        in_use, others = (place.version("current"), unit.version_of(place)), (place.version("previous"), new)
+        return [name_of(one) for one in place.whole() if one in in_use or one not in others]
+
+    def now(self):
+        found = given(self.place)
+        if is_name(found) and found != self.seen: self.seen = self.theirs = found
+        return self.theirs
+
+
+def wanted(version, name): return {**content(version), **({"name": name} if name else {})}
+
+
+def is_right(place, version, name):
+    if parsed(file(place)) != wanted(version, name): return False
     try: check_file(place)
     except Trouble: return False
     return True
 
 
-def check_put(place, version):
+def check_put(place, version, name=None):
     """Before anything is changed: can the file lead to this version, and to no other service?"""
     check_folder(place.bridge)
     if not is_free(place): raise Trouble(f"{file(place)} isn't as voice-kit made it, so it stays as it is.", REGISTER)
     check_address(place, place.bridge, versions.where(version))
-    if not is_right(place, version): check_room(place, place.bridge)
+    if not is_right(place, version, name): check_room(place, place.bridge)
 
 
-def put(place, version):
-    check_put(place, version)
-    if is_right(place, version): return
+def put(place, version, users=None):
+    """`users`: the name that the user gave it. It is looked up as late as possible, because they may be giving it one now."""
+    check_put(place, version, users and users.now())
     file(place).parent.mkdir(mode=0o700, exist_ok=True)
-    write(file(place), json.dumps(wanted(place, version)) + "\n")
+    name = users and users.now()
+    if is_right(place, version, name): return
+    entry = wanted(version, name)
+    if users: users.seen = entry["name"]   # Before it is written, because it may be cut off right after that.
+    write(file(place), json.dumps(entry) + "\n")
 
 
 def remove(place):

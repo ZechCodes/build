@@ -1,10 +1,11 @@
 """The commands. SETUP.md describes them for the user."""
-import argparse, os, shutil, signal, sys
+import argparse, os, signal, sys
 from pathlib import Path
 
 from . import checks, registration, running, settings, unit, versions
+from .deleting import drop_if_empty
 from .packages import Packages, gigabytes
-from .place import BRIDGES, Place, config_home, drop_if_empty
+from .place import BRIDGES, Place, config_home
 from .trouble import INSTALL, Trouble
 
 
@@ -21,7 +22,7 @@ def check_all(place, config):
 
 
 def make_version(place, wanted):
-    packages = Packages(place.folder)
+    packages = Packages(place)
     download, installed = packages.sizes()
     print(f"Downloads {gigabytes(download)} of Python packages, which take {gigabytes(installed)} in {place.folder}." if download else "All packages are there already.", flush=True)
     packages.check_room()
@@ -55,13 +56,16 @@ def can_stop(place, later):
 
 # Install
 def install(place, o):
-    start_over(place)
+    begun = was_cut_off(place)
+    if begun: check_can_clear(place)
+    else: checks.free(place)
     bridge, config = bridge_of(o), config_of(o)
-    checks.free(place)
     wanted = check_all(place, config)
     at = versions.at(place, wanted)
     registration.check_new(place, bridge, at)
     running.check_address(place, at)
+    # Everything is right, so now what was begun can go.
+    if begun: start_over(place)
     checks.memory(None)
     try:
         place.remember(config=str(config), bridge=str(bridge))
@@ -80,13 +84,24 @@ def install(place, o):
     print(f'Installed. Build can now offer "{wanted.name}".')
 
 
+def was_cut_off(place):
+    """Is there an install that didn't come to its end, because of a power failure for one?"""
+    if place.about and place.version("current"): raise Trouble(f'"{place.id}" is installed already. Use: voice-kit update {place.id}', INSTALL)
+    return place.about is not None
+
+
+def check_can_clear(place):
+    """Before anything is stopped or deleted: is it all as voice-kit made it, and is nobody talking?"""
+    for one in place.not_ours(): raise Trouble(f"{one} isn't voice-kit's. Move it elsewhere first.", INSTALL)
+    check_only_ours(place)
+    running.check_idle(place)
+
+
 def start_over(place):
-    """Takes away what an install left that was cut off, by a power failure for one."""
-    if place.about is None: return
-    if place.version("current"): raise Trouble(f'"{place.id}" is installed already. Use: voice-kit update {place.id}', INSTALL)
     print("The last install was cut off, so it starts over.", flush=True)
     running.rest(place)
     clear(place)
+    checks.free(place)
 
 
 # Update and back
@@ -119,32 +134,32 @@ def check_can_change(place):
 
 def change(place, new, about):
     """From one version to another while nobody is talking, and back again if the other doesn't work. No version goes before one is known to run."""
-    was, entry = (place.installed(), place.version("previous"), place.about), registration.held(place)
-    try: ours = check_change(place, new)
+    was, entry, users = (place.installed(), place.version("previous"), place.about), registration.held(place), registration.UsersName(place, new)
+    try: ours = check_change(place, new, users)
     except BaseException:
         after_failure(tidy, place)
         raise
-    try: switch(place, new, was[0], about, ours)
+    try: switch(place, new, was[0], about, ours, users)
     except BaseException:
         if can_stop(place, f"voice-kit update {place.id}"):
             # On a full disk it can't be written, and needn't be if it is as it was.
-            bring_back(place, was, ours and registration.held(place) != entry and registration.is_free(place))
+            bring_back(place, was, ours and registration.held(place) != entry and registration.is_free(place), users)
             after_failure(tidy, place)
         raise
     tidy(place)
 
 
-def bring_back(place, was, ours):
+def bring_back(place, was, ours, users):
     print("It didn't work, so the version that was there is started again.", flush=True)
-    try: switch(place, *was, ours)
+    try: switch(place, *was, ours, users)
     except (Trouble, OSError) as e:
         raise Trouble(f"The version that was there couldn't be brought back: {said(e)} Nothing was deleted. When that is put right, run: voice-kit update {place.id}", INSTALL) from None
 
 
-def check_change(place, new):
+def check_change(place, new, users):
     """The last checks, and the service rests from here on. False if Build is led to something that isn't ours: that stays so."""
     ours = registration.is_free(place)
-    if ours: registration.check_put(place, new)
+    if ours: registration.check_put(place, new, users.now())
     else:
         print(f"{registration.file(place)} leads to something else, so it stays as it is.")
         registration.check_address(place, place.bridge, versions.where(new))
@@ -153,10 +168,10 @@ def check_change(place, new):
     return ours
 
 
-def switch(place, version, previous, about, ours):
+def switch(place, version, previous, about, ours, users):
     """What says which version is in use comes last. Whatever is right already isn't written again: that works on a full disk too."""
     begin(place, version)
-    if ours: registration.put(place, version)
+    if ours: registration.put(place, version, users)
     place.remember(**about)
     place.point("previous", previous)
     place.point("current", version)
@@ -166,20 +181,25 @@ def tidy(place):
     """Drops versions that are neither in use nor the one to go back to, and the packages that only those had."""
     kept = [version for version in (place.version("current"), place.version("previous"), unit.version_of(place)) if version]
     for version in place.numbered():
-        if version not in kept: shutil.rmtree(version)
-    Packages(place.folder).drop_unused(kept)
+        if version not in kept: place.delete(version)
+    Packages(place).drop_unused(kept)
 
 
 # Remove
 def remove(place, o):
     if place.about is None: raise Trouble(f'There is no service "{place.id}" in {place.root}.', INSTALL)
-    unit.check_ours(place)
-    registration.check_folder(place.bridge)
-    if running.runs(place): running.check_own_folder(place)
+    check_only_ours(place)
     if not o.even_if_talking: running.rest(place)
     config, left = place.config, clear(place)
     print(f"Removed. Your settings ({config}), the speech files and the chat server are still there: delete them yourself if you don't need them.")
     for one in left: print(f"{one} is still there too, because it holds something that voice-kit didn't make.")
+
+
+def check_only_ours(place):
+    """What goes when the service stops and is taken away."""
+    unit.check_ours(place)
+    registration.check_folder(place.bridge)
+    if running.runs(place): running.check_own_folder(place)
 
 
 def clear(place):
@@ -189,7 +209,7 @@ def clear(place):
         running.drop(place)
         if not registration.remove(place): left.append(registration.file(place))
     if not place.erase(): left.append(place.folder)
-    drop_if_empty(place.root, running.at_login(place).parent)
+    drop_if_empty(place.given, running.at_login(place).parent)
     return left
 
 

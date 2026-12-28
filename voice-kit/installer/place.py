@@ -6,15 +6,19 @@
     <root>/<id>/current, previous  links to two of them
     <root>/<id>/state/             the log
 """
-import fcntl, json, os, re, secrets, shutil
+import fcntl, json, os, re, secrets, stat
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import deleting
 from .trouble import INSTALL, Trouble
 
 HOME = Path.home()
 MARKER = "voice-kit.json"
-MADE = ("current", "previous", "versions", "parts", "python", "cache", "state")   # What voice-kit puts beside it.
+LINKS = ("current", "previous")
+MADE = (*LINKS, "versions", "parts", "python", "cache", "state")   # What voice-kit puts beside it.
+SHARED = ("versions", "parts", "python")   # Each holds one folder for every version or package.
+LONGEST = 1 << 16   # Bytes. No file that voice-kit reads here is nearly as long.
 BRIDGES = {"production": HOME / ".build", "dev": HOME / ".local/state/build-dev"}
 
 
@@ -26,7 +30,8 @@ def runtime(): return Path(os.environ["XDG_RUNTIME_DIR"])
 class Place:
     def __init__(self, id, root=None):
         self.id = id
-        self.root = Path(root).resolve() if root else data_home() / "build-voice"
+        self.given = Path(root) if root else data_home() / "build-voice"
+        self.root = self.given.resolve()   # What is in it is compared by its real path.
         self.folder = self.root / id
         self.state, self.versions = self.folder / "state", self.folder / "versions"
         self.unit_name = f"build-voice-{id}.service"
@@ -35,14 +40,17 @@ class Place:
 
     def check_folder(self):
         """Before anything in it is believed or deleted: a link leads to what may be another service's."""
-        for one in (self.folder, self.versions, self.folder / "parts"):
-            if one.is_symlink(): raise Trouble(f"{one} is a link, and has to be a folder. voice-kit doesn't touch what it leads to.", INSTALL)
+        for one in (self.folder, *(self.folder / name for name in MADE if name not in LINKS)): deleting.check_no_link(one)
+        for folder in (self.folder / name for name in SHARED):
+            for one in folder.iterdir() if folder.is_dir() else (): deleting.check_no_link(one)
+
+    def delete(self, one): deleting.delete(self.folder, one)
 
     # What is remembered
     @property
     def about(self):
-        try: return json.loads((self.folder / MARKER).read_text())
-        except FileNotFoundError: return None
+        found = read(self.folder / MARKER)
+        return found and json.loads(found)
 
     def remember(self, **about):
         self.folder.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -82,15 +90,17 @@ class Place:
     def is_empty(self):
         return self.folder.is_dir() and not self.folder.is_symlink() and set(self.folder.iterdir()) == set(halves(self.folder / MARKER))
 
+    def not_ours(self):
+        """What somebody else put in its folder."""
+        made = {self.folder / name for name in (*MADE, MARKER)}
+        return sorted(set(self.folder.iterdir()) - made - {one for path in made for one in halves(path)})
+
     def erase(self):
         """Takes away what voice-kit made in its folder. False if something else is in there: that stays."""
-        for name in MADE:
-            one = self.folder / name
-            if one.is_dir() and not one.is_symlink(): shutil.rmtree(one)
-            else: one.unlink(missing_ok=True)
+        for name in MADE: self.delete(self.folder / name)
         drop_halves(*(self.folder / name for name in (*MADE, MARKER)))
         (self.folder / MARKER).unlink(missing_ok=True)
-        drop_if_empty(self.folder)
+        deleting.drop_if_empty(self.folder)
         return not self.folder.exists()
 
     @contextmanager
@@ -129,15 +139,18 @@ def drop_halves(*paths):
         for one in halves(path): one.unlink()
 
 
+def read(path):
+    """What a plain file holds. None if there is none, or something else: a link leads elsewhere, and a pipe may never end."""
+    try: file = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError: return None
+    try: found = os.read(file, LONGEST + 1) if stat.S_ISREG(os.fstat(file).st_mode) else None
+    finally: os.close(file)
+    return found if found is not None and len(found) <= LONGEST else None
+
+
 def write(path, text, mode=0o600):
     """All of it or nothing."""
     with in_place_of(path) as new, open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), "w") as file:
         file.write(text)
         file.flush()
         os.fsync(file.fileno())
-
-
-def drop_if_empty(*folders):
-    for folder in folders:
-        try: folder.rmdir()
-        except OSError: pass

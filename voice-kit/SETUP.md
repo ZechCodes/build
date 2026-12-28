@@ -1,0 +1,251 @@
+# Setting up the voice service
+
+With this service you can talk with Build. It runs on your own computer, next to Build's bridge, and nothing you say leaves that computer.
+Three programs work together:
+
+1. **Nemotron** turns what you say into text. The service runs it, on the processor.
+2. **A chat server** with the model Dory answers and uses Build's tools. You run it yourself.
+3. **Pocket** reads the answer out. The service runs it, on the processor.
+
+voice-kit installs our own program and the Python packages it needs. It never downloads a model, a chat server or a driver: you get those
+yourself, as described here, under their makers' terms.
+
+> **A slow microphone, such as many Bluetooth microphones, can send the last moment of a mute.** Until this is solved in the app, use a
+> wired or built-in microphone if that matters to you.
+
+In short:
+
+    ./voice-kit doctor desk      # says what is missing, and which part of this page helps
+    ./voice-kit install desk
+    ./voice-kit remove desk
+
+`desk` is a name for the service. Choose your own if you like: small letters, digits, `-` and `_`.
+
+## Your computer
+
+- Linux on an x86-64 processor, with systemd, and a login as the user that Build's bridge runs as. voice-kit never needs root and
+  refuses to run as root.
+- `uv` (docs.astral.sh/uv), `bwrap` (the package `bubblewrap`) and Python 3.12 or newer. uv fetches the Python that the service itself runs on.
+- Users have to be allowed to make namespaces, because the parts that hear and speak run in a sandbox. Most distributions allow it. If
+  doctor says that bwrap can't make a sandbox, your distribution's notes on "unprivileged user namespaces" say how to allow it for bwrap.
+- About 9 GB of free memory while the service starts, and 4 GB afterwards. Four or more modern processor cores.
+- About 8 GB of free disk space while installing. 3.4 GB of it stays in use. The download is 0.8 GB.
+- For Dory, an NVIDIA card with at least 4.5 GB of free memory. The service itself doesn't use the card.
+
+We tested it with systemd 262, bubblewrap 0.13.1, uv 0.13.4, Python 3.13 for voice-kit, and a 16-core processor with a 16 GB card. The
+Python packages are fixed, with their checksums, in `locks/`.
+
+## The speech files
+
+| File | From | Bytes |
+|---|---|---:|
+| `nemotron-speech-streaming-en-0.6b.nemo` | [NVIDIA Nemotron Speech](https://huggingface.co/nvidia/nemotron-speech-streaming-en-0.6b), revision `ebe59e5a8171` | 2,473,041,920 |
+| `model.safetensors` | [Kyutai Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning), revision `0fc18535ef60`, `languages/english` | 219,029,196 |
+| `tokenizer.json` | the same | 245,020 |
+| `alba.safetensors`, a voice | the same, in `embeddings` | 6,244,152 |
+
+Read the makers' terms first: [NVIDIA's](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/),
+[Kyutai's conditions](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning) and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+```sh
+set -eu
+umask 077
+mkdir -p "$HOME/models/voice/english"
+cd "$HOME/models/voice"
+hub=https://huggingface.co
+asr=$hub/nvidia/nemotron-speech-streaming-en-0.6b/resolve/ebe59e5a817142986528bbbee5dba8db7b38ed50
+tts=$hub/kyutai/pocket-tts-without-voice-cloning/resolve/0fc18535ef60b43603130f82832a2b6dbbe6b04b/languages/english
+curl -fL --proto '=https' "$asr/nemotron-speech-streaming-en-0.6b.nemo" -o nemotron-speech-streaming-en-0.6b.nemo
+curl -fL --proto '=https' "$tts/model.safetensors" -o english/model.safetensors
+curl -fL --proto '=https' "$tts/tokenizer.json" -o english/tokenizer.json
+curl -fL --proto '=https' "$tts/embeddings/alba.safetensors" -o english/alba.safetensors
+sha256sum -c - <<'SUMS'
+283638054c44f6794e74fe9af9048d78a6d9d6c058c12131856c7859a62ac9cd  nemotron-speech-streaming-en-0.6b.nemo
+4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d  english/model.safetensors
+f498428e1eafee50492f7be13dc9bfafcfc12e508cd0eb1b01c92ecd5d8c6687  english/tokenizer.json
+5850f417028fb2bf6de31e5e395e56ee7a21ac0e52ef31aebd4a6a2847d72e9c  english/alba.safetensors
+SUMS
+```
+
+The service reads the files where they are. Don't move or delete them while it is installed. For another voice, put its file from the same
+`embeddings` folder next to `alba.safetensors`, and name it in the settings file.
+
+## The chat server
+
+If you already run Dory with llama.cpp, only check the points under "What it has to be like". The rest of this part is a recipe for one
+way to get there. We tested these files and options, but these steps haven't been tried on a second computer yet.
+
+### What it has to be like
+
+- It answers on this computer only: on a private socket (best) or on a port of `127.0.0.1`. Other people who use the computer can read
+  and use a port, but not a private socket.
+- It has two places for conversations (`--parallel 2`) with at least 8,192 tokens each, **for voice only**. Another program that
+  uses them makes voice slow and forgetful.
+- It has the API of llama.cpp's server, and its model calls tools.
+
+A chat server may keep your last conversation in its memory until it is stopped, and it may write a log. `--log-disable` below turns the
+log off. voice-kit can't put a server in a sandbox that it didn't start.
+
+### Build it
+
+You need Git, CMake, a C++ compiler, [CUDA Toolkit 12](https://developer.nvidia.com/cuda-toolkit-archive) and a driver that fits it. Dory
+needs a version of llama.cpp that isn't in its main line yet ([pull request 32766](https://github.com/ggml-org/llama.cpp/pull/32766)); this is
+the exact one that we tested:
+
+```sh
+set -eu
+cd "$HOME/models/voice"
+git clone --no-checkout https://github.com/shan18/llama.cpp.git
+cd llama.cpp
+pin=c7a2009584dce855eb7dece379010e89f1ceb521
+git checkout --detach "$pin"
+test "$(git rev-parse HEAD)" = "$pin"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON
+cmake --build build --config Release --target llama-server llama-quantize -j 4
+```
+
+### Get the model
+
+NVIDIA offers [Dory 2.0 4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF) in one size, 8,243,634,912 bytes, under
+[these terms](https://openmdw.ai/license/1-1/). We tested it made smaller (`Q5_K_M`, about 3 GB), which takes about 3.6 GB on the card:
+
+```sh
+set -eu
+umask 077
+cd "$HOME/models/voice"
+dory=https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF/resolve/a08b6fd522cfca5b2a5d63cb075073da944125c9
+curl -fL --proto '=https' "$dory/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16.gguf" -o BF16.gguf
+echo '9cbc59e3100d768affe4372fb0cc5cbc2ed28c3e19529171aadd254f344ccd17  BF16.gguf' | sha256sum -c -
+./llama.cpp/build/bin/llama-quantize BF16.gguf dory.gguf Q5_K_M 6
+```
+
+When it works, you can delete `BF16.gguf`.
+
+### Start it
+
+```sh
+set -eu
+umask 077
+cd "$HOME/models/voice"
+install -d -m 700 "$XDG_RUNTIME_DIR/dory"
+LLAMA_ARG_OFFLINE=1 ./llama.cpp/build/bin/llama-server -m dory.gguf --alias dory \
+  --host "$XDG_RUNTIME_DIR/dory/server.sock" --no-ui --no-slots --log-disable \
+  -ngl 999 --batch-size 512 --ubatch-size 512 --flash-attn on --no-context-shift --jinja \
+  --ctx-size 16384 --parallel 2 --kv-unified --reasoning off --checkpoint-min-step 0 \
+  --no-cache-idle-slots --cache-ram 0 --cache-type-k f16 --cache-type-v f16 \
+  --override-kv dory2.num_loops=int:2,dory2.recurrent_kv_cache_mode=str:last_loop
+```
+
+It is ready after about 12 seconds and runs until you stop it with Ctrl-C. After a restart of the computer, start it again: the voice
+service starts by itself when you log in, and waits for it. Until then Build can't begin a conversation.
+
+## The settings file
+
+Put this in `~/.config/build-voice/desk.toml`, with your own paths. `echo $XDG_RUNTIME_DIR` prints the folder for the socket.
+
+```toml
+version = 1
+
+[stt]
+adapter = "nemotron"
+file = "/home/you/models/voice/nemotron-speech-streaming-en-0.6b.nemo"
+
+[chat]
+adapter = "dory"
+socket = "/run/user/1000/dory/server.sock"
+# url = "http://127.0.0.1:8080"     # instead of the socket, if the server has a port
+model = "dory"
+
+[tts]
+adapter = "pocket"
+folder = "/home/you/models/voice/english"
+voice = "alba"
+
+[prompts]
+profile = "standard"
+# file = "/home/you/.config/build-voice/prompt/mine.json"     # instead of the profile, for your own
+
+# [service]
+# name = "Desk voice"     # what Build calls it
+# port = 18741            # Without this it has a private socket, which is safer.
+```
+
+Then make it yours alone: `chmod 600 ~/.config/build-voice/desk.toml`. The service uses the settings as they were when you installed or
+updated it, so run `./voice-kit update desk` after a change.
+
+## Your own prompt
+
+Standard is what Dory is told when you choose nothing else. To change it, copy `service/profiles/standard.json` into a **folder of its
+own** and change the copy. The service can read everything in that folder. Nobody else may be able to change the file or the folder:
+
+    install -d -m 700 ~/.config/build-voice/prompt
+    install -m 600 service/profiles/standard.json ~/.config/build-voice/prompt/mine.json
+
+Name it with `file` under `[prompts]`, and run `./voice-kit update desk`. Later changes to the file count from the next conversation on. If
+the file is broken, the last good one is used, or Standard; `doctor` says what is wrong with it. A prompt can't change what needs your
+approval: Build decides that.
+
+## Install
+
+    ./voice-kit doctor desk
+    ./voice-kit install desk
+
+`install` checks everything first, says how much it will download, and tells Build about the service once it can hold a conversation. If
+anything goes wrong, or you stop it, it removes what it had done. For a development bridge on the same computer, add `--channel dev`.
+
+| | |
+|---|---|
+| `./voice-kit update desk` | Installs this copy of voice-kit, with the settings as they are now. If the new version doesn't work, the old one goes on. |
+| `./voice-kit back desk` | Goes back to the version and settings from before the last update. |
+| `./voice-kit remove desk` | Takes everything away that `install` made. |
+
+None of them interrupts a conversation: they say so and do nothing while somebody is talking. `remove` leaves your settings file, prompt,
+speech files and chat server. Delete those yourself if you don't need them:
+
+    rm -r ~/.config/build-voice ~/models/voice
+
+What is installed where:
+
+- `~/.local/share/build-voice/desk`: the program, its packages and its log. The log holds times, tool names and outcomes, and never
+  what was said. Sound isn't kept either.
+- `~/.config/systemd/user/build-voice-desk.service`: starts it when you log in.
+- `voice.d/desk.json` in the bridge's folder (`~/.build`): tells Build about it.
+
+## Let Build find it
+
+A bridge that knows `voice.d` finds the service by itself, and offers it in the app by its name.
+
+An older bridge knows one service only, from `voice.json`. If you have no such file yet, make it by hand:
+
+```sh
+(umask 077 && cat > ~/.build/voice.json) <<JSON
+{"enabled": true, "adapter": "edgeinstant", "model": "Desk voice", "socket": "$XDG_RUNTIME_DIR/build-voice-desk/service.sock"}
+JSON
+```
+
+If you do have a `voice.json`, it belongs to another voice service: keep a copy of it before you change it. The bridge reads the file only
+when it starts. **A restart ends every agent session and terminal on this computer**, so pick a quiet moment and run this outside Build:
+
+    systemctl --user restart build-bridge.service
+
+If you remove the service, delete this file as well.
+
+In the app, open App settings, then Voice agent. Turn on **Enable experimental voice**, and choose this computer and the service. Under
+**Permissions** there you choose what voice may do by itself, what it asks for first, and what it never does.
+
+If doctor says that the bridge's folder isn't there, Build's bridge hasn't run yet as this user, or you need `--channel dev`.
+
+## When something is wrong
+
+Start with `./voice-kit doctor desk`. It never records or prints what you say. Then:
+
+| What you see | What to do |
+|---|---|
+| "The chat server isn't there" | Start it. The service notices within a few seconds. |
+| "What hears and what speaks don't start" | See `~/.local/share/build-voice/desk/state/errors.txt`. Often there is too little free memory. |
+| "Doesn't run" | `systemctl --user start build-voice-desk`, then `systemctl --user status build-voice-desk`. |
+| It isn't ready right after you log in | Wait a minute or two: Nemotron takes 30 to 70 seconds to load. |
+| "Somebody is talking with it" | End the conversation in the app, then try again. |
+| Voice answers slowly | Something else may be using the card or the chat server. |
+
+To stop it for now: `systemctl --user stop build-voice-desk`. Build then says that voice isn't running, and everything else in Build goes on.

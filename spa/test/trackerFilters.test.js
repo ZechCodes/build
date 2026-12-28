@@ -1,6 +1,4 @@
-// The Tasks tab's filters. They match `tasks.list`'s params one for one — a
-// filter is a param, not a client-side pass over everything — and the same
-// narrowing is applied locally to the cached list while the read is in flight.
+// Task query selectors and local search over cached lists.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -10,6 +8,7 @@ import {
   filterTasks,
   filterOptions,
   searchResults,
+  queryFilters,
   taskListParams,
   taskListCacheParams,
   labelsOf,
@@ -236,4 +235,16 @@ it("keeps Later out of individual columns and treats completed Later tasks as Do
   expect(numbers("ready")).toEqual([2]);
   expect(numbers("later")).toEqual([1]);
   expect(numbers("done")).toEqual([3]);
+});
+
+it("applies multiple choices to a broad cached search without narrowing the shared query", () => {
+  const rows = [
+    task({ number: 1, labels: ["bug"], assignee: null }),
+    task({ number: 2, labels: ["ui"], assignee: { kind: "user" } }),
+    task({ number: 3, labels: ["other"], assignee: null }),
+    task({ number: 4, labels: ["bug"], assignee: { kind: "agent", agent_id: "a" } }),
+  ];
+  const filters = { label: ["ui", "bug"], assignee: ["none", "user"] };
+  expect(searchResults(rows, filters, "").map(({ number }) => number)).toEqual([1, 2]);
+  expect(filterTasks(rows, queryFilters(filters))).toEqual(rows);
 });

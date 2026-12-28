@@ -108,9 +108,13 @@ const matches = (task, filters) =>
  *  until the bridge's own answer lands. */
 export const filterTasks = (tasks, filters = {}) => (tasks || []).filter((task) => matches(task, filters));
 
-/** The term and Later are local projections. Never publish those slices
- * under a bridge query address shared with another reader. */
-export const queryFilters = (filters) => filters.status === "later" ? { ...filters, status: "" } : filters;
+/** Keep local selections out of the query shared with other readers. */
+export const queryFilters = (filters) => ({
+  ...filters,
+  status: filters.status === "later" ? "" : filters.status,
+  label: onlyOne(filters.label),
+  assignee: onlyOne(filters.assignee),
+});
 
 function matchesSearchStatus(task, status) {
   if (status === "later") return isLaterItem(task);
@@ -121,8 +125,14 @@ function matchesSearchStatus(task, status) {
 export function searchResults(tasks, filters, term) {
   const needle = term.trim().toLowerCase();
   const number = needle.replace(/^#/, "");
+  // Multiple choices share the broad cache record. Apply them on every
+  // paint, including a newer answer that supersedes the initial preview.
+  const local = {};
+  for (const name of ["label", "assignee"]) {
+    if (chosenOf(filters[name]).length > 1) local[name] = filters[name];
+  }
   return tasks.filter((task) => {
-    if (!matchesSearchStatus(task, filters.status)) return false;
+    if (!matchesSearchStatus(task, filters.status) || !matches(task, local)) return false;
     if (!needle || String(task.number) === number) return true;
     return [task.title, ...(task.labels || []), task.body]
       .some((text) => typeof text === "string" && text.toLowerCase().includes(needle));

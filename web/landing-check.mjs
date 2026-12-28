@@ -120,6 +120,12 @@ async function checkDispatch() {
   const [first, second] = await Promise.all((await page.locator(".assignments li").all()).map(row => row.boundingBox()));
   assert.ok(first.y + first.height < second.y, "the sheets must never cover each other");
   assert.ok(await page.locator(".composer").isHidden());
+  // Hit-test with the decorative layer enabled to catch reflections over type.
+  await page.addStyleTag({ content: ".assignments * { pointer-events: auto !important; }" });
+  assert.ok(await page.locator(".task-face").evaluateAll(faces => faces.every(face => {
+    const { x, y, width, height } = face.getBoundingClientRect();
+    return face.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  })), "the printed faces sit above their glass and reflections");
   await travel(.82);
   const rows = await page.locator(".assignments li").evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
   assert.ok(rows[0].bottom < rows[1].top, "both assignments stay separate as they stack");

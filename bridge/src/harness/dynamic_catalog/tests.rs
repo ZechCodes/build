@@ -26,6 +26,10 @@ fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
         model: "org/mock:model",
     };
     assert_eq!(DynamicModelId::parse(id), Some(expected));
+    let alias = "openrouter/~anthropic/claude-fable-latest";
+    let parsed = DynamicModelId::parse(alias).unwrap();
+    assert_eq!(parsed.provider, "openrouter");
+    assert_eq!(parsed.model, "~anthropic/claude-fable-latest");
     let long = format!("mock/org/{}", "M".repeat(MAX_ID - "mock/org/".len()));
     assert_eq!(DynamicModelId::parse(&long).unwrap().model, &long[5..]);
     assert_eq!(DynamicModelId::parse(&format!("{long}x")), None);
@@ -37,6 +41,10 @@ fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
         "mock//model",
         "mock/../model",
         "mock/-flag",
+        "mock/~-flag",
+        "mock/~../model",
+        "mock/~/model",
+        "mock/~~name",
         "mo:ck/model",
         "mock/ model",
         "mock/one/mödel",
@@ -46,7 +54,7 @@ fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
         assert_eq!(DynamicModelId::parse(invalid), None, "{invalid:?}");
     }
     for provider in AgentProvider::ALL {
-        for model in [id, &long] {
+        for model in [id, &long, alias] {
             assert!(
                 ModelChoice {
                     provider,
@@ -161,15 +169,39 @@ fn dynamic_catalog_exports_only_typed_metadata() {
 }
 
 #[test]
-fn dynamic_catalog_caps_rows_and_fields_and_drops_mismatched_ids() {
+fn dynamic_catalog_budget_counts_escaped_utf8_and_stops_at_the_limit() {
+    let value = json!({"label": "é \" \\"});
+    let encoded = serde_json::to_vec(&value).unwrap();
+    let mut exact = SerializedBudget(encoded.len());
+    serde_json::to_writer(&mut exact, &value).unwrap();
+    assert_eq!(exact.0, 0);
+    let mut too_short = SerializedBudget(encoded.len() - 1);
+    assert!(serde_json::to_writer(&mut too_short, &value)
+        .unwrap_err()
+        .is_io());
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../fixtures/api/v1/models.list.json")).unwrap();
+    assert_eq!(
+        fixture["dynamic_catalog"]["max_offer_bytes"],
+        MAX_OFFER_BYTES
+    );
+}
+
+#[test]
+fn dynamic_catalog_bounds_metadata_and_drops_mismatched_or_duplicate_rows() {
     let make_model = |id: String| DynamicModel {
         id,
         label: "oversized".repeat(MAX_LABEL),
         context_window: Some(MAX_CONTEXT_WINDOW + 1),
-        efforts: ["--flag".into(), "a".repeat(MAX_SHORT_ID + 1)]
-            .into_iter()
-            .chain((0..MAX_EFFORTS).map(|i| format!("effort-{i}")))
-            .collect(),
+        efforts: [
+            "--flag".into(),
+            "a".repeat(MAX_SHORT_ID + 1),
+            "effort-0".into(),
+        ]
+        .into_iter()
+        .chain((0..20).map(|i| format!("effort-{i}")))
+        .collect(),
     };
     let make_provider = |id: String| DynamicProvider {
         id,
@@ -184,15 +216,19 @@ fn dynamic_catalog_caps_rows_and_fields_and_drops_mismatched_ids() {
         make_model("mock/model-0".into()),
     ]
     .into_iter()
-    .chain((0..MAX_MODELS + 1).map(|i| make_model(format!("mock/model-{i}"))))
+    .chain((0..3).map(|i| make_model(format!("mock/model-{i}"))))
     .collect();
-    let mut providers = vec![first, make_provider("mock".into())];
-    providers.extend((0..MAX_PROVIDERS).map(|i| make_provider(format!("mock-{i}"))));
+    let mut providers = vec![
+        make_provider("-bad".into()),
+        first,
+        make_provider("mock".into()),
+    ];
+    providers.extend((0..40).map(|i| make_provider(format!("mock-{i}"))));
     providers
         .last_mut()
         .unwrap()
         .models
-        .push(make_model("mock-31/late".into()));
+        .push(make_model("mock-39/late".into()));
     let sanitized = DynamicOffer {
         id: DynamicHarness::OpenCode,
         label: "untrusted label".into(),
@@ -201,14 +237,16 @@ fn dynamic_catalog_caps_rows_and_fields_and_drops_mismatched_ids() {
     }
     .sanitized();
     assert_eq!(sanitized.label, "OpenCode");
-    assert_eq!(sanitized.providers.len(), MAX_PROVIDERS - 1);
+    assert_eq!(sanitized.providers.len(), 41);
+    assert_eq!(sanitized.providers[40].models[0].id, "mock-39/late");
     let provider = &sanitized.providers[0];
     assert_eq!(provider.label, "mock");
-    assert_eq!(provider.models.len(), MAX_MODELS - 2);
+    assert_eq!(provider.models.len(), 3);
     let model = &provider.models[0];
     assert_eq!(model.id, "mock/model-0");
     assert_eq!(model.label, model.id);
     assert_eq!(model.context_window, None);
-    assert_eq!(model.efforts.len(), MAX_EFFORTS - 2);
+    assert_eq!(model.efforts.len(), 20);
     assert_eq!(model.efforts[0], "effort-0");
+    assert_eq!(model.efforts[19], "effort-19");
 }

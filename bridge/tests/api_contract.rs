@@ -3353,6 +3353,24 @@ fn dynamic_catalog_has_an_additive_wire_shape_and_a_reserved_capability() {
 }
 
 #[test]
+fn dynamic_catalog_overflow_round_trips_as_a_discovery_error() {
+    let fixture = read_json(&fixtures_root().join("v1/models.list.json"));
+    let mut reply = fixture["result"].clone();
+    reply["dynamic_harnesses"] = serde_json::json!([fixture["dynamic_catalog"]["oversized_offer"]]);
+    let methods = v1::methods();
+    let handler = &methods
+        .iter()
+        .find(|(name, _)| *name == "models.list")
+        .unwrap()
+        .1;
+    assert_eq!(handler.round_trip_result(&reply).unwrap(), reply);
+    assert_eq!(
+        reply["dynamic_harnesses"][0]["discovery"],
+        serde_json::json!({"state":"error","code":"catalog_too_large"})
+    );
+}
+
+#[test]
 fn settings_wire_preserves_dynamic_role_and_default_selections() {
     use build_bridge::api::v1::board::{ProjectAgentView, RoleModelView, SettingsSetParams};
     let long_id = format!("mock/org/{}:model", "x".repeat(300));

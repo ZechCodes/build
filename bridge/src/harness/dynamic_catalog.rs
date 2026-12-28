@@ -3,13 +3,12 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::io::{self, Write};
 
 const MAX_ID: usize = 512;
 const MAX_SHORT_ID: usize = 64;
 const MAX_LABEL: usize = 128;
-const MAX_PROVIDERS: usize = 32;
-const MAX_MODELS: usize = 256;
-const MAX_EFFORTS: usize = 16;
+const MAX_OFFER_BYTES: usize = 512 * 1024;
 const MAX_CONTEXT_WINDOW: u64 = 1_000_000_000;
 
 /// Catalog identities can be defined independently of executable harnesses.
@@ -45,6 +44,7 @@ pub enum DiscoveryError {
     UnsupportedVersion,
     TimedOut,
     Failed,
+    CatalogTooLarge,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -96,27 +96,51 @@ impl DynamicOffer {
     pub(super) fn sanitized(mut self) -> Self {
         self.label = self.id.label().into();
         let mut seen = HashSet::new();
-        let mut remaining = MAX_MODELS;
         self.providers = self
             .providers
             .into_iter()
-            .take(MAX_PROVIDERS)
             .filter(|row| short_id(&row.id) && seen.insert(row.id.clone()))
-            .map(|provider| provider.sanitized(&mut remaining))
+            .map(DynamicProvider::sanitized)
             .collect();
         self.providers.shrink_to_fit();
+        let overflow = Discovery::Error {
+            code: DiscoveryError::CatalogTooLarge,
+        };
+        if self.discovery == overflow
+            || serde_json::to_writer(SerializedBudget(MAX_OFFER_BYTES), &self).is_err()
+        {
+            self.discovery = overflow;
+            self.providers = Vec::new();
+        }
         self
     }
 }
 
+/// Count compact JSON as it is written, including escapes and multi-byte text.
+/// Stop serialization when a write would exceed the budget.
+struct SerializedBudget(usize);
+
+impl Write for SerializedBudget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or_else(|| io::Error::other("dynamic catalog exceeds its serialized budget"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 impl DynamicProvider {
-    fn sanitized(mut self, remaining: &mut usize) -> Self {
+    fn sanitized(mut self) -> Self {
         clean_label(&mut self.label, &self.id);
         let mut seen = HashSet::new();
         self.models = self
             .models
             .into_iter()
-            .take(*remaining)
             .filter(|model| {
                 DynamicModelId::parse(&model.id).is_some_and(|id| id.provider == self.id)
                     && seen.insert(model.id.clone())
@@ -124,7 +148,6 @@ impl DynamicProvider {
             .map(DynamicModel::sanitized)
             .collect();
         self.models.shrink_to_fit();
-        *remaining -= self.models.len();
         self
     }
 }
@@ -135,7 +158,6 @@ impl DynamicModel {
         self.context_window = self
             .context_window
             .filter(|&tokens| (1..=MAX_CONTEXT_WINDOW).contains(&tokens));
-        self.efforts.truncate(MAX_EFFORTS);
         let mut seen = HashSet::new();
         self.efforts
             .retain(|effort| short_id(effort) && seen.insert(effort.clone()));
@@ -183,7 +205,8 @@ impl<'a> DynamicModelId<'a> {
         let (provider, model) = id.split_once('/')?;
         (short_id(provider)
             && model.split('/').all(|segment| {
-                id_segment(segment, |ch| matches!(ch, b'-' | b'.' | b'_' | b':' | b'+'))
+                let name = segment.strip_prefix('~').unwrap_or(segment);
+                id_segment(name, |ch| matches!(ch, b'-' | b'.' | b'_' | b':' | b'+'))
             }))
         .then_some(Self { provider, model })
     }
@@ -222,8 +245,12 @@ impl DynamicCatalog {
         let offer = self
             .offer(harness)
             .ok_or(SelectionError::DiscoveryUnavailable)?;
-        if offer.discovery != Discovery::Ready {
-            return Err(SelectionError::DiscoveryUnavailable);
+        match offer.discovery {
+            Discovery::Ready => {}
+            Discovery::Error {
+                code: DiscoveryError::CatalogTooLarge,
+            } => return Err(SelectionError::CatalogTooLarge),
+            _ => return Err(SelectionError::DiscoveryUnavailable),
         }
         let provider = offer
             .providers
@@ -254,6 +281,8 @@ pub enum SelectionError {
     InvalidModel,
     #[error("Model discovery is unavailable. Retry discovery or choose a different harness.")]
     DiscoveryUnavailable,
+    #[error("The catalog exceeds its size limit. Refine discovery or choose a different harness.")]
+    CatalogTooLarge,
     #[error("This provider is unavailable. Retry discovery or choose a different model.")]
     ProviderUnavailable,
     #[error("Sign in to this provider on the device or choose a different model.")]

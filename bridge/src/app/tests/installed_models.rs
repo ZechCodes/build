@@ -5,6 +5,7 @@ use crate::app::AppMutex;
 use std::sync::Mutex;
 
 use super::*;
+use crate::harness::dynamic_catalog::{DynamicHarness, DynamicModel, DynamicOffer, SelectionError};
 use crate::harness::installed::{CliProbe, CliReading, ListedModel, Readings};
 
 mod catalogue;
@@ -230,6 +231,132 @@ async fn dynamic_catalog_uses_the_existing_push_and_harness_projection() {
     revisions.mark_unchanged();
     readings.publish_dynamic_offer(offer);
     assert!(!revisions.has_changed().unwrap());
+}
+
+fn dynamic_catalog_fixture() -> Value {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../fixtures/api/v1/models.list.json")).unwrap();
+    fixture["dynamic_catalog"].clone()
+}
+
+fn large_pi_catalog(fixture: &Value) -> DynamicOffer {
+    let large = &fixture["large_offer"];
+    let count = large["provider_model_count"].as_u64().unwrap() as usize;
+    let mut models: Vec<_> = (0..count - 2)
+        .map(|index| {
+            json!({
+                "id": format!("openrouter/mock/model-{index}"),
+                "label": format!("Fixture model {index}"),
+                "efforts": [],
+            })
+        })
+        .collect();
+    models.insert(256, large["late_model"].clone());
+    models.push(large["alias_model"].clone());
+    serde_json::from_value(json!({
+        "id": "pi_rpc",
+        "label": "Pi",
+        "discovery": {"state": "ready"},
+        "providers": [
+            {"id": "openrouter", "label": "OpenRouter", "availability": "available", "auth": "signed_in", "models": models},
+            {"id": "local", "label": "Local", "availability": "available", "auth": "not_required",
+             "models": [{"id": "local/free", "label": "Free Model", "efforts": []}]}
+        ]
+    })).unwrap()
+}
+
+fn assert_dynamic_projection(app: &mut AppState, expected: Value) {
+    let reply = app.handle(req("models.list", json!({"include_dynamic": true})));
+    assert_eq!(reply["ok"], true);
+    assert_eq!(reply["result"]["dynamic_harnesses"], expected);
+    assert_eq!(app.harness_table()["dynamic_harnesses"], expected);
+}
+
+#[test]
+fn dynamic_catalog_projects_all_401_models_and_a_second_provider() {
+    let (dir, repo) = init_repo();
+    let readings = Readings::inert();
+    let mut app = qa_state(&repo, dir.path()).with_cli_readings(readings.clone());
+    let fixture = dynamic_catalog_fixture();
+    let pi = large_pi_catalog(&fixture);
+    readings.publish_dynamic_offer(pi.clone());
+    assert_dynamic_projection(&mut app, json!([pi]));
+
+    let catalog = readings.dynamic_catalog_snapshot();
+    let select = |id, effort| catalog.validate_selection(DynamicHarness::PiRpc, id, effort);
+    let late = pi.providers[0].models[256].id.as_str();
+    let alias = pi.providers[0].models[400].id.as_str();
+    assert_eq!(late, "openrouter/openai/gpt-5.6-terra");
+    assert_eq!(alias, "openrouter/~anthropic/claude-fable-latest");
+    assert_eq!(select(late, Some("deep")).unwrap().id, late);
+    assert_eq!(select(alias, Some("high")).unwrap().id, alias);
+    assert_eq!(
+        select(alias, Some("deep")),
+        Err(SelectionError::InvalidEffort)
+    );
+    assert_eq!(
+        select(late, Some("high")),
+        Err(SelectionError::InvalidEffort)
+    );
+    assert_eq!(select("local/free", None).unwrap().id, "local/free");
+}
+
+#[test]
+fn dynamic_catalog_overflow_replaces_one_offer_until_discovery_recovers() {
+    let (dir, repo) = init_repo();
+    let readings = Readings::inert();
+    let mut app = qa_state(&repo, dir.path()).with_cli_readings(readings.clone());
+    let fixture = dynamic_catalog_fixture();
+    let open: DynamicOffer =
+        serde_json::from_value(fixture["dynamic_harnesses"][0].clone()).unwrap();
+    let mut pi = large_pi_catalog(&fixture);
+    let late = pi.providers[0].models[256].id.clone();
+    readings.publish_dynamic_offer(open.clone());
+    readings.publish_dynamic_offer(pi.clone());
+    let complete = readings.dynamic_catalog_snapshot();
+
+    let mut oversized = pi.clone();
+    oversized.providers[0]
+        .models
+        .extend((0..2048).map(|index| DynamicModel {
+            id: format!("openrouter/overflow/model-{index}"),
+            label: "\\".repeat(128),
+            context_window: None,
+            efforts: Vec::new(),
+        }));
+    readings.publish_dynamic_offer(oversized);
+    assert_dynamic_projection(&mut app, json!([open, fixture["oversized_offer"]]));
+    let overflow = readings.dynamic_catalog_snapshot();
+    assert_eq!(
+        overflow.validate_selection(DynamicHarness::PiRpc, &late, Some("deep")),
+        Err(SelectionError::CatalogTooLarge),
+    );
+    overflow
+        .validate_selection(
+            DynamicHarness::OpenCode,
+            "mock/org/mock:model",
+            Some("meditative"),
+        )
+        .unwrap();
+    complete
+        .validate_selection(DynamicHarness::PiRpc, &late, Some("deep"))
+        .unwrap();
+
+    pi.providers[0].models.remove(256);
+    readings.publish_dynamic_offer(pi.clone());
+    assert_dynamic_projection(&mut app, json!([open, pi]));
+    let recovered = readings.dynamic_catalog_snapshot();
+    assert_eq!(
+        recovered.validate_selection(DynamicHarness::PiRpc, &late, Some("deep")),
+        Err(SelectionError::MissingModel),
+    );
+    recovered
+        .validate_selection(
+            DynamicHarness::PiRpc,
+            &pi.providers[0].models.last().unwrap().id,
+            Some("high"),
+        )
+        .unwrap();
 }
 
 #[tokio::test]

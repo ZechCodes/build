@@ -43,6 +43,15 @@ describe("the v1 adapter against fixtures/api/v1", () => {
     expect(expanded.dynamic_harnesses[0].providers[0].models[0].id).toBe("mock/org/mock:model");
   });
 
+  it("preserves the explicit dynamic catalog overflow on an opted-in read", () => {
+    const { dynamic_catalog: dynamic, result } = readJson(fixtureDirectory + "models.list.json");
+    expect(dynamic.max_offer_bytes).toBe(512 * 1024);
+    const overflow = { ...result, dynamic_harnesses: [dynamic.oversized_offer] };
+    expect(v1.parseResult("models.list", overflow).dynamic_harnesses).toEqual([
+      { id: "pi_rpc", label: "Pi", discovery: { state: "error", code: "catalog_too_large" }, providers: [] },
+    ]);
+  });
+
   it("retains device roster and pooled directory session facts in the current wire release", () => {
     expect(versions.current).toBe("3.82.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;

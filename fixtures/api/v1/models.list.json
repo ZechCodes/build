@@ -137,6 +137,26 @@
     "advertised": false,
     "params": { "include_dynamic": true },
     "http_accept": "application/json; build-model-catalog=dynamic",
+    "max_offer_bytes": 524288,
+    "oversized_offer": {
+      "id": "pi_rpc",
+      "label": "Pi",
+      "discovery": { "state": "error", "code": "catalog_too_large" },
+      "providers": []
+    },
+    "large_offer": {
+      "provider_model_count": 401,
+      "late_model": {
+        "id": "openrouter/openai/gpt-5.6-terra",
+        "label": "Terra",
+        "efforts": ["low", "deep"]
+      },
+      "alias_model": {
+        "id": "openrouter/~anthropic/claude-fable-latest",
+        "label": "Latest Fable",
+        "efforts": ["high"]
+      }
+    },
     "dynamic_harnesses": [
       {
         "id": "opencode",

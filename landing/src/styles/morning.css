@@ -80,7 +80,7 @@
 }
 
 /* The pin is entirely native scrolling. No wheel/touch handlers or scroll snap. */
-[data-motion] { height: 310svh; }
+[data-motion] { height: 1410svh; }
 [data-motion] .stage {
   position: sticky;
   top: 0;

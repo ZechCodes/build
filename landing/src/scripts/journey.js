@@ -1,0 +1,193 @@
+// After the dashboard docks, distances are in stage heights. The reader owns
+// the clock. No wheel interception, timers, animation loops or synthetic taps.
+const ramp = (x, a, b) => Math.max(0, Math.min(1, (x - a) / (b - a)));
+function ease(x, a, b) {
+  const t = ramp(x, a, b);
+  return t * t * (3 - 2 * t);
+}
+
+export function journey(scene, signal, jump) {
+  const find = selector => scene.querySelector(selector);
+  const stage = find(".stage");
+  const overview = find(".overview");
+  const sky = find(".sky img");
+  const row = find(".route-row");
+  const walk = find(".walk");
+  const voice = find(".conversation");
+  const bench = find(".bench");
+  const code = find(".code");
+  const wave = find(".wave");
+  const bars = Array.from({ length: 51 }, () => wave.appendChild(document.createElement("i")));
+  const lines = [...find(".exchange").children];
+  const styled = new Set();
+  let phone, origin, last;
+
+  function paint(el, transform, opacity = 1) {
+    styled.add(el);
+    el.style.opacity = opacity;
+    el.style.transform = opacity ? transform : "none";
+  }
+
+  function section(el, visible) {
+    if (!visible && el.hasAttribute("data-current")) el.removeAttribute("style");
+    el.toggleAttribute("data-current", visible);
+    return visible;
+  }
+
+  // Keep manual radio choices. Keyboard focus can always reach a pane that
+  // isn't currently in view, including each capture's full-resolution link.
+  const stops = [
+    [find(".answer"), 1.65, 2.78, 1.75],
+    [find(".voice"), 3.5, 4.76, 4.55],
+    [find(".workspace"), 5.45, 6.8, 5.65],
+    [find(".devices"), 7, 7.35, 7.16],
+    [find(".changes"), 8.98, 10.97, 9.57],
+  ];
+  const manual = new Set();
+  function takeControl(event) {
+    const group = event.target.closest(".sequence");
+    if (group) {
+      manual.add(group);
+      group.dataset.manual = "";
+    }
+  }
+  scene.addEventListener("focusin", event => {
+    takeControl(event);
+    for (const [el, start, end, at] of stops) {
+      if (el.contains(event.target) && (last < start || last > end)) jump(at);
+    }
+  }, { signal });
+  scene.addEventListener("click", takeControl, { signal });
+  function select(name, step) {
+    const group = find(name);
+    if (manual.has(group)) return;
+    const input = group.querySelectorAll("input")[step];
+    if (!input.checked) input.checked = true;
+  }
+
+  function measure() {
+    last = undefined;
+    phone = stage.clientWidth <= 760;
+    const panel = find(".dashboard");
+    const top = find(".tasks").offsetTop + find(".tasks .screens").offsetTop;
+    // The #208 row in the two native Tasks layouts.
+    origin = {
+      x: phone ? 0 : panel.offsetWidth * .17,
+      y: top + panel.offsetHeight * (phone ? .425 : .362) - stage.clientHeight / 2,
+      scale: panel.offsetWidth * (phone ? .887 : .615) / row.offsetWidth,
+    };
+  }
+
+  function trail(p) {
+    const lift = ease(p, .16, .84);
+    const open = ease(p, 1, 1.64);
+    const leave = ease(p, 2.77, 3.41);
+    const x = origin.x * (1 - lift) + (phone ? 0 : stage.clientWidth * lift * (.46 * open - .23));
+    const y = origin.y * (1 - lift) + stage.clientHeight * lift * (phone ? .34 - open * .46 : .215 - open * .47);
+    paint(row, `translate3d(${x}px,${y}px,0) scale(${origin.scale * (1 - lift) + lift * (1 - .24 * open)})`,
+      ease(p, .13, .19) * (1 - ease(p, 1.21, 1.48)));
+    paint(find(".landscape .scene"), `scale(${1.12 - .12 * lift + .28 * open})`, 1 - open);
+    paint(find(".landscape h2"), `translateY(${(1 - lift) * 60}%)`, lift);
+    paint(find(".choice"), `translateY(${(1 - open) * 60}%)`, open);
+    paint(walk, `translateY(${-55 * leave}%)`, ease(p, .46, .78) * (1 - ease(p, 2.77, 3.15)));
+    const answer = find(".answer");
+    paint(answer, `translateY(${(1 - open) * 10}%) scale(${.72 + .28 * open - .55 * leave})`,
+      ease(p, 1.24, 1.56));
+    const reveal = ease(p, 1.24, 1.63);
+    find(".answer .screens").style.clipPath = reveal === 1 ? "" : `inset(-6% -10% ${100 - 106 * reveal}% round 14px)`;
+    select(".answer", p < 1.97 ? 0 : p < 2.39 ? 1 : 2);
+    const send = p > 2.13;
+    const tap = send ? ramp(p, 2.21, 2.49) : ramp(p, 1.8, 2.09);
+    answer.style.setProperty("--tap-x", send ? "81%" : "20%");
+    answer.style.setProperty("--tap-y", send ? "93%" : "73%");
+    answer.style.setProperty("--tap", tap);
+    answer.style.setProperty("--ring", Math.sin(tap * Math.PI));
+    answer.style.setProperty("--sent", ease(p, 2.39, 2.56));
+  }
+
+  function speak(p) {
+    const enter = ease(p, 2.78, 3.51);
+    const exit = ease(p, 4.75, 5.32);
+    const active = ramp(p, 3.44, 4.67) * 4;
+    paint(voice, `translateY(${(1 - enter) * 58 - exit * 67}%)`,
+      ease(p, 3.06, 3.48) * (1 - ease(p, 4.75, 5.13)));
+    paint(find(".sound"), `scale(${.42 + .58 * enter + .8 * exit})`);
+    lines.forEach((line, i) => {
+      const turn = Math.floor(i / 2);
+      const spoken = ease(active, turn - .15, turn + .38);
+      paint(line, `translateX(${(1 - spoken) * 3}vw)`, .24 + spoken * .76);
+      line.toggleAttribute("data-speaking", Math.floor(active) === turn);
+    });
+    bars.forEach((bar, i) => {
+      const offset = i - 25;
+      const beat = Math.sin(offset * .44 - active * 5) ** 2;
+      const level = (.32 + .68 * Math.cos(offset * .91 + active * 3) ** 2) * beat;
+      bar.style.transform = `scaleY(${.06 + (1 - exit) * (.13 + level)})`;
+    });
+  }
+
+  function work(p) {
+    const enter = ease(p, 4.8, 5.43);
+    const pair = ease(p, 6.75, 7.08);
+    const out = ease(p, 7.34, 8.04);
+    paint(bench, `translateX(${-out * 100}%)`, ease(p, 5.05, 5.41));
+    paint(find(".workspace"), `translateY(${(1 - enter) * 65 - (phone ? 59 : 0) * pair}%)
+      scale(${.7 + enter * .3 - (phone ? .42 : 0) * pair})`, phone ? 1 - pair : 1);
+    find(".pair").style.pointerEvents = pair > .5 ? "" : "none";
+    paint(find(".pair"), `translateY(${(1 - pair) * 48}%)`, pair);
+    select(".workspace", p < 5.83 ? 0 : 1);
+    const terminal = find(".terminal");
+    const up = ease(p, 5.83, 6.01);
+    styled.add(terminal);
+    terminal.style.setProperty("--console", (1 - up) * 41 + "%");
+    // Reveal through the baseline of each output row, leaving phone keys intact.
+    const rows = Math.floor(14 * ramp(p, 6, 6.53));
+    terminal.style.setProperty("--printed", (phone ? 63.15 + rows * 1.9 : 63.27 + rows * 2.13) + "%");
+  }
+
+  function review(p) {
+    const arrive = ease(p, 7.35, 8.07);
+    const read = ease(p, 8.23, 8.97);
+    const merge = ease(p, 10.24, 10.67);
+    paint(code, `translateX(${100 * (1 - arrive)}%)`, 1);
+    paint(find(".cafe .scene"), `translateY(${-38 * read}%) scale(${1.15 - .15 * arrive})`, 1 - read);
+    const group = find(".changes");
+    paint(group, `translateY(${(1 - read) * 90}%)`, read);
+    // Draw the saved-map hunk one whole line at a time, then expand the
+    // comment at line 18. These bounds belong to the current review captures.
+    const lines = Math.floor(7 * ramp(p, 8.97, 9.52));
+    group.style.setProperty("--diff", (phone ? 49.9 + lines * 4.035 : 34.45 + lines * 5) + "%");
+    select(".changes", p < 9.71 ? 0 : p < 10.24 ? 1 : 2);
+    group.style.setProperty("--comment", ease(p, 9.71, 9.91));
+    group.style.setProperty("--merge", merge);
+    group.style.setProperty("--done", Math.sin(Math.PI * ramp(p, 10.56, 10.98)));
+  }
+
+  function draw(position) {
+    const p = Math.max(0, Math.min(11, position));
+    if (p === last) return;
+    const reset = last > 0 && position === 0;
+    last = p;
+    const depart = ease(p, .22, .82);
+    if (p > 0 || reset) {
+      overview.style.transform = `translateY(${-32 * depart}%) scale(${1 - depart * .48})`;
+      overview.style.opacity = 1 - depart;
+      overview.style.pointerEvents = depart ? "none" : "auto";
+      sky.style.transform = `scale(${1.48 - p * .036}) translateX(${-3 + Math.sin(p * .7) * 3}%)`;
+    }
+    if (section(walk, p > .12 && p < 3.41)) trail(p);
+    else row.style.opacity = 0;
+    if (section(voice, p > 2.78 && p < 5.32)) speak(p);
+    if (section(bench, p > 4.8 && p < 8.04)) work(p);
+    if (section(code, p > 7.35)) review(p);
+  }
+
+  function clear() {
+    wave.replaceChildren();
+    for (const el of [walk, voice, bench, code]) el.removeAttribute("data-current");
+    for (const el of manual) el.removeAttribute("data-manual");
+    for (const el of lines) el.removeAttribute("data-speaking");
+    for (const el of [...styled, row, find(".answer .screens")]) el.removeAttribute("style");
+  }
+  return { draw, measure, clear };
+}

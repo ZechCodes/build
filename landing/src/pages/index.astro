@@ -1,6 +1,7 @@
 ---
 import "../styles/fonts.css";
 import "../styles/landing.css";
+import "../styles/journey.css";
 import Sequence from "../components/Sequence.astro";
 import Morning from "../components/Morning.astro";
 import Scene from "../components/Scene.astro";
@@ -80,78 +81,81 @@ const repositoryTitle = "Build’s source code on GitHub";
               { name: "dashboard-review", label: "Ready for review", alt: "Save maps for offline use is now in review. The Needs you count has gone up by one." },
             ]} />
           </section>
+
+          <div class="route-row" aria-hidden="true"></div>
+          <section class="walk" aria-labelledby="away">
+            <div class="landscape">
+              <Scene name="walk" />
+              <small>On the trail</small>
+              <h2 id="away">A question <br />on the way.</h2>
+            </div>
+            <div class="decision">
+              <Sequence name="answer" legend="Step through a reply to Codex" frames={[
+                { name: "alerts", label: "Question", alt: "Codex asks how much of the map to save. The trail takes 8 MB and the whole area takes 85 MB." },
+                { name: "selected", label: "Just the trail", alt: "Just the trail is selected and Send answer is available." },
+                { name: "answered", label: "Sent", alt: "Your reply, Just the trail, is saved on task 208." },
+              ]} />
+              <div class="choice">
+                <h3>8 MB or 85 MB?</h3>
+                <p>Codex needs a decision. Download the whole area or just the trail? The alert stays in your Inbox until you answer. Choose “Just the trail” on your phone.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="conversation" aria-labelledby="voice">
+            <div class="wrap voice-intro">
+              <div>
+                <small>Experimental</small>
+                <h2 id="voice">Talk to Build.</h2>
+                <p>Ask for an update out loud. You can cut in while Build is speaking, and it can speak up when an agent needs you.</p>
+              </div>
+              <dl class="exchange" aria-label="Example voice conversation">
+                <dt>You</dt><dd>How’s the map coming along?</dd>
+                <dt>Build</dt><dd>Codex saved the trail. The download is—</dd>
+                <dt>You</dt><dd>Wait, does it work offline?</dd>
+                <dt>Build</dt><dd>Yes. Claude Code tested it in airplane mode.</dd>
+              </dl>
+            </div>
+            <div class="sound">
+              <div class="wave" aria-hidden="true"></div>
+              <Capture name="voice" alt="Build’s voice controls with an open microphone, Hold and Push to talk" />
+            </div>
+            <p class="aside">Voice is off by default. It uses a voice service you set up on one of your computers.</p>
+          </section>
+
+          <section class="bench wrap" aria-labelledby="workspace">
+            <div class="work-intro">
+              <h2 id="workspace">Open the workspace.</h2>
+              <p>Give each agent its own Git worktree. Open the files, edit the code and check the commits. Run the tests in the built‑in terminal.</p>
+            </div>
+            <Sequence name="workspace" legend="Explore the offline maps workspace" frames={[
+              { name: "editor", label: "Files", alt: "The file tree and editor with the code for loading a saved map in src/maps.ts." },
+              { name: "terminal", label: "Terminal", alt: "The console lists separate worktrees and recent commits. Both offline map tests pass." },
+            ]} />
+            <div class="pair">
+              <Capture name="devices" alt="Studio Linux and MacBook Air with their processor, memory and disk usage" />
+              <p>Pair more than one machine. Check what’s connected and how much room is left on each one.</p>
+            </div>
+          </section>
+
+          <section class="code" aria-labelledby="review">
+            <div class="cafe">
+              <Scene name="cafe" />
+              <div>
+                <small>At the café</small>
+                <h2 id="review">Read the diff.<br />Merge the change.</h2>
+                <p>Check that the saved map loads first. Comment on a line, request changes or approve the revision. Merge it into main when you’re ready.</p>
+              </div>
+            </div>
+            <Sequence name="changes" legend="Follow the map change through review" frames={[
+              { name: "review", label: "Diff", alt: "Codex changes loadMap to try the saved map before downloading it." },
+              { name: "commented", label: "Comment", alt: "Your comment on line 18 says that 8 MB for the trail is just right." },
+              { name: "merged", label: "Merged", alt: "Tasks shows both assignments done and Save maps for offline use merged." },
+            ]} />
+          </section>
+
         </div>
       </div>
-
-      <section class="walk" aria-labelledby="away">
-        <div class="landscape">
-          <Scene name="walk" />
-          <small>On the trail</small>
-          <h2 id="away">A question<br />on the way.</h2>
-        </div>
-        <div class="decision">
-          <Sequence name="answer" legend="Step through a reply to Codex" frames={[
-            { name: "alerts", label: "Question", alt: "Codex asks how much of the map to save. The trail takes 8 MB and the whole area takes 85 MB." },
-            { name: "selected", label: "Just the trail", alt: "Just the trail is selected and Send answer is available." },
-            { name: "answered", label: "Sent", alt: "Your reply, Just the trail, is saved on task 208." },
-          ]} />
-          <div>
-            <h3>8 MB or 85 MB?</h3>
-            <p>Codex needs a decision. Download the whole area or just the trail? The alert stays in your Inbox until you answer. Choose “Just the trail” on your phone.</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="conversation" aria-labelledby="voice">
-        <div class="wrap voice-intro">
-          <div>
-            <small>Experimental</small>
-            <h2 id="voice">Talk to Build.</h2>
-            <p>Ask for an update out loud. You can cut in while Build is speaking, and it can speak up when an agent needs you.</p>
-          </div>
-          <dl class="exchange" aria-label="Example voice conversation">
-            <dt>You</dt><dd>How’s the map coming along?</dd>
-            <dt>Build</dt><dd>Codex saved the trail. The download is—</dd>
-            <dt>You</dt><dd>Wait, does it work offline?</dd>
-            <dt>Build</dt><dd>Yes. Claude Code tested it in airplane mode.</dd>
-          </dl>
-        </div>
-        <div class="sound">
-          <Capture name="voice" alt="Build’s voice controls with an open microphone, Hold and Push to talk" />
-        </div>
-        <p class="aside">Voice is off by default. It uses a voice service you set up on one of your computers.</p>
-      </section>
-
-      <section class="bench wrap" aria-labelledby="workspace">
-        <div>
-          <h2 id="workspace">Open the workspace.</h2>
-          <p>Give each agent its own Git worktree. Open the files, edit the code and check the commits. Run the tests in the built‑in terminal.</p>
-        </div>
-        <Sequence name="workspace" legend="Explore the offline maps workspace" frames={[
-          { name: "editor", label: "Files", alt: "The file tree and editor with the code for loading a saved map in src/maps.ts." },
-          { name: "terminal", label: "Terminal", alt: "The console lists separate worktrees and recent commits. Both offline map tests pass." },
-        ]} />
-        <div class="pair">
-          <Capture name="devices" alt="Studio Linux and MacBook Air with their processor, memory and disk usage" />
-          <p>Pair more than one machine. Check what’s connected and how much room is left on each one.</p>
-        </div>
-      </section>
-
-      <section class="code" aria-labelledby="review">
-        <div class="cafe">
-          <Scene name="cafe" />
-          <div>
-            <small>At the café</small>
-            <h2 id="review">Read the diff.<br />Merge the change.</h2>
-            <p>Check that the saved map loads first. Comment on a line, request changes or approve the revision. Merge it into main when you’re ready.</p>
-          </div>
-        </div>
-        <Sequence name="changes" legend="Follow the map change through review" frames={[
-          { name: "review", label: "Diff", alt: "Codex changes loadMap to try the saved map before downloading it." },
-          { name: "commented", label: "Comment", alt: "Your comment on line 18 says that 8 MB for the trail is just right." },
-          { name: "merged", label: "Merged", alt: "Tasks shows both assignments done and Save maps for offline use merged." },
-        ]} />
-      </section>
 
       <section class="chapter wrap faq" aria-labelledby="setup">
         <h2 id="setup">Getting started</h2>

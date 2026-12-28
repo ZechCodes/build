@@ -45,16 +45,16 @@ async function open(width, mode = "motion") {
 async function checkLayout(page, width) {
   const phone = width <= 760;
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-  if (phone) {
-    const scene = await page.locator(".cafe .scene").boundingBox();
-    const buttons = await page.locator(".changes .steps").boundingBox();
-    assert.ok(buttons.y > scene.y + scene.height, "review controls clear the café picture");
-  }
   const frame = await page.locator(".frames").boundingBox();
   assert.ok(Math.abs(frame.width / frame.height - (phone ? 6 / 7 : 16 / 9)) < 0.001);
   if (width <= 1920) assert.ok(Math.abs(frame.x + frame.width - width) < 1);
   assert.ok(frame.width <= 1440);
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
+  if (phone && !await page.locator(".dispatch[data-motion]").count()) {
+    const scene = await page.locator(".cafe .scene").boundingBox();
+    const buttons = await page.locator(".changes .steps").boundingBox();
+    assert.ok(buttons.y > scene.y + scene.height, "review controls clear the café picture");
+  }
   for (const pane of ["dashboard", "dashboard-review", "editor", "terminal", "review", "commented", "merged"]) {
     const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
@@ -83,7 +83,7 @@ async function checkDispatch() {
     await page.locator(".dispatch").evaluate((scene, position) => {
       const stage = scene.querySelector(".stage");
       if (!stage || getComputedStyle(stage).position !== "sticky") throw Error("Expected scroll-driven stage");
-      scrollTo(0, scrollY + scene.getBoundingClientRect().top + position * (scene.offsetHeight - stage.offsetHeight));
+      scrollTo(0, scrollY + scene.getBoundingClientRect().top + position * 2.1 * stage.offsetHeight);
     }, progress);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
@@ -138,36 +138,35 @@ async function checkDispatch() {
   await page.close();
 }
 
-async function checkAutoplay() {
-  const { page, errors } = await open(390);
-  await page.clock.install();
-  const answer = page.locator(".answer");
-  const selected = () => answer.locator(":checked").inputValue();
-  await page.clock.fastForward(10000);
-  assert.equal(await selected(), "alerts");
-  await showExample(answer);
-  await page.clock.fastForward(5500);
-  assert.equal(await selected(), "selected");
-  await page.clock.fastForward(5500);
-  assert.equal(await selected(), "answered");
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await showExample(answer);
-  await page.clock.fastForward(5500);
-  assert.equal(await selected(), "answered");
+// Distances in viewport heights after the assignments reach Tasks.
+async function visit(page, position) {
+  await page.locator(".dispatch").evaluate((scene, p) => {
+    scrollTo(0, scene.getBoundingClientRect().top + scrollY + (2.1 + p) * scene.querySelector(".stage").offsetHeight);
+  }, position);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
 
-  for (const [name, action] of [
-    ["tasks", group => group.locator(":checked").focus()],
-    ["workspace", group => group.locator(".steps").click({ position: { x: 1, y: 1 } })],
-    ["changes", () => page.keyboard.press("Escape")],
+async function checkJourney(page, width) {
+  const height = viewport(width).height;
+  for (const [at, name] of [
+    [0, "dashboard"], [1.75, "alerts"], [2.15, "selected"], [2.67, "answered"],
+    [4.4, "voice"], [5.6, "editor"], [6.6, "terminal"], [7.16, "devices"],
+    [9.57, "review"], [10, "commented"], [10.8, "merged"], [2.15, "selected"],
   ]) {
-    const group = page.locator(`.sequence.${name}`);
-    await showExample(group);
-    await action(group);
-    await page.clock.fastForward(10000);
-    assert.ok(await group.locator("input").first().isChecked(), name);
+    await visit(page, at);
+    const link = page.locator(".capture." + name);
+    assert.ok(await link.isVisible(), name);
+    const box = await link.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
+      name + " fits the reading position at " + width);
+    assert.ok(await link.evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), name + " can be enlarged");
   }
-  assert.deepEqual(errors, []);
-  await page.close();
+  await page.locator(".answer input:checked").press("ArrowLeft");
+  await visit(page, 2.65);
+  assert.ok(await page.locator(".answer input").first().isChecked(), "keep a manual selection");
 }
 
 async function checkStory(page) {
@@ -175,6 +174,7 @@ async function checkStory(page) {
     const steps = group.locator("input");
     const height = await group.evaluate(el => el.offsetHeight);
     await steps.first().focus();
+    await page.keyboard.press("Space");
     for (const step of await steps.all()) {
       if (!(await step.isChecked())) await page.keyboard.press("ArrowRight");
       assert.ok(await step.isChecked());
@@ -209,14 +209,17 @@ async function checkFilm(width) {
     await page.screenshot({ path: path.join(output, `build-${width}.png`), fullPage: width !== 1920 });
   }
   if ([390, 1440].includes(width)) {
-    for (const [section, name] of [[".conversation", "voice"], [".code", "review"]]) {
-      await page.locator(section).screenshot({ path: path.join(output, `${name}-${width}.png`) });
+    for (const [at, name] of [[4.5, "voice"], [10, "review"]]) {
+      await visit(page, at);
+      await page.screenshot({ path: path.join(output, `${name}-${width}.png`) });
     }
   }
   assert.ok(await video.evaluate(v => v.paused));
+  await page.evaluate(() => window.scrollTo(0, 0));
   await toggle.scrollIntoViewIfNeeded();
   await toggle.press("Enter");
   await page.getByRole("button", { name: "Pause film" }).waitFor();
+  await checkJourney(page, width);
   await checkStory(page);
   await page.waitForFunction(() => document.querySelector("video").paused);
   assert.deepEqual(errors, []);
@@ -289,7 +292,7 @@ async function checkSignup() {
 try {
   await mkdir(output, { recursive: true });
   await checkDispatch();
-  await checkAutoplay();
+
   for (const width of widths) {
     console.log(`Checking ${width}px`);
     await checkFilm(width);

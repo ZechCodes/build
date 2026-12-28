@@ -1,3 +1,5 @@
+import { journey } from "./journey.js";
+
 // The still capture is the source of truth. Only decorate a visible example,
 // and leave the full conversation in place on fast scrolls or preference changes.
 const scene = document.querySelector(".dispatch");
@@ -85,7 +87,7 @@ function camera() {
     h = stage.clientHeight;
     phone = w <= 760;
     start = scrollY + scene.getBoundingClientRect().top;
-    travel = scene.offsetHeight - h;
+    travel = h * 2.1;
     // Anchors from the 1290x780 and 390x650 captures, before projection.
     const width = dashboard.offsetWidth;
     const height = dashboard.offsetHeight;
@@ -176,7 +178,7 @@ function camera() {
     taskList.remove();
     count.remove();
   }
-  return { measure, draw, jump, clear, progress: () => Math.min(1, Math.max(-.4, (scrollY - start) / travel)) };
+  return { measure, draw, jump, clear, progress: () => Math.max(-.4, (scrollY - start) / travel) };
 }
 
 function mount() {
@@ -185,6 +187,7 @@ function mount() {
   const chat = conversation();
   scene.dataset.motion = "";
   const route = camera();
+  const story = journey(scene, signal, position => route.jump(1 + position / 2.1));
   scene.dataset.waiting = "";
   let frame;
   let visible = false;
@@ -242,9 +245,10 @@ function mount() {
       control.hidden = false;
       finish();
     }
-    route.draw(progress);
+    route.draw(Math.min(progress, 1));
+    story.draw((progress - 1) * 2.1);
   }
-  const layout = () => { route.measure(); scroll(); };
+  const layout = () => { route.measure(); story.measure(); scroll(); };
   const resize = new ResizeObserver(layout);
   resize.observe(stage);
   resize.observe(find(".tasks"));
@@ -257,7 +261,7 @@ function mount() {
   observer.observe(stage);
   // A keyboard user can enter either surface without having to scrub.
   scene.addEventListener("focusin", event => {
-    if (overview.contains(event.target) && route.progress() < .96) route.jump(1);
+    if (overview.contains(event.target) && (route.progress() < .96 || route.progress() > 1.1)) route.jump(1);
     else if (find(".brief").contains(event.target) && route.progress() > .15) route.jump(0);
   }, { signal });
   control.addEventListener("click", () => {
@@ -284,6 +288,7 @@ function mount() {
     delete scene.dataset.docked;
     delete scene.dataset.near;
     delete scene.dataset.complete;
+    story.clear();
     route.clear();
   };
 }

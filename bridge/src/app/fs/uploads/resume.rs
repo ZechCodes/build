@@ -184,11 +184,8 @@ impl AppState {
 
 #[test]
 fn large_upload_webcrypto_proof_is_bound_to_the_opening() {
-    let fixture: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../fixtures/api/v1/fs.uploadBegin.json"
-    )))
-    .unwrap();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/api/v1/fs.uploadBegin.json");
+    let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let session = fixture["large_uploads"]["resume_session_example"]
         .as_str()
         .unwrap();

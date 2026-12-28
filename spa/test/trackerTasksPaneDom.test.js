@@ -824,9 +824,15 @@ describe("the Dashboard", () => {
     expect(host.querySelector('[data-dashboard-tab="done"] .task-dashboard-count').textContent).toBe("4");
     const row = host.querySelector('[data-dashboard-section="done"] [data-task="recent"]');
     expect(row.className).toBe("task-dashboard-row");
-    expect([...row.querySelector(".task-dashboard-link").children].map((part) => [part.className, part.textContent]))
-      .toEqual([["task-dashboard-number", "#3"], ["task-dashboard-title", "Recent fix"], ["task-dashboard-detail", "Moved to Done"]]);
-    expect(row.querySelector(".task-dashboard-link").getAttribute("href")).toContain("recent");
+    const link = row.querySelector(".task-dashboard-link");
+    expect([...link.children].map((part) => [part.className || part.localName, part.textContent])).toEqual([
+      ["task-dashboard-number", "#3"],
+      ["task-dashboard-title", "Recent fix"],
+      ["attention-pill", ""],
+      ["task-dashboard-detail", "Moved to Done"],
+    ]);
+    expect(link.querySelector("attention-pill").hidden).toBe(true);
+    expect(link.getAttribute("href")).toContain("recent");
 
     // A repaint keeps each row's element while it stays in its group.
     const renamed = finished.map(([done]) => (done.id === "older" ? { ...done, title: "Older fix, renamed" } : done));
@@ -874,9 +880,15 @@ describe("the Dashboard", () => {
       .toEqual([["loose", "Ready"], ["started", "In progress"], ["filed", "Backlog"]]);
     const row = backlog.querySelector('[data-task="filed"]');
     expect(row.className).toBe("task-dashboard-row");
-    expect([...row.querySelector(".task-dashboard-link").children].map((part) => [part.className, part.textContent]))
-      .toEqual([["task-dashboard-number", "#5"], ["task-dashboard-title", "Filed"], ["task-dashboard-detail", "Backlog"]]);
-    expect(row.querySelector(".task-dashboard-link").getAttribute("href")).toContain("filed");
+    const link = row.querySelector(".task-dashboard-link");
+    expect([...link.children].map((part) => [part.className || part.localName, part.textContent])).toEqual([
+      ["task-dashboard-number", "#5"],
+      ["task-dashboard-title", "Filed"],
+      ["attention-pill", ""],
+      ["task-dashboard-detail", "Backlog"],
+    ]);
+    expect(link.querySelector("attention-pill").hidden).toBe(true);
+    expect(link.getAttribute("href")).toContain("filed");
 
     // A repaint keeps each row's element while it stays in Backlog.
     const renamed = open.map((one) => (one.id === "loose" ? { ...one, title: "Loose end, renamed" } : one));
@@ -1135,13 +1147,13 @@ describe("the list", () => {
     expect([...host.querySelectorAll(".task-number")].map((one) => one.textContent)).toEqual(["#12", "#11"]);
   });
 
-  // #28: the number and the title have line one to themselves, and everything
-  // else is on line two in one order.
-  it("puts the number and the title on the first line, alone", async () => {
+  it("keeps the first line to the number, title, and attention slot on a quiet row", async () => {
     await mount();
     const line = host.querySelector(".task-row .task-row-open");
-    expect([...line.children].map((one) => one.classList[0])).toEqual(["task-number", "task-title"]);
+    expect([...line.children].map((one) => one.classList[0]))
+      .toEqual(["task-number", "task-title", "task-row-attention"]);
     expect(line.querySelector(".task-title").textContent).toBe("Kanban drag does not persist");
+    expect(line.querySelector(".task-row-attention > attention-pill").hidden).toBe(true);
   });
 
   it("puts the column, the age, the labels and the holder on the second", async () => {

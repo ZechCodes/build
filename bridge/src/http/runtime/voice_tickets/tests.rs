@@ -1,3 +1,5 @@
+mod selections;
+
 use super::*;
 use crate::execution::{session::HttpIdentity, ExecutionService, FrameHandler};
 use crate::http::{auth::AuthError, listener::OutputAuthority, policy::HttpPolicy};
@@ -86,7 +88,9 @@ impl Harness {
             FrameHandler::new(FrameClock::new(), |_, _, _| unreachable!("no RPC"))
                 .with_greeting_reads(|epoch| json!({"bridge_epoch": epoch, "capabilities": []})),
         );
-        let runtime = super::super::runtime_with(execution, Arc::new(Fixture::default()));
+        let voice = Arc::new(VoiceService::for_test(1024));
+        let runtime = super::super::runtime_with(execution, Arc::new(Fixture::default()))
+            .with_voice(Some(voice));
         let policy = HttpPolicy::new(DEVICE, &[APP.into(), OTHER_APP.into()]).unwrap();
         let response = policy
             .clone()
@@ -139,7 +143,13 @@ impl Harness {
             "X-Build-Session",
             HeaderValue::from_str(self.session_id()).unwrap(),
         );
-        let response = issue_response(state, tickets, request, || false, || async {}).await?;
+        let response = issue_response(
+            state,
+            tickets,
+            &state.voice.as_ref().unwrap().service,
+            request,
+        )
+        .await?;
         assert_eq!(response.status(), StatusCode::CREATED);
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
         let bytes = axum::body::to_bytes(response.into_body(), 16_384)
@@ -198,7 +208,7 @@ fn expect_refusal<T>(result: HttpResult<T>, status: StatusCode) {
 async fn tickets_are_bound_to_scope_exact_opening_and_initiating_origin() {
     let h = Harness::open().await;
     let tickets = VoiceTickets::default();
-    assert!(h.opening["transport"].get("voice_websocket").is_none());
+    assert_eq!(h.opening["transport"]["voice_websocket"]["version"], 1);
     expect_refusal(
         h.issue(&tickets, "read", APP, h.generation()).await,
         StatusCode::FORBIDDEN,
@@ -332,6 +342,10 @@ struct MountedTls {
 
 impl MountedTls {
     async fn start(provider_port: u16) -> Self {
+        Self::start_with(VoiceService::for_test(provider_port)).await
+    }
+
+    async fn start_with(voice: VoiceService) -> Self {
         use crate::http::listener::terminal_upgrade::tests::tls_fixture;
 
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -348,7 +362,7 @@ impl MountedTls {
             FrameHandler::new(FrameClock::new(), |_, _, _| unreachable!("no RPC"))
                 .with_greeting_reads(|epoch| json!({"bridge_epoch": epoch, "capabilities": []})),
         );
-        let voice = Arc::new(crate::voice::VoiceService::for_test(provider_port));
+        let voice = Arc::new(voice);
         let runtime = super::super::runtime_with(execution, Arc::new(fixture))
             .with_voice(Some(voice.clone()));
         let (stop, stopped) = tokio::sync::watch::channel(false);
@@ -423,6 +437,16 @@ impl MountedTls {
         if let Some(takeover) = takeover {
             body["takeover"] = takeover.clone();
         }
+        self.send_ticket(opening, bearer, origin, body).await
+    }
+
+    async fn send_ticket(
+        &self,
+        opening: &serde_json::Value,
+        bearer: &str,
+        origin: &str,
+        body: serde_json::Value,
+    ) -> reqwest::Response {
         self.http
             .post(self.endpoint.clone() + TICKET_PATH)
             .bearer_auth(bearer)
@@ -511,16 +535,13 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     assert_eq!(bridge.ticket(&reader).await.status(), StatusCode::FORBIDDEN);
     let owner = bridge.open("write").await;
     assert_eq!(owner["greeting"]["voice"]["adapter"], "edgeinstant");
+    let registry_contract: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/api/voice/services.json"
+    ))
+    .unwrap();
     assert_eq!(
         owner["greeting"]["capabilities"],
-        json!([
-            "voice.duplex.v1",
-            "voice.tools.v1",
-            "voice.announcements.v1",
-            "voice.context.v1",
-            "voice.notices.v1",
-            "voice.clock.v1"
-        ])
+        registry_contract["greetings"]["opening_with_legacy"]["greeting"]["capabilities"]
     );
     assert_eq!(
         owner["transport"]["voice_websocket"],
@@ -579,14 +600,7 @@ async fn duplex_over_tls_survives_token_rotation_and_retires_on_scope_loss() {
     assert_eq!(rotated["opening_generation"], owner["opening_generation"]);
     assert_eq!(
         rotated["greeting"]["capabilities"],
-        json!([
-            "voice.duplex.v1",
-            "voice.tools.v1",
-            "voice.announcements.v1",
-            "voice.context.v1",
-            "voice.notices.v1",
-            "voice.clock.v1"
-        ])
+        owner["greeting"]["capabilities"]
     );
 
     crate::voice::send_synthetic_response(&mut provider, 97).await;

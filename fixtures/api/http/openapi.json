@@ -19004,7 +19004,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.80.0",
+                        "api_version": "3.81.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -32726,6 +32726,172 @@
                           "gap_ms": 21600000,
                           "now_ms": 1758272400000
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
+    "/v1/voice-service-queries": {
+      "post": {
+        "operationId": "voice_services_list",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to voice.services.list. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "voice.services.list",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/voice_services.rs",
+          "params": "ListParams",
+          "result": "ListResult",
+          "fixture": "fixtures/api/v1/voice.services.list.json",
+          "examples": [
+            "empty"
+          ]
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "examples": {
+                "wire": {
+                  "value": {
+                    "check": true
+                  }
+                },
+                "empty": {
+                  "value": {
+                    "check": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "bridge_epoch": "bridge-epoch-1",
+                        "revision": 7,
+                        "services": [
+                          {
+                            "id": "desk",
+                            "name": "Desk voice",
+                            "adapter": "edgeinstant",
+                            "binding": "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8",
+                            "transport_kind": "socket",
+                            "state": "ready",
+                            "checked_at": "2026-12-28T00:00:00Z"
+                          },
+                          {
+                            "id": "lab",
+                            "name": "Desk voice",
+                            "adapter": "edgeinstant",
+                            "binding": "633e8b9f-3078-4718-8c13-b99d59a05e84",
+                            "transport_kind": "port",
+                            "state": "not_running",
+                            "checked_at": "2026-12-28T00:00:01Z"
+                          },
+                          {
+                            "id": "legacy",
+                            "name": "Synthetic EdgeIn",
+                            "adapter": "edgeinstant",
+                            "binding": "1f62edab-01f4-4a22-abad-4f243f83c3ed",
+                            "transport_kind": "port",
+                            "state": "unchecked"
+                          }
+                        ],
+                        "registration_error": false
+                      }
+                    }
+                  },
+                  "empty": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "bridge_epoch": "bridge-epoch-1",
+                        "revision": 8,
+                        "services": [],
+                        "registration_error": false
                       }
                     }
                   }

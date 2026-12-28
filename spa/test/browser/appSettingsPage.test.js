@@ -1,5 +1,6 @@
 // The App settings page in Chromium: its two layouts, its keyboard path and its
 // way back, measured at the widths where the layout changes.
+import serviceContract from "../../../fixtures/api/voice/services.json";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { downloadsPayload } from "../downloadsFixture.js";
@@ -400,15 +401,15 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
       runtime.mountVoiceRuntime();
     });
     const voice = page.getByLabel("Enable experimental voice");
-    const device = page.getByLabel("Inference device");
-    const model = page.getByLabel("Model", { exact: true });
+    const device = page.getByLabel("Device", { exact: true });
+    const model = page.getByLabel("Service", { exact: true });
     expect(await voice.isChecked()).toBe(false);
     const warning = await voice.evaluate((input) =>
       input.getAttribute("aria-describedby").split(" ").map((id) => document.getElementById(id).textContent).join(" "));
     expect(warning).toContain("could pose as it and hear you");
     expect(await page.evaluate(() => window.__layoutModules.controller.voiceController.state().canStart)).toBe(false);
     await device.selectOption("workstation");
-    await model.getByRole("option", { name: "EdgeIn-Omni-2B-INT8" }).waitFor({ state: "attached" });
+    await model.selectOption({ label: "EdgeIn-Omni-2B-INT8" });
     const rows = ["Look things up", "Open pages", "Create a task", "Change task status", "Message an agent",
       "Answer an approval request", "Submit a review verdict"];
     for (const [index, label] of rows.entries()) {
@@ -443,7 +444,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     await page.locator("#voice-update-finished").scrollIntoViewIfNeeded();
     await captureLayout(page, `voice-agent-spoken-updates-${width}.png`);
     expect(await device.inputValue()).toBe("workstation");
-    expect(await model.inputValue()).toBe("EdgeIn-Omni-2B-INT8");
+    expect(await model.locator("option:checked").textContent()).toBe("EdgeIn-Omni-2B-INT8");
     expect(await page.getByLabel("Message an agent", { exact: true }).inputValue()).toBe("never");
     await page.waitForFunction(() => window.__layoutModules.controller.voiceController.state().canStart);
     // The cache can offer the provider even when its authenticated Opening has ended.
@@ -458,3 +459,162 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     await page.waitForFunction(() => !window.__layoutModules.controller.voiceController.state().enabled);
   }, { width, height: width === 375 ? 1320 : 1080, hasTouch: width === 375 });
 }, 40_000);
+
+const voiceAccount = "00000000-0000-4000-8000-000000002043";
+const voiceModules = {
+  inventory: "src/core/voiceAgent/serviceList.js", settings: "src/core/voiceAgent/settings.js",
+  account: "src/core/settingsAccount.js", contexts: "src/core/deviceContexts.js",
+};
+
+async function cachedVoiceServices(page, snapshot) {
+  await page.evaluate(async ({ snapshot, id }) => {
+    const { cache, inventory } = window.__layoutModules;
+    await cache.writeCached(inventory.voiceServicesAddress(id, "workstation"), {
+      ...snapshot, registry: true, selectable: true, tools: true, announcements: true,
+    });
+  }, { snapshot, id: voiceAccount });
+}
+
+it.each([390, 1280])("picks and enables a cached service while offline at %s px without opening the mic", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { hash: "#/account/settings/voice-agent", accountId: voiceAccount, modules: voiceModules });
+    await cachedVoiceServices(page, serviceContract.list.result);
+    await page.evaluate(() => {
+      window.voiceMicRequests = 0;
+      navigator.mediaDevices.getUserMedia = () => { window.voiceMicRequests += 1; throw new Error("Unexpected microphone request"); };
+    });
+    const computer = page.getByLabel("Device", { exact: true });
+    const service = page.getByLabel("Service", { exact: true });
+    const enabled = page.getByLabel("Enable experimental voice");
+    const [desk, lab] = serviceContract.list.result.services;
+    await expect.poll(() => computer.locator('option[value="workstation"]').isDisabled()).toBe(false);
+    await computer.selectOption("workstation");
+    await expect.poll(() => service.locator("option").allTextContents()).toEqual(expect.arrayContaining([
+      expect.stringMatching(/Desk voice \(desk\) · Ready/),
+      expect.stringMatching(/Desk voice \(lab\) · Not running/),
+      "Synthetic EdgeIn · Unchecked",
+    ]));
+    const key = (row) => JSON.stringify(["workstation", row.id, row.binding]);
+    await service.selectOption(key(desk));
+    await enabled.check();
+    await page.getByLabel("Message an agent").selectOption("never");
+    await expect.poll(() => page.evaluate(async () => {
+      const { settings, account } = window.__layoutModules;
+      return (await settings.readVoiceSettings(account.captureSettingsAccount())).permissions.message;
+    })).toBe("never");
+    expect(await page.getByText("A slow microphone, such as some Bluetooth headsets, can still send the last moment of a mute.", { exact: true }).isVisible()).toBe(true);
+    expect(await page.getByText("Private socket.", { exact: false }).isVisible()).toBe(true);
+    expect(await page.locator("#voice-agent-readiness").textContent()).toMatch(/^Ready · checked/);
+    await expectNoSidewaysScroll(page);
+    await captureLayout(page, `voice-picker-${width === 390 ? "phone" : "desktop"}.png`);
+
+    await service.selectOption(key(lab));
+    await expect.poll(() => enabled.isChecked()).toBe(false);
+    await expect.poll(() => page.getByLabel("Message an agent").inputValue()).toBe("ask");
+    const source = page.getByLabel("Copy permissions from");
+    await source.selectOption(key(desk));
+    await page.getByRole("button", { name: "Copy permissions", exact: true }).click();
+    await expect.poll(() => page.getByLabel("Message an agent").inputValue()).toBe("never");
+    expect(await enabled.isChecked()).toBe(false);
+
+    const changed = { ...serviceContract.list.result, revision: 8,
+      services: [{ ...desk, state: "incompatible" }, ...serviceContract.list.result.services.slice(2)] };
+    await cachedVoiceServices(page, changed);
+    await page.getByText("The saved service is unavailable.", { exact: false }).first().waitFor();
+    await expect.poll(() => service.locator("option:checked").textContent()).toContain("Desk voice (lab) (unavailable)");
+    await expect.poll(() => page.locator("#voice-agent-enable-reason").textContent()).toContain("saved service is unavailable");
+    expect(await service.locator("option").filter({ hasText: "Incompatible" }).isDisabled()).toBe(true);
+    await cachedVoiceServices(page, { ...changed, revision: 9, registration_error: true, services: [] });
+    await expect.poll(() => page.locator("#voice-agent-provider-note").textContent()).toContain("Build can’t read the voice settings on this device");
+    expect(await enabled.isDisabled()).toBe(true);
+    await expectNoSidewaysScroll(page);
+    await page.locator(".app-settings-detail").evaluate((detail) => { detail.scrollTop = 0; });
+    await captureLayout(page, `voice-picker-unreadable-${width === 390 ? "phone" : "desktop"}.png`);
+    expect(await page.evaluate(() => window.voiceMicRequests)).toBe(0);
+  }, { width, height: width === 390 ? 1140 : 1260, hasTouch: width === 390 });
+}, 40_000);
+
+it("checks readiness on explicit Refresh while disabled and shows results from a partial list", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { hash: "#/account/settings/voice-agent", accountId: voiceAccount, modules: voiceModules });
+    const snapshot = serviceContract.list.result;
+    await cachedVoiceServices(page, { ...snapshot,
+      services: snapshot.services.map((row) => ({ ...row, state: "unchecked", checked_at: null })) });
+    await page.evaluate((snapshot) => {
+      const { contexts } = window.__layoutModules;
+      const epoch = { bridge_epoch: snapshot.bridge_epoch };
+      window.voiceChecks = [];
+      const session = { deviceId: "workstation", close() {}, bridgeEpoch: { current: () => epoch },
+        voiceOffered: () => ({ services: true, controls: 2 }),
+        call(method, params) {
+          if (method !== "voice.services.list") return Promise.resolve({});
+          window.voiceChecks.push(params.check);
+          return Promise.resolve({ ...snapshot, revision: snapshot.revision + 1 });
+        },
+      };
+      const context = contexts.adoptDeviceSession(session);
+      contexts.adoptBridgeSelection(context, { version: "3.81.0" }, { capabilities: { writes: { epoch: true } } },
+        contexts.greetingInFlight(context));
+    }, snapshot);
+    await page.getByLabel("Device", { exact: true }).selectOption("workstation");
+    expect(await page.getByLabel("Enable experimental voice").isChecked()).toBe(false);
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.voiceChecks)).toContain(true);
+    await expect.poll(() => page.getByLabel("Service", { exact: true }).locator("option").allTextContents())
+      .toEqual(expect.arrayContaining([expect.stringContaining("Ready"), "Synthetic EdgeIn · Unchecked"]));
+  });
+}, 30_000);
+
+it("shows a failed settings save beside the changed control", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { hash: "#/account/settings/voice-agent", accountId: voiceAccount, modules: voiceModules });
+    await page.getByLabel("Approval requests").waitFor();
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.transaction.db.name === "build-ui" && key.includes("voice-agent")) {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException("Fixture write refused", "QuotaExceededError");
+        }
+        return put.call(this, value, key);
+      };
+    });
+    const control = page.getByLabel("Approval requests", { exact: true });
+    await control.selectOption("off");
+    const row = page.locator(".voice-permission-row").filter({ has: control });
+    await expect.poll(() => row.getByRole("status").textContent()).toContain("This change could not be saved");
+    expect(await control.inputValue()).toBe("spoken");
+  });
+}, 30_000);
+
+it("follows another tab’s selection and immediate permission edits", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const setup = { hash: "#/account/settings/voice-agent", accountId: voiceAccount, modules: voiceModules };
+    await openApp(page, basePath, setup);
+    await cachedVoiceServices(page, serviceContract.list.result);
+    const service = (tab) => tab.getByLabel("Service", { exact: true });
+    const message = (tab) => tab.getByLabel("Message an agent", { exact: true });
+    const [desk, lab] = serviceContract.list.result.services
+      .map(({ id, binding }) => JSON.stringify(["workstation", id, binding]));
+    await page.getByLabel("Device", { exact: true }).selectOption("workstation");
+    await service(page).selectOption(desk);
+    await message(page).selectOption("never");
+
+    const second = await page.context().newPage();
+    try {
+      await second.goto(page.url().split("#")[0]);
+      await openApp(second, basePath, setup);
+      await expect.poll(() => service(second).inputValue()).toBe(desk);
+      await expect.poll(() => message(second).inputValue()).toBe("never");
+      await service(second).selectOption(lab);
+      await expect.poll(() => service(page).inputValue()).toBe(lab);
+      await expect.poll(() => message(page).inputValue()).toBe("ask");
+      await message(second).selectOption("always");
+      await expect.poll(() => message(page).inputValue()).toBe("always");
+      await service(page).selectOption(desk);
+      await expect.poll(() => message(second).inputValue()).toBe("never");
+    } finally {
+      await second.close();
+    }
+  }, { width: 1280, height: 800 });
+}, 50_000);

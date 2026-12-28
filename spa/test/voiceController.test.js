@@ -63,6 +63,22 @@ describe("voice session controller", () => {
     expect(attempt().canSend()).toBe(false);
   });
 
+  it("says that the microphone is opening until its sound is sent, and never once voice is off", async () => {
+    const { voice, ready, attempt } = fixture();
+    const start = voice.start();
+    ready.resolve();
+    await start;
+    attempt().onOpening(true);
+    expect(voice.state()).toMatchObject({ mic: "ready", opening: true });
+    attempt().onOpening(false);
+    expect(voice.state().opening).toBe(false);
+    attempt().onOpening(true);
+    voice.stop();
+    expect(voice.state().opening).toBe(false);
+    attempt().onOpening(true);
+    expect(voice.state().opening).toBe(false);
+  });
+
   it("aborts tool work during Hold and ignores its late result after release", async () => {
     const { voice, ready, hold, attempt } = fixture();
     const work = Promise.withResolvers();

@@ -17,7 +17,7 @@ and shows no voice controls outside App settings.
   which can read the audio and everything else on that connection. Build does not save the audio.
 - **Other programs on the machine.** Any program on this machine, including your coding agents, can
   use the voice model or block it. A malicious one could pose as the model and hear you. Only use
-  voice on a machine where you trust everything that runs. A [private socket](#keep-other-accounts-out)
+  voice on a device where you trust everything that runs. A [private socket](#keep-other-accounts-out)
   keeps out other accounts and websites, but not your own programs.
 - **Hardware.** An NVIDIA GPU with about 9 GB of free memory. The model took 5 to 6 GB in most of
   our tests and 8.6 GB at its highest.
@@ -149,13 +149,16 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
 
    If you work on Build itself and run the dev bridge, its file is
    `~/.local/state/build-dev/voice.json` and its service is `build-bridge-dev.service`.
-3. In Build, open **App settings → Voice agent**. Turn on **Enable experimental voice**, then choose
-   the **Inference device** and its model.
-4. Check **Permissions** on the same page. **Always** acts without asking, **Ask** shows you a preview
+3. In Build, open **App settings → Voice agent** and choose the **Device** and **Service**. A
+   device's service list shows its last known readiness, including when the device is offline.
+4. Review **Permissions** on the same page. Each service keeps its own choices. Use **Copy
+   permissions from** if you want to reuse another service's choices. **Always** acts without asking, **Ask** shows you a preview
    to confirm, and **Never** blocks the action. Looking things up and opening pages start as
    **Always**. Everything that changes something starts as **Ask**, because small models sometimes
    act on the wrong thing or without being asked. While looking things up is **Always**, the model is
    given the names of your devices, environments and projects as each session starts.
+5. Turn on **Enable experimental voice**. The microphone opens only when you press **Start**.
+   A slow microphone, such as some Bluetooth headsets, can still send the last moment of a mute.
 
 ## Use it
 
@@ -187,7 +190,7 @@ can, so the model does not hear itself.
   The dialog also appears if Build has yet to hear you since its last spoken update.
 - **Mute** stops sending your microphone. An answer already playing carries on.
 - **Hold** stops the voice but keeps listening. It stays quiet until you release it.
-- **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button.
+- **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button. Start speaking when you hear the sound or see **Talk now**, about half a second after you press.
 - **Stop** ends the session and releases the microphone. Agents and tasks it started carry on.
 
 The model handles one session at a time and forgets the conversation when it ends. If you start

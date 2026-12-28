@@ -20,7 +20,7 @@ fn offered() -> Offered {
     let at = Instant::now();
     let begin = json!({"domain": "voice_begin_v1", "attempt": ATTEMPT});
     assert!(matches!(
-        admission.step(message(begin), &codec, at),
+        admission.step(message(begin), &codec, at, None),
         Step::Challenge
     ));
     let mut proof = serde_json::to_value(admission.challenge().unwrap()).unwrap();
@@ -44,7 +44,7 @@ fn message(value: Value) -> ClientMessage {
 impl Offered {
     fn prove(&mut self, proof: Value, after: Duration) -> Step {
         self.admission
-            .step(message(proof), &self.codec, self.at + after)
+            .step(message(proof), &self.codec, self.at + after, None)
     }
 }
 
@@ -125,6 +125,34 @@ async fn a_tool_list_past_its_cap_is_refused() {
         offered.prove(proof, Duration::ZERO),
         Step::Refuse { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_partial_or_null_selection_is_refused_and_spends_the_challenge() {
+    let binding = "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8";
+    for fields in [
+        json!({"service_id": "desk"}),
+        json!({"binding": binding}),
+        json!({"service_id": null, "binding": null}),
+        json!({"service_id": "desk", "binding": null}),
+        json!({"service_id": "desk", "binding": binding.to_uppercase()}),
+    ] {
+        let mut offered = offered();
+        let mut proof = offered.proof.clone();
+        proof
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        assert!(matches!(
+            offered.prove(proof, Duration::ZERO),
+            Step::Refuse { .. }
+        ));
+        let proof = offered.proof.clone();
+        assert!(matches!(
+            offered.prove(proof, Duration::ZERO),
+            Step::Refuse { .. }
+        ));
+    }
 }
 
 #[tokio::test]

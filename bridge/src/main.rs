@@ -650,9 +650,9 @@ async fn observe_http_service(
     }
 }
 
-/// The one voice service, whose single slot HTTPS and peer connections share.
-fn voice_service(config: &BridgeConfig) -> Option<Arc<VoiceService>> {
-    VoiceService::load(&config.state_root).map(Arc::new)
+/// Start with the current registry, including when neither config exists.
+fn voice_service(config: &BridgeConfig) -> Arc<VoiceService> {
+    Arc::new(VoiceService::load(&config.state_root))
 }
 
 fn start_http_service(
@@ -899,6 +899,16 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     let intake = FrameIntake::with_ledger(handler, transport_keypair, ledger);
     let execution = intake.execution();
     let voice = voice_service(&runtime.config);
+    let voice_registry = voice.clone();
+    let _voice_reload = liveness.handle().spawn(async move {
+        let period = Duration::from_secs(5);
+        let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            voice_registry.refresh().await;
+        }
+    });
     let mut http_service = start_http_service(
         &runtime,
         stored.as_ref(),
@@ -906,7 +916,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         &liveness,
         local_transport.clone(),
         reachable.clone(),
-        voice.clone(),
+        Some(voice.clone()),
     );
     let reaper_execution = execution.clone();
     let _execution_reaper = liveness.handle().spawn(async move {
@@ -919,7 +929,7 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
     // The peer transport a browser upgrades to. It is built last because it is
     // built from the intake, which runs the app's own handler.
     app.lock().unwrap().set_authorized_peer_factory(
-        WebrtcPeerFactory::with_voice(intake.clone(), runtime.ice_policy.clone(), voice),
+        WebrtcPeerFactory::with_voice(intake.clone(), runtime.ice_policy.clone(), Some(voice)),
         liveness.handle(),
         authority,
     );

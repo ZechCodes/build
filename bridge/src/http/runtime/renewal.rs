@@ -18,7 +18,7 @@ use tokio::time::Instant;
 
 use super::{
     auth_refusal, bearer, opening_body, refusal, request_source, AuthError, HttpResult, HttpState,
-    OpeningRenewalPermit, VerifiedAuthority,
+    LegacyVoiceOffer, OpeningRenewalPermit, VerifiedAuthority,
 };
 use crate::execution::session::SessionLease;
 use crate::http::listener::OutputAuthority;
@@ -77,13 +77,14 @@ async fn renewed(
         .get::<OutputAuthority>()
         .cloned()
         .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
-    let (mounted, generation, voice_scope) = {
+    let (mounted, generation, voice_scope, legacy_voice) = {
         let openings = state.openings.lock().unwrap();
         match openings.get(session_id) {
             Some(opening) if opening.identity == authority.identity => (
                 opening.session.clone(),
                 opening.generation.clone(),
                 opening.voice_scope.clone(),
+                opening.legacy_voice.clone(),
             ),
             _ => return Err(refusal(StatusCode::NOT_FOUND, "not_found").into()),
         }
@@ -98,13 +99,14 @@ async fn renewed(
         .authorization()
         .deadline()
         .unwrap_or(authority.deadline);
-    let body = opening_body(
+    let (body, _) = opening_body(
         state,
         session_id,
         &generation,
         greeting,
         in_force,
         &authority,
+        LegacyVoiceOffer::Pinned(legacy_voice.as_ref()),
     );
     let encoded = serde_json::to_vec(&body).expect("the opening is plain JSON");
     let (check, deadline) = lifecycle_fences(&session);

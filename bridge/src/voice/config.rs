@@ -1,4 +1,4 @@
-//! Channel-local voice opt-in, loaded once when the bridge starts.
+//! Channel-local opt-in for the original single voice service.
 
 use serde::Deserialize;
 use std::fs::{Metadata, OpenOptions};
@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use super::endpoint::Endpoint;
 
 const MAX_CONFIG_BYTES: u64 = 4096;
-const REFUSED: &str = "Voice is off: voice.json was refused. Check it against the voice guide.";
+pub(super) const REFUSED: &str =
+    "Voice is off: voice.json was refused. Check it against the voice guide.";
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VoiceConfig {
     pub model: String,
     pub endpoint: Endpoint,
@@ -42,29 +43,42 @@ struct Switch {
 /// The file exists but was not accepted. It carries no reason, so nothing from
 /// the file can reach the log.
 #[derive(Debug, PartialEq, Eq)]
-struct Refused;
+pub(super) struct Refused;
+
+pub(super) enum LegacyRegistration {
+    Missing,
+    Disabled,
+    Enabled(VoiceConfig),
+}
 
 impl VoiceConfig {
     /// Invalid or unsafe configuration disables voice independently of startup.
+    #[cfg(test)]
     pub fn load(state_root: &Path) -> Option<Self> {
         Self::load_or(state_root, || eprintln!("{REFUSED}"))
     }
 
+    #[cfg(test)]
     fn load_or(state_root: &Path, refused: impl FnOnce()) -> Option<Self> {
-        Self::read(state_root).unwrap_or_else(|Refused| {
-            refused();
-            None
-        })
+        match Self::read(state_root) {
+            Ok(LegacyRegistration::Enabled(config)) => Some(config),
+            Ok(LegacyRegistration::Missing | LegacyRegistration::Disabled) => None,
+            Err(Refused) => {
+                refused();
+                None
+            }
+        }
     }
 
-    /// `None` when there is no file, or it turns voice off.
-    fn read(state_root: &Path) -> Result<Option<Self>, Refused> {
+    pub(super) fn read(state_root: &Path) -> Result<LegacyRegistration, Refused> {
         let file = match OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(state_root.join("voice.json"))
         {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                return Ok(LegacyRegistration::Missing);
+            }
             file => file.map_err(|_| Refused)?,
         };
         if !owner_file(&file.metadata().map_err(|_| Refused)?) {
@@ -78,12 +92,12 @@ impl VoiceConfig {
             return Err(Refused);
         }
         if let Ok(Switch { enabled: false }) = serde_json::from_slice(&bytes) {
-            return Ok(None);
+            return Ok(LegacyRegistration::Disabled);
         }
         serde_json::from_slice::<OptIn>(&bytes)
             .ok()
             .and_then(OptIn::enabled_config)
-            .map(Some)
+            .map(LegacyRegistration::Enabled)
             .ok_or(Refused)
     }
 }
@@ -115,7 +129,7 @@ fn owner_file(metadata: &Metadata) -> bool {
         && metadata.len() <= MAX_CONFIG_BYTES
 }
 
-fn valid_model(model: &str) -> bool {
+pub(super) fn valid_model(model: &str) -> bool {
     (1..=64).contains(&model.len())
         && model.trim() == model
         && model

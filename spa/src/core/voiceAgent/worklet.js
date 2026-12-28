@@ -8,9 +8,6 @@ const RESERVE_BLOCKS = 3;
 // Nothing says that a sound is over, so one too short to fill the reserve
 // plays after this long.
 const RESERVE_WAIT_FRAMES = Math.round(0.16 * sampleRate);
-// A microphone delivers sound a little late, so what arrives first after an
-// unmute can still be from the mute.
-const CAPTURE_SETTLE_SECONDS = 0.05;
 const SAMPLE_BYTES = 2;
 const METER_INTERVAL = Math.round(sampleRate / 100);
 const FILTER_TAPS = 31;
@@ -86,17 +83,18 @@ class VoiceCapture extends AudioWorkletProcessor {
   constructor() {
     super();
     this.port.onmessage = ({ data }) => {
-      if (data.kind === "gate") this.gate(data.enabled, data.generation);
+      if (data.kind === "gate") this.gate(data);
       if (data.kind === "recycle") this.free.push(data.buffer);
       if (data.kind === "end") this.ended = true;
     };
   }
 
-  gate(enabled, generation) {
+  /** What arrives in the first `wait` seconds can be from before the microphone opened. */
+  gate({ enabled, generation, wait }) {
     if (generation <= this.generation) return;
     this.generation = generation;
     this.active = enabled;
-    this.opensAt = currentTime + CAPTURE_SETTLE_SECONDS;
+    this.opensAt = currentTime + wait;
     this.resampler.reset();
     if (this.block) this.free.push(this.block.buffer);
     this.block = null;
@@ -126,6 +124,10 @@ class VoiceCapture extends AudioWorkletProcessor {
     }, [buffer]);
   };
 
+  isOpen() {
+    return this.active && currentTime >= this.opensAt;
+  }
+
   captureHasCredit() {
     if (this.block || this.free.length) return true;
     // The page is busy. Drop this quantum at the source and resume when a
@@ -136,7 +138,7 @@ class VoiceCapture extends AudioWorkletProcessor {
 
   process([channels]) {
     if (this.ended) return false;
-    if (!this.active || currentTime < this.opensAt || !channels?.length || !this.captureHasCredit()) return true;
+    if (!this.isOpen() || !channels?.length || !this.captureHasCredit()) return true;
     for (let frame = 0; this.active && frame < channels[0].length; frame++) {
       let mono = 0;
       for (const channel of channels) mono += channel[frame];

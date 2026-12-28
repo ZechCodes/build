@@ -1,5 +1,7 @@
 import { voiceProofBrowser } from "../../config.js";
 import { httpFailure } from "../httpEndpoint.js";
+import { voiceSelectionFields } from "./serviceIdentity.js";
+import { voiceConflictCode } from "./status.js";
 import { boundedJson } from "../httpFetch.js";
 import { sameVoiceSupport, supportedVoice, voiceOpeningSupport, voiceWebSocketUrl } from "./descriptor.js";
 
@@ -22,7 +24,7 @@ async function readVoiceConflict(response, maxBytes, generation, now) {
     if (!validToken(body, "takeover", generation, now)) throw httpFailure("protocol");
     throw Object.assign(httpFailure("takeover_available"), { takeover: body.takeover });
   }
-  throw httpFailure(body?.error_code === "takeover_stale" ? "takeover_stale" : "busy");
+  throw httpFailure(voiceConflictCode(body?.error_code));
 }
 
 async function readVoiceTicket(response, maxBytes, generation, now) {
@@ -39,7 +41,7 @@ export function createBrowserVoiceAccess({
   origin, callerOrigin, createWebSocket, deviceId, opening, active, check, json, now,
 }) {
   let voice;
-  let retired = false;
+  const retired = new Set();
   let url;
   const eligible = () => {
     if (url === undefined) {
@@ -48,20 +50,26 @@ export function createBrowserVoiceAccess({
     return Boolean(url);
   };
   const retire = () => voice?.abort(httpFailure("scope_ended"));
-  const current = (held) => voiceProofBrowser() && active() && !retired
-    && held === opening() && Boolean(voiceOpeningSupport(held)) && eligible();
+  const current = (held, bound) => {
+    const support = voiceOpeningSupport(held);
+    if (!voiceProofBrowser() || !active() || held !== opening() || !support || !eligible()) return false;
+    const offered = support.services === true;
+    return bound === undefined ? !retired.has(offered) : !retired.has(bound) && (bound || !offered);
+  };
 
   async function open(held, options) {
     check();
     options.signal?.throwIfAborted();
-    if (deviceId !== options.deviceId || !current(held)) throw httpFailure("voice_unavailable");
+    const bound = Boolean(options.selection);
+    if (deviceId !== options.deviceId || !current(held, bound)) throw httpFailure("voice_unavailable");
     if (voice) throw httpFailure("busy");
     const attempt = new AbortController();
+    attempt.bound = bound;
     voice = attempt;
     const signal = options.signal ? AbortSignal.any([attempt.signal, options.signal]) : attempt.signal;
     const release = () => { if (voice === attempt) voice = null; };
     signal.addEventListener("abort", release, { once: true });
-    const isCurrent = () => voice === attempt && current(held) && (options.isCurrent?.() ?? true);
+    const isCurrent = () => voice === attempt && current(held, bound) && (options.isCurrent?.() ?? true);
     try {
       return await dial(held, options, { signal, isCurrent, release });
     } catch (error) {
@@ -69,7 +77,7 @@ export function createBrowserVoiceAccess({
     }
   }
 
-  async function dial(held, { takeover, onEnd, tools, startingMap, ...events }, { signal, isCurrent, release }) {
+  async function dial(held, { takeover, onEnd, tools, startingMap, selection, ...events }, { signal, isCurrent, release }) {
     const { openVoiceWebSocket } = await import("./wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
     if (!validTakeover(takeover)) {
@@ -78,7 +86,8 @@ export function createBrowserVoiceAccess({
     const { session_id, opening_generation } = held;
     const support = voiceOpeningSupport(held);
     const supported = supportedVoice(support, { tools, startingMap });
-    const request = { opening_generation, takeover: takeover ?? undefined, tools: supported.tools };
+    const request = { opening_generation, takeover: takeover ?? undefined, tools: supported.tools,
+      ...voiceSelectionFields(selection, support) };
     const issueTicket = (requestSignal) => {
       if (!isCurrent()) throw httpFailure("scope_ended");
       return json("/v1/voice-tickets", "POST", request, {
@@ -93,10 +102,13 @@ export function createBrowserVoiceAccess({
   function renew(renewed) {
     const held = opening();
     const initial = voiceOpeningSupport(held);
-    if (!initial || sameVoiceSupport(voiceOpeningSupport(renewed), initial)
-      && renewed.greeting.bridge_epoch === held.greeting.bridge_epoch) return;
-    retired = true;
-    retire();
+    if (!initial) return;
+    const next = voiceOpeningSupport(renewed);
+    const sameProcess = renewed.greeting.bridge_epoch === held.greeting.bridge_epoch;
+    for (const bound of [false, true]) {
+      if (!sameProcess || !sameVoiceSupport(next, initial, bound)) retired.add(bound);
+    }
+    if (voice && retired.has(voice.bound)) retire();
   }
 
   return { current, open, retire, renew };

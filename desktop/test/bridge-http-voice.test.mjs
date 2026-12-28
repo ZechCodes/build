@@ -7,6 +7,7 @@ import { installBridgeHttpIpc } from "../src/bridge-http-ipc.mjs";
 import { APP_URL } from "../src/security-policy.mjs";
 import { answerUpgrade, controlRefreshTimer, useBridgePeers } from "./helpers/bridge-peer.mjs";
 
+const serviceContract = JSON.parse(readFileSync(new URL("../../fixtures/api/voice/services.json", import.meta.url)));
 const manifest = JSON.parse(readFileSync(new URL("../src/bridge-http-resources.json", import.meta.url)));
 const { peer: bridgePeer, withoutTrust } = useBridgePeers();
 
@@ -584,4 +585,54 @@ for (const [name, change] of [
   assert.equal(closeCode(h), "scope_ended");
   assert.equal((await h.open(secondAttempt)).error.code, "voice_unavailable");
   assert.equal((await openTerminal(h)).terminal.length, 36);
+});
+
+function registryOnlyOpening() {
+  return voiceOpening(({ greeting, transport }) => {
+    delete greeting.voice;
+    dropCapability({ greeting }, "voice.duplex.v1");
+    greeting.capabilities.push("voice.services.list", "voice.services.v1");
+    if (!transport.operation_ids.includes("voice_services_list")) transport.operation_ids.push("voice_services_list");
+  });
+}
+
+for (const { status, body, client_code } of serviceContract.start.conflicts) {
+  test(`a bound native Start preserves the selected identity and reports ${client_code}`, async (t) => {
+    const remote = await peer(t, { respond: refuseVoice(status, body) });
+    const { open } = await desktop(t, remote, { opening: registryOnlyOpening });
+    const { service_id, binding } = serviceContract.start.ticket;
+    const result = await open(attempt, { service_id, binding });
+    assert.equal(result.error?.code, client_code);
+    assert.deepEqual(JSON.parse(remote.requests[0].body), { opening_generation: generation, service_id, binding });
+  });
+}
+
+test("a registry-only Opening refuses omitted and incomplete service identities before issuing a ticket", async (t) => {
+  const remote = await peer(t);
+  const { open } = await desktop(t, remote, { opening: registryOnlyOpening });
+  assert.equal((await open()).error?.code, "voice_unavailable");
+  assert.equal((await open(attempt, { service_id: "desk" })).error?.code, "invalid_params");
+  assert.equal(remote.requests.length, 0);
+});
+
+test("idle renewal keeps registered voice after the legacy model is renamed", { timeout: 5000 }, async (t) => {
+  const nextRefresh = controlRefreshTimer(t);
+  const patch = Promise.withResolvers();
+  const opening = (model) => voiceOpening(({ greeting, transport }) => {
+    greeting.voice.model = model;
+    greeting.capabilities.push("voice.services.list", "voice.services.v1");
+    if (!transport.operation_ids.includes("voice_services_list")) transport.operation_ids.push("voice_services_list");
+  });
+  const remote = await peer(t, { respond(response, request) {
+    if (request.method === "PATCH") patch.resolve(response);
+    else answerTickets(response, request);
+  } });
+  const h = await desktop(t, remote, { opening: () => opening("Original"),
+    mints: [{ access_token: bearer, expires_at: Math.floor(Date.now() / 1000) + 50 }, { access_token: rotatedBearer }] });
+  (await nextRefresh())();
+  json(await patch.promise, 200, opening("Renamed"));
+  await nextRefresh();
+  assert.equal((await h.open()).error?.code, "voice_unavailable");
+  const { service_id, binding } = serviceContract.start.ticket;
+  assert.equal((await h.open(secondAttempt, { service_id, binding })).ok, true);
 });

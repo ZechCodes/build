@@ -66,19 +66,26 @@ impl Callback for ProviderUpgrade {
 // A synthetic fixed-address provider with the media sizes and event order seen
 // in the lab's spoken overlap trace. Only generated marker PCM enters the test.
 async fn synthetic(update: Value) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
-    synthetic_with_tools(update, &ToolDefinitions::default(), Value::Null).await
+    synthetic_with_tools(
+        update,
+        &ToolDefinitions::default(),
+        Value::Null,
+        Duration::ZERO,
+    )
+    .await
 }
 
 async fn synthetic_with_tools(
     update: Value,
     tools: &ToolDefinitions,
     abilities: Value,
+    ready_delay: Duration,
 ) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
     let schema = tools.provider_schema();
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
     let task = tokio::spawn(async move {
-        accept_synthetic_provider(&listener, update, schema, abilities).await
+        accept_synthetic_provider(&listener, update, schema, abilities, ready_delay).await
     });
     (port, task)
 }
@@ -88,8 +95,9 @@ async fn accept_synthetic_provider(
     update: Value,
     schema: Vec<Value>,
     abilities: Value,
+    ready_delay: Duration,
 ) -> WebSocketStream<TcpStream> {
-    readiness(listener, "200 OK").await;
+    readiness_after(listener, "200 OK", ready_delay).await;
     let (stream, _) = listener.accept().await.unwrap();
     // Send every event at once, not only when the one before it is confirmed.
     stream.set_nodelay(true).unwrap();
@@ -130,6 +138,10 @@ async fn accept_synthetic_provider(
 }
 
 async fn readiness(listener: &TcpListener, status: &str) {
+    readiness_after(listener, status, Duration::ZERO).await;
+}
+
+async fn readiness_after(listener: &TcpListener, status: &str, delay: Duration) {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let (stream, _) = listener.accept().await.unwrap();
@@ -141,12 +153,22 @@ async fn readiness(listener: &TcpListener, status: &str) {
         line.clear();
         assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
     }
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
     let head = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\nLocation: http://example.test/\r\n\r\n");
     stream.get_mut().write_all(head.as_bytes()).await.unwrap();
 }
 
 pub(crate) async fn synthetic_provider() -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
     synthetic(json!({"type":"session.updated","session":settings(24000)})).await
+}
+
+pub(crate) async fn synthetic_provider_with_ready_delay(
+    delay: Duration,
+) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
+    let tools = ToolDefinitions::default();
+    synthetic_with_tools(updated_with(&tools), &tools, Value::Null, delay).await
 }
 
 pub(crate) async fn synthetic_provider_offered(
@@ -160,7 +182,7 @@ pub(crate) async fn synthetic_provider_with(
     tools: &ToolDefinitions,
     abilities: Value,
 ) -> (u16, JoinHandle<WebSocketStream<TcpStream>>) {
-    synthetic_with_tools(updated_with(tools), tools, abilities).await
+    synthetic_with_tools(updated_with(tools), tools, abilities, Duration::ZERO).await
 }
 
 /// The provider's word that it took these tools.
@@ -229,6 +251,13 @@ pub(crate) async fn finish_synthetic_reply(socket: &mut WebSocketStream<TcpStrea
 pub(crate) async fn synthetic_provider_sequence(
     tools: ToolDefinitions,
 ) -> (u16, tokio::sync::mpsc::Receiver<WebSocketStream<TcpStream>>) {
+    synthetic_provider_sequence_with(tools, Value::Null).await
+}
+
+pub(crate) async fn synthetic_provider_sequence_with(
+    tools: ToolDefinitions,
+    abilities: Value,
+) -> (u16, tokio::sync::mpsc::Receiver<WebSocketStream<TcpStream>>) {
     let listener = listener().await;
     let port = listener.local_addr().unwrap().port();
     let (send_socket, receive_socket) = tokio::sync::mpsc::channel(1);
@@ -237,7 +266,7 @@ pub(crate) async fn synthetic_provider_sequence(
             let (update, schema) = (updated_with(&tools), tools.provider_schema());
             let socket = tokio::select! {
                 _ = send_socket.closed() => return,
-                socket = accept_synthetic_provider(&listener, update, schema, Value::Null) => socket,
+                socket = accept_synthetic_provider(&listener, update, schema, abilities.clone(), Duration::ZERO) => socket,
             };
             if send_socket.send(socket).await.is_err() {
                 return;

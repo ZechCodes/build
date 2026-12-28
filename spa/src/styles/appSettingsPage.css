@@ -331,3 +331,56 @@
 .transcription-choice-status:has(> p:empty) {
   display: none;
 }
+
+.voice-settings-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+  margin-bottom: .65rem;
+}
+
+.voice-settings-heading h2 {
+  margin: 0;
+}
+
+.voice-settings-copy:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: .6rem;
+  margin-bottom: .65rem;
+}
+
+.voice-settings-copy select {
+  width: 100%;
+}
+
+.voice-settings-status {
+  grid-column: 1 / -1;
+  margin: 0 0 .5rem;
+  color: var(--text);
+}
+
+.voice-settings-status:empty {
+  position: absolute;
+  margin: 0;
+}
+
+.voice-settings-readiness {
+  font-weight: 600;
+}
+
+.voice-settings .settings-intro:empty:not([role="status"]) {
+  display: none;
+}
+
+@media (max-width: 500px) {
+  .voice-settings-copy:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .voice-settings-copy button {
+    justify-self: start;
+  }
+}

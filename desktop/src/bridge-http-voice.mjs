@@ -7,6 +7,9 @@ import { dialBridge, ticketDeadline, ticketResponse, tokenDeadline, validUpgrade
 
 const PROTOCOL = "build.voice.v1";
 const VOICE = "voice.duplex.v1";
+const SERVICE_LIST = "voice.services.list";
+const SERVICES = "voice.services.v1";
+const SERVICE_LIST_OPERATION = "voice_services_list";
 const TOOLS = "voice.tools.v1";
 const ANNOUNCEMENTS = "voice.announcements.v1";
 const CONTEXT = "voice.context.v1";
@@ -28,9 +31,11 @@ const MAX_UNREAD_BYTES = 512 * 1024;
 const TICKET_REFUSALS = new Map([
   [401, "authentication"], [403, "voice_forbidden"], [429, "busy"], [503, "busy"],
 ]);
+const CONFLICTS = new Set(["busy", "destination_changed", "service_gone", "service_incompatible",
+  "model_not_ready", "provider_unavailable", "takeover_stale"]);
 const FAILURES = new Map([
   ...["authentication", "voice_forbidden", "voice_unavailable", "busy", "protocol", "slow_peer",
-    "connection_lost", "scope_ended", "takeover_available", "takeover_stale", "duplicate_request"].map((code) => [code, code]),
+    "connection_lost", "scope_ended", "takeover_available", "duplicate_request", "voice_start_failed", ...CONFLICTS].map((code) => [code, code]),
   ["unauthorized", "authentication"],
   ["network_error", "connection_lost"], ["timeout", "connection_lost"],
   ["canceled", "scope_ended"], ["stale_owner", "scope_ended"], ["invalid_handle", "scope_ended"],
@@ -43,25 +48,28 @@ function voiceFailure(error) {
 }
 
 /** Everything that must stay the same for a renewed Opening to keep voice. */
-function voiceBinding({ transport, greeting }) {
+function voiceBinding({ transport, greeting }, bound = false) {
   const { version, protocol } = transport.voice_websocket ?? {};
   const { adapter, model, controls } = greeting.voice ?? {};
   const capabilities = Array.isArray(greeting.capabilities) ? greeting.capabilities : [];
+  const legacy = capabilities.includes(VOICE) && typeof adapter === "string" && typeof model === "string";
+  const services = capabilities.includes(SERVICES) && capabilities.includes(SERVICE_LIST)
+    && transport.operation_ids?.includes(SERVICE_LIST_OPERATION);
   return {
-    offered: version === 1 && protocol === PROTOCOL && capabilities.includes(VOICE) &&
-      typeof adapter === "string" && typeof model === "string",
+    offered: version === 1 && protocol === PROTOCOL && (bound ? services : legacy),
     identity: JSON.stringify([
-      greeting.bridge_epoch, version, protocol, adapter, model, controls,
-      ...[VOICE, TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES, CLOCK].map((capability) => capabilities.includes(capability)),
+      greeting.bridge_epoch, version, protocol, Boolean(services), ...(bound ? [] : [legacy, adapter, model, controls]),
+      ...[TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES, CLOCK].map((capability) => capabilities.includes(capability)),
     ]),
   };
 }
 
 async function readConflict(response, signal) {
-  const body = await boundedJson(response, RESPONSE_BYTES, signal);
+  const body = await boundedJson(response, RESPONSE_BYTES, signal).catch(() => null);
   if (body?.error_code === "takeover_available")
     throw Object.assign(transportError("takeover_available"), { offer: body });
-  throw transportError(body?.error_code === "takeover_stale" ? "takeover_stale" : "busy");
+  const code = body?.error_code;
+  throw transportError(CONFLICTS.has(code) ? code : "voice_start_failed");
 }
 
 function readRefusal(response, signal) {
@@ -217,7 +225,8 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
   function admit(owner, handleId, id, body) {
     const handle = handleFor(owner, handleId);
     if (voices.has(id)) fail("duplicate_request");
-    if (!handle.opening || handle.voiceRetired || !voiceBinding(handle.opening).offered) fail("voice_unavailable");
+    const bound = Boolean(body.service_id);
+    if (!handle.opening || handle.voiceRetired?.has(bound) || !voiceBinding(handle.opening, bound).offered) fail("voice_unavailable");
     if (body.opening_generation !== handle.opening.opening_generation) fail("scope_ended");
     if (handle.mint.scope !== "bridge:read bridge:write") fail("voice_forbidden");
     if (handle.voice) fail("busy");
@@ -228,7 +237,7 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
     const handle = admit(owner, handleId, id, body);
     const takeover = redeemOffer(handle, body.takeover);
     const voice = {
-      id, owner, handle, onEvent, generation: body.opening_generation,
+      id, owner, handle, onEvent, generation: body.opening_generation, bound: Boolean(body.service_id),
       abort: new AbortController(), connected: Promise.withResolvers(),
       unread: createUnreadFrames(() => end(voice, "slow_peer")),
       writes: new Set(), unsent: 0,
@@ -305,23 +314,32 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
     if (handle.voice) end(handle.voice, "scope_ended");
   }
 
-  /** Token rotation keeps voice. A renewed Opening that describes another
-   * bridge run or another voice does not, and voice stays off for this handle. */
+  /** Keep each offer tied to its own contract across credential rotation. */
   function renewed(handle, previous, opening) {
-    if (voiceBinding(previous).identity === voiceBinding(opening).identity) return;
-    handle.voiceRetired = true;
-    clear(handle);
+    handle.voiceRetired ??= new Set();
+    for (const bound of [false, true]) {
+      if (voiceBinding(previous, bound).identity !== voiceBinding(opening, bound).identity) handle.voiceRetired.add(bound);
+    }
+    if (handle.voice && handle.voiceRetired.has(handle.voice.bound)) clear(handle);
   }
 
   return { open, send, consume, close, clear, renewed };
 }
 
 function voiceBody(value) {
-  const body = exact(plainObject(value), ["opening_generation", "tools", "takeover"]);
+  const body = exact(plainObject(value), ["opening_generation", "tools", "takeover", "service_id", "binding"]);
+  if (Object.hasOwn(body, "service_id") || Object.hasOwn(body, "binding")) validateVoiceSelection(body);
   identifier(body.opening_generation);
   if (body.tools !== undefined && !Array.isArray(body.tools)) fail("invalid_params");
   if (body.takeover !== undefined) nativeHandle(body.takeover);
   if (Buffer.byteLength(JSON.stringify(body)) > REQUEST_BYTES) fail("invalid_params");
+}
+
+function validateVoiceSelection({ service_id, binding }) {
+  if (typeof service_id !== "string" || !/^[a-z][a-z0-9_-]{0,31}$/u.test(service_id)) fail("invalid_params");
+  if (typeof binding !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(binding)) {
+    fail("invalid_params");
+  }
 }
 
 function voiceBytes(value) {

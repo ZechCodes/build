@@ -6,6 +6,9 @@ export const VOICE_ANNOUNCEMENTS_CAPABILITY = "voice.announcements.v1";
 export const VOICE_CONTEXT_CAPABILITY = "voice.context.v1";
 export const VOICE_NOTICES_CAPABILITY = "voice.notices.v1";
 export const VOICE_CLOCK_CAPABILITY = "voice.clock.v1";
+export const VOICE_SERVICES_LIST = "voice.services.list";
+export const VOICE_SERVICES_CAPABILITY = "voice.services.v1";
+export const VOICE_SERVICES_OPERATION = "voice_services_list";
 export const VOICE_PROTOCOL = "build.voice.v1";
 
 /** The options a bridge may offer beside voice itself, by the name each has here. */
@@ -20,20 +23,26 @@ export const isVoiceModelName = (model) =>
   typeof model === "string" && displayModel.test(model) && model.trim() === model;
 
 /** Everything a renewed Opening must still offer for voice to go on. */
-const OFFERED = ["model", "controls", ...Object.keys(OPTIONAL_CAPABILITIES)];
+const OFFERED = ["controls", "services", ...Object.keys(OPTIONAL_CAPABILITIES)];
 
-export const sameVoiceSupport = (one, other) => OFFERED.every((name) => one?.[name] === other?.[name]);
+export const sameVoiceSupport = (one, other, bound = false) => OFFERED.every((name) => one?.[name] === other?.[name])
+  && (bound || one?.model === other?.model);
 
-function voiceGreetingSupport(greeting) {
-  if (!Array.isArray(greeting?.capabilities) || !greeting.capabilities.includes(VOICE_CAPABILITY)) return null;
+function legacyOffer(greeting, names) {
   const { adapter, model, controls } = greeting.voice ?? {};
-  if (adapter !== "edgeinstant" || !isVoiceModelName(model)) return null;
-  const offered = Object.entries(OPTIONAL_CAPABILITIES).filter(([, capability]) => greeting.capabilities.includes(capability));
-  return {
-    adapter, model,
-    ...(controls === 2 ? { controls } : {}),
-    ...Object.fromEntries(offered.map(([option]) => [option, true])),
-  };
+  return names.includes(VOICE_CAPABILITY) && adapter === "edgeinstant" && isVoiceModelName(model)
+    ? { adapter, model, ...(controls === 2 && { controls }) } : null;
+}
+
+function voiceGreetingSupport(greeting, registryAllowed) {
+  const names = greeting?.capabilities;
+  if (!Array.isArray(names)) return null;
+  const legacy = legacyOffer(greeting, names);
+  const services = registryAllowed && names.includes(VOICE_SERVICES_LIST) && names.includes(VOICE_SERVICES_CAPABILITY);
+  if (!legacy && !services) return null;
+  const offered = Object.entries(OPTIONAL_CAPABILITIES).filter(([, capability]) => names.includes(capability));
+  return { ...legacy, ...(services && { services, controls: 2 }),
+    ...Object.fromEntries(offered.map(([option]) => [option, true])) };
 }
 
 /** What a session may use of what it was given, on a bridge that offered `support`.
@@ -53,7 +62,7 @@ export function supportedVoice(support, { tools, startingMap }) {
  *  bridge process. */
 export function voiceOpeningSupport(opening, greeting = opening?.greeting) {
   if (!hasVoiceSocket(opening?.transport?.voice_websocket)) return null;
-  const offered = voiceGreetingSupport(opening.greeting);
+  const offered = voiceGreetingSupport(opening.greeting, opening.transport.operation_ids?.includes(VOICE_SERVICES_OPERATION));
   return offered && sameBridgeProcess(opening.greeting, greeting) ? offered : null;
 }
 
@@ -68,7 +77,7 @@ const sameBridgeProcess = (opening, greeting) => typeof opening.bridge_epoch ===
 export function voicePeerSupport(greeting) {
   const descriptor = greeting?.voice_datachannel;
   if (descriptor?.version !== 1 || descriptor.protocol !== VOICE_PROTOCOL) return null;
-  return voiceGreetingSupport(greeting);
+  return voiceGreetingSupport(greeting, true);
 }
 
 export function voiceWebSocketUrl(origin, callerOrigin) {

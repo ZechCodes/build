@@ -32,7 +32,7 @@ it("says the model is separate and noncommercial before the switch", () => {
   const licence = root.querySelector("#voice-agent-licence-note");
   expect(licence?.textContent).toMatch(/noncommercial use only/);
   expect(licence.textContent).toMatch(/isn't part of Build/);
-  expect(licence.textContent).toMatch(/your own machine/);
+  expect(licence.textContent).toMatch(/your own device/);
   expect(precedes(licence, enableSwitch())).toBe(true);
   expect(describesSwitch(licence)).toBe(true);
 });

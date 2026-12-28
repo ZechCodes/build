@@ -12,7 +12,7 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     task::{ready, Context, Poll},
     time::Duration,
@@ -20,13 +20,15 @@ use std::{
 
 use futures_util::{sink, stream, Sink, SinkExt, Stream, StreamExt};
 use serde_json::{json, Value};
+use tokio::sync::Notify;
 use tokio::time::{sleep, Instant};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use webrtc::data_channel::{DataChannel, DataChannelEvent};
 
 use super::chunk;
 use crate::carrier::voice_codec::VoiceCodec;
-use crate::voice::VoiceService;
+use crate::carrier::{CarrierHandle, FrameIntake, SessionSender};
+use crate::voice::{VoiceSelection, VoiceService};
 use admission::{Admission, Admitted, ClientMessage, ServerMessage, Step};
 
 /// The channel's label and the id both ends agreed, after `app` and `term`.
@@ -46,13 +48,102 @@ const DRAIN_POLL: Duration = Duration::from_millis(10);
 const BUFFERED_MOST: usize = BUFFERED_HIGH + 2 * MESSAGE_BYTES;
 
 /// How a greeting tells the client this channel exists and what it speaks.
-pub(super) fn descriptor() -> Value {
+fn descriptor() -> Value {
     json!({"version": 1, "protocol": crate::voice::PROTOCOL})
 }
 
-/// Asked for every message: the codec of the opening this peer serves now.
-type Grant = Arc<dyn Fn() -> Option<VoiceCodec> + Send + Sync>;
+/// Asked for every message: the opening this peer serves now.
+type Sender = Arc<dyn Fn() -> Option<SessionSender> + Send + Sync>;
 type Texts = Pin<Box<dyn Stream<Item = String> + Send>>;
+
+struct Offer {
+    legacy: Option<VoiceSelection>,
+}
+
+/// The voice service of one peer and the offer on its own app channel.
+pub(super) struct PeerVoice {
+    intake: Arc<FrameIntake>,
+    app: CarrierHandle,
+    service: Arc<VoiceService>,
+    offer: Mutex<Option<Offer>>,
+    serving: AtomicBool,
+    retired: Notify,
+}
+
+impl PeerVoice {
+    pub(super) fn new(
+        intake: Arc<FrameIntake>,
+        app: CarrierHandle,
+        service: Arc<VoiceService>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            intake,
+            app,
+            service,
+            offer: Mutex::default(),
+            serving: AtomicBool::new(true),
+            retired: Notify::new(),
+        })
+    }
+
+    pub(super) fn retire(&self) {
+        self.serving.store(false, Ordering::Release);
+        self.retired.notify_waiters();
+    }
+
+    fn is_serving(&self) -> bool {
+        self.serving.load(Ordering::Acquire)
+    }
+
+    async fn retired(&self) {
+        let retired = self.retired.notified();
+        if self.is_serving() {
+            retired.await;
+        }
+    }
+
+    fn app_sender(&self, sender: &SessionSender) -> Option<SessionSender> {
+        self.intake
+            .diagnostic_sender(sender, &self.app)
+            .filter(SessionSender::read_is_live)
+    }
+
+    fn is_app_caller(&self, sender: &SessionSender) -> bool {
+        self.is_serving()
+            && sender.verified_device().is_some()
+            && self
+                .app_sender(sender)
+                .is_some_and(|app| app.read_scope() == sender.read_scope())
+    }
+
+    pub(super) fn advertise(&self, sender: &SessionSender, greeting: &mut Value) {
+        if self.is_app_caller(sender) {
+            let legacy = self.service.advertise(greeting);
+            *self.offer.lock().unwrap() = Some(Offer { legacy });
+            greeting["voice_datachannel"] = descriptor();
+        }
+    }
+
+    pub(super) fn registry(&self, sender: &SessionSender) -> Option<Arc<VoiceService>> {
+        (self.is_app_caller(sender)
+            && sender.opening().has_greeted()
+            && self.offer.lock().unwrap().is_some())
+        .then(|| self.service.clone())
+    }
+
+    fn grant(&self, sender: &SessionSender) -> Option<Granted> {
+        let app = self.app_sender(sender)?;
+        let codec = self.intake.voice_codec(&app)?;
+        let legacy = self.offer.lock().unwrap().as_ref()?.legacy.clone();
+        Some(Granted { app, codec, legacy })
+    }
+}
+
+struct Granted {
+    app: SessionSender,
+    codec: VoiceCodec,
+    legacy: Option<VoiceSelection>,
+}
 
 /// The bridge's end of one peer's voice channel, serving until it is dropped.
 pub(super) struct VoiceChannel(tokio::task::JoinHandle<()>);
@@ -60,11 +151,12 @@ pub(super) struct VoiceChannel(tokio::task::JoinHandle<()>);
 impl VoiceChannel {
     pub(super) fn serve(
         channel: Arc<dyn DataChannel>,
-        voice: Arc<VoiceService>,
-        grant: Grant,
+        voice: Arc<PeerVoice>,
+        sender: Sender,
     ) -> Self {
         Self(tokio::spawn(async move {
-            serve(channel.clone(), &voice, grant).await;
+            serve(channel.clone(), &voice, sender).await;
+            voice.retire();
             let _ = channel.close().await;
         }))
     }
@@ -77,28 +169,39 @@ impl Drop for VoiceChannel {
 }
 
 /// Returns when the channel closed or carried something it never should.
-async fn serve(channel: Arc<dyn DataChannel>, voice: &VoiceService, grant: Grant) {
+async fn serve(channel: Arc<dyn DataChannel>, voice: &PeerVoice, sender: Sender) {
     let mut admission = Admission::new(crate::bridge_epoch::current());
     let mut texts = channel_texts(channel.clone());
-    while let Some(text) = texts.next().await {
-        let Some(codec) = grant() else { return };
-        let Some(message) = admission::read(&codec, &text) else {
+    while let Some(text) = next_text(voice, &mut texts).await {
+        let Some(grant) = sender().and_then(|sender| voice.grant(&sender)) else {
             return;
         };
-        let line = Line::new(&channel, &codec);
-        let carries = match admission.step(message, &codec, Instant::now()) {
-            Step::Nothing => true,
-            Step::Challenge => match admission.challenge() {
-                Some(challenge) => line.reply(challenge).await,
-                None => false,
-            },
-            Step::Refuse { attempt } => line.end(&attempt, None).await,
-            Step::Admit(admitted) => converse(&line, &mut texts, voice, admitted).await,
-            Step::Malformed => false,
+        let Some(message) = admission::read(&grant.codec, &text) else {
+            return;
         };
+        let line = Line::new(&channel, voice, &grant);
+        let carries =
+            match admission.step(message, &grant.codec, Instant::now(), grant.legacy.as_ref()) {
+                Step::Nothing => true,
+                Step::Challenge => match admission.challenge() {
+                    Some(challenge) => line.reply(challenge).await,
+                    None => false,
+                },
+                Step::Refuse { attempt } => line.end(&attempt, None).await,
+                Step::Admit(admitted) => converse(&line, &mut texts, admitted).await,
+                Step::Malformed => false,
+            };
         if !carries {
             return;
         }
+    }
+}
+
+async fn next_text(voice: &PeerVoice, texts: &mut Texts) -> Option<String> {
+    tokio::select! {
+        biased;
+        _ = voice.retired() => None,
+        text = texts.next() => text,
     }
 }
 
@@ -107,21 +210,39 @@ async fn serve(channel: Arc<dyn DataChannel>, voice: &VoiceService, grant: Grant
 async fn converse(
     line: &Line<'_>,
     texts: &mut Texts,
-    voice: &VoiceService,
-    Admitted { attempt, tools }: Admitted,
+    Admitted {
+        attempt,
+        tools,
+        destination,
+        legacy,
+    }: Admitted,
 ) -> bool {
-    let Some(permit) = voice.reserve() else {
-        return line.end(&attempt, Some("busy")).await;
+    let voice = &line.voice.service;
+    voice.refresh().await;
+    if !line.is_live() {
+        return false;
+    }
+    let selection = match voice.select(destination.as_ref(), legacy.as_ref()) {
+        Ok(selection) => selection,
+        Err(error) => return line.end(&attempt, Some(error.code())).await,
     };
-    let mut link = VoiceLink::new(line, texts, &attempt);
+    let permit = match selection.while_current(|| voice.reserve()) {
+        Ok(Some(permit)) => permit,
+        Ok(None) => return line.end(&attempt, Some("busy")).await,
+        Err(error) => return line.end(&attempt, Some(error.code())).await,
+    };
+    let mut link = VoiceLink::new(line, texts, &attempt, &selection);
     tokio::select! {
         biased;
+        _ = line.voice.retired() => {}
         _ = line.codec.opening().closed() => {}
-        _ = voice.run(&mut link, permit, tools, || line.codec.is_live()) => {}
+        _ = selection.invalidated() => {}
+        _ = voice.run_selected(&mut link, permit, tools, selection.clone(), || line.is_live()) => {}
     }
     let refused = link.refused;
     drop(link);
-    !refused && !line.is_torn() && line.end(&attempt, None).await
+    let code = selection.ensure_current().err().map(|error| error.code());
+    !refused && !line.is_torn() && line.end(&attempt, code).await
 }
 
 /// The channel's messages put back together, ending when it closes or sends one
@@ -152,19 +273,27 @@ fn channel_texts(channel: Arc<dyn DataChannel>) -> Texts {
 /// The channel's outbound half under one opening's codec.
 struct Line<'a> {
     channel: &'a Arc<dyn DataChannel>,
+    voice: &'a PeerVoice,
     codec: &'a VoiceCodec,
+    app: &'a SessionSender,
     /// Set while a message is part sent: a send abandoned then has left the
     /// client a reassembly that cannot finish.
     torn: AtomicBool,
 }
 
 impl<'a> Line<'a> {
-    fn new(channel: &'a Arc<dyn DataChannel>, codec: &'a VoiceCodec) -> Self {
+    fn new(channel: &'a Arc<dyn DataChannel>, voice: &'a PeerVoice, grant: &'a Granted) -> Self {
         Self {
             channel,
-            codec,
+            voice,
+            codec: &grant.codec,
+            app: &grant.app,
             torn: AtomicBool::new(false),
         }
+    }
+
+    fn is_live(&self) -> bool {
+        self.voice.is_serving() && self.app.read_is_live()
     }
 
     fn is_torn(&self) -> bool {
@@ -180,30 +309,41 @@ impl<'a> Line<'a> {
     /// channel serves the next.
     async fn reply(&self, message: ServerMessage<'_>) -> bool {
         let has_room = self.waiting().await.is_some_and(|it| it <= BUFFERED_MOST);
-        has_room && self.queue(message).await.is_some()
+        has_room && self.queue(message, None).await.is_some()
     }
 
     /// Send a session's own message once the channel has room for it.
-    async fn speak(&self, message: ServerMessage<'_>) -> Option<()> {
+    async fn speak(&self, message: ServerMessage<'_>, selection: &VoiceSelection) -> Option<()> {
         while self.waiting().await? > BUFFERED_HIGH {
             sleep(DRAIN_POLL).await;
         }
-        self.queue(message).await
+        self.queue(message, Some(selection)).await
     }
 
     async fn waiting(&self) -> Option<usize> {
         self.channel.outstanding_bytes().await.ok()
     }
 
-    async fn queue(&self, message: ServerMessage<'_>) -> Option<()> {
+    async fn queue(
+        &self,
+        message: ServerMessage<'_>,
+        selection: Option<&VoiceSelection>,
+    ) -> Option<()> {
+        self.can_send(selection)?;
         let sealed = self.codec.seal(serde_json::to_value(message).ok()?)?;
         let parts = chunk::split(&sealed);
         self.torn.store(parts.len() > 1, Ordering::Relaxed);
         for part in parts {
+            self.can_send(selection)?;
             self.channel.send_text(&part).await.ok()?;
         }
         self.torn.store(false, Ordering::Relaxed);
         Some(())
+    }
+
+    fn can_send(&self, selection: Option<&VoiceSelection>) -> Option<()> {
+        (self.is_live() && selection.is_none_or(|selection| selection.ensure_current().is_ok()))
+            .then_some(())
     }
 }
 
@@ -226,9 +366,14 @@ enum Heard {
 }
 
 impl<'a> VoiceLink<'a> {
-    fn new(line: &'a Line<'a>, texts: &'a mut Texts, attempt: &'a str) -> Self {
+    fn new(
+        line: &'a Line<'a>,
+        texts: &'a mut Texts,
+        attempt: &'a str,
+        selection: &'a VoiceSelection,
+    ) -> Self {
         let outbound = sink::unfold((), move |(), message: Message| async move {
-            send_voice(line, attempt, message)
+            send_voice(line, attempt, selection, message)
                 .await
                 .ok_or(SocketError::ConnectionClosed)
         });
@@ -256,22 +401,26 @@ impl<'a> VoiceLink<'a> {
                 | ClientMessage::Pong { .. }
                 | ClientMessage::End { .. },
             ) => Heard::Late,
-            Some(ClientMessage::Begin { .. } | ClientMessage::Proof { .. }) | None => {
-                Heard::Refused
-            }
+            Some(ClientMessage::Begin { .. } | ClientMessage::Proof(_)) | None => Heard::Refused,
         }
     }
 }
 
 /// A DataChannel has no ping of its own, so the voice service's travels as a
 /// message like the rest.
-async fn send_voice(line: &Line<'_>, attempt: &str, message: Message) -> Option<()> {
+async fn send_voice(
+    line: &Line<'_>,
+    attempt: &str,
+    selection: &VoiceSelection,
+    message: Message,
+) -> Option<()> {
     match message {
         Message::Binary(frame) => {
             let frame = std::str::from_utf8(&frame).ok()?;
-            line.speak(ServerMessage::Frame { attempt, frame }).await
+            line.speak(ServerMessage::Frame { attempt, frame }, selection)
+                .await
         }
-        Message::Ping(_) => line.speak(ServerMessage::Ping { attempt }).await,
+        Message::Ping(_) => line.speak(ServerMessage::Ping { attempt }, selection).await,
         _ => None,
     }
 }

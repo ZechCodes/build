@@ -70,11 +70,12 @@ async function showInbox(page, size) {
 const meet = (one, other) => one.x < other.x + other.width && other.x < one.x + one.width
   && one.y < other.y + other.height && other.y < one.y + one.height;
 
-/** An alert's bubble stands whole, clear of the place line's chip, which may run below it to the row's end. */
+/** The question mark and unread count fit together, clear of the device chip. */
 async function expectBubbleClearOfChip(page, size) {
   const row = page.locator(".conversation-row", { hasText: LONG });
   const bubble = row.locator(".conversation-count");
-  await expect.poll(() => bubble.textContent()).toBe("?");
+  await expect.poll(() => bubble.textContent()).toBe("?1");
+  expect(await bubble.getAttribute("aria-label")).toBe("1 question, 1 unread");
   const [chip, mark, edge] = await Promise.all([row.locator(CHIP), bubble, row].map((part) => part.boundingBox()));
   expect(meet(chip, mark), JSON.stringify({ chip, mark })).toBe(false);
   expect(chip.x + chip.width).toBeLessThanOrEqual(edge.x + edge.width);

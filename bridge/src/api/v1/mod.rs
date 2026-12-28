@@ -76,6 +76,7 @@ pub mod transcription;
 pub mod transcription_engine;
 pub mod transcription_live;
 pub mod updates;
+pub mod voice_services;
 pub mod webhooks;
 pub mod workspace;
 pub mod writes;
@@ -308,6 +309,7 @@ answered_replies!(
     crate::harness::inventory::model::HarnessesSnapshot,
     crate::harness::inventory::model::RefreshReceipt,
     crate::update::UpdateStatus,
+    voice_services::ListResult,
 );
 
 /// Wrap what an existing implementation answered, naming its shape. A bare
@@ -494,7 +496,7 @@ pub fn call_context_typed<P: DeserializeOwned + Serialize, R: V1Reply>(
 }
 
 /// Every family's table, in one place.
-fn families() -> [&'static [(&'static str, Handler)]; 25] {
+fn families() -> [&'static [(&'static str, Handler)]; 26] {
     [
         alerts::methods(),
         board::methods(),
@@ -518,6 +520,7 @@ fn families() -> [&'static [(&'static str, Handler)]; 25] {
         transcription_engine::methods(),
         transcription_live::methods(),
         updates::methods(),
+        voice_services::methods(),
         webhooks::methods(),
         workspace::methods(),
         writes::methods(),

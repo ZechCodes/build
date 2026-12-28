@@ -29,7 +29,7 @@ const eventExamples = fixtures
 
 describe("the v1 adapter against fixtures/api/v1", () => {
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.80.0");
+    expect(versions.current).toBe("3.81.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -588,9 +588,12 @@ describe("when each verb and capability arrived, against the previous minor", ()
     const clock = readJson(`${apiDirectory}history/verbs-3.78.json`);
     expect(clock.api_version).toBe("3.78.0");
     expect(clock.capabilities).toEqual(preview.capabilities);
-    // 3.79.0 adds comment readers. 3.80.0 extends page results only.
-    expect(manifest.api_version).toBe("3.79.0");
-    expect(manifest.capabilities).toEqual([...clock.capabilities, "tasks.commentReads"].sort());
+    const commentReads = readJson(`${apiDirectory}history/verbs-3.79.json`);
+    expect(commentReads.api_version).toBe("3.79.0");
+    expect(commentReads.capabilities).toEqual([...clock.capabilities, "tasks.commentReads"].sort());
+    // 3.80.0 extends page results. 3.81.0 scopes the new Voice capabilities.
+    expect(manifest.api_version).toBe("3.80.0");
+    expect(manifest.capabilities).toEqual(commentReads.capabilities);
     expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 
@@ -701,7 +704,7 @@ it("advertises environment scope with the settings and composer consumer", () =>
 it("advertises 3.79 comment readers and carries a matching task subscription patch", () => {
   const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
   const greeting = result("session.hello");
-  expect(greeting.api_version).toBe("3.80.0");
+  expect(greeting.api_version).toBe("3.81.0");
   expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
   const comment = result("tasks.get").timeline.find(row => row.type === "comment");
   const covered = result("tasks.secretDetail").timeline.find(row => row.id === comment.id);

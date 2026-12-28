@@ -24,10 +24,12 @@ const legacyOptionalOperations = [
   "project_delete_preview",
 ];
 // A 3.54.0 bridge withholds the webhook operations; a 3.69.0 one withholds the
-// alert and level operations until it keeps alerts.
+// alert and level operations until it keeps alerts. Voice discovery requires
+// an authorized voice Opening.
 const bridgeWithheldOperations = [
   "webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate",
   "alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level",
+  "voice_services_list",
 ];
 // An opening may omit these; a call to one then refuses locally as unsupported.
 // fixtures/api/http/optional-operations.json pins both groups for the SPA,
@@ -97,6 +99,7 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
   const voiceSupport = () => accepted && current() && endpoint.voiceCurrent?.(opening) ? accepted : null;
   return {
     voiceSupport,
+    voiceOffered: () => accepted,
     async openVoice(options) {
       const support = voiceSupport();
       if (!support) throw httpFailure("voice_unavailable");
@@ -106,7 +109,9 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
     acceptGreeting(greeting, options) {
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
       sole.retire();
-      accepted = voiceOpeningSupport(opening, greeting);
+      const support = voiceOpeningSupport(opening, greeting);
+      accepted = support?.services && endpoint.voiceBoundSelection === false
+        ? { ...support, boundSelection: false } : support;
       return true;
     },
   };

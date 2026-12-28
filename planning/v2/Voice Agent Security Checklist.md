@@ -44,6 +44,24 @@ stores. Mark inaccessible logs unverified. Never attach credentials, payloads or
 Include both human checks and the release scans. Keep failing combinations off. Stop affected
 sessions, preserve accepted actions and repeat failed tests after fixes.
 
+## Registered voice services
+
+- Select a service from the cached list with its computer offline. A failed refresh retains the last
+  successful observation. An empty list, a replacement binding or an incompatible adapter must
+  leave the affected selection unavailable for Start. Selecting or enabling a service must make
+  zero microphone requests.
+- Test a binding substitution on the browser ticket, desktop IPC and sealed peer proof. The bridge
+  must refuse it before sending audio or context to the service. Check that old clients can still
+  start the legacy offer on their own Opening and that an unknown conflict is shown as a generic
+  Start failure.
+- Migrate a saved policy only to the matching legacy service. Verify that duplicate names, a
+  replaced binding and another account inherit none of its grants. Copying permissions walks every
+  current row using a safe choice for missing rows. A stale settings tab must not change the new
+  selection's permissions or enable it. Verify that a running service cannot use grants from a
+  newly selected service.
+- Use a stand-in service to exercise the automatic end when a selection changes. Keep the
+  slow-microphone warning until #1939 passes and record real-device checks separately.
+
 ## Results so far
 
 First recorded on 24 December 2026 for V6 (#1895), which holds the runs and timings, and brought up to
@@ -59,7 +77,7 @@ means an earlier task's result that V6 did not rerun.
 | 2 | Partly shown. Works over direct WebRTC in the app, and over TURN in bridge tests only. Wrong, replayed and replaced sessions are refused. | `00595a795`: direct, one run with the real model. `0bc81ecff`: TURN and refusals. | `814a2df0c` (#1943): a failed first direct attempt gets its second try, which had been lost. Its browser check on a local network has not been run. |
 | 3 | Partly shown. Tickets, scopes, certificates and frame checks are covered on local TLS. | `0bc81ecff`: tickets, scopes and frames. `2ecf787b6`: certificates. | Nothing that adds evidence. |
 | 4 | Partly shown. Over HTTPS in the desktop app, voice survives token refresh and ends on sign-out, device revocation and account suspension. Over WebRTC, disabling the account, removing its membership or revoking the bridge's device now makes the bridge end the connection, and voice with it. This is shown in automated tests, not with live voice. | `85bc57220` (#1916): the desktop runs, carried over. | `64f461903` (#1929): the server refuses a disabled account. `c9cba6642` (#1929): the bridge ends its WebRTC connections on that refusal, or after an hour without an accepted heartbeat. |
-| 5 | Partly shown, in Chromium with test microphones. Nothing heard while the microphone is off is sent, then or after unmute, push to talk or a restart (#1937), if the microphone delivers its sound within about 25 ms. A slower one, as Bluetooth microphones often are, can still send the end of a mute. Nothing leaves after Stop. Before #1937, up to 37 ms from the end of a mute was sent after it. The earlier result of no audio frames while muted covered only the mute itself. | `7febf0232`: nothing from a mute. `9719c84e6`: the 25 ms limit. | `a69225a4e` (#1941): changes how a push-to-talk press counts as speech, not what is sent. |
+| 5 | Partly shown, in Chromium with test microphones. Nothing heard while the microphone is off is sent, then or after unmute, push to talk or a restart (#1937), if the microphone delivers its sound within about 25 ms. A slower one, as Bluetooth microphones often are, can still send the end of a mute. Nothing leaves after Stop. Before #1937, up to 37 ms from the end of a mute was sent after it. The earlier result of no audio frames while muted covered only the mute itself. | `7febf0232`: nothing from a mute. `9719c84e6`: the 25 ms limit. | `a69225a4e` (#1941): changes how a push-to-talk press counts as speech, not what is sent. #1939: the first 0.4 s after the microphone opens is discarded, or the longest delay the browser has reported so far plus 0.1 s, up to 2 s. That wait is fixed as the microphone opens. If the system holds the microphone then, as for a phone call, the wait starts when it comes back. Chromium tests with test microphones that are 25, 100, 200 and 300 ms late, and 600 ms late when reported, find nothing from a mute in what the bridge gets. They cover mute, unmute, push to talk, a restart, another microphone, a microphone that the system holds and Stop. |
 | 6 | Partly shown, for Hold, stale audio and interruption. | `95650e4a7`: Hold and stale audio. `00595a795`: interruption. | Nothing that adds evidence. |
 | 7 | Partly shown. The cycle test passes on HTTPS and WebRTC, within every proposed limit. So do 250 mutes and unmutes in one session, on HTTPS. | `7febf0232`: HTTPS and the 250 mutes. `0bc81ecff`: WebRTC, before #1937 changed how the microphone reopens. | Nothing that adds evidence. |
 | 8 | Partly shown. Always, Ask and Never are covered in unit tests, and so are "this agent" and "this project" when the page changes mid-request. A name written like a command is passed to the model as data, but whether the real model ever obeys one has not been shown. | `9719c84e6`: Always, Ask and Never. | `fc8c250a2` (#1934): a notice when speaking cancels a confirmation. `a3b66bd58` and `a69225a4e` (#1941): "this agent" and "this project". `b2fae5832` and `165a83b75` (#1945): messages to agents work, and are reported as what happened. `4d64e08b0` and `2f5214d44` (#1950): only a request the user has heard can be answered. |
@@ -76,8 +94,12 @@ Nobody has shown any of these.
 - **3.** A real session through the hosted tunnel.
 - **4.** Any of the WebRTC endings with a live voice session. From reading the code, the bridge isn't
   told when only one browser's or desktop app's sign-in ends. Over WebRTC that still depends on the page.
-- **5.** A real microphone and a real phone. A microphone slower than 25 ms, such as a Bluetooth one,
-  **can send the last moment of a mute** (#1939).
+- **5.** A real microphone and a real phone. With #1939, two kinds of microphone **can still send the last
+  moment of a mute**. One is more than about 0.3 s late and the browser hasn't reported its delay by the
+  time it opens, as on the first press of push to talk or just after switching microphones. Safari and
+  Firefox never report it. The other has a reported delay close to or beyond the 2 s limit: test
+  microphones sent a little from 1.99 s on. How late Bluetooth microphones are has not been measured. The wait starts again after a phone call because sound from
+  before the call might arrive when it ends. That has not been seen on real hardware.
 - **6.** Echo in a room.
 - **7.** Terminal echo and sync timings beside live voice. The WebRTC cycle test since #1937.
 - **8.** That the real model does nothing when a device, environment or project is named like a command.

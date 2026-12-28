@@ -11,16 +11,24 @@ const BEHIND = Object.freeze({ app: "app_behind", bridge: "voice_unavailable" })
  * have the current account's supported and greeted connection in hand. What is
  * missing is thrown: a device that has not answered is not an old bridge. */
 export function captureVoiceAuthority(deviceId, destination) {
+  const opening = captureVoiceOpening(deviceId, destination);
+  return { current: opening.current, support: opening.support, open: opening.admit(destination) };
+}
+
+export function captureVoiceOpening(deviceId, destination) {
   const context = contextFor(deviceId);
   requireAnswer(context);
   const { adapter, session } = context;
   const greeting = captureDeviceGreeting(context);
   const support = session.voiceSupport?.();
   if (!greeting || support?.controls !== 2) throw new Error("voice_unavailable");
-  if (!matchesDestination(session, support, destination)) throw new Error("destination_changed");
+  if (!matchesDestination(session, destination)) throw new Error("destination_changed");
   const current = () => greeting.current() && context.accountActive() && context.adapter === adapter
     && session.voiceSupport() === support && providerStillPaired(deviceId, destination.transportKey);
-  return { current, support, open: (options) => openVoice(context, session, current, options) };
+  return { current, support, epoch: greeting.epoch, admit: (selected) => {
+    const selection = selectionFor(session, support, selected);
+    return (options) => openVoice(context, session, current, { ...options, selection });
+  } };
 }
 
 function requireAnswer(context) {
@@ -30,10 +38,21 @@ function requireAnswer(context) {
   if (!captureDeviceGreeting(context, { allowLegacy: true })) throw new Error("voice_unanswered");
 }
 
-function matchesDestination(session, support, destination) {
+function selectionFor(session, support, destination) {
+  if (!matchesDestination(session, destination)) throw new Error("destination_changed");
+  const bound = support.services && support.boundSelection !== false;
+  if (destination.serviceId) {
+    if (!bound) throw new Error("service_incompatible");
+    return { serviceId: destination.serviceId, binding: destination.binding };
+  }
+  if (bound || support.model !== destination.model) throw new Error("destination_changed");
+  return null;
+}
+
+function matchesDestination(session, destination) {
   // Only an HTTPS session names the selection it was opened for.
   return destination && (session.transportSelectionKey ?? webrtcSelection.key) === destination.transportKey
-    && session.transportHostname === destination.hostname && support.model === destination.model;
+    && session.transportHostname === destination.hostname;
 }
 
 const providerStillPaired = (deviceId, transportKey) => App.devices.some((device) => device.id === deviceId)

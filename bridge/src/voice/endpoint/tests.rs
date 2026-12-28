@@ -146,7 +146,7 @@ async fn never_dials_a_socket_other_accounts_could_reach() {
         let before = fs::metadata(path).unwrap().permissions();
         chmod(path, mode);
         let error = Private::dial(&model.path).await;
-        assert_eq!(error, Some(ProviderError::Unavailable), "{mode:o}");
+        assert_eq!(error, Some(ProviderError::Unsafe), "{mode:o}");
         assert_eq!(closed(&model.path).await, Some(Closed::Refused));
         assert!(model.untouched(), "{mode:o}");
         fs::set_permissions(path, before).unwrap();
@@ -158,7 +158,7 @@ async fn never_dials_a_socket_other_accounts_could_reach() {
     symlink(&model.path, &linked_socket).unwrap();
     for path in [linked_folder.join("m.sock"), linked_socket] {
         let error = Private::dial(&path).await;
-        assert_eq!(error, Some(ProviderError::Unavailable));
+        assert_eq!(error, Some(ProviderError::Unsafe));
         assert_eq!(closed(&path).await, Some(Closed::Refused));
         assert!(model.untouched());
     }
@@ -167,9 +167,12 @@ async fn never_dials_a_socket_other_accounts_could_reach() {
     fs::write(&file, "").unwrap();
     chmod(&file, 0o600);
     let missing = model.folder.join("missing.sock");
-    for (path, why) in [(file, Closed::Refused), (missing, Closed::Unreachable)] {
+    for (path, why, code) in [
+        (file, Closed::Refused, ProviderError::Unsafe),
+        (missing, Closed::Unreachable, ProviderError::Unavailable),
+    ] {
         let error = Private::dial(&path).await;
-        assert_eq!(error, Some(ProviderError::Unavailable));
+        assert_eq!(error, Some(code));
         assert_eq!(closed(&path).await, Some(why));
     }
 }
@@ -225,6 +228,6 @@ async fn checks_the_socket_again_for_the_connection_that_carries_audio() {
             .await
             .unwrap();
     });
-    assert_eq!(error, Some(ProviderError::Unavailable));
+    assert_eq!(error, Some(ProviderError::Unsafe));
     assert!(model.untouched());
 }

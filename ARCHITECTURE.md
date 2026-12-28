@@ -1907,27 +1907,36 @@ Recovery after restart requires fresh verification and a new Opening.
 
 ### Experimental Voice WebSocket
 
-A bridge on either channel mounts voice only when its state root contains an
-enabled, owner-only `voice.json` for EdgeInstant. Without that file it offers
-no voice and logs nothing. The file names either a loopback
-`port` or a `socket`. Before every connection to a socket the bridge checks that
-it and its folder belong to the bridge's account and are closed to all others.
-Programs under the same account can still open it. Voice is off for every
-account until its user turns it on and selects an inference device and model in
-App settings → Voice agent. Chromium then has voice controls in the desktop's
-bottom bar and in the phone tray. Start uses the
-current greeted connection to that saved device and model: its HTTPS Opening, or
-its [WebRTC peer](#voice-over-webrtc-1909). The cache can offer Start before the
-device has answered. Pressing it then says so (`voice_unanswered`); only a
-greeting that shows an old bridge asks for an update. The Opening advertises a separate
-Voice WSS descriptor only to an interactive owner with read and write scopes.
+A bridge on either channel mounts one voice registry and one conversation slot.
+It reads the channel state root's private `voice.d/` directory and independently
+accepts the original owner-only `voice.json` for the reserved legacy entry.
+The bridge rescans every five seconds and before listing or admitting a service.
+Invalid registrations are reported with a generic warning. Each entry names a
+fixed loopback port or a Unix socket. Before each probe and session the bridge
+checks that a socket and its folder belong to its account and are private, then
+verifies the connected peer's UID. Programs under the same account can still
+open it. A list reports names, opaque bindings and readiness observations.
+Checked discovery has a three-second total budget and runs at most two
+one-second probes at a time. It returns completed observations alongside the
+last known state of the remaining services. Start checks the selected provider
+independently within its five-second setup budget. A refused registration
+invalidates admission while preserving its saved binding until the bridge
+observes removal or a valid endpoint change. A binding store fault preserves
+unchanged bindings already known to the running bridge. A new or changed
+service becomes selectable by binding after its association is saved.
 
-A dedicated one-use ticket binds the credential, Opening, and initiating
-Origin. The bridge reserves the voice socket and model slot before spending
-the ticket. The stream follows a freshly verified rotation of the same identity
-with both scopes. Revocation, Stop, and Opening retirement end the stream.
-When the owner moves voice to another device, the bridge closes the old socket
-with code 4001, `taken_over`, so that device can say why voice ended.
+The Opening advertises Voice WSS and `voice.services.v1` only to an interactive
+owner with read and write scopes. An empty registry still advertises discovery.
+The legacy descriptor and `voice.duplex.v1` require a valid `voice.json`. A
+dedicated one-use ticket binds the credential, Opening, initiating Origin
+and the selected service generation. An omitted selection uses that Opening's
+original legacy offer. The bridge rechecks the generation on takeover and
+redemption, then reserves the voice socket and model slot before spending the
+ticket. Replacing or removing the registered destination retires the session.
+The stream follows a freshly verified rotation of the same identity with both
+scopes. Revocation, Stop, and Opening retirement end the stream. When the
+owner moves voice to another device, the bridge closes the old socket with
+code 4001, `taken_over`, so that device can say why voice ended.
 Voice tool negotiation uses `voice.tools.v1`. The client can include a
 bounded tool schema in the ticket request. The provider confirms that exact
 schema before the bridge accepts audio. Tool calls carry complete arguments,
@@ -2427,15 +2436,12 @@ until the user turns voice on in App settings.
 
 #### Voice over WebRTC (#1909)
 
-A WebRTC connection has no Opening, so the bridge
-advertises voice in its `session.hello` reply: `voice.duplex.v1`,
-`voice.tools.v1`, `voice.announcements.v1`, `voice.context.v1`,
-`voice.notices.v1`, `voice.clock.v1`, the `voice` description and
-`voice_datachannel: {version: 1, protocol: "build.voice.v1"}`. Only a session
-greeted over its own peer gets them, and only when this bridge has a voice model
-configured. `fixtures/api/voice/peer-greeting.json` holds that reply; a bridge test
-compares the real reply with it and the SPA tests greet with it. A client that
-predates the marker ignores it, and a bridge without it gets no controls.
+A verified peer advertises `voice.services.list`, `voice.services.v1`, the
+scoped voice tool and control capabilities, and
+`voice_datachannel: {version: 1, protocol: "build.voice.v1"}` on its own app
+channel's `session.hello` reply. A valid legacy registration also adds the
+`voice` descriptor and `voice.duplex.v1`. The shared registry fixture gives
+both greeting variants. Only the greeted app channel can request the list.
 
 The channel is `voice`, id 2, negotiated beside `app` (0) and `term` (1). The
 bridge creates its end with the peer; the SPA creates its end when voice first
@@ -2450,8 +2456,10 @@ split by `rtc/chunk.rs` and limited to 64 KiB reassembled. Being on the peer
 grants nothing. Each voice session starts with a fresh exchange
 (`rtc/voice/admission.rs`): `voice_begin_v1`, a one-use `voice_challenge_v1`
 that expires after 5 seconds, then `voice_proof_v1`, which names the voice role,
-device, session, bridge epoch, attempt, challenge and peer. Any proof spends the
-challenge. The bridge then reserves the same single model slot HTTPS uses and
+device, session, bridge epoch, attempt, challenge and peer. It also names the
+service ID and binding for explicit selection. Any proof spends the challenge.
+Omitting both fields uses the unchanged legacy offer pinned at the challenge.
+The bridge rechecks the selected generation, reserves the same single model slot HTTPS uses and
 runs the same voice service. `voice_frame_v1` carries each `build.voice.v1`
 message unchanged, so a message added to that protocol works on both paths.
 Spoken updates are one: the greeting offers them, and a call made after one
@@ -2499,7 +2507,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.80.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.81.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
+  HTTPS Openings and greeted peers (#2042). The optional
+  `voice_services_list` HTTP operation reads the local registry. Clients
+  use the service ID and opaque binding together to select a service.
+  The legacy greeting and omission of both fields still select `voice.json`.
   3.80.0 adds optional publishing folder information to `project.library`
   and `project.page`, plus source files on `project.page` (#721). Pages
   use the existing file operations. The operation list is unchanged.
@@ -7914,7 +7927,7 @@ not the protocol, sessions or network behavior.
   over `/internal/*` and forward opaque envelopes for WebRTC signaling.
 - **WebRTC path**: `bridge/src/rtc.rs` on the `webrtc` crate answers the
   browser's offer and carries the `app` and `term` channels, plus a separate
-  [`voice` channel](#voice-over-webrtc-1909) when voice is configured.
+  [`voice` channel](#voice-over-webrtc-1909) for the voice registry.
   `carrier.rs` puts both carriers behind one `FrameIntake`/`SessionSender`
   boundary, so handlers never know which one a frame came in on.
 - **LAN discovery**: `bridge/src/rtc/mdns.rs` resolves browser UUID `.local`
@@ -9007,6 +9020,21 @@ a span that lean paging omitted. Live changes to the preview ease its height
 and fade its rows while keeping the conversation at the reader's position.
 Opening a thread, toggling a fold by hand and using reduced motion draw the
 resulting preview immediately.
+
+Voice agent settings paint each paired computer's last successful service inventory. The
+inventory is scoped by account and device. A refresh needs a current greeting with
+`voice.services.list` and `voice.services.v1`, plus the operation on HTTPS. Failed refreshes keep
+the last observations. A complete empty list removes them. A refresh while voice is off reads
+only the registrations and observations. A visible Voice agent panel can request readiness
+checks while voice is enabled.
+
+The local voice settings store keeps policies by account, device, service ID and binding. The
+saved name is for display. The bridge supplies the binding and rechecks it at Start. The
+matching legacy offer can migrate an existing policy once. A replacement binding requires
+explicit selection and starts with its own default policy. Settings edits commit individually
+in IndexedDB and a scoped edit checks the selection again inside its write transaction.
+Changing the selected service ends the session. Start rechecks the current transport and policy
+before it can send audio or context.
 
 Environment lists live in per-device `environments` records, independently of
 device-journal projections. `environmentCache.js` reserves an

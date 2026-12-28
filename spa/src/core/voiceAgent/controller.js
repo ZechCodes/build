@@ -4,7 +4,7 @@ import { createSpeechClock } from "./speechClock.js";
 import { createToolDispatch } from "./toolDispatch.js";
 
 const OFF = Object.freeze({
-  connection: "off", mic: "released", playback: "idle", hold: false, pressed: false,
+  connection: "off", mic: "released", opening: false, playback: "idle", hold: false, pressed: false,
   inputLevel: 0, outputLevel: 0, canTakeOver: false, error: null, ignored: false,
 });
 const DEFAULT_INTENT = Object.freeze({
@@ -61,8 +61,11 @@ export function createVoiceController({ connect } = {}) {
     attempt?.ignored.talkEnded();
   }
 
-  // Hold to talk opens and closes the microphone for every sentence, so it has no sounds.
+  // Letting go in Hold to talk closes the microphone after every sentence, so that has no sound.
   const openMic = () => snapshot.connection === "live" && snapshot.mode === "open" && snapshot.mic === "ready";
+
+  /** In Push to talk there is no open microphone, but muting still stops the next press. */
+  const mutesSomething = () => openMic() || snapshot.connection === "live" && snapshot.mode === "ptt" && !snapshot.muted;
 
   function endAttempt({ session, ignored, tools, lifetime }, wentOff) {
     session?.capture(false);
@@ -95,9 +98,9 @@ export function createVoiceController({ connect } = {}) {
     if (!muted) requireUnmute = false;
     clearPress();
     attempt?.ignored.forget();
-    const wasOpen = openMic();
+    const sounds = muted ? mutesSomething() : !openMic();
     updateInput({ muted });
-    if (openMic() !== wasOpen) attempt?.session?.chime(!wasOpen);
+    if (sounds && (muted || openMic())) attempt?.session?.chime(!muted);
   }
 
   function setMode(mode) {
@@ -125,7 +128,9 @@ export function createVoiceController({ connect } = {}) {
     attempt.limits.begin();
     attempt.session.setTalking(true);
     updateInput();
-    return press === owner;
+    if (press !== owner) return false;
+    attempt.session.chime(true);
+    return true;
   }
 
   function setHold(hold) {
@@ -220,6 +225,7 @@ export function createVoiceController({ connect } = {}) {
       canSend: () => current() && canSend(),
       canPlay: () => current() && snapshot.connection === "live" && !snapshot.hold,
       onMicLevel: (level) => { if (current() && canSend()) publish({ inputLevel: safeLevel(level) }); },
+      onOpening: (opening) => { if (current()) publish({ opening }); },
       onPlaybackLevel: (level) => {
         if (!current() || snapshot.hold) return;
         const outputLevel = safeLevel(level);

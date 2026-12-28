@@ -211,6 +211,7 @@
       "transcription_start",
       "transcription_status",
       "user_present",
+      "voice_services_list",
       "webhooks_calls",
       "webhooks_delete",
       "webhooks_list",
@@ -4061,6 +4062,28 @@
         "source": "bridge/src/api/v1/board.rs",
         "params": "NoParams",
         "result": "UserPresent"
+      }
+    },
+    {
+      "method": "voice.services.list",
+      "operationId": "voice_services_list",
+      "verb": "POST",
+      "path": "/v1/voice-service-queries",
+      "pathParams": [],
+      "queryParams": [],
+      "body": "remaining",
+      "scope": "existing typed method authorization and source selectors",
+      "requestMaxBytes": 1048576,
+      "responseMaxBytes": 8388608,
+      "requires_events": false,
+      "contract": {
+        "source": "bridge/src/api/v1/voice_services.rs",
+        "params": "ListParams",
+        "result": "ListResult",
+        "fixture": "fixtures/api/v1/voice.services.list.json",
+        "examples": [
+          "empty"
+        ]
       }
     },
     {

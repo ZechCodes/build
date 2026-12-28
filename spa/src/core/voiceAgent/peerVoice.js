@@ -1,5 +1,6 @@
 import { randomPeerToken } from "../peerBinding.js";
 import { VOICE_PROTOCOL } from "./descriptor.js";
+import { voicePeerEndCode } from "./status.js";
 import { attachVoiceSocket } from "./wss.js";
 
 const HANDSHAKE_MS = 5000;
@@ -22,7 +23,7 @@ class PeerVoiceSocket extends EventTarget {
     voice_challenge_v1: (message) => this.#challenge.resolve(message),
     voice_frame_v1: ({ frame }) => this.dispatchEvent(new MessageEvent("message", { data: encoder.encode(frame).buffer })),
     voice_ping_v1: () => this.#say("voice_pong_v1"),
-    voice_end_v1: ({ code }) => { this.refusal = code ?? null; this.#lost(); },
+    voice_end_v1: ({ code }) => { this.refusal = voicePeerEndCode(code); this.#lost(); },
   };
 
   constructor(line, attempt) {
@@ -57,7 +58,7 @@ class PeerVoiceSocket extends EventTarget {
   }
 
   #lost() {
-    if (this.#end()) this.dispatchEvent(new Event("close"));
+    if (this.#end()) this.dispatchEvent(new CustomEvent("close", { detail: this.refusal }));
   }
 
   #end() {
@@ -85,14 +86,14 @@ function handshaken(work, signal) {
 /** Open one voice session over `line`. Being on this peer grants nothing: the
  * bridge's challenge is answered with everything the session is for, naming the
  * bridge process this page was greeted by. */
-export async function openPeerVoice({ line, deviceId, sessionId, bridgeEpoch, signal, isCurrent, tools, ...session }) {
+export async function openPeerVoice({ line, deviceId, sessionId, bridgeEpoch, signal, isCurrent, tools, selection, ...session }) {
   const socket = new PeerVoiceSocket(line, randomPeerToken());
   try {
     const { challenge, bridge_epoch, peer } = await handshaken(line.opened().then(() => socket.begin()), signal);
     if (!isCurrent() || bridge_epoch !== bridgeEpoch) throw new Error("scope_ended");
-    socket.prove({ role: "voice", device_id: deviceId, session_id: sessionId, bridge_epoch, challenge, peer,
+    socket.prove({ role: "voice", device_id: deviceId, session_id: sessionId, bridge_epoch, challenge, peer, ...selection,
       ...(tools && { tools }) });
-    return await attachVoiceSocket(socket, { signal, isCurrent, tools, ...session });
+    return await attachVoiceSocket(socket, { signal, isCurrent, tools, selection, ...session });
   } catch (error) {
     socket.close();
     throw socket.refusal ? new Error(socket.refusal) : error;

@@ -1,0 +1,174 @@
+import { App } from "../../appState.js";
+import { knownDeviceContext, captureDeviceGreeting } from "../deviceContexts.js";
+import { deleteCached, mergeCachedRecordsTogether, readCached, subscribeCache } from "../localCache.js";
+import { isVoiceModelName } from "./descriptor.js";
+import { isVoiceServiceBinding, isVoiceServiceId, voiceServiceChoice } from "./serviceIdentity.js";
+import { migrateVoiceService } from "./settings.js";
+
+export const voiceServicesAddress = (accountId, deviceId) =>
+  ({ deviceId, entityId: accountId, kind: "voice-services" });
+const orderAddress = (accountId, deviceId) => ({ ...voiceServicesAddress(accountId, deviceId), kind: "voice-services-order" });
+
+const states = new Set(["unchecked", "ready", "not_running", "starting", "busy", "incompatible", "unsafe"]);
+const transports = new Set(["socket", "port"]);
+const checkedAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/u;
+
+function knownState(state, checked_at, compatible) {
+  if (!compatible || !states.has(state)) return "incompatible";
+  if (state === "unchecked") return state;
+  return typeof checked_at === "string" && checkedAt.test(checked_at) && Number.isFinite(Date.parse(checked_at)) ? state : null;
+}
+
+function serviceRow(row) {
+  const { id, name, binding, adapter, transport_kind, checked_at } = row ?? {};
+  if (!isVoiceServiceId(id) || !isVoiceModelName(name) || !isVoiceServiceBinding(binding)) return null;
+  const state = knownState(row.state, checked_at, adapter === "edgeinstant" && transports.has(transport_kind));
+  if (!state) return null;
+  return { id, name, binding, state, transport_kind: transports.has(transport_kind) ? transport_kind : null,
+    checked_at: typeof checked_at === "string" && checkedAt.test(checked_at) ? checked_at : null };
+}
+
+const revisionOf = (revision) => Number.isSafeInteger(revision) && revision >= 0;
+
+export function voiceServicesSnapshot(value, epoch) {
+  const { bridge_epoch, revision, services, registration_error } = value ?? {};
+  if (!epoch || bridge_epoch !== epoch || !revisionOf(revision) || !Array.isArray(services)
+    || services.length > 33 || typeof registration_error !== "boolean") return null;
+  const rows = services.map(serviceRow);
+  if (rows.some((row, index) => !row || index > 0 && rows[index - 1].id >= row.id)) return null;
+  return { bridge_epoch, revision, registration_error, services: rows };
+}
+
+export async function readVoiceServices(account, deviceId) {
+  if (!account.current()) return null;
+  const record = await readCached(voiceServicesAddress(account.id, deviceId));
+  return account.current() ? record?.value ?? null : null;
+}
+
+export function forgetVoiceServices(account, deviceId) {
+  if (!account?.current()) return;
+  const still = () => account.current() && !App.devices.some(({ id }) => id === deviceId);
+  void deleteCached([voiceServicesAddress(account.id, deviceId), orderAddress(account.id, deviceId)], { still }).catch(() => {});
+}
+
+const LIST_TIMEOUT_MS = 4000;
+const pullInFlight = new Map();
+const ownerOf = (account, deviceId) => JSON.stringify([account.id, deviceId]);
+
+function captureServiceRead(account, deviceId) {
+  const context = knownDeviceContext(deviceId);
+  const greeting = captureDeviceGreeting(context, { allowLegacy: true });
+  if (!greeting || !account.current()) return null;
+  const session = context.session;
+  const current = () => greeting.current() && account.current() && App.devices.some(({ id }) => id === deviceId);
+  return { account, deviceId, session, support: session.voiceOffered?.(), current };
+}
+
+export async function refreshVoiceServices(account, deviceId, check = false) {
+  const reading = captureServiceRead(account, deviceId);
+  if (!reading) return;
+  const key = ownerOf(account, deviceId);
+  const prior = pullInFlight.get(key);
+  if (prior?.current() && (prior.check || !check)) return prior.promise;
+  const pull = { current: reading.current, check, promise: pullVoiceServices(reading, check) };
+  pullInFlight.set(key, pull);
+  try {
+    return await pull.promise;
+  } finally {
+    if (pullInFlight.get(key) === pull) pullInFlight.delete(key);
+  }
+}
+
+/** Use an eligible cached inventory or wait for one list on this Opening. */
+export async function waitForVoiceServices(account, deviceId, { epoch, current }, signal, { acceptCached = () => true } = {}) {
+  const answer = Promise.withResolvers();
+  const stopped = AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]);
+  const noAnswer = () => answer.reject(new Error("voice_unanswered"));
+  const read = async () => {
+    const inventory = await readVoiceServices(account, deviceId);
+    if (!current()) throw new Error("scope_ended");
+    return currentInventory(inventory, epoch) ? inventory : null;
+  };
+  let unsubscribe;
+  stopped.addEventListener("abort", noAnswer, { once: true });
+  try {
+    stopped.throwIfAborted();
+    const previous = await Promise.race([read(), answer.promise]);
+    if (previous && acceptCached(previous)) return previous;
+    const finish = async (confirmed) => {
+      const latest = await read();
+      if (latest && (confirmed || latest.revision !== previous?.revision)) answer.resolve(latest);
+    };
+    const checkCache = () => { void finish(false).catch(answer.reject); };
+    unsubscribe = subscribeCache(voiceServicesAddress(account.id, deviceId), checkCache);
+    checkCache();
+    void refreshVoiceServices(account, deviceId).then(finish, checkCache).catch(answer.reject);
+    return await answer.promise;
+  } finally {
+    unsubscribe?.();
+    stopped.removeEventListener("abort", noAnswer);
+  }
+}
+
+function currentInventory(inventory, epoch) {
+  return inventory?.registry && inventory.selectable && inventory.bridge_epoch === epoch && Array.isArray(inventory.services);
+}
+
+async function pullVoiceServices({ account, deviceId, session, support, current }, check) {
+  const order = orderAddress(account.id, deviceId);
+  const inventory = voiceServicesAddress(account.id, deviceId);
+  const token = crypto.randomUUID();
+  const admitted = await mergeCachedRecordsTogether([order], () => current() ? [{ token }] : null, { notify: false });
+  if (!admitted || !current()) return;
+  const addresses = [order, inventory];
+  if (!support?.services) {
+    await writeInventory(addresses, token, { registry: false }, current);
+    return;
+  }
+  const selectable = support.boundSelection !== false;
+  await rememberRegistrySupport(addresses, token, current, selectable);
+  if (!selectable || !current()) return;
+  const snapshot = await queryServices(session, check, current);
+  if (!snapshot) return;
+  const accepted = await writeInventory(addresses, token, {
+    ...snapshot, registry: true, selectable: true, tools: support.tools === true, announcements: support.announcements === true,
+  }, current);
+  if (accepted) await migrateListedLegacy(account, deviceId, snapshot.services, current);
+  return accepted;
+}
+
+async function queryServices(session, check, current) {
+  const epoch = session.bridgeEpoch?.current()?.bridge_epoch;
+  const value = await session.call("voice.services.list", { check }, { timeoutMs: LIST_TIMEOUT_MS,
+    assertCurrent: () => { if (!current()) throw new Error("scope_ended"); } });
+  return voiceServicesSnapshot(value, epoch);
+}
+
+async function migrateListedLegacy(account, deviceId, rows, current) {
+  const legacy = rows.find(({ id, state }) => id === "legacy" && state !== "incompatible");
+  if (legacy) await migrateVoiceService(account, voiceServiceChoice(deviceId, legacy), current);
+}
+
+async function writeInventory(addresses, token, next, current) {
+  let accepted = false;
+  let committed = false;
+  await mergeCachedRecordsTogether(addresses, ([order, existing]) => {
+    const held = existing?.value;
+    accepted = current() && order?.value?.token === token && !isOlderInventory(next, held);
+    if (!accepted || JSON.stringify(held) === JSON.stringify(next)) return null;
+    return [null, next];
+  }, { onCommit: () => { committed = true; } });
+  return committed && accepted;
+}
+
+function isOlderInventory(next, held) {
+  return next.registry && held?.registry && held.bridge_epoch === next.bridge_epoch && held.revision > next.revision;
+}
+
+function rememberRegistrySupport(addresses, token, current, selectable) {
+  return mergeCachedRecordsTogether(addresses, ([order, inventory]) => {
+    const held = inventory?.value;
+    if (!current() || order?.value?.token !== token || held?.selectable === selectable) return null;
+    return [null, { services: null, ...held, registry: true, selectable }];
+  });
+}

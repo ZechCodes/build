@@ -564,9 +564,11 @@
 .dirtab-count { order:1; gap:1px; line-height:14px; }
 .dirtab-count:empty { display:none; }
 .dirtrigger { display:none; }
-/* The labelled row reserves a slot so a growing count never shifts the tabs. */
+/* Give labelled page tabs room to fit beside the toolbar. Keep the Tasks
+   count's slot fixed so a growing count never shifts the tabs. */
 @container view-head (min-width:760px) {
-  .dirtab[data-tab="tasks"] { padding-right:50px; }
+  .dirtabs > .dirtab { padding-inline:7px; }
+  .dirtabs > .dirtab[data-tab="tasks"] { padding-left:5px; padding-right:50px; }
   .dirtab-count { position:absolute; right:8px; }
 }
 @container view-head (max-width:759.98px) {

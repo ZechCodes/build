@@ -1,6 +1,7 @@
 const errors = new Map(Object.entries({
   voice_unavailable: "Voice needs an updated Build bridge and a direct, TURN or authorized HTTPS connection.",
   voice_unanswered: "The selected device hasn’t answered yet. Try again in a moment.",
+  voice_settings_unreadable: "Build can’t read the voice settings on this device. Check the voice registration files and their permissions, then check the bridge log for details.",
   app_behind: "This page is older than the selected device’s bridge. Reload it to use voice.",
   voice_reconnect: "Voice is unavailable until this device reconnects. Reload the page to reconnect now.",
   audio_unavailable: "Voice audio is unavailable in this browser.",
@@ -24,9 +25,22 @@ const errors = new Map(Object.entries({
   protocol: "The voice provider returned an invalid response.",
   authentication: "The selected device could not authorize voice.",
   voice_forbidden: "The selected device refused voice access.",
+  service_gone: "The selected voice service is no longer installed. Choose a service in App settings.",
+  service_incompatible: "This voice service is incompatible with this version of Build.",
+  voice_start_failed: "Couldn’t start voice. Try again.",
   destination_changed: "The voice destination changed. Review it and try again.",
 }));
 
 export function voiceErrorMessage(code) {
   return code ? (errors.get(code) ?? "Voice ended. Press Start to try again.") : "";
+}
+
+const conflicts = new Set(["busy", "destination_changed", "service_gone", "service_incompatible",
+  "model_not_ready", "provider_unavailable", "takeover_stale"]);
+
+export const voiceConflictCode = (code) => conflicts.has(code) ? code : "voice_start_failed";
+
+export function voicePeerEndCode(code) {
+  if (!code) return null;
+  return errors.has(code) ? code : "voice_start_failed";
 }

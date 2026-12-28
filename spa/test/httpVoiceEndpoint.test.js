@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrowserHttpEndpoint } from "../src/core/httpBrowserEndpoint.js";
+import services from "../../fixtures/api/voice/services.json";
 import voiceTools from "../../fixtures/api/voice/tools.json";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 
@@ -110,6 +111,29 @@ describe("HTTPS voice endpoint", () => {
     await endpoint.close();
   });
 
+  it.each(services.start.conflicts)("reports the fixture conflict $client_code for a bound Start", async (refusal) => {
+    const held = { session_id: "session", ...services.greetings.opening_with_legacy };
+    const { endpoint, fetchImpl } = setup({ held });
+    const opening = await endpoint.open("range");
+    fetchImpl.mockReset().mockResolvedValueOnce(json(refusal.body, refusal.status))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const { service_id: serviceId, binding } = services.start.ticket;
+    await expect(endpoint.openVoice(opening, { ...voiceOptions(), selection: { serviceId, binding } }))
+      .rejects.toMatchObject({ code: refusal.client_code });
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual(services.start.ticket);
+    await endpoint.close();
+  });
+
+  it("never sends an unbound ticket for a saved service on a legacy Opening", async () => {
+    const { endpoint, fetchImpl } = setup();
+    const opening = await endpoint.open("range");
+    const { service_id: serviceId, binding } = services.start.ticket;
+    await expect(endpoint.openVoice(opening, { ...voiceOptions(), selection: { serviceId, binding } }))
+      .rejects.toThrow("service_incompatible");
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    await endpoint.close();
+  });
+
   it("requires an enabled exact Opening and selected device before ticket issuance", async () => {
     const { endpoint, fetchImpl } = setup();
     const held = await endpoint.open("range");
@@ -162,4 +186,31 @@ describe("voice credential renewal", () => {
       vi.useRealTimers();
     }
   });
+});
+
+it("keeps registered voice after an idle renewal renames the legacy model", async () => {
+  vi.useFakeTimers();
+  const opening = services.greetings.opening_with_legacy;
+  const initial = { ...enabled, greeting: { ...opening.greeting, bridge_epoch: "epoch" }, transport: opening.transport };
+  const renewed = { ...initial, greeting: { ...initial.greeting, voice: { ...initial.greeting.voice, model: "Renamed" } } };
+  const grant = { identity: { origin, deviceId: "beast" }, token: () => "bearer", expiresAt: () => Date.now() + 45000,
+    renew: async () => {}, close: vi.fn() };
+  const fetchImpl = vi.fn(async (url, options) => {
+    if (options.method === "DELETE") return new Response(null, { status: 204 });
+    const expires = new Date(Date.now() + 30000).toISOString();
+    if (url.endsWith("voice-tickets")) return json({ ticket: token, expires_at: expires, opening_generation: "generation" }, 201);
+    return json({ ...(options.method === "PATCH" ? renewed : initial), grant_expires_at: expires });
+  });
+  const endpoint = createBrowserHttpEndpoint({ grant, fetchImpl, callerOrigin: "https://dev.example" });
+  try {
+    const held = await endpoint.open("range");
+    await vi.advanceTimersByTimeAsync(20001);
+    expect(fetchImpl.mock.calls.some(([, options]) => options.method === "PATCH")).toBe(true);
+    await expect(endpoint.openVoice(held, voiceOptions())).rejects.toMatchObject({ code: "voice_unavailable" });
+    const { service_id: serviceId, binding } = services.start.ticket;
+    await expect(endpoint.openVoice(held, { ...voiceOptions(), selection: { serviceId, binding } })).resolves.toEqual({ token });
+  } finally {
+    await endpoint.close();
+    vi.useRealTimers();
+  }
 });

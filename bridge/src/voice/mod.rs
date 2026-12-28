@@ -13,6 +13,7 @@ mod page_clock;
 mod passed_over;
 mod pending_calls;
 mod plain_json;
+mod registry;
 mod slot;
 mod starting_map;
 mod tools;
@@ -42,28 +43,30 @@ mod voicechat_contract;
 #[cfg(test)]
 pub(crate) use edgeinstant::tests::{
     send_ignored_speech, send_synthetic_call, send_synthetic_response, send_synthetic_speech,
-    synthetic_provider, synthetic_provider_sequence,
+    synthetic_provider, synthetic_provider_sequence, synthetic_provider_sequence_with,
 };
 
 use std::{path::Path, time::Duration};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::{Sink, SinkExt, Stream, StreamExt};
-use serde_json::{json, Value};
+use serde_json::Value;
+
+use crate::api::v1::voice_services::{ListResult, ServiceState};
 use tokio::time::{sleep_until, timeout, Instant};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use uuid::Uuid;
 
 use abilities::Abilities;
 use announcement::Announcement;
-use config::VoiceConfig;
 use controls::Controls;
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
-use endpoint::Endpoint;
 use output::Output;
 use page_clock::PageClock;
 use passed_over::Ignored;
 use pending_calls::{PendingCalls, Withdrawn};
+use registry::Registry;
+pub use registry::{InvalidVoiceDestination, VoiceDestination, VoiceRefusal, VoiceSelection};
 pub use slot::VoicePermit;
 use slot::VoiceSlot;
 use starting_map::StartingMap;
@@ -104,46 +107,54 @@ impl<S> VoiceSocket for S where
 {
 }
 
+/// One registry and one model conversation slot for this bridge.
 pub struct VoiceService {
-    config: VoiceConfig,
+    registry: Registry,
     slot: VoiceSlot,
 }
 
 impl VoiceService {
-    pub fn load(state_root: &Path) -> Option<Self> {
-        Some(Self {
-            config: VoiceConfig::load(state_root)?,
+    pub fn load(state_root: &Path) -> Self {
+        Self {
+            registry: Registry::load(state_root),
             slot: VoiceSlot::default(),
-        })
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn for_test(port: u16) -> Self {
         Self {
-            config: VoiceConfig {
-                model: "Synthetic EdgeIn".into(),
-                endpoint: Endpoint::Port(port),
-            },
+            registry: Registry::for_test(port),
             slot: VoiceSlot::default(),
         }
     }
 
-    pub fn model(&self) -> &str {
-        &self.config.model
+    pub fn legacy_model(&self) -> Option<String> {
+        self.registry.legacy().map(|(model, _)| model)
     }
 
-    /// Say in `greeting` that this bridge speaks. The connection the greeting
-    /// answers on adds how its own voice channel is reached.
-    pub(crate) fn advertise(&self, greeting: &mut Value) {
-        if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
-            capabilities.push(json!("voice.duplex.v1"));
-            capabilities.push(json!("voice.tools.v1"));
-            capabilities.push(json!("voice.announcements.v1"));
-            capabilities.push(json!("voice.context.v1"));
-            capabilities.push(json!("voice.notices.v1"));
-            capabilities.push(json!("voice.clock.v1"));
-        }
-        greeting["voice"] = json!({"adapter": "edgeinstant", "model": self.model(), "controls": 2});
+    /// Offer only capabilities appropriate to the already authorized carrier.
+    /// Return the legacy offer to pin for unbound requests from this greeting.
+    pub(crate) fn advertise(&self, greeting: &mut Value) -> Option<VoiceSelection> {
+        self.registry.advertise(greeting)
+    }
+
+    pub async fn refresh(&self) {
+        self.registry.refresh().await;
+    }
+
+    pub async fn list(&self, epoch: &str, check: bool) -> ListResult {
+        self.registry.list(epoch, check).await
+    }
+
+    /// Resolve against the most recently validated snapshot. Start callers
+    /// refresh outside their admission locks before resolving a destination.
+    pub fn select(
+        &self,
+        request: Option<&VoiceDestination>,
+        legacy: Option<&VoiceSelection>,
+    ) -> Result<VoiceSelection, VoiceRefusal> {
+        self.registry.select(request, legacy)
     }
 
     pub fn reserve(&self) -> Option<VoicePermit> {
@@ -158,24 +169,48 @@ impl VoiceService {
         self.slot.is_busy()
     }
 
+    #[cfg(test)]
     pub async fn run(
+        &self,
+        socket: &mut impl VoiceSocket,
+        permit: VoicePermit,
+        tools: ToolDefinitions,
+        is_live: impl Fn() -> bool + Send + Sync,
+    ) {
+        let (_, selection) = self.registry.legacy().expect("test has a legacy service");
+        self.run_selected(socket, permit, tools, selection, is_live)
+            .await;
+    }
+
+    pub async fn run_selected(
         &self,
         socket: &mut impl VoiceSocket,
         _permit: VoicePermit,
         tools: ToolDefinitions,
+        selection: VoiceSelection,
         is_live: impl Fn() -> bool + Send + Sync,
     ) {
+        self.refresh().await;
         let mut peer = Peer {
             socket,
             wire: Wire::new(Uuid::new_v4()),
             is_live,
+            selection: Some(&selection),
             takes_notices: false,
             patience: IO_DEADLINE,
         };
-        if let Err(error) = connect_and_run(&mut peer, &self.config.endpoint, tools).await {
-            if let Some(code) = error.notice() {
-                let _ = peer.send(ServerFrame::Error { code }).await;
+        let code = tokio::select! {
+            biased;
+            invalidated = selection.invalidated() => selection.explicit.then_some(invalidated.code()),
+            result = connect_and_run(&mut peer, &self.registry, &selection, tools) => {
+                result.err().and_then(|error| error.notice())
             }
+        };
+        if let Some(code) = code {
+            // Registry revocation can finish with a fixed error on the still
+            // authorized carrier. No further provider data crosses it.
+            peer.selection = None;
+            let _ = peer.send(ServerFrame::Error { code }).await;
         }
     }
 }
@@ -186,6 +221,7 @@ enum Failure {
     Busy,
     ProviderUnavailable,
     ModelNotReady,
+    ServiceIncompatible,
     SlowPeer,
     SlowConnection,
     Closed,
@@ -197,6 +233,7 @@ impl Failure {
             Self::Busy => Some("busy"),
             Self::ProviderUnavailable => Some("provider_unavailable"),
             Self::ModelNotReady => Some("model_not_ready"),
+            Self::ServiceIncompatible => Some("service_incompatible"),
             Self::SlowPeer => Some("slow_peer"),
             Self::SlowConnection => Some("slow_connection"),
             Self::Protocol => Some("protocol"),
@@ -226,6 +263,7 @@ struct Peer<'a, S, F> {
     socket: &'a mut S,
     wire: Wire,
     is_live: F,
+    selection: Option<&'a VoiceSelection>,
     /// A page that has not said so ends voice when it gets a notice.
     takes_notices: bool,
     /// How long it may take to take a message, or to answer one.
@@ -234,7 +272,9 @@ struct Peer<'a, S, F> {
 
 impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
     fn check(&self) -> Result<(), Failure> {
-        (self.is_live)().then_some(()).ok_or(Failure::Closed)
+        ((self.is_live)() && self.selection.is_none_or(|it| it.ensure_current().is_ok()))
+            .then_some(())
+            .ok_or(Failure::Closed)
     }
 
     async fn send(&mut self, frame: ServerFrame<'_>) -> Result<(), Failure> {
@@ -263,20 +303,50 @@ impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
 
 async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
-    endpoint: &Endpoint,
+    registry: &Registry,
+    selection: &VoiceSelection,
     tools: ToolDefinitions,
 ) -> Result<(), Failure> {
     peer.check()?;
-    let (mut input, mut output) = tokio::select! {
+    let started = std::time::Instant::now();
+    let is_live = &peer.is_live;
+    let provider = tokio::select! {
         biased;
         // A tab can Stop while the provider is still opening. Drop the
         // upstream handshake and free its permit as soon as the socket ends.
         _ = peer.socket.next() => return Err(Failure::Closed),
-        result = edgeinstant::connect(endpoint, tools) => result?,
+        result = edgeinstant::connect_bound(&selection.endpoint, tools, || {
+            is_live() && selection.ensure_current().is_ok()
+        }) => result,
+    };
+    let (mut input, mut output) = match provider {
+        Ok(pair) => {
+            registry.record_start(selection, ServiceState::Ready, started);
+            pair
+        }
+        Err(error) => {
+            peer.check()?;
+            let (state, failure) = setup_failure(error, selection.explicit);
+            registry.record_start(selection, state, started);
+            return Err(failure);
+        }
     };
     let ready = page_clock::now_ms();
     peer.send(ServerFrame::Ready).await?;
     drive(peer, &mut input, &mut output, ready).await
+}
+
+fn setup_failure(error: ProviderError, explicit: bool) -> (ServiceState, Failure) {
+    match error {
+        ProviderError::Protocol if explicit => {
+            (ServiceState::Incompatible, Failure::ServiceIncompatible)
+        }
+        ProviderError::Protocol => (ServiceState::Incompatible, Failure::ProviderUnavailable),
+        ProviderError::Unsafe => (ServiceState::Unsafe, Failure::ProviderUnavailable),
+        ProviderError::NotReady => (ServiceState::Starting, Failure::ModelNotReady),
+        ProviderError::Busy => (ServiceState::Busy, Failure::Busy),
+        error => (ServiceState::NotRunning, error.into()),
+    }
 }
 
 /// The model reads the map before it hears anything, so it is taken once and

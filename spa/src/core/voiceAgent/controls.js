@@ -92,9 +92,11 @@ function mountViews(controller) {
     if (blocked) menu.close();
     if (blocked && state.pressed) { controller.release(); return; }
     paintDesktop(state, visible && !phone.matches, blocked);
-    paintPhone(state, visible && phone.matches, blocked);
+    // Removing the desktop controls lets go of a held button.
+    const latest = controller.state();
+    paintPhone(latest, visible && phone.matches, blocked);
     menu.closeIfStale();
-    announce(state);
+    announce(latest);
   }
 
   const unwatchModal = watchModalAvailability(() => { hasModal = documentHasModal(); paint(); });

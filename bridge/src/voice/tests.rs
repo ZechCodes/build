@@ -147,6 +147,7 @@ async fn a_physically_stuck_voice_socket_still_hits_the_write_deadline() {
         socket: &mut socket,
         wire: Wire::new(Uuid::new_v4()),
         is_live: || true,
+        selection: None,
         takes_notices: false,
         patience: IO_DEADLINE,
     };

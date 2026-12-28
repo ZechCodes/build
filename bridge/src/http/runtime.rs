@@ -35,10 +35,11 @@ use super::{
 use crate::execution::{
     session::{
         AuthorizationLease, DeliveryError, EncodedEvent, EventBinding, HttpIdentity, ReplySink,
-        RequestAuthorization, SessionLease, VerifiedCaller,
+        RequestAuthorization, RequestContext, SessionLease, VerifiedCaller,
     },
     ExecutionService, Invocation, RequestMetadata,
 };
+use crate::{api::v1::voice_services, voice::VoiceSelection};
 
 mod admission;
 mod discovery;
@@ -249,6 +250,7 @@ struct MountedOpening {
     streams: Arc<subscriptions::Streams>,
     renewal_slots: Arc<Semaphore>,
     voice_scope: Arc<AtomicBool>,
+    legacy_voice: Option<VoiceSelection>,
 }
 
 struct ResourceReplySink {
@@ -549,22 +551,24 @@ async fn resource_response(
         .cloned()
         .ok_or_else(|| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
     observe_output(state, &output);
-    let ResourceOpening {
-        budget: opening_budget,
-        session,
-        authorization: request_authorization,
-        streams,
-        trace,
-        ..
-    } = resource_opening(state, session_id, &authority)?;
-    timer.resource(&trace, &operation.method);
-    let events =
-        subscriptions::resource_events(&streams, request.headers(), operation.requires_events)?;
+    let opening = resource_opening(state, session_id, &authority)?;
+    if operation.method == voice_services::METHOD {
+        if state.voice.is_none() {
+            return Err(refusal(StatusCode::NOT_FOUND, "not_found").into());
+        }
+        require_voice_scope(&opening.voice_scope)?;
+    }
+    timer.resource(&opening.trace, &operation.method);
+    let events = subscriptions::resource_events(
+        &opening.streams,
+        request.headers(),
+        operation.requires_events,
+    )?;
     let family = &authority.identity.family_id;
     let reservation =
-        Arc::new(admission::admit(state, operation, &opening_budget, family, &output).await?);
+        Arc::new(admission::admit(state, operation, &opening.budget, family, &output).await?);
     let metadata = request_metadata(request.headers())?;
-    let body_authorization = request_authorization.clone();
+    let body_authorization = opening.authorization.clone();
     let body_deadline = body_authorization
         .deadline()
         .ok_or_else(|| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
@@ -582,8 +586,7 @@ async fn resource_response(
         .map_err(api_refusal)?;
     let (event, call) = execute_resource(
         state,
-        &session,
-        request_authorization,
+        opening,
         invocation,
         events.as_ref(),
         reservation.clone(),
@@ -604,6 +607,11 @@ fn authorize_resource(
     if headers.contains_key(CONTENT_ENCODING) {
         return Err(refusal(StatusCode::BAD_REQUEST, "invalid_request").into());
     }
+    if operation.method == voice_services::METHOD {
+        return authority
+            .ensure_interactive_scope()
+            .map_err(|error| auth_refusal(error).into());
+    }
     match crate::api::effects::requires_write_scope(&operation.method) {
         Some(false) => {}
         Some(true) => authority
@@ -612,6 +620,14 @@ fn authorize_resource(
         None => return Err(refusal(StatusCode::INTERNAL_SERVER_ERROR, "internal").into()),
     }
     Ok(())
+}
+
+fn require_voice_scope(scope: &AtomicBool) -> HttpResult<()> {
+    if scope.load(Ordering::Acquire) {
+        Ok(())
+    } else {
+        Err(auth_refusal(AuthError::ForbiddenScope).into())
+    }
 }
 
 fn resource_session_id(headers: &HeaderMap) -> HttpResult<&str> {
@@ -657,6 +673,7 @@ struct ResourceOpening {
     streams: Arc<subscriptions::Streams>,
     generation: String,
     voice_scope: Arc<AtomicBool>,
+    legacy_voice: Option<VoiceSelection>,
 }
 
 fn resource_opening(
@@ -664,7 +681,7 @@ fn resource_opening(
     session_id: &str,
     authority: &VerifiedAuthority,
 ) -> HttpResult<ResourceOpening> {
-    let (budget, session, streams, generation, trace, voice_scope) = {
+    let (budget, session, streams, generation, trace, voice_scope, legacy_voice) = {
         let openings = state.openings.lock().unwrap();
         let opening = openings
             .get(session_id)
@@ -679,6 +696,7 @@ fn resource_opening(
             opening.generation.clone(),
             opening.trace.clone(),
             opening.voice_scope.clone(),
+            opening.legacy_voice.clone(),
         )
     };
     let caller = authority.caller();
@@ -696,17 +714,17 @@ fn resource_opening(
         streams,
         generation,
         voice_scope,
+        legacy_voice,
     })
 }
 
 async fn execute_resource(
     state: &HttpState,
-    session: &SessionLease,
-    request_authorization: RequestAuthorization,
+    opening: ResourceOpening,
     invocation: Invocation,
     events: Option<&EventBinding>,
     reservation: Arc<super::limits::BufferReservation>,
-) -> HttpResult<(EncodedEvent, crate::execution::Call)> {
+) -> HttpResult<(EncodedEvent, ResourceCall)> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let sink = Arc::new(ResourceReplySink {
         sender: Mutex::new(Some(sender)),
@@ -715,16 +733,26 @@ async fn execute_resource(
     let context = state
         .execution
         .sessions()
-        .request_authorized(session, sink, events, request_authorization)
+        .request_authorized(&opening.session, sink, events, opening.authorization)
         .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
-    let mut call = state
-        .execution
-        .submit(context, invocation)
-        .await
-        .map_err(|_| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
-    call.reply()
-        .await
-        .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+    let call = if invocation.method() == voice_services::METHOD {
+        let mount = state
+            .voice
+            .as_ref()
+            .ok_or_else(|| refusal(StatusCode::NOT_FOUND, "not_found"))?;
+        list_voice_services(mount, &context, invocation, &opening.voice_scope).await?;
+        ResourceCall::Voice(context, opening.voice_scope)
+    } else {
+        let mut call = state
+            .execution
+            .submit(context, invocation)
+            .await
+            .map_err(|_| refusal(StatusCode::SERVICE_UNAVAILABLE, "unavailable"))?;
+        call.reply()
+            .await
+            .map_err(|_| refusal(StatusCode::UNAUTHORIZED, "invalid_credential"))?;
+        ResourceCall::Application(call)
+    };
     let event = receiver
         .await
         .ok()
@@ -733,20 +761,82 @@ async fn execute_resource(
     Ok((event, call))
 }
 
+/// Voice discovery depends on the transport's own Opening, so serve it
+/// here after regular resource admission. The reply uses the same fence,
+/// request order and buffer reservation as an application request.
+async fn list_voice_services(
+    mount: &VoiceMount,
+    context: &RequestContext,
+    invocation: Invocation,
+    scope: &AtomicBool,
+) -> HttpResult<()> {
+    let unauthorized = || refusal(StatusCode::UNAUTHORIZED, "invalid_credential");
+    if !context.is_live() {
+        return Err(unauthorized().into());
+    }
+    require_voice_scope(scope)?;
+    let params: voice_services::ListParams = serde_json::from_value(invocation.params().clone())
+        .map_err(|_| refusal(StatusCode::BAD_REQUEST, "invalid_params"))?;
+    let frame = invocation.into_frame(context.session().id(), context.request_order());
+    let epoch = crate::bridge_epoch::current();
+    let result = tokio::select! {
+        biased;
+        _ = context.cancelled() => return Err(unauthorized().into()),
+        result = mount.service.list(epoch, params.check) => result,
+    };
+    require_voice_scope(scope)?;
+    context
+        .reply()
+        .send(json!({
+            "id": frame.payload["id"],
+            "ok": true,
+            "result": result,
+        }))
+        .map_err(|_| unauthorized().into())
+}
+
+enum ResourceCall {
+    Application(crate::execution::Call),
+    Voice(RequestContext, Arc<AtomicBool>),
+}
+
+impl ResourceCall {
+    fn context(&self) -> &RequestContext {
+        match self {
+            Self::Application(call) => call.context(),
+            Self::Voice(context, _) => context,
+        }
+    }
+
+    fn voice_scope(&self) -> Option<Arc<AtomicBool>> {
+        match self {
+            Self::Application(_) => None,
+            Self::Voice(_, scope) => Some(scope.clone()),
+        }
+    }
+}
+
 fn resource_output(
     event: EncodedEvent,
-    call: crate::execution::Call,
+    call: ResourceCall,
     reservation: Arc<super::limits::BufferReservation>,
     output: super::listener::OutputAuthority,
 ) -> Response {
     let authorization = call.context().authorization();
     let cancellation = call.context().cancellation();
     let opening = call.context().session().opening().clone();
+    let voice_scope = call.voice_scope();
     let deadline = authorization
         .deadline()
         .expect("verified HTTP request authorization has a deadline");
     let ticket = output.bind(
-        Arc::new(move || !cancellation.is_cancelled() && authorization.is_valid()),
+        Arc::new(move || {
+            !cancellation.is_cancelled()
+                && authorization.is_valid()
+                && voice_scope
+                    .as_ref()
+                    .is_none_or(|scope| scope.load(Ordering::Acquire))
+        }),
         Arc::new(move || deadline),
         opening,
     );
@@ -767,7 +857,7 @@ fn resource_output(
 /// Hyper's accepted bytes have crossed the production socket flush boundary.
 struct ResourceBytes {
     event: crate::execution::session::EncodedEvent,
-    call: Option<crate::execution::Call>,
+    call: Option<ResourceCall>,
     reservation: Option<Arc<super::limits::BufferReservation>>,
     ticket: Option<super::listener::OutputTicket>,
 }
@@ -1043,13 +1133,14 @@ async fn open_response(
     };
     let generation = uuid::Uuid::new_v4().to_string();
     let session_id = session.id().to_owned();
-    let response = opening_body(
+    let (response, legacy_voice) = opening_body(
         state,
         &session_id,
         &generation,
         greeting,
         authority.deadline,
         &authority,
+        LegacyVoiceOffer::New,
     );
     let checking = Instant::now();
     let limit;
@@ -1074,6 +1165,7 @@ async fn open_response(
                     voice_scope: Arc::new(AtomicBool::new(
                         authority.ensure_interactive_scope().is_ok(),
                     )),
+                    legacy_voice,
                 },
             );
             None
@@ -1110,6 +1202,13 @@ async fn open_response(
     response
 }
 
+/// A renewal keeps the same Opening. An older client cannot identify a newer
+/// legacy offer in its ticket, so only a new Opening can capture one.
+enum LegacyVoiceOffer<'a> {
+    New,
+    Pinned(Option<&'a VoiceSelection>),
+}
+
 /// The Opening both `POST /v1/sessions` and its renewal reply with.
 fn opening_body(
     state: &HttpState,
@@ -1118,12 +1217,18 @@ fn opening_body(
     mut greeting: serde_json::Value,
     deadline: Instant,
     authority: &VerifiedAuthority,
-) -> serde_json::Value {
+    legacy: LegacyVoiceOffer<'_>,
+) -> (serde_json::Value, Option<VoiceSelection>) {
+    let voice_mounted = state
+        .voice
+        .as_ref()
+        .filter(|_| authority.ensure_interactive_scope().is_ok());
     let operation_ids = super::routes::manifest()
         .operations
         .iter()
         .filter(|operation| {
             !crate::api::UNADVERTISED_CAPABILITIES.contains(&operation.method.as_str())
+                && (operation.method != voice_services::METHOD || voice_mounted.is_some())
         })
         .map(|operation| operation.operation_id.as_str())
         .collect::<Vec<_>>();
@@ -1139,31 +1244,46 @@ fn opening_body(
             "protocol": super::listener::terminal_upgrade::PROTOCOL,
         });
     }
-    advertise_voice(state, authority, &mut greeting, &mut transport);
-    json!({
-        "session_id": session_id,
-        "opening_generation": generation,
-        "greeting": greeting,
-        "grant_expires_at": grant_expiry(deadline),
-        "transport": transport,
-    })
+    let legacy_voice = voice_mounted.and_then(|mount| {
+        transport["voice_websocket"] = json!({
+            "version": 1,
+            "protocol": crate::voice::PROTOCOL,
+        });
+        advertise_voice(mount, &mut greeting, legacy)
+    });
+    (
+        json!({
+            "session_id": session_id,
+            "opening_generation": generation,
+            "greeting": greeting,
+            "grant_expires_at": grant_expiry(deadline),
+            "transport": transport,
+        }),
+        legacy_voice,
+    )
 }
 
 fn advertise_voice(
-    state: &HttpState,
-    authority: &VerifiedAuthority,
+    mount: &VoiceMount,
     greeting: &mut serde_json::Value,
-    transport: &mut serde_json::Value,
-) {
-    let Some(voice) = &state.voice else { return };
-    if authority.ensure_interactive_scope().is_err() {
-        return;
+    legacy: LegacyVoiceOffer<'_>,
+) -> Option<VoiceSelection> {
+    let offered = mount.service.advertise(greeting);
+    let LegacyVoiceOffer::Pinned(pinned) = legacy else {
+        return offered;
+    };
+    if let (Some(pinned), Some(offered)) = (pinned, &offered) {
+        if pinned.same_generation(offered) {
+            return Some(offered.clone());
+        }
     }
-    voice.service.advertise(greeting);
-    transport["voice_websocket"] = json!({
-        "version": 1,
-        "protocol": crate::voice::PROTOCOL,
-    });
+    if let Some(object) = greeting.as_object_mut() {
+        object.remove("voice");
+    }
+    if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
+        capabilities.retain(|capability| capability != "voice.duplex.v1");
+    }
+    None
 }
 
 fn api_range(raw: &str) -> Option<semver::VersionReq> {

@@ -8,8 +8,13 @@
   "method": "session.hello",
   "since": "1.0.0",
   "params": {},
+  "voice_services": {
+    "since": "3.81.0",
+    "capabilities": ["voice.services.list", "voice.services.v1"],
+    "scope": "verified voice transport"
+  },
   "result": {
-    "api_version": "3.80.0",
+    "api_version": "3.81.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",

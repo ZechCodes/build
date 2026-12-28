@@ -40,6 +40,7 @@ it.each(everyTransport(PERMISSIONS))("answers a request over %s with %s permissi
 });
 
 it.each(TRANSPORTS)("asks the user to confirm a verdict over %s on a task never opened", async (transport) => {
+  voiceSettings().permissions.verdict = "ask";
   const server = olderTaskBridge(waitingTask(7, "Retry uploads", []));
   server.reviews.set("task-7", publishedReview("task-7", 2));
   const call = await voiceOn(server, { transport });
@@ -187,6 +188,7 @@ it("sends no reply when the request changes, or can't be read, after the user ap
 });
 
 it("submits no verdict on a revision other than the one the user heard", async () => {
+  voiceSettings().permissions.verdict = "ask";
   const server = olderTaskBridge(waitingTask(1, "Pick the logo", []));
   server.reviews.set("task-1", publishedReview("task-1", 2));
   const call = await voiceOn(server);
@@ -202,6 +204,7 @@ it("submits no verdict on a revision other than the one the user heard", async (
 });
 
 it("submits no verdict when another review replaces the one the user approved", async () => {
+  voiceSettings().permissions.verdict = "ask";
   const server = olderTaskBridge(waitingTask(1, "Pick the logo", []));
   const review = publishedReview("task-1", 1);
   server.reviews.set("task-1", review);

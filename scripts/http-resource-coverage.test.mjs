@@ -926,6 +926,8 @@ const sourceFingerprintParts = {
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
   "core/voiceAgent/descriptor.js": ["5da58622", "bf439f52", "b5171c64", "f8a58041", "ae95c031", "03eeb082", "f7c15819", "9cea6bd2"],
+  // #2038: Always sends one exact-snapshot opinion through the existing tasks.comment resource.
+  "core/voiceAgent/directVerdict.js": ["f3c5f303", "95b915a1", "01dd4417", "6e2d9bbd", "bcf83547", "c60fd614", "ade6c236", "7c73b1ab"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
   // #1941: actionTools, dataReads, filing and readTools act on session IDs and place each row; RPC call sites are unchanged.
   // #1945, #1949: sends the way typed chat does and reports a refused message; RPC call sites are unchanged.

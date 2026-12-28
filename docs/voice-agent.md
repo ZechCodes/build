@@ -179,6 +179,11 @@ can, so the model does not hear itself.
   too long to read out. Open those in Build. Your answer ends that question and no other. If somebody
   answered it first, voice says so and doesn't send yours. On a bridge without alerts, one answer ends
   every question waiting on the task, and voice warns you.
+- **Give a review verdict** by naming the task and revision, such as "Approve revision 2 of task 57."
+  **Always** sends your verdict and any summary you give after checking that the revision is still
+  current and open for your verdict. Your pending comments and any summary draft stay in the review.
+  Give a reason when rejecting by voice. **Ask** shows the review dialog with your pending comments.
+  The dialog also appears if Build has yet to hear you since its last spoken update.
 - **Mute** stops sending your microphone. An answer already playing carries on.
 - **Hold** stops the voice but keeps listening. It stays quiet until you release it.
 - **Push to talk** is in the menu beside the microphone. Nothing is sent unless you hold the button.

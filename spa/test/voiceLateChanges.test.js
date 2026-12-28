@@ -51,6 +51,7 @@ const CHANGES = {
 async function started(kind, { transport, server = CHANGES[kind].server(), slowMethod = CHANGES[kind].method, isHeld } = {}) {
   const change = CHANGES[kind];
   voiceSettings().permissions.create = "always";
+  voiceSettings().permissions.verdict = "ask";
   const slow = slowly(server.operations[slowMethod], isHeld ?? change.writes);
   const call = await voiceOn(server, { transport });
   if (change.first) await call.thenUserSpeaks(...change.first);

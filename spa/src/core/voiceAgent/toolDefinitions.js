@@ -49,8 +49,9 @@ export const VOICE_TOOLS = Object.freeze([
     { request: target("the task's #number or title"), text: said("The user's reply. To choose options, their exact words, with commas between.") }, ["request", "text"]),
   tool("create_task", "Create a task. It goes in the project open on screen unless another project is named.",
     { title: word, body: word, project: said("ID or name, only when one is named. Leave out for the project open on screen.") }, ["title"]),
-  tool("submit_verdict", "Submit approve, request_changes or reject for the exact saved review revision. Build asks the user to confirm.",
-    { task: target("#number or title"), revision: number, verdict: word, summary: word }, ["task", "revision", "verdict"]),
+  tool("submit_verdict", "Submit approve, request_changes or reject for the exact saved review revision when the user asks. Build may show a confirmation.",
+    { task: target("#number or title"), revision: number, verdict: word, summary: said("The user's summary or reason. A direct rejection requires a reason.") },
+    ["task", "revision", "verdict"]),
 ]);
 
 const byName = new Map(VOICE_TOOLS.map((definition) => [definition.name, definition]));

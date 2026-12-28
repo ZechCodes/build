@@ -4,6 +4,7 @@ import { readTaskReviewDraft, submitVoiceReviewBatch, voiceReviewPreview } from 
 import { isFinished } from "../trackerModel.js";
 import { postSubmission } from "../threadSend.js";
 import { reviewMetadata, taskDetail } from "./dataReads.js";
+import { directVerdict } from "./directVerdict.js";
 import { refused } from "./refusals.js";
 import { requestPlan } from "./requestAnswers.js";
 import { watchVoiceSettings } from "./settings.js";
@@ -105,7 +106,7 @@ function publishedSnapshot(review) {
 /** The authenticated device user is a deciding reviewer. The bridge applies
  * that same rule again when it records an opinion. */
 const openForVerdict = (review, task) => !isFinished(task)
-  && review?.mode === "pull_request" && ACTIVE_REVIEWS.has(review.pull_request.status);
+  && review?.mode === "pull_request" && ACTIVE_REVIEWS.has(review.pull_request?.status);
 
 /** The published revision a verdict would be on, or why there can be none. */
 function reviewForVerdict(metadata, detail, revision) {
@@ -118,16 +119,24 @@ function reviewForVerdict(metadata, detail, revision) {
 /** What only a change can cause, once the user has seen the review. */
 const CHANGED_REVIEW = new Set(["review_not_open", "not_the_latest_revision"]);
 
-async function prepareVerdict(row, args, lifetime, commit) {
-  const target = row.target;
+async function readVerdict(target, revision, lifetime, commit) {
   const detail = await taskDetail(target, lifetime, commit, { live: true });
   const metadata = await reviewMetadata(target, lifetime, commit, { live: true });
-  const { snapshot, ...refusal } = reviewForVerdict(metadata, detail, args.revision);
-  if (!snapshot) return refusal;
-  const binding = { ...target, snapshot, taskNumber: detail.value.task.number };
+  const { snapshot, ...refusal } = reviewForVerdict(metadata, detail, revision);
+  return snapshot ? { binding: { ...target, snapshot, taskNumber: detail.value.task.number } } : refusal;
+}
+
+async function prepareVerdict(row, args, lifetime, commit) {
+  const { binding, ...refusal } = await readVerdict(row.target, args.revision, lifetime, commit);
+  if (!binding) return refusal;
   const draft = await readTaskReviewDraft(binding);
   if (draft.submission) return blocked("review_submission_pending");
   return { binding, draft };
+}
+
+function sameVerdictRevision(first, fresh) {
+  if (fresh.error) return CHANGED_REVIEW.has(fresh.error) ? refused("review_changed") : fresh;
+  return fresh.binding.snapshot.id === first.snapshot.id ? null : refused("review_changed");
 }
 
 async function queueVerdict(binding, draft, verdict, summary, lifetime, account) {
@@ -165,8 +174,8 @@ async function confirmVerdict(row, args, lifetime, read, account, confirm) {
   const summary = confirmed.reason ?? args.summary ?? draft.summary;
   return async (commit) => {
     const fresh = await prepareVerdict(row, args, lifetime, commit);
-    if (fresh.error) return CHANGED_REVIEW.has(fresh.error) ? refused("review_changed") : fresh;
-    if (fresh.binding.snapshot.id !== binding.snapshot.id) return refused("review_changed");
+    const refusal = sameVerdictRevision(binding, fresh);
+    if (refusal) return refusal;
     return commit(() => queueVerdict(binding, draft, args.verdict, summary, lifetime, account));
   };
 }
@@ -189,6 +198,8 @@ export const ACTION_TOOL_PLANS = {
       detail: [`Revision ${args.revision}`, args.summary].filter(Boolean).join("\n"),
       change: [row.key, args.revision, args.verdict, args.summary],
       confirm: (read, policyRevision) => confirmVerdict(row, args, { ...lifetime, policyRevision }, read, account, directory.confirm),
+      execute: (commit) => directVerdict({ target: row.target, args, lifetime, account, commit,
+        read: () => readVerdict(row.target, args.revision, lifetime, commit), sameVerdictRevision }),
     } : directory.refuse(found);
   },
 };

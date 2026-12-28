@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
+import { normalizeError } from "../src/core/bridgeApi/index.js";
 import { ACTION_TOOL_PLANS } from "../src/core/voiceAgent/actionTools.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
@@ -6,8 +7,12 @@ import { ownRequests, steadyCall } from "./voiceRequest.js";
 
 const bridge = vi.hoisted(() => ({
   taskDetail: vi.fn(), reviewMetadata: vi.fn(), confirmVerdict: vi.fn(), submitVerdict: vi.fn(), writeComment: vi.fn(),
+  accountActive: vi.fn(), greeting: vi.fn(), rpc: vi.fn(), watchSettings: vi.fn(),
 }));
 
+vi.mock("../src/core/deviceContexts.js", async (original) => ({ ...await original(),
+  knownDeviceContext: () => ({ accountActive: bridge.accountActive, rpc: bridge.rpc }), captureDeviceGreeting: bridge.greeting,
+}));
 vi.mock("../src/core/voiceAgent/dataReads.js", async (original) => ({
   ...await original(), taskDetail: bridge.taskDetail, reviewMetadata: bridge.reviewMetadata,
 }));
@@ -19,7 +24,7 @@ vi.mock("../src/core/taskReviewBatch.js", async (original) => ({
   ...await original(),
   readTaskReviewDraft: () => ({ drafts: [], summary: "", submission: null }), submitVoiceReviewBatch: bridge.submitVerdict,
 }));
-vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({ ...await original(), watchVoiceSettings: () => () => {} }));
+vi.mock("../src/core/voiceAgent/settings.js", async (original) => ({ ...await original(), watchVoiceSettings: bridge.watchSettings }));
 
 const row = {
   target: { deviceId: "fixture", projectId: "build", taskId: "12" },
@@ -34,9 +39,14 @@ const reply = { name: "answer_request", arguments: { request: "ask", text: "Proc
 const verdict = { name: "submit_verdict", arguments: { task: "review", revision: 1, verdict: "approve" } };
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
   bridge.taskDetail.mockResolvedValue({ value: { task: { number: 12, status: "in_progress" }, timeline: [] } });
   bridge.reviewMetadata.mockResolvedValue(reviewAt(1));
+  bridge.confirmVerdict.mockResolvedValue({ confirmed: false });
+  bridge.accountActive.mockReturnValue(true);
+  bridge.greeting.mockReturnValue({ capabilities: { reviews: { comments: true } }, current: () => true });
+  bridge.rpc.mockResolvedValue({ comment: { id: "verdict" } });
+  bridge.watchSettings.mockReturnValue(() => {});
 });
 
 function fixture({ preview = vi.fn(async () => true), permissions } = {}) {
@@ -75,7 +85,7 @@ it.each(["ask", "always"])("returns and reports a stale verdict after Build appr
   const opened = Promise.withResolvers();
   bridge.confirmVerdict.mockImplementation(() => { opened.resolve(); return approved.promise; });
   const { preview, report, run } = fixture({ permissions: { verdict: permission } });
-  const result = run(verdict);
+  const result = run({ ...verdict, unheard: permission === "always" });
   await opened.promise;
   bridge.reviewMetadata.mockResolvedValue(reviewAt(2));
   approved.resolve({ confirmed: true });
@@ -84,6 +94,151 @@ it.each(["ask", "always"])("returns and reports a stale verdict after Build appr
   expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ target: row.qualified }), refusal);
   expect(preview).not.toHaveBeenCalled();
   expect(bridge.submitVerdict).not.toHaveBeenCalled();
+});
+
+function always() {
+  return fixture({ permissions: { verdict: "always" } });
+}
+
+function sayVerdict(fields) {
+  return { ...verdict, arguments: { ...verdict.arguments, ...fields } };
+}
+
+it("sends a prompted Always verdict straight to its exact revision with only the spoken summary", async () => {
+  const { preview, run } = always();
+  await expect(run(sayVerdict({ summary: "The layout is ready." }))).resolves.toEqual({ status: "verdict_sent", revision: 1 });
+  expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(preview).not.toHaveBeenCalled();
+  expect(bridge.submitVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).toHaveBeenCalledExactlyOnceWith("tasks.comment", {
+    task_id: "12", body: "The layout is ready.", opinion: { snapshot_id: "rev-1", verdict: "approve" },
+  }, expect.any(Object));
+});
+
+it.each([
+  [{ unprompted: true }, "user_must_ask"],
+  [{ incomplete: true }, "part_not_heard"],
+])("refuses an Always verdict when the request is unsafe (%j)", async (flags, error) => {
+  await expect(always().run({ ...verdict, ...flags })).resolves.toMatchObject({ error });
+  expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("refuses Never before it shows anything or reads the review", async () => {
+  await expect(fixture({ permissions: { verdict: "never" } }).run(verdict)).resolves.toEqual({ error: "denied" });
+  expect(bridge.reviewMetadata).not.toHaveBeenCalled();
+  expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("asks voice for a reason when a direct rejection has no written summary", async () => {
+  await expect(always().run(sayVerdict({ verdict: "reject", summary: "   " }))).resolves.toEqual({
+    error: "review_reason_required", hint: expect.stringMatching(/ask.*reason/i),
+  });
+  expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("sends a direct rejection with its spoken reason", async () => {
+  await expect(always().run(sayVerdict({ verdict: "reject", summary: "Keep the existing layout." })))
+    .resolves.toEqual({ status: "verdict_sent", revision: 1 });
+  expect(bridge.rpc).toHaveBeenCalledExactlyOnceWith("tasks.comment", {
+    task_id: "12", body: "Keep the existing layout.", opinion: { snapshot_id: "rev-1", verdict: "reject" },
+  }, expect.any(Object));
+});
+
+it.each([
+  ["a new revision was published", reviewAt(2)],
+  ["a different snapshot has the same revision number", { value: {
+    ...reviewAt(1).value, pull_request: { status: "open", latest_published_snapshot_id: "replacement" },
+    snapshots: [{ id: "replacement", number: 1 }],
+  } }],
+  ["the review closed", { value: { ...reviewAt(1).value, pull_request: { status: "closed", latest_published_snapshot_id: "rev-1" } } }],
+])("refuses to send if the final read finds %s", async (_, latest) => {
+  bridge.reviewMetadata.mockResolvedValueOnce(reviewAt(1)).mockResolvedValueOnce(latest);
+  await expect(always().run(verdict)).resolves.toEqual({ error: "review_changed", hint: expect.stringContaining("no verdict was submitted") });
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("refuses to send if the user loses authority on the device during the last read", async () => {
+  bridge.reviewMetadata.mockResolvedValueOnce(reviewAt(1)).mockImplementationOnce(async () => {
+    bridge.accountActive.mockReturnValue(false);
+    return reviewAt(1);
+  });
+  await expect(always().run(verdict)).resolves.toEqual({ error: "review_reviewer_unavailable", hint: expect.any(String) });
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("refuses to send if Always is revoked during the last read", async () => {
+  const { run, settings } = always();
+  bridge.reviewMetadata.mockResolvedValueOnce(reviewAt(1)).mockImplementationOnce(async () => {
+    settings.permissions.verdict = "ask";
+    settings.revision += 1;
+    return reviewAt(1);
+  });
+  await expect(run(verdict)).resolves.toEqual({ error: "review_permission_changed", hint: expect.stringContaining("Always") });
+  expect(bridge.confirmVerdict).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("says a direct verdict was not sent when the device disconnects before send", async () => {
+  bridge.reviewMetadata.mockResolvedValueOnce(reviewAt(1)).mockImplementationOnce(async () => {
+    bridge.greeting.mockReturnValue(null);
+    return reviewAt(1);
+  });
+  await expect(always().run(verdict)).resolves.toEqual({ error: "review_device_disconnected", hint: expect.stringContaining("no verdict was sent") });
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("says a direct verdict was not sent if there is no connection at the start", async () => {
+  bridge.greeting.mockReturnValue(null);
+  await expect(always().run(verdict)).resolves.toEqual({ error: "review_device_disconnected", hint: expect.stringContaining("no verdict was sent") });
+  expect(bridge.reviewMetadata).not.toHaveBeenCalled();
+  expect(bridge.rpc).not.toHaveBeenCalled();
+});
+
+it("checks permission at transport handoff after the last live read", async () => {
+  const { run, settings } = always();
+  let updateSettings;
+  bridge.watchSettings.mockImplementation((_, listen) => { updateSettings = listen; return () => {}; });
+  const send = vi.fn();
+  bridge.rpc.mockImplementation(async (_, params, { assertCurrent }) => {
+    updateSettings({ ...settings, policyPending: true });
+    assertCurrent();
+    send(params);
+  });
+  await expect(run(verdict)).resolves.toMatchObject({ error: "review_permission_changed" });
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("reports an unknown outcome for a lost verdict reply and never retries it automatically", async () => {
+  bridge.rpc.mockRejectedValue(normalizeError(Object.assign(new Error("Connection dropped"), { uncertain: true })));
+  await expect(always().run(verdict)).resolves.toMatchObject({ status: "unknown", hint: expect.stringMatching(/check.*before/i) });
+  expect(bridge.rpc).toHaveBeenCalledTimes(1);
+  expect(bridge.submitVerdict).not.toHaveBeenCalled();
+});
+
+it("treats a bridge internal error as unknown because the verdict may already be stored", async () => {
+  bridge.rpc.mockRejectedValue(normalizeError(Object.assign(new Error("Storage failed after replying to the task"), {
+    error_code: "internal", bridgeRefusal: true, uncertain: false,
+  })));
+  await expect(always().run(verdict)).resolves.toMatchObject({ status: "unknown" });
+  expect(bridge.rpc).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the outcome unknown when transport fails after handoff without saying whether it sent", async () => {
+  bridge.rpc.mockImplementation(async (_, _params, { assertCurrent }) => {
+    assertCurrent();
+    throw normalizeError(new Error("Transport closed"));
+  });
+  await expect(always().run(verdict)).resolves.toMatchObject({ status: "unknown" });
+  expect(bridge.rpc).toHaveBeenCalledTimes(1);
+});
+
+it("reports a known failure before transport takes the verdict", async () => {
+  bridge.rpc.mockRejectedValue(normalizeError(Object.assign(new Error("Not connected"), { uncertain: false })));
+  await expect(always().run(verdict)).resolves.toMatchObject({ error: "review_direct_not_sent" });
+  expect(bridge.rpc).toHaveBeenCalledTimes(1);
 });
 
 it("returns a decline for a dismissed action with no notice or write", async () => {

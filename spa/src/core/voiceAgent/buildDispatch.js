@@ -29,7 +29,7 @@ async function lookupNow(plan, planNow) {
 }
 
 async function chooseExecution({ call, plan, planNow, permission, asks, preview, owned, commit }) {
-  if (plan.confirm) return plan.confirm(commit, permission.revision);
+  if (asks && plan.confirm) return plan.confirm(commit, permission.revision);
   if (!asks) return plan.execute;
   const approved = await preview(plan, { ...owned, policyRevision: permission.revision });
   if (approved !== true) return refusal(approved === false ? "declined" : "stale");
@@ -106,7 +106,7 @@ async function executePlan({ call, gate, plan, planNow, initial, preview, report
   const approval = permission.choice === "ask" ? permission.revision : undefined;
   const commit = async (effect) => {
     const decision = await gate.dispatch(call.name, (settings) =>
-      settings.revision === permission.revision && owned.current() ? effect() : refusal("stale"), approval);
+      settings.revision === permission.revision && owned.current() ? effect(settings) : refusal("stale"), approval);
     return decision.status === "ran" ? decision.value : refusal(decision.status);
   };
   const asks = needsScreen(call, permission);
@@ -114,6 +114,6 @@ async function executePlan({ call, gate, plan, planNow, initial, preview, report
   if (typeof execute !== "function") return execute || refusal("cancelled");
   const stopWatching = watchLateChange(owned, () => reportLate(plan));
   const outcome = await runExecution(execute, commit, owned.fit);
-  tellPage({ plan, outcome, asked: plan.confirm || asks, takeBack: stopWatching(), report, owned });
+  tellPage({ plan, outcome, asked: asks, takeBack: stopWatching(), report, owned });
   return outcome;
 }

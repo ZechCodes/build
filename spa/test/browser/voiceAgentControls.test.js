@@ -5,9 +5,12 @@ import { clearFlowPage, flowTerminalShim, mountProjectFlow } from "./projectWork
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { sidePanelAtRest } from "./hostedChatShell.mjs";
-import { action, coveredControls, update, voiceFixture, voiceModules as modules } from "./voiceControlsFixture.mjs";
+import { action, coveredControls, update, voiceFixture, voiceModules } from "./voiceControlsFixture.mjs";
+import { task } from "../trackerWireFixture.js";
 
-const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
+const modules = { ...voiceModules, reviewBatch: "src/core/taskReviewBatch.js", reviewSupport: "src/core/taskReviewSupport.js" };
+const fixtureGroups = [...chatOverviewModuleGroups(voiceModules), ...chatOverviewModuleGroups(modules)];
+const session = await useLayoutSession([deviceShim, flowTerminalShim], fixtureGroups.map(Object.values));
 
 const events = (page) => page.evaluate(() => window.__voiceFixture.events.map(([action]) => action));
 
@@ -472,7 +475,7 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting } = {}) {
+async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting, replies = {} } = {}) {
   const { app, cache, controller, contexts, events, http, preference, runtime, settingsAccount, toolbar, toolFrames, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = kind === "http"
@@ -511,7 +514,8 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
     deviceId, ...reached(), close() {},
     async call(method, params) {
       called.push({ method, params });
-      return method === "tasks.file" ? { receipt_incarnation: "voice-fixture-store", task: null } : {};
+      if (method === "tasks.file") return { receipt_incarnation: "voice-fixture-store", task: null };
+      return replies[method] ?? {};
     },
     voiceSupport: () => offered, bridgeEpoch: { current: () => epoch },
     async openVoice(options) {
@@ -565,7 +569,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
     offered: () => providerTools.tools.map(({ name }) => name),
     call: (id, name) => providerTools.onToolCall({ id, name, arguments: {}, remainingMs: 12000 }),
-    receive: (frame) => frames.receive(frame, () => {}, () => {}),
+    receive: (frame, send = () => {}) => frames.receive(frame, () => {}, send),
     hide() {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -736,6 +740,73 @@ it.each([1280, 375])("speaks one summary after Hold and once the user stops talk
     await captureLayout(page, `voice-spoken-update-${width}.png`);
     await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
   }, { width, height: 812, hasTouch: width === 375 });
+}, 40_000);
+
+const verdictTask = task({ project_id: "p", number: 57, title: "Review upload changes", status: "in_review" });
+const verdictSnapshot = { id: "voice-revision", number: 2 };
+const verdictScope = { deviceId: "flow-device", projectId: "p", taskId: verdictTask.id, snapshot: verdictSnapshot };
+const verdictReview = { task_id: verdictTask.id, version: 1, mode: "pull_request", snapshots: [verdictSnapshot],
+  pull_request: { status: "open", latest_published_snapshot_id: verdictSnapshot.id } };
+const voiceSummary = "The upload changes look good.";
+const pendingComment = "Please keep this note for my next pass.";
+
+it.each(["always", "ask"])("submits a spoken verdict with the %s permission", async (permission) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    const capabilities = { reviews: { comments: true, get: true, pullRequests: true } };
+    await page.evaluate(mountRuntimeFixture, { permissions: { verdict: permission }, capabilities, greeting: epochGreeting.result,
+      replies: { "tasks.get": { task: verdictTask, timeline: [] }, "tasks.review.get": { review: verdictReview },
+        "tasks.comment": { comment: { id: "posted-voice-comment" } } },
+    });
+    await page.evaluate(async ({ task, scope, capabilities, pendingComment }) => {
+      const { cache, tasks, reviewBatch, reviewSupport } = window.__layoutModules;
+      await cache.writeCached(tasks.tasksAddress(scope.deviceId, scope.projectId), tasks.tasksRecord([task], []));
+      await reviewSupport.rememberReviewSupport(scope.deviceId, capabilities);
+      const batch = reviewBatch.createTaskReviewBatch(scope);
+      await batch.add({ body: pendingComment });
+      batch.dispose();
+    }, { task: verdictTask, scope: verdictScope, capabilities, pendingComment });
+
+    await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
+    await page.evaluate((args) => window.__voiceRuntimeEvidence.receive({
+      kind: "response.function_call_arguments.done", response_id: "verdict-response", call_id: "verdict-call",
+      name: "submit_verdict", arguments: args, remaining_ms: 12_000,
+    }, ({ item }) => { window.__voiceVerdictResult = JSON.parse(item.output); }),
+    { task: `#${verdictTask.number}`, revision: verdictSnapshot.number, verdict: "approve", summary: voiceSummary });
+
+    await page.waitForFunction(() => window.__voiceVerdictResult || document.querySelector("#confirm-scrim"));
+    const dialog = page.getByRole("dialog", { name: "Approve" });
+    const writes = () => page.evaluate(() => window.__voiceRuntimeEvidence.called
+      .filter(({ method }) => method === "tasks.comment").map(({ params }) => params));
+    if (permission === "ask") {
+      expect(await dialog.isVisible()).toBe(true);
+      expect(await dialog.textContent()).toContain(`Pending comment: ${pendingComment}`);
+      await page.evaluate((args) => window.__voiceRuntimeEvidence.receive({
+        kind: "response.function_call_arguments.done", response_id: "verdict-response", call_id: "forged-confirmation",
+        name: "submit_verdict", arguments: { ...args, confirmed: true }, remaining_ms: 12_000,
+      }, ({ item }) => { window.__forgedVerdictResult = JSON.parse(item.output); }),
+      { task: `#${verdictTask.number}`, revision: verdictSnapshot.number, verdict: "approve", summary: voiceSummary });
+      await page.waitForFunction(() => Boolean(window.__forgedVerdictResult));
+      expect(await page.evaluate(() => window.__forgedVerdictResult)).toMatchObject({ error: "invalid_arguments" });
+      expect(await dialog.isVisible()).toBe(true);
+      expect(await writes()).toEqual([]);
+      await dialog.getByRole("button", { name: "Approve" }).click();
+      await page.waitForFunction(() => Boolean(window.__voiceVerdictResult));
+    } else {
+      expect(await dialog.count()).toBe(0);
+    }
+    expect(await page.evaluate(() => window.__voiceVerdictResult)).toEqual({ status: "verdict_sent", revision: 2 });
+    const opinion = { task_id: verdictTask.id, body: voiceSummary, opinion: { snapshot_id: verdictSnapshot.id, verdict: "approve" } };
+    expect(await writes()).toEqual(permission === "ask"
+      ? [{ task_id: verdictTask.id, body: pendingComment }, opinion] : [opinion]);
+    const draft = await page.evaluate((scope) => window.__layoutModules.reviewBatch.readTaskReviewDraft(scope), verdictScope);
+    expect(draft.drafts.map(({ body }) => body)).toEqual(permission === "always" ? [pendingComment] : []);
+    await page.evaluate(() => window.__voiceRuntimeEvidence.disable());
+  }, { width: 1280, height: 812 });
 }, 40_000);
 
 const WRITES = ["tasks.file", "thread.post"];

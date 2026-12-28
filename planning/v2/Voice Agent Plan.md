@@ -536,13 +536,18 @@ turn. Never depend on a `session.update` after the first audio. The starting map
 | `send_instruction` | Show target machine, project, agent, conversation, chosen model and exact plain text. Warn that a coding agent may act on it. After policy approval use the existing target chat delivery path below. |
 | `list_requests`, `open_request` | Where the bridge keeps alerts (`alerts.v1`), `alertRequests.js` lists the open asks the user holds from the alert cache, and opening one goes to its task or chat with the alerts panel on it. On an older bridge, `trackerAttentionModel.js::unreadAsks/taskAttention`, `watchedTaskRows.js` and `taskTimelineWindow.js` identify pending asks. `pendingRequests.js` reads a waiting task from its bridge when the saved copy is missing, partial or older than the task list, for at most six seconds, and names any task it could not read. Later pages come from the list the first page came from, so nothing repeats or drops out. Opening the matching task's normal decision UI is navigation only. |
 | `answer_request` | Revalidate the specific open ask and allowed answer. Where the bridge keeps alerts, `requestAnswers.js` sends `alerts.answer` through the panel's `answerAlertFor`: it ends that one ask, which the user must have been given whole before they last spoke. The rest of this row is an older bridge. Under Always and Ask alike, answer only when every request waiting on the task was given to voice whole, in this session, before the user last spoke (`requestMemory.js`), because one reply clears them all. Otherwise send nothing and return the missed ones in full for voice to read out. A request over 3,000 bytes is answered in Build. Reuse the text-only `taskChatComposer.js` delivery path with `tasks.comment` and exact `reply_to` for requests answered by task reply. Keep privileged decisions in their dedicated surfaces. No generic approval verb. |
-| `submit_verdict` | Bind the current authorized reviewer and exact snapshot. Reuse `taskReviewFeedback.js` → `taskReviewVerdictConfirm.js::confirmReviewVerdict` → `taskReviewBatch.js` (`tasks.comment` opinion, sent as ordinary comments unless the bridge lists durable acceptance for them). Show all pending comments. Preserve required review confirmation and decline unsupported submissions. |
+| `submit_verdict` | Bind the authenticated device user and exact published snapshot. Ask and the confirmation after an unanswered spoken update use `taskReviewVerdictConfirm.js` to show pending comments and require a press in Build, then deliver through `taskReviewBatch.js`. For a prompted Always call, `directVerdict.js` checks the open review and exact snapshot again, then checks permission and reviewer authority before its single `tasks.comment` request. That request contains the verdict and spoken summary. Rejection requires a reason. Drafts stay in the review. |
 
 Enforce [permissions](#permissions) before disclosure or dispatch. Validate typed arguments and
 bounds. Show the destination, saved task or delivery state from Build. An unknown outcome stays
 visible. `store/tracker_asks.rs` clears all earlier pending asks on a user comment. Show that effect
 and check the pending set before answering. `tasks.comment` has no ACK receipt here. On lost reply,
 inspect the timeline or review state without resubmitting.
+
+An Always verdict is sent directly on the current connection. If disconnected before sending, say
+that the verdict was unsent. If the reply was lost, report an unknown outcome and check the review
+before trying again. A revision published between the app's final read and the bridge's write can
+leave the opinion on the older revision. The opinion stays bound to the snapshot the user named.
 
 ### Durable acceptance and retries
 

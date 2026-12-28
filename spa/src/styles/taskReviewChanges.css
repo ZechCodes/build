@@ -1,9 +1,14 @@
 .task-review-changes, .task-review-stack { min-width: 0; }
 .task-review-changes { container-type: inline-size; }
-.task-review-changes-layout { display: grid; grid-template-columns: minmax(120px, 23%) minmax(0, 1fr); gap: 12px; align-items: start; }
-.task-review-changed-tree { position: sticky; top: 0; min-width: 0; max-height: 65vh; overflow: auto; font: 12px/1.5 var(--mono); }
+.task-review-changes-layout { display: grid; grid-template-columns: minmax(160px, min(265px, 25%)) minmax(0, 1fr); gap: 24px; align-items: start; }
+[data-review-tree-toggle] { display: none; }
+.task-review-changed-tree {
+  position: sticky; top: calc(var(--task-page-head-height, 0px) - var(--pane-top, 0px));
+  min-width: 0; max-height: 65vh; overflow: auto; font: 13px/20px var(--sans);
+}
+.task-review-changed-tree svg, [data-review-tree-toggle] svg { flex: none; width: 16px; height: 16px; color: var(--secondary); }
 .task-review-changed-tree [role="group"] { padding-left: 10px; }
-.task-review-changed-tree [data-review-tree-directory] { padding: 4px 6px; color: var(--secondary); overflow-wrap: anywhere; }
+.task-review-changed-tree [data-review-tree-directory] { display: flex; align-items: center; gap: 6px; padding: 4px 6px; color: var(--secondary); overflow-wrap: anywhere; }
 .task-review-changed-tree button {
   display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 6px;
   border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
@@ -16,12 +21,14 @@
 
 .task-review-file { container-type: inline-size; min-width: 0; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .task-review-file + .task-review-file { margin-top: 12px; }
-.task-review-file-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px; }
-.task-review-file-head .btn { font: 500 12px/18px var(--sans); padding: 5px 6px; border-radius: 7px; }
+.task-review-file-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--panel2); }
+.task-review-file-head:not(:last-child) { border-bottom: 1px solid var(--line2); }
+.task-review-file-head .btn { font: 500 12px/18px var(--sans); padding: 5px 9px; border-radius: 7px; }
 .task-review-file-head [data-review-expand] {
   display: flex; flex: 1 1 160px; align-items: center; text-align: left; min-width: 0; padding-inline: 0;
-  border-color: transparent; gap: 4px; overflow-wrap: anywhere; font: 11.5px/18px var(--mono);
+  border-color: transparent; background: transparent; gap: 4px; overflow-wrap: anywhere; font: 550 13px/18px var(--mono);
 }
+.task-review-file-head [data-review-expand]:hover { color: var(--accent); }
 .task-review-file-head [data-review-expand] svg { flex: none; width: 14px; height: 14px; color: var(--secondary); }
 .task-review-file-head [aria-expanded="true"] svg { transform: rotate(90deg); }
 .task-review-file-head [aria-pressed="true"] { background: var(--selected); color: var(--selected-text); }
@@ -62,18 +69,32 @@
 .task-review-note, .task-review-limit, .task-review-error { padding: 10px; }
 .task-review-error { color: var(--red); }
 .task-review-limit { color: var(--secondary); }
-/* Keep the tree above a narrow diff even in a wide window with side panels. */
-@container (max-width: 560px) {
+/* In narrow panes let the reader open the tree without pushing every diff down by default. */
+@container (max-width: 799px) {
+  [data-review-tree-toggle] {
+    display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin-bottom: 4px;
+    padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--secondary);
+    font: 550 12px/1.5 var(--sans); cursor: pointer;
+  }
+  [data-review-tree-toggle]:hover { background: var(--hover); }
+  [data-review-tree-toggle] svg:last-child { margin-left: auto; }
+  [data-review-tree-toggle][aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+  [data-review-tree-toggle] b { color: var(--green); }
+  [data-review-tree-toggle] strong { color: var(--red); }
+  [data-review-tree-toggle][aria-expanded="false"] + .task-review-changed-tree { display: none; }
   .task-review-changes-layout { display: block; }
-  .task-review-changed-tree { position: static; max-height: 160px; margin-bottom: 8px; }
+  .task-review-changed-tree { position: static; max-height: 40vh; margin-bottom: 8px; }
 }
 @container (max-width: 510px) {
+  .task-review-file-head { gap: 4px 6px; padding: 6px 9px; }
+  .task-review-file-head .btn { padding-inline: 7px; }
   .task-review-file-head [data-review-expand] { flex-basis: 100%; font-size: 12px; }
+  .task-review-diff-scroll table { font-size: 12px; }
+  .task-review-diff-scroll td.code { padding-inline: 5px; }
 }
 @container (max-width: 300px) {
   .task-review-file-head { gap: 4px; padding: 6px; }
   .task-review-file-head .btn { font-size: 11px; padding-inline: 4px; }
-  .task-review-file-head [data-review-viewed] { margin-left: 0; }
   .task-review-file-status { padding-inline: 4px; }
 }
 @media (max-width: 640px) {

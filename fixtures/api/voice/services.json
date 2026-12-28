@@ -1,0 +1,112 @@
+{
+  "greetings": {
+    "peer_only": {
+      "capabilities": ["voice.services.list", "voice.services.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1"],
+      "voice_datachannel": { "version": 1, "protocol": "build.voice.v1" }
+    },
+    "peer_with_legacy": {
+      "capabilities": ["voice.services.list", "voice.services.v1", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1"],
+      "voice": { "adapter": "edgeinstant", "model": "Synthetic EdgeIn", "controls": 2 },
+      "voice_datachannel": { "version": 1, "protocol": "build.voice.v1" }
+    },
+    "opening_with_legacy": {
+      "opening_generation": "bbc65745-d8bf-457e-8746-64637628ed5d",
+      "greeting": {
+        "bridge_epoch": "bridge-epoch-1",
+        "voice": { "adapter": "edgeinstant", "model": "Synthetic EdgeIn", "controls": 2 },
+        "capabilities": ["voice.services.list", "voice.services.v1", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1"]
+      },
+      "transport": {
+        "operation_ids": ["voice_services_list"],
+        "voice_websocket": { "version": 1, "protocol": "build.voice.v1" }
+      }
+    }
+  },
+  "list": {
+    "method": "voice.services.list",
+    "since": "3.81.0",
+    "params": { "check": true },
+    "result": {
+      "bridge_epoch": "bridge-epoch-1",
+      "revision": 7,
+      "services": [
+        {
+          "id": "desk", "name": "Desk voice", "adapter": "edgeinstant",
+          "binding": "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8", "transport_kind": "socket",
+          "state": "ready", "checked_at": "2026-12-28T00:00:00Z"
+        },
+        {
+          "id": "lab", "name": "Desk voice", "adapter": "edgeinstant",
+          "binding": "633e8b9f-3078-4718-8c13-b99d59a05e84", "transport_kind": "port",
+          "state": "not_running", "checked_at": "2026-12-28T00:00:01Z"
+        },
+        {
+          "id": "legacy", "name": "Synthetic EdgeIn", "adapter": "edgeinstant",
+          "binding": "1f62edab-01f4-4a22-abad-4f243f83c3ed", "transport_kind": "port",
+          "state": "unchecked"
+        }
+      ],
+      "registration_error": false
+    }
+  },
+  "empty": {
+    "params": { "check": false },
+    "result": { "bridge_epoch": "bridge-epoch-1", "revision": 8, "services": [], "registration_error": false }
+  },
+  "states": {
+    "unchecked": "no_check",
+    "ready": "readyz_200",
+    "not_running": "unreachable",
+    "starting": "readyz_503",
+    "busy": "slot_taken_or_upgrade_503",
+    "incompatible": "handshake_mismatch",
+    "unsafe": "socket_privacy_check_failed"
+  },
+  "start": {
+    "ticket": {
+      "opening_generation": "bbc65745-d8bf-457e-8746-64637628ed5d",
+      "service_id": "desk", "binding": "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8"
+    },
+    "proof": {
+      "domain": "voice_proof_v1", "role": "voice", "device_id": "dev-a",
+      "session_id": "sess-1", "bridge_epoch": "bridge-epoch-1",
+      "attempt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "challenge": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCA",
+      "peer": "PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPA",
+      "service_id": "desk", "binding": "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8"
+    },
+    "legacy_ticket": { "opening_generation": "bbc65745-d8bf-457e-8746-64637628ed5d" },
+    "refusals": [
+      { "when": "slot_taken_or_upgrade_503", "code": "busy" },
+      { "when": "binding_mismatch", "code": "destination_changed" },
+      { "when": "registration_missing", "code": "service_gone" },
+      { "when": "readyz_503", "code": "model_not_ready" },
+      { "when": "handshake_mismatch", "code": "service_incompatible" },
+      { "when": "unreachable", "code": "provider_unavailable" },
+      { "when": "socket_privacy_check_failed", "code": "provider_unavailable" }
+    ],
+    "conflicts": [
+      { "status": 409, "body": { "error": "busy", "error_code": "busy", "retryable": true }, "client_code": "busy" },
+      { "status": 409, "body": { "error": "destination_changed", "error_code": "destination_changed", "retryable": false }, "client_code": "destination_changed" },
+      { "status": 409, "body": { "error": "service_gone", "error_code": "service_gone", "retryable": false }, "client_code": "service_gone" },
+      { "status": 409, "body": { "error": "future_conflict", "error_code": "future_conflict", "retryable": false }, "client_code": "voice_start_failed" }
+    ]
+  },
+  "permissions": {
+    "selected": {
+      "accountId": "owner-a", "deviceId": "dev-a", "serviceId": "desk", "binding": "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8"
+    },
+    "key": ["owner-a", "dev-a", "desk", "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8"],
+    "preserve": ["rename", "model", "voice", "prompt", "kit_update", "bridge_restart", "switch_away_and_back"],
+    "new": ["account", "device", "id", "endpoint", "observed_removal_then_readd"],
+    "missing_row": {
+      "source": { "lookup": "always", "navigate": "always", "create": "ask", "message": "never", "answer": "always" },
+      "copy_target": { "message": "always", "verdict": "always" },
+      "expected": { "lookup": "always", "navigate": "always", "create": "ask", "message": "never", "answer": "always", "verdict": "ask" }
+    },
+    "migration": {
+      "provider": { "deviceId": "dev-a", "model": "Synthetic EdgeIn" },
+      "key": ["owner-a", "dev-a", "legacy", "1f62edab-01f4-4a22-abad-4f243f83c3ed"]
+    }
+  }
+}

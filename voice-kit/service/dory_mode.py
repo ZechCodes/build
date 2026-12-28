@@ -40,7 +40,8 @@ from settles import SETTLE, Settles
 from several import SHORTLY, Several
 from split_number import JoinsNumbers
 from status_change import StatusChange
-from status_told import part_of
+from status_told import CLAIM, part_of
+from status_words import may_ask
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
 from withdrawal import TakesBack, how_it_ended, is_unsure
@@ -894,7 +895,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if self.asks_for_message(r, sentence): return "asked_what"
         if self.unsettled(r, sentence): return "unsettled"
         if not self.did_change(r) and not r.by_app and D.claims(sentence) and (
-                D.wants_change(r.text) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
+                D.wants_change(r.text) or may_ask(r.text) and CLAIM.search(sentence) or D.is_correction(r.text) and D.OWN_CLAIM.search(sentence) and not self.was_sent(r, sentence)): return "claimed"
         if self.unclear.one_too_many(r, sentence): return "asked_again"
         if r.tried or r.corrected or r.by_app: return None
         return "gave_up" if D.GAVE_UP.search(sentence) or D.OFFERS.search(sentence) and self.side.other_project(sentence, r.text) else None

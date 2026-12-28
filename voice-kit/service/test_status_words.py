@@ -49,7 +49,7 @@ class StatusWordsTest(unittest.TestCase):
     def test_words_that_narrow_it_are_never_dropped(self):
         for words in ["Close all of Mira's tasks in Pear except the one about soup.", "Close all of Mira's tasks in Pear that are older than a week.", "Close the first three tasks in Pear.", "Close the 3 tasks in Pear.",
                       "Close all the tasks in Pear but not the ones in review.", "Close every task in Pear that isn't in review.", "Close all of Mira's and Photo sorter's tasks in Pear.",
-                      "Close all of Mira's tasks in Pear and Red Bicycle.", "Close all of my tasks in Pear.", "Close all her tasks in Pear.", "Close all tasks about soup in Pear.", "Close all the soup tasks in Pear.",
+                      "Close all of Mira's tasks in Pear and Red Bicycle.", "Close all of my tasks in Pear.", "Close all tasks about soup in Pear.", "Close all the soup tasks in Pear.",
                       "Close this task and all of Mira's tasks in Pear.", "Close some of Mira's tasks.", "Close half of the tasks in Pear.", "Close most of the tasks in Pear.", "Close all of Mira's old tasks.",
                       "Close Mira's tasks in Pear, no wait, in Salt Mill.", "Close all of Mira's tasks in Pear. Actually, don't.", "Close all tasks in the footer workspace.",
                       "Close Mira's tasks in Pear and mark the ones in review as done."]:
@@ -85,6 +85,8 @@ class StatusWordsTest(unittest.TestCase):
             "Close this task, it's done.": {"to": "Closed", "tasks": ("this task",)},
             "Task 62 is done. Close it.": {"to": "Closed", "tasks": ("#62",)},
             "The soup recipe is done. Close that task.": {"to": "Closed", "tasks": ("soup recipe",), "spoken_of": True},
+            "Mira is finished in Pear. Close her tasks.": {"to": "Closed", "agent": "Mira", "project": "Pear"},
+            "Close all his tasks in Pear.": {"to": "Closed", "project": "Pear", "spoken_of": True},
             "That is done. Close task 62.": {"to": "Closed", "tasks": ("#62",)}})
         for words in ("Weather watcher has finished everything in Pear. Close all those tasks.", "Weather watcher is finished. Close all their tasks in Pear.", "Task 62 is done. Close all those tasks."):
             with self.subTest(words): self.assertTrue(W.understood(words, AGENTS, PROJECTS).rest)

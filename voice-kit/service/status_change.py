@@ -37,7 +37,7 @@ class StatusChange:
 
     async def know_names(self, r):
         """The first words of a conversation come before the names of the agents, and "whatever Mira still has" needs them."""
-        if not self.screen.now or "list_agents" not in self.offered or not S.asks(r.text): return
+        if not self.screen.now or "list_agents" not in self.offered or not S.may_ask(r.text): return
         try: await asyncio.wait_for(self.known.asked.wait(), NAMES_WAIT)
         except TimeoutError: self.note("names_late")
 

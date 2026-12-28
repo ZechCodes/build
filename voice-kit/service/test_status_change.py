@@ -87,6 +87,19 @@ class FirstThing(InAConversation):
         await self.ask("In Pear, close whatever Mira still has open.")
         self.assertEqual(self.sent(), [{"to": "Closed", "agent": "Mira", "status": "unfinished", "project": "Pear"}])
 
+    async def test_looser_words_wait_for_the_names_as_well(self):
+        self.takes = .1
+        await self.ask("Mira is finished in Pear. Close all her tasks.")
+        self.assertEqual(self.sent(), [{**OPEN, "to": "Closed", "agent": "Mira", "project": "Pear"}])
+
+    async def test_a_promise_after_looser_words_is_kept_back(self):
+        self.answers["list_agents"] = lambda given: None
+        self.helpers.replies["finished in Pear"] = "I'll close all three tasks in Pear."
+        self.helpers.replies["Nothing has been sent or changed"] = "Nothing was closed."
+        await self.ask("Mira is finished in Pear. Close all her tasks.")
+        self.assertEqual(self.sent(), [])
+        self.assertNotIn("I'll close all three tasks in Pear.", self.said())
+
     async def test_names_that_never_come_hold_nothing_up(self):
         self.answers["list_agents"] = lambda given: None
         await self.ask("Close task 62.")

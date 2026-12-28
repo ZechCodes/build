@@ -39,7 +39,7 @@ HAS_NOW = rf"{THAT}(?:(?:are|is|was|were) )?(?:(?:still|currently|now|sitting|pu
 NUMBERS = re.compile(r"(?:\b(?:tasks?|tickets?|issues?|numbers?|task number) |(?<!\S)#)#?(?P<all>\d+(?:(?: and| or)? #?\d+)*)(?![\w'])", re.I)
 ONLY_NUMBERS = re.compile(r"\W*#?(?P<all>\d+(?: and #?\d+)*)\W*", re.I)
 POINTS = re.compile(r"\b(?:this (?:task|one|ticket|issue)|the (?:open|current) (?:task|ticket|issue)|the (?:task|one) (?:i'm looking at|i have open|on (?:my|the) screen))(?![\w'])", re.I)
-SPOKEN_OF = re.compile(r"\b(?:(?:those|these|them|their|they|its|it)|that (?:task|one|ticket|issue))(?! (?:are|is))(?![\w'])", re.I)
+SPOKEN_OF = re.compile(r"\b(?:(?:those|these|them|their|they|its|it)|(?:his|her)(?= )|that (?:task|one|ticket|issue))(?! (?:are|is))(?![\w'])", re.I)
 MANY = re.compile(r"\b(?:tasks|tickets|issues|everything|anything|whatever|all|every|each|any|things)(?:'s)?(?![\w'])", re.I)
 ONE = re.compile(r"\b(?:task|ticket|issue)(?![\w'])", re.I)
 
@@ -210,6 +210,11 @@ def asks(words):
     line = in_line(words)
     found = not NOT_THAT.search(line) and as_asked(line)
     return bool(found) and (bool(ONE.search(line)) or not re.fullmatch(rf"(?:the |my )?(?:{NO_TITLE.pattern}|it|\S+)", found[1].strip(), re.I))
+
+
+def may_ask(words):
+    """Do they ask for it, or say it so loosely that only the names of the agents tell, as in "Mira is finished in Pear. Close all her tasks."?"""
+    return asks(words) or understood(words) is not None
 
 
 def asks_more(words):

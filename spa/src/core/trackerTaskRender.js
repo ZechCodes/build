@@ -146,7 +146,7 @@ const reviewMetadataHtml = (row, context) => {
   const verdict = reviewVerdictHtml(row.opinion, context.reviewSupport);
   const label = snapshotLabel(snapshotId, context.reviewSnapshots);
   const snapshot = label ? `<span>${label}</span>` : "";
-  if (context.opinionEvent && !row.anchor) return "";
+  if (context.opinionEvent && !row.anchor) return '<div class="task-review-comment-meta" hidden></div>';
   const place = reviewAnchorHtml(row, context);
   const empty = !snapshot && !verdict && !place;
   return `<div class="task-review-comment-meta"${empty ? " hidden" : ""}>${snapshot}${verdict}${advisoryReviewHtml(row, context)}${place}</div>`;
@@ -245,7 +245,7 @@ const timelineEntryParts = (row, context, previous) => {
   if (row.type === "answer") return [{ name: row.key, html: taskAnswerHtml(row, context) }];
   const unread = context.unreadFrom != null && context.unreadFrom === taskUnreadKey(row.key);
   const adjacentComment = !unread && previous?.type === "comment" ? previous.key : null;
-  const verdict = context.review && reviewVerdictHtml(row.opinion, context.reviewSupport);
+  const verdict = context.review?.mode === "pull_request" && reviewVerdictHtml(row.opinion, context.reviewSupport);
   const entry = timelineRowPart(row, { ...context, adjacentComment, opinionEvent: Boolean(verdict) });
   const parts = verdict ? [opinionPart(row, context, verdict, snapshotLabel(row.opinion.snapshot_id, context.reviewSnapshots)), entry] : [entry];
   if (!unread) return parts;

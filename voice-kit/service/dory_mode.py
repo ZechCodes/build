@@ -812,7 +812,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
         begun = time.monotonic()
         text = self.on_its_way(r) or await self.write_aside(r, more, begun)
-        if text != raw_text.readable(text): text = MOMENT
+        if text != raw_text.readable(text) or self.not_changing(text): text = MOMENT
         used = text.endswith(".") and not self.voice.busy and self.voice.ended_at < begun and not self.was_refused(r)  # A short answer may be over by now.
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
@@ -820,6 +820,10 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if not r.named_task and (text == self.last_aside or self.is_pretend(text)): text = MOMENT
         self.memory.aside = self.last_aside = text
         r.meanwhile = self.say(r, text)
+
+    def not_changing(self, text):
+        """Does it say that tasks are getting another status, though Build hasn't been asked for that?"""
+        return bool(PROMISE.search(text)) and not any(call.sent_as == "change_task_status" for call in self.on_screen())
 
     def was_refused(self, r):
         """Build didn't make the last change for this request, so there is nothing to announce."""

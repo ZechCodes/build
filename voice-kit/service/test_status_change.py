@@ -125,12 +125,20 @@ class FirstThing(InAConversation):
         self.assertNotIn("I'll close all three tasks in Pear.", self.said())
 
     async def test_a_promise_is_kept_back_whatever_the_user_said(self):
-        for number, untrue in enumerate(("I'll move Water the roses to the backlog.", "I moved Water the roses to the backlog.")):
+        for number, untrue in enumerate(("I'll move Water the roses to the backlog.", "I'm moving Water the roses to the backlog.", "I moved Water the roses to the backlog.")):
             self.helpers.replies[f"nobody has {number}"] = untrue
             self.helpers.replies["Nothing has been sent or changed"] = "Nothing was moved."
             await self.ask(f"The tasks here that nobody has {number} should all go in the backlog.")
             self.assertEqual((self.sent(), self.said()[-1]), ([], "Nothing was moved."))
             self.assertNotIn(untrue, self.said())
+
+    async def test_closing_is_only_announced_while_build_does_it(self):
+        self.answers["list_tasks"], self.helpers.says_aside, self.takes = {"rows": [], "total": 0}, "I'm closing the task in Pear.", .9
+        self.helpers.replies |= {"flour": 'search("task")', "Result of search": "Which task do you mean?"}
+        await self.ask("Mira is done with the flour. Close that task in Pear.")
+        self.assertEqual((self.sent(), self.said()), ([], ["One moment.", "Which task do you mean?"]))
+        await self.ask("Close task 62 in Pear.")
+        self.assertEqual((len(self.sent()), self.said()[2]), (1, "I'm closing the task in Pear."))
 
     async def test_names_that_never_come_hold_nothing_up(self):
         self.answers["list_agents"] = lambda given: None

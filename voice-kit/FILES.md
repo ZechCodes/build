@@ -46,7 +46,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/dory_mode.py` | moved, then changed |
 | `service/dory_words.py` | moved, then changed |
 | `service/doubt.py` | moved, unchanged |
-| `service/ears.py` | moved, unchanged |
+| `service/ears.py` | moved, then changed |
 | `service/echo.py` | moved, then changed |
 | `service/far.py` | moved, unchanged |
 | `service/gaps.py` | moved, unchanged |
@@ -78,7 +78,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/several.py` | moved, unchanged |
 | `service/speech.py` | moved, then changed |
 | `service/split_number.py` | moved, unchanged |
-| `service/stand_ins.py` | moved, unchanged |
+| `service/stand_ins.py` | moved, then changed |
 | `service/talk.py` | split out of `front.py` |
 | `service/tells.py` | moved, unchanged |
 | `service/test_build_side.py` | moved, then changed |
@@ -119,7 +119,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_unclear.py` | moved, unchanged |
 | `service/test_voice.py` | moved, then changed |
 | `service/test_which.py` | moved, then changed |
-| `service/test_who_has.py` | moved, unchanged |
+| `service/test_who_has.py` | moved, then changed |
 | `service/test_whom.py` | moved, then changed |
 | `service/test_withdrawal.py` | moved, unchanged |
 | `service/unclear.py` | moved, unchanged |

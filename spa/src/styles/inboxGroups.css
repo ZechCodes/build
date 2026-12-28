@@ -58,7 +58,7 @@
 /* One scroller: expanded groups read from the top, collapsed groups rest on
    the foot and stay in reach when the content above them overflows. In a list
    too short to show a row above them, they scroll with it instead. */
-#inbox-list:has(> .inbox-scroll) { position:relative; overflow:hidden; padding:0; gap:0; }
+#inbox-list:has(> .inbox-scroll) { position:relative; overflow:hidden; padding:0; gap:0; --bubble-size:17px; }
 .inbox-scroll { position:relative; box-sizing:border-box; flex:1 1 auto; min-height:0; height:100%;
   display:flex; flex-direction:column; overflow-y:auto; overflow-anchor:none; background:var(--inbox, var(--panel)); }
 .inbox-open { flex:none; display:flex; flex-direction:column; padding:8px 0 10px; }
@@ -69,7 +69,9 @@
 .inbox-anchored:empty { display:none; }
 .inbox-anchored > [data-inbox-group] { border-top:1px solid var(--line); }
 [data-inbox-group] { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
-  --bar-start:calc(10px + env(safe-area-inset-left, 0px)); --bar-end:10px; background:var(--inbox, var(--panel)); }
+  --bar-start:calc(10px + env(safe-area-inset-left, 0px)); --bar-end:10px; background:var(--inbox, var(--panel));
+  --row-padding:8px; --row-border:1px;
+  --bubble-end:calc(var(--bar-end) + var(--row-padding) + var(--row-border)); }
 .inbox-travelling { position:relative; z-index:3; }
 .conversation-banner, .conversation-notice { margin:0 10px 6px calc(10px + env(safe-area-inset-left, 0px));
   padding:8px 10px; border-radius:8px; font-size:12px; }
@@ -87,13 +89,14 @@
   padding-inline:calc(var(--bar-start) + 4px) 9px; }
 .conversation-heading b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:650; }
 .conversation-heading-label > .chat-head-device { flex:0 0 auto; max-inline-size:12em; }
-/* A project's count, or the bubble in its place, ends where the bubbles of its rows end. */
-[data-inbox-project] .conversation-heading-label { grid-column:1 / -1; padding-inline-end:calc(var(--bar-end) + 9px); }
+/* Counts centre on a row's round bubble. Wider marks (99+ or a folded
+   project's bubble) grow towards the label from the same right edge. */
+[data-inbox-project] .conversation-heading-label { grid-column:1 / -1; padding-inline-end:var(--bubble-end); }
 [data-inbox-project] .conversation-heading-bubble { margin-inline-start:auto; }
-[data-inbox-project] .conversation-group-count { flex:none; width:auto; margin-inline:auto 0; }
+[data-inbox-project] .conversation-group-count { flex:none; margin-inline:auto 0; }
 .inbox-open > [data-inbox-project]:not([hidden]) ~ [data-inbox-project] { margin-block-start:14px; }
-.conversation-group-count { grid-area:1 / 3; justify-self:end; width:calc(3ch + 2px); margin-inline-end:var(--bar-end);
-  text-align:end; pointer-events:none;
+.conversation-group-count { grid-area:1 / 3; justify-self:end; min-width:var(--bubble-size); margin-inline-end:var(--bubble-end);
+  text-align:center; pointer-events:none;
   font-size:11px; font-weight:500; color:var(--dim); font-variant-numeric:tabular-nums; }
 .conversation-mark-read { grid-area:1 / 2; margin-inline-end:4px; }
 .conversation-heading-label > svg { flex:none; height:14px; width:14px; color:var(--dim); }
@@ -104,7 +107,7 @@
 .conversation-mark-read svg { width:14px; height:14px; }
 .conversation-mark-read[aria-disabled=true] { opacity:.55; cursor:progress; }
 /* The heading's hover is painted by its section, in a row's shape and shade, so it lasts while the pointer is on the
-   buttons lying over the bar. It stands a little wider than the rows: the count ends where they do. */
+   buttons lying over the bar. It stands a little wider than the rows. */
 [data-inbox-group]::before { content:""; grid-area:1 / 1 / 2 / -1; align-self:stretch; pointer-events:none;
   margin:2px calc(var(--bar-end) - 6px) 2px calc(var(--bar-start) - 6px); border-radius:8px; }
 @media (hover:hover) {
@@ -123,7 +126,7 @@
 
 /* Rows: two compact lines. */
 .conversation-row [data-conversation-key] { display:grid; grid-template-columns:16px minmax(0,1fr) auto;
-  grid-template-rows:auto auto; gap:3px 8px; align-items:center; padding:7px 8px; border:1px solid transparent; }
+  grid-template-rows:auto auto; gap:3px 8px; align-items:center; padding:7px var(--row-padding); border:var(--row-border) solid transparent; }
 /* One hover paint: the shared pointer feedback's light inset shade would otherwise sit over this one. */
 .conversation-row:is(:hover, [data-actions-shown]) [data-conversation-key]:not([aria-current]) {
   background-color:var(--inbox-hover-shade, var(--hover)); box-shadow:none; }
@@ -180,8 +183,8 @@
 .conversation-row:has(.conversation-quiet > attention-pill[aria-hidden=true]) .conversation-name { grid-column:2; }
 .conversation-meta { grid-area:1 / 3; display:flex; align-items:center; gap:6px; }
 .conversation-count, .conversation-working { box-sizing:border-box; }
-.conversation-count { min-width:17px; height:17px; padding:0 5px; border-radius:9px; font-size:10.5px; font-weight:700;
-  line-height:17px; text-align:center; font-variant-numeric:tabular-nums;
+.conversation-count { min-width:var(--bubble-size); height:var(--bubble-size); padding:0 5px; border-radius:9px; font-size:10.5px; font-weight:700;
+  line-height:var(--bubble-size); text-align:center; font-variant-numeric:tabular-nums;
   background:var(--mint, var(--accent-fill)); color:var(--on-mint, var(--accent-ink)); }
 .conversation-heading-bubble { flex:none; display:flex; }
 .conversation-heading-bubble[hidden]:has(> attention-pill[aria-hidden=true]) { display:flex; }

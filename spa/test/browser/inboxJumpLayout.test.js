@@ -197,12 +197,15 @@ describe.each(VIEWPORTS)("on a $name", ({ name, ...viewport }) => {
   it.each(["light", "dark"])("tells a question from an unread in %s", (theme) => session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, { mobile, theme, unread: { "Build-2": 3 }, alerts: [asks("Notes-9")] });
     await names(page).toEqual(["Jump to next question below"]);
-    const colour = (locator) => locator.evaluate((bubble) => getComputedStyle(bubble).backgroundColor);
-    expect(await colour(jump(page).locator(".conversation-count"))).toBe(await colour(row(page, "Notes-9").locator(".conversation-count")));
+    const appearance = (locator) => locator.evaluate((bubble) => {
+      const { backgroundColor, width, height } = getComputedStyle(bubble);
+      return { backgroundColor, width, height };
+    });
+    expect(await appearance(jump(page).locator(".conversation-count"))).toEqual(await appearance(row(page, "Notes-9").locator(".conversation-count")));
     await captureLayout(page, `inbox-jump-${name}-${theme}-below.png`);
     await page.locator(".inbox-scroll").evaluate((scroll) => { scroll.scrollTop = 260; });
     await names(page).toEqual(["Jump to next unread above"]);
-    expect(await colour(jump(page).locator(".conversation-count"))).toBe(await colour(row(page, "Build-2").locator(".conversation-count")));
+    expect(await appearance(jump(page).locator(".conversation-count"))).toEqual(await appearance(row(page, "Build-2").locator(".conversation-count")));
     await captureLayout(page, `inbox-jump-${name}-${theme}-above.png`);
   }, viewport), 40_000);
 });

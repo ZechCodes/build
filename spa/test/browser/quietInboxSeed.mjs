@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { groupInboxBy } from "./inboxGrouping.mjs";
 import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
-export const quietInboxModules = { app: "src/appState.js", feed: "src/core/taskFeed.js", cache: "src/core/localCache.js",
+export const quietInboxModules = { layout: "src/core/layoutController.js", app: "src/appState.js", feed: "src/core/taskFeed.js", cache: "src/core/localCache.js",
   tracker: "src/core/trackerCache.js", rail: "src/core/inboxShell.js", theme: "src/core/theme.js",
   alerts: "src/core/alertCache.js", contexts: "src/core/deviceContexts.js" };
 const body = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];

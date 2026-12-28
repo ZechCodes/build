@@ -97,12 +97,13 @@ Project grouping uses the same disclosure bar and conversation rows. Each
 project stays in registration order within its device, and devices follow
 account order. Projects stay in one scrollable list when folded. Quiet
 conversations remain in their project beside active ones and sort by their
-last message, newest first. Each group shows its label then chevron, and a
-fixed count at the far right, visually capped at 99+. The actual count is
-available to screen readers. Mark all read appears immediately before the
-count on Unread. A collapsed project replaces its conversation count with
-a pill for open alerts and unread messages. A folded status heading keeps
-its conversation count beside the pill.
+last message, newest first. Each group shows its label then chevron. Its
+count centres on the round bubbles in the rows below. Wider bubbles and
+99+ grow left from the same right edge. Screen readers get the full count.
+Project buttons cover the count or bubble on hover or hold. Mark all read
+appears immediately before the count on Unread. A collapsed project replaces
+its conversation count with a pill for open alerts and unread messages.
+A folded status heading keeps its conversation count beside the pill.
 
 The + menu opens New Agent or New Task. Both flows use the filtered project
 when available and let the reader create a project. Agents default to the

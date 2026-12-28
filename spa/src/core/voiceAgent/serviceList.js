@@ -1,6 +1,6 @@
 import { App } from "../../appState.js";
 import { knownDeviceContext, captureDeviceGreeting } from "../deviceContexts.js";
-import { deleteCached, mergeCachedRecordsTogether, readCached } from "../localCache.js";
+import { deleteCached, mergeCachedRecordsTogether, readCached, subscribeCache } from "../localCache.js";
 import { isVoiceModelName } from "./descriptor.js";
 import { isVoiceServiceBinding, isVoiceServiceId, voiceServiceChoice } from "./serviceIdentity.js";
 import { migrateVoiceService } from "./settings.js";
@@ -51,6 +51,7 @@ export function forgetVoiceServices(account, deviceId) {
   void deleteCached([voiceServicesAddress(account.id, deviceId), orderAddress(account.id, deviceId)], { still }).catch(() => {});
 }
 
+const LIST_TIMEOUT_MS = 4000;
 const pullInFlight = new Map();
 const ownerOf = (account, deviceId) => JSON.stringify([account.id, deviceId]);
 
@@ -78,6 +79,41 @@ export async function refreshVoiceServices(account, deviceId, check = false) {
   }
 }
 
+/** Wait for an inventory of this Opening, including a concurrent Refresh. */
+export async function waitForVoiceServices(account, deviceId, { epoch, current }, signal, { fresh = false } = {}) {
+  const answer = Promise.withResolvers();
+  const stopped = AbortSignal.any([signal, AbortSignal.timeout(LIST_TIMEOUT_MS)]);
+  const noAnswer = () => answer.reject(new Error("voice_unanswered"));
+  const read = async () => {
+    const inventory = await readVoiceServices(account, deviceId);
+    if (!current()) throw new Error("scope_ended");
+    return currentInventory(inventory, epoch) ? inventory : null;
+  };
+  let unsubscribe;
+  stopped.addEventListener("abort", noAnswer, { once: true });
+  try {
+    stopped.throwIfAborted();
+    const previous = await Promise.race([read(), answer.promise]);
+    if (previous && !fresh) return previous;
+    const finish = async (confirmed) => {
+      const latest = await read();
+      if (latest && (confirmed || latest.revision !== previous?.revision)) answer.resolve(latest);
+    };
+    const checkCache = () => { void finish(false).catch(answer.reject); };
+    unsubscribe = subscribeCache(voiceServicesAddress(account.id, deviceId), checkCache);
+    checkCache();
+    void refreshVoiceServices(account, deviceId).then(finish, checkCache).catch(answer.reject);
+    return await answer.promise;
+  } finally {
+    unsubscribe?.();
+    stopped.removeEventListener("abort", noAnswer);
+  }
+}
+
+function currentInventory(inventory, epoch) {
+  return inventory?.registry && inventory.selectable && inventory.bridge_epoch === epoch && Array.isArray(inventory.services);
+}
+
 async function pullVoiceServices({ account, deviceId, session, support, current }, check) {
   const order = orderAddress(account.id, deviceId);
   const inventory = voiceServicesAddress(account.id, deviceId);
@@ -98,11 +134,12 @@ async function pullVoiceServices({ account, deviceId, session, support, current 
     ...snapshot, registry: true, selectable: true, tools: support.tools === true, announcements: support.announcements === true,
   }, current);
   if (accepted) await migrateListedLegacy(account, deviceId, snapshot.services, current);
+  return accepted;
 }
 
 async function queryServices(session, check, current) {
   const epoch = session.bridgeEpoch?.current()?.bridge_epoch;
-  const value = await session.call("voice.services.list", { check }, { timeoutMs: 4000,
+  const value = await session.call("voice.services.list", { check }, { timeoutMs: LIST_TIMEOUT_MS,
     assertCurrent: () => { if (!current()) throw new Error("scope_ended"); } });
   return voiceServicesSnapshot(value, epoch);
 }

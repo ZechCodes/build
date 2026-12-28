@@ -6,6 +6,8 @@ import { App } from "../src/appState.js";
 import { voiceOpeningSupport, voicePeerSupport } from "../src/core/voiceAgent/descriptor.js";
 import { readVoiceServices, refreshVoiceServices, voiceServicesSnapshot } from "../src/core/voiceAgent/serviceList.js";
 
+import { readVoiceSettings, saveVoiceSettings } from "../src/core/voiceAgent/settings.js";
+
 const wire = vi.hoisted(() => ({ context: null }));
 vi.mock("../src/core/deviceContexts.js", () => ({
   knownDeviceContext: () => wire.context,
@@ -95,4 +97,22 @@ it("distinguishes a first failed query from a successful empty list", async () =
   expect(await readVoiceServices(owner, device)).toMatchObject({ registry: true, services: null });
   await refreshVoiceServices(owner, device);
   expect(await readVoiceServices(owner, device)).toMatchObject({ registry: true, services: [] });
+});
+
+it("keeps the legacy choice on old desktop IPC and migrates it on compatible IPC", async () => {
+  const owner = account();
+  const model = result.services.find(({ id }) => id === "legacy").name;
+  const provider = { model, deviceId: device };
+  await saveVoiceSettings(owner, { provider, selectService: true });
+  await saveVoiceSettings(owner, { enabled: true, permissions: { message: "always" } });
+  const call = vi.fn().mockResolvedValue(result);
+  greet(call, { services: true, controls: 2, boundSelection: false, model });
+  await refreshVoiceServices(owner, device);
+  expect(call).not.toHaveBeenCalled();
+  expect(await readVoiceSettings(owner)).toMatchObject({ provider, enabled: true });
+  greet(call, { services: true, controls: 2, boundSelection: true, model });
+  await refreshVoiceServices(owner, device);
+  expect(call).toHaveBeenCalledOnce();
+  expect(await readVoiceSettings(owner)).toMatchObject({ provider: { ...provider, serviceId: "legacy" },
+    enabled: true, permissions: { message: "always" } });
 });

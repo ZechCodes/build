@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import contract from "../../fixtures/api/voice/services.json";
 import { updateUiState } from "../src/core/localUiState.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
+import { VOICE_PERMISSION_ROWS } from "../src/core/voiceAgent/permissionRows.js";
 import { sameVoiceProvider } from "../src/core/voiceAgent/serviceIdentity.js";
 import { readUiRecord } from "../src/core/localUiStore.js";
 import { migrateVoiceService, readVoiceSettings, saveVoiceSettings, voiceSettingsAddress } from "../src/core/voiceAgent/settings.js";
@@ -72,4 +73,23 @@ it("an old session cannot use the next service's grants after a switch", async (
   await select;
   await saveVoiceSettings(owner, { target: lab, enabled: true, permissions: { message: "always" } });
   expect((await policy.dispatch("send_instruction", () => { throw Error("stale policy ran"); })).status).toBe("denied");
+});
+
+it.each([false, true])("migrates an unbound v2 choice with its complete policy (previous legacy record: %s)", async (previousLegacy) => {
+  const owner = account();
+  if (previousLegacy) {
+    await saveVoiceSettings(owner, { provider: migration.provider, enabled: true });
+    await saveVoiceSettings(owner, { provider: { ...migration.provider, deviceId: "older-second-device" }, selectService: true });
+  }
+  await saveVoiceSettings(owner, { provider: migration.provider, selectService: true });
+  const permissions = Object.fromEntries(VOICE_PERMISSION_ROWS.map(({ key }) => [key, "always"]));
+  await saveVoiceSettings(owner, { target: migration.provider, enabled: true, shareAcrossDevices: true,
+    permissions, announcements: { review: "off" } });
+  const before = await readVoiceSettings(owner);
+  expect(before).toMatchObject({ version: 2, enabled: true, provider: migration.provider, permissions });
+  expect(await migrateVoiceService(owner, { ...legacy, deviceId: "another-device" })).toBe(false);
+  expect(await migrateVoiceService(owner, { ...legacy, model: "Another model" })).toBe(false);
+  expect(await migrateVoiceService(owner, legacy)).toBe(true);
+  expect(await readVoiceSettings(owner)).toMatchObject({ provider: legacy, enabled: before.enabled,
+    shareAcrossDevices: before.shareAcrossDevices, permissions: before.permissions, announcements: before.announcements });
 });

@@ -923,7 +923,7 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
-  "core/voiceAgent/browserAccess.js": ["899fb4fb", "26a212f3", "919a4421", "39eeae86", "355ed0a6", "a617c5ba", "a861e96c", "27da44de"],
+  "core/voiceAgent/browserAccess.js": ["22f1d454", "5089d35a", "78da5dcb", "9960eb42", "f98d29e1", "ef95022b", "0a008231", "37643d3e"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
@@ -963,7 +963,7 @@ const sourceFingerprintParts = {
   // #1976: hears that the results of a reply were too long; no method.
   // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
   // #2043 reads the bound service registry on the current greeted session.
-  "core/voiceAgent/serviceList.js": ["0e87dba5", "aba00ce9", "ebbc954a", "742a8cbe", "7dcad111", "843fbbef", "83c0b5a5", "9d878021"],
+  "core/voiceAgent/serviceList.js": ["9c6d8ee2", "4e753af4", "14d71f4f", "05d1d216", "1736a1b8", "e424daf0", "60a8b7db", "55b432c9"],
   "core/voiceAgent/toolFrames.js": ["888c5525", "18407414", "ee14f30b", "57d1bb3d", "72d89943", "0b4b2352", "60f1eb94", "93cd3675"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
   // #1895: a takeover close code gets its own reason; the ticket resource is unchanged.

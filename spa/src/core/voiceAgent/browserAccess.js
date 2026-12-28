@@ -41,7 +41,7 @@ export function createBrowserVoiceAccess({
   origin, callerOrigin, createWebSocket, deviceId, opening, active, check, json, now,
 }) {
   let voice;
-  let retired = false;
+  const retired = new Set();
   let url;
   const eligible = () => {
     if (url === undefined) {
@@ -50,21 +50,26 @@ export function createBrowserVoiceAccess({
     return Boolean(url);
   };
   const retire = () => voice?.abort(httpFailure("scope_ended"));
-  const current = (held) => voiceProofBrowser() && active() && !retired
-    && held === opening() && Boolean(voiceOpeningSupport(held)) && eligible();
+  const current = (held, bound) => {
+    const support = voiceOpeningSupport(held);
+    if (!voiceProofBrowser() || !active() || held !== opening() || !support || !eligible()) return false;
+    const offered = support.services === true;
+    return bound === undefined ? !retired.has(offered) : !retired.has(bound) && (bound || !offered);
+  };
 
   async function open(held, options) {
     check();
     options.signal?.throwIfAborted();
-    if (deviceId !== options.deviceId || !current(held)) throw httpFailure("voice_unavailable");
+    const bound = Boolean(options.selection);
+    if (deviceId !== options.deviceId || !current(held, bound)) throw httpFailure("voice_unavailable");
     if (voice) throw httpFailure("busy");
     const attempt = new AbortController();
-    attempt.bound = Boolean(options.selection);
+    attempt.bound = bound;
     voice = attempt;
     const signal = options.signal ? AbortSignal.any([attempt.signal, options.signal]) : attempt.signal;
     const release = () => { if (voice === attempt) voice = null; };
     signal.addEventListener("abort", release, { once: true });
-    const isCurrent = () => voice === attempt && current(held) && (options.isCurrent?.() ?? true);
+    const isCurrent = () => voice === attempt && current(held, bound) && (options.isCurrent?.() ?? true);
     try {
       return await dial(held, options, { signal, isCurrent, release });
     } catch (error) {
@@ -97,10 +102,13 @@ export function createBrowserVoiceAccess({
   function renew(renewed) {
     const held = opening();
     const initial = voiceOpeningSupport(held);
-    if (!initial || sameVoiceSupport(voiceOpeningSupport(renewed), initial, voice?.bound)
-      && renewed.greeting.bridge_epoch === held.greeting.bridge_epoch) return;
-    retired = true;
-    retire();
+    if (!initial) return;
+    const next = voiceOpeningSupport(renewed);
+    const sameProcess = renewed.greeting.bridge_epoch === held.greeting.bridge_epoch;
+    for (const bound of [false, true]) {
+      if (!sameProcess || !sameVoiceSupport(next, initial, bound)) retired.add(bound);
+    }
+    if (voice && retired.has(voice.bound)) retire();
   }
 
   return { current, open, retire, renew };

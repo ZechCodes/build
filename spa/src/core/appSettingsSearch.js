@@ -21,7 +21,7 @@ const SETTINGS = [
   setting("diagnostics", "Build version", "#buildversioncopy", "sha release about"),
   setting("diagnostics", "Local cache", null, "storage indexeddb offline"),
   setting("voice-agent", "Voice agent", "#voice-agent-enabled", "microphone speech duplex experimental"),
-  setting("voice-agent", "Voice computer and service", "#voice-agent-device", "inference device voice model provider"),
+  setting("voice-agent", "Voice device and service", "#voice-agent-device", "inference device voice model provider"),
   setting("voice-agent", "Voice permissions", "#voice-agent-permissions", "always ask never approval"),
   setting("transcription", "Turn recordings into text", "#transcription-mode", "voice dictation speech microphone audio when always off"),
   setting("transcription", "Transcription device", "#transcription-device", "speech to text machine where recording goes"),

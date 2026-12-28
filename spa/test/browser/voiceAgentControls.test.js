@@ -475,7 +475,7 @@ it("lifts the phone footer above an overlay keyboard and makes it inert behind s
 
 const ACCOUNT = "11111111-1111-4111-8111-111111111111";
 
-async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting, replies = {} } = {}) {
+async function mountRuntimeFixture({ kind = "http", hello, permissions, capabilities, greeting, replies = {}, registry = false, holdMic = false, desktopLegacy = false, shareAcrossDevices = false, cached = false, refusal } = {}) {
   const { app, cache, controller, contexts, events, http, preference, runtime, settingsAccount, toolbar, toolFrames, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = kind === "http"
@@ -486,7 +486,9 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   app.App.selectedDeviceId = "other-device";
   await cache.writeCached(cache.DEVICES_ADDRESS, listing);
   const support = { adapter: "edgeinstant", model: "Fixture voice", controls: 2 };
-  let offered = support;
+  let offered = registry ? { ...support, services: true, ...(desktopLegacy && { boundSelection: false }) } : support;
+  const list = Promise.withResolvers();
+  const mic = Promise.withResolvers();
   await cache.writeCached({ deviceId, entityId: "", kind: "voice-provider" }, support);
   const stats = { grants: 0, openings: 0, closed: 0, pcm: 0, rejected: 0 };
   let syntheticAudio;
@@ -498,6 +500,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   const called = [];
   navigator.mediaDevices.getUserMedia = async () => {
     stats.grants++;
+    if (holdMic) await mic.promise;
     syntheticAudio = new AudioContext();
     const tone = syntheticAudio.createOscillator();
     const destination = syntheticAudio.createMediaStreamDestination();
@@ -507,6 +510,10 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
     return destination.stream;
   };
   const epoch = { bridge_epoch: greeting?.bridge_epoch ?? "voice-fixture-epoch" };
+  const legacy = { id: "legacy", name: support.model, binding: "00000000-0000-4000-8000-000000002043",
+    adapter: "edgeinstant", transport_kind: "socket", state: "unchecked" };
+  const snapshot = (registrationError) => ({ ...epoch, revision: registrationError ? 2 : 1,
+    registration_error: registrationError, services: registrationError ? [] : [legacy] });
   const reached = () => kind === "http"
     ? { transport: kind, transportSelectionKey: http.deviceTransportFor(deviceId).key, transportHostname: "voice.example.test" }
     : {};
@@ -514,6 +521,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
     deviceId, ...reached(), close() {},
     async call(method, params) {
       called.push({ method, params });
+      if (method === "voice.services.list") return list.promise;
       if (method === "tasks.file") return { receipt_incarnation: "voice-fixture-store", task: null };
       return replies[method] ?? {};
     },
@@ -522,6 +530,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       providerTools = options;
       frames = toolFrames.createToolFrames({ ...options, live: () => true });
       stats.openings++;
+      if (refusal) throw new Error(refusal);
       return {
         setInputGate(open) { gateOpen = open; return true; },
         sendAudio(_pcm, current) {
@@ -546,8 +555,14 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   voice.mountVoiceControls(controller.voiceController);
   runtime.mountVoiceRuntime();
   const account = settingsAccount.captureSettingsAccount();
-  await preference.saveVoiceSettings(account, {
-    enabled: true, provider: { deviceId, model: support.model }, permissions: { lookup: "always", message: "never", ...permissions },
+  const provider = { deviceId, model: support.model };
+  if (cached) {
+    await cache.writeCached({ deviceId, entityId: account.id, kind: "voice-services" },
+      { ...snapshot(false), registry: true, selectable: true });
+    await preference.saveVoiceSettings(account, { provider: { ...provider, serviceId: legacy.id, binding: legacy.binding } });
+  }
+  await preference.saveVoiceSettings(account, { enabled: true, shareAcrossDevices,
+    ...(!cached && { provider }), permissions: { lookup: "always", message: "never", ...permissions },
   });
   window.__voiceRuntimeEvidence = {
     async reconnect({ voice: hasVoice }) {
@@ -564,7 +579,23 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       } });
       return Boolean(contexts.captureDeviceGreeting(context));
     },
-    stats, announced, called, trackState: () => track?.readyState, state: controller.voiceController.state,
+    stats, announced, called,
+    releaseMic: mic.resolve,
+    async saveDuringStart(change, pending) {
+      const transaction = IDBDatabase.prototype.transaction;
+      if (pending) IDBDatabase.prototype.transaction = function (names, mode, ...args) {
+        if (this.name !== "build-ui" || mode !== "readwrite") return transaction.call(this, names, mode, ...args);
+        IDBDatabase.prototype.transaction = transaction;
+        // Suspend this write before it reaches IndexedDB so reads still see the old policy.
+        const held = { objectStore: () => ({ get: () => ({}) }) };
+        window.__voiceRuntimeEvidence.finishSave = () => held.oncomplete();
+        return held;
+      };
+      return preference.saveVoiceSettings(account, change);
+    },
+    select: () => providerTools?.selection,
+    finishList({ registrationError = false } = {}) { list.resolve(snapshot(registrationError)); },
+    trackState: () => track?.readyState, state: controller.voiceController.state,
     disable: () => preference.saveVoiceSettings(account, { enabled: false }),
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
     offered: () => providerTools.tools.map(({ name }) => name),
@@ -634,6 +665,97 @@ it.each([
     });
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);
+
+it.each(["ready", "unreadable", "silent"])("waits for the first registry list before microphone access (%s)", async (outcome) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { registry: true });
+    await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.called.some(({ method }) => method === "voice.services.list"));
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats)).toMatchObject({ grants: 0, openings: 0 });
+    if (outcome !== "silent") await page.evaluate((registrationError) =>
+      window.__voiceRuntimeEvidence.finishList({ registrationError }), outcome === "unreadable");
+    await page.waitForFunction(() => {
+      const { connection, error } = window.__voiceRuntimeEvidence.state();
+      return connection === "live" || error;
+    });
+    const answer = await page.evaluate(() => ({
+      ...window.__voiceRuntimeEvidence.state(), stats: window.__voiceRuntimeEvidence.stats, selection: window.__voiceRuntimeEvidence.select(),
+    }));
+    if (outcome === "ready") {
+      expect(answer).toMatchObject({ connection: "live", stats: { grants: 1, openings: 1 }, selection: { serviceId: "legacy" } });
+    } else {
+      expect(answer).toMatchObject({ error: outcome === "silent" ? "voice_unanswered" : "voice_settings_unreadable",
+        stats: { grants: 0, openings: 0 } });
+    }
+  }, { width: 1280, height: 812 });
+}, 30_000);
+
+it.each(["service_gone", "destination_changed"])("explains newly unreadable registrations after %s", async (refusal) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { registry: true, cached: true, refusal });
+    await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => {
+      const fixture = window.__voiceRuntimeEvidence;
+      return fixture.state().error || fixture.called.some(({ method }) => method === "voice.services.list");
+    });
+    const waiting = await page.evaluate(() => ({ state: window.__voiceRuntimeEvidence.state(),
+      track: window.__voiceRuntimeEvidence.trackState() }));
+    expect(waiting).toMatchObject({ track: "ended", state: { error: null } });
+    await page.evaluate(() => window.__voiceRuntimeEvidence.finishList({ registrationError: true }));
+    await expect.poll(() => page.evaluate(() => window.__voiceRuntimeEvidence.state().error)).toBe("voice_settings_unreadable");
+  }, { width: 1280, height: 812 });
+}, 30_000);
+
+it("starts the legacy service from an older desktop Opening without asking for a list", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { registry: true, desktopLegacy: true });
+    await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.state().connection === "live");
+    const evidence = await page.evaluate(() => ({ ...window.__voiceRuntimeEvidence.stats,
+      selection: window.__voiceRuntimeEvidence.select(), called: window.__voiceRuntimeEvidence.called }));
+    expect(evidence).toMatchObject({ grants: 1, openings: 1, selection: null });
+    expect(evidence.called).not.toContainEqual(expect.objectContaining({ method: "voice.services.list" }));
+  }, { width: 1280, height: 812 });
+}, 30_000);
+
+it.each(["updates", "permissions", "sharing"])("checks permissions during Start without waiting on spoken updates (%s)", async (edit) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { holdMic: true, shareAcrossDevices: true });
+    await page.locator("#voice-desktop").getByRole("button", { name: "Start voice" }).click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.grants === 1);
+    if (edit !== "updates") {
+      const change = edit === "permissions" ? { permissions: { lookup: "never" } } : { shareAcrossDevices: false };
+      await page.evaluate((change) => window.__voiceRuntimeEvidence.saveDuringStart(change), change);
+    } else {
+      await page.evaluate(() => { void window.__voiceRuntimeEvidence.saveDuringStart({ announcements: { review: "off" } }, true); });
+      await page.waitForFunction(() => window.__voiceRuntimeEvidence.finishSave);
+    }
+    await page.evaluate(() => window.__voiceRuntimeEvidence.releaseMic());
+    await page.waitForFunction(() => {
+      const { connection, error } = window.__voiceRuntimeEvidence.state();
+      return connection === "live" || error;
+    });
+    const answer = await page.evaluate(() => ({ ...window.__voiceRuntimeEvidence.state(), stats: window.__voiceRuntimeEvidence.stats }));
+    if (edit !== "updates") expect(answer).toMatchObject({ error: "destination_changed", stats: { openings: 0 } });
+    else {
+      expect(answer).toMatchObject({ connection: "live", stats: { openings: 1 } });
+      expect(await page.evaluate(() => window.__voiceRuntimeEvidence.offered())).toContain("list_devices");
+      await page.evaluate(() => window.__voiceRuntimeEvidence.finishSave());
+    }
+  }, { width: 1280, height: 812 });
+}, 30_000);
 
 it("keeps the Start dialog through a reconnect that still offers voice, and closes it when none is offered", async () => {
   await session.withPage(async ({ page, basePath }) => {

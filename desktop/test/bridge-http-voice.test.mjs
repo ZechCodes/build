@@ -614,3 +614,25 @@ test("a registry-only Opening refuses omitted and incomplete service identities 
   assert.equal((await open(attempt, { service_id: "desk" })).error?.code, "invalid_params");
   assert.equal(remote.requests.length, 0);
 });
+
+test("idle renewal keeps registered voice after the legacy model is renamed", { timeout: 5000 }, async (t) => {
+  const nextRefresh = controlRefreshTimer(t);
+  const patch = Promise.withResolvers();
+  const opening = (model) => voiceOpening(({ greeting, transport }) => {
+    greeting.voice.model = model;
+    greeting.capabilities.push("voice.services.list", "voice.services.v1");
+    if (!transport.operation_ids.includes("voice_services_list")) transport.operation_ids.push("voice_services_list");
+  });
+  const remote = await peer(t, { respond(response, request) {
+    if (request.method === "PATCH") patch.resolve(response);
+    else answerTickets(response, request);
+  } });
+  const h = await desktop(t, remote, { opening: () => opening("Original"),
+    mints: [{ access_token: bearer, expires_at: Math.floor(Date.now() / 1000) + 50 }, { access_token: rotatedBearer }] });
+  (await nextRefresh())();
+  json(await patch.promise, 200, opening("Renamed"));
+  await nextRefresh();
+  assert.equal((await h.open()).error?.code, "voice_unavailable");
+  const { service_id, binding } = serviceContract.start.ticket;
+  assert.equal((await h.open(secondAttempt, { service_id, binding })).ok, true);
+});

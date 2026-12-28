@@ -17,7 +17,7 @@ and shows no voice controls outside App settings.
   which can read the audio and everything else on that connection. Build does not save the audio.
 - **Other programs on the machine.** Any program on this machine, including your coding agents, can
   use the voice model or block it. A malicious one could pose as the model and hear you. Only use
-  voice on a machine where you trust everything that runs. A [private socket](#keep-other-accounts-out)
+  voice on a device where you trust everything that runs. A [private socket](#keep-other-accounts-out)
   keeps out other accounts and websites, but not your own programs.
 - **Hardware.** An NVIDIA GPU with about 9 GB of free memory. The model took 5 to 6 GB in most of
   our tests and 8.6 GB at its highest.
@@ -149,7 +149,7 @@ a line such as `Environment=PATH=/usr/local/cuda/bin:/usr/bin:/bin` under `[Serv
 
    If you work on Build itself and run the dev bridge, its file is
    `~/.local/state/build-dev/voice.json` and its service is `build-bridge-dev.service`.
-3. In Build, open **App settings → Voice agent** and choose the **Computer** and **Service**. A
+3. In Build, open **App settings → Voice agent** and choose the **Device** and **Service**. A
    device's service list shows its last known readiness, including when the device is offline.
 4. Review **Permissions** on the same page. Each service keeps its own choices. Use **Copy
    permissions from** if you want to reuse another service's choices. **Always** acts without asking, **Ask** shows you a preview

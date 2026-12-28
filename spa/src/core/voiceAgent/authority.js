@@ -11,16 +11,24 @@ const BEHIND = Object.freeze({ app: "app_behind", bridge: "voice_unavailable" })
  * have the current account's supported and greeted connection in hand. What is
  * missing is thrown: a device that has not answered is not an old bridge. */
 export function captureVoiceAuthority(deviceId, destination) {
+  const opening = captureVoiceOpening(deviceId, destination);
+  return { current: opening.current, support: opening.support, open: opening.admit(destination) };
+}
+
+export function captureVoiceOpening(deviceId, destination) {
   const context = contextFor(deviceId);
   requireAnswer(context);
   const { adapter, session } = context;
   const greeting = captureDeviceGreeting(context);
   const support = session.voiceSupport?.();
   if (!greeting || support?.controls !== 2) throw new Error("voice_unavailable");
-  const selection = selectionFor(session, support, destination);
+  if (!matchesDestination(session, destination)) throw new Error("destination_changed");
   const current = () => greeting.current() && context.accountActive() && context.adapter === adapter
     && session.voiceSupport() === support && providerStillPaired(deviceId, destination.transportKey);
-  return { current, support, open: (options) => openVoice(context, session, current, { ...options, selection }) };
+  return { current, support, epoch: greeting.epoch, admit: (selected) => {
+    const selection = selectionFor(session, support, selected);
+    return (options) => openVoice(context, session, current, { ...options, selection });
+  } };
 }
 
 function requireAnswer(context) {

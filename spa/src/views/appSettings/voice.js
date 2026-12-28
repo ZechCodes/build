@@ -13,23 +13,28 @@ import { readVoiceSettings, saveVoiceSettings, watchVoiceSettings } from "../../
 
 const permissionId = (key) => `voice-permission-${key}`;
 const updateId = (key) => `voice-update-${key}`;
+const writeStatus = (id) => `<p class="voice-settings-status" id="${id}-status" role="status"></p>`;
 const choiceRow = (id, label, choices) => `
   <div class="voice-permission-row">
     <label for="${id}">${label}</label>
-    <select id="${id}">${Object.entries(choices)
+    <select id="${id}" aria-describedby="${id}-status">${Object.entries(choices)
       .map(([value, text]) => `<option value="${value}">${text}</option>`).join("")}</select>
+    ${writeStatus(id)}
   </div>`;
 
 const form = `
   <div class="voice-settings">
+    <p class="voice-settings-status" id="voice-agent-settings-status" role="status"></p>
     <fieldset disabled>
       <section class="panel">
-        <p id="voice-agent-licence-note" class="settings-intro">The voice model isn't part of Build. You install it on your own machine. The original EdgeIn model allows noncommercial use only.</p>
+        <p id="voice-agent-licence-note" class="settings-intro">The voice model isn't part of Build. You install it on your own device. The original EdgeIn model allows noncommercial use only.</p>
         <label class="voice-settings-toggle">
-          <input id="voice-agent-enabled" type="checkbox" aria-describedby="voice-agent-licence-note voice-agent-reliability-note voice-agent-trust-note voice-agent-mic-note voice-agent-disclosure"> Enable experimental voice
+          <input id="voice-agent-enabled" type="checkbox" aria-describedby="voice-agent-enable-reason voice-agent-enabled-status voice-agent-licence-note voice-agent-reliability-note voice-agent-trust-note voice-agent-mic-note voice-agent-disclosure"> Enable experimental voice
         </label>
+        <p id="voice-agent-enable-reason" class="settings-intro"></p>
+        ${writeStatus("voice-agent-enabled")}
         <p id="voice-agent-reliability-note" class="settings-intro">Voice is experimental. It often mishears and sometimes acts on the wrong thing, so keep actions that change something on Ask.</p>
-        <p id="voice-agent-trust-note" class="settings-intro">Programs on the model's machine, including your coding agents, can use or block the voice model. A malicious one could pose as it and hear you.</p>
+        <p id="voice-agent-trust-note" class="settings-intro">Programs on the model's device, including your coding agents, can use or block the voice model. A malicious one could pose as it and hear you.</p>
         <p id="voice-agent-mic-note" class="settings-intro">A slow microphone, such as many Bluetooth microphones, can send the last moment of a mute.</p>
         <p id="voice-agent-disclosure" class="settings-intro">Once you press Start, the service hears your speech. It can receive Build details and ask to run actions under the permissions below. On hosted HTTPS, Cloudflare can read the audio.</p>
         <p class="settings-intro" data-browser-unsupported hidden>Voice requires a supported Chromium browser and HTTPS connection.</p>
@@ -38,23 +43,25 @@ const form = `
         <div class="voice-settings-heading"><h2>Voice service</h2><button class="btn" id="voice-agent-refresh" type="button">Refresh</button></div>
         <div class="voice-settings-provider">
           <div class="field">
-            <label for="voice-agent-device">Computer</label>
+            <label for="voice-agent-device">Device</label>
             <select id="voice-agent-device" aria-describedby="voice-agent-provider-note"></select>
           </div>
           <div class="field">
             <label for="voice-agent-model">Service</label>
-            <select id="voice-agent-model" aria-describedby="voice-agent-readiness voice-agent-provider-note"></select>
+            <select id="voice-agent-model" aria-describedby="voice-agent-readiness voice-agent-provider-note voice-agent-model-status"></select>
+            ${writeStatus("voice-agent-model")}
           </div>
         </div>
         <p id="voice-agent-readiness" class="settings-intro voice-settings-readiness"></p>
         <p id="voice-agent-provider-note" class="settings-intro"></p>
-        <p class="settings-intro" id="voice-agent-install" hidden><a href="https://github.com/ZechCodes/build/blob/dev/docs/voice-agent.md">Install or register on this computer</a></p>
-        <p class="settings-intro" id="voice-agent-registration" hidden>Some registrations could not be read. Check the voice service files on this computer.</p>
+        <p class="settings-intro" id="voice-agent-install" hidden><a href="https://github.com/ZechCodes/build/blob/dev/docs/voice-agent.md">Install or register on this device</a></p>
+        <p class="settings-intro" id="voice-agent-registration" hidden>Some voice settings on this device could not be read. Check the registration files, their permissions and the bridge log.</p>
         <p class="settings-intro" id="voice-agent-access"></p>
         <p class="settings-intro" id="voice-agent-features"></p>
         <label class="voice-settings-toggle">
-          <input id="voice-agent-share" type="checkbox" aria-describedby="voice-agent-share-note"> Share Build context from other devices
+          <input id="voice-agent-share" type="checkbox" aria-describedby="voice-agent-share-note voice-agent-share-status"> Share Build context from other devices
         </label>
+        ${writeStatus("voice-agent-share")}
         <p id="voice-agent-share-note" class="settings-intro">The inference device can receive task and conversation details from your other paired devices when the voice agent looks them up.</p>
       </section>
       <section class="panel">
@@ -63,7 +70,8 @@ const form = `
         <p class="settings-intro">With Always, instructions in task or chat text could trigger an action, including sending a command to a coding agent.</p>
         <div class="voice-settings-copy" hidden>
           <div class="field"><label for="voice-agent-copy-from">Copy permissions from</label><select id="voice-agent-copy-from"></select></div>
-          <button class="btn" id="voice-agent-copy" type="button">Copy permissions</button>
+          <button class="btn" id="voice-agent-copy" type="button" aria-describedby="voice-agent-copy-status">Copy permissions</button>
+          ${writeStatus("voice-agent-copy")}
         </div>
         ${VOICE_PERMISSION_ROWS.map(({ key, label }) => choiceRow(permissionId(key), label, VOICE_PERMISSION_CHOICES)).join("")}
       </section>
@@ -72,7 +80,6 @@ const form = `
         <p class="settings-intro">While voice is running, Build speaks a short summary of new work and shows the same words. It waits until nobody is talking, and stays silent during Hold and push to talk. Approval requests also covers questions agents ask you.</p>
         ${SPOKEN_UPDATE_ROWS.map(({ key, label }) => choiceRow(updateId(key), label, SPOKEN_UPDATE_CHOICES)).join("")}
       </section>
-      <p class="settings-intro" role="status"></p>
     </fieldset>
   </div>`;
 
@@ -80,6 +87,7 @@ function readForm(root) {
   return {
     fieldset: root.querySelector("fieldset"),
     enabled: root.querySelector("#voice-agent-enabled"),
+    enableReason: root.querySelector("#voice-agent-enable-reason"),
     share: root.querySelector("#voice-agent-share"),
     device: root.querySelector("#voice-agent-device"),
     model: root.querySelector("#voice-agent-model"),
@@ -92,7 +100,7 @@ function readForm(root) {
     refresh: root.querySelector("#voice-agent-refresh"),
     copyFrom: root.querySelector("#voice-agent-copy-from"),
     copy: root.querySelector("#voice-agent-copy"),
-    status: root.querySelector("[role=status]"),
+    status: root.querySelector("#voice-agent-settings-status"),
     rows: VOICE_PERMISSION_ROWS.map((row) => ({ ...row, select: root.querySelector(`#${permissionId(row.key)}`) })),
     updates: SPOKEN_UPDATE_ROWS.map(({ key }) => ({ key, select: root.querySelector(`#${updateId(key)}`) })),
   };
@@ -101,6 +109,13 @@ function readForm(root) {
 function settingsForm(root, { active, read, save, refresh }) {
   const controls = readForm(root);
   const pending = new Map();
+  const statusIds = new Map([
+    ["enabled", controls.enabled.id], ["shareAcrossDevices", controls.share.id],
+    ["provider", controls.model.id], ["copy", controls.copy.id],
+    ...controls.rows.map(({ key, select }) => [key, select.id]),
+    ...controls.updates.map(({ select }) => [select.id, select.id]),
+  ]);
+  const statusFor = (key) => root.querySelector(`#${statusIds.get(key)}-status`);
   let saved;
   let inventories = new Map();
   let browsing;
@@ -112,10 +127,11 @@ function settingsForm(root, { active, read, save, refresh }) {
   function paint() {
     const provider = valueFor("provider", saved?.provider);
     const deviceId = browsing ?? provider?.deviceId ?? "";
-    const { rows, canEnable } = paintVoicePicker(controls, { devices: App.devices, deviceId, provider, inventories });
+    const { rows, canEnable, note } = paintVoicePicker(controls, { devices: App.devices, deviceId, provider, inventories });
     choices = rows;
     const editingService = Boolean(provider && deviceId === provider.deviceId && !pending.has("provider"));
     paintChoices({ controls, saved, editingService, canEnable, permissionOf, valueFor });
+    controls.enableReason.textContent = enableReason(controls, { saved, editingService, canEnable, note });
     paintAnnouncements(controls.updates, saved?.announcements, valueFor);
     sources = saved?.configuredServices ?? [];
     paintCopy(controls, copyOptions(App.devices, sources, provider, inventories), editingService, pending.has("copy"));
@@ -127,7 +143,7 @@ function settingsForm(root, { active, read, save, refresh }) {
     if (latest && latest.revision >= (saved?.revision ?? 0)) saved = latest;
     pending.delete(key);
     if (key === "provider") browsing = undefined;
-    if (!success) controls.status.textContent = "This change could not be saved. Review the selected service and try again.";
+    if (!success) statusFor(key).textContent = "This change could not be saved. Try again.";
     paint();
   }
 
@@ -135,7 +151,7 @@ function settingsForm(root, { active, read, save, refresh }) {
     if (!active() || !saved) return;
     const token = { value };
     pending.set(key, token);
-    controls.status.textContent = "";
+    statusFor(key).textContent = "";
     void save(edit).catch(() => false).then((success) => settleWrite(key, token, success));
   }
 
@@ -150,7 +166,7 @@ function settingsForm(root, { active, read, save, refresh }) {
     write("provider", chosen.provider, { provider: chosen.provider, selectService: true });
     paint();
   };
-  controls.refresh.onclick = () => refresh(saved?.enabled === true);
+  controls.refresh.onclick = () => refresh(true);
   controls.copyFrom.onchange = () => { controls.copy.disabled = !controls.copyFrom.value; };
   controls.copy.onclick = () => {
     const source = sources.find((provider) => voiceProviderKey(provider) === controls.copyFrom.value);
@@ -168,12 +184,18 @@ function settingsForm(root, { active, read, save, refresh }) {
   return {
     settings(value) {
       saved = value;
-      if (!value) controls.status.textContent = "Voice settings could not be read.";
+      controls.status.textContent = value ? "" : "Voice settings could not be read.";
       paint();
     },
     providers(value) { inventories = value; paint(); },
     checking() { return saved?.enabled === true; },
   };
+}
+
+function enableReason(controls, { saved, editingService, canEnable, note }) {
+  if (!controls.enabled.disabled || !saved) return "";
+  if (!canEnable) return note;
+  return editingService ? "" : "Choose a voice service before enabling voice.";
 }
 
 function paintCopy(controls, copies, editingService, copying) {

@@ -41,6 +41,7 @@ export function serviceSettings(saved) {
   const version = saved?.version === 2 ? saved : {};
   const fields = settingsFields(version);
   return { ...fields, ...currentService(fields.provider, version.policies), version: 2,
+    migratedLegacy: version.migratedLegacy === true,
     configuredServices: Object.values(version.policies ?? {}).map((policy) => providerChoice(policy?.provider)).filter(Boolean) };
 }
 
@@ -56,11 +57,13 @@ function editLegacy(held, edit, useInitialPermissions) {
     announcements: editedUpdates(held, edit), permissions: { ...defaults, ...held.permissions, ...validVoicePermissions(edit.permissions) } });
 }
 
-export function migrateLegacyPolicy(held, provider) {
+export function migrateLegacyPolicy(held, provider, previousPolicies) {
   if (provider?.serviceId !== "legacy" || !sameVoiceProvider(held.provider, { deviceId: provider.deviceId, model: provider.model })) return null;
   const { revision, enabled, announcements, permissions, shareAcrossDevices } = held;
-  return { version: 2, revision: revision + 1, enabled, provider, announcements,
-    policies: { [voiceProviderKey(provider)]: { provider, permissions: copyVoicePermissions(permissions), shareAcrossDevices } } };
+  const policies = { ...previousPolicies };
+  delete policies[voiceProviderKey(held.provider)];
+  policies[voiceProviderKey(provider)] = { provider, permissions: copyVoicePermissions(permissions), shareAcrossDevices };
+  return { version: 2, revision: revision + 1, enabled, provider, announcements, policies, migratedLegacy: true };
 }
 
 function servicePolicy(policies, provider, edit) {
@@ -77,8 +80,10 @@ function editService(saved, held, provider, edit) {
   const policy = servicePolicy(policies, provider, edit);
   if (!policy || (edit.enabled === true && !provider)) return null;
   if (provider) policies[voiceProviderKey(provider)] = policy;
-  const enabled = sameVoiceProvider(provider, held.provider) && (edit.enabled ?? held.enabled);
-  return { version: 2, revision: held.revision + 1, provider, policies, enabled, announcements: editedUpdates(held, edit) };
+  const sameProvider = sameVoiceProvider(provider, held.provider);
+  const enabled = sameProvider && (edit.enabled ?? held.enabled);
+  return { version: 2, revision: held.revision + 1, provider, policies, enabled, announcements: editedUpdates(held, edit),
+    ...(sameProvider && held.migratedLegacy && { migratedLegacy: true }) };
 }
 
 export function editVoiceRecord([old, saved], edit, useInitialPermissions) {

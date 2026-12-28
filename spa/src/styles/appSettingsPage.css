@@ -357,6 +357,17 @@
   width: 100%;
 }
 
+.voice-settings-status {
+  grid-column: 1 / -1;
+  margin: 0 0 .5rem;
+  color: var(--text);
+}
+
+.voice-settings-status:empty {
+  position: absolute;
+  margin: 0;
+}
+
 .voice-settings-readiness {
   font-weight: 600;
 }

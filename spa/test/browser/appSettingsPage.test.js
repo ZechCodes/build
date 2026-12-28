@@ -401,7 +401,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
       runtime.mountVoiceRuntime();
     });
     const voice = page.getByLabel("Enable experimental voice");
-    const device = page.getByLabel("Computer", { exact: true });
+    const device = page.getByLabel("Device", { exact: true });
     const model = page.getByLabel("Service", { exact: true });
     expect(await voice.isChecked()).toBe(false);
     const warning = await voice.evaluate((input) =>
@@ -463,7 +463,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
 const voiceAccount = "00000000-0000-4000-8000-000000002043";
 const voiceModules = {
   inventory: "src/core/voiceAgent/serviceList.js", settings: "src/core/voiceAgent/settings.js",
-  account: "src/core/settingsAccount.js",
+  account: "src/core/settingsAccount.js", contexts: "src/core/deviceContexts.js",
 };
 
 async function cachedVoiceServices(page, snapshot) {
@@ -483,7 +483,7 @@ it.each([390, 1280])("picks and enables a cached service while offline at %s px 
       window.voiceMicRequests = 0;
       navigator.mediaDevices.getUserMedia = () => { window.voiceMicRequests += 1; throw new Error("Unexpected microphone request"); };
     });
-    const computer = page.getByLabel("Computer", { exact: true });
+    const computer = page.getByLabel("Device", { exact: true });
     const service = page.getByLabel("Service", { exact: true });
     const enabled = page.getByLabel("Enable experimental voice");
     const [desk, lab] = serviceContract.list.result.services;
@@ -520,12 +520,72 @@ it.each([390, 1280])("picks and enables a cached service while offline at %s px 
     const changed = { ...serviceContract.list.result, revision: 8,
       services: [{ ...desk, state: "incompatible" }, ...serviceContract.list.result.services.slice(2)] };
     await cachedVoiceServices(page, changed);
-    await page.getByText("The saved service is unavailable.", { exact: false }).waitFor();
-    expect(await enabled.isDisabled()).toBe(true);
+    await page.getByText("The saved service is unavailable.", { exact: false }).first().waitFor();
+    await expect.poll(() => service.locator("option:checked").textContent()).toContain("Desk voice (lab) (unavailable)");
+    await expect.poll(() => page.locator("#voice-agent-enable-reason").textContent()).toContain("saved service is unavailable");
     expect(await service.locator("option").filter({ hasText: "Incompatible" }).isDisabled()).toBe(true);
+    await cachedVoiceServices(page, { ...changed, revision: 9, registration_error: true, services: [] });
+    await expect.poll(() => page.locator("#voice-agent-provider-note").textContent()).toContain("Build can’t read the voice settings on this device");
+    expect(await enabled.isDisabled()).toBe(true);
+    await expectNoSidewaysScroll(page);
+    await page.locator(".app-settings-detail").evaluate((detail) => { detail.scrollTop = 0; });
+    await captureLayout(page, `voice-picker-unreadable-${width === 390 ? "phone" : "desktop"}.png`);
     expect(await page.evaluate(() => window.voiceMicRequests)).toBe(0);
   }, { width, height: width === 390 ? 1140 : 1260, hasTouch: width === 390 });
 }, 40_000);
+
+it("checks readiness on explicit Refresh while disabled and shows results from a partial list", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { hash: "#/account/settings/voice-agent", accountId: voiceAccount, modules: voiceModules });
+    const snapshot = serviceContract.list.result;
+    await cachedVoiceServices(page, { ...snapshot,
+      services: snapshot.services.map((row) => ({ ...row, state: "unchecked", checked_at: null })) });
+    await page.evaluate((snapshot) => {
+      const { contexts } = window.__layoutModules;
+      const epoch = { bridge_epoch: snapshot.bridge_epoch };
+      window.voiceChecks = [];
+      const session = { deviceId: "workstation", close() {}, bridgeEpoch: { current: () => epoch },
+        voiceOffered: () => ({ services: true, controls: 2 }),
+        call(method, params) {
+          if (method !== "voice.services.list") return Promise.resolve({});
+          window.voiceChecks.push(params.check);
+          return Promise.resolve({ ...snapshot, revision: snapshot.revision + 1 });
+        },
+      };
+      const context = contexts.adoptDeviceSession(session);
+      contexts.adoptBridgeSelection(context, { version: "3.81.0" }, { capabilities: { writes: { epoch: true } } },
+        contexts.greetingInFlight(context));
+    }, snapshot);
+    await page.getByLabel("Device", { exact: true }).selectOption("workstation");
+    expect(await page.getByLabel("Enable experimental voice").isChecked()).toBe(false);
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => window.voiceChecks)).toContain(true);
+    await expect.poll(() => page.getByLabel("Service", { exact: true }).locator("option").allTextContents())
+      .toEqual(expect.arrayContaining([expect.stringContaining("Ready"), "Synthetic EdgeIn · Unchecked"]));
+  });
+}, 30_000);
+
+it("shows a failed settings save beside the changed control", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { hash: "#/account/settings/voice-agent", accountId: voiceAccount, modules: voiceModules });
+    await page.getByLabel("Approval requests").waitFor();
+    await page.evaluate(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (this.transaction.db.name === "build-ui" && key.includes("voice-agent")) {
+          IDBObjectStore.prototype.put = put;
+          throw new DOMException("Fixture write refused", "QuotaExceededError");
+        }
+        return put.call(this, value, key);
+      };
+    });
+    const control = page.getByLabel("Approval requests", { exact: true });
+    await control.selectOption("off");
+    const row = page.locator(".voice-permission-row").filter({ has: control });
+    await expect.poll(() => row.getByRole("status").textContent()).toContain("This change could not be saved");
+    expect(await control.inputValue()).toBe("spoken");
+  });
+}, 30_000);
 
 it("follows another tab’s selection and immediate permission edits", async () => {
   await session.withPage(async ({ page, basePath }) => {
@@ -536,7 +596,7 @@ it("follows another tab’s selection and immediate permission edits", async () 
     const message = (tab) => tab.getByLabel("Message an agent", { exact: true });
     const [desk, lab] = serviceContract.list.result.services
       .map(({ id, binding }) => JSON.stringify(["workstation", id, binding]));
-    await page.getByLabel("Computer", { exact: true }).selectOption("workstation");
+    await page.getByLabel("Device", { exact: true }).selectOption("workstation");
     await service(page).selectOption(desk);
     await message(page).selectOption("never");
 

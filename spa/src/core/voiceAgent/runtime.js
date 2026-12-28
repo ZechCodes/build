@@ -9,11 +9,12 @@ import { subscribeCache } from "../localCache.js";
 import { mountBuildVoiceTools } from "./buildTools.js";
 import { installVoiceSession, voiceController } from "./controller.js";
 import { captureSettingsAccount } from "../settingsAccount.js";
-import { readVoiceSettings, watchVoiceSettings } from "./settings.js";
+import { watchVoiceSettings } from "./settings.js";
 import { mountVoiceLifecycle, voicePhoneDetector } from "./lifecycle.js";
-import { captureVoiceAuthority } from "./authority.js";
+import { captureVoiceOpening } from "./authority.js";
 import { mountSpokenUpdates } from "./spokenUpdates.js";
 import { connectVoiceSession } from "./session.js";
+import { migratedVoiceProvider, prepareVoiceStart } from "./start.js";
 import { readVoiceServices, voiceServicesAddress } from "./serviceList.js";
 import { sameVoiceProvider } from "./serviceIdentity.js";
 import { readVoiceControls, rememberVoiceControls, voiceControlsAddress } from "./support.js";
@@ -32,31 +33,30 @@ export function mountVoiceRuntime() {
   if (!account || !voiceProofBrowser()) return;
   let active = true;
   const current = () => active && account.current();
-  let disposeSession;
-  let provider;
+  let mounted;
+  let latest;
   let updateChoices;
   const unsubscribe = watchVoiceSettings(account, (settings) => {
     if (!current()) return;
     const enabled = settings?.enabled === true;
-    const chosen = enabled ? settings.provider : null;
-    if (!enabled || !sameVoiceProvider(provider, chosen)) {
-      disposeSession?.();
-      disposeSession = null;
+    latest = settings;
+    if (!enabled || !mounted?.keep(settings)) {
+      mounted?.dispose();
+      mounted = null;
     }
-    provider = chosen;
     if (settings) updateChoices = settings.announcements;
-    if (enabled && !disposeSession) {
-      disposeSession = mountAccountVoice(current, provider, { account, updateChoices: () => updateChoices });
+    if (enabled && !mounted) {
+      mounted = mountAccountVoice(current, settings.provider, { account, updateChoices: () => updateChoices, settings: () => latest });
     }
   });
   disposeRuntime = () => {
     active = false;
     unsubscribe();
-    disposeSession?.();
+    mounted?.dispose();
   };
 }
 
-function mountAccountVoice(accountCurrent, provider, { account, updateChoices }) {
+function mountAccountVoice(accountCurrent, provider, { account, updateChoices, settings }) {
   const selected = (settings) => sameVoiceProvider(settings.provider, provider);
   const stopTools = mountBuildVoiceTools(account, selected);
   let disposed = false;
@@ -66,15 +66,12 @@ function mountAccountVoice(accountCurrent, provider, { account, updateChoices })
   const stopSession = installVoiceSession((options) => {
     const { providerDeviceId, destination, signal } = options;
     if (!current() || document.hidden || !voiceProofBrowser()) throw new Error("audio_unavailable");
-    const captured = captureVoiceAuthority(providerDeviceId, destination);
+    const captured = captureVoiceOpening(providerDeviceId, destination);
     if (!captured.current()) throw new Error("scope_ended");
     authority = captured;
     signal.addEventListener("abort", () => { if (authority === captured) authority = null; }, { once: true });
-    return connectVoiceSession({ ...options, authority: { ...captured, async open(request) {
-      const settings = await readVoiceSettings(account);
-      if (!settings?.enabled || settings.policyPending || !selected(settings)) throw new Error("destination_changed");
-      return captured.open(request);
-    } },
+    return connectVoiceSession({ ...options,
+      authority: prepareVoiceStart({ account, opening: captured, initial: settings(), destination, signal, applySettings }),
       canSend: () => options.canSend() && microphonePageAllowed(isPhone),
       canPlay: () => options.canPlay() && !(document.hidden && isPhone()),
       stopWhenHidden: isPhone,
@@ -84,18 +81,29 @@ function mountAccountVoice(accountCurrent, provider, { account, updateChoices })
     if (authority && (!current() || !authority.current())) voiceController.interrupt("scope_ended");
   };
   const stopLifecycle = mountVoiceLifecycle(voiceController);
-  const stopProvider = followProvider(account, current, retireLostAuthority, provider);
+  let stopProvider = followProvider(account, current, retireLostAuthority, provider);
   const stopUpdates = mountSpokenUpdates({ voice: voiceController, choices: updateChoices });
   const stopDeviceState = onDeviceStateChanged(retireLostAuthority);
-  return () => {
-    disposed = true;
-    stopUpdates();
+  function applySettings(latest) {
+    if (selected(latest)) return true;
+    if (!migratedVoiceProvider(provider, latest)) return false;
+    provider = latest.provider;
     stopProvider();
-    stopDeviceState();
-    stopLifecycle();
-    voiceController.configure({ enabled: false, providerDeviceId: null, destination: null });
-    stopSession();
-    stopTools();
+    stopProvider = followProvider(account, current, retireLostAuthority, provider);
+    return true;
+  }
+  return {
+    keep: applySettings,
+    dispose() {
+      disposed = true;
+      stopUpdates();
+      stopProvider();
+      stopDeviceState();
+      stopLifecycle();
+      voiceController.configure({ enabled: false, providerDeviceId: null, destination: null });
+      stopSession();
+      stopTools();
+    },
   };
 }
 
@@ -138,15 +146,20 @@ function followProvider(account, current, recheck, provider) {
   if (device) remember();
   follow();
 
-  return () => { stopHttp(); stopDevices(); stopGreeting(); stopCache?.(); };
+  return () => { generation += 1; stopHttp(); stopDevices(); stopGreeting(); stopCache?.(); };
 }
 
 async function usableProvider(account, provider) {
   if (!provider.serviceId) return await readVoiceControls(provider.deviceId) === provider.model ? provider : null;
   const inventory = await readVoiceServices(account, provider.deviceId);
-  if (!inventory?.registry || !inventory.selectable) return null;
+  return inventory?.registry && inventory.selectable ? providerFromInventory(provider, inventory) : null;
+}
+
+function providerFromInventory(provider, inventory) {
   const row = inventory.services?.find(({ id, binding }) => id === provider.serviceId && binding === provider.binding);
-  return row && row.state !== "incompatible" ? { ...provider, model: row.name } : null;
+  if (row?.state === "incompatible") return null;
+  if (row) return { ...provider, model: row.name };
+  return !inventory.services || inventory.registration_error ? provider : null;
 }
 
 /** Who besides the device can read voice on each kind of connection. */

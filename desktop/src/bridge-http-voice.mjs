@@ -225,7 +225,8 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
   function admit(owner, handleId, id, body) {
     const handle = handleFor(owner, handleId);
     if (voices.has(id)) fail("duplicate_request");
-    if (!handle.opening || handle.voiceRetired || !voiceBinding(handle.opening, Boolean(body.service_id)).offered) fail("voice_unavailable");
+    const bound = Boolean(body.service_id);
+    if (!handle.opening || handle.voiceRetired?.has(bound) || !voiceBinding(handle.opening, bound).offered) fail("voice_unavailable");
     if (body.opening_generation !== handle.opening.opening_generation) fail("scope_ended");
     if (handle.mint.scope !== "bridge:read bridge:write") fail("voice_forbidden");
     if (handle.voice) fail("busy");
@@ -313,13 +314,13 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
     if (handle.voice) end(handle.voice, "scope_ended");
   }
 
-  /** Token rotation keeps voice. A renewed Opening that describes another
-   * bridge run or another voice does not, and voice stays off for this handle. */
+  /** Keep each offer tied to its own contract across credential rotation. */
   function renewed(handle, previous, opening) {
-    const bound = handle.voice?.bound ?? !voiceBinding(previous).offered;
-    if (voiceBinding(previous, bound).identity === voiceBinding(opening, bound).identity) return;
-    handle.voiceRetired = true;
-    clear(handle);
+    handle.voiceRetired ??= new Set();
+    for (const bound of [false, true]) {
+      if (voiceBinding(previous, bound).identity !== voiceBinding(opening, bound).identity) handle.voiceRetired.add(bound);
+    }
+    if (handle.voice && handle.voiceRetired.has(handle.voice.bound)) clear(handle);
   }
 
   return { open, send, consume, close, clear, renewed };

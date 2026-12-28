@@ -1,3 +1,4 @@
+import { voiceErrorMessage } from "../../core/voiceAgent/status.js";
 import { shownDeviceName } from "../../core/devicePolicy.js";
 import { sameVoiceProvider, voiceProviderKey, voiceServiceChoice } from "../../core/voiceAgent/serviceIdentity.js";
 
@@ -15,7 +16,7 @@ export function selectOptions(select, items, selected) {
   select.value = selected;
 }
 
-const deviceName = (devices, id) => shownDeviceName(devices, id) || "Unnamed computer";
+const deviceName = (devices, id) => shownDeviceName(devices, id) || "Unnamed device";
 
 function deviceOptions(devices, selected, inventories) {
   const options = [{ value: "", text: "Choose a device" }];
@@ -49,22 +50,28 @@ function checkAge(value) {
 }
 
 function serviceOptions(rows, provider) {
+  const held = voiceProviderKey(provider);
+  const missing = held && !rows.some((row) => sameVoiceProvider(row.provider, provider));
   const choices = rows.map((row) => {
-    const duplicate = row.id && rows.some((other) => other !== row && other.name === row.name);
+    const duplicate = row.id && (rows.some((other) => other !== row && other.name === row.name)
+      || missing && provider.model === row.name);
     const name = duplicate ? `${row.name} (${row.id})` : row.name;
     return { value: voiceProviderKey(row.provider), disabled: row.state === "incompatible" && !sameVoiceProvider(provider, row.provider),
       text: row.id ? `${name} · ${stateText.get(row.state)}` : name };
   });
-  const held = voiceProviderKey(provider);
-  if (held && !choices.some(({ value }) => value === held)) choices.push({ value: held, text: `${provider.model} (unavailable)` });
+  if (missing) {
+    const duplicate = provider.serviceId && rows.some(({ name }) => name === provider.model);
+    const name = duplicate ? `${provider.model} (${provider.serviceId})` : provider.model;
+    choices.push({ value: held, text: `${name} (unavailable)` });
+  }
   if (rows.length || !choices.length) choices.unshift({ value: "", text: rows.length ? "Choose a service" : "No voice model" });
   return choices;
 }
 
 function registeredNote(row) {
   if (row.state === "incompatible") return "This service is incompatible with this version of Build.";
-  if (row.state === "unsafe") return "The bridge refused the private socket. Check its permissions on this computer.";
-  if (row.state === "not_running") return "The service is not running. Check it on this computer.";
+  if (row.state === "unsafe") return "The bridge refused the private socket. Check its permissions on this device.";
+  if (row.state === "not_running") return "The service is not running. Check it on this device.";
   if (row.state === "starting") return "The service is still starting. Try again when it’s ready.";
   if (row.state === "busy") return "The service is already in use.";
   return "Build checks this service again when you press Start.";
@@ -80,16 +87,17 @@ function pickerNote(deviceId, saved, row, inventory) {
 }
 
 function registryNote(saved, row, inventory) {
+  if (!row && inventory.registration_error && inventory.selectable) return voiceErrorMessage("voice_settings_unreadable");
   if (!inventory.selectable) return "Update the Build desktop app to use registered voice services.";
   if (row) return registeredNote(row, inventory);
-  if (inventory.services === null) return "No service list has been saved for this computer yet.";
+  if (inventory.services === null) return "No service list has been saved for this device yet.";
   if (saved?.serviceId) return "The saved service is unavailable. Choose an installed service.";
   return inventory.services.length ? "Choose a voice service." : "This device has no voice model that Build can use.";
 }
 
 function localAccess(row) {
   if (row?.transport_kind === "socket") return "Private socket. Programs running under the bridge’s account can still access the service.";
-  if (row?.transport_kind === "port") return "Shared loopback port. Other accounts on this computer can access the service.";
+  if (row?.transport_kind === "port") return "Shared loopback port. Other accounts on this device can access the service.";
   return "";
 }
 
@@ -109,12 +117,13 @@ export function paintVoicePicker(controls, { devices, deviceId, provider, invent
   selectOptions(controls.model, serviceOptions(rows, selected), voiceProviderKey(selected) ?? "");
   controls.model.disabled = !rows.length;
   controls.readiness.textContent = row?.id ? `${stateText.get(row.state)}${checkAge(row.checked_at)}` : "";
-  controls.note.textContent = pickerNote(deviceId, selected, row, inventory);
+  const note = pickerNote(deviceId, selected, row, inventory);
+  controls.note.textContent = note;
   controls.install.hidden = Boolean(rows.length);
-  controls.registration.hidden = !inventory?.registration_error;
+  controls.registration.hidden = !inventory?.registration_error || !row;
   controls.access.textContent = localAccess(row);
   controls.features.textContent = serviceFeatures(row, inventory);
-  return { rows, canEnable: Boolean(row && row.state !== "incompatible") };
+  return { rows, note, canEnable: Boolean(row && row.state !== "incompatible") };
 }
 
 export function copyOptions(devices, configured, provider, inventories) {

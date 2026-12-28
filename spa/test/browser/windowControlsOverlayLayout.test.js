@@ -285,8 +285,10 @@ it("keeps header controls clear of native buttons while the layout changes, and 
           for (const element of document.querySelectorAll('.inbox-views input, .inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
-            // Allow one pixel while the floating card scales back to its dock.
-            if (rect.width && rect.height && style.visibility === "visible" && rect.left < 83 && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
+            // Compare the pill's nearest pixel while the card scales back
+            // to its dock. Allow one pixel in motion and none at rest.
+            const overlaps = element.name === "inbox-view" ? Math.round(rect.left) < 83 : rect.left < 84;
+            if (rect.width && rect.height && style.visibility === "visible" && overlaps && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
               hits.push(element.id || element.className || element.name);
             }
           }

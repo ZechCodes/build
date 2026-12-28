@@ -6,7 +6,7 @@
     <root>/<id>/current, previous  links to two of them
     <root>/<id>/state/             the log
 """
-import fcntl, json, os
+import fcntl, json, os, secrets, shutil
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -14,6 +14,7 @@ from .trouble import INSTALL, Trouble
 
 HOME = Path.home()
 MARKER = "voice-kit.json"
+MADE = ("current", "previous", "versions", "parts", "python", "cache", "state")   # What voice-kit puts beside it.
 BRIDGES = {"production": HOME / ".build", "dev": HOME / ".local/state/build-dev"}
 
 
@@ -40,7 +41,7 @@ class Place:
 
     def remember(self, **about):
         self.folder.mkdir(parents=True, mode=0o700, exist_ok=True)
-        write(self.folder / MARKER, json.dumps(about) + "\n")
+        if about != self.about: write(self.folder / MARKER, json.dumps(about) + "\n")
         self.state.mkdir(exist_ok=True)
 
     @property
@@ -56,20 +57,36 @@ class Place:
 
     def point(self, which, version):
         link = self.folder / which
-        if version is None: return link.unlink(missing_ok=True)
-        new = link.with_name(f"{which}.new")
-        new.unlink(missing_ok=True)
-        new.symlink_to(version.relative_to(self.folder))
-        new.rename(link)
+        if version == self.version(which): return
+        if version is None: return link.unlink()
+        with in_place_of(link) as new: new.symlink_to(version.relative_to(self.folder))
 
-    def next_version(self):
-        numbers = [int(one.name) for one in self.versions.iterdir()] if self.versions.is_dir() else []
-        return self.versions / str(max(numbers, default=0) + 1)
+    def numbered(self): return [one for one in self.versions.iterdir() if one.name.isdecimal()] if self.versions.is_dir() else []
+
+    def next_version(self): return self.versions / str(max((int(one.name) for one in self.numbered()), default=0) + 1)
+
+    def whole(self):
+        """The versions that were made to the end. Their unit comes last."""
+        return [one for one in self.numbered() if (one / "unit").is_file()]
 
     def installed(self):
         """The version in use."""
         if self.about is None or not self.version("current"): raise Trouble(f'There is no service "{self.id}" in {self.root}.', INSTALL)
         return self.version("current")
+
+    def is_empty(self):
+        return self.folder.is_dir() and not self.folder.is_symlink() and all(one.name.startswith(half(self.folder / MARKER)) for one in self.folder.iterdir())
+
+    def erase(self):
+        """Takes away what voice-kit made in its folder. False if something else is in there: that stays."""
+        for name in MADE:
+            one = self.folder / name
+            if one.is_dir() and not one.is_symlink(): shutil.rmtree(one)
+            else: one.unlink(missing_ok=True)
+        drop_halves(*(self.folder / name for name in (*MADE, MARKER)))
+        (self.folder / MARKER).unlink(missing_ok=True)
+        drop_if_empty(self.folder)
+        return not self.folder.exists()
 
     @contextmanager
     def alone(self):
@@ -83,15 +100,31 @@ class Place:
         finally: os.close(folder)
 
 
+@contextmanager
+def in_place_of(path):
+    """A new name beside `path`. What is made there takes its place, or goes if anything fails."""
+    new = path.with_name(f"{half(path)}{secrets.token_hex(8)}")
+    try:
+        yield new
+        new.rename(path)
+    finally: new.unlink(missing_ok=True)
+
+
+def half(path): return f".{path.name}.voice-kit-"
+
+
+def drop_halves(*paths):
+    """What a voice-kit that was killed didn't finish."""
+    for path in paths:
+        for one in path.parent.glob(f"{half(path)}*"): one.unlink()
+
+
 def write(path, text, mode=0o600):
     """All of it or nothing."""
-    new = path.with_name(f".{path.name}.new")
-    new.unlink(missing_ok=True)
-    with open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), "w") as file:
+    with in_place_of(path) as new, open(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), "w") as file:
         file.write(text)
         file.flush()
         os.fsync(file.fileno())
-    new.rename(path)
 
 
 def drop_if_empty(*folders):

@@ -45,7 +45,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/dory_memory.py` | moved, unchanged |
 | `service/dory_mode.py` | moved, then changed |
 | `service/dory_words.py` | moved, then changed |
-| `service/doubt.py` | moved, unchanged |
+| `service/doubt.py` | moved, then changed |
 | `service/ears.py` | moved, then changed |
 | `service/echo.py` | moved, then changed |
 | `service/far.py` | moved, unchanged |
@@ -54,11 +54,11 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/helpers.py` | moved, then changed |
 | `service/jail.sh` | split out of `sandbox.sh` |
 | `service/kit_helpers.py` | written for this folder |
-| `service/lag.py` | moved, unchanged |
+| `service/lag.py` | moved, then changed |
 | `service/line.py` | moved, unchanged |
 | `service/listing.py` | moved, unchanged |
 | `service/lost_verb.py` | moved, unchanged |
-| `service/near.py` | moved, unchanged |
+| `service/near.py` | moved, then changed |
 | `service/no_choice.py` | moved, unchanged |
 | `service/notes.py` | split out of `front.py` and `transcript.py`; the log with a largest size is new |
 | `service/on_screen.py` | moved, unchanged |
@@ -81,6 +81,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/stand_ins.py` | moved, then changed |
 | `service/talk.py` | split out of `front.py` |
 | `service/tells.py` | moved, unchanged |
+| `service/test_began.py` | written for this folder |
 | `service/test_build_side.py` | moved, then changed |
 | `service/test_by_ear.py` | moved, then changed |
 | `service/test_carry_on.py` | moved, unchanged |
@@ -88,19 +89,19 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_cut_off.py` | moved, then changed |
 | `service/test_dory_helpers.py` | moved, then changed |
 | `service/test_dory_mode.py` | moved, then changed |
-| `service/test_doubt.py` | moved, unchanged |
+| `service/test_doubt.py` | moved, then changed |
 | `service/test_ears.py` | moved, then changed |
 | `service/test_echo.py` | moved, then changed |
-| `service/test_far.py` | moved, unchanged |
+| `service/test_far.py` | moved, then changed |
 | `service/test_gaps.py` | moved, unchanged |
-| `service/test_hearing.py` | moved, unchanged |
+| `service/test_hearing.py` | moved, then changed |
 | `service/test_helpers.py` | moved, then changed |
 | `service/test_kit_helpers.py` | written for this folder |
-| `service/test_lag.py` | moved, unchanged |
+| `service/test_lag.py` | moved, then changed |
 | `service/test_line.py` | moved, unchanged |
 | `service/test_listing.py` | moved, then changed |
 | `service/test_lost_verb.py` | moved, unchanged |
-| `service/test_near.py` | moved, unchanged |
+| `service/test_near.py` | moved, then changed |
 | `service/test_no_choice.py` | moved, then changed |
 | `service/test_on_screen.py` | moved, then changed |
 | `service/test_own_words.py` | moved, unchanged |
@@ -129,8 +130,10 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/whom.py` | moved, then changed |
 | `service/withdrawal.py` | moved, unchanged |
 | `service/wording.py` | split out of `needle_words.py` |
+| `test_careful.py` | written for this folder |
 | `test_chat.py` | written for this folder |
 | `test_commands.py` | written for this folder |
 | `test_docs.py` | written for this folder |
 | `test_settings.py` | written for this folder |
+| `test_setup_notes.py` | written for this folder |
 | `voice-kit` | written for this folder |

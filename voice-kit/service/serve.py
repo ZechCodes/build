@@ -4,18 +4,19 @@
 
 SETTINGS is what the installer made of the user's file:
 
-    {"at": {"socket": "/run/user/1000/build-voice-desk/service.sock"},        or {"port": 18741}, on this computer only
+    {"service": "desk",                                                       the name that it gives when it is asked
+     "at": {"socket": "/run/user/1000/build-voice-desk/service.sock"},        or {"port": 18741}, on this computer only
      "chat": {"socket": "/run/user/1000/dory/server.sock"},                   or {"port": 8080}
      "voice": "alba", "profile": null}                                        or the path of a profile
 
     GET  /readyz        200 when a conversation can begin, else 503
     GET  /v1/realtime   the conversation, over a WebSocket; 503 while there is another one
-    GET  /state         for the installer: {"ready": false, "talking": false, "waits_for": "chat", "own_profile": true}
+    GET  /state         for the installer: {"service": "desk", "ready": false, "talking": false, "waits_for": "chat", "own_profile": true}
     POST /rest          for the installer: no conversation begins for a while. 409 if there is one now
 
 FOLDER gets `log.jsonl`, with times, tool names and outcomes. Sound and words are never kept.
 """
-import argparse, asyncio, json, logging, os, signal, sys, time
+import argparse, asyncio, json, logging, os, signal, socket, sys, time
 from pathlib import Path
 
 from aiohttp import WSCloseCode, web
@@ -33,9 +34,30 @@ REST = 60.0     # Seconds that the installer has to stop the service.
 FAILED = ("mode_failed", "chat_left", "error")
 
 
+class OwnSocket:
+    """A socket with a name of its own: never in the place of something that is there already, and at the end only what it made goes."""
+
+    def __init__(self, path):
+        self.path, self.socket = Path(path), socket.socket(socket.AF_UNIX)
+        try: self.socket.bind(str(path))   # Refused if anything has the name.
+        except OSError:
+            self.socket.close()
+            raise
+        self.made = self.what_is_there()
+
+    def what_is_there(self):
+        about = self.path.lstat()
+        return about.st_dev, about.st_ino
+
+    def drop(self):
+        try:
+            if self.what_is_there() == self.made: self.path.unlink()
+        except FileNotFoundError: pass
+
+
 class Service:
-    def __init__(self, open_helpers, note, port=None):
-        self.open_helpers, self.note, self.port = open_helpers, note, port
+    def __init__(self, open_helpers, note, port=None, name=None):
+        self.open_helpers, self.note, self.port, self.name = open_helpers, note, port, name
         self.helpers, self.waits_for = None, "helpers"   # None when nothing is missing.
         self.chat_gone = asyncio.Event()
         self.talking, self.count, self.rests_until = None, 0, 0.0
@@ -100,7 +122,7 @@ class Service:
     async def readyz(self, _): return web.Response(text="ready") if self.ready else web.Response(status=503, text="not ready")
 
     async def state(self, _):
-        return web.json_response({"ready": self.ready, "talking": self.talking is not None, "waits_for": self.waits_for,
+        return web.json_response({"service": self.name, "ready": self.ready, "talking": self.talking is not None, "waits_for": self.waits_for,
                                   "own_profile": self.helpers is not None and self.helpers.has_own_profile})
 
     async def rest(self, _):
@@ -115,13 +137,13 @@ class Service:
         self.count += 1
         number, begun, why = self.count, time.monotonic(), "error"
         def note(event, **facts): self.note(event, conversation=number, **facts)
-        note("began")
         try:
+            note("began")
             await down.prepare(request)
             why = await self.converse(note, down)
         finally:
-            await asyncio.gather(down.close(code=WSCloseCode.INTERNAL_ERROR if why in FAILED else WSCloseCode.OK), return_exceptions=True)
-            self.talking = None
+            try: await asyncio.gather(down.close(code=WSCloseCode.INTERNAL_ERROR if why in FAILED else WSCloseCode.OK), return_exceptions=True)
+            finally: self.talking = None
             note("ended", why=why, seconds=time.monotonic() - begun)
         return down
 
@@ -140,15 +162,16 @@ class Service:
         """Until `over` is set."""
         runner = web.AppRunner(self.app(), access_log=None, shutdown_timeout=3)
         await runner.setup()
-        await (web.TCPSite(runner, "127.0.0.1", at["port"]) if self.port else web.UnixSite(runner, at["socket"])).start()
+        place = None if self.port else OwnSocket(at["socket"])
+        await (web.SockSite(runner, place.socket) if place else web.TCPSite(runner, "127.0.0.1", at["port"])).start()
         keeping = asyncio.create_task(self.keep_ready())
         try: await over.wait()
         finally:
             if self.talking: await self.talking.close(code=WSCloseCode.GOING_AWAY)
             keeping.cancel()
             await asyncio.gather(keeping, return_exceptions=True)
+            if place: place.drop()   # While it is open, nothing else can look the same.
             await runner.cleanup()
-            if not self.port: Path(at["socket"]).unlink(missing_ok=True)
 
 
 def quietly(note):
@@ -166,7 +189,7 @@ async def main(o):
     over = asyncio.Event()
     for s in (signal.SIGTERM, signal.SIGINT): asyncio.get_running_loop().add_signal_handler(s, over.set)
     open_helpers = lambda note: Helpers(note, Server(**settings["chat"]), settings["voice"], settings["profile"])
-    try: await Service(open_helpers, note, settings["at"].get("port")).run(settings["at"], over)
+    try: await Service(open_helpers, note, settings["at"].get("port"), settings.get("service")).run(settings["at"], over)
     finally: note.close()
 
 

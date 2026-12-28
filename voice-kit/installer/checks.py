@@ -1,5 +1,6 @@
 """What has to be right before the service can run. Each check raises Trouble, or returns a remark or nothing."""
 import hashlib, json, os, platform, shutil, stat, subprocess, tarfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from prompts import Broken, read
@@ -7,7 +8,9 @@ from one_profile import text_of
 
 from . import chat, registration, running, unit, versions
 from .packages import PARTS
-from .trouble import COMPUTER, INSTALL, PROFILE, REGISTER, SPEECH, WRONG, Trouble
+from .place import Place
+from .settings import PATH
+from .trouble import COMPUTER, INSTALL, PROFILE, SETTINGS, SPEECH, WRONG, Trouble
 
 JAIL = Path(__file__).resolve().parent.parent / "service/jail.sh"
 LATE = 1.5     # Seconds behind the user that are worth telling. About half a second is usual.
@@ -28,7 +31,7 @@ def computer(_):
     if os.getuid() == 0: raise Trouble("Don't run voice-kit as root. It is for one user, the one that Build runs as.", COMPUTER)
     for name, source in HOW.items():
         if not shutil.which(name): raise Trouble(f"{name} isn't installed. It comes with {source}.", COMPUTER)
-    if not running.systemctl("show-environment", check=False): raise Trouble("systemd doesn't run services for this user.", COMPUTER)
+    if running.systemctl("show-environment", check=False) is None: raise Trouble("systemd doesn't run services for this user.", COMPUTER)
 
 
 def sandbox(_):
@@ -84,13 +87,15 @@ def installed(place):
     version = place.installed()
     for name in PARTS:
         if not (version / name / "bin/python").exists(): raise Trouble(f'The packages for "{name}" are gone. Remove the service and install it again.', INSTALL)
-    if not unit.is_ours(place): raise Trouble(f"{place.unit} is missing, or isn't what voice-kit made. Remove the service and install it again.", INSTALL)
+    unit.check_ours(place)
+    if not place.unit.exists(): raise Trouble(f"{place.unit} is missing. Run: voice-kit update {place.id}", INSTALL)
+    if unit.version_of(place) != version: raise Trouble(f"The last update was cut off. Run: voice-kit update {place.id}", INSTALL)
     return f"version {versions.about(version)['kit']}"
 
 
 def runs(place):
     version = place.installed()
-    now = running.state(versions.where(version))
+    now = running.state(place)
     if not now: raise Trouble(f"The service doesn't run. Start it with: systemctl --user start {place.unit_name}", WRONG)
     if now["waits_for"]: raise Trouble(f"The service isn't ready: {running.STILL[now['waits_for']]}.", WRONG)
     if versions.settings(version)["profile"] and not now["own_profile"]: raise Trouble("Your own prompt can't be used, so the last good one is, or Standard.", PROFILE)
@@ -117,15 +122,38 @@ def last_heard(state):
     return None
 
 
-def registered(place):
-    if not registration.is_ours(place, place.installed()): raise Trouble(f"Build doesn't know this service: {registration.file(place)} is missing, or leads elsewhere.", REGISTER)
+# Before the first install
+@dataclass(frozen=True)
+class New:
+    place: Place
+    bridge: Path
+    at: dict | None   # Its address, if the settings can be read.
+
+
+def free(place):
+    """Nothing has its name, or is where it would be."""
+    if not PATH.fullmatch(str(place.folder)): raise Trouble(f"The name of this folder has characters that systemd can't have: {place.folder}", INSTALL)
+    if place.folder.exists(follow_symlinks=False) and not place.is_empty(): raise Trouble(f"{place.folder} is there already, and voice-kit didn't make it.", INSTALL)
+    running.check_name(place)
+
+
+def address(new):
+    if new.at: running.check_address(new.place, new.at)
+
+
+def apart(place, config, wanted):
+    """What the user keeps is never where voice-kit or systemd clean up."""
+    for file in (config, wanted.speech, wanted.voice_folder, *([wanted.profile] if wanted.profile else [])):
+        if place.folder in (file, *file.parents, *file.resolve().parents): raise Trouble(f"{file} has to be somewhere else: {place.folder} is for voice-kit alone.", SETTINGS)
+    if place.socket.parent in Path(wanted.chat.get("socket", "/")).parents: raise Trouble(f"The chat server's socket has to be somewhere else: {place.socket.parent} is for this service alone.", SETTINGS)
 
 
 BEFORE = (("Computer", computer), ("Sandbox", sandbox))
 FILES = (("Nemotron's file", nemotron), ("Pocket's files", speech), ("Prompt", profile))
 CHAT = ("Chat server", lambda settings: chat.check(settings))
 MEMORY_CHECK = ("Memory", memory)
-AFTER = (("Installed service", installed), ("Running service", runs), ("Hearing", hearing), ("Build", registered))
+NEW = (("Name", lambda new: free(new.place)), ("Address", address), ("Build", lambda new: registration.check_new(new.place, new.bridge, new.at)))
+AFTER = (("Installed service", installed), ("Running service", runs), ("Hearing", hearing), ("Build", registration.check))
 
 
 def run(checks, about):

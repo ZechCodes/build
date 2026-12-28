@@ -2,11 +2,20 @@ use super::*;
 use crate::harness::installed::Readings;
 use crate::models::{AgentProvider, ModelChoice};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 fn fixture_offers() -> Value {
     let fixture: Value =
         serde_json::from_str(include_str!("../../../../fixtures/api/v1/models.list.json")).unwrap();
     fixture["dynamic_catalog"]["dynamic_harnesses"].clone()
+}
+
+fn fixture_readings() -> Arc<Readings> {
+    let readings = Readings::inert();
+    for offer in serde_json::from_value::<Vec<DynamicOffer>>(fixture_offers()).unwrap() {
+        readings.publish_dynamic_offer(offer);
+    }
+    readings
 }
 
 #[test]
@@ -56,14 +65,10 @@ fn dynamic_catalog_keeps_the_full_model_suffix_and_bounds_ids() {
 
 #[test]
 fn dynamic_catalog_distinguishes_missing_choices_from_effort_and_provider_state() {
-    use DynamicHarness::{OpenCode, PiRpc};
+    use DynamicHarness::OpenCode;
     use SelectionError::*;
 
-    let readings = Readings::inert();
-    for offer in serde_json::from_value::<Vec<DynamicOffer>>(fixture_offers()).unwrap() {
-        readings.publish_dynamic_offer(offer);
-    }
-    let catalog = readings.dynamic_catalog_snapshot();
+    let catalog = fixture_readings().dynamic_catalog_snapshot();
     let model = "mock/org/mock:model";
     let selection = |id, effort| catalog.validate_selection(OpenCode, id, effort);
     assert_eq!(selection(model, Some("meditative")).unwrap().id, model);
@@ -79,12 +84,22 @@ fn dynamic_catalog_distinguishes_missing_choices_from_effort_and_provider_state(
     assert_eq!(selection("mock", None), Err(InvalidModel));
     assert_eq!(selection("private/model", None), Err(SignedOut));
     assert_eq!(selection("pending/model", None), Err(ProviderUnavailable));
+}
+
+#[test]
+fn dynamic_catalog_keeps_selection_exact_as_each_harness_updates() {
+    use DynamicHarness::{OpenCode, PiRpc};
+    use SelectionError::*;
+
+    let readings = fixture_readings();
+    let prior = readings.dynamic_catalog_snapshot();
+    let model = "mock/org/mock:model";
     assert_eq!(
-        catalog.validate_selection(PiRpc, model, None),
+        prior.validate_selection(PiRpc, model, None),
         Err(DiscoveryUnavailable)
     );
 
-    let mut pi = catalog.offer(OpenCode).unwrap().clone();
+    let mut pi = prior.offer(OpenCode).unwrap().clone();
     pi.id = PiRpc;
     pi.discovery = Discovery::Loading;
     readings.publish_dynamic_offer(pi.clone());
@@ -110,7 +125,7 @@ fn dynamic_catalog_distinguishes_missing_choices_from_effort_and_provider_state(
         Err(InvalidEffort)
     );
 
-    let mut next = catalog.offer(OpenCode).unwrap().clone();
+    let mut next = ready.offer(OpenCode).unwrap().clone();
     next.providers[0].models.remove(0);
     readings.publish_dynamic_offer(next);
     let saved = (OpenCode, model, Some("meditative"));
@@ -120,7 +135,13 @@ fn dynamic_catalog_distinguishes_missing_choices_from_effort_and_provider_state(
             .validate_selection(saved.0, saved.1, saved.2),
         Err(MissingModel),
     );
-    assert_eq!(selection(saved.1, saved.2).unwrap().id, saved.1);
+    assert_eq!(
+        prior
+            .validate_selection(saved.0, saved.1, saved.2)
+            .unwrap()
+            .id,
+        saved.1
+    );
 }
 
 #[test]

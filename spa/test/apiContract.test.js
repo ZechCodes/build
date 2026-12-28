@@ -607,12 +607,12 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(commentReads.api_version).toBe("3.79.0");
     expect(commentReads.capabilities).toEqual([...clock.capabilities, "tasks.commentReads"].sort());
     // 3.80.0 extends page results. 3.81.0 serves the Voice list on a scoped transport.
-    const pages = readJson(`${apiDirectory}history/verbs-3.80.json`);
-    expect(pages.api_version).toBe("3.80.0");
-    expect(pages.capabilities).toEqual(commentReads.capabilities);
+    const pageFiles = readJson(`${apiDirectory}history/verbs-3.80.json`);
+    expect(pageFiles.api_version).toBe("3.80.0");
+    expect(pageFiles.capabilities).toEqual(commentReads.capabilities);
     expect(manifest.api_version).toBe("3.81.0");
-    expect(manifest.verbs).toEqual([...pages.verbs, "voice.services.list"].sort());
-    expect(manifest.capabilities).toEqual(pages.capabilities);
+    expect(manifest.verbs).toEqual([...pageFiles.verbs, "voice.services.list"].sort());
+    expect(manifest.capabilities).toEqual(pageFiles.capabilities);
     expect(hello.result.capabilities).toEqual(manifest.capabilities);
   });
 

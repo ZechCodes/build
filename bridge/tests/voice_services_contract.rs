@@ -1,7 +1,7 @@
 //! Milestone 1 examples shared with spa/test/voiceServicesContract.test.js.
 //! Check the registry's discovery wire contract against the shared examples.
 use build_bridge::api::v1::voice_services::{ListParams, CAPABILITY, METHOD};
-use build_bridge::api::{capabilities, v1, API_VERSION};
+use build_bridge::api::{capabilities, v1};
 use serde_json::json;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -59,7 +59,8 @@ fn discovery_is_typed_and_advertised_only_on_voice_transports() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/api/v1");
     let hello: Value =
         serde_json::from_slice(&std::fs::read(root.join("session.hello.json")).unwrap()).unwrap();
-    assert_eq!(hello["voice_services"]["since"], API_VERSION);
+    assert_eq!(hello["voice_services"]["since"], "3.81.0");
+    assert_eq!(hello["voice_services"]["since"], contract["list"]["since"]);
     assert_eq!(
         hello["voice_services"]["capabilities"],
         json!([METHOD, CAPABILITY])

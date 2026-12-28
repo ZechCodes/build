@@ -126,6 +126,7 @@ describe("adapter selection", () => {
       term: { projectSources: false },
       fs: { treePaged: false, projectSources: false, projectSourcePath: false, uploads: false, createDirectory: false, createFile: false },
       requests: { priority: true },
+      models: { dynamicCatalog: false },
       rtc: { clientLanCache: false },
       errors: { codes: true },
       diffs: { perFile: true },

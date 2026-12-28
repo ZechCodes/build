@@ -7,14 +7,21 @@ module serves that document and fills the only two values that cannot be static.
 """
 
 import asyncio
+import re
 from pathlib import Path
+from typing import Annotated
 
 from litestar import Controller, get
 from litestar.di import Provide
 from litestar.enums import MediaType
 from litestar.exceptions import NotFoundException
+from litestar.params import HeaderParameter
 from litestar.response import Response
-from litestar.status_codes import HTTP_503_SERVICE_UNAVAILABLE
+from litestar.status_codes import (
+    HTTP_206_PARTIAL_CONTENT,
+    HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+    HTTP_503_SERVICE_UNAVAILABLE,
+)
 
 from buildapp import releases
 from buildapp.build_channel import BuildChannel, provide_build_channel
@@ -99,6 +106,42 @@ def landing_cache_headers(asset: Path) -> dict[str, str]:
     return {}
 
 
+def _film_range(value: str, size: int) -> tuple[int, int] | None:
+    """Inclusive offsets for one byte range. Ignore malformed and multipart requests."""
+    match = re.fullmatch(r"bytes=([0-9]{0,20})-([0-9]{0,20})", value, re.IGNORECASE)
+    if not match:
+        return None
+    first, last = match.groups()
+    if not first:
+        return (max(0, size - int(last)), size - 1) if last else None
+    start = int(first)
+    if last and int(last) < start:
+        return None
+    return start, min(int(last), size - 1) if last else size - 1
+
+
+def _film_response(asset: Path, requested: str) -> Response:
+    """Serve a browser's playback probe or seek without reading the entire film."""
+    headers = {**landing_cache_headers(asset), "Accept-Ranges": "bytes"}
+    media_type = LANDING_MEDIA_TYPES[".mp4"]
+    size = asset.stat().st_size
+    offsets = _film_range(requested, size)
+    if offsets is None:
+        return Response(asset.read_bytes(), media_type=media_type, headers=headers)
+    start, end = offsets
+    if start >= size:
+        headers["Content-Range"] = f"bytes */{size}"
+        return Response(
+            b"", media_type=media_type, headers=headers,
+            status_code=HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+        )
+    with asset.open("rb") as film:
+        film.seek(start)
+        data = film.read(end - start + 1)
+    headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return Response(data, media_type=media_type, headers=headers, status_code=HTTP_206_PARTIAL_CONTENT)
+
+
 class RootController(Controller):
     path = ""
     dependencies = {
@@ -151,10 +194,18 @@ class RootController(Controller):
     # (the sign-in page's fonts while a passkey ceremony runs) would overwrite the
     # rotation and fail the ceremony's next step; assets never read the session.
     @get("/landing/{asset_path:path}", sync_to_thread=True, opt={SKIP_SESSION: True})
-    def landing_asset(self, asset_path: str) -> Response:
+    def landing_asset(
+        self,
+        asset_path: str,
+        range_header: Annotated[str | None, HeaderParameter(name="Range")] = None,
+        if_range: Annotated[str | None, HeaderParameter(name="If-Range")] = None,
+    ) -> Response:
         resolved = (LANDING_DIR / asset_path.lstrip("/")).resolve()
         if not resolved.is_relative_to(LANDING_DIR.resolve()) or not resolved.is_file():
             raise NotFoundException()
+        if resolved.suffix == ".mp4":
+            # No validator to match against If-Range, so send a fresh copy in that case.
+            return _film_response(resolved, "" if if_range else range_header or "")
         media_type = LANDING_MEDIA_TYPES.get(resolved.suffix, "application/octet-stream")
         return Response(
             resolved.read_bytes(), media_type=media_type, headers=landing_cache_headers(resolved)

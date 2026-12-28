@@ -92,7 +92,6 @@ class Request:
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
         self.not_all_heard = False   # Parakeet missed some of it, so nothing is sent or changed for it.
-        self.too_soon = False        # It may have been begun before voice asked for all of it again, so its beginning may be missing.
         self.in_part = False         # Some of its sound was lost on the way, so the user is asked for all of it again.
         self.back = bool(W.TAKEN_BACK.search(own))
         self.message, self.prefix, self.task, self.aside = None, "", None, None
@@ -337,6 +336,18 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         text, r = self.repeat
         self.voice.say(text, first=lambda at: r and self.sounded(r, at), hold=hold)
 
+    def is_halved(self, text):
+        """May this be the rest of something that the user was saying when voice asked again? Our own voice comes back as soon as that."""
+        if not text or not self.hearing.began.halved or self.hearing.only_far or self.is_echo(text): return False
+        return self.hearing.paused() or not self.voice.playing or not self.echo.may_be_one(text, self.voice.maybe_said())
+
+    def ask_once_more(self, text):
+        """All that they say until their next pause is dropped, and then voice asks for it once more."""
+        self.note("halved", words=len(text.split()))
+        self.throw_away(text, "halved")
+        self.hearing.lose()
+        if self.voice.playing: self.interrupt()
+
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""
         if self.line.refuse(item): return self.refused()
@@ -412,7 +423,9 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
 
     def ignore(self, why, text=None):
         text = self.hearing.take() if text is None else text
-        if why == "echo": self.echo.came(text, self.voice.maybe_said())
+        if why == "echo":
+            self.echo.came(text, self.voice.maybe_said())
+            self.hearing.talk.over()
         self.note("not_taken", why=why, words=len(text.split()))
         self.over = False
         self.throw_away(text, why)
@@ -426,6 +439,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if self.hearing.lost: self.say_missed()
         if not self.greeted: self.greet()
         text, r = self.for_us(self.new_words()), self.current
+        if self.is_halved(text): return self.ask_once_more(text)
         self.tell_talking("" if self.hearing.only_far else text)
         if text and self.voice.playing and not (r and r.open and text == r.raw): return self.talked_over(text)
         if r and r.open and not r.stale and text != r.raw:
@@ -504,7 +518,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         own = self.without_echo(raw, old)
         words, alike = self.known.put_right(D.heard(own, self.names), self.last_question() if self.asked() else "")
         r = Request(raw, whom.in_usual_words(words, self.side), own=own)
-        r.alike, r.far, r.too_soon = alike, self.hearing.only_far, self.hearing.began.too_soon
+        r.alike, r.far = alike, self.hearing.only_far
         r.earlier, r.left_off = old.earlier if old and old.open else old, self.left_off
         r.spoken_at, r.prefix = self.hearing.last_sound(), self.prefix
         self.note("request", words=len(own.split()), ours=len(raw.split()) - len(own.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old and old.open), taken_back=r.back, resumed=self.hearing.goes_on,
@@ -1176,7 +1190,7 @@ class DoryMode(Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, LeavesAlone
         if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
         await self.finished(r)
         if await self.replace(r, call): await self.finished(r)
-        for why, hint in (("not_heard", r.not_all_heard and D.NOT_HEARD), ("part_not_heard", r.too_soon and D.NOT_HEARD), ("cut_off", self.cut_off(r) and CUT_OFF)):
+        for why, hint in (("not_heard", r.not_all_heard and D.NOT_HEARD), ("cut_off", self.cut_off(r) and CUT_OFF)):
             if not hint: continue
             self.note("not_changed", tool=tool, why=why)
             return {"error": why, "hint": hint}

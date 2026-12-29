@@ -949,9 +949,9 @@ function replyContext(items, canReply, olderOnBridge) {
   return { canReply, olderOnBridge, firstSequence, replyTargets };
 }
 
-function messageActionsHtml(message, context) {
+function messageActionsHtml(message, context, written) {
   const canReply = context.canReply && message.sequence && !message.provisional && !message.retired_post_thread_id;
-  return messageButtonsHtml(isReaderMessage(message) ? "" : String(message.body || ""), canReply ? message.id : null);
+  return messageButtonsHtml(isReaderMessage(message) ? "" : written, canReply ? message.id : null);
 }
 
 function messageReplyHtml(message, context) {
@@ -964,9 +964,12 @@ function messageReplyHtml(message, context) {
   return replyQuoteHtml({ author, excerpt: replyExcerpt(excerpt, [], context.place), target });
 }
 
-function messageCardHtml(message, agentLabel, context) {
+// Copy uses the original Markdown, even if the card omits a task handoff.
+function messageParts(message, agentLabel, context) {
+  const written = String(message.body || "");
+  const actions = messageActionsHtml(message, context, written);
   const { live, offer, threadState } = context;
-  const body = bodyBeyondTask(String(message.body || ""), message.from_task);
+  const body = bodyBeyondTask(written, message.from_task);
   // `done` is message metadata, not a presentation type: on a thread written
   // before outcomes were message statuses it flags the send that followed the
   // timeline's done event, and such a message renders like every other one.
@@ -974,8 +977,7 @@ function messageCardHtml(message, agentLabel, context) {
   // The body IS the report: the agent's `done` summary, in markdown, which is
   // why no card of lists sits under it any more.
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  // A continuation keeps its controls beside its words at rest.
-  return `${context.continues ? messageActionsHtml(message, context) : ""}
+  const card = `
       ${messageReplyHtml(message, context)}
       ${outcomeMarkerHtml(message.outcome, agentLabel)}
       ${resolvedRevisionHtml(message)}
@@ -988,6 +990,7 @@ function messageCardHtml(message, agentLabel, context) {
       ${message.alert ? alertOutcomeHtml(context.place?.deviceId, message.alert, (agentId) => context.agentLabels?.[agentId]) : optionsHtml(message, live, offer, threadState)}
       ${messageFooterHtml(message)}${isReaderMessage(message) ? localPostActionsHtml(message, context) : ""}
     `;
+  return { written, actions, card };
 }
 
 /// How far an arrival is let down the page before it is folded, and roughly
@@ -1017,8 +1020,6 @@ const arrivalLineCount = (body) =>
 /// of "does this bury the conversation" and no second one to drift from it.
 const bodyRunsLong = (body) => arrivalLineCount(body) > ARRIVAL_LINES;
 
-const arrivalRunsLong = (message) => bodyRunsLong(message.body);
-
 /// The press under a folded arrival, which is the whole of the affordance: the
 /// two words are swapped by the stylesheet off `aria-expanded`, so the button
 /// says one thing at a time and the state is read from one place.
@@ -1037,16 +1038,16 @@ const arrivalPressHtml = (key, cardId, open) =>
 /// folded to its first lines with a press underneath, and what the reader has
 /// opened is remembered outside the markup — the same way a sent message
 /// remembers it — so a repaint does not shut it under them.
-function arrivedMessageHtml(message, agentLabel, context) {
+function arrivedMessageHtml(message, context, { written, actions, card }) {
   const key = messageKey(message);
   const cardId = `thread-arrival-${esc(key)}`;
-  const long = arrivalRunsLong(message);
+  const long = bodyRunsLong(written);
   const open = !long || context.threadState.arrivalIsOpen(key);
   const sender = `${senderAvatarHtml(message.from_agent)}
     <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>`;
   return `<article class="thread-message thread-comment from-agent chat-msg"${sequenceAttribute(message)}>
-    ${chatSpeakerHtml(sender, messageActionsHtml(message, context))}
-    <div class="thread-comment-card${open ? "" : " thread-arrival-folded"}" id="${cardId}">${messageCardHtml(message, agentLabel, context)}</div>
+    ${chatSpeakerHtml(sender, actions)}
+    <div class="thread-comment-card${open ? "" : " thread-arrival-folded"}" id="${cardId}">${card}</div>
     ${long ? arrivalPressHtml(key, cardId, open) : ""}
   </article>`;
 }
@@ -1083,7 +1084,7 @@ function sentMessageHtml(message, context) {
   </div>`;
   // markdownHtml escapes all input before adding its fixed safe tag set.
   return `<article class="thread-message thread-sent chat-msg"${sequenceAttribute(message)}>
-    ${chatSpeakerHtml(destination, messageActionsHtml(message, context))}
+    ${chatSpeakerHtml(destination, messageActionsHtml(message, context, body))}
     ${sentPressHtml(key, bodyId, open, firstLine(body).trim())}
     <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
       ${attachmentsHtml(message.attachments, threadState)}
@@ -1212,12 +1213,14 @@ function messageHtml(message, agentLabel, context) {
   if (message.sent_to) return sentMessageHtml(message, context);
   const kind = incomingKindOf(message);
   if (kind === INCOMING_KINDS.notice) return noticeMessageHtml(message, context);
-  if (kind === INCOMING_KINDS.agent) return arrivedMessageHtml(message, agentLabel, context);
+  const parts = messageParts(message, agentLabel, context);
+  if (kind === INCOMING_KINDS.agent) return arrivedMessageHtml(message, context, parts);
+  const { actions, card } = parts;
   // An agent's own words are not incoming at all; only the reader's are.
   const user = isReaderMessage(message);
   return `<article class="thread-message thread-comment ${user ? "user" : "agent"} chat-msg${context.continues ? " thread-continues" : ""}"${sequenceAttribute(message)}>
-    ${chatSpeakerHtml(speakerHeadHtml(message, user, context), context.continues ? "" : messageActionsHtml(message, context))}
-    <div class="thread-comment-card">${messageCardHtml(message, agentLabel, context)}</div>
+    ${chatSpeakerHtml(speakerHeadHtml(message, user, context), context.continues ? "" : actions)}
+    <div class="thread-comment-card">${context.continues ? actions : ""}${card}</div>
   </article>`;
 }
 

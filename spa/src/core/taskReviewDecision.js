@@ -130,7 +130,7 @@ export function mountReviewDecision({ decisionHost, trigger, feedbackHost }) {
   }
 
   return {
-    feedbackHost, verdictHost, gitHost, update,
+    feedbackHost, verdictHost, gitHost, update, closeDialog: detach,
     feedbackOptions: {
       onFeedbackState: showDrafts,
       onFallbackComposer: () => show(document.activeElement),

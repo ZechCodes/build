@@ -3,7 +3,7 @@
 This guide covers English speech with a Linux x86-64 bridge and service. Use an app and
 bridge that support [Build voice service v1](README.md). You can connect a service
 you already have, run the independent example below, or use the
-[voice kit 0.4.0 recipe](https://github.com/ZechCodes/build/blob/3054aa3e503e34a5a2b34046e21c154b88b18f79/voice-kit/SETUP.md).
+[voice kit 0.4.1 recipe](https://github.com/ZechCodes/build/blob/de812a5caaf53d8a37aabc91188fa4fcd5d68dfa/voice-kit/SETUP.md).
 The kit recipe includes its own install, doctor, model selection and removal commands.
 
 ## Know what the service can see
@@ -29,6 +29,10 @@ WebRTC connection encrypts that leg end to end. Voice backends you run separatel
 can see what you send them regardless of which app transport you select.
 
 ## Connect a service you already have
+
+These steps assume you have a paired Build device and a running bridge. To
+start with a fresh account, bridge and browser profile, follow the
+[disposable app trial](APP-TRIAL.md) in a full Build checkout.
 
 1. Start the service on the bridge machine under the same OS account. Prefer an
    absolute Unix socket path in an owner-only directory. Check readiness before
@@ -153,12 +157,21 @@ For that llama.cpp setup, set `LLAMA_MODEL_FILE` to the GGUF you supplied and
 CHAT_MODEL=qwen3-4b
 CUDA_VISIBLE_DEVICES="" llama-server --model "$LLAMA_MODEL_FILE" \
   --host 127.0.0.1 --port "$CHAT_PORT" --alias "$CHAT_MODEL" \
-  --offline --jinja --reasoning off --gpu-layers 0 --ctx-size 8192 \
-  --parallel 1 --threads 8 --no-ui --no-slots --log-disable
+  --offline --jinja --chat-template-kwargs '{"enable_thinking":false}' \
+  --gpu-layers 0 --ctx-size 8192 --parallel 1 --threads 8 \
+  --no-ui --no-slots --log-disable
 ```
 
 From the service terminal, use the same port and alias. Check the running
 server's model ID with `curl --noproxy '*' -fsS "http://127.0.0.1:$CHAT_PORT/v1/models"`.
+
+On a heavily loaded computer, the CPU chat server can answer an HTTP
+probe while recognition, reply generation or synthesis still misses its
+voice deadline. Check CPU load with `uptime` and the available memory
+column in `free -h`. Wait for capacity, rerun the kit's doctor command for your
+service (for example, `./voice-kit doctor desk`), then try one short spoken
+request through the app before relying on voice. For an independent service,
+repeat its readiness check and the spoken request.
 
 The source bundle contains no weights or audio. Obtain compatible files separately
 from their publishers and check their provenance and terms. The service has no
@@ -192,7 +205,8 @@ HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" .venv/bin/python -B example/serve.py \
 
 Copy the printed socket path to the terminal you use for registration and set
 `VOICE_SOCKET` there. Use a disposable bridge
-for the first run. In another terminal, check `/readyz` after the listener prints
+for the first run, using the [app trial procedure](APP-TRIAL.md). In another
+terminal, check `/readyz` after the listener prints
 `ready`. That confirms the registration endpoint is reachable. Then try the
 spoken requests in Build to qualify all three backends and the app's playback.
 
@@ -293,7 +307,7 @@ exercise the feature. This is checker consent. Build has its own per-service
 debug setting for real conversations.
 
 A complete checker pass covers the scripted socket observations. Also check
-real input and playback in the app, Mute and Hold, an actual rendered cut,
+real input and playback in the [disposable app trial](APP-TRIAL.md), Mute and Hold, an actual rendered cut,
 one clean request after loss, and real permission previews and effects. Use a
 second synthetic phrase while muted to verify the capture boundary. Capture
 and browser/device timing need separate evidence. Some slow microphones,
@@ -333,7 +347,7 @@ records. Keep text bounded and private, exclude audio, credentials, raw
 tool results and hidden reasoning, and document the service's retention and
 deletion. A debug log may contain words you dictated. Build shows the bridge's
 location in settings. The kit's
-[read, export and delete commands](https://github.com/ZechCodes/build/blob/3054aa3e503e34a5a2b34046e21c154b88b18f79/voice-kit/SETUP.md#private-voice-diagnostics)
+[read, export and delete commands](https://github.com/ZechCodes/build/blob/de812a5caaf53d8a37aabc91188fa4fcd5d68dfa/voice-kit/SETUP.md#private-voice-diagnostics)
 also work for bridge logs alone by omitting the kit ID and identifying the
 bridge with `--channel dev` or `--bridge-folder`. That scope includes all
 registrations and rotations at the selected bridge. Stop logging before

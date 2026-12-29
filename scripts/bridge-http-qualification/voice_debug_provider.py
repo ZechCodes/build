@@ -10,13 +10,24 @@ from uuid import UUID
 
 from aiohttp import WSMsgType, web
 from voice_build_provider import INPUT_SAMPLES, MAX_FRAME_BYTES, SUBPROTOCOL, speak
-from voice_provider import SPEECH_LEVEL, Evidence, level
+from voice_provider import (
+    DELTA_SAMPLES,
+    DELTA_SECONDS,
+    SPEECH_LEVEL,
+    Evidence,
+    level,
+    tone,
+)
 
 PROJECT = "Disposable voice board"
-ECHO = "Juniper ledger echomarker"
-DICTATED = "Orchid hummingbird"
+LOOKUP_TITLE = "Order the garden tools"
+LOOKUP_BODY = "Check stock and delivery"
+RESULT_ONLY = "Juniper ledger resultmarker"
+DICTATED_TITLE = "Check the garden lights"
+DICTATED_BODY = "Open the garden gate and test each timer."
 BAD_SECRET = "X-API-Key: authcanaryibis"
-MUTED = "Muted lantern mutemarker"
+PTT_TITLE = "Confirm the lavender planter"
+PTT_BODY = "Check whether the rim holds water."
 FEATURES = ["tools", "context", "announcements", "local_debug"]
 
 
@@ -34,6 +45,7 @@ class DebugSession:
         self.quiet_blocks = 0
         self.open = False
         self.samples = 0
+        self.context = False
 
     def record(self, event, **details):
         self.evidence.record(event, number=self.number, **details)
@@ -43,7 +55,7 @@ class DebugSession:
         await self.socket.send_json({"type": "session.created", "version": 1, "features": offers,
                                      "format": "pcm_s16le_24000_mono"})
         update = await self.socket.receive_json(timeout=8)
-        opted_in = self.supports_debug and self.number == 2
+        opted_in = self.supports_debug and self.number in (2, 4)
         assert update["type"] == "session.update" and update["version"] == 1
         assert update["features"] == (offers if opted_in else [feature for feature in offers if feature != "local_debug"])
         assert ("debug_id" in update) == opted_in
@@ -60,7 +72,7 @@ class DebugSession:
                 self.open = event["open"]
                 if not self.open and self.samples:
                     self.closed_gate.set()
-                    self.record("gate_closed")
+                    self.record("gate_closed", samples=self.samples)
             case "input_audio_buffer.append":
                 assert self.open and event["start"] == self.samples
                 pcm = base64.b64decode(event["audio"], validate=True)
@@ -72,8 +84,9 @@ class DebugSession:
                     self.heard.set()
                     self.record("heard_speech")
                 self.quiet_blocks = 0 if sounding else self.quiet_blocks + 1
-                if self.heard.is_set() and self.quiet_blocks >= 8:
+                if self.heard.is_set() and self.quiet_blocks >= 8 and not self.quiet.is_set():
                     self.quiet.set()
+                    self.record("input_ready", samples=self.samples)
             case "input.gap":
                 self.voiced = 0
                 self.quiet_blocks = 0
@@ -83,7 +96,14 @@ class DebugSession:
                 item = event["item"]
                 assert item["type"] == "function_call_output"
                 self.results.put_nowait((item["call_id"], item["output"]))
-            case "session.context" | "announcement" | "response.cancel" | "conversation.item.truncate" | "session.hold":
+            case "session.context":
+                names = [name for device in event["devices"] for name in device.get("projects", [])]
+                names.extend(name for device in event["devices"] for environment in device["environments"]
+                             for name in environment["projects"])
+                self.context = PROJECT in names
+                if self.context:
+                    self.record("project_context_received")
+            case "announcement" | "response.cancel" | "conversation.item.truncate" | "session.hold":
                 pass
             case _:
                 raise AssertionError("unexpected frame")
@@ -98,27 +118,45 @@ class DebugSession:
         return output
 
     async def exercise(self):
-        await asyncio.wait_for(self.quiet.wait(), timeout=15)
+        await asyncio.wait_for(self.quiet.wait(), timeout=25)
+        assert self.context and self.open
         await self.socket.send_json({"type": "response.created", "turn": 1})
+        self.record("response_started_before_mute")
         await self.call("find_tasks", "lookup_fixture", {"project": PROJECT})
         lookup = await self.result("lookup_fixture")
-        assert ECHO in lookup
-        self.record("echo_source_returned")
-        await self.call("create_task", "safe_fixture", {"project": PROJECT, "title": DICTATED, "body": ECHO})
+        assert LOOKUP_TITLE in lookup and RESULT_ONLY in lookup
+        await self.call("read_task", "read_fixture", {"task": LOOKUP_TITLE})
+        detail = await self.result("read_fixture")
+        assert LOOKUP_TITLE in detail and LOOKUP_BODY in detail
+        self.record("lookup_source_returned")
+        await asyncio.wait_for(self.closed_gate.wait(), timeout=15)
+        assert self.quiet.is_set() and not self.open
+        await self.call("create_task", "safe_fixture", {"project": PROJECT, "title": DICTATED_TITLE, "body": DICTATED_BODY})
         safe = json.loads(await self.result("safe_fixture"))
         assert safe.get("status") == "filed"
         self.record("filed")
-        await self.call("create_task", "credential_fixture", {"project": PROJECT, "title": BAD_SECRET})
+        await self.call("create_task", "credential_fixture", {"project": PROJECT, "title": PROJECT, "body": BAD_SECRET})
         blocked = json.loads(await self.result("credential_fixture"))
         assert blocked.get("error") == "declined"
         self.record("declined")
-        await asyncio.wait_for(self.closed_gate.wait(), timeout=15)
-        await self.call("create_task", "muted_fixture", {"project": "Absent board", "title": MUTED})
+        # Leave the reply active so the browser can revoke consent during playback.
+        self.record("speaking")
+        for block in range(12):
+            start = block * DELTA_SAMPLES
+            await self.socket.send_json({"type": "response.output_audio.delta", "turn": 1, "start": start,
+                                         "delta": base64.b64encode(tone(start)).decode("ascii")})
+            await asyncio.sleep(DELTA_SECONDS)
+
+    async def exercise_ptt(self):
+        await asyncio.wait_for(self.closed_gate.wait(), timeout=30)
+        assert self.heard.is_set() and not self.open
+        await self.socket.send_json({"type": "response.created", "turn": 1})
+        self.record("response_started_after_release")
+        await self.call("create_task", "ptt_fixture", {"project": PROJECT, "title": PTT_TITLE, "body": PTT_BODY})
+        result = json.loads(await self.result("ptt_fixture"))
+        assert result.get("error") == "declined"
         await self.socket.send_json({"type": "response.done", "turn": 1, "status": "completed"})
-        self.record("muted_proposal_sent")
-        late = json.loads(await self.result("muted_fixture"))
-        assert late.get("status") != "filed"
-        self.record("muted_result_received")
+        self.record("declined")
 
     async def speak_after_mute(self):
         await asyncio.wait_for(self.closed_gate.wait(), timeout=30)
@@ -129,6 +167,8 @@ class DebugSession:
         exercise = None
         if self.supports_debug and self.number == 2:
             exercise = asyncio.create_task(self.exercise())
+        if self.supports_debug and self.number == 4:
+            exercise = asyncio.create_task(self.exercise_ptt())
         if not self.supports_debug:
             exercise = asyncio.create_task(self.speak_after_mute())
         try:

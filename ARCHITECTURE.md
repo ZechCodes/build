@@ -11899,8 +11899,12 @@ greeting, trying a failed read again with the next read of the alerts.
   accessible name includes both counts when both are present. Only a press
   animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and blue
-  for an update. Snoozed alerts follow active ones. The panel, folded pill,
-  count and message mark turn grey and name the snooze. The quiet text action
+  for an update. Snoozed alerts follow active ones. Snoozing the current alert
+  moves to the next active alert or folds the panel if none remain. A focused
+  answer stays open. Reopening shows the saved draft, even before confirmation.
+  The card and message mark turn grey and name the snooze. The pill shows
+  only a symbol and count, grey when all alerts are snoozed. Its accessible
+  name includes the snoozed count even in a mixed panel. The quiet text action
   beside Clear opens the same presets as a row. Unsnooze acts on the source
   when only the row is snoozed. Overlapping snoozes have separate actions.
 - **To its message.** The card has a button to the message or comment the alert

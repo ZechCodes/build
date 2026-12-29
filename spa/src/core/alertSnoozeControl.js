@@ -88,7 +88,11 @@ export function mountAlertSnoozeControl(host, { id, deviceId, returnFocus }) {
       patchInnerHtml(status, snoozesHtml(id, sources));
       if (ownedFocus) restoreFocus(focused);
     },
-    close: menu.close,
+    close() {
+      // The menu lives outside the panel and can still have focus as it folds.
+      if (menu.contains(document.activeElement)) returnFocus();
+      menu.close();
+    },
     dispose: menu.dispose,
   };
 }

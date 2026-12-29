@@ -20,7 +20,6 @@
 .alert-panel.is-snoozed { --alert-tone:var(--secondary); }
 .alert-panel.is-snoozed .alert-panel-head .alert-mark,
 .alert-panel .alert-panel-pill.is-snoozed .alert-panel-count,
-.alert-panel .alert-panel-snoozed,
 .alert-message-mark.is-snoozed .alert-mark { background:var(--secondary); color:var(--chat); }
 /* The rail's footer is capped at the pane, so there the box's rows come first. */
 .rail-footer > .alert-panel:not(.is-folded, .is-changing) { flex:0 1 auto; min-height:84px; }
@@ -73,9 +72,6 @@
   display:none; align-items:stretch; height:var(--alert-pill-height); font-size:12px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums;
 }
 .alert-panel-pill > span { display:grid; place-items:center; box-sizing:border-box; min-width:20px; padding-inline:5px; }
-.alert-panel-pill .alert-panel-snoozed { display:block; line-height:var(--alert-pill-height); white-space:nowrap; }
-.alert-panel-pill .alert-panel-snoozed[hidden] { display:none; }
-.alert-panel-pill:not(.is-snoozed) .alert-panel-snoozed { margin-inline-start:1px; }
 .alert-panel.is-folded {
   width:fit-content; border-radius:11px; align-self:flex-start; overflow:visible;
   margin-bottom:var(--alert-pill-gap); box-shadow:0 1px 3px var(--shadow);

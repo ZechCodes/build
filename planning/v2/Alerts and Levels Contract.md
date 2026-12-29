@@ -456,9 +456,15 @@ Opening it does not remove it. Nothing else puts a row in Needs you.
   to that alert ID and survives a restart. It changes no holder, level, unread
   message or pending ask. An agent gets no notice, sees no snooze and can still
   withdraw the alert. Answering, clearing or withdrawing ends the snooze.
-- The panel keeps the message readable and all its actions available. Active
-  alerts come first. The card, folded pill and message mark use grey and say
-  “Snoozed”. The time is in the reader's local time. Beside Clear, Snooze opens
+- Active alerts come first. Snoozing the current alert shows the next active
+  one or folds the panel if none remain. A snooze that arrives while an answer
+  field has focus leaves it open. Reopening restores any draft and keeps the
+  panel open through confirmation.
+- The folded pill shows only a symbol and count. It counts active alerts as
+  usual or, when all are snoozed, turns grey and counts them all. Its accessible
+  name includes the snoozed count in either case.
+- The expanded card and message mark use grey and say “Snoozed”. All actions
+  remain available. The time is in the reader's local time. Beside Clear, Snooze opens
   the row presets for 1, 6 or 12 hours, tomorrow at 9 am or until unsnoozed.
   Unsnooze replaces it in place. If a whole chat or task is snoozed, the
   panel names that source and Unsnooze acts on it. When both apply the user

@@ -229,6 +229,18 @@
       "agent": "I've told all three."
     },
     {
+      "user": "[On screen: the chat with agent \"Garden Gate\"; project \"Paper Boat\" on Attic.]\nwhat am i looking at",
+      "agent": "You're in the chat with Garden Gate, in the Paper Boat project on Attic."
+    },
+    {
+      "user": "[Screen unchanged]\nask garden gate paper mill and pip if they need anything",
+      "agent": "send(\"Garden Gate\", \"Do you need anything?\")\nsend(\"Paper Mill\", \"Do you need anything?\")\nsend(\"Pip\", \"Do you need anything?\")"
+    },
+    {
+      "user": "[Result of send: sent.]\n[Result of send: sent.]\n[Result of send: sent.]",
+      "agent": "I've asked all three."
+    },
+    {
       "user": "move thirty one to in review",
       "agent": "set_status(\"#31\", \"In review\")"
     },

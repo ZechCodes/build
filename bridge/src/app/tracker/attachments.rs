@@ -34,7 +34,7 @@
 
 use super::AppState;
 use crate::app::conversations::{
-    mime_hint, sanitize_attachment_name, write_attachment, AttachmentAuthor,
+    attachment_leaf, mime_hint, sanitize_attachment_name, write_attachment, AttachmentAuthor,
     ATTACHMENTS_PER_MESSAGE_MAX, ATTACHMENT_MAX_BYTES, MIME_SNIFF_BYTES,
 };
 use crate::app::require_str;
@@ -77,7 +77,7 @@ impl AppState {
         }
         let home = self.local_attachments_dir();
         let name = sanitize_attachment_name(&filename);
-        let stored = format!("{}-{name}", &sha256_hex(&content)[..12]);
+        let stored = attachment_leaf(&sha256_hex(&content), &name);
         write_attachment(&home, &stored, &content)?;
         let path = home.join(&stored);
         let head = &content[..content.len().min(MIME_SNIFF_BYTES)];

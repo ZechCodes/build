@@ -462,7 +462,7 @@ fn thread_attachment_reuses_unchanged_small_files_and_preserves_checkout_edits()
         let reply = state.handle(req(
             "thread.attach",
             json!({
-                "entity_id": run, "filename":"notes.txt", "content_b64":b64encode(b"recipe")
+                "entity_id": run, "filename":format!("{}.txt", "旅".repeat(70)), "content_b64":b64encode(b"recipe")
             }),
         ));
         assert_eq!(reply["ok"], true, "{reply}");
@@ -473,6 +473,7 @@ fn thread_attachment_reuses_unchanged_small_files_and_preserves_checkout_edits()
     std::fs::write(&first, b"edited").unwrap();
     let second = send();
     assert_ne!(first, second);
+    assert_eq!(second.extension().unwrap(), "txt");
     assert_eq!(std::fs::read(first).unwrap(), b"edited");
     assert_eq!(std::fs::read(second).unwrap(), b"recipe");
 }

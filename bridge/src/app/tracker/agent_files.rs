@@ -32,8 +32,8 @@
 use super::AppState;
 use crate::api::ApiError;
 use crate::app::conversations::{
-    prepare_attachment_checkout, sanitize_attachment_name, AttachmentAuthor, ATTACHMENTS_DIR,
-    ATTACHMENTS_PER_MESSAGE_MAX,
+    attachment_leaf, fresh_attachment_leaf, prepare_attachment_checkout, sanitize_attachment_name,
+    AttachmentAuthor, ATTACHMENTS_DIR, ATTACHMENTS_PER_MESSAGE_MAX,
 };
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::AgentSender;
@@ -43,6 +43,7 @@ use crate::staging_ledger::StagingLedger;
 use crate::thread::MessageAttachment;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -148,6 +149,9 @@ impl AgentFilePlan {
             .map(|entry| Source::open(entry, &self.local))
             .collect::<Result<Vec<_>, _>>()?;
         let mut copies = Vec::new();
+        // A staged copy is invisible to filesystem lookups until the whole
+        // batch is ready. Reserve one leaf across all homes per entry.
+        let mut selected = HashSet::new();
         let mut buffer = vec![0; COPY_CHUNK_BYTES];
         for (entry, source) in self.entries.iter_mut().zip(sources) {
             let mut homes = Vec::new();
@@ -166,6 +170,7 @@ impl AgentFilePlan {
                     homes,
                     &self.ledger,
                     &mut buffer,
+                    &mut selected,
                 )?);
             }
         }
@@ -283,8 +288,9 @@ impl Source {
         mut homes: Vec<PathBuf>,
         ledger: &StagingLedger,
         buffer: &mut [u8],
+        selected: &mut HashSet<String>,
     ) -> Result<Vec<StagedCopy>, String> {
-        let mut rename = self.forwarding_homes(local, &mut homes, buffer)?;
+        let mut rename = self.forwarding_homes(local, &mut homes, buffer, selected)?;
         if homes.is_empty() {
             return Ok(Vec::new());
         }
@@ -302,7 +308,7 @@ impl Source {
                 .ok_or("attachment has no stored filename")?
                 .to_owned()
         } else {
-            let leaf = format!("{}-{}", &hash[..12], sanitize_attachment_name(&self.path));
+            let leaf = attachment_leaf(&hash, &sanitize_attachment_name(&self.path));
             if entry["name"]
                 .as_str()
                 .is_none_or(|name| name.trim().is_empty())
@@ -312,17 +318,15 @@ impl Source {
             leaf
         };
         if !self.stored {
+            rename = selected.contains(&leaf);
             for copy in copies.iter().skip(1) {
                 rename |= copy.staged.name_exists(&leaf).map_err(reason)?;
             }
         }
         if rename {
-            leaf = format!(
-                "{}-{}",
-                uuid::Uuid::new_v4().simple(),
-                sanitize_attachment_name(&leaf)
-            );
+            leaf = fresh_attachment_leaf(&leaf);
         }
+        selected.insert(leaf.clone());
         if !self.stored || rename {
             entry["path"] = json!(local.join(&leaf));
         }
@@ -340,6 +344,7 @@ impl Source {
         local: &Path,
         homes: &mut Vec<PathBuf>,
         buffer: &mut [u8],
+        selected: &HashSet<String>,
     ) -> Result<bool, String> {
         if !self.stored {
             return Ok(false);
@@ -347,6 +352,10 @@ impl Source {
         let leaf = Path::new(&self.path)
             .file_name()
             .ok_or("attachment has no stored filename")?;
+        if leaf.to_str().is_some_and(|name| selected.contains(name)) {
+            homes.insert(0, local.to_owned());
+            return Ok(true);
+        }
         let mut missing = Vec::new();
         for home in homes.iter() {
             let path = home.join(leaf);

@@ -701,3 +701,84 @@ fn repeated_agent_attachment_preserves_an_edited_checkout_file() {
         assert_eq!(scene.read(&scene.who.clone(), &json!(path)), PNG);
     }
 }
+
+fn assert_batch_paths(scene: &mut Scene, who: &(String, String), files: &Value) {
+    assert_eq!(files[0]["name"], "Before");
+    assert_eq!(files[1]["name"], "After");
+    assert_ne!(files[0]["path"], files[1]["path"]);
+    for file in files.as_array().unwrap() {
+        let path = Path::new(file["path"].as_str().unwrap());
+        let leaf = path.file_name().unwrap().to_str().unwrap();
+        assert!(leaf.len() <= 255 && leaf.ends_with(".png"));
+        let checkout = scene.state.runs[&who.0].worktree.path.join(path);
+        let durable = scene.state.local_attachments_dir().join(leaf);
+        assert_eq!(std::fs::read(checkout).unwrap(), PNG);
+        assert_eq!(std::fs::read(durable).unwrap(), PNG);
+        assert_eq!(scene.read(who, &file["path"]), PNG);
+    }
+}
+
+fn post_pair_twice(scene: &mut Scene, before: &str, after: &str) {
+    for _ in 0..2 {
+        scene
+            .post(json!([{"path":before,"name":"Before"},{"path":after,"name":"After"}]))
+            .unwrap();
+    }
+    let who = scene.who.clone();
+    let mut paths = std::collections::HashSet::new();
+    for item in items(&mut scene.state, &who.0, &who.1) {
+        if item["data"]["body"] == "Screenshot and log." {
+            let files = &item["data"]["attachments"];
+            assert_batch_paths(scene, &who, files);
+            for file in files.as_array().unwrap() {
+                assert!(paths.insert(file["path"].as_str().unwrap().to_owned()));
+            }
+        }
+    }
+    assert_eq!(paths.len(), 4);
+}
+
+#[test]
+fn attachment_batch_keeps_both_labels_for_the_same_file() {
+    let mut scene = scene();
+    let shot = scene.made("frame.png", PNG);
+    post_pair_twice(&mut scene, &shot, &shot);
+}
+
+#[test]
+fn attachment_batch_reserves_the_truncated_utf8_name() {
+    let mut scene = scene();
+    // Both source leaves fit on disk. Adding the hash truncates the only
+    // difference, so the second copy must already use a fresh name.
+    let prefix = "🎥".repeat(60);
+    let first = scene.made(&format!("{prefix}a.png"), PNG);
+    let second = scene.made(&format!("{prefix}b.png"), PNG);
+    post_pair_twice(&mut scene, &first, &second);
+}
+
+#[test]
+fn attachment_batch_forwards_one_stored_file_under_two_labels() {
+    let mut scene = scene();
+    let shot = scene.made("source.png", PNG);
+    scene.post(json!([{"path":shot}])).unwrap();
+    let path = items(&mut scene.state, &scene.who.0, &scene.who.1)
+        .into_iter()
+        .find(|item| item["data"]["body"] == "Screenshot and log.")
+        .unwrap()["data"]["attachments"][0]["path"]
+        .clone();
+    let target = coding_agent(&mut scene.state, &scene.project, "forward");
+    scene
+        .call(
+            "message_agent",
+            json!({"agent_id":target.1, "body":"Both", "attachments":[
+                {"path":path,"name":"Before"},{"path":path,"name":"After"}
+            ]}),
+        )
+        .unwrap();
+    let messages = items(&mut scene.state, &target.0, &target.1);
+    let files = &messages
+        .iter()
+        .find(|item| item["data"]["body"] == "Both")
+        .unwrap()["data"]["attachments"];
+    assert_batch_paths(&mut scene, &target, files);
+}

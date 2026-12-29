@@ -2948,3 +2948,53 @@ fn large_upload_losing_disk_space_discards_both_homes_and_the_slot() {
     assert!(state.uploads.is_empty());
     assert_eq!((count(&home), count(&checkout)), (0, 0));
 }
+
+#[test]
+fn large_upload_repeated_utf8_names_fit_both_homes() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let sender = SessionSender::detached("phone");
+    let (_, run) = planned_run_in_review(&mut state, "repeat");
+    for name in [
+        format!("{}.mov", "旅".repeat(70)),
+        format!("{}.mov", "🎥".repeat(75)),
+    ] {
+        let params = json!({"attachment":{"entity_id":run},"name":name,"size":6});
+        let mut leaves = std::collections::HashSet::new();
+        for _ in 0..2 {
+            let started = upload_call(
+                &mut state,
+                &sender,
+                "fs.uploadBegin",
+                signed_begin(
+                    &sender,
+                    params.clone(),
+                    &uuid::Uuid::new_v4().to_string(),
+                    1,
+                ),
+            );
+            let id = started["result"]["upload_id"].as_str().unwrap();
+            assert_eq!(
+                upload_bytes(&mut state, &sender, id, 0, b"abcdef")["ok"],
+                true
+            );
+            let result = upload_call(
+                &mut state,
+                &sender,
+                "fs.uploadFinish",
+                json!({"upload_id":id}),
+            );
+            assert_eq!(result["ok"], true, "{result}");
+            let path = std::path::Path::new(result["result"]["path"].as_str().unwrap());
+            let leaf = path.file_name().unwrap().to_str().unwrap();
+            assert!(leaf.len() <= 255 && leaf.ends_with(".mov"));
+            assert!(leaves.insert(leaf.to_owned()));
+            for home in [
+                state.local_attachments_dir(),
+                state.runs[&run].worktree.path.join(".build/attachments"),
+            ] {
+                assert_eq!(std::fs::read(home.join(leaf)).unwrap(), b"abcdef");
+            }
+        }
+    }
+}

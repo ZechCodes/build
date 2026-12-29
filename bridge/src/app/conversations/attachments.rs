@@ -85,6 +85,32 @@ pub(super) fn capped_name(name: &str, max_chars: usize) -> String {
     format!("{head}{extension}")
 }
 
+/// A filesystem component has a byte limit independent of the display
+/// name's character limit. Budget each prefix, including a collision UUID,
+/// without cutting a UTF-8 character or losing the file type.
+fn prefixed_leaf(prefix: &str, name: &str) -> String {
+    const MAX_BYTES: usize = 255;
+    let budget = MAX_BYTES - prefix.len() - 1;
+    if name.len() <= budget {
+        return format!("{prefix}-{name}");
+    }
+    let suffix = name
+        .rfind('.')
+        .map(|dot| &name[dot..])
+        .filter(|ext| ext.len() + 4 <= budget)
+        .unwrap_or_default();
+    let end = name.floor_char_boundary(budget - suffix.len());
+    format!("{prefix}-{}{suffix}", &name[..end])
+}
+
+pub(in crate::app) fn attachment_leaf(hash: &str, name: &str) -> String {
+    prefixed_leaf(&hash[..12], name)
+}
+
+pub(in crate::app) fn fresh_attachment_leaf(leaf: &str) -> String {
+    prefixed_leaf(&uuid::Uuid::new_v4().simple().to_string(), leaf)
+}
+
 pub(in crate::app) fn write_attachment(
     home: &std::path::Path,
     stored_name: &str,
@@ -400,7 +426,7 @@ impl AppState {
             return Err("attachment is empty".to_string());
         }
         let name = sanitize_attachment_name(&filename);
-        let stored = format!("{}-{name}", &sha256_hex(&content)[..12]);
+        let stored = attachment_leaf(&sha256_hex(&content), &name);
         let wire_path = self.store_conversation_attachment(&address, &stored, &content)?;
         let head = &content[..content.len().min(MIME_SNIFF_BYTES)];
         Ok(json!({
@@ -438,7 +464,7 @@ impl AppState {
                     write_attachment(&homes.local, stored, content)?;
                     return self.register_stored_leaf(address, stored);
                 }
-                leaf = format!("{}-{stored}", uuid::Uuid::new_v4().simple());
+                leaf = fresh_attachment_leaf(stored);
             }
         }
         write_attachment(&homes.local, &leaf, content)?;

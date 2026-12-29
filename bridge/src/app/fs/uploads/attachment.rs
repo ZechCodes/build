@@ -4,8 +4,8 @@ use super::*;
 use crate::api::v1::git::AttachmentTarget;
 use crate::api::v1::WireParams;
 use crate::app::conversations::{
-    mime_hint, prepare_attachment_checkout, sanitize_attachment_name, ConversationAddress,
-    ATTACHMENTS_DIR, MIME_SNIFF_BYTES,
+    attachment_leaf, fresh_attachment_leaf, mime_hint, prepare_attachment_checkout,
+    sanitize_attachment_name, ConversationAddress, ATTACHMENTS_DIR, MIME_SNIFF_BYTES,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -221,10 +221,10 @@ impl Writer {
         size: u64,
     ) -> Result<Value, ApiError> {
         let hash = format!("{:x}", self.hash.finalize_reset());
-        let mut leaf = format!("{}-{}", &hash[..12], target.name);
+        let mut leaf = attachment_leaf(&hash, &target.name);
         if let Some(copy) = &self.mirror {
             if copy.file.name_exists(&leaf)? {
-                leaf = format!("{}-{}", uuid::Uuid::new_v4().simple(), leaf);
+                leaf = fresh_attachment_leaf(&leaf);
             }
         }
         let path = target.wire_path(root, &leaf);

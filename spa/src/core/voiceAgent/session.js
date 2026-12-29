@@ -1,4 +1,6 @@
 import { startVoiceAudio } from "./audio.js";
+import { announcementText } from "./announcement.js";
+import { createServiceRequests } from "./serviceRequests.js";
 
 function requireCurrent(signal, current) {
   signal.throwIfAborted();
@@ -8,7 +10,8 @@ function requireCurrent(signal, current) {
 /** The browser controls mic and playback before payloads reach the carrier. */
 export function connectVoiceSession({
   authority, signal, canSend, canPlay, onFailure, onMicLevel, onPlaybackLevel, onHeard, onOpening,
-  takeover, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, stopWhenHidden, startAudio = startVoiceAudio,
+  takeover, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed,
+  onRequestInvalidated, policyRevision, stopWhenHidden, startAudio = startVoiceAudio,
 }) {
   requireCurrent(signal, () => authority?.current());
   let stream;
@@ -16,39 +19,56 @@ export function connectVoiceSession({
   const current = () => !closed && !signal.aborted && authority.current();
   let audio;
   let audioStopped = false;
+  let requests;
+  let voiced = false;
   function stopAudio() {
     if (!audio || audioStopped) return;
     audioStopped = true;
     audio.stop();
   }
   const openAudio = () => startAudio({
-    signal, onMicLevel, onPlaybackLevel, onHeard, onOpening, onFailure, stopWhenHidden, targetedCuts: authority.speechOnly,
+    signal, onMicLevel, onPlaybackLevel, onHeard: heard, onOpening, onFailure, stopWhenHidden, targetedCuts: authority.speechOnly,
     onBargeIn: (turn) => {
       if (!current() || !canPlay()) return;
       if (authority.speechOnly) stream?.interrupt(turn);
       else stream?.interrupt();
     },
-    onCapture: (pcm, generationCurrent, recorded) => {
-      const allowed = () => current() && canSend() && generationCurrent();
-      if (!allowed()) return null;
-      return stream ? stream.sendAudio(pcm, allowed, recorded) : false;
-    },
+    onCapture: sendCapture,
     // Closed for the bridge, so that it doesn't count that time as lost sound.
-    onHeld: (held) => (held ? stream?.setInputGate(false) : openInput()),
+    onHeld: (held) => (held ? closeInput() : openInput()),
     onConsumed: (id, played, samples) => stream?.consumed(id, played, samples) ?? false,
   });
+
+  function heard() {
+    if (requests) voiced = true;
+    else onHeard?.();
+  }
+
+  function sendCapture(pcm, generationCurrent, recorded) {
+    const talking = voiced;
+    voiced = false;
+    const allowed = () => current() && canSend() && generationCurrent();
+    if (!allowed()) return null;
+    const sent = stream ? stream.sendAudio(pcm, allowed, recorded) : false;
+    requests?.capture(recorded, sent, talking);
+    if (requests && sent === true && talking) onHeard?.();
+    return sent;
+  }
 
   async function open() {
     if (authority.prepare) {
       await authority.prepare();
       requireCurrent(signal, current);
     }
+    if (authority.serviceOptions) requests = createServiceRequests({ invalidate: onRequestInvalidated, policyRevision });
     audio = openAudio();
-    const optional = authority.speechOnly ? [undefined, undefined] : [schema(), startingMap()];
+    const optional = voiceOptions();
     const [tools, map] = await Promise.all([...optional, audio.ready]);
     requireCurrent(signal, current);
     const opened = await authority.open({
-      signal, takeover, tools, startingMap: map, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, isCurrent: current,
+      signal, takeover, tools, startingMap: map, readStartingMap: requests ? startingMap : undefined,
+      onToolCall: dispatchTool, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, isCurrent: current,
+      onVoiceTurn: requests?.begin, onInputLoss: (at) => { requests?.missed(at); onSpeechMissed?.(); },
       onAudio: (pcm, id, span) => current() && canPlay()
         ? audio.play(pcm, id, span) : (stream?.consumed(id, false, 0) ?? false),
       onCut: (turn, all) => {
@@ -61,22 +81,44 @@ export function connectVoiceSession({
     stream = opened;
   }
 
-  const openInput = () => stream?.setInputGate(true, audio.openingDelay());
+  function voiceOptions() {
+    if (requests) return [schema(), undefined];
+    return authority.speechOnly ? [undefined, undefined] : [schema(), startingMap()];
+  }
+
+  function dispatchTool(call) {
+    if (!requests) return onToolCall?.(call);
+    return onToolCall?.({ ...call, requestEvidence: (unheard) => requests.inspect(call.responseId, unheard) });
+  }
+
+  function openInput() {
+    const opened = stream?.setInputGate(true, audio.openingDelay());
+    if (opened) requests?.gate(true);
+    return opened;
+  }
+
+  function closeInput() {
+    requests?.gate(false);
+    return stream?.setInputGate(false);
+  }
 
   function capture(enabled) {
     if (enabled) {
       if (openInput()) audio.setCapture(true);
     } else {
       audio?.setCapture(false);
-      stream?.setInputGate(false);
+      closeInput();
     }
   }
 
   return {
     ready: open().catch((error) => { stopAudio(); throw error; }), capture,
     chime: (enabled) => audio?.chime(enabled),
-    hold: (held) => authority.speechOnly ? stream?.setHold(held, audio?.renderedTurn?.()) : stream?.setHold(held),
-    announce: (text) => current() && canPlay() && stream?.announce(text) === true,
+    hold: (held) => {
+      requests?.hold(held);
+      return authority.speechOnly ? stream?.setHold(held, audio?.renderedTurn?.()) : stream?.setHold(held);
+    },
+    announce: (text) => current() && canPlay() && stream?.announce(requests ? announcementText(text) : text) === true,
     answer: (id) => current() && stream?.answer(id) === true,
     endTurn: (callId) => stream?.endTurn(callId),
     setTalking: (talking) => stream?.setTalking(talking),

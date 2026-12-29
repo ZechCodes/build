@@ -65,6 +65,8 @@ export function prepareVoiceStart({ account, opening, initial, destination, sign
   return {
     current: opening.current,
     get speechOnly() { return provider.adapter === BUILD_VOICE_ADAPTER; },
+    get serviceOptions() { return provider.adapter === BUILD_VOICE_ADAPTER && opening.support.buildOptions === true &&
+      opening.support.clock === true && opening.support.notices === true; },
     async prepare() {
       if (!sameVoiceProvider(initial.provider, destination) && !migratedVoiceProvider(destination, initial)) {
         throw new Error("destination_changed");

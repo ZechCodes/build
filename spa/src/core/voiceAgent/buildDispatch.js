@@ -26,6 +26,12 @@ const APPROVED = ["title", "target", "identity"];
 
 const allowed = (check) => check.choice === "ask" || check.choice === "always";
 
+function disallowed(permission, requestRevision) {
+  if (!allowed(permission)) return refusal("denied");
+  if (requestRevision !== undefined && requestRevision !== permission.revision) return refusal("stale");
+  return null;
+}
+
 /** A lookup planned again once the user approved it, because what it finds can
  * change while they decide. It has to be the lookup they approved. */
 async function lookupNow(plan, planNow) {
@@ -65,6 +71,7 @@ async function runExecution(execute, commit, fit) {
 /** No saved permission covers a change that nobody asked for, made while the
  * model speaks an update, or one asked for in words that were partly lost. */
 function unfounded(call) {
+  if (call.requestEvidence && call.incomplete) return refused("part_not_heard");
   if (voiceToolOnlyReads(call.name)) return null;
   if (call.unprompted) return refusal("user_must_ask");
   return call.incomplete ? refused("part_not_heard") : null;
@@ -116,7 +123,8 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const mayTell = tellingRules(policy());
     joinAlike(call, args, owned);
     const initial = await gate.check(call.name);
-    if (!allowed(initial)) return refusal("denied");
+    const denied = disallowed(initial, call.requestPolicyRevision);
+    if (denied) return denied;
     const planNow = () => prepare(call.name, args, initial.settings, owned);
     const plan = await planNow();
     if (!current()) return refusal("stale");

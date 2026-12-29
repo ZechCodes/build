@@ -14,6 +14,7 @@ const fixture = JSON.parse(await readFile(process.env.BUILD_HTTP_QUALIFICATION_F
 const { hostedOrigin, bridgeOrigin, deviceId, email, runDir, caFile } = fixture;
 const model = process.env.VOICE_MODEL;
 const speechOnly = process.env.VOICE_ADAPTER === "build";
+const permissions = Boolean(process.env.VOICE_PERMISSIONS);
 const nativeHttps = Boolean(process.env.VOICE_ELECTRON && process.env.VOICE_TRANSPORT === "https");
 
 // What each connection has to show beyond the conversation they share.
@@ -55,7 +56,8 @@ try {
   await chooseDevice();
   if (speechOnly) {
     const relayBeforeSpeech = socketBytes();
-    await buildSpeech();
+    if (permissions) await buildPermissions();
+    else await buildSpeech();
     await transport.carriedVoice(relayBeforeSpeech);
   } else await edgeInstantSpeech();
   if (nativeHttps) {
@@ -246,7 +248,9 @@ async function chooseDevice() {
   if (speechOnly) {
     const selected = JSON.parse(await page.locator("#voice-agent-model").inputValue());
     assert.equal(selected[1], "speech-fixture", "selected the explicit voice.d registration");
-    assert.match(await page.locator("#voice-agent-features").textContent(), /Speech only/u);
+    await page.locator("#voice-agent-features").filter({
+      hasText: permissions ? "Build tools follow your permissions" : "Speech only",
+    }).waitFor();
   }
   await page.screenshot({ path: resolve(runDir, "voice-settings.png") });
   console.log(`PASS the device can be chosen, with ${model}`);
@@ -316,6 +320,100 @@ async function buildSpeech() {
   console.log("PASS an invalid setup closed without sending input or falling back");
 }
 
+async function testProject() {
+  const { createBridgeHttp } = await import("../../desktop/src/bridge-http.mjs");
+  const manifest = JSON.parse(await readFile(new URL("../../desktop/src/bridge-http-resources.json", import.meta.url), "utf8"));
+  const owner = {};
+  const writer = createBridgeHttp({
+    hostedOrigin, manifest, getAuth: () => ({ generation: 1, accessToken: fixture.accessToken }),
+    isOwnerCurrent: (held) => owner === held, send: () => {},
+  });
+  const { handle } = await writer.discover(owner, bridgeOrigin);
+  await writer.open(owner, handle, "^3.0.0");
+  const created = await writer.request(owner, handle, "project_create", { name: "Voice permissions", parent: fixture.projectsDir });
+  assert.equal(created.ok, true, "isolated fixture project created");
+  return {
+    async titles() {
+      const result = await writer.request(owner, handle, "tasks_list", { project_id: created.result.project_id });
+      assert.equal(result.ok, true, "isolated task list read");
+      return result.result.tasks.map(({ title }) => title).sort();
+    },
+    close: () => writer.close(owner, handle),
+  };
+}
+
+async function permissionRequest(session, choice) {
+  await page.locator("#voice-permission-create").selectOption(choice);
+  await startVoice();
+  await providerEvent("negotiated_permissions", { session, create: choice !== "never" });
+  await providerEvent("context_received", { session });
+  await providerEvent("request_captured", { session });
+  await page.locator("#voice-desktop").getByRole("button", { name: "Mute microphone", exact: true }).click();
+  await providerEvent("proposal_sent", { session });
+}
+
+async function finishPermissionRequest(session) {
+  await page.locator("#voice-desktop").getByRole("button", { name: "Unmute microphone", exact: true }).click();
+  await stopFreesTheSession(session);
+}
+
+async function buildPermissions() {
+  const project = await testProject();
+  const preview = page.locator(".voice-action-preview");
+  try {
+    await permissionRequest(1, "ask");
+    await preview.getByText("Permission case 1", { exact: true }).waitFor();
+    assert.deepEqual(await project.titles(), []);
+    await preview.getByRole("button", { name: "Cancel", exact: true }).click();
+    await providerEvent("permission_result", { session: 1, error: "declined" });
+    await finishPermissionRequest(1);
+
+    await permissionRequest(2, "ask");
+    await preview.getByText("Permission case 2", { exact: true }).waitFor();
+    assert.deepEqual(await project.titles(), []);
+    await preview.getByRole("button", { name: "Create task", exact: true }).click();
+    await providerEvent("permission_result", { session: 2, status: "filed" });
+    assert.deepEqual(await project.titles(), ["Permission case 2"]);
+    await finishPermissionRequest(2);
+
+    await permissionRequest(3, "always");
+    await providerEvent("permission_result", { session: 3, call: "file_fixture", status: "filed" });
+    await providerEvent("permission_result", { session: 3, call: "repeat_fixture", status: "already_done" });
+    assert.equal(await preview.count(), 0);
+    assert.deepEqual(await project.titles(), ["Permission case 2", "Permission case 3"]);
+    await page.evaluate(cacheFinishedAgent, deviceId);
+    const update = await providerEvent("announcement", { session: 3 });
+    await speakersBecome(true, update.at);
+    await providerEvent("permission_result", { session: 3, call: "unprompted_fixture", error: "user_must_ask" });
+    assert.deepEqual(await project.titles(), ["Permission case 2", "Permission case 3"]);
+    await finishPermissionRequest(3);
+
+    await permissionRequest(4, "never");
+    await providerEvent("permission_result", { session: 4, call: "lookup", status: "looked_up" });
+    assert.equal(await preview.count(), 0);
+    await finishPermissionRequest(4);
+
+    await permissionRequest(5, "ask");
+    await preview.getByText("Permission case 5", { exact: true }).waitFor();
+    await page.locator("#voice-permission-create").selectOption("never", { force: true });
+    await preview.waitFor({ state: "detached" });
+    await providerEvent("permission_result", { session: 5, error: "stale" });
+    await finishPermissionRequest(5);
+
+    await permissionRequest(6, "ask");
+    await preview.getByText("Permission case 6", { exact: true }).waitFor();
+    await writeFile(resolve(runDir, "forge-approval"), "");
+    await providerEvent("forged_approval_sent", { session: 6 });
+    await preview.waitFor({ state: "detached" });
+    await providerEvent("closed", { session: 6 });
+    assert.deepEqual(await project.titles(), ["Permission case 2", "Permission case 3"]);
+    assert.equal((await providerEvents()).some(({ event }) => event === "script_failed"), false);
+    console.log("PASS v1 negotiated tools and scoped context. Ask declined and approved in the preview, Always filed once, Never hid the write, and a service approval closed voice without a write.");
+  } finally {
+    await project.close();
+  }
+}
+
 async function conversation() {
   await startVoice();
   await providerEvent("opened", { session: 1 });
@@ -380,7 +478,7 @@ async function onlyTheVoiceChannelCarriedAudio(relayBeforeSpeech = 0) {
   assert.equal(live.length, 1, "Stop left the app on its own connection");
   const { voice } = live[0].channels;
   const floor = speechOnly ? 15_000 : 100_000;
-  assert.ok(voice.sent > floor && voice.received > floor, `voice carried ${JSON.stringify(voice)}`);
+  assert.ok(voice.sent > floor && voice.received > (permissions ? 500 : floor), `voice carried ${JSON.stringify(voice)}`);
   assert.deepEqual([...new Set(sockets.map(({ origin }) => origin))], ["ws://localhost:18090"], "no socket but the relay's");
   const relayed = socketBytes() - relayBeforeSpeech;
   assert.ok(relayed < voice.received / 4, `the relay carried ${relayed} bytes`);

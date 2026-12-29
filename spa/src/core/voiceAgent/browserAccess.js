@@ -77,7 +77,7 @@ export function createBrowserVoiceAccess({
     }
   }
 
-  async function dial(held, { takeover, onEnd, tools, startingMap, selection, ...events }, { signal, isCurrent, release }) {
+  async function dial(held, { takeover, onEnd, tools, startingMap, readStartingMap, selection, ...events }, { signal, isCurrent, release }) {
     const { openVoiceWebSocket } = await import("./wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
     if (!validTakeover(takeover)) {
@@ -85,7 +85,7 @@ export function createBrowserVoiceAccess({
     }
     const { session_id, opening_generation } = held;
     const support = voiceOpeningSupport(held);
-    const supported = supportedVoice(support, { tools, startingMap, selection });
+    const supported = supportedVoice(support, { tools, startingMap, readStartingMap, selection });
     const request = { opening_generation, takeover: takeover ?? undefined, tools: supported.tools,
       ...voiceSelectionFields(selection, support) };
     const issueTicket = (requestSignal) => {

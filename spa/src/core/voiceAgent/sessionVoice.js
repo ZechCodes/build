@@ -39,6 +39,7 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
           signal: session.signal, isCurrent: session.isCurrent, selection,
           ...supportedVoice(support, session),
           onAudio: session.onAudio, onCut: session.onCut, onEnd: session.onEnd,
+          onVoiceTurn: session.onVoiceTurn, onInputLoss: session.onInputLoss,
           onToolCall: session.onToolCall, onToolRetired: session.onToolRetired,
           onIgnored: session.onIgnored, onSpeechResumed: session.onSpeechResumed, onSpeechMissed: session.onSpeechMissed,
           onResultsTooLong: session.onResultsTooLong,

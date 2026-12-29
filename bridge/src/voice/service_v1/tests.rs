@@ -12,7 +12,14 @@ async fn connect(
     endpoint: &Endpoint,
     is_live: impl Fn() -> bool,
 ) -> Result<Session, ProviderError> {
-    super::connect(endpoint, is_live, Instant::now() + SETUP_TIMEOUT).await
+    super::connect(
+        endpoint,
+        is_live,
+        Instant::now() + SETUP_TIMEOUT,
+        Features::default(),
+        ToolDefinitions::default(),
+    )
+    .await
 }
 
 pub(super) struct FixtureUpgrade<'a> {

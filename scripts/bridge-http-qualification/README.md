@@ -137,6 +137,14 @@ fixture uses synthetic audio and needs no model or device microphone.
 With `--adapter build`, add `--electron <path>` to verify the native HTTPS path
 in the locked desktop build. Set `DISPLAY` to a test X server such as Xvfb.
 
+Add `--adapter build --permissions` to exercise the negotiated tool path in
+the real app. It uses the shared service trace, a disposable project and app
+captured synthetic speech. It checks the actual preview and saved effects for
+Ask and Always, the tool catalogue for Never, and a permission edit and forged
+approval during a preview. Run it once on HTTPS and once on WebRTC. The WebRTC
+variant exposes the fixture's loopback HTTPS listener for its isolated project
+writer. The browser still reaches the fixture exclusively through WebRTC.
+
 `--transport webrtc` runs the same conversation over a peer connection. The
 bridge starts with its HTTPS listener off and signs in to a real relay on port
 18090, which the runner starts. Beside the conversation, it checks that the

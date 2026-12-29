@@ -72,6 +72,10 @@ function mountAccountVoice(accountCurrent, provider, { account, updateChoices, s
     signal.addEventListener("abort", () => { if (authority === captured) authority = null; }, { once: true });
     return connectVoiceSession({ ...options,
       authority: prepareVoiceStart({ account, opening: captured, initial: settings(), destination, signal, applySettings }),
+      policyRevision: () => {
+        const latest = settings();
+        return latest?.enabled && !latest.policyPending && selected(latest) ? latest.revision : null;
+      },
       canSend: () => options.canSend() && microphonePageAllowed(isPhone),
       canPlay: () => options.canPlay() && !(document.hidden && isPhone()),
       stopWhenHidden: isPhone,

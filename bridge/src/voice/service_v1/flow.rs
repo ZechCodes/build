@@ -1,5 +1,7 @@
-//! Speech-only v1 over the existing Build app carrier.
+//! Service v1 over the existing Build app carrier.
 
+mod calls;
+mod rounds;
 #[cfg(test)]
 mod tests;
 
@@ -17,8 +19,10 @@ use crate::api::v1::voice_services::ServiceState;
 use super::{connect, Event, Session, SETUP_TIMEOUT};
 use crate::voice::{
     at, page_clock, setup_failure, Abilities, Arrival, ClientFrame, Failure, Flow, Peer,
-    ProviderError, Registry, ServerFrame, VoiceSelection, VoiceSocket, BLOCK_SAMPLES,
+    ProviderError, Registry, ServerFrame, ToolCall, ToolDefinitions, VoiceSelection, VoiceSocket,
+    BLOCK_SAMPLES,
 };
+use rounds::Rounds;
 
 const MAX_CUTS_WAITING: usize = 24;
 const MAX_RETIRED: usize = 8192;
@@ -27,6 +31,7 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
     peer: &mut Peer<'_, S, F>,
     registry: &Registry,
     selection: &VoiceSelection,
+    tools: ToolDefinitions,
 ) -> Result<(), Failure> {
     let started = WallInstant::now();
     let deadline = Instant::now() + SETUP_TIMEOUT;
@@ -35,8 +40,8 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
         let readiness = timeout_at(deadline, registry.probe_selected(selection, current))
             .await
             .map_err(|_| ProviderError::Unavailable)??;
-        readiness.require_ready()?;
-        connect(&selection.endpoint, current, deadline).await
+        let offered = readiness.require_ready()?;
+        connect(&selection.endpoint, current, deadline, offered, tools).await
     };
     let result = tokio::select! {
         biased;
@@ -57,7 +62,14 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
     };
     let ready = page_clock::now_ms();
     let result = async {
-        peer.send(ServerFrame::Ready).await?;
+        let frame = if session.has_app_options() {
+            ServerFrame::BuildReady {
+                features: session.features().names(),
+            }
+        } else {
+            ServerFrame::Ready
+        };
+        peer.send(frame).await?;
         let mut speech = Speech::new(ready);
         loop {
             peer.check()?;
@@ -78,6 +90,18 @@ struct Speech {
     opened_at: Option<u64>,
     loss_reported: bool,
     heard_input: bool,
+    last_input_at: Option<u64>,
+    response_input_at: Option<u64>,
+    response_input_closed: bool,
+    input_lost: bool,
+    rounds: Rounds,
+    context_sent: bool,
+    generating: bool,
+    announcement_due: bool,
+    unprompted: bool,
+    cancelled: BTreeSet<u64>,
+    saw_gate: bool,
+    waiting_for_input: Vec<ToolCall>,
 }
 
 impl Speech {
@@ -91,6 +115,18 @@ impl Speech {
             opened_at: None,
             loss_reported: false,
             heard_input: false,
+            last_input_at: None,
+            response_input_at: None,
+            response_input_closed: false,
+            input_lost: false,
+            rounds: Rounds::default(),
+            context_sent: false,
+            generating: false,
+            announcement_due: false,
+            unprompted: false,
+            cancelled: BTreeSet::new(),
+            saw_gate: false,
+            waiting_for_input: Vec::new(),
         }
     }
 
@@ -104,6 +140,10 @@ impl Speech {
             () = sleep_until(self.app.heartbeat + self.app.lease()) => return Err(Failure::Closed),
             () = at(self.cuts.values().copied().min()) => return Err(Failure::SlowPeer),
             () = at(self.app.gives_up_at()) => return Err(Failure::SlowConnection),
+            () = at(self.rounds.next_deadline()) => {
+                let expired = self.rounds.expire(Instant::now());
+                self.expire(peer, session, expired).await?;
+            }
             incoming = peer.socket.next() => {
                 let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
                 self.inbound(peer, session, message).await?;
@@ -145,8 +185,14 @@ impl Speech {
             self.app.control_rate.spend(Instant::now())?;
         }
         match frame {
-            ClientFrame::Input { start, pcm, at } => self.input(session, start, at, &pcm).await,
-            ClientFrame::InputGate { open, at } => self.gate(peer, session, open, at).await,
+            ClientFrame::Input { start, pcm, at } => {
+                self.input(peer, session, start, at, &pcm).await?;
+                self.release_calls(peer).await
+            }
+            ClientFrame::InputGate { open, at } => {
+                self.gate(peer, session, open, at).await?;
+                self.release_calls(peer).await
+            }
             ClientFrame::Clock { id, at } => self.app.page_time(peer, id, at),
             ClientFrame::Hold {
                 held,
@@ -165,18 +211,13 @@ impl Speech {
                 self.app.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
             }
-            // These are app carrier events, not a selection of service features.
-            ClientFrame::ToolResult(_)
-            | ClientFrame::Announcement(_)
-            | ClientFrame::StartingMap(_)
-            | ClientFrame::Notices
-            | ClientFrame::Answer { .. }
-            | ClientFrame::EndTurn(_) => Ok(()),
+            other => self.options(peer, session, other).await,
         }
     }
 
-    async fn input(
+    async fn input<S: VoiceSocket, F: Fn() -> bool>(
         &mut self,
+        peer: &mut Peer<'_, S, F>,
         session: &mut Session,
         start: u64,
         at: Option<u64>,
@@ -202,18 +243,32 @@ impl Speech {
             .is_some_and(|(end, open)| end <= open);
         let passes = taken.passes && !before_open;
         if skipped || taken.missed_ms != 0 || !passes {
-            self.gap(session).await?;
+            self.gap(peer, session, at).await?;
         }
         if passes {
             session.send_input(pcm).await?;
             self.loss_reported = false;
             self.heard_input = !self.app.controls.held;
+            self.last_input_at = at.filter(|_| self.heard_input);
         }
         Ok(())
     }
 
-    async fn gap(&mut self, session: &mut Session) -> Result<(), Failure> {
+    async fn gap<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+        at: Option<u64>,
+    ) -> Result<(), Failure> {
         self.heard_input = false;
+        self.last_input_at = None;
+        self.response_input_at = None;
+        self.input_lost = true;
+        if session.features().tools {
+            peer.send(ServerFrame::BuildInputLoss { at }).await?;
+            let retired = self.rounds.retire_where(|_| true);
+            self.withdraw(peer, session, retired).await?;
+        }
         if !self.loss_reported {
             session.gap().await?;
             self.loss_reported = true;
@@ -229,10 +284,11 @@ impl Speech {
         at: Option<u64>,
     ) -> Result<(), Failure> {
         let was_open = self.app.controls.mic_is_open();
+        self.saw_gate = true;
         let now = Instant::now();
         let missing = self.app.uplink.gate(open, at, now)?;
         if was_open && missing != 0 {
-            self.gap(session).await?;
+            self.gap(peer, session, at).await?;
         }
         let before = self.app.controls.set_input_gate(open);
         if before != Some(open) {
@@ -263,8 +319,13 @@ impl Speech {
         }
         self.app.controls.held = held;
         self.heard_input = false;
+        self.last_input_at = None;
+        self.response_input_at = None;
+        self.announcement_due = false;
         session.hold(held).await?;
         if held {
+            let retired = self.rounds.retire_where(|_| true);
+            self.withdraw(peer, session, retired).await?;
             self.local_cut(session, turn, samples).await?;
             let newer: BTreeSet<_> = self.app.output.turns_after(turn).collect();
             for turn in newer {
@@ -363,21 +424,21 @@ impl Speech {
     ) -> Result<(), Failure> {
         peer.check()?;
         match event {
-            Event::Created { turn } => {
-                self.latest_turn = turn;
-                if self.app.controls.held || !self.heard_input {
-                    // A round crossed a gate/gap/Hold with no fresh input to answer.
-                    self.retire(turn)?;
-                    session.cancel(turn).await?;
-                    if self.app.controls.held {
-                        self.app.controls.retired_turn = turn;
-                    }
-                }
-                self.heard_input = false;
-            }
+            Event::Created { turn } => self.created(peer, session, turn).await?,
             Event::Audio { turn, start, pcm } => self.enqueue(turn, start, &pcm),
-            Event::Finished { .. } => {}
+            Event::Finished { turn, cancelled } => {
+                self.generating = false;
+                for result in self.rounds.done(turn, cancelled) {
+                    session.result(result).await?;
+                }
+            }
             Event::Interrupt { turn } => self.provider_cut(peer, session, turn).await?,
+            Event::Tool(call) => self.tool(peer, session, call).await?,
+            Event::Withdrawal { turn, ids } => {
+                let retired = self.rounds.withdraw(turn, &ids)?;
+                self.withdraw(peer, session, retired).await?;
+            }
+            Event::Overflow { turn } => self.overflow(peer, session, turn).await?,
         }
         Ok(())
     }

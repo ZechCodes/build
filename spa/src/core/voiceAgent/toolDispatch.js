@@ -93,7 +93,8 @@ export function createToolDispatch({ handler, tools, startingMap, signal, isLive
     const lifetime = new AbortController();
     pending.set(call.id, lifetime);
     const room = rooms.open(call.responseId ?? call.id);
-    const controls = callControls(lifetime, { isLive, isHeld, onApproved, room }, call.remainingMs ?? 12_000);
+    const current = () => isLive() && isRegistered() && (call.requestCurrent?.() ?? true);
+    const controls = callControls(lifetime, { isLive: current, isHeld, onApproved, room }, call.remainingMs ?? 12_000);
     const cancelled = Promise.withResolvers();
     lifetime.signal.addEventListener("abort", cancelled.resolve, { once: true });
     const work = async () => {

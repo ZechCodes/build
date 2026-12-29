@@ -1945,7 +1945,10 @@ directly and withholds replacement bindings until it can verify the history.
 `voice/service_v1.rs` speaks the [local voice service contract](voice-service/README.md).
 It requires a bounded readiness document with major 1, the exact
 `build.voice.service.v1` subprotocol and the exact `session.updated` echo before
-the app sees `session.created`. Speech-only setup selects zero optional features.
+the app sees `session.created`. The app and bridge opt into service options with
+`voice.service_options.v1` and a supplied tool array, which can be empty. The
+bridge selects from the readiness and socket offers. It reports selected options
+to the app and keeps speech-only sessions compatible with earlier clients.
 One five-second deadline covers readiness, upgrade and negotiation. A stalled
 offer or echo after upgrade receives a bounded WebSocket Close with code 1011.
 The app gates options per service. Older apps see a Build service as incompatible,
@@ -1957,6 +1960,15 @@ no silence. Lost input produces a gap at the current delivered offset. Playback
 cuts name one turn, leave other turns queued, and acknowledge only a contiguous
 rendered prefix. The bridge caps the receipt at its first dropped sample.
 Hold retires all output while input still follows the mic gate.
+
+For tool-enabled v1 sessions the bridge sends the latest delivered app capture
+position with each turn. A proposal while the mic is open waits for the next
+input block or gate. The app ties each request to its own capture evidence and
+current permission revision. Input loss invalidates that evidence and retires
+pending work. An independent clean utterance can qualify a new turn. Service
+speech reports cannot clear loss. A pure cut leaves earlier proposals pending.
+Withdrawal, Hold, expiry, cancellation and Stop retire the relevant calls.
+An overflow notice for a superseded tool round leaves the newer turn alone.
 
 The Opening advertises Voice WSS and `voice.services.v1` only to an interactive
 owner with read and write scopes. An empty registry still advertises discovery.

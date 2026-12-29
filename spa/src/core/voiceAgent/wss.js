@@ -237,7 +237,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     interrupt,
     answer: (id, send) => id === ignoredId && send({ kind: "build.answer", id }),
     announce(text, send) {
-      if (!announcements || held || suppressOutput) return false;
+      if (!announcements() || held || suppressOutput) return false;
       announcement.requested(output.turn);
       return send({ kind: "conversation.item.create", item: {
         type: "message", role: "user", content: [{ type: "input_text", text }],
@@ -291,7 +291,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, targetedCuts, announcements = false, notices = false, clock, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {}, onSpeechMissed }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, targetedCuts, buildOptions, announcements = false, notices = false, clock, tools, startingMap, readStartingMap, onVoiceTurn, onInputLoss, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {}, onSpeechMissed }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -326,9 +326,12 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     if (pending) playbackTimer.restart();
     else playbackTimer.stop();
   };
-  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, controls, targetedCuts, announcements, clock, watchPlayback });
+  let features;
+  let lastTurn = 0;
+  const canAnnounce = () => buildOptions ? features?.has("announcements") : announcements;
+  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, controls, targetedCuts, announcements: canAnnounce, clock, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
-  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live });
+  const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live, settleStopped: buildOptions });
   const abort = () => finish("scope_ended");
   const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : event?.detail || "connection_lost");
   const watch = () => {
@@ -377,16 +380,36 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     if (socket.protocol !== VOICE_PROTOCOL || socket.extensions) finish("protocol");
   }
 
+  function receiveBuildEvent(frame) {
+    if (!features?.has("tools")) badFrame();
+    if (frame.kind === "build.input_loss") {
+      only(frame, ["at"]);
+      if (!isPageTime(frame.at)) badFrame();
+      onInputLoss?.(frame.at);
+      return;
+    }
+    const turn = readBuildTurn(frame, lastTurn);
+    lastTurn = frame.turn;
+    onVoiceTurn?.(turn);
+  }
+
   function accept(frame) {
     if (frame.kind === "error") return state.receive(frame, send);
     if (frame.kind !== "session.created") badFrame();
-    only(frame, []);
+    features = selectedFeatures(frame, { buildOptions, tools, announcements });
     stream = frame.stream;
     // Tells the bridge that this page times its sound, before anything else is sent.
     if (clock) send({ kind: "build.clock", id: 0, at: pageTime() });
+    completeSetup().catch(() => finish("scope_ended"));
+  }
+
+  async function completeSetup() {
     if (notices) send({ kind: "build.notices" });
-    // The bridge takes it only before the first audio.
-    if (startingMap) send({ kind: "build.context", ...startingMap });
+    const map = buildOptions
+      ? features.has("context") && await readStartingMap?.()
+      : startingMap;
+    if (!live()) return;
+    if (map) send({ kind: "build.context", ...map });
     if (!controls) heartbeat = setInterval(() => send({ kind: "heartbeat" }), 2000);
     ready.resolve(handle);
   }
@@ -398,11 +421,18 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
       incoming += 1;
       watch();
       if (!stream) accept(frame);
-      else if (toolFrame(frame)) toolState.receive(frame, only, send);
-      else state.receive(frame, send);
+      else receive(frame);
     } catch {
       finish("protocol");
     }
+  }
+
+  function receive(frame) {
+    if (frame.kind === "build.turn" || frame.kind === "build.input_loss") return receiveBuildEvent(frame);
+    if (!toolFrame(frame)) return state.receive(frame, send);
+    if (buildOptions && (!features.has("tools") || (frame.kind === "response.function_call_arguments.done"
+      && (!lastTurn || frame.response_id !== `v1-${lastTurn}`)))) badFrame();
+    toolState.receive(frame, only, send);
   }
 
   signal?.addEventListener("abort", abort, { once: true });
@@ -413,4 +443,33 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   watch();
   if (!live()) abort();
   return ready.promise;
+}
+
+const isPageTime = (value) => value === null || Number.isSafeInteger(value) && value >= 0;
+
+function readBuildTurn(frame, previous) {
+  only(frame, ["turn", "input_at", "input_closed", "continues"]);
+  if (!Number.isSafeInteger(frame.turn) || frame.turn <= previous
+    || !isPageTime(frame.input_at) || typeof frame.input_closed !== "boolean" || typeof frame.continues !== "boolean") badFrame();
+  return { turn: frame.turn, inputAt: frame.input_at, inputClosed: frame.input_closed, continues: frame.continues };
+}
+
+function requestedFeatures(tools, announcements) {
+  const allowed = new Set();
+  if (tools?.length) allowed.add("tools");
+  if (tools?.some(({ name }) => name === "get_context")) allowed.add("context");
+  if (announcements) allowed.add("announcements");
+  return allowed;
+}
+
+function selectedFeatures(frame, { buildOptions, tools, announcements }) {
+  only(frame, buildOptions ? ["features"] : []);
+  if (!buildOptions) return null;
+  const list = frame.features;
+  if (!Array.isArray(list)) badFrame();
+  const selected = new Set(list);
+  const allowed = requestedFeatures(tools, announcements);
+  if (selected.size !== list.length || list.some((feature) => !allowed.has(feature))) badFrame();
+  if (selected.has("context") && !selected.has("tools")) badFrame();
+  return selected;
 }

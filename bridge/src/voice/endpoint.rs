@@ -82,7 +82,8 @@ impl Endpoint {
 
     pub(super) async fn readiness_for(&self, adapter: Adapter) -> Probe {
         match probe(self, adapter).await {
-            Ok(()) => Probe::Ready,
+            Ok(Some(features)) => Probe::BuildReady(features),
+            Ok(None) => Probe::Ready,
             Err(ProviderError::Unsafe) => Probe::Unsafe,
             Err(ProviderError::NotReady) => Probe::Starting,
             Err(ProviderError::Busy) => Probe::Busy,
@@ -97,6 +98,7 @@ pub(super) struct Readiness(Semaphore);
 #[derive(Clone, Copy)]
 pub(super) enum Probe {
     Ready,
+    BuildReady(super::service_v1::Features),
     Starting,
     NotRunning,
     Unsafe,
@@ -137,9 +139,16 @@ impl Readiness {
 }
 
 impl Probe {
+    pub(super) fn features(self) -> Option<super::service_v1::Features> {
+        match self {
+            Self::BuildReady(features) => Some(features),
+            _ => None,
+        }
+    }
+
     pub(super) fn state(self) -> ServiceState {
         match self {
-            Self::Ready => ServiceState::Ready,
+            Self::Ready | Self::BuildReady(_) => ServiceState::Ready,
             Self::Starting => ServiceState::Starting,
             Self::NotRunning => ServiceState::NotRunning,
             Self::Unsafe => ServiceState::Unsafe,
@@ -148,9 +157,10 @@ impl Probe {
         }
     }
 
-    pub(super) fn require_ready(self) -> Result<(), ProviderError> {
+    pub(super) fn require_ready(self) -> Result<super::service_v1::Features, ProviderError> {
         match self {
-            Self::Ready => Ok(()),
+            Self::Ready => Ok(super::service_v1::Features::default()),
+            Self::BuildReady(features) => Ok(features),
             Self::Starting => Err(ProviderError::NotReady),
             Self::NotRunning => Err(ProviderError::Unavailable),
             Self::Unsafe => Err(ProviderError::Unsafe),
@@ -160,7 +170,10 @@ impl Probe {
     }
 }
 
-async fn probe(endpoint: &Endpoint, adapter: Adapter) -> Result<(), ProviderError> {
+async fn probe(
+    endpoint: &Endpoint,
+    adapter: Adapter,
+) -> Result<Option<super::service_v1::Features>, ProviderError> {
     let stream = endpoint.open().await?;
     let request = Request::get("/readyz")
         .header(header::HOST, endpoint.authority())
@@ -185,11 +198,11 @@ async fn probe(endpoint: &Endpoint, adapter: Adapter) -> Result<(), ProviderErro
         })?;
         match adapter {
             Adapter::Edgeinstant => match reply.status() {
-                StatusCode::OK => Ok(()),
+                StatusCode::OK => Ok(None),
                 StatusCode::SERVICE_UNAVAILABLE => Err(ProviderError::NotReady),
                 _ => Err(ProviderError::Unavailable),
             },
-            Adapter::Build => build_ready(reply).await,
+            Adapter::Build => build_ready(reply).await.map(Some),
         }
     };
     tokio::pin!(connection, exchange);
@@ -200,7 +213,9 @@ async fn probe(endpoint: &Endpoint, adapter: Adapter) -> Result<(), ProviderErro
     }
 }
 
-async fn build_ready(response: Response<Incoming>) -> Result<(), ProviderError> {
+async fn build_ready(
+    response: Response<Incoming>,
+) -> Result<super::service_v1::Features, ProviderError> {
     let status = response.status();
     if !matches!(status, StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE) || !is_json(&response) {
         return Err(ProviderError::Protocol);
@@ -226,7 +241,7 @@ async fn build_ready(response: Response<Incoming>) -> Result<(), ProviderError> 
         }
     }
     if majors.contains(&1) && offers(&value["features"]) {
-        Ok(())
+        Ok(super::service_v1::Features::offered(&value["features"]))
     } else {
         Err(ProviderError::Protocol)
     }

@@ -46,6 +46,20 @@ sessions, preserve accepted actions and repeat failed tests after fixes.
 
 ## Registered voice services
 
+- When both binding retirement writes fail, the running bridge withholds the affected
+  registration and retries persistence. After a restart with the exact previously approved
+  registration back in place, the last saved settings may return. A changed ID, adapter or
+  endpoint gets its own binding and choices. Pending previews, queued calls and captured request
+  evidence expire with the session, including when the same binding is available again.
+- For Build v1, verify the exact feature and tool echo before capture or context. Exercise the
+  same shared trace over HTTPS and the sealed peer connection, plus a speech-only service.
+  Only the current app policy can disclose context or cause effects. Include withdrawn calls,
+  Hold, expired calls, overflow after a newer turn has begun, and failed or uncertain writes.
+- Drive the preview with independent capture evidence. Vary the order of input loss, the
+  service's speech events and proposals, approval, policy edits and service switch or Stop.
+  Cover a long speech tail after loss, a brief reply, and the first new clean utterance.
+  An announcement, a service approval event or spoken confirmation never approves Ask.
+
 - Select a service from the cached list with its computer offline. A failed refresh retains the last
   successful observation. An empty list, a replacement binding or an incompatible adapter must
   leave the affected selection unavailable for Start. Selecting or enabling a service must make

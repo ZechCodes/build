@@ -9,7 +9,7 @@ thread_local! {
 }
 
 pub(super) fn publication_refused(file_name: &str) -> bool {
-    REFUSE_PUBLICATION.get() == Some(file_name)
+    matches!(REFUSE_PUBLICATION.get(), Some(refused) if refused == file_name || refused == "both")
 }
 
 fn without_publication<T>(file_name: &'static str, run: impl FnOnce() -> T) -> T {
@@ -445,6 +445,48 @@ fn failed_disarm_still_publishes_a_v1_retirement_without_a_replacement() {
     assert!(!refused);
     assert_ne!(restarted["desk"], original["desk"]);
     assert_eq!(restarted.get("lab"), original.get("lab"));
+}
+
+#[test]
+fn a_failed_dual_retirement_holds_until_the_next_successful_save() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let original_config = build_voice("Desk", 18741);
+    let mut entries = BTreeMap::from([
+        ("desk".into(), original_config.clone()),
+        ("other".into(), voice("Other", Endpoint::Port(18743))),
+    ]);
+    let mut bindings = Bindings::default();
+    let (original, refused) = bindings.reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    let (mut restarted, _) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert_eq!(restarted, original);
+
+    without_publication("both", || {
+        entries.insert("desk".into(), build_voice("Desk", 18742));
+        let (while_moved, refused) = bindings.reconcile(path, &entries, |_| false);
+        assert!(refused);
+        assert!(!while_moved.contains_key("desk"));
+
+        entries.insert("desk".into(), original_config);
+        let (while_restored, refused) = bindings.reconcile(path, &entries, |_| false);
+        assert!(refused);
+        assert!(!while_restored.contains_key("desk"));
+        assert_eq!(while_restored.get("other"), original.get("other"));
+    });
+
+    // The documents are unchanged after both publications failed. A fresh
+    // process can recover the last saved settings for the same registration.
+    (restarted, _) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert_eq!(restarted, original);
+
+    let (recovered, refused) = bindings.reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert_ne!(recovered["desk"], original["desk"]);
+    assert_eq!(recovered.get("other"), original.get("other"));
+    let (stable, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert_eq!(stable, recovered);
 }
 
 #[test]

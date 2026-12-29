@@ -95,6 +95,11 @@ pub mod plan;
 pub mod presence;
 pub mod priority;
 mod private_dir;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod process_group;
 pub(crate) mod process_identity;
 pub mod project_details;
 pub mod project_library;

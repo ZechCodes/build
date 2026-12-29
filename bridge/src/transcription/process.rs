@@ -51,18 +51,78 @@ pub(super) fn environment(directory: &Path) -> Vec<(OsString, OsString)> {
         .collect()
 }
 
-/// Run it to its end and answer what it printed.
-///
-/// It runs in a process group of its own. Whatever is left of that group is
-/// killed when the program ends, when this fails, and when the future is
-/// dropped. What it writes to stderr is discarded, since it may be a
-/// transcript.
+/// Run an owner-configured command. Its own session keeps unrelated
+/// processes out of the group we signal. On supported Linux targets, also
+/// keep descendants in it. Elsewhere a detached helper can outlive the run.
 pub(super) async fn run(program: Program<'_>) -> Result<Vec<u8>, TranscribeError> {
+    run_custom(program, GROUP_FILTER).await
+}
+
+// Command passes only errno from pre_exec to spawn. Report setup failure
+// separately from the target's exec errors, including EACCES and ETXTBSY.
+const SETUP_CANCELLED: i32 = libc::ECANCELED;
+
+// The only production hook is the allocation-free seccomp installer.
+type GroupFilter = fn() -> io::Result<()>;
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+const GROUP_FILTER: Option<GroupFilter> = Some(crate::process_group::prevent_detaching);
+
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+const GROUP_FILTER: Option<GroupFilter> = None;
+
+async fn run_custom(
+    program: Program<'_>,
+    filter: Option<GroupFilter>,
+) -> Result<Vec<u8>, TranscribeError> {
+    let mut command = crate::core_dump::forked_command(program.path);
+    // SAFETY: only setsid and the allocation-free filter setup run in the
+    // forked child. Propagate errors to spawn before executing user code.
+    unsafe {
+        command.pre_exec(move || {
+            let cancelled = || io::Error::from_raw_os_error(SETUP_CANCELLED);
+            rustix::process::setsid().map_err(|_| cancelled())?;
+            if let Some(install) = filter {
+                install().map_err(|_| cancelled())?;
+            }
+            Ok(())
+        });
+    }
+    run_in_group(program, command).await
+}
+
+/// Keep the pinned engine eligible for posix_spawn on every live preview.
+pub(super) async fn run_engine(program: Program<'_>) -> Result<Vec<u8>, TranscribeError> {
+    let mut command = crate::core_dump::command(program.path);
+    command.process_group(0);
+    run_in_group(program, command).await
+}
+
+/// End the group on leader exit, failure or cancellation. Discard stderr
+/// because it can contain a transcript.
+async fn run_in_group(
+    program: Program<'_>,
+    mut command: std::process::Command,
+) -> Result<Vec<u8>, TranscribeError> {
     // Through the core-policy shim a missing program would look like a failed one.
     if !can_run(program.path) {
         return Err(TranscribeError::CommandNotFound);
     }
-    let mut child = spawn(&mut command(&program)).await?;
+    command
+        .args(&program.args)
+        .env_clear()
+        .envs(program.env)
+        .current_dir(program.directory)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = spawn(&mut Command::from(command)).await?;
     // Declared after the child, so on a drop the group is killed while its
     // unreaped leader still reserves the id.
     let mut group = Group::led_by(&child)?;
@@ -82,20 +142,6 @@ fn can_run(path: &Path) -> bool {
     path.is_file() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
-fn command(program: &Program<'_>) -> Command {
-    let mut command = crate::core_dump::command(program.path);
-    command
-        .args(&program.args)
-        .env_clear()
-        .envs(program.env.iter().cloned())
-        .current_dir(program.directory)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .process_group(0);
-    command.into()
-}
-
 async fn spawn(command: &mut Command) -> Result<Child, TranscribeError> {
     for _ in 1..BUSY_ATTEMPTS {
         match command.spawn() {
@@ -110,6 +156,7 @@ async fn spawn(command: &mut Command) -> Result<Child, TranscribeError> {
 
 fn unstarted(error: &io::Error) -> TranscribeError {
     match error.raw_os_error() {
+        Some(SETUP_CANCELLED) => TranscribeError::CommandContainmentFailed,
         Some(libc::ENOENT | libc::EACCES | libc::ENOEXEC) => TranscribeError::CommandNotFound,
         _ => TranscribeError::Internal,
     }

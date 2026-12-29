@@ -48,6 +48,8 @@ pub enum TranscribeError {
     ServerFailed(u16),
     #[error("The transcription command was not found, or is not a program this machine can run.")]
     CommandNotFound,
+    #[error("Build could not apply the required process restrictions. The transcription command was not started.")]
+    CommandContainmentFailed,
     #[error("The transcription command failed with {0}.")]
     CommandFailed(Exit),
     #[error("The built-in transcription engine failed with {0}. Remove it in Settings, then install it again.")]
@@ -80,6 +82,7 @@ impl TranscribeError {
             Self::ServerRedirected => "server_redirected",
             Self::ServerFailed(_) => "server_failed",
             Self::CommandNotFound => "command_not_found",
+            Self::CommandContainmentFailed => "command_containment_failed",
             Self::CommandFailed(_) => "command_failed",
             Self::EngineFailed(_) => "engine_failed",
             Self::SpeechMissed => "speech_missed",

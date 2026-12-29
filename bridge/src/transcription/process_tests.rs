@@ -24,15 +24,18 @@ impl Fixture {
         path
     }
 
-    async fn run(&self, path: &Path, args: &[&str]) -> Result<Vec<u8>, TranscribeError> {
-        run(Program {
+    fn program<'a>(&'a self, path: &'a Path, args: &[&str]) -> Program<'a> {
+        Program {
             path,
             args: args.iter().map(OsString::from).collect(),
             env: environment(self.dir.path()),
             directory: self.dir.path(),
             max_output: MAX_OUTPUT,
-        })
-        .await
+        }
+    }
+
+    async fn run(&self, path: &Path, args: &[&str]) -> Result<Vec<u8>, TranscribeError> {
+        run(self.program(path, args)).await
     }
 
     async fn pid(&self, name: &str) -> Pid {
@@ -156,6 +159,45 @@ async fn a_command_leads_a_session_of_its_own() {
     assert_gone(leader).await;
 }
 
+#[tokio::test]
+async fn a_shell_can_wait_for_a_background_transcriber() {
+    let fixture = Fixture::new();
+    let program = fixture.script("echo words & wait $!");
+    assert_eq!(fixture.run(&program, &[]).await.unwrap(), b"words\n");
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn timeout_can_wrap_a_transcriber() {
+    let fixture = Fixture::new();
+    let output = fixture
+        .run(Path::new("/usr/bin/timeout"), &["5", "/bin/echo", "words"])
+        .await;
+    assert_eq!(output.unwrap(), b"words\n");
+}
+
+#[tokio::test]
+async fn platforms_without_a_filter_still_run_and_clean_up_the_group() {
+    let fixture = Fixture::new();
+    let program = fixture.script("sleep 12 & echo $! > helper; echo words");
+    let run = run_custom(fixture.program(&program, &[]), None);
+    let output = timeout(Duration::from_secs(5), run).await.unwrap();
+    assert_eq!(output.unwrap(), b"words\n");
+    assert_gone(fixture.pid("helper").await).await;
+}
+
+#[tokio::test]
+async fn a_required_filter_failure_stops_the_command_and_says_why() {
+    let fixture = Fixture::new();
+    let program = fixture.script("touch ran");
+    let refused = || Err(io::Error::from_raw_os_error(libc::EINVAL));
+    let error = run_custom(fixture.program(&program, &[]), Some(refused))
+        .await
+        .unwrap_err();
+    assert!(!fixture.dir.path().join("ran").exists());
+    assert_eq!(error.code(), "command_containment_failed");
+}
+
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -163,9 +205,20 @@ async fn a_command_leads_a_session_of_its_own() {
 mod detach {
     use super::*;
 
+    #[tokio::test]
+    async fn the_command_cannot_gain_privileges_on_exec() {
+        let fixture = Fixture::new();
+        let program = fixture.script("grep ^NoNewPrivs: /proc/self/status");
+        assert_eq!(
+            fixture.run(&program, &[]).await.unwrap(),
+            b"NoNewPrivs:\t1\n"
+        );
+    }
+
     // A non-leader can normally do either. Keep running even if refused, so
     // the test checks cleanup too. An escaped test child exits on its own.
     const SCRIPT: &str = r#"
+        echo $$ > leader
         python3 -c '
 import os, sys, time
 try:
@@ -179,7 +232,6 @@ with open("helper", "w") as f:
     print(os.getpid(), file=f)
 time.sleep(12)
 ' "$1" &
-        echo $$ > leader
         wait
     "#;
 

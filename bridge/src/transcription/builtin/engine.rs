@@ -77,7 +77,7 @@ impl EngineTranscriber {
         } else {
             &engine
         };
-        let printed = process::run(Program {
+        let printed = process::run_engine(Program {
             path,
             args,
             env: process::environment(scratch.path()),

@@ -90,6 +90,8 @@ COPY skriftapp/templates ./templates
 # Public installers served from the same scripts used in source checkouts.
 COPY scripts/install.sh /scripts/install.sh
 COPY scripts/install-desktop.sh /scripts/install-desktop.sh
+# Public guides use the same paths relative to buildapp/ as in a checkout.
+COPY docs/how-to/ /docs/how-to/
 COPY --from=spa /build/repo/skriftapp/buildapp/static ./buildapp/static
 # The generated homepage, after buildapp/ so it lands inside the landing
 # directory the asset route already serves.

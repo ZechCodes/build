@@ -11,6 +11,7 @@ if [[ " $* " == *" --host 127.0.0.1 "* ]]; then
     printf '%s\n' "$@" > "$HOME/qwen-arguments"
     exit 0
 fi
+printf '%s\n' "$@" > "$HOME/dory-arguments"
 while (( $# )); do [[ $1 == --host ]] && socket=$2; shift; done
 : > "$socket"; echo "up" >> "$HOME/server.log"
 exec sleep "${SERVES:-0}\""""
@@ -192,6 +193,9 @@ class TheCommands(unittest.TestCase):
         try:
             until = time.monotonic() + 10
             while not (self.runtime / "dory-for-build/server.sock").exists() and time.monotonic() < until: time.sleep(.01)
+            args = (self.home / "dory-arguments").read_text().splitlines()
+            self.assertEqual(args[args.index("--override-kv") + 1],
+                             "dory2.num_loops=int:3,dory2.recurrent_kv_cache_mode=str:last_loop")
             self.assertNotEqual(self.run_in("bash", START).returncode, 0)
             self.assertTrue((self.runtime / "dory-for-build/server.sock").exists())
         finally:

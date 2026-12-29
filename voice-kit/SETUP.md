@@ -189,7 +189,7 @@ LLAMA_ARG_OFFLINE=1 ./llama.cpp/build/bin/llama-server -m dory.gguf --alias dory
   -ngl 999 --batch-size 512 --ubatch-size 512 --flash-attn on --no-context-shift --jinja \
   --ctx-size 16384 --parallel 2 --kv-unified --reasoning off --checkpoint-min-step 0 \
   --no-cache-idle-slots --cache-ram 0 --cache-type-k f16 --cache-type-v f16 \
-  --override-kv dory2.num_loops=int:2,dory2.recurrent_kv_cache_mode=str:last_loop
+  --override-kv dory2.num_loops=int:3,dory2.recurrent_kv_cache_mode=str:last_loop
 )
 ```
 

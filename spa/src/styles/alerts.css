@@ -228,13 +228,15 @@ button.alert-outcome:hover { color:var(--ink); text-decoration:underline; }
   padding:0; margin-bottom:2px; border:0; background:none; border-radius:4px;
   color:var(--secondary, var(--dim)); font-size:13px; line-height:20px;
 }
+.alert-answer a.reply-quote { text-decoration:none; }
+.alert-answer a.reply-quote > strong { color:var(--accent); }
 .alert-answer .reply-quote > :first-child { color:inherit; }
-.alert-answer button.reply-quote:hover { color:var(--ink); background:var(--row-hover); }
+.alert-answer :is(button, a).reply-quote:hover { color:var(--ink); background:var(--row-hover); }
 .alert-answer-option { display:flex; gap:6px; }
 .alert-answer-option > span { color:var(--ink2); }
 .alert-answer-text { white-space:pre-wrap; }
 .alert-answer-target { border-radius:8px; outline:2px solid var(--ask); outline-offset:3px; }
 @media (any-pointer: coarse) {
   /* Extend the quote into the gap at rest, never over a pinned speaker. */
-  .alert-answer:not(:has(> .thread-speaker[data-pinned])) button.reply-quote::after { z-index:4; }
+  .alert-answer:not(:has(> .thread-speaker[data-pinned])) :is(button, a).reply-quote::after { z-index:4; }
 }

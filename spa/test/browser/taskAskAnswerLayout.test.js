@@ -36,7 +36,7 @@ for (const { layout, size } of LAYOUTS) {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountLongChat(page, basePath, { total: 4, every: 20, projectWorkers: true, alerts: [], messages: { ...messages, 4: notice } });
       await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-      await page.locator("#rail-body .thread-items").filter({ hasText: "You answered" }).waitFor({ timeout: 5000 });
+      await page.locator(row).waitFor({ timeout: 5000 });
       await captureLayout(page.locator("#rail-body"), `task-ask-answer-${layout}.png`);
       const reply = page.locator(row);
       expect(await reply.count()).toBe(1);
@@ -50,10 +50,13 @@ for (const { layout, size } of LAYOUTS) {
       expect(await quote.innerText()).toContain(ask.text);
       if (layout === "phone") {
         // As with chat asks, the 44px touch target extends above the quote.
-        const { x, y, height } = await quote.boundingBox();
-        await page.touchscreen.tap(x + 10, y + height - 43);
+        expect(await quote.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(box.left + 10, box.bottom - 43));
+        })).toBe(true);
+        await quote.tap();
       } else await quote.click();
-      await page.waitForURL(url => url.hash === "#/device/mark-device/project/mark-project/tasks/task-801#comment-tc-guide", { timeout: 5000 });
+      await page.waitForURL(url => url.hash === "#/device/mark-device/project/mark-project/tasks/task-801/c/tc-guide", { timeout: 5000 });
     }, { ...size, hasTouch: layout === "phone" });
   }, 30_000);
 }

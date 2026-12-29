@@ -142,7 +142,7 @@ describe("answers to this agent's task asks", () => {
     paint(items, { place });
     const row = document.querySelector('[data-alert-answer="regions"]');
     expect(row.querySelector(".chat-author").textContent).toBe("You answered");
-    expect(row.querySelector("a.reply-quote").hash).toBe("#/device/task-answers/project/proj-1/tasks/task-7#comment-tc-7");
+    expect(row.querySelector("a.reply-quote").hash).toBe("#/device/task-answers/project/proj-1/tasks/task-7/c/tc-7");
     expect(row.querySelector(".reply-excerpt").textContent).toBe("Which region?");
     expect(row.querySelector("time").dateTime).toBe(at(2));
     expect(row.querySelector(".alert-answer-option").textContent).toContain("Europe & Asia");

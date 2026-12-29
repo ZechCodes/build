@@ -1,6 +1,6 @@
 import { alertOutcomeHtml } from "./alertOutcome.js";
 import { drawsAlert } from "./alertsDrawn.js";
-import { answerRowHtml, answerRows, interleaveAnswers } from "./alertReplies.js";
+import { answerRowHtml, interleaveAnswers, threadAnswers } from "./alertReplies.js";
 import { agentModelBadgeHtml } from "./agentModelBadge.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { replyExcerpt } from "./replyComposer.js";
@@ -2113,6 +2113,9 @@ function statusLineActivity(message, { place, agentLabels, notice }) {
 function messageRow(item, index, agentLabel, { threadId, spoken, continues, view }) {
   const message = item.data || {};
   if (drawsNoRow(message)) return [];
+  const answer = view.answerNotices.get(item);
+  if (answer) return [withLazyHtml({ key: rowKey(message, index), item, createdAt: answer.at },
+    () => answerRowHtml(answer, { tag: "div", now: view.now }))];
   const { threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now } = view;
   const offer = offerKey(threadId, message.id);
   const live = spoken && !threadState.isSending(offer);
@@ -2190,10 +2193,10 @@ const sliceAnchor = (data, index) => {
 /// entries `foldActivityRuns` makes of the rows: a message is one, and
 /// everything between two messages is one however long. Also how many rows the
 /// whole of it draws, which is what the title counts.
-const itemIsFoldable = (item, taskEvents) =>
-  item.type !== "message" || isStatusLine(item.data || {}, taskEvents.events.get(item)?.notice);
+const itemIsFoldable = (item, { taskEvents, answerNotices }) =>
+  item.type !== "message" || (!answerNotices.has(item) && isStatusLine(item.data || {}, taskEvents.events.get(item)?.notice));
 
-function entrySpansOf(topLevelItems, taskEvents) {
+function entrySpansOf(topLevelItems, view) {
   const spans = [];
   let rows = 0;
   let run = null;
@@ -2203,7 +2206,7 @@ function entrySpansOf(topLevelItems, taskEvents) {
     if (message && drawsNoRow(data)) return;
     rows += 1;
     const sequence = Number(data.sequence ?? NaN);
-    const activity = itemIsFoldable(item, taskEvents);
+    const activity = itemIsFoldable(item, view);
     if (activity && run) {
       if (Number.isFinite(sequence)) run.through = sequence;
       return;
@@ -2311,7 +2314,7 @@ export function timelineEntries(
   const view = {
     replies: replyContext(sourceItems, canReply, olderOnBridge),
     taskEvents: threadTaskEvents(sourceItems),
-    answers: threadAnswers(sourceItems, place),
+    ...threadAnswers(sourceItems, place),
     sourceItems,
     agentLabel,
     ...speakingAt(speakers, agentLabel, place, now),
@@ -2330,7 +2333,7 @@ export function timelineEntries(
     previewItemsOf,
   };
   const timeline = timelineOf(sourceItems, agentLabel, view);
-  const { spans, rows } = entrySpansOf(timeline.topLevelItems, view.taskEvents);
+  const { spans, rows } = entrySpansOf(timeline.topLevelItems, view);
   // The slice is cut before anything is drawn, so the rows above it cost
   // nothing: no markup, and no reading of what each one says (#158).
   const { duplicateOf } = view.taskEvents;
@@ -2429,12 +2432,6 @@ function firstUnreadEntry(entries, agentSequences, unreadFrom) {
 /// When an entry happened: a message or an event by its own record, a run of
 /// activity by the first thing in it.
 const entryCreatedAt = (entry) => entry.createdAt ?? entry.item?.data?.created_at;
-
-function threadAnswers(items, place) {
-  if (!place?.agentId || !items.length) return [];
-  const { deviceId, agentId, entityId } = place;
-  return answerRows(deviceId, { kind: "agent", agentId, entityId }, items.map((item) => item.data?.alert));
-}
 
 // A reply is drawn between entries, after slicing and folding the actual
 // history. It owns no sequence, activity, user tick or unread marker.

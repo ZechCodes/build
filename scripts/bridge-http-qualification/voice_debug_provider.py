@@ -120,8 +120,8 @@ class DebugSession:
         assert late.get("status") != "filed"
         self.record("muted_result_received")
 
-    async def speak_after_input(self):
-        await asyncio.wait_for(self.quiet.wait(), timeout=15)
+    async def speak_after_mute(self):
+        await asyncio.wait_for(self.closed_gate.wait(), timeout=30)
         await speak(self.socket, self.record)
 
     async def run(self):
@@ -130,7 +130,7 @@ class DebugSession:
         if self.supports_debug and self.number == 2:
             exercise = asyncio.create_task(self.exercise())
         if not self.supports_debug:
-            exercise = asyncio.create_task(self.speak_after_input())
+            exercise = asyncio.create_task(self.speak_after_mute())
         try:
             async for frame in self.socket:
                 assert frame.type == WSMsgType.TEXT

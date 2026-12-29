@@ -233,11 +233,34 @@ async function unsupported(page, debugId) {
   await providerEvent("speech-only", 1, "heard_speech");
   const started = await logEvent("session_start", (entry) => entry.session_id !== debugId);
   await logEvent("provider_ready", (entry) => entry.session_id === started.session_id && entry.service_debug === false);
-  await page.locator(`${live}[data-playing="true"]`).waitFor();
+  const renderedBeforeMute = await page.evaluate(() => window.__voiceFixtureRenderedBlocks);
+  await page.locator(controls).getByRole("button", { name: "Mute microphone", exact: true }).click();
+  await providerEvent("speech-only", 1, "gate_closed");
+  await providerEvent("speech-only", 1, "speaking");
+  await page.waitForFunction((before) => window.__voiceFixtureRenderedBlocks >= before + 2, renderedBeforeMute);
   await stop(page);
   await providerEvent("speech-only", 1, "closed");
   await logEvent("session_end", (entry) => entry.session_id === started.session_id && entry.reason === "stopped");
   console.log("PASS microphone and playback worked with bridge logging on and provider logging unavailable, and explicit Stop was recorded");
+}
+
+// Observe rendered provider blocks from the real playback worklet. Mute
+// chimes use buffer sources and never pass through this port.
+function observeVoicePlayback() {
+  window.__voiceFixtureRenderedBlocks = 0;
+  const NativeWorklet = globalThis.AudioWorkletNode;
+  if (typeof NativeWorklet !== "function") return;
+  globalThis.AudioWorkletNode = class extends NativeWorklet {
+    constructor(context, name, options) {
+      super(context, name, options);
+      if (name !== "build-voice-playback") return;
+      this.port.addEventListener("message", ({ data }) => {
+        if (data.kind === "rendered" && data.level > 0) {
+          window.__voiceFixtureRenderedBlocks += data.spans.filter(({ complete }) => complete).length;
+        }
+      });
+    }
+  };
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true, env: await trustFixtureCA(),
@@ -250,6 +273,7 @@ try {
     ? route.continue() : route.abort());
   const localVoice = new URL(bridgeOrigin.replace("https:", "wss:"));
   await context.routeWebSocket((url) => url.origin !== localVoice.origin, (socket) => socket.close());
+  await context.addInitScript(observeVoicePlayback);
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.name));

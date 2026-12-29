@@ -221,7 +221,7 @@ pub(super) fn limit(error: &Value, now: OffsetDateTime) -> Option<UsageLimited> 
     if status != Some(429)
         && !matches!(
             kind,
-            "RateLimitError" | "rate_limit" | "usage_limit_reached"
+            "RateLimitError" | "rate_limit" | "usage_limit_reached" | "provider.rate_limit"
         )
     {
         return None;
@@ -269,6 +269,7 @@ fn missing_credentials(kind: &str, message: Option<&str>) -> bool {
             | "MissingCredentialError"
             | "ProviderAuthError"
             | "AI_LoadAPIKeyError"
+            | "provider.auth"
     ) {
         return true;
     }

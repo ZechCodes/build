@@ -42,6 +42,7 @@ struct Input {
     retried: bool,
     accepted: bool,
     submitted: bool,
+    delivery_hint: bool,
     view: Observations,
 }
 
@@ -59,6 +60,7 @@ impl Input {
             retried: false,
             accepted: false,
             submitted: false,
+            delivery_hint: false,
             view: Observations::default(),
         }
     }
@@ -443,10 +445,11 @@ impl Worker<'_> {
         *self.shared.last_work.lock().unwrap() = Instant::now();
         let delivery_hint =
             event.kind == "session.inbox.delivered" && event.data["inboxID"] == input.id;
+        input.delivery_hint |= delivery_hint;
         let relevant = if event.kind == "session.compaction.started" && input.is_compaction() {
             event.data["inputID"] == input.id
         } else {
-            input.seen
+            input.seen || input.delivery_hint
         };
         if relevant {
             input.view.event(self.shared, &event);

@@ -38,6 +38,13 @@ impl Model {
         })
     }
 
+    fn confirmed_by(&self, observed: &Self) -> bool {
+        self.provider == observed.provider
+            && self.id == observed.id
+            && (self.variant == observed.variant
+                || (self.variant.is_none() && observed.variant.as_deref() == Some("default")))
+    }
+
     pub(super) fn exact_id(&self) -> String {
         format!("{}/{}", self.provider, self.id)
     }
@@ -177,7 +184,9 @@ impl Client {
             return Err(Error::ModelRejected);
         }
         let confirmed = self.session(id).await?.and_then(|session| session.model);
-        (confirmed.as_ref() == Some(model))
+        confirmed
+            .as_ref()
+            .is_some_and(|observed| model.confirmed_by(observed))
             .then_some(())
             .ok_or(Error::ModelRejected)
     }
@@ -369,4 +378,36 @@ fn session_path(session: &str, suffix: &str) -> Result<String, Error> {
     valid_id(session, "ses_")
         .then(|| format!("/api/session/{session}{suffix}"))
         .ok_or(Error::Session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Model;
+
+    #[test]
+    fn accepts_native_default_only_when_no_variant_was_requested() {
+        let requested = Model {
+            provider: "fixture".into(),
+            id: "org/model:revision".into(),
+            variant: None,
+        };
+        let default = Model {
+            variant: Some("default".into()),
+            ..requested.clone()
+        };
+        let low = Model {
+            variant: Some("low".into()),
+            ..requested.clone()
+        };
+        assert!(requested.confirmed_by(&requested));
+        assert!(requested.confirmed_by(&default));
+        assert!(!requested.confirmed_by(&low));
+        assert!(low.confirmed_by(&low));
+        assert!(!low.confirmed_by(&default));
+        let different_provider = Model {
+            provider: "different".into(),
+            ..default
+        };
+        assert!(!requested.confirmed_by(&different_provider));
+    }
 }

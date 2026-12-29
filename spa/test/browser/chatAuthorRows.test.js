@@ -105,7 +105,11 @@ for (const { layout, size } of LAYOUTS) {
       await page.locator('.rail-surface-menu [data-action="detail:all"]').click();
       await page.locator("#rail-body").dispatchEvent("wheel");
       await message(7).locator(".thread-arrival-press").click();
+      const copy = message(13).locator(".message-copy");
+      expect(await copy.count()).toBe(1);
+      expect(await copy.isVisible()).toBe(false);
       await message(13).locator(".thread-sent-preview").click();
+      expect(await copy.isVisible()).toBe(true);
       expect(await answer(2).locator(".chat-author").innerText()).toBe("You answered");
       expect(await answer(2).locator(".alert-answer-badge").innerText()).toBe("?");
       expect(await page.locator("#rail-body [data-alert-answer]").count()).toBe(2);

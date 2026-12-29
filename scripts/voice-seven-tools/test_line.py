@@ -2,6 +2,8 @@ import asyncio, unittest
 from unittest import mock
 
 import line
+from dory_memory import Call
+from dory_mode import Request
 from line import Line
 
 
@@ -36,8 +38,8 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await call, {"status": "looked_up"})
 
 
-class Owner:
-    withdrawn = False
+class Owner(Call):
+    def __init__(self): super().__init__("send", "send_message", {}, Request(), None)
 
 
 class OwnCalls(Turns):

@@ -4,13 +4,10 @@ from several import how_it_went, unique, without
 from withdrawal import in_a_sentence
 
 SAID = "[The user declined something on the screen, and has been told that it wasn't done. Say nothing about it. Answer only what else they asked.]"
-NO_MORE = {"error": "not_asked", "hint": "Nothing was done, because the user has just declined a part of this request. Don't ask about it."}
 
 
 class TurnedDown:
     """The part of a conversation that ends a request of which the user declined something."""
-
-    def has_declined(self, r): return any(call.request is r and was_declined(call) for call in self.memory.calls)
 
     def turned_down(self, r):
         """Says that it was declined. True if the request ends there: Dory only goes on if it has something else to answer."""
@@ -32,12 +29,14 @@ class TurnedDown:
         return " ".join(dict.fromkeys(told)) if all(told) else None
 
     def how_one_ended(self, call):
-        if call.name == "send_message" and (self.group(call.request) or len(self.sends(call.request)) > 1): return self.how_messages_went(call.request)
+        if call.name == "send_message" and (self.group(call.request) or len(self.messages(call.request)) > 1): return self.how_messages_went(call.request)
         return self.confirmation(call) or call.sent_as and in_a_sentence(call)
+
+    def messages(self, r): return [*self.sends(r), *(call for call in self.wanted_still(r) if call.name == "send_message")]
 
     def how_messages_went(self, r):
         """Who was told, whose message was declined, and who is left. What still waits on the screen is told when it ends."""
         declined = unique(self.sent_to(call) for call in self.sends(r) if was_declined(call))
-        waiting = [self.sent_to(call) for call in self.wanted_still(r) if call.name == "send_message"]
+        waiting = [self.sent_to(call) for call in self.messages(r) if not call.done]
         left, more = self.left(r)
         return how_it_went(self.told(r), self.unsure(r), without(left, [*declined, *waiting]), more, declined)

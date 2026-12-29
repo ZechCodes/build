@@ -2,6 +2,8 @@
 
 It isn't Dory's to write. Of a declined message it said "I couldn't send that. Could you tell me the correct name for that agent?"
 """
+DECLINED = {"error": "declined"}
+NO_MORE = {"error": "not_asked", "hint": "Nothing was done, because the user has just declined a part of this request. Don't ask about it."}
 # What each tool didn't do. One that isn't here keeps its own wording.
 NOT_DONE = {"send_message": "sent the message", "create_task": "filed the task", "answer_request": "given that answer", "submit_verdict": "given the verdict",
             "open": "opened it", "search": "looked it up", "read": "looked it up"}

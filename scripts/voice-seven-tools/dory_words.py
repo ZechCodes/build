@@ -107,6 +107,8 @@ NO_NAME = re.compile(r"\b(?:it|its|that|this|these|those|them|ones?|first|second
 PLACES = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}
 OPEN_PLACE = re.compile(OPENS.pattern + rf"the ({'|'.join(PLACES)})(?: (?:one|{PAGE}))?(?: please)?\W*", re.I)
 AGAIN = re.compile(r"\b(?:again|once more|repeat|another|twice|resend)\b", re.I)
+# They want what they have declined, and don't only ask about it.
+AFTER_ALL = re.compile(r"(?!.*\b(?:did|does|has|have|was|is|if)\b).*\b(?:after all|anyway|go ahead|do (?:it|that))\b", re.I | re.S)
 ELSEWHERE = re.compile(r"(?:(?:no|oh|sorry|wait|actually|i meant|i mean|i said|the one) )*(?:on |in )?(.*?)(?: (?:instead|please|too|as well))*")
 ASKS = re.compile(r"\?\W*$|\b(?:did|have|has|was|were|is|are|does|do you|what|who|when|where|which|how|why|whether|if)\b", re.I)
 # Dory says that it has sent or changed something itself.

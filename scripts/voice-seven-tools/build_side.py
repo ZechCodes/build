@@ -241,6 +241,7 @@ def brief(answer, offset=0, whole=False):
 
 class Side:
     several = staticmethod(lambda name: False)  # Whether several of the user's agents sound like a name, so that none is picked.
+    agents = staticmethod(lambda: [])  # The names of the user's agents, as far as Build has listed them.
     whole = False  # Whether the user wants all of a list, not only the first few.
     project_alone = True  # Whether a message to a project's name goes to its agent. Only so if the user called the agent that.
 

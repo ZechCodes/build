@@ -141,7 +141,9 @@ class Line:
 
     @staticmethod
     def end(wait, answer):
-        if not wait.answer.done(): wait.answer.set_result(answer)
+        if wait.answer.done(): return
+        if wait.owner: wait.owner.hears(answer)
+        wait.answer.set_result(answer)
 
     def soon(self, wait):
         """The page has taken it off the screen and says how it ended. If it doesn't, nobody knows."""
@@ -173,9 +175,9 @@ class Line:
         return not self.closed.is_set() or self.turn and (change or len(self.turn.calls) >= 8) or len(self.waiting) >= OPEN_CALLS
 
     async def call(self, tool, arguments, longest, change=False, owner=None):
-        """What one of Build's own tools answers; None if it doesn't within `longest` seconds. `owner` can be withdrawn."""
+        """What one of Build's own tools answers; None if it doesn't within `longest` seconds. `owner` is what it is made for, and may be over by the time it can be sent."""
         while self.must_wait(change): await (asyncio.sleep(.05) if self.closed.is_set() else self.closed.wait())
-        if owner and owner.withdrawn: return {"error": "interrupted"}
+        if owner and (over := owner.over()): return over
         self.count += 1
         call, item = f"dory-call-{self.count}", f"dory-item-{self.count}"
         turn, before, after = self.turn, [], []

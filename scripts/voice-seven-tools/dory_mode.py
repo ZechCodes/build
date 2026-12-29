@@ -22,7 +22,7 @@ from by_ear import Known
 from carry_on import CarryOn
 from chosen import Chosen
 from cut_off import Before, cut_off
-from declined import was_declined
+from declined import DECLINED, NO_MORE, was_declined
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from doubt import Doubt
 from dory_calls import Pieces, names_given, parse, refusal, written
@@ -42,10 +42,10 @@ from several import SHORTLY, Several
 from split_number import JoinsNumbers
 from taken import goes_on, new_in
 from transcript import words_of
-from turned_down import NO_MORE, TurnedDown
+from turned_down import TurnedDown
 from unclear import BOTH_TALKED, Unclear
 from voice import Saying, Voice
-from withdrawal import TakesBack, how_it_ended, is_unsure
+from withdrawal import TakesBack, how_it_ended, is_unsure, was_done
 from which import about, called, in_speech, picked, question, undecided
 from who_has import WhoHas
 
@@ -70,6 +70,8 @@ NOT_YET, NOT_FINISHED = "I haven't sent that yet. Should I?", "Sorry, I couldn't
 NO_MESSAGE = plain({"error": "incomplete", "hint": "Nothing was sent, because the user has not said what the message should say. Ask them."})
 A_MESSAGE = plain({"error": "not_looked_up", "hint": "Nothing was looked up, because the user wants a message sent. Call send with who it is for and what they said."})
 CUT_OFF = "Nothing was sent or changed, because the user's words stop in the middle. Ask them for the rest."
+STILL_WAITS = {"error": "already_asked", "hint": "It still waits for the user's approval on the screen. Tell them that. Do not do it again."}
+DONE_BEFORE = {"error": "already_done", "hint": "This was already done before, and the user didn't ask for it a second time. Tell them that it was."}
 SAID = "Said."
 NOT_READABLE = "[Your last reply could not be read, and the user heard nothing. Write it again: plain words for the user, or a call on one line.]"
 WENT_ON = plain({"error": "not_done", "hint": "Nothing was sent or changed, because the user went on talking. Call it again if they still want it."})
@@ -107,6 +109,7 @@ class Request:
         self.answering = False       # Dory is writing a sentence that will be said.
         self.changed, self.corrected = set(), None   # `changed`: the changes that were asked of Build. `corrected`: What was wrong with Dory's reply, if it had to write another.
         self.named = False           # Dory could write only the message, because the user said who it is for.
+        self.declined = False        # The user has declined a part of it on the screen, so nothing more goes to Build for it.
         self.unsettled = None        # The change that was asked for before, if these words don't settle which one it is for.
         self.sends = False           # Dory has tried to send a message.
         self.far = False             # All of it came from further off than the user. `earlier`: the request before, and what a noise had cut off then.
@@ -172,6 +175,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         self.begin_taking_back()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.known = Known(self.line.call, self.note)
+        self.side.agents = lambda: [row["name"] for row in self.known.agents]
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.last_aside = None   # What was said last while the user waited.
         self.prefix, self.held, self.talking, self.hesitated = "", "", False, None   # What `may_go_on` waits with, and the user's part of it.
@@ -673,6 +677,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         self.words("by_code", text=line)
         reply = self.new_reply(r)
         call = self.call(r, reply, line, exactly)
+        call.by_code = True
         reply.put()
         return reply, [call]
 
@@ -1110,6 +1115,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         result = self.still_ambiguous(call) or self.fits_several(call, name) or await side.do(call.name, call.arguments)
         if one := self.of_the_list(call, result): result = await side.do(call.name, {**call.arguments, "agent": one})
         if unknown(result): result = await self.by_sound(call, side, name) or self.near(call, name, result)
+        if call.declined: result = DECLINED   # Also where the tool could do with what it had found before.
         self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
         call.outcome = result
         if "error" not in result:
@@ -1159,6 +1165,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         """The same lookup is under way or done."""
         words = await spare.task
         call.outcome = spare.outcome
+        call.hears(call.outcome)
         return words
 
     async def use(self, call, tool, arguments):
@@ -1173,7 +1180,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if len(text.encode()) > 4096: return {"error": "invalid_arguments", "hint": "That is too long. Nothing was done."}
         if tool in CHANGES: return await self.make_change(call, tool, text)
         for _ in range(TRIES):
-            answer = await self.line.call(tool, text, LOOKUP)
+            answer = await self.line.call(tool, text, LOOKUP, owner=call)
             if answer is None: break
             if answer.get("error") != "dropped" or not call.wanted: return answer
             self.note("lookup_dropped", tool=tool)
@@ -1183,14 +1190,14 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         """Sends or changes something, once: only for what the user said, and only when they have finished."""
         r = call.request
         if r.by_app or r.back or self.only_read_about(call): return {"error": "not_asked", "hint": "Nothing was done. Only do this when the user asks for it."}
-        if self.has_declined(r): return NO_MORE
         if self.may_be_others(r): return {"error": "not_asked", "hint": "Nothing was done, because that may have been somebody else."}
-        if self.repeats(call):
+        if before := self.came_of_it(call):
             r.changed.add((tool, text))
-            return {"error": "already_done", "hint": "This was already done before, and the user didn't ask for it a second time. Tell them that it was."}
-        if (tool, text) in r.changed: return {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
+            return before
+        if refused := self.dealt_with(call, tool, text): return refused
         await self.finished(r)
         if await self.replace(r, call): await self.finished(r)
+        if refused := self.dealt_with(call, tool, text): return refused   # Another one may have been sent or declined meanwhile.
         for why, hint in (("not_heard", r.not_all_heard and D.NOT_HEARD), ("cut_off", self.cut_off(r) and CUT_OFF)):
             if not hint: continue
             self.note("not_changed", tool=tool, why=why)
@@ -1203,6 +1210,12 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         return how_it_ended(tool, answer)
 
     @staticmethod
+    def dealt_with(call, tool, text):
+        """The user has declined a part of this request, or it has been done."""
+        done = {"error": "already_done", "hint": "This was already done for this request. Do not do it again."}
+        return call.over() or (done if (tool, text) in call.request.changed else None)
+
+    @staticmethod
     def may_be_others(r):
         """Only words that are taken to be the user's own answer a question or agree to something."""
         return r.far and (r.answers or not D.wants_change(r.text))
@@ -1210,18 +1223,23 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
     async def finished(self, r):
         while not r.not_all_heard and not self.settled(r): await asyncio.sleep(TICK)
 
-    def repeats(self, call):
-        """Exactly what was done last, though the user asked neither for a change nor for it to be done again."""
+    def came_of_it(self, call):
+        """What came of exactly this change before, if the user now asks neither for a change nor for it to be done after all."""
         r = call.request
-        last = self.last_change(r)
-        same = last and parse(last.line) == parse(call.line)
-        return same and not r.answers and not D.wants_change(r.text) and not D.AGAIN.search(r.text)
+        if call.by_code or r.answers or D.wants_change(r.text) or D.AGAIN.search(r.text) or D.AFTER_ALL.match(r.text): return None
+        before = next((one for one in reversed(self.memory.calls) if one.request is not r and self.is_settled(one) and parse(one.line) == parse(call.line)), None)
+        if before and not before.done: return STILL_WAITS
+        return before and (DONE_BEFORE if was_done(before) else before.outcome)
+
+    def is_settled(self, call):
+        """A change that isn't made again by itself: it was made or may have been, it waits on the screen, or the user declined it or a part of its request."""
+        return call in self.on_screen() or call.change and (was_done(call) or call.outcome.get("error") in ("declined", "not_known") or call.outcome == NO_MORE)
 
     def only_read_about(self, call):
         """The user asked for no change, and Dory wants one after it has read something: that may be what it was told to do there."""
         r = call.request
         if r.answers or D.wants_change(r.text) or self.answers_question(call): return False
-        return bool(r.screen and r.screen.questions) or any(one.told and one.request is r for one in self.memory.calls)
+        return bool(r.screen and r.screen.questions) or self.memory.told_since(r.message)
 
     def settled(self, r):
         """The user has finished, nothing they said is left to look at, and nothing is being said."""

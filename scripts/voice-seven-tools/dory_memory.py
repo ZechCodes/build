@@ -1,6 +1,7 @@
 """The conversation as Dory reads it. What is already there changes as little as possible, so Dory needs to read only what is new."""
 import json
 
+from declined import DECLINED, NO_MORE
 from prompts import STANDARD
 
 CHANGING = {"send_message", "create_task", "answer_request", "submit_verdict"}
@@ -17,11 +18,24 @@ class Call:
         self.name, self.arguments, self.request, self.message = name, arguments, request, message
         self.change, self.sent_at, self.wanted = name in CHANGING, None, True
         self.sent_as, self.withdrawn = None, False   # The tool of Build that made the change, and whether it was taken off the screen.
-        self.outcome, self.task, self.instead = None, None, None  # `instead`: the result of a call that was given up.
+        self.declined = False                     # The user has declined something that it asked of Build.
+        self.outcome = {}                         # What Build answered. Empty while the call still waits, so it can be read at any time.
+        self.task, self.instead = None, None      # `instead`: the result of a call that was given up.
         self.line = ""                            # What the memory says was called.
+        self.by_code = False                      # The user's words say it so plainly that Dory needn't write it.
         self.whole = False                        # The user wants all of this list, not only the first few.
         self.passed = False                       # It fitted several things, and the user has gone on to something else since.
         self.started, self.told = None, None      # Where the memory says that the call has begun, and what came of it.
+
+    def hears(self, answer):
+        """What Build has just answered."""
+        if (answer or {}).get("error") == "declined": self.declined = self.request.declined = True
+
+    def over(self):
+        """Why nothing more goes to Build for it; None while it may."""
+        if self.withdrawn: return {"error": "interrupted"}
+        if self.declined: return DECLINED
+        return NO_MORE if self.request.declined else None
 
     @property
     def key(self): return self.name, plain(self.arguments), self.whole
@@ -82,6 +96,11 @@ class Memory:
                 call.told = self.add("user", f"[Result of {call.called}: {call.result}{moved_on}]")
             elif speaking and not call.started: call.started = self.add("user", self.profile.note("started", called=call.called))
         return ended
+
+    def told_since(self, message):
+        """Has Dory read what came of a call since this message, whoever asked for it?"""
+        later = {id(m) for m in self.messages[self.index(message):]}
+        return any(id(call.told) in later for call in self.calls)
 
     def pending(self): return [call for call in self.calls if not call.told]
 

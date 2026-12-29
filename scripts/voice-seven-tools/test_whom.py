@@ -21,12 +21,25 @@ class WhomTest(unittest.TestCase):
             "Let Relay fixer know that the key changed.": ["Relay fixer"], "Send a message to Relay fixer saying the key changed.": ["Relay fixer"],
             "Send Relay fixer a message that the key changed.": ["Relay fixer"], "Tell Relay fixer on Goblin to go on.": ["Relay fixer on Goblin"],
             "Tell Mira to go on and tell Relay fixer to stop.": ["Mira", "Relay fixer"], "Tell Mira and Relay fixer to stop.": ["Mira", "Relay fixer"],
+            "Tell Mira, Relay fixer and Notes tidier to stop.": ["Mira", "Relay fixer", "Notes tidier"], "Tell Mira, Relay fixer, and Notes tidier to stop.": ["Mira", "Relay fixer", "Notes tidier"],
+            "Tell Mira to buy milk, eggs and bread.": ["Mira"], "Tell Mira, please, to buy milk, eggs and bread.": ["Mira"], "Ask Bob on the Beast, Mira and Ann to help.": ["Bob on the Beast", "Mira", "Ann"], "Tell Mira, the pump, valve and hose are done.": ["Mira"],
+            "Let Mira, Bob on Goblin and Ann know that tea, cake and jam are here.": ["Mira", "Bob on Goblin", "Ann"],
             "Open the chart and tell Mira to stop.": ["Mira"], "Send a message to Shop builder.": ["Shop builder"],
             "Tell Build's agent to go on.": [agent + "Build"], "Tell the agent for Build Relay to go on.": [agent + "Build Relay"],
             "Tell Build to go on.": ["Build"], "Tell Build's agent on the Beast to go on.": [agent + "Build on The Beast"],
             "Tell it to go on.": [], "Tell the other one to go on.": [], "Tell the agent working on the shop to stop.": [], "Tell the project agent to stop.": ["the project agent"],
             "Tell Bill's agent to go on.": [], "Tell whoever draws the map to hurry.": [], "Tell the agent on Goblin to stop.": [], "What is Mira doing?": [],
             "Tell me what Mira said.": [], "Tell everyone to stop.": [],
+        }.items():
+            with self.subTest(words): self.assertEqual(whom.named(words, self.side), names)
+
+    def test_names_in_a_row_are_told_apart_by_what_build_has_listed(self):
+        self.side.agents = lambda: ["Mira", "Relay fixer", "Relay", "Notes tidier", "Salt and pepper"]
+        for words, names in {
+            "Tell Mira, Relay fixer to stop.": ["Mira", "Relay fixer"], "Tell Mira Relay fixer and Notes tidier to stop.": ["Mira", "Relay fixer", "Notes tidier"],
+            "Tell Mira, Relay fixer, Notes tidier to stop.": ["Mira", "Relay fixer", "Notes tidier"], "Tell Relay fixer to stop.": ["Relay fixer"],
+            "Tell Salt and pepper to stop.": ["Salt and pepper"], "Tell Mira, Salt and pepper and Relay to stop.": ["Mira", "Salt and pepper", "Relay"],
+            "Tell Mira Bell to stop.": ["Mira Bell"], "Tell the Mira agent and Relay fixer to stop.": ["Mira", "Relay fixer"], "Tell Mira and the other one to stop.": [],
         }.items():
             with self.subTest(words): self.assertEqual(whom.named(words, self.side), names)
 

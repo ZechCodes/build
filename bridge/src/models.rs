@@ -268,54 +268,7 @@ impl ModelChoice {
     /// declares no effort support, an effort is rejected rather than passed to
     /// a harness that will 400.
     pub fn validate(&self) -> Result<(), String> {
-        if self.provider == AgentProvider::OpenCode {
-            return self.validate_opencode();
-        }
-        if let Some(model) = &self.model {
-            if !is_model_id(model) {
-                return Err(format!("invalid model id: {model:?}"));
-            }
-        }
-        if let Some(effort) = &self.effort {
-            let harness = harness_for(self.provider);
-            let allowed = harness.effort_levels();
-            if !allowed.contains(&effort.as_str()) {
-                return Err(format!(
-                    "invalid effort {effort:?} (expected one of {})",
-                    allowed.join("/")
-                ));
-            }
-            if let Some(model) = &self.model {
-                if let Some(entry) = harness.models().iter().find(|m| m.id == model) {
-                    if !entry.efforts.contains(&effort.as_str()) {
-                        return Err(format!("model {model} does not support effort {effort}"));
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn validate_opencode(&self) -> Result<(), String> {
-        use crate::harness::dynamic_catalog::{short_id, DynamicModelId};
-
-        let Some(model) = self.model.as_deref() else {
-            if self.effort.is_some() {
-                return Err("Choose an exact OpenCode provider/model ID for this variant.".into());
-            }
-            return Ok(());
-        };
-        if DynamicModelId::parse(model).is_none() {
-            return Err("Choose an exact OpenCode provider/model ID.".into());
-        }
-        if self
-            .effort
-            .as_deref()
-            .is_some_and(|effort| !short_id(effort))
-        {
-            return Err("Invalid OpenCode model variant.".into());
-        }
-        Ok(())
+        harness_for(self.provider).validate_model_choice(self)
     }
 
     /// The argv fragment this selection becomes, in the flags its own provider

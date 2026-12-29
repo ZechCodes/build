@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use super::AppState;
-use crate::harness::dynamic_catalog::{DynamicCatalog, DynamicHarness};
+use crate::harness::dynamic_catalog::DynamicCatalog;
 use crate::harness::harness_for;
 use crate::harness::installed::{model_offer_from, Readings};
 use crate::models::{
@@ -55,12 +55,14 @@ pub(in crate::app) fn runnable_default_from(
     readings: &Arc<Readings>,
     mut choice: ModelChoice,
 ) -> ModelChoice {
-    if choice.provider == AgentProvider::OpenCode {
+    let harness = harness_for(choice.provider);
+    // A dynamically discovered choice can become runnable again on refresh.
+    if harness.dynamic_catalog_id().is_some() {
         return choice;
     }
     if choice.model.as_deref().is_some_and(|model| {
         model_offer_from(readings, choice.provider)
-            .refusal(model, harness_for(choice.provider).cli_name())
+            .refusal(model, harness.cli_name())
             .is_some()
     }) {
         choice.model = None;
@@ -137,13 +139,14 @@ fn role_model_from<'a>(
 ) -> Option<&'a RoleModel> {
     role_models.for_role_where(role, capability, |entry| {
         let provider = entry.provider.unwrap_or(default_harness);
-        if provider == AgentProvider::OpenCode {
+        let harness = harness_for(provider);
+        if let Some(catalog_id) = harness.dynamic_catalog_id() {
             return catalog
-                .validate_selection(DynamicHarness::OpenCode, &entry.model, None)
+                .validate_selection(catalog_id, &entry.model, None)
                 .is_ok();
         }
         model_offer_from(readings, provider)
-            .refusal(&entry.model, harness_for(provider).cli_name())
+            .refusal(&entry.model, harness.cli_name())
             .is_none()
     })
 }

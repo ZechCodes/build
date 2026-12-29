@@ -6,6 +6,7 @@ use crate::agent_message::{BuildTool, Framing, MessageKind, ToolLoading};
 use crate::models::{AgentProvider, ModelChoice, ModelOption};
 use crate::pty::HarnessSpec;
 
+use super::dynamic_catalog::{short_id, DynamicHarness, DynamicModelId};
 use super::{
     Harness, HarnessContext, HarnessError, LiveModelChange, LiveModelChoice, OpenedSession,
     SessionOpenRequest, SpawnOptions,
@@ -57,16 +58,6 @@ impl OpenCodeHarness {
     #[cfg(target_os = "linux")]
     pub(super) fn discovery(&self) -> Option<(&Path, &Path)> {
         Some((self.binary.as_deref()?, self.picker_home.as_deref()?))
-    }
-
-    pub(super) fn admit(&self, choice: &ModelChoice) -> Result<(), String> {
-        if self.binary.is_none() {
-            return Err("OpenCode is unavailable on this device. Check the dev bridge's native OpenCode configuration.".into());
-        }
-        if choice.model.is_none() && !self.picker_enabled() {
-            return Err("Choose an exact OpenCode provider/model ID.".into());
-        }
-        Ok(())
     }
 }
 
@@ -158,6 +149,47 @@ impl Harness for OpenCodeHarness {
         Vec::new()
     }
 
+    fn dynamic_catalog_id(&self) -> Option<DynamicHarness> {
+        Some(DynamicHarness::OpenCode)
+    }
+
+    fn validate_model_choice(&self, choice: &ModelChoice) -> Result<(), String> {
+        let Some(model) = choice.model.as_deref() else {
+            if choice.effort.is_some() {
+                return Err("Choose an exact OpenCode provider/model ID for this variant.".into());
+            }
+            return Ok(());
+        };
+        if DynamicModelId::parse(model).is_none() {
+            return Err("Choose an exact OpenCode provider/model ID.".into());
+        }
+        if choice
+            .effort
+            .as_deref()
+            .is_some_and(|effort| !short_id(effort))
+        {
+            return Err("Invalid OpenCode model variant.".into());
+        }
+        Ok(())
+    }
+
+    fn admit_choice(&self, choice: &ModelChoice) -> Result<(), String> {
+        if self.binary.is_none() {
+            return Err("OpenCode is unavailable on this device. Check the dev bridge's native OpenCode configuration.".into());
+        }
+        if choice.model.is_none() && !self.picker_enabled() {
+            return Err("Choose an exact OpenCode provider/model ID.".into());
+        }
+        Ok(())
+    }
+
+    fn admit_device_default(&self) -> Result<(), String> {
+        if !self.picker_enabled() {
+            return Err("OpenCode is unavailable as a device default.".into());
+        }
+        Ok(())
+    }
+
     fn effort_levels(&self) -> &'static [&'static str] {
         &[]
     }
@@ -232,7 +264,7 @@ impl Harness for OpenCodeHarness {
             return Err(platform());
         }
         choice.validate().map_err(HarnessError::Setup)?;
-        self.admit(choice).map_err(HarnessError::Setup)?;
+        self.admit_choice(choice).map_err(HarnessError::Setup)?;
         let binary = self.binary.clone().expect("available native executable");
         let mut spec = HarnessSpec::new(self.binary());
         spec.opencode = Some(Box::new(Launch {

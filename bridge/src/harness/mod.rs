@@ -252,6 +252,47 @@ pub trait Harness: Send + Sync {
         installed::ModelOffer::whole(&self.models(), reading)
     }
 
+    /// The catalog that confirms model availability for role selection.
+    fn dynamic_catalog_id(&self) -> Option<dynamic_catalog::DynamicHarness> {
+        None
+    }
+
+    /// Validate the stored model and effort syntax independently of this device.
+    fn validate_model_choice(&self, choice: &ModelChoice) -> Result<(), String> {
+        if let Some(model) = &choice.model {
+            if !crate::models::is_model_id(model) {
+                return Err(format!("invalid model id: {model:?}"));
+            }
+        }
+        if let Some(effort) = &choice.effort {
+            let allowed = self.effort_levels();
+            if !allowed.contains(&effort.as_str()) {
+                return Err(format!(
+                    "invalid effort {effort:?} (expected one of {})",
+                    allowed.join("/")
+                ));
+            }
+            if let Some(model) = &choice.model {
+                if let Some(entry) = self.models().iter().find(|m| m.id == model) {
+                    if !entry.efforts.contains(&effort.as_str()) {
+                        return Err(format!("model {model} does not support effort {effort}"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether this device can start a session with this choice.
+    fn admit_choice(&self, _choice: &ModelChoice) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Whether this harness can be newly selected as the device default.
+    fn admit_device_default(&self) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Every reasoning effort this provider accepts, across all its models.
     /// A model may still accept only some of them ([`ModelOption::efforts`]).
     fn effort_levels(&self) -> &'static [&'static str];

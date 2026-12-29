@@ -473,22 +473,14 @@ impl Readings {
     }
 
     pub(crate) fn session_harness(&self, provider: AgentProvider) -> &dyn Harness {
-        if provider == AgentProvider::OpenCode {
-            if let Some(harness) = &self.opencode {
-                return harness;
-            }
+        if let Some(harness) = self.opencode.as_ref().filter(|h| h.provider() == provider) {
+            return harness;
         }
         harness_for(provider)
     }
 
     pub(crate) fn admit_choice(&self, choice: &ModelChoice) -> Result<(), String> {
-        if choice.provider == AgentProvider::OpenCode {
-            self.opencode
-                .as_ref()
-                .unwrap_or(&super::opencode_harness::OpenCodeHarness::DISABLED)
-                .admit(choice)?;
-        }
-        Ok(())
+        self.session_harness(choice.provider).admit_choice(choice)
     }
 
     /// Publish a complete observation for one harness. Reads and validations

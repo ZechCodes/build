@@ -1,10 +1,11 @@
 // What a person does in the open voice settings to turn voice on, for the
 // scripts that drive the page with Playwright.
 
-/** Chooses the device's first available voice service, turns voice on and answers the service's name in the list. */
-export async function turnOnVoice(page, deviceId, timeout = 15_000) {
+/** Chooses a voice service and turns voice on, then returns its name in the picker. */
+export async function turnOnVoice(page, deviceId, timeout = 15_000, nameFilter) {
   await page.selectOption("#voice-agent-device", deviceId, { timeout });
-  const service = page.locator('#voice-agent-model option:not([value=""]):enabled').first();
+  const available = page.locator('#voice-agent-model option:not([value=""]):enabled');
+  const service = (nameFilter ? available.filter({ hasText: nameFilter }) : available).first();
   await service.waitFor({ state: "attached", timeout }).catch(async (error) => {
     const listed = await page.locator("#voice-agent-model option").allTextContents();
     throw new Error(`The device has no available voice service. The list shows: ${listed.join(", ") || "nothing"}.`, { cause: error });

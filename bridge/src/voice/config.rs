@@ -16,11 +16,28 @@ pub(super) const REFUSED: &str =
 pub struct VoiceConfig {
     pub model: String,
     pub endpoint: Endpoint,
+    pub adapter: Adapter,
+}
+
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Adapter {
+    Edgeinstant,
+    Build,
+}
+
+impl Adapter {
+    pub(super) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Edgeinstant => "edgeinstant",
+            Self::Build => "build",
+        }
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Adapter {
+enum LegacyAdapter {
     Edgeinstant,
 }
 
@@ -28,7 +45,7 @@ enum Adapter {
 #[serde(deny_unknown_fields)]
 struct OptIn {
     enabled: bool,
-    adapter: Adapter,
+    adapter: LegacyAdapter,
     model: String,
     port: Option<u16>,
     socket: Option<PathBuf>,
@@ -106,7 +123,7 @@ impl OptIn {
     fn enabled_config(self) -> Option<VoiceConfig> {
         let Self {
             enabled,
-            adapter: Adapter::Edgeinstant,
+            adapter: LegacyAdapter::Edgeinstant,
             model,
             port,
             socket,
@@ -117,7 +134,11 @@ impl OptIn {
             _ => return None,
         };
         let endpoint = endpoint.valid()?;
-        (enabled && valid_model(&model)).then_some(VoiceConfig { model, endpoint })
+        (enabled && valid_model(&model)).then_some(VoiceConfig {
+            model,
+            endpoint,
+            adapter: Adapter::Edgeinstant,
+        })
     }
 }
 
@@ -216,6 +237,7 @@ mod tests {
 
         for rejected in [
             ENABLED.replace("edgeinstant", "proxy"),
+            ENABLED.replace("edgeinstant", "build"),
             ENABLED.replace("18611", "1023"),
             ENABLED.replace("18611", "65536"),
             ENABLED.replace("18611", r#""18611""#),

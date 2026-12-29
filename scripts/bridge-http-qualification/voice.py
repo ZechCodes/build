@@ -2,23 +2,24 @@
 
 `--transport webrtc` puts a real relay between them instead of the bridge's
 HTTPS listener, which is then off. `--electron` drives the desktop app instead of
-Chromium; it opens a window on `DISPLAY`.
+Chromium on the X display in `DISPLAY`.
 """
 
 import argparse
-from contextlib import ExitStack
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
+from pathlib import Path
 
 import run
 from voice_provider import write_recording
 
 MODEL = "EdgeIn-Omni-2B-INT8"
+BUILD_SERVICE = "Build speech fixture"
 DRIVER_SECONDS = 240
 # The relay a default SPA build dials, and the only one app.dev.yaml's CSP allows.
 RELAY_PORT = 18090
@@ -31,15 +32,16 @@ def parse_arguments():
     parser.add_argument("--issuer-port", type=int, default=18486)
     parser.add_argument("--bridge-port", type=int, default=19486)
     parser.add_argument("--provider-port", type=int, default=18686)
+    parser.add_argument("--adapter", choices=("edgeinstant", "build"), default="edgeinstant")
     parser.add_argument("--transport", choices=sorted(TRANSPORTS), default="https")
     parser.add_argument("--electron", type=Path, help="the desktop lock's Electron executable")
     args = parser.parse_args()
-    if args.electron and args.transport != "webrtc":
+    if args.electron and args.transport != "webrtc" and args.adapter != "build":
         parser.error("the desktop app's HTTPS voice has its own check: fixture.py --client electron-voice")
     args.transport = TRANSPORTS[args.transport]
     args.scratch_root = args.scratch_root.resolve()
     args.ports = [args.issuer_port, args.bridge_port, args.provider_port, *args.transport.ports]
-    if not all(1024 <= port <= 65535 for port in args.ports):
+    if not all(1024 <= port <= 65535 and port not in (18611, 18612) for port in args.ports):
         parser.error("ports must be unprivileged loopback ports")
     run.SCRATCH = args.scratch_root
     try:
@@ -65,6 +67,15 @@ def write_voice_config(home, port):
     path = state_root / "voice.json"
     path.touch(mode=0o600)
     path.write_text(json.dumps({"enabled": True, "adapter": "edgeinstant", "model": MODEL, "port": port}))
+
+
+def write_build_service(home, port):
+    directory = home / ".local/state/build-dev/voice.d"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / "speech-fixture.tmp"
+    path.touch(mode=0o600)
+    path.write_text(json.dumps({"version": 1, "name": BUILD_SERVICE, "adapter": "build", "port": port}))
+    path.replace(directory / "speech-fixture.json")
 
 
 class Https:
@@ -122,6 +133,8 @@ class QualifiedBridge:
         self.transport = args.transport
         self.fixture = fixture
         self.env = self.transport.bridge_environment(run.bridge_environment(env, fixture, args.bridge_port))
+        if args.adapter == "build" and self.transport.name == "https":
+            self.env["BRIDGE_RELAY_URL"] = fixture["hostedOrigin"].replace("https:", "wss:", 1)
         self.run_dir = Path(fixture["runDir"])
         self.process = None
 
@@ -148,15 +161,22 @@ def drive_browser(stack, args, fixture_path, fixture, env, bridge):
     run_dir = Path(fixture["runDir"])
     log = run_dir / "voice.log"
     enable = run_dir / "enable-voice"
+    registered = run_dir / "registered-voice"
     deadline = time.monotonic() + DRIVER_SECONDS
+    model = BUILD_SERVICE if args.adapter == "build" else MODEL
     driver = run.launch(stack, ["node", Path(__file__).with_name("voice.mjs")], cwd=args.repo, log=log, env={
         **env, **args.client, "BUILD_HTTP_QUALIFICATION_FIXTURE": str(fixture_path), "VOICE_ENABLE_MARKER": str(enable),
         "VOICE_EVIDENCE": str(run_dir / "provider.jsonl"), "VOICE_RECORDING": str(run_dir / "microphone.wav"),
-        "VOICE_MODEL": MODEL, "VOICE_TRANSPORT": args.transport.name})
+        "VOICE_MODEL": model, "VOICE_TRANSPORT": args.transport.name, "VOICE_ADAPTER": args.adapter,
+        "VOICE_REGISTERED_MARKER": str(registered)})
     wait_for(driver, enable.exists, deadline, log)
-    bridge.stop()
-    write_voice_config(run_dir / "home", args.provider_port)
-    bridge.start("bridge-voice")
+    if args.adapter == "build":
+        write_build_service(run_dir / "home", args.provider_port)
+        registered.touch()
+    else:
+        bridge.stop()
+        write_voice_config(run_dir / "home", args.provider_port)
+        bridge.start("bridge-voice")
     try:
         code = driver.wait(timeout=max(1, deadline - time.monotonic()))
     except subprocess.TimeoutExpired as error:
@@ -187,7 +207,8 @@ def main():
     with ExitStack() as stack:
         issuer_log = run_dir / "issuer.log"
         issuer = run.launch(stack, [*fixture_command, "serve"], env=env, cwd=args.repo, log=issuer_log)
-        run.launch(stack, [sys.executable, script_dir / "voice_provider.py", "--port", args.provider_port,
+        provider = "voice_build_provider.py" if args.adapter == "build" else "voice_provider.py"
+        run.launch(stack, [sys.executable, script_dir / provider, "--port", args.provider_port,
             "--evidence", run_dir / "provider.jsonl"], env=env, cwd=run_dir, log=run_dir / "provider.log")
         run.wait_ready(issuer, fixture["hostedOrigin"] + "/auth/dummy/login", run_dir / "ca.pem", issuer_log)
         args.transport.start_services(stack, args, fixture, env)
@@ -195,7 +216,7 @@ def main():
         bridge.start("bridge-without-voice")
         drive_browser(stack, args, fixture_path, fixture, env, bridge)
     app = "the desktop app" if args.client else "Chromium"
-    print(f"Voice qualification passed over {args.transport.name} in {app}; evidence: {run_dir}", flush=True)
+    print(f"Voice qualification ({args.adapter}) passed over {args.transport.name} in {app}; evidence: {run_dir}", flush=True)
 
 
 if __name__ == "__main__":

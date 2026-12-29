@@ -1,4 +1,5 @@
 import { canonicalBridgeOrigin, httpFailure } from "../httpEndpoint.js";
+import { BUILD_VOICE_ADAPTER } from "./serviceIdentity.js";
 
 export const VOICE_CAPABILITY = "voice.duplex.v1";
 export const VOICE_TOOLS_CAPABILITY = "voice.tools.v1";
@@ -47,12 +48,15 @@ function voiceGreetingSupport(greeting, registryAllowed) {
 
 /** What a session may use of what it was given, on a bridge that offered `support`.
  * The starting map explains the tools' answers, so it never goes without them. */
-export function supportedVoice(support, { tools, startingMap }) {
-  const offered = support?.tools && tools?.length ? tools : undefined;
+export function supportedVoice(support, { tools, startingMap, selection }) {
   const has = (option) => support?.[option] === true;
+  const audio = { controls: support?.controls === 2, clock: has("clock") };
+  if (selection?.adapter === BUILD_VOICE_ADAPTER) {
+    return { ...audio, targetedCuts: true, announcements: false, notices: false, tools: undefined, startingMap: undefined };
+  }
+  const offered = support?.tools && tools?.length ? tools : undefined;
   return {
-    controls: support?.controls === 2, announcements: has("announcements"), notices: has("notices"), clock: has("clock"),
-    tools: offered,
+    ...audio, announcements: has("announcements"), notices: has("notices"), tools: offered,
     startingMap: offered && support.context ? startingMap : undefined,
   };
 }

@@ -43,7 +43,7 @@ function selectionFor(session, support, destination) {
   const bound = support.services && support.boundSelection !== false;
   if (destination.serviceId) {
     if (!bound) throw new Error("service_incompatible");
-    return { serviceId: destination.serviceId, binding: destination.binding };
+    return { serviceId: destination.serviceId, binding: destination.binding, adapter: destination.adapter };
   }
   if (bound || support.model !== destination.model) throw new Error("destination_changed");
   return null;

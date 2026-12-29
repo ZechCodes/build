@@ -45,6 +45,10 @@ impl Private {
     }
 
     async fn answer(&self, line: &str, status: &str) {
+        self.answer_json(line, status, "").await;
+    }
+
+    async fn answer_json(&self, line: &str, status: &str, body: &str) {
         let (mut stream, _) = self.listener.accept().await.unwrap();
         let mut request = Vec::new();
         while !request.ends_with(b"\r\n\r\n") {
@@ -54,10 +58,11 @@ impl Private {
         assert!(request.starts_with(&line.to_lowercase()), "{request}");
         assert!(request.contains("\r\nhost: 127.0.0.1\r\n"), "{request}");
         assert!(!request.contains("\r\norigin:"), "{request}");
-        let head = format!(
-            "HTTP/1.1 {status}\r\nContent-Length: 0\r\nLocation: http://example.test/\r\n\r\n"
-        );
+        let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nLocation: http://example.test/\r\n\r\n", body.len());
         stream.write_all(head.as_bytes()).await.unwrap();
+        if !body.is_empty() {
+            stream.write_all(body.as_bytes()).await.unwrap();
+        }
     }
 }
 
@@ -71,6 +76,38 @@ async fn closed(path: &Path) -> Option<Closed> {
 
 const READY: &str = "GET /readyz HTTP/1.1\r\n";
 const UPGRADE: &str = "GET /v1/realtime HTTP/1.1\r\n";
+
+#[tokio::test]
+async fn build_readiness_uses_the_shared_version_and_status_cases() {
+    use ServiceState::*;
+    let traces: Value =
+        serde_json::from_str(include_str!("../../../../voice-service/transport.json")).unwrap();
+    for case in traces["readiness"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let status = match case["status"].as_u64().unwrap() {
+            200 => "200 OK",
+            302 => "302 Found",
+            503 => "503 Service Unavailable",
+            status => panic!("unhandled fixture status {status}"),
+        };
+        let expected = match name {
+            "minimal" | "future_offers" => Ready,
+            "starting" => Starting,
+            "busy" => Busy,
+            "unsupported_version" | "malformed_readiness" | "redirect" => Incompatible,
+            _ => panic!("unhandled fixture {name}"),
+        };
+        let model = Private::new();
+        let endpoint = Endpoint::Socket(model.path.clone());
+        let body = case["body"].to_string();
+        let (probe, ()) = tokio::join!(
+            endpoint.readiness_for(Adapter::Build),
+            model.answer_json(READY, status, &body)
+        );
+        assert_eq!(probe.state(), expected, "{name}");
+        assert!(model.untouched(), "{name} never upgrades on discovery");
+    }
+}
 
 #[test]
 fn only_dialable_places_are_valid() {

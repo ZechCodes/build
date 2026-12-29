@@ -168,16 +168,17 @@ class VoicePlayback extends AudioWorkletProcessor {
     this.port.onmessage = ({ data }) => {
       if (data.kind === "cut") this.cut(data.generation);
       if (data.kind === "play" && data.generation === this.generation) this.enqueue(data);
+      if (data.kind === "cut_turn" && data.generation === this.generation) this.cutTurn(data.turn);
       if (data.kind === "end") this.ended = true;
     };
   }
 
-  enqueue({ id, buffer }) {
+  enqueue({ id, turn, buffer }) {
     if (this.queued.length === PLAYBACK_BLOCKS) {
       this.port.postMessage({ kind: "stalled", generation: this.generation });
       return;
     }
-    this.queued.push({ id, samples: new DataView(buffer), count: buffer.byteLength / SAMPLE_BYTES });
+    this.queued.push({ id, turn, samples: new DataView(buffer), count: buffer.byteLength / SAMPLE_BYTES });
   }
 
   cut(generation) {
@@ -188,6 +189,17 @@ class VoicePlayback extends AudioWorkletProcessor {
     this.resetMeter();
     this.wasRendering = false;
     this.fillReserve();
+  }
+
+  cutTurn(turn) {
+    const cutHead = this.queued[0]?.turn === turn;
+    this.queued = this.queued.filter((block) => block.turn !== turn);
+    this.spans = this.spans.filter((span) => span.turn !== turn);
+    if (!cutHead) return;
+    this.phase = 0;
+    this.energy = 0;
+    this.measuredFrames = 0;
+    if (!this.queued.length) this.fillReserve();
   }
 
   fillReserve() {
@@ -247,7 +259,7 @@ class VoicePlayback extends AudioWorkletProcessor {
       this.phase += PCM_RATE;
     }
     const complete = this.phase >= limit;
-    this.recordSpan({ id: block.id, startFrame, endFrame: currentFrame + frame, phase, complete });
+    this.recordSpan({ id: block.id, turn: block.turn, startFrame, endFrame: currentFrame + frame, phase, complete });
     if (complete) {
       this.queued.shift();
       this.phase = this.queued.length ? this.phase - limit : 0;

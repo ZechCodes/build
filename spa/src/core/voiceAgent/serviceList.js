@@ -2,7 +2,7 @@ import { App } from "../../appState.js";
 import { knownDeviceContext, captureDeviceGreeting } from "../deviceContexts.js";
 import { deleteCached, mergeCachedRecordsTogether, readCached, subscribeCache } from "../localCache.js";
 import { isVoiceModelName } from "./descriptor.js";
-import { isVoiceServiceBinding, isVoiceServiceId, voiceServiceChoice } from "./serviceIdentity.js";
+import { BUILD_VOICE_ADAPTER, isVoiceServiceAdapter, isVoiceServiceBinding, isVoiceServiceId, voiceServiceChoice } from "./serviceIdentity.js";
 import { migrateVoiceService } from "./settings.js";
 
 export const voiceServicesAddress = (accountId, deviceId) =>
@@ -21,12 +21,20 @@ function knownState(state, checked_at, compatible) {
 
 function serviceRow(row) {
   const { id, name, binding, adapter, transport_kind, checked_at } = row ?? {};
-  if (!isVoiceServiceId(id) || !isVoiceModelName(name) || !isVoiceServiceBinding(binding)) return null;
-  const state = knownState(row.state, checked_at, adapter === "edgeinstant" && transports.has(transport_kind));
+  if (!validIdentity(id, name, binding)) return null;
+  const knownAdapter = isVoiceServiceAdapter(adapter) && (id !== "legacy" || adapter === "edgeinstant");
+  const transport = transports.has(transport_kind) ? transport_kind : null;
+  const state = knownState(row.state, checked_at, knownAdapter && transport !== null);
   if (!state) return null;
-  return { id, name, binding, state, transport_kind: transports.has(transport_kind) ? transport_kind : null,
-    checked_at: typeof checked_at === "string" && checkedAt.test(checked_at) ? checked_at : null };
+  return { id, name, binding, state, ...(knownAdapter && { adapter }), transport_kind: transport,
+    checked_at: checkedTimestamp(checked_at) ? checked_at : null };
 }
+
+function validIdentity(id, name, binding) {
+  return isVoiceServiceId(id) && isVoiceModelName(name) && isVoiceServiceBinding(binding);
+}
+
+const checkedTimestamp = (value) => typeof value === "string" && checkedAt.test(value);
 
 const revisionOf = (revision) => Number.isSafeInteger(revision) && revision >= 0;
 
@@ -42,7 +50,25 @@ export function voiceServicesSnapshot(value, epoch) {
 export async function readVoiceServices(account, deviceId) {
   if (!account.current()) return null;
   const record = await readCached(voiceServicesAddress(account.id, deviceId));
-  return account.current() ? record?.value ?? null : null;
+  return account.current() ? readInventory(record?.value) : null;
+}
+
+// Older tabs read this cache directly. An incompatible state makes them
+// refuse Start, including when they share a saved binding with a current tab.
+function cacheService(row) {
+  return row.adapter === BUILD_VOICE_ADAPTER ? { ...row, state: "incompatible", build_state: row.state } : row;
+}
+
+function readInventory(inventory) {
+  if (!Array.isArray(inventory?.services)) return inventory ?? null;
+  return { ...inventory, services: inventory.services.map(readCachedService) };
+}
+
+function readCachedService(row) {
+  const { build_state, ...service } = row;
+  if (service.adapter !== BUILD_VOICE_ADAPTER) return service;
+  const state = knownState(build_state, service.checked_at, transports.has(service.transport_kind));
+  return { ...service, state: state ?? "incompatible" };
 }
 
 export function forgetVoiceServices(account, deviceId) {
@@ -131,7 +157,8 @@ async function pullVoiceServices({ account, deviceId, session, support, current 
   const snapshot = await queryServices(session, check, current);
   if (!snapshot) return;
   const accepted = await writeInventory(addresses, token, {
-    ...snapshot, registry: true, selectable: true, tools: support.tools === true, announcements: support.announcements === true,
+    ...snapshot, services: snapshot.services.map(cacheService), registry: true, selectable: true,
+    tools: support.tools === true, announcements: support.announcements === true,
   }, current);
   if (accepted) await migrateListedLegacy(account, deviceId, snapshot.services, current);
   return accepted;

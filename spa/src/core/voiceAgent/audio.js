@@ -105,7 +105,7 @@ export function startVoiceAudio(options = {}) {
     windowRef: globalThis.window,
     ...options,
   };
-  const { onMicLevel, onPlaybackLevel, onBargeIn, onHeard, onOpening, onHeld, stopWhenHidden = () => false } = options;
+  const { onMicLevel, onPlaybackLevel, onBargeIn, onHeard, onOpening, onHeld, stopWhenHidden = () => false, targetedCuts = false } = options;
   let stopped = false;
   let initialized = false;
   let capturing = false;
@@ -126,7 +126,7 @@ export function startVoiceAudio(options = {}) {
   let lease, context, stream, source, capture, playback;
   let tracks = [];
   const micTimer = createPageTimer(MIC_SILENT_MS, () => fail("mic_silent"));
-  const queued = new Set();
+  const queued = new Map();
   const cancelled = Promise.withResolvers();
 
   const abort = () => stop();
@@ -256,7 +256,8 @@ export function startVoiceAudio(options = {}) {
     voiceFrames = louderThanEcho(level, echoLevel) ? voiceFrames + 1 : 0;
     if (voiceFrames < VOICE_BLOCKS) return;
     interruptedTurn = playbackTurn;
-    onBargeIn?.();
+    if (targetedCuts) onBargeIn?.(playbackTurn);
+    else onBargeIn?.();
   }
 
   function captureBlock(data) {
@@ -320,23 +321,53 @@ export function startVoiceAudio(options = {}) {
   function onPlaybackMessage({ data }) {
     if (stopped || data.generation !== playbackGeneration) return;
     if (data.kind === "stalled") return fail("audio_stalled");
-    for (const span of data.spans) {
+    const rendered = renderSpans(data.spans);
+    if (!targetedCuts || rendered || !data.level) setPlaybackLevel(data.level);
+  }
+
+  function renderSpans(spans) {
+    let rendered = false;
+    for (const span of spans) {
+      if (targetedCuts) {
+        const turn = queued.get(span.id);
+        if (turn === undefined) continue;
+        playbackTurn = turn;
+        rendered = true;
+      }
       clock.render(span);
       if (span.complete) consumed(span.id, true);
     }
-    if (playbackLevel === data.level) return;
-    playbackLevel = data.level;
+    return rendered;
+  }
+
+  function setPlaybackLevel(level) {
+    if (playbackLevel === level) return;
+    playbackLevel = level;
     onPlaybackLevel?.(playbackLevel);
   }
 
-  function cut() {
+  function cut(turn) {
     if (stopped || !initialized) return;
+    if (targetedCuts && turn !== undefined) return cutTurn(turn);
     clock.freeze();
     playbackGeneration += 1;
     playback.port.postMessage({ kind: "cut", generation: playbackGeneration });
+    playbackTurn = null;
     playbackLevel = 0;
     onPlaybackLevel?.(0);
-    for (const id of queued) consumed(id, false);
+    for (const id of queued.keys()) consumed(id, false);
+  }
+
+  function cutTurn(turn) {
+    clock.freeze(turn);
+    playback.port.postMessage({ kind: "cut_turn", generation: playbackGeneration, turn });
+    if (turn === playbackTurn) {
+      // Hold still needs the last rendered turn, even after local playback ends.
+      setPlaybackLevel(0);
+    }
+    for (const [id, queuedTurn] of queued) {
+      if (queuedTurn === turn) consumed(id, false);
+    }
   }
 
   async function requestMicrophone() {
@@ -414,14 +445,16 @@ export function startVoiceAudio(options = {}) {
       if (stopped || !initialized || queued.size >= PLAYBACK_BLOCKS || queued.has(id)) return false;
       if (!validPcm(pcm)) return false;
       const buffer = pcm.slice().buffer;
-      queued.add(id);
+      const turn = metadata?.turn ?? playbackGeneration;
+      queued.set(id, turn);
       clock.add(id, buffer.byteLength / 2, metadata);
-      playbackTurn = metadata?.turn ?? playbackGeneration;
-      playback.port.postMessage({ kind: "play", id, generation: playbackGeneration, buffer }, [buffer]);
+      if (!targetedCuts) playbackTurn = turn;
+      playback.port.postMessage({ kind: "play", id, generation: playbackGeneration, buffer, ...(targetedCuts && { turn }) }, [buffer]);
       return true;
     },
     playedSamples: (id) => clock?.played(id) ?? 0,
     heardPrefix: (turn) => clock?.prefix(turn) ?? 0,
+    renderedTurn: () => playbackTurn,
     cut,
     stop: abort,
   };

@@ -1,4 +1,4 @@
-import { sameVoiceProvider, voiceServiceChoice } from "./serviceIdentity.js";
+import { BUILD_VOICE_ADAPTER, sameVoiceProvider, voiceServiceChoice } from "./serviceIdentity.js";
 import { copyVoicePermissions } from "./serviceSettings.js";
 import { waitForVoiceServices } from "./serviceList.js";
 import { migrateVoiceService, readVoiceStartSettings } from "./settings.js";
@@ -24,10 +24,15 @@ async function registryProvider({ account, opening, destination, signal }) {
     },
   });
   const row = findService(inventory);
-  if (!row && inventory.registration_error) throw new Error("voice_settings_unreadable");
-  if (!row) throw new Error(destination.serviceId ? "service_gone" : "destination_changed");
+  if (!row) throw missingService(inventory, destination.serviceId);
   if (row.state === "incompatible") throw new Error("service_incompatible");
   return voiceServiceChoice(destination.deviceId, row);
+}
+
+function missingService(inventory, serviceId) {
+  if (inventory.services.some(({ id }) => id === serviceId)) return new Error("destination_changed");
+  if (inventory.registration_error) return new Error("voice_settings_unreadable");
+  return new Error(serviceId ? "service_gone" : "destination_changed");
 }
 
 function matchesService(row, destination) {
@@ -59,6 +64,7 @@ export function prepareVoiceStart({ account, opening, initial, destination, sign
 
   return {
     current: opening.current,
+    get speechOnly() { return provider.adapter === BUILD_VOICE_ADAPTER; },
     async prepare() {
       if (!sameVoiceProvider(initial.provider, destination) && !migratedVoiceProvider(destination, initial)) {
         throw new Error("destination_changed");

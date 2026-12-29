@@ -1,6 +1,7 @@
 import map from "../../fixtures/api/voice/starting-map.json";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDesktopHttpEndpoint } from "../src/core/httpDesktopEndpoint.js";
+import services from "../../fixtures/api/voice/services.json";
 import voiceTools from "../../fixtures/api/voice/tools.json";
 
 const streamId = "c95a77b5-fe48-4e52-820e-0e11c58acb01";
@@ -68,6 +69,27 @@ beforeEach(() => vi.stubGlobal("window", undefined));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("voice in the desktop app", () => {
+  it("starts Build speech by binding only and waits for app readiness", async () => {
+    const offered = services.greetings.opening_with_legacy;
+    const f = await setup({ session_id: "session", ...offered, opening_generation: "generation",
+      greeting: { ...offered.greeting, capabilities: [...offered.greeting.capabilities, "voice.clock.v1"] } });
+    f.api.voiceServiceSelection = 1;
+    const { service_id: serviceId, binding } = services.start.ticket;
+    const ready = f.start({ selection: { serviceId, binding, adapter: "build" }, tools: voiceTools.definitions, startingMap: map });
+    await vi.waitFor(() => expect(f.api.voiceOpen).toHaveBeenCalledWith(handle, f.id(), {
+      opening_generation: "generation", service_id: serviceId, binding,
+    }));
+    f.answer(ok());
+    expect(f.api.voiceSend).not.toHaveBeenCalled();
+    f.frame({ kind: "session.created" });
+    const voice = await ready;
+    expect(voice.announce("Task 7 is finished.")).toBe(false);
+    expect(voice.endTurn("call_0")).toBe(false);
+    expect(f.api.voiceSend).toHaveBeenCalledOnce();
+    expect(f.sent()).toMatchObject({ kind: "build.clock" });
+    voice.close();
+  });
+
   it("opens through the app with only the Opening and an attempt id", async () => {
     const f = await setup();
     expect(f.endpoint.voiceCurrent(f.held)).toBe(true);

@@ -39,6 +39,7 @@ pub(super) struct Bindings {
     edgeinstant: Option<Store>,
     build: Option<Store>,
     verified_edge_history: bool,
+    cleared_edge_history: bool,
 }
 
 impl Bindings {
@@ -50,31 +51,14 @@ impl Bindings {
     ) -> (BTreeMap<String, Uuid>, bool) {
         load(&mut self.edgeinstant, root, Adapter::Edgeinstant);
         load(&mut self.build, root, Adapter::Build);
-        let history = edge_history(root);
-        let forget_build = !history
-            .as_ref()
-            .copied()
-            .unwrap_or(self.verified_edge_history);
+        let (history, build_retirement_failed) = self.retire_build(root, entries, &may_exist);
         let edge = self.edgeinstant.as_ref();
-        // Only a downgraded bridge can install an EdgeInstant association
-        // while a v1 association for the same ID is still on disk. Its
-        // association proves the unchanged v1 file is now stale.
-        let build_retirement_failed = self.build.as_mut().is_some_and(|store| {
-            store
-                .retire_replacements(
-                    entries,
-                    |id| forget_build || edge.is_some_and(|edge| edge.persisted.contains_key(id)),
-                    true,
-                )
-                .is_err()
-        });
         // Keep the downgrade evidence until the stale v1 binding is gone.
         let write_edge = may_publish_edge(edge, self.build.as_ref());
-        let edge_retirement_failed = self.edgeinstant.as_mut().is_some_and(|store| {
-            store
-                .retire_replacements(entries, |_| false, write_edge)
-                .is_err()
-        });
+        let edge_retirement_failed = self
+            .edgeinstant
+            .as_mut()
+            .is_some_and(|store| store.retire_edge_replacements(entries, write_edge).is_err());
         let (mut bindings, edge_refused) = reconcile_store(
             self.edgeinstant.as_mut(),
             self.build.as_ref(),
@@ -85,22 +69,27 @@ impl Bindings {
         );
         let needs_build_history = entries
             .values()
-            .any(|config| config.adapter == Adapter::Build);
+            .any(|config| config.adapter == Adapter::Build)
+            || self
+                .build
+                .as_ref()
+                .is_some_and(|store| !store.associations.is_empty());
         let may_record_history =
             needs_build_history && self.build.is_some() && !build_retirement_failed;
         let edge_ready = !edge_refused
             && match history {
                 Ok(true) => true,
-                Ok(false) if may_record_history => record_edge_history(root).is_ok(),
+                Ok(false) if may_record_history => record_edge_history(root, true).is_ok(),
                 _ => false,
             };
         self.verified_edge_history = edge_ready || (history.is_err() && self.verified_edge_history);
+        self.cleared_edge_history &= !edge_ready;
         let (build, build_refused) = reconcile_store(
             self.build.as_mut(),
             self.edgeinstant.as_ref(),
             entries,
             &may_exist,
-            true,
+            !build_retirement_failed,
             edge_ready,
         );
         bindings.extend(build);
@@ -112,6 +101,52 @@ impl Bindings {
                 || build_refused
                 || (needs_build_history && !edge_ready),
         )
+    }
+
+    fn retire_build(
+        &mut self,
+        root: &Path,
+        entries: &BTreeMap<String, VoiceConfig>,
+        may_exist: impl Fn(&str) -> bool,
+    ) -> (Result<bool, Refused>, bool) {
+        let history = edge_history(root);
+        let Some(build) = self.build.as_mut() else {
+            return (history, false);
+        };
+        let forget_build = !self.cleared_edge_history
+            && !history
+                .as_ref()
+                .copied()
+                .unwrap_or(self.verified_edge_history);
+        let edge = self.edgeinstant.as_ref();
+        // A record in both stores can come from a downgraded bridge. Retire
+        // that v1 identity along with any confirmed removal or replacement.
+        build.stage_retirements(|id, previous| {
+            forget_build
+                || edge.is_some_and(|edge| edge.persisted.contains_key(id))
+                || match entries.get(id) {
+                    Some(config) => previous.identity != Identity::for_config(config),
+                    None => !may_exist(id),
+                }
+        });
+        if build.retiring.is_empty() {
+            return (history, false);
+        }
+        // Clear the marker before destroying the v1 association so a crash
+        // during publication cannot leave a clean-looking retired grant.
+        let unmarked = if self.cleared_edge_history && matches!(history, Ok(false)) {
+            Ok(())
+        } else {
+            record_edge_history(root, false)
+        };
+        self.cleared_edge_history = unmarked.is_ok() && !forget_build;
+        // If the marker write failed, the v1 store can still durably remove
+        // the grant. In either case publish just the retirement here, then
+        // require verified history before allocating a replacement.
+        build
+            .associations
+            .retain(|id, association| build.persisted.get(id) == Some(association));
+        (unmarked.map(|()| false), build.persist().is_err())
     }
 }
 
@@ -185,27 +220,31 @@ impl Store {
         })
     }
 
-    fn retire_replacements(
+    fn retire_edge_replacements(
         &mut self,
         entries: &BTreeMap<String, VoiceConfig>,
-        saw_downgrade: impl Fn(&str) -> bool,
         write_allowed: bool,
     ) -> Result<(), Refused> {
-        self.associations.retain(|id, _| {
-            let replaced = saw_downgrade(id)
-                || entries
-                    .get(id)
-                    .is_some_and(|config| config.adapter != self.adapter);
-            if replaced {
-                self.retiring.insert(id.clone());
-                self.dirty = true;
-            }
-            !replaced
+        self.stage_retirements(|id, _| {
+            entries
+                .get(id)
+                .is_some_and(|config| config.adapter != Adapter::Edgeinstant)
         });
         if self.retiring.is_empty() || !write_allowed {
             return Ok(());
         }
         self.persist()
+    }
+
+    fn stage_retirements(&mut self, retire: impl Fn(&str, &Association) -> bool) {
+        self.associations.retain(|id, previous| {
+            if retire(id, previous) {
+                self.retiring.insert(id.clone());
+                self.dirty = true;
+                return false;
+            }
+            true
+        });
     }
 
     fn can_bind(&self, id: &str, config: &VoiceConfig, counterpart: Option<&Self>) -> bool {
@@ -268,7 +307,7 @@ impl Store {
         }
         if write_allowed {
             self.persist()?;
-        } else {
+        } else if self.adapter == Adapter::Edgeinstant {
             self.preserve_downgrade_evidence()?;
         }
         Ok(self.available(entries, withheld))
@@ -441,10 +480,10 @@ fn edge_history(root: &Path) -> Result<bool, Refused> {
     Ok(read_document(&directory, Adapter::Edgeinstant)?.marked)
 }
 
-fn record_edge_history(root: &Path) -> Result<(), Refused> {
+fn record_edge_history(root: &Path, marked: bool) -> Result<(), Refused> {
     let directory = open_root(root)?.ok_or(Refused)?;
     let document = read_document(&directory, Adapter::Edgeinstant)?;
-    write_document(&directory, FILE_NAME, &document.entries, true)
+    write_document(&directory, FILE_NAME, &document.entries, marked)
 }
 
 fn read_document(directory: &File, adapter: Adapter) -> Result<StoredDocument, Refused> {

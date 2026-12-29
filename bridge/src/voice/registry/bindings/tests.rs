@@ -364,6 +364,128 @@ fn retirement_failure_cannot_mark_unverified_edgeinstant_history() {
 }
 
 #[test]
+fn failed_v1_retirement_on_an_adapter_switch_cannot_revive_a_binding_across_restart() {
+    check_failed_v1_retirement(Some(voice("Desk", Endpoint::Port(18741))));
+}
+
+#[test]
+fn failed_v1_retirement_on_an_endpoint_switch_cannot_revive_a_binding_across_restart() {
+    check_failed_v1_retirement(Some(build_voice("Desk", 18742)));
+}
+
+#[test]
+fn failed_v1_retirement_on_removal_cannot_revive_a_binding_across_restart() {
+    check_failed_v1_retirement(None);
+}
+
+fn check_failed_v1_retirement(replacement: Option<VoiceConfig>) {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let mut entries = BTreeMap::from([
+        ("desk".into(), build_voice("Desk", 18741)),
+        ("lab".into(), voice("Lab", Endpoint::Port(18743))),
+        ("other".into(), build_voice("Other", 18744)),
+    ]);
+    let mut bindings = Bindings::default();
+    let (original, refused) = bindings.reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert!(edge_history(path).unwrap());
+
+    let previous = entries.remove("desk").unwrap();
+    if let Some(replacement) = replacement {
+        entries.insert("desk".into(), replacement);
+    }
+    let (retiring, refused) = without_publication(V1_FILE_NAME, || {
+        bindings.reconcile(path, &entries, |_| false)
+    });
+    assert!(refused);
+    assert_eq!(retiring.get("lab"), original.get("lab"));
+    assert_eq!(retiring.get("other"), original.get("other"));
+    assert!(!retiring.contains_key("desk"));
+    let disarmed = !edge_history(path).unwrap();
+    let dir = open_root(path).unwrap().unwrap();
+    let persisted = read_document(&dir, Adapter::Build).unwrap();
+    assert_eq!(persisted.entries["desk"].binding, original["desk"]);
+
+    entries.insert("desk".into(), previous);
+    let (restarted, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert_ne!(restarted["desk"], original["desk"]);
+    assert!(disarmed);
+    assert_eq!(restarted.get("lab"), original.get("lab"));
+    assert!(edge_history(path).unwrap());
+}
+
+#[test]
+fn failed_disarm_still_publishes_a_v1_retirement_without_a_replacement() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let mut entries = BTreeMap::from([
+        ("desk".into(), build_voice("Desk", 18741)),
+        ("lab".into(), voice("Lab", Endpoint::Port(18743))),
+    ]);
+    let mut bindings = Bindings::default();
+    let (original, refused) = bindings.reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    let marked_edge = fs::read(path.join(FILE_NAME)).unwrap();
+
+    entries.get_mut("desk").unwrap().endpoint = Endpoint::Port(18742);
+    let (during, refused) =
+        without_publication(FILE_NAME, || bindings.reconcile(path, &entries, |_| false));
+    assert!(!during.contains_key("desk"));
+    assert!(refused);
+    assert_eq!(during.get("lab"), original.get("lab"));
+    assert_eq!(fs::read(path.join(FILE_NAME)).unwrap(), marked_edge);
+    let dir = open_root(path).unwrap().unwrap();
+    let persisted = read_document(&dir, Adapter::Build).unwrap();
+    assert!(!persisted.entries.contains_key("desk"));
+
+    entries.get_mut("desk").unwrap().endpoint = Endpoint::Port(18741);
+    let (restarted, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert_ne!(restarted["desk"], original["desk"]);
+    assert_eq!(restarted.get("lab"), original.get("lab"));
+}
+
+#[test]
+fn adding_a_v1_registration_and_a_temporary_refusal_do_not_disarm_history() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let mut entries = BTreeMap::from([("desk".into(), build_voice("Desk", 18741))]);
+    let mut bindings = Bindings::default();
+    let (original, refused) = bindings.reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    let edge = fs::read(path.join(FILE_NAME)).unwrap();
+
+    entries.insert("lab".into(), build_voice("Lab", 18742));
+    let (more, refused) =
+        without_publication(FILE_NAME, || bindings.reconcile(path, &entries, |_| false));
+    assert!(!refused);
+    assert_eq!(more.get("desk"), original.get("desk"));
+    assert!(more.contains_key("lab"));
+
+    let desk = entries.remove("desk").unwrap();
+    let (during, refused) = without_publication(FILE_NAME, || {
+        bindings.reconcile(path, &entries, |id| id == "desk")
+    });
+    assert!(!refused);
+    assert_eq!(during.get("lab"), more.get("lab"));
+    assert!(!during.contains_key("desk"));
+    assert_eq!(fs::read(path.join(FILE_NAME)).unwrap(), edge);
+
+    entries.insert("desk".into(), desk);
+    let (restarted, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert_eq!(restarted, more);
+}
+
+fn build_voice(name: &str, port: u16) -> VoiceConfig {
+    let mut config = voice(name, Endpoint::Port(port));
+    config.adapter = Adapter::Build;
+    config
+}
+
+#[test]
 fn an_unwritable_edge_history_leaves_a_legacy_association_usable() {
     let root = tempdir().unwrap();
     let path = root.path();

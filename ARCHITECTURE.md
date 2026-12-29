@@ -1936,6 +1936,11 @@ with trailing JSON whitespace. An older bridge reads the document normally and
 omits the marker when it replaces the file. A missing marker leaves downgrade
 history uncertain even if the rows match. The bridge durably clears the prior
 v1 bindings before publishing a new marker or issuing replacement bindings.
+For a v1 adapter switch, endpoint change or confirmed removal, the bridge first
+removes the marker. It publishes a fresh marker only after the retirement is
+durable. An interrupted retirement leaves the next process with uncertain history.
+If removing the marker fails, the bridge attempts to persist the retirement
+directly and withholds replacement bindings until it can verify the history.
 
 `voice/service_v1.rs` speaks the [local voice service contract](voice-service/README.md).
 It requires a bounded readiness document with major 1, the exact

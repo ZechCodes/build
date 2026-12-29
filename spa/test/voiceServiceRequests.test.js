@@ -86,7 +86,7 @@ describe("the service's turn receives only prior independent request evidence", 
     expect(first.current()).toBe(true);
     revision = 2;
     expect(first.current()).toBe(false);
-    expect(f.turn(2, { continues: true })).toEqual({ revision: null });
+    expect(f.turn(2, { continues: true })).toMatchObject({ revision: null, requestKey: first.requestKey });
     f.capture(false, 15);
     f.capture(true, 15);
     f.capture(false, 5);

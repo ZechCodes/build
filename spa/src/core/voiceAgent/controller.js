@@ -254,7 +254,8 @@ export function createVoiceController({ connect } = {}) {
         const evidence = call.requestEvidence?.(opening.unheard);
         speech.replied();
         ignored.withdrawOffer();
-        return limits.run(call, (request) => tools.dispatch({ ...call, ...heard, ...requestMarks(evidence), request }));
+        const dispatch = (request) => tools.dispatch({ ...call, ...heard, ...requestMarks(evidence), request });
+        return limits.run(call, dispatch, evidence?.requestKey);
       },
     };
   }

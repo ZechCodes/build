@@ -11,6 +11,8 @@ const MAX_RECEIPTS = 512;
  * receipt for those blocks. Service speech events never enter this state. */
 export function createServiceRequests({ now = () => performance.now(), invalidate = () => {}, policyRevision = () => 0 } = {}) {
   const receipts = new Set();
+  const unboundRequest = {};
+  let requestKey = unboundRequest;
   let open = false;
   let held = false;
   let last = null;
@@ -75,9 +77,11 @@ export function createServiceRequests({ now = () => performance.now(), invalidat
       generation += 1;
       if (confirmed) invalidate("interrupted");
       confirmed = { speech, generation, revision: policyRevision() };
+      // Only independently captured speech starts a new v1 request budget.
+      requestKey = {};
       loss = null;
     }
-    turn = { number, generation, evidence, received: receipts.has(inputAt), lost: loss !== null, sealed: boundary.inputClosed,
+    turn = { number, generation, requestKey, evidence, received: receipts.has(inputAt), lost: loss !== null, sealed: boundary.inputClosed,
       revision: evidence ? confirmed.revision : policyRevision() };
   }
 
@@ -89,8 +93,10 @@ export function createServiceRequests({ now = () => performance.now(), invalidat
     const pinned = turn;
     const samePolicy = () => pinned?.revision !== null && pinned?.revision === policyRevision();
     const current = () => pinned?.generation === generation && !held && coverageCurrent(pinned) && samePolicy();
-    if (pinned && responseId === `v1-${pinned.number}`) return boundRequest(pinned, current, samePolicy, unheard);
-    return { error: loss !== null || pinned?.lost ? "part_not_heard" : "user_must_ask" };
+    if (pinned && responseId === `v1-${pinned.number}`) {
+      return { requestKey: pinned.requestKey, ...boundRequest(pinned, current, samePolicy, unheard) };
+    }
+    return { requestKey: unboundRequest, error: loss !== null || pinned?.lost ? "part_not_heard" : "user_must_ask" };
   }
 
   function boundRequest(pinned, current, samePolicy, unheard) {

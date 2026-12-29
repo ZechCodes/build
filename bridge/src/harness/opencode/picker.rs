@@ -25,7 +25,9 @@ pub(crate) fn start(readings: &Arc<Readings>, home: PathBuf, bridge_exe: PathBuf
                 .enable_all()
                 .build()
             {
-                Ok(runtime) => runtime.block_on(run(owner, binary, home, bridge_exe)),
+                Ok(runtime) => crate::timing::driving_runtime(|| {
+                    runtime.block_on(run(owner, binary, home, bridge_exe))
+                }),
                 Err(_) => publish_error(&owner, Error::Startup),
             }
         });

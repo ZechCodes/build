@@ -4357,6 +4357,20 @@ revision and outbox. Retry and status return `result_expired` and changed
 intent still conflicts. This is logical database cleanup. It does not delete
 project files, wipe SQLite pages or remove backup copies.
 
+New creation failures classify the complete diagnostic for recovery before
+saving up to 1,024 UTF-8 bytes of the first nonblank line. Recognized
+credentials, URLs and structured tails are redacted, including in cleanup
+checkpoints. Existing full replies are preserved for retry. Legacy unresolved
+evidence may retain older text until the creation adapter rewrites it.
+
+Before opening transports, the handler classifies active creations and
+restores workspace and managed source claims. These adapters normally finish
+through `finish_creation`. An unexpected committed creation or a failure to
+restore its destination persists a refusal on the record and blocks conflicting
+creations across restarts. An indeterminate destination closes new creation
+admission. Other requests remain available. A failed journal read propagates
+as a startup error. External reconciliation runs on the worker.
+
 `app/mutations.rs` reads journal status using the existing independent SQL lane
 and read-only pool. Status accepts at most 128 operation IDs and returns at most
 512 KiB per page with a cursor bound to the operation set and journal incarnation.

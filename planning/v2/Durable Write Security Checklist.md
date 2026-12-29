@@ -5,12 +5,9 @@
 **Reviewed:** 2026-10-21. Zech’s compatibility decision removes legacy opt-in
 and rollback-build qualification, not process-crash integrity.
 
-This score covers the foundation that ships in 6a. `ACK_CONFIRM_METHODS` is
-empty and no production caller invokes `admit_mutation`; the new journal
-therefore receives no user intents, bodies or secrets through the bridge.
-The exposed operations are authenticated status/subscribe reads and process
-epoch stamping. Store admission and recovery are exercised on disposable
-stores by tests, ready for separately reviewed method adapters in 6b.
+The score and table below record the historical 6a review. The current
+`ACK_CONFIRM_METHODS` enables `environment.create`, `environment.create_project`
+and journaled `workspace.create`. The 6b checks below cover those adapters.
 
 | # | Control | Score | Verification |
 |---|---|---:|---|
@@ -32,27 +29,69 @@ Full readiness gates and their exit codes are recorded on #739.
 
 ## At-rest boundary
 
-6a exposes no production journal admission path. It does not claim that its
-SQLite database is encrypted or physically erases deleted bytes. The explicit
-`compact_mutations` API removes completed intent/acceptance/result data after
-30 days in batches of at most 256 records; no scheduler invokes it in 6a.
-Partial/unknown outcomes retain recovery evidence until reconciliation, and
-current tombstones can retain error text. Those facts are not an operational
-retention guarantee for user data: method enablement remains gated below.
+The bridge keeps complete terminal replies for at least 30 days. Both the
+wall timestamp and the first observed outbox cursor for that revision must
+be older than the window. Six-hour groups use their newest observation.
+Housekeeping persists monotonic elapsed seconds across restarts. Downtime
+does not count, and pre-upgrade full records start with a fresh window.
+A new reconciliation revision starts its own window. Clock corrections can
+delay cleanup.
+
+The first pass and subsequent six-hour passes run without the app guard.
+One page visits at most 64 outbox entries and stops after reaching 1 MiB of
+decoded input. Each page commits changes and cursor together. Another page
+runs after 250 ms while work remains. Only successes and proven unapplied
+failures without cleanup residue expire. Partial, unknown, reconciling,
+accepted, executing and committed records retain recovery evidence.
+
+Expiry removes the normalized intent, request and acceptance bodies, result,
+publication data, step and staging evidence and all error text, including
+copies in creation checkpoints. Already-expired legacy tombstones are
+eligible for immediate scrubbing. The principal, operation ID, method, hash,
+original scope and owners, reservations, dependency and continuation links,
+checked-discard identifiers, revision, state, effect and outbox survive.
+Retries and status expose `result_expired`. Conflicting intent remains
+refused. These methods have no separate staged attachment store. This is
+logical cleanup of journal data only. No project files, source trees, other
+operation records or backups are removed. SQLite pages are not securely wiped.
 
 Tests use temporary stores and Cargo-built disposable workers. They do not
 use an installed bridge, live daemon or the user's state directories.
 
 ## Required before any method is enabled (6b)
 
-- [ ] Add automatic terminal compaction, including staged-data cleanup and an
-      explicit policy for unresolved recovery evidence. Verify logical
-      retention independently of any physical SQLite erasure claim.
-- [ ] Decide which error text may remain in tombstones: redact or bound it,
-      with tests. Define permitted intent fields so credentials are excluded
-      and bodies follow the chosen retention policy.
-- [ ] Publish `MutationRecovery` before readiness, with the enabled method's
-      domain-specific recovery/publication adapter and tests.
+- [x] Automatic terminal compaction. The `store::mutations` retention tests
+      cover the retry boundary, wall jumps, a fresh reconciliation revision,
+      retained residue and unresolved evidence, old tombstones, indexed paging
+      and a process exit mid-page on a 1,025-row store.
+      `durable_retention_housekeeping_preserves_replay_until_expiry` exercises
+      the daemon worker with the app locked and retries after reopening.
+- [x] Creation tombstones retain no error body. New diagnostics in the
+      journal, including partial, unresolved and cleanup checkpoints, keep
+      at most 1,024 UTF-8 bytes of the first nonblank line. Known credential,
+      URL and structured tails are removed. Recovery classification is stored
+      separately. The settlement, unwind, shared failure and reconciliation
+      tests cover these paths, including restart and a marker past the limit.
+- [x] Publish active `MutationRecovery` fences before readiness. The handler
+      restores creation claims before starting the worker. The
+      `admission_recovery` tests cover missing and unreadable prepared
+      directories, conflicting clone reservations and unsupported committed
+      creation across two restarts. A blocked record stays out of provisioning.
+      Existing projects remain available. Indeterminate destinations block
+      all new creations. External reconciliation stays asynchronous.
 
-These are unchecked 6b gates, not scored 6a controls. The distinction was
-confirmed by the project coordinator on 2026-10-21 during #745 review.
+## Creation intent and legacy records
+
+Intent uses the normalized v1 creation parameters. These cover environment
+and project IDs, names, source definitions, parent directory, isolation,
+nested project, workspace and agent choices and a continuation UUID where
+applicable. Fresh clone sources reject URL userinfo except SSH usernames,
+URL queries and fragments, and recognized token prefixes. The
+`durable_retention_rejects_credential_bearing_clone_sources` test covers
+admission. This does not identify arbitrary secrets typed into free text.
+Failure details can include the creation step and source scope and the
+affected resource projections.
+
+Existing replies stay unchanged for replay. Old checkpoints are sanitized
+when rewritten by the creation adapter. Legacy partial or unresolved records
+that are never rewritten can still contain old diagnostics indefinitely.

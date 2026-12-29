@@ -1283,15 +1283,31 @@ describe("review regressions", () => {
     expect(foundKeys("project")).toEqual(["dev-1/p1", "dev-1/p2"]);
   });
 
-  it("holds open workspace groups still while new activity lands, and leads with it next time", async () => {
+  it("ignores workspace activity and reorders by a new message only on the next opening", async () => {
     await seed(); await support(true);
     App.route = { name: "project", deviceId: "dev-1", projectId: "p1" }; toolbarRouteChanged();
+    const update = async (activity, message) => {
+      feed = { ...feed, runs: [{
+        entity_id: "payment-run", project_id: "p1", deviceId: "dev-1", projectKey: "dev-1/p1",
+        agents: [{ id: "builder", name: "Builder", watched: true, last_message_at: message }],
+      }] };
+      workshopHolds({ p1: [
+        { ...payments, entity_id: "payment-run", last_activity_ms: activity },
+        { ...payments, id: "other", workspace_id: "other", name: "Other work", last_activity_ms: 10 },
+      ] });
+      await refreshFeed();
+    };
+    await update(5, null);
+    openPicker();
+    expect(listedWorkspaces()).toEqual(["Other work", "payment-work"]);
+    await update(30, null);
+    expect(listedWorkspaces()).toEqual(["Other work", "payment-work"]);
+    agentsControl().click();
     const popup = openPicker();
+    expect(listedWorkspaces()).toEqual(["Other work", "payment-work"]);
     const input = popup.querySelector(".tb-filter");
     const rows = new Map(groupedRows("[data-workspace]").map(row => [row.dataset.workspace, row]));
-    expect(listedWorkspaces()).toEqual(["Other work", "payment-work"]);
-    workshopHolds({ p1: [{ ...payments, last_activity_ms: 30 }, { ...payments, id: "other", workspace_id: "other", name: "Other work", last_activity_ms: 10 }] });
-    await refreshFeed();
+    await update(30, ago(1));
     expect(listedWorkspaces()).toEqual(["Other work", "payment-work"]);
     for (const row of groupedRows("[data-workspace]")) expect(row).toBe(rows.get(row.dataset.workspace));
     expect(popup.querySelector(".tb-filter")).toBe(input);
@@ -1360,7 +1376,7 @@ describe("the agents in the menu", () => {
 
   const FOREGROUND = ["Coordinator", "Late arrival", "Workspaces", "payment-work", "Builder", "busy", "Tester", "hidden"];
 
-  it("lists project agents, then the current workspace, then the others by activity", () => {
+  it("lists project agents, then the current workspace, then the others by latest message", () => {
     openPicker();
     expect(listed()).toEqual(FOREGROUND);
     expect(groupedRows("[data-workspace]").map((link) => [link.textContent.trim(), link.getAttribute("aria-label")]))

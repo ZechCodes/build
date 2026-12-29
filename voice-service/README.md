@@ -130,6 +130,9 @@ authority. If input was lost inside a request, B refuses the affected change and
 `part_not_heard` with an explanation that audio was missing. S can ask the user to repeat
 the request. Loss stays with that request and its continuations. The next independent
 request can proceed immediately, even without a quiet interval.
+After a gap, S must not start a delayed reply to the preceding press once a new press starts.
+Once the new gate delivers sound, B treats a fresh response as answering the new press and
+cannot distinguish a delayed reply to the preceding press.
 
 ## Response lifecycle
 

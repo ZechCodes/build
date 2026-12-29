@@ -566,6 +566,7 @@ async fn service_data_spends_a_fixed_burst_budget() {
 
 #[tokio::test]
 async fn a_blocked_service_writer_ends_at_one_second() {
+    assert_eq!(WRITE_DEADLINE, Duration::from_secs(1));
     let (_root, listener, endpoint) = private_listener();
     let fixtures = fixtures();
     let (finished, keep_open) = oneshot::channel();
@@ -592,7 +593,10 @@ async fn a_blocked_service_writer_ends_at_one_second() {
             }
         }
         assert!(stalled);
-        assert_eq!(Instant::now() - start, WRITE_DEADLINE);
+        let elapsed = start.elapsed();
+        // The paused clock retains the real-time setup's fraction of a timer tick.
+        let latest = WRITE_DEADLINE + Duration::from_millis(1);
+        assert!((WRITE_DEADLINE..=latest).contains(&elapsed), "{elapsed:?}");
         finished.send(()).unwrap();
     };
     tokio::join!(server, application);

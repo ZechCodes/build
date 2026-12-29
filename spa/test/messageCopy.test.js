@@ -32,10 +32,12 @@ describe("a conversation", () => {
     expect(thread({ role: "user", from_agent: OTHER_AGENT }).map((button) => button.dataset.copyText)).toEqual([BODY]);
   });
 
-  it("offers one on a message this agent sent, inside the part that opens", () => {
-    const [button] = thread({ role: "agent", sent_to: OTHER_AGENT });
+  it("keeps one Copy button in the speaker header of a folded sent message", () => {
+    const [button, ...others] = thread({ role: "agent", sent_to: OTHER_AGENT });
+    expect(others).toEqual([]);
     expect(button.dataset.copyText).toBe(BODY);
-    expect(button.closest(".thread-body").hidden).toBe(true);
+    expect(button.closest(".thread-sent .thread-speaker")).not.toBeNull();
+    expect(button.closest(".thread-sent").querySelector(".thread-body").hidden).toBe(true);
   });
 
   it("offers none on the reader's own message, nor on one with no words", () => {

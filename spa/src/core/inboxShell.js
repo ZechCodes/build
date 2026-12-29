@@ -10,10 +10,9 @@ import { inboxListRouteChanged, mountInboxList, setInboxView as showView } from 
 import { restoreInboxPanel } from "./inboxPanelState.js";
 import { prepareStatusGroups } from "./inboxFolds.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
-import { paintBubble } from "./attentionBubble.js";
-import { subscribeInboxAttentionCount } from "./inboxAttention.js";
+import { mountInboxOpener } from "./inboxOpener.js";
 import { initConversationHost } from "./conversationHost.js";
-import { initLayout, layoutFloats, layoutState, setPanelOpen, subscribeLayout, togglePanel } from "./layoutController.js";
+import { initLayout, setPanelOpen } from "./layoutController.js";
 import { panelEndHtml } from "./hostedChatHead.js";
 import { mountLayoutMenu } from "./layoutMenu.js";
 import { mountMismatchShade } from "./mismatchShade.js";
@@ -35,30 +34,6 @@ export function goFromInbox(route) {
     return accepted;
   };
   return navigation instanceof Promise ? navigation.then(closeAfterNavigation) : closeAfterNavigation(navigation);
-}
-
-let attention = null; // what the opener's bubble says, or null
-
-const unreadWords = (count) => `${count} unread notification${count === 1 ? "" : "s"}`;
-
-/** The opener says what a press does now, and how much is waiting behind it. */
-function syncOpener() {
-  const open = $("#inbox-open");
-  if (!open) return;
-  const label = `${layoutState().open ? "Close" : "Open"} the inbox${attention ? `, ${attention.label}` : ""}`;
-  open.hidden = !layoutFloats();
-  open.setAttribute("aria-label", label);
-  open.title = label;
-}
-
-function paintAttentionCount(count, alerts) {
-  const open = $("#inbox-open");
-  if (!open) return;
-  attention = paintBubble(open.querySelector(".inbox-open-count"), { ...alerts, unread: count }, {
-    className: "inbox-open-count", keepClass: true, compact: true, unreadLabel: unreadWords,
-  });
-  open.classList.toggle("has-attention", Boolean(attention));
-  syncOpener();
 }
 
 function chooseView(view) {
@@ -95,13 +70,6 @@ function wireInboxClose() {
   });
 }
 
-function wireOpener() {
-  subscribeInboxAttentionCount(paintAttentionCount);
-  subscribeLayout(syncOpener);
-  $("#inbox-open").onclick = () => togglePanel();
-  syncOpener();
-}
-
 /** Mount once. Re-entrant: a reconnect calls this again and it just repaints. */
 export function initInboxRail() {
   if (mounted) {
@@ -114,7 +82,7 @@ export function initInboxRail() {
   mountLayoutMenu();
   initConversationHost({ showProjects });
   mountMismatchShade();
-  wireOpener();
+  mountInboxOpener($("#inbox-open"));
   watchGrouping();
   keepLayoutSlotsFilled();
   wireInboxClose();

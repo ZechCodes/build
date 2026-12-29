@@ -6,7 +6,7 @@ import {
 } from "./conversationHost.js";
 import { deviceKey, routeProjectKey } from "./deviceKey.js";
 import { deviceFeedNow } from "./feedRows.js";
-import { chatRowKey, everyAgentRow, taskConversationKey, TASK_ROW } from "./inboxConversations.js";
+import { agentRowForKey, chatRowKey, taskConversationKey, TASK_ROW } from "./inboxConversations.js";
 import { layoutState, resetPanelLayout, revealFace, setPanelOpen, subscribeLayout } from "./layoutController.js";
 import { initialUiState, uiAddress, updateUiState, writeTabUiState } from "./localUiState.js";
 import { hasChatPlace, takePushOpenMark } from "./router.js";
@@ -54,10 +54,11 @@ async function cachedRow({ deviceId, projectId, agentId, taskId }) {
   const feed = deviceFeedNow(deviceId);
   const projectKey = deviceKey(deviceId, projectId);
   if (!feed?.projects?.some(project => project.projectKey === projectKey)) return null;
-  if (agentId) return everyAgentRow(feed).find(row => row.key === chatRowKey(projectKey, agentId));
+  if (agentId) return agentRowForKey(feed, chatRowKey(projectKey, agentId));
   const record = await readTasksRecord(deviceId, projectId);
-  if (!record?.tasks?.some(task => task.id === taskId)) return null;
-  const row = { kind: TASK_ROW, deviceId, projectId, projectKey, taskId };
+  const task = record?.tasks?.find(task => task.id === taskId);
+  if (!task) return null;
+  const row = { kind: TASK_ROW, deviceId, projectId, projectKey, taskId, number: task.number };
   return { ...row, key: taskConversationKey(row) };
 }
 

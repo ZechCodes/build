@@ -479,7 +479,7 @@ const sourceFingerprintParts = {
   // #261, #297: only composer selectors changed; RPC call sites and params are unchanged.
   // #367: the lock that holds nothing also answers readOnly; the archive-fenced caller is unchanged.
   // #467: the lock forwards onArchiveChanged, a repaint; it still passes no callRpc, and the archive-fenced caller is unchanged.
-  "core/archivedProjectView.js": ["eb0dd93b", "e3502eeb", "dbede871", "c69f5a1e", "9d82a8aa", "b89d8d2d", "4d570a75", "a2c325e4"],
+  "core/archivedProjectView.js": ["7b874512", "db2c1d67", "428ca5d7", "457710a2", "f1f9fba6", "7a60bdaf", "40ccaca8", "ffedb6b0"],
   "core/environmentWrites.js": ["035dbf26", "683d9297", "9306e4cc", "51f549d6", "c0cad335", "51198b2c", "3981d520", "129d2b31"],
   // #1099: Mounts the metadata section; existing environment edit dispatch remains unchanged.
   "sheets/environmentSettings.js": ["3bffad94", "90f263e8", "3383b40e", "523edda6", "56cab8d3", "a26770b2", "a3842cee", "6709443a"],
@@ -869,13 +869,13 @@ const sourceFingerprintParts = {
   "core/taskReviewBatch.js": ["6c4ed11b", "1941c64f", "6cd8c0d7", "82dec2a0", "6a327f29", "6b3823b7", "bf96a3c0", "d8a406c0"],
   "core/taskReviewCache.js": ["a8dd24bb", "d7fd739e", "5a3d7934", "1adb99bb", "daaeffe6", "58cdc0aa", "ddf24d77", "12edcaef"],
   "core/taskReviewChanges.js": ["6bdc6a1d", "33fcd461", "82d3da98", "287996d9", "1f340e62", "c1249206", "6aaa1e0d", "388d367b"],
-  "core/taskReviewControls.js": ["0663873f", "45fd81a3", "c5c76f0d", "5fc39eff", "d5554bb3", "3a412be3", "3e866b7f", "fba967a3"],
+  "core/taskReviewControls.js": ["c9609d6d", "752a0a47", "62b312b1", "7e5094a2", "ef4d139b", "026648d4", "bd80c2ea", "e40e267b"],
   "core/taskReviewDelivery.js": ["09ee9aff", "b389e1c5", "78bc1b0b", "44cda5ed", "e7157cc0", "1a76d810", "7213dbc7", "6cff05b2"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
   "core/taskReviewFiles.js": ["87d28ba2", "f7ef6886", "cc70fc93", "2d3c4056", "435516f0", "dabe162e", "27a344f5", "17902466"],
   "core/taskReviewLifecycle.js": ["c6700d0a", "6a0a62da", "04aa407c", "f3beac3d", "4720befc", "acef80c2", "97a8662c", "4f1fa33a"],
   "core/taskReviewMerge.js": ["3f945ae3", "9fc65fae", "c32e2d92", "dbfd041d", "e5824be6", "f4f4f84c", "cb641669", "432efdb6"],
-  "core/taskReviewPage.js": ["9bb71047", "ffa2dfad", "20d6ae9b", "ca4b0b8d", "d48b1f24", "bc91b7e2", "ff3fa43f", "a9c07447"],
+  "core/taskReviewPage.js": ["5358e927", "babd0f0e", "03956e17", "e617c29f", "734fb9d4", "18109063", "c80ac422", "af3cbe38"],
   // #1978: refusedByBridge moved to bridgeApi; RPC call sites are unchanged.
   "core/taskReviewSend.js": ["9258d021", "a893ef6c", "2f7ac287", "2126d81b", "cd53f31e", "50ab70e9", "d3551301", "52fa6b81"],
   "core/taskReviewReads.js": ["b8f024e8", "a779eb28", "3bb33ef2", "18fae770", "3dbbca9b", "151b90f9", "77b248ef", "05d307c0"],
@@ -908,7 +908,7 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["13a13564", "02f10519", "11e96a29", "56fcf0a2", "31f149c2", "6b60ac36", "92a982d2", "5cf5cd42"],
+  "core/trackerTaskPage.js": ["c83506b0", "87b29186", "b57f9f44", "83288463", "d56c8852", "1b7f776c", "7a288fab", "4391aacc"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.

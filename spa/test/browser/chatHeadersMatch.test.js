@@ -99,7 +99,7 @@ const PARTS = {
     device: ".chat-head-device", title: ".chat-head-title", facts: ".chat-head-meta", more: ".rail-surface-menu .caret",
     bell: "[data-level-bell]", watch: ".rail-watch",
     layout: "[data-layout-menu]", close: "[data-panel-close]" },
-  task: { bar: ".task-chat-bar", back: "[data-task-chat-back]", rule: ".task-chat-rule", project: ".task-chat-crumb-project",
+  task: { bar: ".task-chat-bar", back: "[data-task-chat-back]", rule: ".task-chat-rule", project: ".chat-head-project",
     device: ".chat-head-device", title: ".task-chat-title", facts: ".task-chat-facts", more: "[data-task-more]",
     bell: "[data-level-bell]", watch: ".rail-watch",
     layout: "[data-layout-menu]", close: "[data-panel-close]" },
@@ -251,7 +251,7 @@ it.each([{ preferred: "workspace", width: 320, height: 700 }, ...PLACES])(
         } });
       const end = width <= 520 ? ["Close chat"] : preferred === "two" ? [] : ["Inbox layout"];
       const back = preferred === "two" ? [] : [expect.stringMatching(/^Back to Inbox/)];
-      expect(task.pressed.map(({ name }) => name)).toEqual([...back,
+      expect(task.pressed.map(({ name }) => name)).toEqual([...back, `Go to project ${LONG.project}`,
         expect.stringMatching(/^Notify me about/), "More task actions", "Open in project", ...end]);
       expect(agent.pressed.map(({ name }) => name).slice(-2 - end.length)).toEqual([
         expect.stringMatching(/^Notify me about/), "Conversation menu", ...end]);

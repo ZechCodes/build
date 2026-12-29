@@ -407,6 +407,16 @@ mod debug_attribution {
                 DuringReply => {
                     line.service_event(&events[2]).await;
                     assert_eq!(line.app_next("build.turn").await["input_closed"], false);
+                    // A consecutive block confirms the active request's input
+                    // boundary. The following gap belongs to pending input.
+                    line.input(&silence, BLOCK_SAMPLES as u64, Some(1080)).await;
+                    assert_eq!(line.service_next().await["audio"], silence["audio"]);
+                    line.input(&silence, (3 * BLOCK_SAMPLES) as u64, Some(1160))
+                        .await;
+                    assert_eq!(line.app_next("build.input_loss").await["at"], 1160);
+                    assert_eq!(line.service_next().await["type"], "input.gap");
+                    assert_eq!(line.service_next().await["audio"], silence["audio"]);
+                    close_at = 1161;
                 }
                 ReopenedWithoutInput => {
                     line.gate(false, Some(close_at)).await;

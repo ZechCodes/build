@@ -342,11 +342,13 @@ impl Speech {
         session: &mut Session,
         at: Option<u64>,
     ) -> Result<(), Failure> {
+        // Use the same boundary for proposal authority and log attribution.
+        let affects_reply = self.response_input.awaiting_input;
         if let Some(debug) = peer.debug() {
-            debug.boundary();
+            debug.input_loss(affects_reply);
         }
         if !self.app.controls.held {
-            if self.response_input.awaiting_input {
+            if affects_reply {
                 self.response_input.lost = true;
             } else {
                 self.input.loss.current_gate = true;

@@ -156,8 +156,13 @@ fn loss_before_call_delivery_and_legacy_speech_do_not_enable_text() {
     v1.gate(true);
     v1.heard();
     v1.begin(1, true, false);
+    v1.heard();
+    v1.input_loss(false);
+    assert!(!v1.heard);
+    v1.begin(2, true, true);
+    let call = ToolCall { turn: 2, ..call };
     assert!(!v1.call_arguments(&call, true).is_empty());
-    v1.boundary();
+    v1.input_loss(true);
     v1.gate(false);
     assert!(v1.call_arguments(&call, true).is_empty());
 

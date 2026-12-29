@@ -157,6 +157,14 @@ impl<'a> DebugLog<'a> {
         self.heard |= self.gate;
     }
 
+    pub(super) fn input_loss(&mut self, affects_reply: bool) {
+        if affects_reply {
+            self.boundary();
+        } else {
+            self.heard = false;
+        }
+    }
+
     pub(super) fn begin(&mut self, turn: u64, clean: bool, continued: bool) {
         let fresh = std::mem::take(&mut self.heard);
         let bound = fresh || (continued && self.turn.is_some());

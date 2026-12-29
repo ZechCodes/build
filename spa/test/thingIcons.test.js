@@ -75,7 +75,7 @@ describe("the set", () => {
     expect(repeated).toEqual(["square-check"]);
     expect(icons.ICON_FOLDERS).toBe(icons.ICON_PROJECT);
     const users = srcJsFiles().filter((file) => /\bICON_SQUARE_CHECK\b/.test(srcSourceOf(file)));
-    expect(users).toEqual(["core/icons.js", "core/inboxRowOptions.js", "core/trackerChips.js"]);
+    expect(users).toEqual(["core/icons.js", "core/inboxRowOptions.js", "core/taskReviewLayout.js", "core/trackerChips.js"]);
   });
 
   it("is where every surface gets a thing's icon", () => {

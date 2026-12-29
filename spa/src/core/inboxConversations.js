@@ -147,6 +147,13 @@ function chatRows(input, isListed) {
 export const everyAgentRow = ({ projects = [], workspaces = [], items = [], runs = [] } = {}) =>
   chatRows({ projects, workspaces, items, runs }, () => true);
 
+/** The panel follows one chat, including muted agents. Avoid building every
+ *  other chat's presentation on each roster change. */
+export function agentRowForKey({ projects = [], workspaces = [], items = [], runs = [] }, key) {
+  return chatRows({ projects, workspaces, items, runs },
+    ({ place, agent }) => chatRowKey(place.projectKey, agent.id) === key)[0];
+}
+
 export const taskConversationKey = (task) => `task:${JSON.stringify([task.projectKey, task.taskId || task.key])}`;
 const taskRow = (task) => ({ ...task, key: taskConversationKey(task), kind: TASK_ROW });
 

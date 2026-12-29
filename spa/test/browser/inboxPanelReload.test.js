@@ -27,7 +27,7 @@ async function boot(page, basePath, { closed = false } = {}) {
   await page.route("**/api/devices", route => route.abort());
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, {
-    gate: "src/views/gate.js", app: "src/app.js", host: "src/core/conversationHost.js",
+    gate: "src/views/gate.js", app: "src/app.js", host: "src/core/conversationHost.js", attention: "src/core/inboxAttention.js",
     cache: "src/core/localCache.js", tracker: "src/core/trackerCache.js",
   }, basePath);
   return page.evaluate(async closed => {
@@ -36,7 +36,12 @@ async function boot(page, basePath, { closed = false } = {}) {
     const first = new Promise(resolve => {
       function frame() {
         const panel = document.querySelector("#side-panel");
-        if (!document.body.dataset.layout || (!closed && !panel.checkVisibility({ visibilityProperty: true }))) {
+        const opener = document.querySelector("#inbox-open");
+        if (closed && opener.checkVisibility({ visibilityProperty: true })) {
+          resolve([opener.title, opener.getAttribute("aria-label"), opener.querySelector("svg").outerHTML]);
+          return;
+        }
+        if (closed || !document.body.dataset.layout || !panel.checkVisibility({ visibilityProperty: true })) {
           requestAnimationFrame(frame);
           return;
         }
@@ -124,12 +129,78 @@ it("reopens an installed phone app on the chat and remembers closing its floatin
     await message(fresh).waitFor();
     await fresh.getByRole("button", { name: "Close chat" }).tap();
     await fresh.reload();
-    await boot(fresh, basePath, { closed: true });
+    const [title, label, artwork] = await boot(fresh, basePath, { closed: true });
+    expect(title).toMatch(/^Open the chat with Build Bot(,|$)/);
+    expect(label).toBe(title);
+    const icon = await fresh.locator("#inbox-open svg").elementHandle();
+    expect(artwork).toBe(await icon.evaluate(svg => svg.outerHTML));
+    expect(await icon.evaluate(svg => {
+      window.__layoutModules.attention.publishInboxAttentionCount(3);
+      return svg.closest("button")?.getAttribute("aria-label");
+    })).toBe("Open the chat with Build Bot, 3 unread notifications");
     expect(await fresh.locator("#side-panel").getAttribute("inert")).not.toBeNull();
     await fresh.locator("#inbox-open").tap();
     await message(fresh).waitFor();
     await back(fresh).tap();
+    await fresh.locator("#inbox-header [data-panel-close]").tap();
+    expect(await fresh.locator("#inbox-open").getAttribute("title")).toMatch(/^Open the inbox(,|$)/);
+    expect(await fresh.locator("#inbox-open svg").evaluate(svg => svg.outerHTML)).not.toBe(artwork);
+    await fresh.locator("#inbox-open").tap();
     expect((await reload(fresh, basePath)).slice(0, 2)).toEqual(["workspace", "list"]);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 60_000);
+
+it("restores the plain tray when the saved agent is gone from the roster", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    const tray = await page.locator("#inbox-open svg").evaluate(svg => svg.outerHTML);
+    await page.locator(agent).tap();
+    await message(page).waitFor();
+    await page.getByRole("button", { name: "Close chat" }).tap();
+    expect(await page.locator("#inbox-open svg").evaluate(svg => svg.outerHTML)).not.toBe(tray);
+    await page.evaluate(async deviceId => {
+      const { cache } = window.__layoutModules;
+      const address = { deviceId, entityId: "watched-project-run", kind: "row" };
+      const owner = (await cache.readCached(address)).value;
+      await cache.writeCached(address, { ...owner, agents: [] });
+    }, WATCH_DEVICE);
+    await page.reload();
+    const [title, label, artwork] = await boot(page, basePath, { closed: true });
+    expect(title).toMatch(/^Open the inbox(,|$)/);
+    expect(label).toBe(title);
+    expect(artwork).toBe(tray);
+    await page.locator("#inbox-open").tap();
+    await page.locator("#inbox-header").waitFor();
+  }, { width: 390, height: 844, hasTouch: true });
+}, 60_000);
+
+it("marks a collapsed task on the first frame and drops the mark when the cached task disappears", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await seed(page, basePath);
+    const icon = page.locator("#inbox-open svg");
+    const tray = await icon.evaluate(svg => svg.outerHTML);
+    await page.locator(agent).tap();
+    await message(page).waitFor();
+    const robot = await icon.evaluate(svg => svg.outerHTML);
+    await back(page).tap();
+    await openTask(page);
+    await discussion(page).waitFor();
+    await page.locator("#task-chat [data-panel-close]").tap();
+    const taskIcon = await icon.evaluate(svg => svg.outerHTML);
+    expect(new Set([tray, robot, taskIcon]).size).toBe(3);
+    await page.reload();
+    const [title, label, artwork] = await boot(page, basePath, { closed: true });
+    expect(title).toMatch(/^Open task #476(,|$)/);
+    expect(label).toBe(title);
+    expect(artwork).toBe(taskIcon);
+    await page.evaluate(async ([device, project]) => {
+      const { tracker } = window.__layoutModules;
+      await tracker.writeTasksRecord(device, project, tracker.tasksRecord([], []));
+    }, [WATCH_DEVICE, WATCH_PROJECT]);
+    await page.locator('#inbox-open[title^="Open the inbox"]').waitFor();
+    expect(await icon.evaluate(svg => svg.outerHTML)).toBe(tray);
+    await page.locator("#inbox-open").tap();
+    await page.locator("#inbox-header").waitFor();
   }, { width: 390, height: 844, hasTouch: true });
 }, 60_000);
 

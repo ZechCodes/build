@@ -22,7 +22,7 @@ import { CHAT_SIDE, NAV, PAGE_SIDE, SPARED, focusedSide, setFocusedSide, subscri
 import { everyAgentRow } from "./inboxConversations.js";
 import { layoutFloats, layoutState, paneShown, subscribeLayout } from "./layoutController.js";
 import { pageBesidePanel, paneVisibility } from "./layoutModel.js";
-import { subscribeCache } from "./localCache.js";
+import { followTasks } from "./followTasks.js";
 import { AGENT_CHOICE, PICK_CHOICE, TASKS_CHOICE, agentChat, belongs, placeOf, routeChat, shadeModel, taskChat } from "./mismatchShadeModel.js";
 import { TASKS_BUTTON, shadeHtml } from "./mismatchShadeRender.js";
 import { hide, reveal, settleHidden } from "./motion.js";
@@ -30,7 +30,6 @@ import { createShadeCover } from "./shadeCover.js";
 import { chosenChat, keepPanelOverPage, subscribeChat } from "./shell.js";
 import { subscribeFeed } from "./taskFeed.js";
 import { openAgentsMenu } from "./toolbar.js";
-import { readTasksRecord, tasksAddress } from "./trackerCache.js";
 import "../styles/mismatchShade.css";
 
 const HOSTS = { [PAGE_SIDE]: "#view", [CHAT_SIDE]: "#conversation-host" };
@@ -121,40 +120,6 @@ function createShade(side, { onPress, onKey, onRedraw }) {
       settleHidden(element);
       element.remove();
     },
-  };
-}
-
-/** The cached task list of one project at a time: undefined until it is read. */
-function followTasks(onChange) {
-  let at = null;
-  let record;
-  let reads = 0;
-  let stop = () => {};
-  const read = async ({ deviceId, projectId }) => {
-    const mine = ++reads;
-    const latest = await readTasksRecord(deviceId, projectId);
-    if (mine !== reads) return;
-    record = latest;
-    onChange();
-  };
-  function dispose() {
-    reads += 1;
-    stop();
-    stop = () => {};
-    at = null;
-    record = undefined;
-  }
-  return {
-    of(project) {
-      const key = `${project.deviceId}/${project.projectId}`;
-      if (key === at) return record;
-      dispose();
-      at = key;
-      stop = subscribeCache(tasksAddress(project.deviceId, project.projectId), () => void read(project));
-      void read(project);
-      return record;
-    },
-    dispose,
   };
 }
 

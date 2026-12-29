@@ -11193,6 +11193,12 @@ conversation returns the reader to the Inbox. A new conversation link or
 notification takes precedence. The tab remembers which chat the page URL
 already named so a reload after Back leaves the list in view.
 
+The floating panel's opener waits for the same restore. `inboxOpener.js`
+keeps the tray plain for the list and adds a small robot or checkbox for
+the detail pane. It reads the name from the cached roster or the number
+from the project's task list, including conversations the reader has muted.
+The badge still counts attention across the whole Inbox.
+
 `conversationHost.js` opens a task or an agent from cached records.
 Back restores focus to the list and keeps the conversation mounted.
 **Open in project** navigates the page. At send time, `contextShare.js`

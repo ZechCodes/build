@@ -156,35 +156,39 @@ impl OpenCodeSession {
                     .enable_all()
                     .build();
                 let terminal = match runtime {
-                    Ok(runtime) => runtime.block_on(async {
-                        match start(binary, *launch, &scope, saved_id.as_deref(), &model).await {
-                            Ok((server, id, events)) => {
-                                let _version = crate::harness::inventory::report_running_version(
-                                    crate::models::AgentProvider::OpenCode,
-                                    &server.version,
-                                );
-                                shared_worker.active(false);
-                                if ready.send(Ok(id.clone())).is_err() {
-                                    let _ = server.shutdown().await;
-                                    return None;
+                    Ok(runtime) => crate::timing::driving_runtime(|| {
+                        runtime.block_on(async {
+                            match start(binary, *launch, &scope, saved_id.as_deref(), &model).await
+                            {
+                                Ok((server, id, events)) => {
+                                    let _version =
+                                        crate::harness::inventory::report_running_version(
+                                            crate::models::AgentProvider::OpenCode,
+                                            &server.version,
+                                        );
+                                    shared_worker.active(false);
+                                    if ready.send(Ok(id.clone())).is_err() {
+                                        let _ = server.shutdown().await;
+                                        return None;
+                                    }
+                                    worker::run(
+                                        server,
+                                        id,
+                                        events,
+                                        &shared_worker,
+                                        inbox,
+                                        stop,
+                                        closing,
+                                    )
+                                    .await
+                                    .err()
                                 }
-                                worker::run(
-                                    server,
-                                    id,
-                                    events,
-                                    &shared_worker,
-                                    inbox,
-                                    stop,
-                                    closing,
-                                )
-                                .await
-                                .err()
+                                Err(error) => {
+                                    let _ = ready.send(Err(error));
+                                    Some(error)
+                                }
                             }
-                            Err(error) => {
-                                let _ = ready.send(Err(error));
-                                Some(error)
-                            }
-                        }
+                        })
                     }),
                     Err(_) => {
                         let _ = ready.send(Err(Error::Startup));

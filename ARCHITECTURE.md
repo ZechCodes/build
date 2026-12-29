@@ -9258,9 +9258,11 @@ Where both collections contain the owner, `items` supplies the detailed agent
 digest. Entity state pushes supersede older pulls. A stopped agent, or an agent
 missing from a complete roster, loses its cached working flag and clock.
 A project's board row and ordinary state push carry only its pin, even when
-the wire calls the row a branch. The complete `agent.list` roster supplies
-worker activity after project state invalidations and device recovery. The
-journal continues to own membership.
+the wire calls the row a branch. Project chat requests `include_surfaces`
+on its complete `agent.list` roster to read live and finished activity for
+workers after state invalidations and device recovery. The journal continues
+to own membership. Ordinary roster reads and MCP agent lists carry compact
+activity, and `workspace.get` supplies workspace detail.
 
 Agent digests carry compact `surface_activity` with the running harness-agent
 count, background-work flag, and earliest observed start. A zero summary clears

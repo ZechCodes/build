@@ -159,7 +159,7 @@ async function readRoster({ deviceId, entityId, capabilities, call, active, fenc
   const address = projectAgentsAddress(deviceId, entityId);
   const seen = await captureCachedRecord(address);
   if (!active() || !workerRosterAvailable(capabilities)) return;
-  const roster = await call("agent.list", { entity_id: entityId, include_project_workers: true });
+  const roster = await call("agent.list", { entity_id: entityId, include_project_workers: true, include_surfaces: true });
   if (!validProjectRoster(roster, entityId)) return;
   const generations = await captureRosterGenerations(deviceId, entityId, roster);
   if (!generations.current) return;

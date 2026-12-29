@@ -1,6 +1,7 @@
 use super::*;
 
 const PARENT_PROMPT: &str = "Launch the fixture subagent.";
+const PROJECT_PARENT_PROMPT: &str = "Launch the project fixture subagent.";
 const CHILD_PROMPT: &str = "Inspect the synthetic fixture.";
 const CHILD_TITLE: &str = "Inspect fixture project";
 const CHILD_MODEL: &str = "fixture/gpt-6-luna";
@@ -35,6 +36,141 @@ fn native_subagents_settle_and_stop_independently_after_the_parent_turn() {
 #[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
 fn native_subagent_history_keeps_more_than_sixteen_and_reopens_a_nested_child() {
     run_in_clean_home("subagent-restart");
+}
+
+#[test]
+#[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
+fn native_subagent_appears_in_a_project_worker_roster() {
+    for scenario in [
+        "project-subagent-git",
+        "project-subagent-folder",
+        "project-subagent-mixed",
+    ] {
+        run_in_clean_home(scenario);
+    }
+}
+
+pub(super) fn project_fixture(
+    root: std::path::PathBuf,
+    binary: std::path::PathBuf,
+    scenario: &str,
+) {
+    let provider = SubagentProvider::start();
+    configure(&root, &provider.address, false);
+    add_child_model(&root);
+    let sources = project_sources(&root, scenario);
+    let bridge = Bridge::boot_native(&root, binary);
+    let project = bridge.ok(
+        "project.create",
+        json!({"name":"Fixture","sources":sources}),
+    );
+    let run = bridge.ensure(project["project_id"].as_str().unwrap());
+    let agent = add_parent(&bridge, &run);
+    post_prompt(
+        &bridge,
+        &run,
+        &agent,
+        "op-project-subagent",
+        PROJECT_PARENT_PROMPT,
+    );
+
+    let running = project_worker_digest(&bridge, &run, &agent, |row| {
+        row["turn_open"] == false && row["surface_activity"]["agents_running"] == 1
+    });
+    assert_eq!(provider.child_started.load(Ordering::SeqCst), 1);
+    assert_eq!(running["working"], true);
+    assert_compact_project_roster(&bridge, &run, &agent);
+    provider.release.add_permits(1);
+    let settled = project_worker_digest(&bridge, &run, &agent, |row| {
+        row["turn_open"] == false
+            && row["working"] == false
+            && row["surface_activity"]["agents_running"] == 0
+    });
+
+    assert_eq!(
+        child(&running, CHILD_TITLE)["label"],
+        "explore",
+        "project worker lost its native child detail: {}",
+        json!({"running": running, "settled": settled}),
+    );
+    assert_project_child_lifecycle(&running, &settled);
+    bridge.shutdown();
+}
+
+fn project_sources(root: &std::path::Path, scenario: &str) -> Vec<Value> {
+    let plain = root.join("plain source");
+    std::fs::create_dir(&plain).unwrap();
+    let primary = if scenario == "project-subagent-folder" {
+        plain.clone()
+    } else {
+        init_repo(root)
+    };
+    let mut sources = vec![json!({"path":primary})];
+    if scenario == "project-subagent-mixed" {
+        sources.push(json!({"path":plain}));
+    }
+    sources
+}
+
+fn assert_compact_project_roster(bridge: &Bridge, run: &str, agent: &str) {
+    let roster = bridge.roster(run, true);
+    assert_ne!(roster["pinned_agent_id"], agent);
+    let worker = project_worker(&roster, agent);
+    assert_eq!(worker["project_role"], "worker");
+    assert_eq!(worker["surface_activity"]["agents_running"], 1);
+    assert!(worker.get("surfaces").is_none());
+    let legacy = bridge.roster(run, false);
+    assert!(!legacy["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == agent));
+}
+
+fn project_worker_digest(
+    bridge: &Bridge,
+    run: &str,
+    agent: &str,
+    ready: impl Fn(&Value) -> bool,
+) -> Value {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let roster = bridge.ok(
+            "agent.list",
+            json!({
+                "entity_id":run, "include_project_workers":true, "include_surfaces":true
+            }),
+        );
+        let row = project_worker(&roster, agent);
+        if ready(row) {
+            return row.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "project worker did not reach expected activity: {row}"
+        );
+        std::thread::sleep(Duration::from_millis(75));
+    }
+}
+
+fn project_worker<'a>(roster: &'a Value, agent: &str) -> &'a Value {
+    roster["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == agent)
+        .unwrap()
+}
+
+fn assert_project_child_lifecycle(running: &Value, settled: &Value) {
+    let live = child(running, CHILD_TITLE);
+    assert_eq!(live["state"], "running");
+    assert_eq!(live["model"], CHILD_MODEL);
+    assert!(live["started_at"].is_u64());
+    let finished = child(settled, CHILD_TITLE);
+    assert_eq!(finished["id"], live["id"]);
+    assert_eq!(finished["state"], "done");
+    assert!(finished["duration_ms"].as_u64().is_some_and(|ms| ms > 0));
 }
 
 pub(super) fn fixture(root: std::path::PathBuf, binary: std::path::PathBuf) {
@@ -435,6 +571,14 @@ async fn child_chat(State(state): State<ChildRequests>, Json(input): Json<Value>
 }
 
 fn launch_calls(state: &ChildRequests, input: &Value, content: &str) -> Option<Vec<Value>> {
+    if content.contains(PROJECT_PARENT_PROMPT) {
+        return Some(vec![subagent_call_for(
+            0,
+            CHILD_TITLE,
+            CHILD_PROMPT,
+            "explore",
+        )]);
+    }
     if content.contains(PARENT_PROMPT) {
         return Some(vec![subagent_call(0, CHILD_TITLE, CHILD_PROMPT)]);
     }
@@ -471,11 +615,15 @@ fn offers_subagent_tool(input: &Value) -> bool {
 }
 
 fn subagent_call(index: usize, title: &str, prompt: &str) -> Value {
+    subagent_call_for(index, title, prompt, "general")
+}
+
+fn subagent_call_for(index: usize, title: &str, prompt: &str, agent: &str) -> Value {
     json!({
         "index":index,"id":format!("call_fixture_child_{index}"),"type":"function","function":{
             "name":"subagent",
             "arguments":json!({
-                "agent":"general","description":title,"prompt":prompt,"model":CHILD_MODEL,
+                "agent":agent,"description":title,"prompt":prompt,"model":CHILD_MODEL,
             }).to_string()
         }
     })

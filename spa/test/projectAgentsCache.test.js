@@ -36,11 +36,22 @@ describe("complete cached project agents", () => {
     await rememberProjectAgentsSupport("device", capabilities);
     const call = vi.fn(async () => roster);
     await syncProjectAgents({ deviceId: "device", entityId: "owner", capabilities, call });
-    expect(call).toHaveBeenCalledWith("agent.list", { entity_id: "owner", include_project_workers: true });
+    expect(call).toHaveBeenCalledWith("agent.list", { entity_id: "owner", include_project_workers: true, include_surfaces: true });
     expect(await readProjectAgents("device", "owner")).toEqual(roster);
     expect(await readProjectAgents("other", "owner")).toBeNull();
     await syncProjectAgents({ deviceId: "device", entityId: "owner", capabilities, call: async () => ({ ...roster, entity_id: "foreign" }) });
     expect((await readCached(projectAgentsAddress("device", "owner"))).value).toEqual(roster);
+  });
+  it("keeps requested worker surfaces when the coordinator has no surfaces", async () => {
+    const child = { id: "native-child", label: "explore", state: "running", model: "fixture/gpt-6-luna" };
+    const call = vi.fn(async (_, params) => ({ ...roster, agents: [
+      { ...worker, ...(params.include_surfaces ? { surfaces: { subagents: [child] } } : {}) }, pin,
+    ] }));
+    await rememberProjectAgentsSupport("device", capabilities);
+    await syncProjectAgents({ deviceId: "device", entityId: "owner", capabilities, call });
+    expect((await readProjectAgents("device", "owner")).agents).toEqual([
+      { ...worker, surfaces: { subagents: [child] } }, pin,
+    ]);
   });
   it("an older list cannot revive a removed worker or a retired reader", async () => {
     let finish;

@@ -51,7 +51,7 @@ it.each([
     expect(fake.wake).toHaveBeenCalledTimes(1); expect(call).not.toHaveBeenCalled();
   } else {
     expect(fake.wake).not.toHaveBeenCalled();
-    expect(call).toHaveBeenCalledWith("agent.list", { entity_id: entityId, include_project_workers: true });
+    expect(call).toHaveBeenCalledWith("agent.list", { entity_id: entityId, include_project_workers: true, include_surfaces: true });
   }
 });
 

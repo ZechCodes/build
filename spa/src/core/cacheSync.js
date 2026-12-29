@@ -838,7 +838,7 @@ async function refreshScopedProjectRuntime(context, entityId) {
     && bridgeCapabilities(context.deviceId).agents?.projectWorkers;
   if (!active()) return;
   const fence = pushFence();
-  const roster = await ask(context, "agent.list", { entity_id: entityId, include_project_workers: true },
+  const roster = await ask(context, "agent.list", { entity_id: entityId, include_project_workers: true, include_surfaces: true },
     "background", address);
   if (!validProjectRoster(roster, entityId)) return;
   await enrichDeviceRuntimeState(context.deviceId, entityId, roster, active, { fence, complete: true });

@@ -1307,7 +1307,7 @@ describe("M3 settings", () => {
     document.querySelector("#psproject").value = "Release";
     document.querySelector("#psrename").click();
     await vi.waitFor(async () => expect((await readCached(address)).value).toEqual(roster("Release Bot")));
-    expect(callRpc).toHaveBeenCalledWith("agent.list", { entity_id: "home", include_project_workers: true });
+    expect(callRpc).toHaveBeenCalledWith("agent.list", { entity_id: "home", include_project_workers: true, include_surfaces: true });
   });
   it("rename writes the cache then redraws", async () => {
     const callRpc = vi.fn(async (method, params) => method === "project.rename" ? { ...row, name: params.name } : new Promise(() => {}));

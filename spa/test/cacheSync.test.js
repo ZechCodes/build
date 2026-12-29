@@ -1819,7 +1819,7 @@ describe("a refresh requested during a pass", () => {
     held.release();
     await first;
     await passesSettled(sync, "dev-1");
-    expect(paramsOf("agent.list")).toContainEqual({ entity_id: "owner-2", include_project_workers: true });
+    expect(paramsOf("agent.list")).toContainEqual({ entity_id: "owner-2", include_project_workers: true, include_surfaces: true });
     expect(paramsOf("thread.page").filter((params) => params.thread_id === "worker-thread")).toHaveLength(1);
     expect(paramsOf("tasks.list").filter((params) => params.project_id === "p2")).toHaveLength(1);
     expect(paramsOf("tasks.list").filter((params) => params.project_id === "p1")).toHaveLength(2);
@@ -2487,7 +2487,10 @@ describe("complete project worker roster synchronization", () => {
     script["project.list"] = () => ({ projects: [projectList] });
     script["thread.page"] = (params) => ({ items: [{ type: "message", data: { sequence: 1, id: params.agent_id, role: "agent", body: "cached history" } }], has_more: false });
     let agents = [worker, pin];
-    script["agent.list"] = (params) => { expect(params).toEqual({ entity_id: "run-proj", include_project_workers: true }); return roster(agents); };
+    script["agent.list"] = (params) => {
+      expect(params).toEqual({ entity_id: "run-proj", include_project_workers: true, include_surfaces: true });
+      return roster(agents);
+    };
     await boot([projectRow({ agents: [pin] })], { name: "project", deviceId: "dev-1", projectId: "p1", agent: worker.id });
     await passesSettled(sync, "dev-1");
     expect((await read("run-proj", "project-agents")).value).toEqual(roster(agents));
@@ -3265,7 +3268,7 @@ it("refreshes a cached working project worker through the full roster on reconne
   } finally { vi.unstubAllGlobals(); }
 });
 
-it("tracks a project worker from idle to running and back through pin-only state pushes", async () => {
+it("tracks a project worker's running and completed subagent through pin-only state pushes", async () => {
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
   deviceScopedSupported = true; projectWorkersSupported = true;
   script["sync.snapshot"] = () => scopedAnswer({ watermark: "1", cursor: "device-cursor", records: projectDeviceRecords() });
@@ -3273,10 +3276,15 @@ it("tracks a project worker from idle to running and back through pin-only state
   const [worker, coordinator] = expectedDeviceProjectRoster.agents;
   const pin = { ...coordinator, state: "live", working: false };
   const stopped = { ...worker, state: "live", working: false };
+  const child = { id: "native-child", label: "explore", state: "running", started_at: 2000 };
   const state = { kind: "branch", run_id: "project-owner", agents: [pin] };
   script["board.list"] = () => ({ items: [state] });
   let observation = stopped;
-  script["agent.list"] = () => ({ ...expectedDeviceProjectRoster, agents: [observation, pin] });
+  script["agent.list"] = (params) => {
+    const { surfaces, ...compact } = observation;
+    const digest = params.include_surfaces && surfaces ? observation : compact;
+    return { ...expectedDeviceProjectRoster, agents: [digest, pin] };
+  };
   const readWorker = async () => (await read("project-owner", "project-agents")).value.agents[0];
   try {
     sync.startCacheSync(); await passesSettled(sync, "dev-1");
@@ -3285,12 +3293,14 @@ it("tracks a project worker from idle to running and back through pin-only state
 
     const inbox = registeredWatchers.find((watcher) => watcher.id === "s-inbox");
     const publish = () => inbox.onChanges([{ entity_id: "project-owner", state }]);
-    observation = { ...stopped, working: true, turn_open: true, working_time: { since: "2026-11-08T16:41:11Z" } };
+    observation = { ...stopped, working: true, turn_open: false, working_time: { since: "2026-11-08T16:41:11Z" },
+      surfaces: { subagents: [child] } };
     await publish();
-    expect(await readWorker()).toMatchObject({ working: true, working_time: observation.working_time });
-    observation = stopped;
+    expect(await readWorker()).toMatchObject({ working: true, turn_open: false, working_time: observation.working_time,
+      surfaces: observation.surfaces });
+    observation = { ...stopped, surfaces: { subagents: [{ ...child, state: "done", duration_ms: 5000 }] } };
     await publish();
-    expect(await readWorker()).toMatchObject({ working: false, working_time: null });
+    expect(await readWorker()).toMatchObject({ working: false, working_time: null, surfaces: observation.surfaces });
     expect(calls("agent.list")).toHaveLength(2);
     expect(calls("thread.page")).toHaveLength(0);
   } finally { vi.unstubAllGlobals(); }
@@ -3326,7 +3336,7 @@ it.each(["connection", "reconnect", "visibility"])("refreshes runtime observatio
     expect((await read("", "feed")).value.items.some((row) => row.capture_id === "legacy-only")).toBe(false);
     for (const method of ["project.list", "workspace.list"]) expect(calls(method), method).toHaveLength(0);
     expect(calls("agent.list").map(([, params]) => params)).toEqual([
-      { entity_id: "project-owner", include_project_workers: true },
+      { entity_id: "project-owner", include_project_workers: true, include_surfaces: true },
     ]);
   } finally { vi.unstubAllGlobals(); }
 });

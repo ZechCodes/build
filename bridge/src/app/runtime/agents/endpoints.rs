@@ -1541,11 +1541,16 @@ impl AppState {
             .get("include_project_workers")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let scope = if params["include_surfaces"] == true {
+            self.project_agent_list_scope(&entity_id)
+        } else {
+            DigestScope::List
+        };
         let root = self.entity_agent_snapshot_root(&entity_id);
         let agents: Vec<Value> = self
             .listed_agents(&entity_id, include_workers)
             .into_iter()
-            .map(|agent| self.agent_digest(&entity_id, agent, root.as_deref(), DigestScope::List))
+            .map(|agent| self.agent_digest(&entity_id, agent, root.as_deref(), scope))
             .collect();
         Ok(agent_list_row(
             &entity_id,

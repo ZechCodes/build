@@ -457,7 +457,7 @@ impl ReadViewSlot {
 }
 
 mod service;
-pub(in crate::app) use service::filter_project_workers;
+pub(in crate::app) use service::filter_agent_list;
 
 #[cfg(test)]
 mod map_sharing;

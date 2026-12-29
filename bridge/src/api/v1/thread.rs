@@ -427,6 +427,9 @@ pub struct AgentListParams {
     /// pinned coordinator, the shape a client that predates workers paints.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub include_project_workers: Option<bool>,
+    /// Request detailed session activity on a project's conversation roster.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub include_surfaces: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

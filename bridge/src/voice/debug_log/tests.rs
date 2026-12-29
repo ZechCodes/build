@@ -31,6 +31,7 @@ fn only_current_clean_open_gate_can_supply_dictated_arguments() {
                 .unwrap()
                 .clone()
         );
+        assert!(log.call_arguments(&call, false).is_empty());
         log.gate(false);
         log.heard();
         log.begin(turn + 1, true, false);
@@ -44,8 +45,26 @@ fn only_current_clean_open_gate_can_supply_dictated_arguments() {
             .call_arguments(&proposal(turn + 2, "stale sentinel", ""), true)
             .is_empty());
         log.hold(true);
-        assert!(log.call_arguments(&call, false).is_empty());
+        assert!(log.call_arguments(&call, true).is_empty());
     }
+}
+
+#[test]
+fn loss_before_call_delivery_and_legacy_speech_do_not_enable_text() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = Writer::new(root.path());
+    let call = proposal(1, "Safe only with current input", "");
+    let mut v1 = DebugLog::start(&writer, Adapter::Build, None, || true);
+    v1.gate(true);
+    v1.heard();
+    v1.begin(1, true, false);
+    assert!(!v1.call_arguments(&call, true).is_empty());
+    v1.boundary();
+    assert!(v1.call_arguments(&call, false).is_empty());
+
+    let mut legacy = DebugLog::start(&writer, Adapter::Edgeinstant, None, || true);
+    legacy.gate(true);
+    assert!(legacy.call_arguments(&call, false).is_empty());
 }
 
 #[test]

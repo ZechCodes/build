@@ -34,7 +34,7 @@ const metadataUses = {
   "core/transcriptionSettings.js": [
     ["transcription.live","LIVE_TRANSCRIPTION = [ [\"transcription.live\"] , \"transcription.live_start\" ,","41a571bee1e5f1417ff2c963f8784b7076bf4831f171afbac844a26870427535"],
   ],
-  // #1888, #1890, #1893, #1941, #1969 and #2002: Voice greeting capabilities and WebSocket subprotocol.
+  // #1888, #1890, #1893, #1941, #1969, #2002 and #2087: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
     ["voice.tools.v1","const VOICE_TOOLS_CAPABILITY = [\"voice.tools.v1\"] ; export const","c8d680f2ee4dc55baa9c054d7f0b26dd52cea564d2777f7a28d250fe77dba697"],
@@ -45,9 +45,11 @@ const metadataUses = {
     ["voice.service_options.v1","const VOICE_SERVICE_OPTIONS_CAPABILITY = [\"voice.service_options.v1\"] ; export const","f381991299b06f3bc23278bde49d4e0b480ff52ca760c61093bd4112cad09e78"],
     ["voice.services.list","const VOICE_SERVICES_LIST = [\"voice.services.list\"] ; export const","c41911a9e4f4ea6b234767e1de78ccc65409c661ccafe2a52bc1af60f1446d46"],
     ["voice.services.v1","const VOICE_SERVICES_CAPABILITY = [\"voice.services.v1\"] ; export const","f3c2a977d0ef2e29bd350e6f16de8a3bd8bc8cffcb085a9251c2e6af5e24c2b4"],
+    ["voice.debug.v1","const VOICE_DEBUG_CAPABILITY = [\"voice.debug.v1\"] ; export const","4cc922fab97245b85be97713a8b2b090adf128a1c893cebee15ac872f85e924a"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891, #1893, #1941, #1968, #1969, #2002 and #2082: Media, control, clock, announcement, starting map, end-of-turn, ignored speech, notices and Build v1 turn and loss frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893, #1941, #1968, #1969, #2002, #2082 and #2087:
+  // Media, controls, notices, diagnostics, and Build v1 turn and loss frames use the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start ,","f9a9234c83e7bdcd5799ac959cb57ef98c4d0f791c6289b341c4854829c1e0e0"],
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
@@ -65,21 +67,23 @@ const metadataUses = {
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["build.answer","{ kind : [\"build.answer\"] , id }","fe54627c82d225aa6317f25cc6dbde88d88d35e5405dbbdefd58484fa199e1d8"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
-    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","8fb62e533d23c02f99ee03e0f2239d25e509cf8eeeb9e883098827f82db1455d"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","83bdbead5a889c30f31cfb09a7b031f1e55b8a552d749924b9c411e743da055c"],
     ["build.input_loss",". kind === [\"build.input_loss\"] ) { only","1a4362c6b96de2008cb20f054ff2e13c1e46e80c8bbd7eeabce58e6ce661f1f9"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.clock","{ kind : [\"build.clock\"] , id :","76d20fe96f067b95b5081945d2b09e12171556364d4117b660c8bb236ce0c501"],
-    ["build.notices","{ kind : [\"build.notices\"] } ) ;","1959fb0a992e71b851c2974dc3cf428e02ed425635bb44e28d624c0e4ec4b901"],
+    ["build.debug.client","{ kind : [\"build.debug.client\"] , version :","b44e2407ce0bc171091d3a0e7d9f0e45c85bd912246ffe04609ef8eb76010085"],
+    ["build.notices","{ kind : [\"build.notices\"] } ) ;","2dff3c036171b48ad24d5b34221c7293a5cdbd9210c3b02151eb18f9bbe6b400"],
     ["build.context","{ kind : [\"build.context\"] , ... map","1f7cae07391ad786150a5050bd7e8897fc0a39ee742fbe4940228dd9fdb87009"],
     ["build.turn",". kind === [\"build.turn\"] || frame .","827ba8215f5a594f34fa480cab9ad45115624fe39c874642a7ba9426ddf23611"],
     ["build.input_loss",". kind === [\"build.input_loss\"] ) return receiveBuildEvent","827ba8215f5a594f34fa480cab9ad45115624fe39c874642a7ba9426ddf23611"],
     ["response.function_call_arguments.done",". kind === [\"response.function_call_arguments.done\"] && ( !","9ff01796494cb448c2848b05c7f950ff16f10f81c0741f7c4287df571cb74f20"],
   ],
-  // #1890 and #1976: The call and result events use only the authorized Voice socket.
+  // #1890, #1976 and #2087: Call, permission and result events use the authorized Voice socket.
   "core/voiceAgent/toolFrames.js": [
     ["response.function_call_arguments.done","const callKind = [\"response.function_call_arguments.done\"] ; const retireKind","95dccf1ad46270d28e17f69eea385c99939c5f6ea338952d62d64ce53461a91a"],
     ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const tooLongKind","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
     ["build.results_too_long","const tooLongKind = [\"build.results_too_long\"] ; const invalid","5b84610d5fe4e1b0729074c9cbc0e543ab452278aa4b4515d5375b574e0a992f"],
+    ["build.debug.permission","{ kind : [\"build.debug.permission\"] , call_id :","a56e3b96f37f4b2e37eaf3753b02a70d103a7258835239ca81bbf338c85103fb"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
   // #721: View code names the HTML file when there is no source list.
@@ -676,7 +680,7 @@ const sourceFingerprintParts = {
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
-  "core/httpSession.js": ["f6d25844", "c97d2a19", "f1efa575", "0f08aef8", "11d123ac", "f97cea9b", "b03eb18c", "24741534"],
+  "core/httpSession.js": ["0639d7cf", "ce7619f7", "469f9edd", "e15d2e5a", "c44b5335", "b3955176", "3d94d5c8", "c768ce90"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -955,11 +959,11 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
-  "core/voiceAgent/browserAccess.js": ["7fe29dbe", "a728b68d", "fd2cd602", "26b25d5c", "e20b1559", "eb3f54fb", "b85f5425", "27f58efb"],
+  "core/voiceAgent/browserAccess.js": ["31cb0a94", "57a07283", "298a6266", "f12493ab", "5d25b592", "d6f4ec7a", "95ab2f02", "c7498181"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
-  "core/voiceAgent/descriptor.js": ["76c51fc1", "64c83d98", "d2265491", "34b326b3", "bf59a3cc", "7ad02efb", "dfdb64e6", "4281a090"],
+  "core/voiceAgent/descriptor.js": ["8d372bb1", "7925750d", "22d77b74", "e5f06d2b", "d4ad9cb2", "1fc8df94", "2d6c8675", "1188447c"],
   // #2038: Always sends one exact-snapshot opinion through the existing tasks.comment resource.
   "core/voiceAgent/directVerdict.js": ["5a96aa98", "f18e5d83", "d640f5e1", "12bdad18", "4a738afc", "62160af6", "33713656", "5d8112e0"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
@@ -997,8 +1001,8 @@ const sourceFingerprintParts = {
   // #1976: hears that the results of a reply were too long; no method.
   // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
   // #2043 reads the bound service registry on the current greeted session.
-  "core/voiceAgent/serviceList.js": ["6d881886", "93fcfb18", "55eef3f8", "7997dc95", "a0bd8631", "730fec38", "56e08b86", "70a8e2e6"],
-  "core/voiceAgent/toolFrames.js": ["1472c1ae", "6af582f3", "7580437d", "ac579bba", "4fadbe07", "0568bfaa", "a4f9ee9f", "e3f2f4ab"],
+  "core/voiceAgent/serviceList.js": ["db0aa749", "1bbca325", "ca9316b4", "e76bdf50", "7620d482", "eddf0c66", "a6164129", "cf15917c"],
+  "core/voiceAgent/toolFrames.js": ["a804cf21", "ceba9826", "f7f4e6e7", "39ff33a6", "b6fdb705", "884585da", "cf6651ae", "ed265bb5"],
   // #2040: reads one task again with literal tasks.lookup, or tasks.get on an older bridge, then moves it
   // through taskStatusMove.js: tasks.update, and tasks.close or tasks.reopen with older columns.
   "core/voiceAgent/taskMoves.js": ["b88e6683", "131b8be7", "83b913d8", "ba056049", "52984e1e", "42e020b7", "76f9f155", "cf823fe0"],
@@ -1014,7 +1018,7 @@ const sourceFingerprintParts = {
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
   // #1939: accounts for the microphone opening wait before reporting lost samples.
   // #2092: waits through a stall before ending voice; the frames and the ticket resource are unchanged.
-  "core/voiceAgent/wss.js": ["11efc37d", "afec3a29", "5992a01b", "92ff4836", "7acf2a73", "e3b95674", "9f80cc0f", "8e5d5635"],
+  "core/voiceAgent/wss.js": ["dcb0a1bf", "b6279d73", "7a4342eb", "4a538e25", "56732d8b", "54e52f8e", "2a51676e", "f91dfa43"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
   // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
   "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],
@@ -1177,7 +1181,8 @@ const dynamicSites = {
   // tasks.columns and tasks.list.
   "core/voiceAgent/wholeTaskList.js": ["readPages ( target )", "rpc ( method )", "voiceRpc ( { deviceId } )"],
   // #1888: The ticket is presented as a Voice WebSocket subprotocol.
-  "core/voiceAgent/wss.js": ["producer `ticket.${ticket}`"],
+  // #2087: The Voice socket sends the diagnostic stop or revoke frame.
+  "core/voiceAgent/wss.js": ["producer `build.debug.${reason}`", "producer `ticket.${ticket}`"],
   // S2.5: exact project.delete / environment.delete, using the saved params and operationId.
   "core/settingsDeletion.js": ["callRpc ( method )"],
   // #1073: transparent refusal observation; concrete methods stay owned by
@@ -2061,9 +2066,9 @@ test("task secret detail is a named POST and legacy task detail stays path-only"
 
 test("voice service discovery is an optional named POST with shared wire examples", async () => {
   const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/${path}`, root), "utf8"));
-  const [manifest, openapi, optional, voices] = await Promise.all([
-    read("http/resource-manifest.json"), read("http/openapi.json"),
-    read("http/optional-operations.json"), read("voice/services.json"),
+  const [manifest, openapi, optional, voices, voiceWire] = await Promise.all([
+    read("http/resource-manifest.json"), read("http/openapi.json"), read("http/optional-operations.json"),
+    read("voice/services.json"), read("v1/voice.services.list.json"),
   ]);
   const operation = manifest.operations.find(({ method }) => method === voices.list.method);
   assert.ok(operation);
@@ -2074,8 +2079,13 @@ test("voice service discovery is an optional named POST with shared wire example
   assert.ok(optional.bridge_withheld.includes(operation.operationId));
   const post = openapi.paths[operation.path].post;
   assert.deepEqual(post.requestBody.content["application/json"].examples.wire.value, voices.list.params);
-  assert.deepEqual(post.responses["200"].content["application/json"].examples.wire.value.result, voices.list.result);
-  assert.deepEqual(post.responses["200"].content["application/json"].examples.empty.value.result, voices.empty.result);
+  const { wire, empty } = post.responses["200"].content["application/json"].examples;
+  assert.deepEqual(wire.value.result, voiceWire.result);
+  assert.deepEqual(voiceWire.voice_debug.optional_result_fields, ["debug_log_path"]);
+  const { debug_log_path, ...legacyResult } = wire.value.result;
+  assert.equal(typeof debug_log_path, "string");
+  assert.deepEqual(legacyResult, voices.list.result);
+  assert.deepEqual(empty.value.result, voices.empty.result);
 });
 
 test("single-alert snooze uses optional PUT and DELETE resources", async () => {

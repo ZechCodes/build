@@ -216,13 +216,16 @@ after you have a clean speech conversation.
    finishes clean input up to the close. Build sends no later samples while
    closed. On `input.gap`, discard affected unfinished audio and related
    inference. Keep the old utterance and any trailing fragment out of the
-   next request. The example waits for a fresh gate after a gap.
+   next request. After a gap or an overlong segment, the example needs you
+   to close and reopen the microphone before repeating the whole request.
 4. Open a numbered response, send paced contiguous audio and end it once.
    For `conversation.item.truncate`, keep at most the reported rendered
    prefix if you maintain spoken history. A pure cut leaves already
    accepted calls live. `session.hold` retires output and calls while
-   the mic continues to follow its gate. Release Hold and wait for fresh
-   work. `response.cancel` retires its named round, including a silent
+   the mic continues to follow its gate. The example drops buffered input
+   and any audio it receives during Hold. After release, speak a fresh
+   request. The mic can stay open if the segment is still valid.
+   `response.cancel` retires its named round, including a silent
    tool wait. Discard late work before it can send audio or open another turn.
 5. For tools, translate the negotiated definitions into your model's
    schema. Send only complete proposals with fresh, session-unique IDs

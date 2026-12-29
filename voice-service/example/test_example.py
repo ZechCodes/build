@@ -3,7 +3,7 @@ import asyncio
 import base64
 import unittest
 
-from session import Session
+from session import MAX_UTTERANCE, Session
 
 PCM = b"\x00\x20" * 960
 TOOL = {
@@ -58,11 +58,11 @@ class Example(unittest.IsolatedAsyncioTestCase):
     async def event(self, kind, **fields):
         await self.session.receive({"type": kind, **fields})
 
-    async def block(self):
+    async def block(self, pcm=PCM):
         await self.event(
             "input_audio_buffer.append",
             start=self.offset,
-            audio=base64.b64encode(PCM).decode("ascii"),
+            audio=base64.b64encode(pcm).decode("ascii"),
         )
         self.offset += 960
 
@@ -171,6 +171,51 @@ class Example(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0)
         self.assertEqual(len(self.script.requests), 1)
         self.assertEqual(self.script.said, [])
+
+    async def test_release_of_hold_accepts_fresh_input_in_the_same_gate(self):
+        call_id = await self.make_call()
+        self.script.replies = [{"content": "Reply to the new request."}]
+        await self.event("input.gate", open=True)
+        await self.block(b"\x00\x10" * 960)
+        await self.event("session.hold", held=True)
+        await self.block(b"\x00\x30" * 960)
+        await self.event("session.hold", held=False)
+        await self.result(call_id)
+        self.assertIsNone(self.session.job)
+        await self.block()
+        await self.event("input.gate", open=False)
+        if self.session.job:
+            await self.session.job
+        self.assertEqual(self.script.heard, [PCM, PCM])
+        self.assertEqual(len(self.script.requests), 2)
+        self.assertEqual(self.script.said, ["Reply to the new request."])
+
+    async def test_hold_release_keeps_gap_invalidated_until_the_gate_reopens(self):
+        await self.event("input.gate", open=True)
+        await self.block()
+        await self.event("input.gap", at=self.offset)
+        await self.event("session.hold", held=True)
+        await self.block()
+        await self.event("session.hold", held=False)
+        await self.block()
+        await self.event("input.gate", open=False)
+        self.assertIsNone(self.session.job)
+        self.assertEqual(self.script.heard, [])
+        await self.utterance()
+        self.assertEqual(self.script.heard, [PCM])
+
+    async def test_hold_release_does_not_reset_an_overlong_segment(self):
+        await self.event("input.gate", open=True)
+        for _ in range(MAX_UTTERANCE // len(PCM) + 1):
+            await self.block()
+        await self.event("session.hold", held=True)
+        await self.event("session.hold", held=False)
+        await self.block()
+        await self.event("input.gate", open=False)
+        self.assertIsNone(self.session.job)
+        self.assertEqual(self.script.heard, [])
+        await self.utterance()
+        self.assertEqual(self.script.heard, [PCM])
 
 
 if __name__ == "__main__":

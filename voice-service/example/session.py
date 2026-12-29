@@ -104,7 +104,7 @@ class Session:
         self.fail = fail
         self.gate = None
         self.held = False
-        self.blocked = False
+        self.segment_invalid = False
         self.received = 0
         self.pcm = bytearray()
         self.turn = 0
@@ -155,14 +155,14 @@ class Session:
         require(type(opened) is bool and self.gate is not opened, "input.gate")
         self.gate = opened
         if opened:
-            self.blocked = self.held
+            self.segment_invalid = False
             return
         await self.finish_input()
 
     async def finish_input(self):
         pcm = bytes(self.pcm)
         self.pcm.clear()
-        if self.held or self.blocked or self.round or not pcm:
+        if self.held or self.segment_invalid or self.round or not pcm:
             return
         if any(abs(sample) >= 350 for sample in array("h", pcm)):
             await self.interrupt_playback()
@@ -173,11 +173,11 @@ class Session:
         require(self.gate and number(start) and start == self.received, "input.start")
         pcm = decode_pcm(event.get("audio"))
         self.received += BLOCK
-        if self.blocked or self.held:
+        if self.held or self.segment_invalid:
             return
         if len(self.pcm) + len(pcm) > MAX_UTTERANCE:
             self.pcm.clear()
-            self.blocked = True
+            self.segment_invalid = True
             return
         self.pcm.extend(pcm)
         if self.models.endpoint(len(self.pcm) // 2):
@@ -187,7 +187,7 @@ class Session:
         at = event.get("at")
         require(self.gate and number(at) and at == self.received, "input.gap")
         self.pcm.clear()
-        self.blocked = True
+        self.segment_invalid = True
 
     async def hold(self, event):
         held = event.get("held")
@@ -198,7 +198,6 @@ class Session:
         self.held = held
         if held:
             self.pcm.clear()
-            self.blocked = True
             self.retire_round()
             self.audio_turn = None
             await self.stop_job()

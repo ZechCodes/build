@@ -522,12 +522,16 @@ impl Flow {
         }
         match frame {
             ClientFrame::Input { start, pcm, at } => {
-                self.add_input(peer, input, provider, start, at, &pcm)
-                    .await?;
-                self.release_calls(peer, provider).await
+                self.add_input(peer, input, provider, start, at, &pcm).await
             }
             ClientFrame::CutAck { turn, samples } => {
-                self.finish_cut(peer, input, turn, samples).await
+                let cut = self.cut.take().ok_or(Failure::Protocol)?;
+                if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
+                    return Err(Failure::Protocol);
+                }
+                self.output.page_is_empty();
+                let said = self.output.said(turn, samples);
+                truncate(peer, input, &cut.interruption, said).await
             }
             ClientFrame::InputGate { open, at } => {
                 self.input_gate(peer, input, provider, open, at).await
@@ -567,23 +571,6 @@ impl Flow {
             | ClientFrame::DebugPermission { .. }
             | ClientFrame::DebugEnd(_)) => peer.debug_frame(&debug),
         }
-    }
-
-    /// The page has stopped its sound and says how much of the reply was played.
-    async fn finish_cut<S: VoiceSocket, F: Fn() -> bool>(
-        &mut self,
-        peer: &mut Peer<'_, S, F>,
-        input: &mut ProviderInput,
-        turn: u64,
-        samples: u64,
-    ) -> Result<(), Failure> {
-        let cut = self.cut.take().ok_or(Failure::Protocol)?;
-        if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
-            return Err(Failure::Protocol);
-        }
-        self.output.page_is_empty();
-        let said = self.output.said(turn, samples);
-        truncate(peer, input, &cut.interruption, said).await
     }
 
     async fn input_gate<S: VoiceSocket, F: Fn() -> bool>(
@@ -803,7 +790,7 @@ impl Flow {
             input.send_audio(pcm).await?;
             self.controls.input_sent();
         }
-        Ok(())
+        self.release_calls(peer, provider).await
     }
 
     async fn silence<S: VoiceSocket, F: Fn() -> bool>(

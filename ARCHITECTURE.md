@@ -8806,7 +8806,13 @@ binary, whose explicit release-replacement behavior below is unchanged.
 - `bridge/src/update/`: `UpdateService` (`service.rs`) checks the public releases
   repo (`release.rs`) and verifies the signed `SHA256SUMS`. `installer.rs` runs a
   detached helper (via `systemd-run` on Linux) that swaps the binary, watches the
-  new one on probation, and rolls back if it fails. The helper checks the live
+  new one on probation, and rolls back if it fails. On Linux the helper reads
+  the managed process executable from `/proc`. On macOS each production-channel
+  daemon hashes its executable at startup. It binds that digest and its PID to
+  the job at launch, including for a previously staged download. The helper
+  copy and rollback bytes must match that digest. A missing digest requires a
+  restart before a new install. Recovery retires an unstarted legacy attempt
+  and preserves rollback for one that already started. The helper checks the live
   and backup task trees against the device vault. When a vault format floor is
   present it verifies the selected binaries' support and the database edit
   generation. Rollback verifies the database it will serve, using the retained

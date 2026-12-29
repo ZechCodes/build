@@ -9,9 +9,29 @@ EdgeIn's server and lets you choose. The bridge and the app don't change and don
 | EdgeIn, 7 tools | EdgeIn | EdgeIn, with seven simpler tools (`seven_tools.py`) |
 | Needle | EdgeIn, with no tools | Parakeet hears the same sound, and Needle picks one of the seven tools (`needle_mode.py`) |
 | Dory | A small speech model | Parakeet hears, and Dory answers and uses the seven tools (`dory_mode.py`). EdgeIn isn't used. |
+| Dory, plain | The same small speech model | The same, but Dory decides by itself, and only Always, Ask and Never limit it (`plain_mode.py`) |
 
-The three new modes turn the seven tools into Build's own with `build_side.py`. The app still checks every call, so Always, Ask and Never
+The four new modes turn the seven tools into Build's own with `build_side.py`. The app still checks every call, so Always, Ask and Never
 work as they do today.
+
+## The plain mode
+
+A trial for #2095, beside the Dory mode. When the user stops talking, Dory gets their words as recognised, one line about the screen,
+the names of their agents (when they changed) and the conversation so far. It writes speech, calls, or both. The speech is spoken as it
+is written, the calls run as written, and results go back to Dory until it has nothing more to call. Changes are made in the order
+in which Dory wrote them.
+
+No code reads what the user or Dory says to judge, correct or block it. When Dory gets something wrong, change what it is told: the
+prompt and examples in `profiles/plain.json`, a tool's description, the screen line, or what a tool returns. What stays in code is sound
+and plumbing:
+
+- `hearing.py`, `echo.py`, `voice.py`, `gaps.py`, `lag.py` and `cut_off.py` work as in the Dory mode, and so do muting and talking over a reply.
+- A name that Build doesn't know comes back as an error with the closest names, by sound too (`by_ear.py`). Dory decides what to do.
+- When nothing was heard for 2 seconds, Dory is asked to say what it is doing. A late result doesn't hold up the conversation.
+- If sound was lost, or the words came from far off, Dory gets a note that says so.
+- A declined question on screen gives the result `declined by the user`.
+
+Both Dory modes share one loaded Dory. A profile chosen in the prompt folder applies to both; otherwise each has its own.
 
 ## Files
 

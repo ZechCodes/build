@@ -29,7 +29,7 @@ impl Speech {
                     session.announce(line.text()).await?;
                     self.announcement_due = true;
                     self.input = RequestInput {
-                        lost: self.input.lost,
+                        loss: self.input.loss,
                         ..Default::default()
                     };
                 }
@@ -62,23 +62,26 @@ impl Speech {
         self.latest_turn = turn;
         self.generating = true;
         let input = std::mem::take(&mut self.input);
+        let lost = input.loss.any();
         let announced = std::mem::take(&mut self.announcement_due) && !input.sound;
         let continued = self.rounds.continued() && !announced && !input.sound;
         self.rounds.begin(turn);
         // Later input loss belongs to the pending request, outside a
         // continuation or an announcement-only turn.
-        self.input.lost = input.lost && (continued || announced);
+        if continued || announced {
+            self.input.loss = input.loss;
+        }
         if !continued {
             let closed = !self.app.controls.mic_is_open();
             self.response_input = ResponseInput {
                 at: if announced { None } else { input.at },
                 closed,
                 unprompted: announced,
-                lost: !announced && input.lost,
+                lost: !announced && lost,
                 awaiting_input: !closed && !announced && input.received,
             };
         }
-        if self.app.controls.held || !(input.received || announced || continued || input.lost) {
+        if self.app.controls.held || !(input.received || announced || continued || lost) {
             // A turn with no input, announcement or continuation cannot start work.
             self.retire(turn)?;
             session.cancel(turn).await?;

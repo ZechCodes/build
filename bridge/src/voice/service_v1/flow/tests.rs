@@ -716,6 +716,85 @@ async fn input_loss_is_pinned_to_the_request_and_its_continuation() {
     line.stop().await;
 }
 
+#[tokio::test]
+async fn a_voiced_press_can_follow_discarded_damaged_input() {
+    let (mut line, sound, call) = discarded_damaged_press().await;
+    line.gate(true, Some(1122)).await;
+    line.input(&sound, 2880, Some(1162)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1163)).await;
+    request_call(&mut line, &call, 1, false, false).await;
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn reopening_without_a_block_keeps_the_delayed_response_incomplete() {
+    let (mut line, _, call) = discarded_damaged_press().await;
+    line.gate(true, Some(1122)).await;
+    line.gate(false, Some(1123)).await;
+    request_call(&mut line, &call, 1, false, true).await;
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn a_silent_reopen_keeps_the_delayed_response_incomplete() {
+    let (mut line, _, call) = discarded_damaged_press().await;
+    let silence = json!({"audio":STANDARD.encode([0u8; 1920])});
+    line.gate(true, Some(1122)).await;
+    line.input(&silence, 2880, Some(1162)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1163)).await;
+    request_call(&mut line, &call, 1, false, true).await;
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn a_gap_before_any_sound_on_the_new_press_stays_on_its_response() {
+    let (mut line, sound, call) = discarded_damaged_press().await;
+    line.gate(true, Some(1122)).await;
+    line.input(&sound, 3840, Some(1202)).await;
+    assert_eq!(line.app_next("build.input_loss").await["at"], 1202);
+    assert_eq!(line.service_next().await["type"], "input.gap");
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1203)).await;
+    request_call(&mut line, &call, 1, false, true).await;
+    request_call(&mut line, &call, 2, true, true).await;
+    line.stop().await;
+}
+
+async fn discarded_damaged_press() -> (Line, Value, Value) {
+    let traces = Traces::load();
+    let events = traces.events("reverse_results");
+    let mut line = open_tool_trace(&traces).await;
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+    line.gate(true, Some(1000)).await;
+    let sound = json!({"audio":STANDARD.encode(3000i16.to_le_bytes().repeat(960))});
+    line.input(&sound, 0, Some(1040)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.input(&sound, 1920, Some(1120)).await;
+    assert_eq!(line.app_next("build.input_loss").await["at"], 1120);
+    assert_eq!(line.service_next().await["type"], "input.gap");
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1121)).await;
+    (line, sound, events[3].clone())
+}
+
 async fn request_call(
     line: &mut Line,
     template: &Value,

@@ -1,9 +1,15 @@
 """Chat requests to a private Unix socket or a fixed IPv4 loopback endpoint."""
-import asyncio
 
 import aiohttp
-
-from chat_protocol import LIMIT, MODELS, PATH, InvalidReply, Response, has_model, request
+from chat_protocol import (
+    LIMIT,
+    MODELS,
+    PATH,
+    InvalidReply,
+    Response,
+    has_model,
+    request,
+)
 from chat_socket import check_peer, private_socket
 
 

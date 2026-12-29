@@ -6,10 +6,9 @@ import unittest
 from pathlib import Path
 
 from aiohttp import ClientOSError, web
-
-from test_v1 import BLOCK, TOOL, Listener, Script, audible, receive, send
 from native_chat import Client
 from native_profile import Profiles
+from test_v1 import BLOCK, TOOL, Listener, Script, audible, receive, send
 from v1_native import Native
 
 OTHER = {**TOOL, "name": "send_instruction"}

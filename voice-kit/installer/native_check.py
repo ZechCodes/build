@@ -3,7 +3,15 @@ import http.client
 import json
 from contextlib import closing
 
-from chat_protocol import LIMIT, MODELS, PATH, InvalidReply, Response, has_model, request
+from chat_protocol import (
+    LIMIT,
+    MODELS,
+    PATH,
+    InvalidReply,
+    Response,
+    has_model,
+    request,
+)
 from chat_socket import UnsafeSocket, check_peer, private_socket
 
 from .http import OnSocket, Refused

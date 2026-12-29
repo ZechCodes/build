@@ -49,12 +49,9 @@ for (const { layout, size } of LAYOUTS) {
       expect(await quote.innerText()).toContain("#801");
       expect(await quote.innerText()).toContain(ask.text);
       if (layout === "phone") {
-        // As with chat asks, the 44px touch target extends above the quote.
-        expect(await quote.evaluate(el => {
-          const box = el.getBoundingClientRect();
-          return el.contains(document.elementFromPoint(box.left + 10, box.bottom - 43));
-        })).toBe(true);
-        await quote.tap();
+        // Exercise the top of the whole touch target, including Chromium's synthesized click.
+        const { x, y, height } = await quote.boundingBox();
+        await page.touchscreen.tap(x + 10, y + height - 43);
       } else await quote.click();
       await page.waitForURL(url => url.hash === "#/device/mark-device/project/mark-project/tasks/task-801/c/tc-guide", { timeout: 5000 });
     }, { ...size, hasTouch: layout === "phone" });

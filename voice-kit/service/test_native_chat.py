@@ -186,31 +186,41 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("tools" in backend.requests[0], enabled)
 
     async def test_bad_calls_return_matched_results_without_reaching_build(self):
+        broken = r'{"title":"a \"quote\" and a \\ path"'
+        valid = '{"title":"Sample"}'
+        fresh_call = {"id": "valid", "type": "function",
+                      "function": {"name": "create_task", "arguments": valid}}
         backend, helper, ws = await self.setup_chat([
             event({"tool_calls": [fragment(0, id="unknown", name="no_such_tool", arguments="{}"),
-                                  fragment(1, id="broken", name="create_task", arguments='{"title":'),
-                                  fragment(2, id="valid", name="create_task", arguments='{"title":"Sample"}')]}),
+                                  fragment(1, id="broken", name="create_task", arguments=broken)]}),
             event({}, "tool_calls"),
-        ], completed({"content": "I received the tool results."}))
+        ], completed({"tool_calls": [fresh_call]}, "tool_calls"),
+            completed({"content": "I received the tool results."}))
         await self.speak(ws)
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "completed"})
+
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
         proposal = await receive(ws)
         self.assertEqual(proposal["type"], "response.function_call_arguments.done")
+        self.assertEqual(proposal["turn"], 2)
         self.assertEqual(proposal["arguments"], {"title": "Sample"})
-        self.assertEqual((await receive(ws))["type"], "response.done")
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 2, "status": "completed"})
         await send(ws, "conversation.item.create", item={
             "type": "function_call_output", "call_id": proposal["call_id"], "output": RESULTS[0]})
         self.assertEqual((await receive(ws))["type"], "response.created")
         self.assertGreater((await audible(ws))[0], 0)
 
-        assistant, *results = backend.requests[1]["messages"][-4:]
-        self.assertEqual([item["id"] for item in assistant["tool_calls"]], ["unknown", "broken", "valid"])
+        assistant, *errors = backend.requests[1]["messages"][-3:]
+        self.assertEqual([item["id"] for item in assistant["tool_calls"]], ["unknown", "broken"])
         self.assertEqual(json.loads(assistant["tool_calls"][1]["function"]["arguments"]),
-                         {"invalid_arguments": '{"title":'})
-        self.assertEqual(assistant["tool_calls"][2]["function"]["arguments"], '{"title":"Sample"}')
-        self.assertEqual([(item["role"], item["tool_call_id"]) for item in results],
-                         [("tool", "unknown"), ("tool", "broken"), ("tool", "valid")])
-        self.assertEqual([json.loads(item["content"])["error"] for item in results],
-                         ["no_such_function", "invalid_arguments", "declined"])
+                         {"invalid_arguments": broken})
+        self.assertEqual([(item["role"], item["tool_call_id"]) for item in errors],
+                         [("tool", "unknown"), ("tool", "broken")])
+        self.assertEqual([json.loads(item["content"])["error"] for item in errors],
+                         ["no_such_function", "invalid_arguments"])
+        assistant, result = backend.requests[2]["messages"][-2:]
+        self.assertEqual(assistant["tool_calls"], [fresh_call])
+        self.assertEqual(result, {"role": "tool", "tool_call_id": "valid", "content": RESULTS[0]})
         self.assertEqual(helper.spoken, ["I received the tool results."])
 
     async def test_rejected_calls_use_the_existing_round_limit(self):

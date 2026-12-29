@@ -173,6 +173,57 @@ fn a_pruned_complete_still_dates_the_chat_after_a_restart() {
     );
 }
 
+fn prune_all_messages(store: &Store, agent_id: &str) {
+    let policy = RetentionPolicy {
+        min_messages: 0,
+        ..Default::default()
+    };
+    while store
+        .prune_conversation_batch(agent_id, policy, "2026-12-14T12:00:00Z")
+        .unwrap()
+        .has_more
+    {}
+    assert_eq!(store.thread_item_count(agent_id).unwrap(), 0);
+}
+
+#[test]
+fn inbox_task_ask_answer_dates_the_chat_like_a_thread_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut record = run_record("run-1", None, NOW);
+    let agent_id = record.agents[0].id.clone();
+    let thread = &mut record.agents[0].thread;
+    thread.post_alert_answer("message-1", &[], "Tomorrow".into(), NOW);
+    assert_eq!(thread.last_message_at().as_deref(), Some(NOW));
+
+    thread.complete_for_user(NOW);
+    let answered = "2026-08-22T11:00:00Z";
+    thread.post_user_from_build("Your ask on #7 was answered by the user.", answered);
+    let ThreadItem::Message(notice) = thread.items.last_mut().unwrap() else {
+        panic!("expected the task answer notice");
+    };
+    notice.task_ask_answer = serde_json::from_value(serde_json::json!({
+        "id": "ask-1", "task_id": "task-7", "number": 7, "comment_id": "tc-1",
+        "question": "Which region?", "labels": [], "text": "Europe", "at": answered
+    }))
+    .unwrap();
+    for _ in 0..RESIDENT_CONVERSATION_TAIL + 1 {
+        thread.post_user_from_build("Your ask on #7 was dismissed.", "2026-08-23T11:00:00Z");
+    }
+    thread.read_unread("2026-08-23T12:00:00Z");
+    assert_eq!(thread.last_message_at().as_deref(), Some(answered));
+    store.save_run(&record).unwrap();
+    let check = |store: &Store| {
+        let reloaded = reload_run(store, "run-1");
+        let thread = &reloaded.agents[0].thread;
+        assert_eq!(thread.last_message_at().as_deref(), Some(answered));
+        assert_eq!(thread.completed_at(), None);
+    };
+    check(&store);
+    prune_all_messages(&store, &agent_id);
+    check(&store);
+}
+
 #[test]
 fn inbox_date_survives_buried_handoffs_pruning_and_restart() {
     use crate::thread::{AgentIdentity, MessageOutcome, NewPost};
@@ -199,16 +250,7 @@ fn inbox_date_survives_buried_handoffs_pruning_and_restart() {
         assert_eq!(thread.last_message_at().as_deref(), Some(NOW));
     };
     check(&store);
-    let policy = RetentionPolicy {
-        min_messages: 0,
-        ..Default::default()
-    };
-    while store
-        .prune_conversation_batch(&agent_id, policy, "2026-12-14T12:00:00Z")
-        .unwrap()
-        .has_more
-    {}
-    assert_eq!(store.thread_item_count(&agent_id).unwrap(), 0);
+    prune_all_messages(&store, &agent_id);
     drop(store);
     check(&Store::new(dir.path()).unwrap());
 }

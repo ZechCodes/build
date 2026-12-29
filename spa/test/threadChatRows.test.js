@@ -123,6 +123,68 @@ it("leaves earlier answers behind when an agent starts a fresh conversation with
   expect(keysOf([said(1, "agent", 10)], { place })).not.toContain("answer-earlier");
 });
 
+describe("answers to this agent's task asks", () => {
+  const place = { deviceId: "task-answers", projectId: "proj-1", agentId: "agent-1" };
+  const source = { kind: "task", task_id: "task-7", number: 7, comment_id: "tc-7" };
+  const question = "Which **region**?";
+  const answer = { id: "regions", ...source, question, labels: ["Europe & Asia"], text: "<img>\n\nAnswer: yes", at: at(2) };
+  const notice = {
+    from_build: true, from_task: { task_id: source.task_id, number: 7, title: "Setup" },
+    comment_sources: [{ task_id: source.task_id, comment_id: source.comment_id }],
+    body: `Your ask on #7 Setup was answered by the user.\n\nAsk: ${question}\n\nAnswer: Deploy overseas.\n\n${answer.text}\n\nThis does not reopen it.`,
+  };
+
+  it("keeps the saved reply between activity runs with no alert cache or duplicate instructions", () => {
+    const items = [tool(1, 1), said(2, "user", 3, { ...notice, task_ask_answer: answer }), tool(3, 4)];
+    const built = timelineEntries(items, "Claude", "thread-1", [], { place });
+    expect(built.userTicks).toEqual([]);
+    expect(built.entries.slice(1)).toHaveLength(3);
+    paint(items, { place });
+    const row = document.querySelector('[data-alert-answer="regions"]');
+    expect(row.querySelector(".chat-author").textContent).toBe("You answered");
+    expect(row.querySelector("a.reply-quote").hash).toBe("#/device/task-answers/project/proj-1/tasks/task-7#comment-tc-7");
+    expect(row.querySelector(".reply-excerpt").textContent).toBe("Which region?");
+    expect(row.querySelector("time").dateTime).toBe(at(2));
+    expect(row.querySelector(".alert-answer-option").textContent).toContain("Europe & Asia");
+    expect(row.querySelector(".alert-answer-text").textContent).toBe(answer.text);
+    expect(row.querySelector("img")).toBeNull();
+    expect(document.body.textContent).not.toMatch(/answered on|Deploy overseas|reopen it/);
+  });
+
+  it("uses the cached resolution for an older notice only in the raiser's chat", async () => {
+    const old = { ...place, deviceId: "old-answers" };
+    const ask = alertOf({ id: answer.id, source, text: question, state: "answered",
+      resolution: { at: at(2), by: { kind: "user" }, text: "Europe" } });
+    await cacheAlertSupport(old.deviceId);
+    await writeAlerts(old.deviceId, [ask]);
+    const items = [said(1, "agent", 0), said(2, "user", 3, notice)];
+    await vi.waitFor(() => {
+      paint(items, { place: old });
+      expect(document.querySelectorAll("[data-alert-answer]")).toHaveLength(1);
+    });
+    expect(document.body.textContent).not.toMatch(/answered on|Deploy overseas|reopen it/);
+    paint(items, { place: { ...old, agentId: "other" } });
+    expect(document.querySelector("[data-alert-answer]")).toBeNull();
+    expect(document.body.textContent).toContain("You answered on #7");
+  });
+
+  it("leaves agent answers, dismissals and another agent's asks as activity", async () => {
+    const other = { ...place, deviceId: "other-resolutions" };
+    const agent = { kind: "agent", agent_id: "other" };
+    const byUser = { at: at(2), by: { kind: "user" }, text: "Europe" };
+    await cacheAlertSupport(other.deviceId);
+    await writeAlerts(other.deviceId, [
+      alertOf({ source, state: "answered", resolution: { ...byUser, by: agent } }),
+      alertOf({ source, state: "cleared", resolution: byUser }),
+      alertOf({ source, state: "answered", resolution: byUser, raised_by: agent }),
+    ]);
+    const items = [said(1, "agent", 0), said(2, "user", 3, { ...notice, body: notice.body.replace("the user", "Atlas") })];
+    paint(items, { place: other });
+    expect(document.querySelector("[data-alert-answer]")).toBeNull();
+    expect(document.body.textContent).toContain("Atlas answered on #7");
+  });
+});
+
 describe("a speaker going on", () => {
   const continues = (rows) => rows.map((row) => row.classList.contains("thread-continues"));
 

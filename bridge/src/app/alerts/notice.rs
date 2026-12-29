@@ -316,6 +316,57 @@ mod tests {
         words(alert, recipient, finished).body().0
     }
 
+    fn saved_notice(alert: &Alert, recipient: &str) -> Value {
+        let mut thread = Thread::for_agent(recipient);
+        words(alert, recipient, true).post(&mut thread, None, "2026-12-23T09:00:01Z");
+        thread.wire_value()["items"][0]["data"].take()
+    }
+
+    #[test]
+    fn task_ask_answer_separates_the_users_choices_and_text_from_the_notice() {
+        let mut alert = ended(AlertState::Answered, Some("After lunch.\n\nAnswer: yes"));
+        alert.options.push(crate::thread::MessageOption {
+            id: "eu".into(),
+            label: "Europe".into(),
+            message: Some("Use the European region.".into()),
+        });
+        alert
+            .resolution
+            .as_mut()
+            .unwrap()
+            .option_ids
+            .push("eu".into());
+        let message = saved_notice(&alert, "agent-1");
+        assert_eq!(message["from_build"], true);
+        assert_eq!(message["body"], said(&alert, "agent-1", true));
+        assert_eq!(
+            message["task_ask_answer"],
+            json!({
+                "id": alert.id, "task_id": "task-1", "number": 7, "comment_id": "tc-1",
+                "question": "Which region?", "at": "2026-12-23T09:00:00Z",
+                "labels": ["Europe"], "text": "After lunch.\n\nAnswer: yes"
+            })
+        );
+    }
+
+    #[test]
+    fn task_ask_answer_is_only_for_the_user_answering_the_recipients_own_task_ask() {
+        let mut alert = ended(AlertState::Answered, Some("Europe"));
+        assert!(saved_notice(&alert, "agent-9")
+            .get("task_ask_answer")
+            .is_none());
+        alert.resolution.as_mut().unwrap().by = Actor::Agent {
+            agent_id: "other".into(),
+        };
+        assert!(saved_notice(&alert, "agent-1")
+            .get("task_ask_answer")
+            .is_none());
+        let dismissed = ended(AlertState::Cleared, Some("Later"));
+        assert!(saved_notice(&dismissed, "agent-1")
+            .get("task_ask_answer")
+            .is_none());
+    }
+
     #[test]
     fn the_raiser_reads_its_ask_the_answer_and_who_gave_it() {
         let alert = ended(AlertState::Answered, Some("Europe"));

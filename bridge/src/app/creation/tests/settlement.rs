@@ -339,6 +339,14 @@ fn durable_retention_preserves_actionable_git_stderr() {
             "Permission denied (publickey)",
         ),
         (
+            "Cloning into '/tmp/example'...\nHost key verification failed.\nfatal: Could not read from remote repository.",
+            "Host key verification failed",
+        ),
+        (
+            "Cloning into '/tmp/example'...\nfatal: could not read Password for 'https://example.invalid/repo.git': terminal prompts disabled",
+            "terminal prompts disabled",
+        ),
+        (
             "Cloning into '/tmp/example'...\nerror: cannot lock ref 'refs/heads/main'",
             "cannot lock ref",
         ),

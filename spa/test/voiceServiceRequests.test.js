@@ -92,4 +92,15 @@ describe("the service's turn receives only prior independent request evidence", 
     f.capture(false, 5);
     expect(f.turn(3).revision).toBe(2);
   });
+
+  it("keeps the sealed request pending while the microphone reopens", () => {
+    const f = fixture();
+    f.capture(true, 15);
+    f.requests.gate(false);
+    const pending = f.turn(1, { inputClosed: true });
+    f.requests.gate(true);
+    expect(pending.current()).toBe(true);
+    f.requests.missed(f.time());
+    expect(pending.current()).toBe(false);
+  });
 });

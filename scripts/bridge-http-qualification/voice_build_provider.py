@@ -150,6 +150,7 @@ class Permissions(Speech):
         self.voiced = 0
         self.context = False
         self.update = asyncio.Event()
+        self.voice_after_proposal = 0
 
     def set_gate(self, opened):
         assert type(opened) is bool and self.gate is not opened
@@ -170,6 +171,10 @@ class Permissions(Speech):
                     self.voiced += 1
                     if self.voiced == 10:
                         self.record("request_captured")
+                    if self.reply is not None:
+                        self.voice_after_proposal += 1
+                        if self.voice_after_proposal == 7:
+                            self.record("followup_captured")
             case "conversation.item.create":
                 item = event["item"]
                 assert item["type"] == "function_call_output"

@@ -4,6 +4,7 @@ import * as transport from "@build/secure-transport";
 // What the real bridge adds to its `session.hello` reply on a peer connection.
 // bridge/src/rtc/voice/tests.rs holds the bridge to it.
 import serviceContract from "../../fixtures/api/voice/services.json";
+import serviceVectors from "../../voice-service/vectors.json";
 import offered from "../../fixtures/api/voice/peer-greeting.json";
 import { definitions as tools } from "../../fixtures/api/voice/tools.json";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
@@ -103,6 +104,38 @@ it("puts the selected service in the sealed peer proof and reports binding refus
     await peer.say({ domain: "voice_end_v1", attempt, code: "destination_changed" });
     await expect(voice.ready).rejects.toThrow("destination_changed");
     expect(voice.onAudio).not.toHaveBeenCalled();
+  } finally { session.close(); }
+});
+
+it("carries the shared v1 tool trace and input boundary through the sealed peer channel", async () => {
+  const registry = serviceContract.greetings.peer_only;
+  const capabilities = [...new Set([...greeting.capabilities, ...registry.capabilities, "voice.service_options.v1"])];
+  const { session, peer, app } = await greeted({ ...greeting, capabilities });
+  const { binding, service_id: serviceId } = serviceContract.start.proof;
+  const { event: update } = serviceVectors.setups.tool_session[1];
+  const scopedTools = update.tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
+  const trace = serviceVectors.vectors.find(({ name }) => name === "reverse_results").steps;
+  const onVoiceTurn = vi.fn();
+  const onToolCall = vi.fn(() => ({ error: "declined" }));
+  const voice = start(session, { tools: scopedTools, selection: { serviceId, binding, adapter: "build" }, onVoiceTurn, onToolCall });
+  try {
+    peer.channel().open();
+    const { attempt } = await peer.waitFor("voice_begin_v1");
+    await peer.say({ domain: "voice_challenge_v1", attempt, ...CHALLENGE });
+    expect(await peer.waitFor("voice_proof_v1")).toMatchObject({ service_id: serviceId, binding, tools: scopedTools });
+    const say = (seq, frame) => peer.say({ domain: "voice_frame_v1", attempt, frame: JSON.stringify(voiceFrame(seq, frame)) });
+    await say(0, { kind: "session.created", features: update.features });
+    await voice.ready;
+    await say(1, { kind: "build.turn", turn: trace[2].event.turn, input_at: 960, input_closed: false, continues: false });
+    const { name, arguments: args, call_id } = trace[4].event;
+    await say(2, { kind: trace[4].event.type, response_id: "v1-1", call_id, name, arguments: args, remaining_ms: 12000 });
+    await vi.waitFor(() => expect(onToolCall).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: call_id })));
+    expect(onVoiceTurn).toHaveBeenCalledExactlyOnceWith({ turn: 1, inputAt: 960, inputClosed: false, continues: false });
+    await vi.waitFor(async () => expect((await peer.heard()).filter(({ payload }) => payload.domain === "voice_frame_v1")
+      .map(({ payload }) => JSON.parse(payload.frame))).toContainEqual(expect.objectContaining({
+      kind: trace[5].event.type, item: trace[5].event.item,
+    })));
+    expect(app.sent).toEqual([]);
   } finally { session.close(); }
 });
 

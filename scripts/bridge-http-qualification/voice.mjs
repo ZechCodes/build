@@ -357,6 +357,17 @@ async function finishPermissionRequest(session) {
   await stopFreesTheSession(session);
 }
 
+async function confirmByVoiceDoesNotApprove(preview, project) {
+  // The fixture recording supplies a second voiced span. Open the mic after
+  // the first span has passed so the next capture is a separate utterance.
+  await page.waitForTimeout(1600);
+  await page.locator('#voice-desktop [data-voice-action="mute"]').evaluate((button) => button.click());
+  await providerEvent("followup_captured", { session: 1 });
+  assert.equal(await preview.isVisible(), true);
+  assert.deepEqual(await project.titles(), []);
+  await page.locator('#voice-desktop [data-voice-action="mute"]').evaluate((button) => button.click());
+}
+
 async function buildPermissions() {
   const project = await testProject();
   const preview = page.locator(".voice-action-preview");
@@ -364,6 +375,7 @@ async function buildPermissions() {
     await permissionRequest(1, "ask");
     await preview.getByText("Permission case 1", { exact: true }).waitFor();
     assert.deepEqual(await project.titles(), []);
+    await confirmByVoiceDoesNotApprove(preview, project);
     await preview.getByRole("button", { name: "Cancel", exact: true }).click();
     await providerEvent("permission_result", { session: 1, error: "declined" });
     await finishPermissionRequest(1);
@@ -397,7 +409,8 @@ async function buildPermissions() {
     await preview.getByText("Permission case 5", { exact: true }).waitFor();
     await page.locator("#voice-permission-create").selectOption("never", { force: true });
     await preview.waitFor({ state: "detached" });
-    await providerEvent("permission_result", { session: 5, error: "stale" });
+    const edited = await providerEvent("permission_result", { session: 5 });
+    assert.ok(["stale", "cancelled", "denied"].includes(edited.error));
     await finishPermissionRequest(5);
 
     await permissionRequest(6, "ask");

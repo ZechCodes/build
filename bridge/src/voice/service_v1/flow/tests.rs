@@ -406,6 +406,66 @@ async fn a_service_approval_in_the_shared_trace_is_a_protocol_fault() {
 }
 
 #[tokio::test]
+async fn a_failed_binding_retirement_ends_a_live_preview_and_queued_proposal() {
+    let traces = Traces::load();
+    let mut line = open_tool_trace(&traces).await;
+    let events = traces.events("reverse_results");
+    let original = line.service.list("old", false).await.services[0]
+        .binding
+        .clone();
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+    line.gate(true, Some(1000)).await;
+    line.input(&events[1], 0, Some(1040)).await;
+    line.service_next().await;
+    line.gate(false, Some(1042)).await;
+    line.service_event(&events[2]).await;
+    line.app_next("build.turn").await;
+    propose(&mut line, &events[3]).await;
+    line.gate(true, Some(1044)).await;
+    line.service_event(&events[4]).await;
+    assert!(timeout(SHORT, line.app.next()).await.is_err());
+
+    let files = ["voice-bindings.json", "voice-bindings-v1.json"];
+    for file in files {
+        fs::set_permissions(
+            line.root.path().join(file),
+            fs::Permissions::from_mode(0o640),
+        )
+        .unwrap();
+    }
+    let registration = line.root.path().join("voice.d/speech.json");
+    let prior = fs::read(&registration).unwrap();
+    let mut replacement: Value = serde_json::from_slice(&prior).unwrap();
+    replacement["adapter"] = json!("edgeinstant");
+    fs::write(&registration, replacement.to_string()).unwrap();
+    let faulted = line.service.list("old", false).await;
+    assert!(faulted.registration_error && faulted.services.is_empty());
+    assert_eq!(line.app_next("error").await["code"], "destination_changed");
+    timeout(LIMIT, &mut line.task).await.unwrap().unwrap();
+    let last = timeout(LIMIT, line.provider.next()).await.unwrap();
+    assert!(!matches!(last, Some(Ok(Message::Text(_)))));
+    assert!(!line.service.is_busy());
+
+    fs::write(registration, prior).unwrap();
+    assert!(line.service.list("old", false).await.services.is_empty());
+    for file in files {
+        fs::set_permissions(
+            line.root.path().join(file),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    let restarted = VoiceService::load(line.root.path())
+        .list("fresh", false)
+        .await;
+    assert_eq!(restarted.services[0].binding, original);
+    let retried = line.service.list("old", false).await;
+    assert!(!retried.registration_error);
+    assert_ne!(retried.services[0].binding, original);
+}
+
+#[tokio::test]
 async fn a_proposal_waits_for_the_next_input_and_lost_input_cannot_admit_it() {
     let traces = Traces::load();
     let mut line = open_tool_trace(&traces).await;

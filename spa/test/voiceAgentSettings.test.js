@@ -44,6 +44,29 @@ it("persists settings per account, merges concurrent edits and fences an account
   expect(await readVoiceSettings(signIn(A))).toMatchObject({ enabled: true, provider });
 });
 
+it("restores Always only for the same account, device, service and binding", async () => {
+  const account = signIn(A);
+  const service = { deviceId: "fixture-device", model: "Fixture voice", serviceId: "studio",
+    binding: "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8" };
+  const select = (choice) => saveVoiceSettings(account, { provider: choice, selectService: true });
+  await select(service);
+  await saveVoiceSettings(account, { target: service, enabled: true, permissions: { create: "always" } });
+  const variants = [
+    { ...service, deviceId: "another-device" },
+    { ...service, serviceId: "another-service" },
+    { ...service, binding: "7a76a042-db11-4da6-8f01-171a29b7af44" },
+  ];
+  for (const choice of variants) {
+    await select(choice);
+    expect(await readVoiceSettings(account)).toMatchObject({ enabled: false, permissions: { create: "ask" } });
+  }
+  await select({ ...service, model: "Renamed fixture" });
+  expect(await readVoiceSettings(account)).toMatchObject({ enabled: false, permissions: { create: "always" } });
+  const other = signIn(B);
+  await saveVoiceSettings(other, { provider: service, selectService: true });
+  expect(await readVoiceSettings(other)).toMatchObject({ enabled: false, permissions: { create: "ask" } });
+});
+
 it("speaks every kind of update until one is turned off, and keeps each choice", async () => {
   const account = signIn(A);
   const spoken = { decision: "spoken", blocker: "spoken", review: "spoken", finished: "spoken" };

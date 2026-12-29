@@ -77,7 +77,7 @@ export function createServiceRequests({ now = () => performance.now(), invalidat
       confirmed = { speech, generation, revision: policyRevision() };
       loss = null;
     }
-    turn = { number, generation, evidence, received: receipts.has(inputAt), lost: loss !== null,
+    turn = { number, generation, evidence, received: receipts.has(inputAt), lost: loss !== null, sealed: boundary.inputClosed,
       revision: evidence ? confirmed.revision : policyRevision() };
   }
 
@@ -88,7 +88,7 @@ export function createServiceRequests({ now = () => performance.now(), invalidat
   function inspect(responseId, unheard) {
     const pinned = turn;
     const samePolicy = () => pinned?.revision !== null && pinned?.revision === policyRevision();
-    const current = () => pinned?.generation === generation && !held && coverageCurrent() && samePolicy();
+    const current = () => pinned?.generation === generation && !held && coverageCurrent(pinned) && samePolicy();
     if (pinned && responseId === `v1-${pinned.number}`) return boundRequest(pinned, current, samePolicy, unheard);
     return { error: loss !== null || pinned?.lost ? "part_not_heard" : "user_must_ask" };
   }
@@ -99,8 +99,8 @@ export function createServiceRequests({ now = () => performance.now(), invalidat
     return { revision: pinned.revision, error: loss !== null || pinned.lost ? "part_not_heard" : "user_must_ask" };
   }
 
-  function coverageCurrent() {
-    return !open || last !== null && now() - last <= GAP_MS;
+  function coverageCurrent(pinned) {
+    return pinned.sealed || !open || last !== null && now() - last <= GAP_MS;
   }
 
   return {

@@ -2,9 +2,7 @@
 
 use crate::voice::{send_retirements, ToolResult, Withdrawn, TOOL_WORK_BUDGET_MS};
 
-use super::{
-    ClientFrame, Failure, Instant, Peer, ServerFrame, Session, Speech, ToolCall, VoiceSocket,
-};
+use super::{ClientFrame, Failure, Peer, ServerFrame, Session, Speech, ToolCall, VoiceSocket};
 
 impl Speech {
     pub(super) async fn options<S: VoiceSocket, F: Fn() -> bool>(

@@ -9,6 +9,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot, Semaphore};
 use tokio::task::JoinHandle;
+use tokio::time::{timeout_at, Instant};
 
 use super::{dialogs, events, mcp::StartupNotices, Error};
 
@@ -142,15 +143,22 @@ impl Requests {
             state: &self.pending,
             id,
         };
-        tokio::time::timeout(CALL_TIMEOUT, async {
-            self.tx
-                .send(line)
+        let deadline = Instant::now() + CALL_TIMEOUT;
+        timeout_at(deadline, self.tx.send(line))
+            .await
+            .map_err(|_| Carrier(Error::TimedOut))?
+            .map_err(|_| Carrier(Error::Exited))?;
+
+        // Compact replies only after the model work finishes. The worker
+        // drains events and can drop this wait on Stop or close.
+        let response = if command == "compact" {
+            wait.await
+        } else {
+            timeout_at(deadline, wait)
                 .await
-                .map_err(|_| Carrier(Error::Exited))?;
-            wait.await.map_err(|_| Carrier(Error::Exited))?
-        })
-        .await
-        .map_err(|_| Carrier(Error::TimedOut))?
+                .map_err(|_| Carrier(Error::TimedOut))?
+        };
+        response.map_err(|_| Carrier(Error::Exited))?
     }
 }
 

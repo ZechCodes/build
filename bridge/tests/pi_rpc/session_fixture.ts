@@ -1,6 +1,7 @@
 // Test-only startup confirmation and a native follow-up that Stop must clear.
-import { renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 export default function (pi) {
   const mark = (name, value) => {
@@ -27,8 +28,9 @@ export default function (pi) {
     }
   });
 
-  pi.on("session_before_compact", ({ customInstructions, preparation }) => {
+  pi.on("session_before_compact", async ({ customInstructions, preparation, signal }) => {
     if (customInstructions === "fixture compaction focus") {
+      await delay(12_000, undefined, { signal });
       return {
         compaction: {
           summary: "Pi fixture durable compaction summary",
@@ -36,6 +38,18 @@ export default function (pi) {
           tokensBefore: preparation.tokensBefore,
         },
       };
+    }
+    if (customInstructions === "fixture compaction to stop") {
+      const trace = join(process.env.HOME, "compaction-stop");
+      appendFileSync(trace, "started\n");
+      try {
+        await delay(30_000, undefined, { signal });
+      } catch (error) {
+        if (error?.name !== "AbortError") throw error;
+        appendFileSync(trace, "aborted\n");
+        return { cancel: true };
+      }
+      throw new Error("Fixture compaction was never aborted");
     }
   });
 

@@ -36,6 +36,8 @@ const RESET: u64 = 2_051_222_400;
 const RESUMED_CHOICE: &str = "Pi fixture resumed the chosen thinking level";
 const COMPACTED: &str = "Pi fixture continued after compaction";
 const COMPACT_SUMMARY: &str = "Pi fixture durable compaction summary";
+const STOP_COMPACT_ID: &str = "op-pi-fixture-stop-compact";
+const STOP_COMPACT: &str = "/compact fixture compaction to stop";
 const CHILD_PROMPT: &str = "Pi fixture owner-scoped child turn";
 const MCP_REPLY: &str = "Pi fixture replied through scoped Build MCP.";
 const STREAMED: &str = "Pi fixture streamed and settled.";
@@ -184,7 +186,9 @@ fn native_sessions(root: &Path, exe: &Path) {
     resume_turn(&bridge, &provider, root, owner, &agent, &session);
     eprintln!("Pi fixture: model rejection and explicit switch");
     recover_model(&bridge, &provider, owner, &agent);
-    eprintln!("Pi fixture: manual compaction and provider auth");
+    eprintln!("Pi fixture: Stop during pending compaction");
+    stop_compaction(&bridge, root, owner, &agent, &session);
+    eprintln!("Pi fixture: slow manual compaction preserves the session");
     compact_turn(&bridge, &provider, owner, &agent, &session);
     auth_error(&bridge, &provider, owner, &agent);
     eprintln!("Pi fixture: coordinator, child and workspace scopes");
@@ -619,21 +623,23 @@ fn recover_model(bridge: &Bridge, provider: &Provider, owner: &str, agent: &str)
 }
 
 fn compact_turn(bridge: &Bridge, provider: &Provider, owner: &str, agent: &str, session: &Path) {
+    const OPERATION: &str = "op-pi-fixture-compact";
     post_prompt(
         bridge,
         owner,
         agent,
-        "op-pi-fixture-compact",
+        OPERATION,
         "/compact fixture compaction focus",
     );
     wait_until(
         "Pi did not persist the requested compaction",
-        || std::fs::read_to_string(session).unwrap(),
-        |text| {
-            text.lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .any(|entry| entry["type"] == "compaction" && entry["summary"] == COMPACT_SUMMARY)
-        },
+        || compaction_summaries(session),
+        |summaries| !summaries.is_empty(),
+    );
+    wait_until(
+        "Pi did not confirm compaction",
+        || page(bridge, owner, agent),
+        |page| seen(page, OPERATION),
     );
     wait_idle(bridge, owner, agent, MODEL, "high");
     prompt_replied(
@@ -645,6 +651,44 @@ fn compact_turn(bridge: &Bridge, provider: &Provider, owner: &str, agent: &str, 
     );
     wait_idle(bridge, owner, agent, MODEL, "high");
     assert!(provider.first(COMPACTED).summary);
+    assert_eq!(compaction_summaries(session), [COMPACT_SUMMARY]);
+}
+
+fn stop_compaction(bridge: &Bridge, root: &Path, owner: &str, agent: &str, session: &Path) {
+    post_prompt(bridge, owner, agent, STOP_COMPACT_ID, STOP_COMPACT);
+    let trace = root.join("compaction-stop");
+    wait_until(
+        "Pi never started the stoppable compaction",
+        || std::fs::read_to_string(&trace).ok(),
+        |text| text.as_deref() == Some("started\n"),
+    );
+    let state = digest(bridge, owner, agent);
+    assert_eq!(state["turn_open"], true);
+    let stopped = bridge.ok(
+        "agent.interrupt",
+        json!({
+            "entity_id":owner, "agent_id":agent, "conversation_id":state["conversation_id"]
+        }),
+    );
+    assert_eq!(stopped["interrupted"], true);
+    wait_until(
+        "Pi did not cancel the pending compaction",
+        || std::fs::read_to_string(&trace).ok(),
+        |text| text.as_deref() == Some("started\naborted\n"),
+    );
+    wait_idle(bridge, owner, agent, MODEL, "high");
+    assert!(!seen(&page(bridge, owner, agent), STOP_COMPACT_ID));
+    assert!(compaction_summaries(session).is_empty());
+}
+
+fn compaction_summaries(session: &Path) -> Vec<String> {
+    std::fs::read_to_string(session)
+        .unwrap()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "compaction")
+        .map(|entry| entry["summary"].as_str().unwrap().to_owned())
+        .collect()
 }
 
 fn resume_choice(
@@ -656,6 +700,7 @@ fn resume_choice(
     session: &Path,
 ) {
     let bridge = Bridge::boot_native(root, exe.to_path_buf());
+    post_prompt(&bridge, owner, agent, STOP_COMPACT_ID, STOP_COMPACT);
     prompt_replied(
         &bridge,
         owner,
@@ -670,6 +715,12 @@ fn resume_choice(
     assert_eq!(observed.effort.as_deref(), Some("high"));
     assert!(observed.summary);
     assert_eq!(exact_session(root, agent), session);
+    assert_eq!(compaction_summaries(session), [COMPACT_SUMMARY]);
+    assert_eq!(
+        std::fs::read_to_string(root.join("compaction-stop")).unwrap(),
+        "started\naborted\n"
+    );
+    assert!(!seen(&page(&bridge, owner, agent), STOP_COMPACT_ID));
     shutdown_bridge(bridge, root);
 }
 

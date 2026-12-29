@@ -268,6 +268,36 @@ fn project_deletion_admission_is_sql_free_with_and_without_fences() {
 }
 
 #[test]
+fn alert_admission_fails_closed_on_missing_project_context() {
+    let root = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(root.path());
+    let task = filed(&mut app, &project, "Missing ownership");
+    let alert =
+        super::project_archive::alert_on(&app, &app.project(&project).unwrap().project_key, &task);
+    let store = app.store.as_ref().unwrap().clone();
+    store
+        .writer()
+        .durable_transaction_with_barrier(
+            |tx| {
+                tx.execute("UPDATE alerts SET context='{}' WHERE id=?1", [&alert])?;
+                Ok::<_, crate::store::StoreError>(())
+            },
+            |_, _| Ok(()),
+        )
+        .unwrap();
+
+    let shared = AppMutex::new(app);
+    let app = shared.lock().unwrap();
+    let before = store.alert_row_queries();
+    for method in ["alerts.answer", "alerts.clear"] {
+        assert!(app
+            .guard_archived_rpc(method, &json!({"alert_id":alert}))
+            .is_err());
+    }
+    assert_eq!(store.alert_row_queries(), before);
+}
+
+#[test]
 fn project_deletion_gate_releases_config_slot_after_claim_loss() {
     let root = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(root.path());

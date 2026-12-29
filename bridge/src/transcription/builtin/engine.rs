@@ -306,6 +306,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn words_in_the_quiet_opening_cannot_hide_missed_speech() {
+        let recording = [vec![0; 2 * SECOND], sound(3)].concat();
+        let body = [line("Opening.", 2), line("   ", 0)].join("\n");
+        assert_eq!(
+            transcribed(&body, &recording).await,
+            Err(TranscribeError::SpeechMissed)
+        );
+    }
+
+    #[tokio::test]
+    async fn words_on_retry_cannot_hide_an_empty_answer_to_earlier_speech() {
+        // Spaced syllables do not trigger the sustained rise used for the cut.
+        let syllable = [sound(1)[..SECOND / 10].to_vec(), vec![0; SECOND / 2]].concat();
+        let recording = [syllable.repeat(6), sound(3)].concat();
+        let parts = at_likely_starts(&recording);
+        assert_eq!(parts.len(), 2);
+        assert!(Ear::tuned_to(&recording).hears_speech(parts[0]));
+        let retry = [line("", 0), line("Last.", 2)].join("; ");
+        let body = on_second_thought(&line("", 0), &retry);
+        assert_eq!(
+            transcribed(&body, &recording).await,
+            Err(TranscribeError::SpeechMissed)
+        );
+    }
+
+    #[tokio::test]
     async fn speech_the_engine_missed_is_tried_again_from_its_likely_start() {
         let parts = [line("", 0), line("Second try.", 3)].join("; ");
         let body = on_second_thought(&line("", 0), &parts);

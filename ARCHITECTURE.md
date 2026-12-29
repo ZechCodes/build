@@ -2142,8 +2142,8 @@ chat or the project thread), `workspace_area` (the page by the name the user see
 what it belongs to, and the open file, commit or revision) and `in_front`: a
 phone shows one of the two, and the other is `open_behind`. A new route needs a
 row in its `PAGES` table. When the user goes elsewhere before the answer is given,
-`screenLookup.js` looks again, at most three times, where any other call ends as
-`stale`. `screenQuestions.js` lists the open asks drawn there as
+`screenLookup.js` looks again, at most three times in all, where any other call is
+refused. `screenQuestions.js` lists the open asks drawn there as
 `questions_on_screen`: at most five, newest first. Only what the user can see
 counts: the card the alert panel shows while it is unfolded, a message or comment
 in view, a row under Needs you, and a sub-task's question in its parent's strip.

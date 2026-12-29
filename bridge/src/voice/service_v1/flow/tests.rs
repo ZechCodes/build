@@ -702,6 +702,17 @@ async fn input_loss_is_pinned_to_the_request_and_its_continuation() {
     );
     line.gate(false, Some(1245)).await;
     request_call(&mut line, &events[3], 4, true, false).await;
+
+    // The silent press with a gap is over. The next press delivers a clean request.
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    line.gate(true, Some(1246)).await;
+    line.input(&sound, 5760, Some(1286)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1287)).await;
+    request_call(&mut line, &events[3], 5, false, false).await;
     line.stop().await;
 }
 

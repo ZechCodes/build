@@ -15,22 +15,23 @@ afterAll(async () => { await session?.close(); });
 const PROJECT_KINDS = ["project", "projectTask"];
 
 /** The seed paints a bare checkout; stand up the surface's own faces. */
-async function mountHeader(page, basePath, { kind, active = "files", longNames = true, theme = "light", layout = "workspace" }) {
+async function mountHeader(page, basePath, { kind, active = "files", longNames = true, theme = "light", layout = "workspace", pages = [] }) {
   await mountNavigationBreadcrumbs(page, basePath, { kind, longNames, theme, layout });
-  await page.evaluate(({ project, active }) => {
+  await page.evaluate(({ project, active, pages }) => {
     const { paintDirectoryRail, paintFaceCount, PROJECT_TABS, WORKSPACE_TABS } = window.__layoutModules.directoryRail;
     const host = document.querySelector("#dir-rail");
+    const extra = pages.map(label => ({ id: "page:" + label, label, icon: PROJECT_TABS[2].icon }));
     window.__selected = [];
     const paint = (face) => {
       paintDirectoryRail(host, {
-        tabs: project ? PROJECT_TABS : WORKSPACE_TABS, active: face, sidebar: face !== "tasks",
+        tabs: project ? [...PROJECT_TABS, ...extra] : WORKSPACE_TABS, active: face, sidebar: ["files", "changes"].includes(face),
         settings: { onOpen: () => window.__selected.push("settings"), label: project ? "Project settings" : "Workspace settings" },
         onSelect: (next) => { window.__selected.push(next); paint(next); },
       });
       paintFaceCount(host.querySelector("[data-tab=tasks]"), 12);
     };
     paint(active);
-  }, { project: PROJECT_KINDS.includes(kind), active });
+  }, { project: PROJECT_KINDS.includes(kind), active, pages });
 }
 
 /** What stands in the header, left to right, and whether any of it is cut. */
@@ -208,18 +209,114 @@ for (const { width, head } of AGENTS_WIDTHS) for (const longNames of [false, tru
   }, 30_000);
 }
 
+for (const active of ["tasks", "files"]) {
+  it(`fits the labelled Tasks tab to its badge with ${active} selected and reduced motion`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await mountHeader(page, basePath, { kind: "project", active });
+      for (const [unread, face, asks = 0] of [[0, ""], [4, "4"], [12, "12"], [120, "99+"], [120, "?99+", 1], [0, ""]]) {
+        const spacing = await page.locator("[data-tab=tasks]").evaluate(async (tab, { unread, asks }) => {
+          window.__layoutModules.directoryRail.paintFaceCount(tab, unread, { asks, updates: 0 });
+          await Promise.resolve();
+          const box = selector => tab.querySelector(selector).getBoundingClientRect();
+          const icon = box("svg"), label = box(".dirtab-label"), badge = box(".dirtab-count");
+          const { left, right } = tab.getBoundingClientRect();
+          const padding = parseFloat(getComputedStyle(tab.nextElementSibling).paddingRight);
+          return {
+            face: tab.querySelector(".dirtab-count").textContent,
+            start: icon.left - left - padding, end: right - (badge.width ? badge.right : label.right) - padding,
+            gap: badge.width ? badge.left - label.right : label.left - icon.right,
+            moving: tab.getAnimations({ subtree: true }).length,
+          };
+        }, { unread, asks });
+        expect(spacing).toEqual({ face, start: 0, end: 0, gap: 6, moving: 0 });
+      }
+    }, { width: 1280, height: 740 });
+  });
+}
+
+it("glides the Tasks tab and its neighbour through badge arrival, growth and removal", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await mountHeader(page, basePath, { kind: "workspace" });
+    await page.addStyleTag({ content: ":root { --motion-panel:1000ms; --motion-ease:linear }" });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    for (const count of [0, 1, 25, 120]) {
+      const [before, start, middle, end] = await page.locator("[data-tab=tasks]").evaluate(async (tab, unread) => {
+        const measure = () => [tab.getBoundingClientRect().width, tab.previousElementSibling.getBoundingClientRect().left];
+        const before = measure();
+        window.__layoutModules.directoryRail.paintFaceCount(tab, unread);
+        await Promise.resolve();
+        const animations = tab.getAnimations({ subtree: true });
+        const seek = time => {
+          for (const animation of animations) { animation.pause(); animation.currentTime = time; }
+          return measure();
+        };
+        const start = seek(0), middle = seek(500);
+        for (const animation of animations) animation.finish();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        return [before, start, middle, measure()];
+      }, count);
+      start.forEach((value, i) => expect(value).toBeCloseTo(before[i], 1));
+      expect(end[0]).not.toBe(before[0]);
+      expect(end[1]).not.toBe(before[1]);
+      middle.forEach((value, i) => expect(value).toBeCloseTo((before[i] + end[i]) / 2, 0));
+    }
+  }, { width: 1280, height: 740 });
+});
+
+it("keeps the widest badge and scrolling page tabs clear of the toolbar from a 760px head", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountHeader(page, basePath, { kind: "project", pages: ["Assets", "Calendar", "Notes", "Schedule"] });
+    await page.locator("[data-tab=tasks]").evaluate(tab =>
+      window.__layoutModules.directoryRail.paintFaceCount(tab, 120, { asks: 1, updates: 0 }));
+    for (const width of [760, 850, 1024, 1280]) {
+      await page.setViewportSize({ width: width + 20, height: 740 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const row = await page.locator("#view-head").evaluate(head => {
+        const box = selector => head.querySelector(selector).getBoundingClientRect();
+        const strip = box(".dirtabs");
+        return {
+          width: head.clientWidth, spill: head.scrollWidth - head.clientWidth,
+          clear: box("#toolbar [data-select=agents]").right <= strip.left && strip.right <= box(".dirsettings").left,
+          visible: box("[data-tab=tasks] .dirtab-label").width > 0 && box("[data-tab=tasks] .dirtab-count").right <= strip.right,
+        };
+      });
+      expect(row).toEqual({ width, spill: 0, clear: true, visible: true });
+    }
+  }, { width: 1440, height: 740 });
+});
+
+it.each([[760, "Schedule"], [800, "Calendar"]])("keeps the selected page visible at %ipx and lets the reader scroll back to Tasks", async (width, active) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountHeader(page, basePath, { kind: "project", pages: ["Assets", "Calendar", "Notes", "Schedule"], active: "page:" + active });
+    const strip = page.locator(".dirtabs");
+    const clipped = (count) => strip.evaluate(async (row, unread) => {
+      window.__layoutModules.directoryRail.paintFaceCount(row.querySelector("[data-tab=tasks]"), unread, { asks: 1, updates: 0 });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return row.querySelector(".active").getBoundingClientRect().right - row.getBoundingClientRect().right;
+    }, count);
+    expect(await clipped(120)).toBeLessThan(1);
+    await strip.evaluate(row => { row.scrollLeft = 0; });
+    await clipped(1);
+    expect(await strip.evaluate(row => row.scrollLeft)).toBe(0);
+  }, { width: width + 20, height: 740 });
+});
+
 // 1024 shows words, 600 icons alone, 390 the trigger and, opened, its menu.
 for (const width of [1024, 600, 390, 320]) {
   it(`keeps a count clear of the word and the caret beside it at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountHeader(page, basePath, { kind: "workspace" });
       await page.emulateMedia({ reducedMotion: "reduce" });
-      const labels = () => page.locator(".dirtab-label:visible").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().left));
-      const before = await labels();
+      const positions = () => page.locator("#dir-rail button:visible").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left));
+      const before = await positions();
       await page.evaluate(() => {
         window.__layoutModules.directoryRail.paintFaceCount(document.querySelector("[data-tab=tasks]"), 1250, { asks: 1, updates: 0 });
       });
-      expect(await labels()).toEqual(before);
+      if (width < 1024) expect(await positions()).toEqual(before);
       expect(await page.locator("[data-tab=tasks] .dirtab-count").textContent()).toBe("?99+");
       if (width < 560) await page.locator("[data-rail-menu]").tap();
       const covered = await page.evaluate(() => [...document.querySelectorAll("#dir-rail .dirtab-count")]

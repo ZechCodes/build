@@ -209,7 +209,10 @@ export function paintDirectoryRail(host, { tabs = DIRECTORY_TABS, active, onSele
   wireRailMenu(host);
   if (sidebar) wireSidebarToggle(host, storage);
   returnKeyboard(host, keyboardCell);
-  host.querySelector(".dirtabs .active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  // The caller paints the Tasks count immediately after the tabs. Include
+  // its width when scrolling the selected page into view on a fresh rail.
+  const selected = host.querySelector(".dirtabs .active");
+  if (selected) queueMicrotask(() => selected.scrollIntoView?.({ block: "nearest", inline: "nearest" }));
   wireSettings(host, settings);
   wireFaces(host, onSelect);
 }

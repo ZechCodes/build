@@ -96,6 +96,10 @@ impl Line {
     }
 
     async fn with_options(features: Value, tools: ToolDefinitions) -> Self {
+        Self::with_consent(features, tools, false).await
+    }
+
+    async fn with_consent(features: Value, tools: ToolDefinitions, consent: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("voice.d");
         fs::create_dir(&directory).unwrap();
@@ -121,7 +125,7 @@ impl Line {
         let task = tokio::spawn(async move {
             let mut page = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
             owner
-                .run_selected(&mut page, permit, tools, selected, || true)
+                .run_selected_debug(&mut page, permit, tools, (selected, consent), || true)
                 .await;
         });
         let provider = timeout(LIMIT, admit(listener, &address.to_string(), features))
@@ -293,8 +297,13 @@ fn app_definitions(update: &Value) -> ToolDefinitions {
 }
 
 async fn open_tool_trace(traces: &Traces) -> Line {
+    tool_trace(traces, false).await
+}
+
+async fn tool_trace(traces: &Traces, consent: bool) -> Line {
     let [offer, update, _echo] = <[Value; 3]>::try_from(traces.setup("tool_session")).unwrap();
-    let mut line = Line::with_options(offer["features"].clone(), app_definitions(&update)).await;
+    let mut line =
+        Line::with_consent(offer["features"].clone(), app_definitions(&update), consent).await;
     line.offer(&offer, &update).await;
     let ready = line.echo(update).await;
     assert_eq!(ready["features"], json!(["tools"]));
@@ -324,6 +333,134 @@ async fn open_proposal_turn(traces: &Traces, events: &[Value]) -> Line {
     line.service_event(&events[2]).await;
     line.app_next("build.turn").await;
     line
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod debug_attribution {
+    use super::*;
+
+    enum GateClose {
+        BeforeReply,
+        DuringReply,
+        ReopenedWithoutInput,
+        ReopenedWithInput,
+        Damaged,
+    }
+
+    async fn call_log(line: &mut Line, events: &[Value]) -> Vec<Value> {
+        propose(line, &events[4]).await;
+        settle(line, &events[5]).await;
+        let directory = crate::voice::debug_log::DIRECTORY;
+        let log = line.root.path().join(directory).join("voice.jsonl");
+        timeout(LIMIT, async {
+            loop {
+                let records: Vec<Value> = fs::read_to_string(&log)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| serde_json::from_str(line).ok())
+                    .collect();
+                if let Some(result) = records
+                    .iter()
+                    .find(|line| line["event"] == "tool_result" && line["call"] == 1)
+                {
+                    let session = result["session_id"].clone();
+                    return records
+                        .into_iter()
+                        .filter(|line| line["session_id"] == session && line["call"] == 1)
+                        .collect();
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the writer persisted the matching tool result before logging ended")
+    }
+
+    #[tokio::test]
+    async fn a_closed_gate_retains_only_arguments_attributed_to_an_undamaged_request() {
+        use GateClose::*;
+
+        let traces = Traces::load();
+        let events = traces.events("reverse_results");
+        let sound = json!({"audio":STANDARD.encode(3000i16.to_le_bytes().repeat(BLOCK_SAMPLES))});
+        let silence = json!({"audio":STANDARD.encode([0u8; BLOCK_SAMPLES * 2])});
+        for case in [
+            BeforeReply,
+            DuringReply,
+            ReopenedWithoutInput,
+            ReopenedWithInput,
+            Damaged,
+        ] {
+            let mut line = tool_trace(&traces, true).await;
+            line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+                .await;
+            line.gate(true, Some(1000)).await;
+            let first_audio = if matches!(case, ReopenedWithInput) {
+                &silence
+            } else {
+                &sound
+            };
+            line.input(first_audio, 0, Some(1040)).await;
+            assert_eq!(line.service_next().await["audio"], first_audio["audio"]);
+            let mut close_at = 1041;
+            match case {
+                DuringReply => {
+                    line.service_event(&events[2]).await;
+                    assert_eq!(line.app_next("build.turn").await["input_closed"], false);
+                    // A consecutive block confirms the active request's input
+                    // boundary. The following gap belongs to pending input.
+                    line.input(&silence, BLOCK_SAMPLES as u64, Some(1080)).await;
+                    assert_eq!(line.service_next().await["audio"], silence["audio"]);
+                    line.input(&silence, (3 * BLOCK_SAMPLES) as u64, Some(1160))
+                        .await;
+                    assert_eq!(line.app_next("build.input_loss").await["at"], 1160);
+                    assert_eq!(line.service_next().await["type"], "input.gap");
+                    assert_eq!(line.service_next().await["audio"], silence["audio"]);
+                    close_at = 1161;
+                }
+                ReopenedWithoutInput => {
+                    line.gate(false, Some(close_at)).await;
+                    line.gate(true, Some(1042)).await;
+                    close_at = 1043;
+                }
+                ReopenedWithInput => {
+                    line.gate(false, Some(close_at)).await;
+                    line.gate(true, Some(1042)).await;
+                    line.input(&sound, BLOCK_SAMPLES as u64, Some(1082)).await;
+                    assert_eq!(line.service_next().await["audio"], sound["audio"]);
+                    close_at = 1083;
+                }
+                Damaged => {
+                    line.input(&sound, (2 * BLOCK_SAMPLES) as u64, Some(1120))
+                        .await;
+                    assert_eq!(line.app_next("build.input_loss").await["at"], 1120);
+                    assert_eq!(line.service_next().await["type"], "input.gap");
+                    assert_eq!(line.service_next().await["audio"], sound["audio"]);
+                    close_at = 1121;
+                }
+                BeforeReply => {}
+            }
+            line.gate(false, Some(close_at)).await;
+            if !matches!(case, DuringReply) {
+                line.service_event(&events[2]).await;
+                assert_eq!(line.app_next("build.turn").await["input_closed"], true);
+            }
+            let records = call_log(&mut line, &events).await;
+            assert!(records.iter().any(|line| line["event"] == "tool_call"));
+            let arguments = records
+                .iter()
+                .find(|line| line["event"] == "tool_arguments");
+            if matches!(case, BeforeReply | DuringReply) {
+                assert_eq!(
+                    arguments.expect("the pre-close request kept its argument")["arguments"],
+                    json!({"text":"Sample message."})
+                );
+            } else {
+                assert!(arguments.is_none(), "unattributed input supplied arguments");
+            }
+            line.stop().await;
+        }
+    }
 }
 
 async fn proposal_fault(line: &mut Line) -> Message {

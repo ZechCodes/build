@@ -3,7 +3,7 @@ import { BUILD_VOICE_ADAPTER } from "../../core/voiceAgent/serviceIdentity.js";
 export const voiceDebugPanel = (writeStatus) => `
   <section class="panel">
     <h2>Private voice logs</h2>
-    <p id="voice-agent-debug-warning" class="settings-intro">Build saves tool names, brief outcomes, permission decisions and session events on the bridge device. The logs may include words you dictated in tool arguments when Build can tie them to an open microphone. Text reported by supported voice services, such as what they heard and said, may be saved in their own logs. Secrets in unusual formats may be saved. Anyone who can access the bridge’s operating-system account may read the logs on that device.</p>
+    <p id="voice-agent-debug-warning" class="settings-intro">Build saves tool names, brief outcomes, permission decisions and session events on the bridge device. The logs may include words you dictated in tool arguments. Mute stops microphone input. Tool details for a request you finished saying before muting may be saved afterward if Build can tie them to that request. Text reported by supported voice services, such as what they heard and said, may be saved in their own logs, including a later reply to that request. Secrets in unusual formats may be saved. Anyone who can access the bridge’s operating-system account may read the logs on that device.</p>
     <label class="voice-settings-toggle">
       <input id="voice-agent-local-debug" type="checkbox" aria-describedby="voice-agent-debug-warning voice-agent-debug-effect voice-agent-debug-service voice-agent-local-debug-status"> Save private voice logs
     </label>

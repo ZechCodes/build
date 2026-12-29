@@ -357,13 +357,6 @@ impl<'a, S: VoiceSocket, F: Fn() -> bool> Peer<'a, S, F> {
         }
     }
 
-    fn exclude_map(&mut self, map: &StartingMap) -> Result<(), Failure> {
-        if let Some(debug) = self.debug() {
-            debug.exclude_json(&map.json()?);
-        }
-        Ok(())
-    }
-
     async fn send(&mut self, frame: ServerFrame<'_>) -> Result<(), Failure> {
         let bytes = self.wire.serialize(frame)?;
         self.send_message(Message::Binary(bytes)).await?;
@@ -396,9 +389,6 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
 ) -> Result<(), Failure> {
     peer.check()?;
     if selection.adapter == config::Adapter::Build {
-        if let Some(debug) = peer.debug() {
-            debug.exclude(&Value::Array(tools.provider_schema()));
-        }
         return service_v1::flow::run(peer, registry, selection, tools).await;
     }
     let started = std::time::Instant::now();
@@ -463,7 +453,6 @@ async fn describe<S: VoiceSocket, F: Fn() -> bool>(
         return Err(Failure::Protocol);
     }
     peer.check()?;
-    peer.exclude_map(map)?;
     input.describe(map).await?;
     Ok(())
 }
@@ -750,9 +739,6 @@ impl Flow {
         }
         peer.check()?;
         provider.announced();
-        if let Some(debug) = peer.debug() {
-            debug.exclude(&Value::String(line.text().into()));
-        }
         input.announce(line).await?;
         Ok(())
     }

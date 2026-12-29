@@ -81,7 +81,7 @@ fn proposal(turn: u64, title: &str, body: &str) -> ToolCall {
 }
 
 #[test]
-fn only_current_clean_open_gate_can_supply_dictated_arguments() {
+fn only_a_clean_attributed_request_can_supply_dictated_arguments() {
     let root = tempfile::tempdir().unwrap();
     let writer = Writer::new(root.path());
     let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
@@ -99,6 +99,7 @@ fn only_current_clean_open_gate_can_supply_dictated_arguments() {
         );
         assert!(log.call_arguments(&call, false).is_empty());
         log.gate(false);
+        assert!(!log.call_arguments(&call, true).is_empty());
         log.heard();
         log.begin(turn + 1, true, false);
         assert!(log
@@ -116,6 +117,37 @@ fn only_current_clean_open_gate_can_supply_dictated_arguments() {
 }
 
 #[test]
+fn pre_close_input_remains_attributed_through_reply_and_tool_followup() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = Writer::new(root.path());
+    let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
+    log.gate(true);
+    log.heard();
+    log.gate(false);
+    log.begin(1, true, false);
+    assert!(!log
+        .call_arguments(&proposal(1, "Mulch the rose bed", ""), true)
+        .is_empty());
+    log.begin(2, true, true);
+    assert!(!log
+        .call_arguments(&proposal(2, "Mulch the rose bed", ""), true)
+        .is_empty());
+    assert!(log
+        .call_arguments(&proposal(1, "Stale rose bed", ""), true)
+        .is_empty());
+
+    log.gate(true);
+    assert!(log
+        .call_arguments(&proposal(2, "Stale rose bed", ""), true)
+        .is_empty());
+    log.gate(false);
+    log.begin(3, true, true);
+    assert!(log
+        .call_arguments(&proposal(3, "Reopened rose bed", ""), true)
+        .is_empty());
+}
+
+#[test]
 fn loss_before_call_delivery_and_legacy_speech_do_not_enable_text() {
     let root = tempfile::tempdir().unwrap();
     let writer = Writer::new(root.path());
@@ -124,9 +156,15 @@ fn loss_before_call_delivery_and_legacy_speech_do_not_enable_text() {
     v1.gate(true);
     v1.heard();
     v1.begin(1, true, false);
+    v1.heard();
+    v1.input_loss(false);
+    assert!(!v1.heard);
+    v1.begin(2, true, true);
+    let call = ToolCall { turn: 2, ..call };
     assert!(!v1.call_arguments(&call, true).is_empty());
-    v1.boundary();
-    assert!(v1.call_arguments(&call, false).is_empty());
+    v1.input_loss(true);
+    v1.gate(false);
+    assert!(v1.call_arguments(&call, true).is_empty());
 
     let mut legacy = DebugLog::start(&writer, Adapter::Edgeinstant, None, || true);
     legacy.gate(true);
@@ -134,7 +172,7 @@ fn loss_before_call_delivery_and_legacy_speech_do_not_enable_text() {
 }
 
 #[test]
-fn result_summaries_use_fixed_codes_and_refuse_to_echo_values_or_keys() {
+fn result_summaries_use_fixed_codes() {
     assert_eq!(
         outcome(r#"{"status":"filed","nested":{"notes":"not for logs"}}"#),
         "filed"
@@ -149,9 +187,33 @@ fn result_summaries_use_fixed_codes_and_refuse_to_echo_values_or_keys() {
     );
     assert_eq!(tool_name("assign_task"), Some("assign_task"));
     assert_eq!(tool_name("private tool name"), None);
-    let mut filter = Filter::default();
-    filter.exclude(&json!({"syntheticHiddenKey": {"report": "syntheticHiddenValue"}}));
-    for echo in ["synthetichiddenkey", "SYNTHETICHIDDENVALUE"] {
-        assert!(!filter.accepts(echo));
-    }
+}
+
+#[test]
+fn lookup_does_not_suppress_ordinary_words_in_later_arguments() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = Writer::new(root.path());
+    let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
+    log.gate(true);
+    log.heard();
+    log.begin(1, true, false);
+
+    let mut lookup = proposal(1, "", "");
+    lookup.name = "find_tasks".into();
+    log.call(&lookup, true);
+    let result = serde_json::from_value(json!({
+        "type":"function_call_output",
+        "call_id":lookup.call_id,
+        "output":r#"{"tasks":[{"title":"Order the garden tools","body":"Check stock and delivery","id":415927}]}"#,
+    }))
+    .unwrap();
+    log.result(&result);
+    assert!(log.calls.is_empty());
+
+    let title = "Check the garden lights";
+    let body = "Open the garden gate and test each timer. Check it against 415927.";
+    assert_eq!(
+        Value::Object(log.call_arguments(&proposal(1, title, body), true)),
+        json!({"title":title,"body":body})
+    );
 }

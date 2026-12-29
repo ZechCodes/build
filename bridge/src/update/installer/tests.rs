@@ -1005,3 +1005,46 @@ fn a_replacement_refuses_a_development_build_rebuilt_since_it_started() {
 }
 
 mod vault_paths;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_install_refuses_a_rebuilt_binary_or_missing_startup_digest_before_stop() {
+    for recorded in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let job = development_fixture(dir.path(), None);
+        let mut wire = serde_json::to_value(&job).unwrap();
+        if recorded {
+            let digest = super::super::provenance::binary_digest(&job.installed_binary).unwrap();
+            wire["startup_digest"] = digest.into();
+            let rebuilt = dir.path().join("rebuilt");
+            fs::write(&rebuilt, b"replacement").unwrap();
+            fs::rename(rebuilt, &job.installed_binary).unwrap();
+        } else {
+            wire.as_object_mut().unwrap().remove("startup_digest");
+        }
+        let job: Job = serde_json::from_value(wire).unwrap();
+        let before = fs::read(&job.installed_binary).unwrap();
+        let mut actions = Vec::new();
+        let result = install_with(
+            &job,
+            dir.path(),
+            &job.installed_binary,
+            &mut |action| {
+                actions.push(action.to_string());
+                Ok(())
+            },
+            &mut healthy,
+        );
+        assert!(
+            actions.is_empty(),
+            "recorded={recorded}, actions={actions:?}"
+        );
+        assert!(!result.unwrap_err().pending());
+        assert!(!dir.path().join("backup-ready.json").exists());
+        assert_eq!(fs::read(&job.installed_binary).unwrap(), before);
+        assert_eq!(
+            fs::read(job.tasks_dir.join("build.db")).unwrap(),
+            b"old store"
+        );
+    }
+}

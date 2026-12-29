@@ -22,7 +22,8 @@ import { readVoiceControls, rememberVoiceControls, voiceControlsAddress } from "
 let disposeRuntime;
 
 function stopRevokedLogging(previous, current) {
-  if (previous?.debugGrant && previous.debugGrant !== current?.debugGrant) voiceController.stop();
+  if (previous?.debugGrant && current && previous.debugGrant !== current.debugGrant
+    && sameVoiceProvider(previous.provider, current.provider)) voiceController.revokeLogging();
 }
 
 export function resetVoiceRuntime() {

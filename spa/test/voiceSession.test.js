@@ -27,6 +27,18 @@ function fixture({ prepare, usesServiceV1, schema = async () => [], startingMap 
 
 const vector = (name) => contract.vectors.find((item) => item.name === name);
 
+it.each(["stop", "revoke"])("passes %s to the current stream before retiring the app session", async (reason) => {
+  const { audio, audioReady, open, stream, session } = fixture();
+  audioReady.resolve();
+  await session.ready;
+  const { isCurrent } = open.mock.lastCall[0];
+  stream.close.mockImplementation(() => expect(isCurrent()).toBe(true));
+  session.close(reason);
+  expect(stream.close).toHaveBeenCalledExactlyOnceWith(reason);
+  expect(isCurrent()).toBe(false);
+  expect(audio.stop).toHaveBeenCalledOnce();
+});
+
 it.each(["setup_before_media", "bad_echo"])("keeps app capture closed during %s", async (name) => {
   const trace = vector(name);
   const setup = Promise.withResolvers();

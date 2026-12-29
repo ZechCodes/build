@@ -49,6 +49,14 @@ class PeerVoiceSocket extends EventTarget {
 
   send(bytes) { this.#say("voice_frame_v1", { frame: decoder.decode(bytes) }); }
 
+  /** Let a final diagnostic finish sealing ahead of the end message. Ordinary
+   * frames are still dropped on close, so a busy line cannot send this one. */
+  sendBeforeClose(bytes) {
+    if (this.readyState !== 1 || this.bufferedAmount !== 0) return false;
+    this.#line.send({ domain: "voice_frame_v1", attempt: this.#attempt, frame: decoder.decode(bytes) });
+    return true;
+  }
+
   close() {
     if (this.#end()) this.#line.send({ domain: "voice_end_v1", attempt: this.#attempt });
   }

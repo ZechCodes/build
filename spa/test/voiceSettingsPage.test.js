@@ -43,7 +43,11 @@ it("offers an explicit off-by-default opt-in with the bridge location and unavai
   expect(root.querySelector("#voice-agent-debug-bridge-path").textContent).toBe("/state/voice-logs");
   expect(root.querySelector("#voice-agent-debug-service-path").textContent).toMatch(/unavailable/i);
   expect(root.querySelector("#voice-agent-debug-service").textContent).toMatch(/spoken replies.*unavailable/i);
-  expect(root.querySelector("#voice-agent-debug-warning").textContent).toMatch(/include words you dictated/i);
+  const warning = root.querySelector("#voice-agent-debug-warning").textContent;
+  expect(warning).toMatch(/include words you dictated/i);
+  expect(warning).toMatch(/text reported by supported voice services/i);
+  expect(warning).toMatch(/secrets in unusual formats may be saved/i);
+  expect(warning).toMatch(/bridge’s operating-system account/i);
   toggle.click();
   await vi.waitFor(async () => expect((await readVoiceSettings(account)).debugGrant).toEqual(expect.any(String)));
   await vi.waitFor(() => expect(toggle.checked).toBe(true));

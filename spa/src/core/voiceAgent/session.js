@@ -122,10 +122,15 @@ export function connectVoiceSession({
     answer: (id) => current() && stream?.answer(id) === true,
     endTurn: (callId) => stream?.endTurn(callId),
     setTalking: (talking) => stream?.setTalking(talking),
-    close: () => {
-      closed = true;
-      stopAudio();
-      stream?.close();
+    close: (reason) => {
+      if (closed) return;
+      try {
+        if (reason) stream?.close(reason);
+      } finally {
+        closed = true;
+        stopAudio();
+        if (!reason) stream?.close();
+      }
     },
   };
 }

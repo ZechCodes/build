@@ -21,6 +21,23 @@ function fixture() {
 }
 
 describe("voice session controller", () => {
+  it.each([
+    ["explicit Stop", (voice) => voice.stop({ deliberate: true }), "stop"],
+    ["consent revocation", (voice) => voice.revokeLogging(), "revoke"],
+  ])("closes on %s before abort without emitting a cleanup gate", async (_action, stop, reason) => {
+    const { voice, ready, capture, close, attempt } = fixture();
+    const start = voice.start();
+    ready.resolve();
+    await start;
+    capture.mockClear();
+    close.mockImplementation(() => expect(attempt().signal.aborted).toBe(false));
+    stop(voice);
+    expect(close).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(capture).not.toHaveBeenCalled();
+    expect(attempt().signal.aborted).toBe(true);
+    expect(voice.state().connection).toBe("off");
+  });
+
   it("starts once, publishes from one instance, and fences late readiness on Stop", async () => {
     const { voice, connect, ready, close, attempt } = fixture();
     const listener = vi.fn();

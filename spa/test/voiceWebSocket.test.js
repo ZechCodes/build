@@ -42,6 +42,30 @@ it.each([false, true])("sends fixed debug events only after an opted-in Start (%
   stream.close();
 });
 
+it.each([
+  [true, "stop", "build.debug.stop"], [true, "revoke", "build.debug.revoke"],
+  [true, undefined, null], [false, "stop", null], [false, "revoke", null],
+])("only sends an empty terminal frame on an opted-in deliberate close (%s, %s)", async (localDebug, reason, kind) => {
+  const f = fixture({ localDebug, voiceMode: "open" });
+  const stream = await handshake(f);
+  const before = f.socket.sent.length;
+  stream.close(reason);
+  expect(f.socket.sent.slice(before)).toEqual(kind ? [frame(before, { kind })] : []);
+  expect(f.socket.readyState).toBe(3);
+});
+
+it("drops the terminal debug frame instead of passing queued voice controls", async () => {
+  const f = fixture({ localDebug: true, voiceMode: "open", controls: true });
+  const stream = await handshake(f);
+  const before = f.socket.sent.length;
+  f.socket.bufferedAmount = 64 * 1024;
+  stream.setInputGate(true);
+  f.socket.bufferedAmount = 0;
+  stream.close("stop");
+  expect(f.socket.sent).toHaveLength(before);
+  expect(f.socket.readyState).toBe(3);
+});
+
 it("uses the shared v1 tool trace and binds proposals to the turn's input boundary", async () => {
   const { event: update } = contract.setups.tool_session[1];
   const trace = vector("reverse_results").steps;

@@ -474,13 +474,22 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     return mediaCurrent() ? sendMedia(body) : DROPPED_MEDIA;
   };
   // Diagnostics never wait for room or get in front of queued voice controls.
-  function sendDebug(body) {
+  function sendDebug(body, writeFrame = (bytes) => socket.send(bytes)) {
     if (localDebug !== true || !live() || socket.readyState !== 1 || held.waiting()) return;
     const bytes = encode(body);
     if (!fits(bytes, MEDIA_SEND_BYTES)) return;
-    try { socket.send(bytes); } catch { return; }
+    try { if (writeFrame(bytes) === false) return; } catch { return; }
     outgoing += 1;
   }
+
+  function close(reason) {
+    if (reason === "stop" || reason === "revoke") {
+      const writeFrame = (bytes) => socket.sendBeforeClose ? socket.sendBeforeClose(bytes) : socket.send(bytes);
+      sendDebug({ kind: `build.debug.${reason}` }, writeFrame);
+    }
+    return finish("stopped", { notify: false });
+  }
+
   const handle = {
     sendAudio: (pcm, current = () => true, recorded) => !closed && state.sendAudio(pcm, send, current, recorded),
     consumed: (block, played, samples) => !closed && state.consumed(block, played, samples),
@@ -492,7 +501,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     // A bridge without notices ends voice on this frame.
     endTurn: (callId) => !closed && notices && send({ kind: "build.end_turn", call_id: callId }),
     setTalking: (talking) => { if (!closed) state.setTalking(talking, send); },
-    close: () => finish("stopped", { notify: false }),
+    close,
   };
 
   function opened() {

@@ -196,10 +196,14 @@ fn native_sessions(root: &Path, exe: &Path) {
     eprintln!("Pi fixture: unavailable exact session and quota reset");
     assert_refuses_invalid_identity(root, exe, &provider, owner, &agent, &session);
     usage_limit(root, exe, &provider, owner);
-    assert_eq!(
-        std::fs::read_to_string(root.join("pi/settings.json")).unwrap(),
-        settings
-    );
+    let mut persisted: Value =
+        serde_json::from_slice(&std::fs::read(root.join("pi/settings.json")).unwrap()).unwrap();
+    // Starting the saved TUI can mark the current release's changelog as seen.
+    persisted
+        .as_object_mut()
+        .unwrap()
+        .remove("lastChangelogVersion");
+    assert_eq!(persisted, settings);
     assert!(!root.join("pi/trust.json").exists());
     assert!(!root.join("untrusted-project-loaded").exists());
 }
@@ -391,16 +395,15 @@ fn prompt_replied(bridge: &Bridge, owner: &str, agent: &str, operation: &str, bo
     );
 }
 
-fn configure(root: &Path, repo: &Path, address: &str) -> String {
+fn configure(root: &Path, repo: &Path, address: &str) -> Value {
     let agent = root.join("pi");
     std::fs::create_dir_all(agent.join("extensions")).unwrap();
     let settings = json!({
         "defaultProvider":"mock", "defaultModel":"org/mock:model",
         "defaultThinkingLevel":"minimal", "defaultProjectTrust":"ask",
         "compaction":{"enabled":false,"keepRecentTokens":10}, "retry":{"enabled":false}
-    })
-    .to_string();
-    std::fs::write(agent.join("settings.json"), &settings).unwrap();
+    });
+    std::fs::write(agent.join("settings.json"), settings.to_string()).unwrap();
     let models = json!({
         "providers":{"mock":{
             "api":"openai-completions","baseUrl":format!("{address}/v1"),"apiKey":"synthetic-fixture",
@@ -841,6 +844,7 @@ fn check_child_activity(bridge: &Bridge, provider: &Provider, owner: &str, pin: 
     );
     wait_idle(bridge, owner, child_id, MODEL, "low");
     assert_activity(false);
+    eprintln!("Pi fixture: coordinator-owned child reported working, then settled while reusable");
 }
 
 fn assert_refuses_invalid_identity(

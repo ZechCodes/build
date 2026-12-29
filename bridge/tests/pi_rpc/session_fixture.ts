@@ -1,9 +1,14 @@
 // Test-only startup confirmation and a native follow-up that Stop must clear.
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export default function (pi) {
-  const mark = (name, value) => writeFileSync(join(process.env.HOME, name), value);
+  const mark = (name, value) => {
+    const path = join(process.env.HOME, name);
+    const pending = `${path}.${process.pid}.tmp`;
+    writeFileSync(pending, value);
+    renameSync(pending, path);
+  };
   const queuedTurn = "Pi fixture queued turn to clear";
 
   if (process.env.BRIDGE_MCP_TOKEN) mark("ambient-authority", "leaked");

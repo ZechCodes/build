@@ -77,6 +77,7 @@ class Request:
         self.answering = False       # Dory is writing a sentence that will be said.
         self.only_waits = False      # All that is left is what waits for the user's approval.
         self.loudness = 0.0          # Of what the user said.
+        self.waited = 0.0            # For what is on screen.
         self.finished = False        # Nothing is left to do but to say the rest.
         self.carried = 0             # How often it went on after a noise.
         self.runs = self.calls = self.read = self.written = 0
@@ -331,6 +332,7 @@ class PlainMode(CarryOn):
         if not self.greeted: self.greet()
         text, r = self.new_words(), self.current
         self.tell_talking(text)
+        if self.talking and self.hearing.still(): self.look_again()
         if text and self.voice.playing and not (r and r.open and text == r.raw): return self.talked_over(text)
         if r and r.open and not r.stale and text != r.raw:
             r.stale = True
@@ -475,9 +477,15 @@ class PlainMode(CarryOn):
         if self.screen.fetching: self.screen.fetching.cancel()
         self.screen.fetching = self.start(self.look_at_it())
 
-    async def look_at_it(self):
-        await self.screen.fetch()
-        if self.screen.now and "list_agents" in self.offered: self.naming = self.start(self.learn_names())   # Not before Build lets voice look things up, or it would ask the user.
+    def look_again(self):
+        """When the user finishes, if the first look is old by then or has failed. It is begun in the pause that a request waits for anyway."""
+        if self.screen.wants_another: self.screen.fetching = self.start(self.look_at_it(again=True))
+
+
+    async def look_at_it(self, again=False):
+        knew = again and self.screen.now
+        await self.screen.fetch(again)
+        if not knew and self.screen.now and "list_agents" in self.offered: self.naming = self.start(self.learn_names())   # Not before Build lets voice look things up, or it would ask the user.
         await self.line.release()
 
     async def learn_names(self):
@@ -486,10 +494,13 @@ class PlainMode(CarryOn):
 
     async def show(self, r):
         """Puts what is on screen before the user's words, and the names of their agents."""
-        if screen := await self.screen.ready():
+        begun = time.monotonic()
+        screen = await self.screen.ready()
+        r.waited = time.monotonic() - begun
+        self.screen.add_to(r.message, self.memory.messages)
+        if screen:
             self.side.names.update(screen.names)
-            self.screen.add_to(r.message, self.memory.messages)
-            if self.screen.last[0] is r.message: self.side.see(screen.rows.values())   # Not again while it is unchanged.
+            if self.screen.last[0] is r.message: self.side.see(screen.named)   # Not again while it is unchanged.
         if not self.known.agents and self.naming: await asyncio.wait([self.naming], timeout=AGENTS_COME)
         names = [name for row in self.known.agents if (name := on_one_line(row["name"])) and name != "Project agent"][:MOST_NAMES]
         count = f"{self.known.total} " if self.known.total else ""
@@ -516,6 +527,7 @@ class PlainMode(CarryOn):
         self.give_up_changes()
         if old: self.forget(old)
         elif not self.looked: self.look()
+        self.look_again()
         self.looked = False
         self.memory.trim()
         self.memory.news(speaking=True)
@@ -584,7 +596,7 @@ class PlainMode(CarryOn):
             await self.line.release()
             self.reading = self.start(self.read_ahead(ASIDE))
         finally:
-            self.note("answered", by_app=r.by_app, runs=r.runs, calls=r.calls, nudges=r.nudges, read=r.read, written=r.written, stale=r.stale,
+            self.note("answered", by_app=r.by_app, runs=r.runs, calls=r.calls, nudges=r.nudges, read=r.read, written=r.written, stale=r.stale, waited=r.waited,
                       first=r.heard_at and r.heard_at - r.spoken_at)
 
     def waiting_for(self, r): return [call for call in self.memory.pending() if call.request is r]

@@ -117,6 +117,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/v1_session.py` | written for this folder from the shared Build voice service v1 contract |
 | `service/v1_wire.py` | written for this folder from the shared Build voice service v1 contract |
 | `service/voice.py` | moved, then changed |
+| `service/what_changed.py` | ported from the local screen-change trial for #2117 |
 | `service/wording.py` | split out of `needle_words.py` |
 | `test_careful.py` | written for this folder |
 | `test_chat.py` | written for this folder |

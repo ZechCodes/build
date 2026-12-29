@@ -1,6 +1,7 @@
 """What the program does with what Dory writes: `python -m unittest test_plain_mode`. Sound, turns and calls; what Dory says and calls is up to Dory."""
-import asyncio, base64, unittest, unittest.mock
+import asyncio, base64, time, unittest, unittest.mock
 
+import on_screen
 import plain_mode as M
 import stand_ins
 from prompts import PLAIN
@@ -107,6 +108,70 @@ class Turns(Talk):
         self.expect_end = True
         self.helpers.up = False
         with self.assertRaises(RuntimeError): await self.running
+
+
+class Looks(Talk):
+    """What is on screen is asked at the first words, and again at the end if that was a while ago."""
+    A, B = ({"id": f"task-{n}", "name": name, "number": n} for n, name in ((1, "Pick the logo"), (7, "Fix the gate")))
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.replies["logo"] = "Fine."
+        self.open(self.A)
+        patch = unittest.mock.patch.object(on_screen, "OLD", .2)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def open(self, task): self.answers["get_context"] = {**stand_ins.NOTHING_OPEN, "task": task}
+    def looks(self): return [name for name, _ in self.fetched()].count("get_context")
+
+    async def say(self, pause):
+        """Another task is opened before the last words."""
+        await self.hear("Move the")
+        await self.until(lambda: self.count("screen"))
+        self.open(self.B)
+        words, until = "Move the", time.monotonic() + pause
+        while time.monotonic() < until:
+            await self.hear(words := f"{words} very")
+            await asyncio.sleep(.005)
+        await self.ask(f"{words} old logo.")
+
+    async def test_a_change_after_the_first_words_is_told(self):
+        await self.say(pause=.4)
+        self.assertEqual(self.looks(), 2)
+        self.assertIn('task #1 "Pick the logo" when the user began to speak; task #7 "Fix the gate" was opened while they spoke', self.last_read())
+        self.assertEqual([name for name, _ in self.fetched()].count("list_agents"), 1)
+
+    async def test_a_new_answer_is_not_asked_for_again(self):
+        await self.say(pause=0)
+        self.assertEqual(self.looks(), 1)
+        self.assertIn('task #1 "Pick the logo"', self.last_read())
+
+    async def test_after_a_failed_first_look_there_is_one_at_the_end(self):
+        """The app says "stale" if the page changes while it is looking."""
+        self.answers["get_context"] = {"error": "stale"}
+        await self.say(pause=.4)
+        self.assertEqual(self.looks(), on_screen.TRIES + 1)
+        self.assertIn('On screen: task #7 "Fix the gate"', self.last_read())
+        self.assertEqual([name for name, _ in self.fetched()].count("list_agents"), 1)
+
+    async def test_dory_is_told_that_the_screen_could_not_be_read(self):
+        self.answers["get_context"] = {"error": "stale"}
+        await self.hear("Move the")
+        await self.until(lambda: self.count("screen"))
+        await self.ask("Move the logo.")
+        self.assertIn("[On screen: couldn't be read just now.]\nMove the logo.", self.last_read())
+
+    async def test_a_late_second_answer_is_not_waited_for(self):
+        with unittest.mock.patch.object(on_screen, "WAIT", .05):
+            await self.hear("Move the")
+            await self.until(lambda: self.count("screen"))
+            self.answers["get_context"] = None   # It never comes.
+            await asyncio.sleep(.3)
+            await self.ask("Move the logo.")
+        self.assertIn('task #1 "Pick the logo"', self.last_read())
+        self.assertLess(self.facts("answered")[-1]["waited"], .15)
+
 
 
 class FurtherAway(Talk):
@@ -297,6 +362,14 @@ class Calls(Talk):
                          "Third": 'set_status("#2", "Done")', "Fourth": 'set_status("#9", "Done")', "Result of set_status": "Done."}
         for words in ("First one.", "Look for all.", "Second one.", "Third one.", "Fourth one."): await self.ask(words)
         self.assertEqual(self.changed(), ["task-screen", "task-other", "#2", "#9"])
+
+    async def test_both_tasks_that_were_open_while_the_user_spoke_go_by_their_numbers(self):
+        self.allow_status()
+        self.answers["get_context"] = {**stand_ins.NOTHING_OPEN, "tasks_open_while_user_spoke": [{"id": "task-a", "name": "Pick the logo", "number": 1}, {"id": "task-b", "name": "Fix the gate", "number": 7}]}
+        self.replies |= {"First": 'set_status("#1", "Done")', "Second": 'set_status("#7", "Done")', "Result of set_status": "Done."}
+        for words in ("First one.", "Second one."): await self.ask(words)
+        self.assertEqual(self.changed(), ["task-a", "task-b"])
+
 
     async def test_a_number_can_be_written_in_words(self):
         """The words that are heard for one are "two one two" at one time and "two hundred and twelve" at another."""

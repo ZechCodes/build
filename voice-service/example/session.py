@@ -297,6 +297,7 @@ class Session:
         if self.turn >= MAX_TURNS:
             raise RuntimeError("turn limit")
         self.turn += 1
+        self.job_parent = None
         self.open_turn = self.turn
         await self.emit("response.created", turn=self.turn)
 

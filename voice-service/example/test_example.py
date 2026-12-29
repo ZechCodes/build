@@ -147,6 +147,23 @@ class Example(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.script.said, ["The request was declined."])
 
+    async def test_late_cancel_for_first_round_leaves_the_new_turn_playing(self):
+        call_id = await self.make_call()
+        await self.result(call_id)
+        await asyncio.sleep(0)
+        self.assertEqual(self.events[-1]["turn"], 2)
+        await self.event("response.cancel", turn=1)
+        if self.session.job is not None:
+            await self.session.job
+        self.assertEqual(
+            self.events[-1],
+            {
+                "type": "response.done",
+                "turn": 2,
+                "status": "completed",
+            },
+        )
+
     async def test_cancel_retires_silent_tool_wait(self):
         call_id = await self.make_call()
         await self.event("response.cancel", turn=1)

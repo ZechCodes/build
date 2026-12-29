@@ -629,10 +629,48 @@ binary files in chunks of at most 4 MiB decoded bytes, staged until finish;
 the initiating session owns the upload id. The default refuses an existing
 destination with `already_exists`; `replace: true` explicitly permits file
 replacement. The host-directory browser's `fs.mkdir` remains a separate verb.
-Uploads are bounded at 256 MiB, eight open uploads per client session and 64
-in total; a full upload pool returns `busy`. The initiating session opening
-owns the ID. Its end or ten minutes without a chunk removes staging, and Abort
-can cancel an owned upload while reclaim reserves its workspace. Scope roots
+Wire 3.85.0 advertises `fs.largeUploads`. Files and attachments accept up to
+1 GiB per file. A composer sends an `attachment` object in place of a scope,
+parent and replacement flag. It identifies a project for tasks and comments,
+or the entity and thread for chat. The bridge checks the destination again
+before publishing, hashes the chunks in order and returns the usual attachment
+descriptor from finish. The checkout gets an independent copy via Linux
+reflink where supported. Otherwise each chunk goes to both staged files.
+A reservation on each filesystem accounts for all outstanding bytes and
+leaves 512 MiB available. Partial writes release the corresponding promise
+as they consume disk space. Each write rechecks the remaining promises against
+current free space. Agent imports use the same staging and budget. Existing
+checkout files are never replaced. A collision gets a new name in both homes,
+and finish receipts return that same path.
+
+A streaming reader sends `streaming: true` on `tasks.attachment` and
+`thread.attachment` and checks each page's `version` before writing it.
+Both metadata samples surround a read from one open file. A changed version
+aborts the browser save. Unversioned clients and legacy bridge reads stay
+within the former 50 MiB maximum and individual responses still cap at 5 MiB.
+
+Each client can hold eight uploads. The bridge allows 64 in all and returns
+`busy` when full. Disconnected resumable drafts count toward both limits.
+An unsigned upload belongs to its initiating session and expires on disconnect
+or after ten idle minutes. Signed uploads expire after one idle hour. A page
+keeps a non-exportable P-256 key per device context. It sends `resume_key`
+(UUIDv4), `resume_public_key` (base64 uncompressed SEC1) and `resume_signature`
+(base64 raw ECDSA/SHA-256 over the UTF-8 lines `build-upload-v1`, the UUID
+and the current session ID, LF-separated without trailing LF). On a fresh
+authenticated opening the same page repeats begin with a fresh signature.
+The bridge checks the key, signature, device, request and original destination.
+After an offline cancellation the client signs a lookup with `resume_only`.
+It can recover a lost begin reply and abort the same partial. A miss allocates
+nothing. A first RTC offer can precede the pairing hint, so signed begins may
+supply the post-greeting UUID in `quota_hint`. An established session group
+takes precedence. Neither optional field changes the transfer identity.
+It serializes the handoff with writes, retires the old opening's right to
+write and returns the confirmed offset in `received`. Up to 256 finish
+receipts survive for an hour so a lost final reply can be returned as
+`completed`. Reloading loses the page key. Restarting the bridge clears
+receipts and reclaims staging through the ledger below.
+
+Abort can cancel an owned upload while reclaim reserves its workspace. Scope roots
 are canonicalised before the no-follow parent walk. Staging is a
 `.build-upload-<UUIDv4>.part` file beside its destination, owned by the
 bridge's user with mode 0600. Creation refuses that reserved namespace as a
@@ -2550,10 +2588,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.84.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.85.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.85.0 adds `fs.largeUploads`, signed resume and versioned attachment reads (#746).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
-  3.83 is reserved for #746 on this branch.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
   The bridge withholds `models.dynamicCatalog` until a dynamic harness ships.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
@@ -2829,7 +2867,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   If `offset + decoded byte count < size`, the client must request the next
   range at that sum before using the file. The SPA's shared attachment reader follows that metadata even before
   it knows the paging capability, and checks offsets, size and progress.
-  User uploads remain capped at 5,242,880 bytes by `ATTACHMENT_MAX_BYTES`
+  Single-message uploads remain capped at 5,242,880 bytes by `ATTACHMENT_MAX_BYTES`
   and the size check in `app/conversations/attachments.rs::thread_attach`.
   1.24.0 carried `workspaces.lifecycle`, `params.strict`,
   `branches.finishDelete` and `changes.refusedKinds`; 1.25.0
@@ -7324,7 +7362,7 @@ so the transport and the wire are untouched.
 **Recordings.** A voice message is an ordinary audio attachment, on a thread
 post or a task comment. `turn_attachments` also collects the audio files of the
 messages a turn delivers, and `deliver` puts them on `Turn::audio` when
-`installed::listens` answers true for the turn's model. That takes both a
+`installed::listens` answers true for the turn's model. Only audio up to 5 MiB is eligible. Larger files travel by path. That takes both a
 harness whose `delivers_recordings()` is true and the installed CLI listing the
 model with audio input. Only the Codex app server passes recordings on, as
 `localAudio` input beside the text on `turn/start` and `turn/steer`. Build's
@@ -7420,7 +7458,7 @@ To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
   into the bridge.
 
 For whole recordings, `audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
-header, up to an attachment's 5 MiB. The app makes it, so the bridge has no
+header, up to 5 MiB independently of file transfers. The app makes it, so the bridge has no
 audio decoder.
 
 `service.rs` runs each transcription as a job, since one can outlast any
@@ -7787,7 +7825,7 @@ source-membership tools, even through a direct action frame.
 
 `post_thread_message` and `message_agent` accept optional `attachments` entries
 with `path` and optional `name` (#696). They share the task tools' file intake
-in `app/tracker/agent_files.rs`: up to ten files of 50 MiB each, of any type
+in `app/tracker/agent_files.rs`: up to ten files of 1 GiB each, of any type
 (#380), read as regular nonempty files without following the source leaf
 symlink. `app/conversations/attachment_types.rs` types them. An agent's file is
 `image/*`, `video/*` or `audio/*` only when its bytes carry that signature. PDF
@@ -9182,9 +9220,8 @@ current greeting when starting a write. Their SVG actions appear on hover or
 keyboard focus; right-click, Context Menu / Shift+F10, or a stationary touch hold opens
 `fileContextMenu.js`, reusing `longPress.js` and the shared menu chrome. File
 rows offer a binary-safe download through `fileDownload.js`; directory rows
-reuse the scoped upload picker and inline New directory flow. Downloads read
-complete files, continuing truncated reads through version-checked body pages
-or refusing incomplete results on older bridges. Folder downloads are not offered.
+reuse the scoped upload picker and inline New directory flow. Downloads use
+version-checked body pages or refuse incomplete results on older bridges. Folder downloads are not offered.
 Ordinary taps retain their navigation behavior.
 `fileUploads.js` owns an in-memory
 queue per device, streams at most two files with sequential acknowledged chunks,
@@ -9196,6 +9233,21 @@ the entry rather than depending on a files push, which can omit ignored paths.
 from that queue in a collapsible card inside the preview pane. Account reset
 and device retirement cancel and clear the queue; a reload restores only recent
 metadata, never file bytes or live upload sessions.
+
+`fileTransfer.js` sends one slice at a time per transfer at background priority.
+Slices start at 1 MiB, shrink to as little as 64 KiB on slow connections and
+grow again as acknowledgments speed up. The same loop drives chat and task attachments above 5 MiB. Older
+bridges keep their 5 MiB attachment and 256 MiB Files limits. While uploads
+are pending, task forms disable Submit. Chat explains the wait when Send or
+Enter is pressed and keeps the draft intact. Completion
+requires another explicit Send. On reconnect the page repeats begin and
+continues at the bridge's offset. Cancel and Retry remain local to the file.
+
+`streamDownload.js` saves files above the 5 MiB body threshold through a
+writable file handle or a single-use service worker response under
+`/app/.download/`. The browser pulls one page at a time. The tab must stay
+open. If neither mechanism is available the page explains why it cannot save
+the file. Drawing a message never fetches an oversized attachment body.
 
 ### References and diff links
 

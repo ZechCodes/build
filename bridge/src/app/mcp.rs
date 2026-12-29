@@ -9,6 +9,7 @@ pub(in crate::app) use read_lane::probe::{SqlReadProbe, SqlReadProbeEvent};
 use crate::app::read_context::ReadContextSlot;
 use crate::app::runtime::agents::scoped::mcp as scoped;
 use crate::app::tracker::scoped::mutation::TaskAdmission;
+use crate::app::tracker::{AgentFilePlan, AgentFiles};
 use crate::app::transactions::AgentWrite;
 use crate::app::{
     apply_thread_action, off_the_workers, AppMutex, AppState, DeferredJob, DeferredNext,
@@ -556,6 +557,10 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         Ok(action) => action,
         Err(error) => return Some(mcp_action_response(Err(error))),
     };
+    let files = match stage_agent_files(state, frame, &action, generation, timer, turn).await {
+        Ok(files) => files,
+        Err(error) => return Some(mcp_action_response(Err(error))),
+    };
     let (answered, deferred) = {
         let (guard, task_admission) =
             match scoped::lock_action(state, timer, &action, &frame["request"], generation) {
@@ -563,7 +568,14 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
                 Err(error) => return Some(mcp_action_response(Err(error.into()))),
             };
         let mut app = AgentWrite::reserved(state, timer, guard);
-        match app.authorized_agent_action(frame, generation, action, &turn.plane, &task_admission) {
+        match app.authorized_agent_action(
+            frame,
+            generation,
+            action,
+            &turn.plane,
+            &task_admission,
+            &files,
+        ) {
             Ok(dispatched) => dispatched,
             Err(error) => return Some(mcp_action_response(Err(error))),
         }
@@ -574,6 +586,44 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
     };
     DeliveryRunner::drain(state, timer);
     Some(mcp_action_response(result))
+}
+
+/// Open and copy files after authentication but before taking the mutation
+/// lock. Publication later rechecks the caller, destination and task state.
+async fn stage_agent_files(
+    state: &Arc<AppMutex>,
+    frame: &Value,
+    action: &BridgeAction,
+    generation: &McpConversationGeneration,
+    timer: &FrameTimer,
+    turn: &mut Turn,
+) -> Result<AgentFiles, String> {
+    if AgentFilePlan::listed(action).is_empty() {
+        return Ok(AgentFiles::default());
+    }
+    let plan = {
+        let app = timer.lock(state);
+        let session = task_secret_capability::guard_action(&app, frame, generation, action)?;
+        app.guard_archived_action(&generation.entity_id, action)?;
+        let surface = app.agent_mcp_surface(&generation.entity_id, &generation.agent_id);
+        if !action.allowed_on(surface) {
+            return Err("This session cannot attach files here.".into());
+        }
+        if session.is_some() {
+            task_secret_capability::prepare_write(&app, frame, action.clone(), session)?;
+        }
+        AgentFilePlan::capture(
+            &app,
+            crate::app::AgentSender {
+                entity_id: &generation.entity_id,
+                agent_id: &generation.agent_id,
+            },
+            action,
+        )?
+    };
+    turn.aside(timer, tokio::task::spawn_blocking(move || plan.stage()))
+        .await
+        .map_err(|_| "The attachment copy was interrupted.".into())
 }
 
 fn parse_action_request(frame: &Value) -> Result<BridgeAction, String> {
@@ -754,12 +804,14 @@ impl AppState {
         action: BridgeAction,
         plane: &ControlPlane,
     ) -> Result<AgentActionReply, String> {
+        let files = AgentFiles::inline(self, &generation.entity_id, &generation.agent_id, &action);
         AgentWrite::inline(self).authorized_agent_action(
             frame,
             generation,
             action,
             plane,
             &TaskAdmission::Unscoped,
+            &files,
         )
     }
 }
@@ -772,6 +824,7 @@ impl AgentWrite<'_> {
         action: BridgeAction,
         _plane: &ControlPlane,
         task_admission: &TaskAdmission,
+        files: &AgentFiles,
     ) -> Result<AgentActionReply, String> {
         #[cfg(test)]
         if _plane.legacy_task_secret_admission && action.requires_task_secret_attachments() {
@@ -792,6 +845,7 @@ impl AgentWrite<'_> {
                     &generation.agent_id,
                     action,
                     &TaskAdmission::Unscoped,
+                    files,
                 )
                 .map(|reply| reply.expect_answered(tool));
             return Ok((answer, None));
@@ -802,6 +856,7 @@ impl AgentWrite<'_> {
             action,
             secret,
             task_admission,
+            files,
         ))
     }
 }
@@ -819,12 +874,14 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
     ) -> AgentActionReply {
+        let files = AgentFiles::inline(self, entity_id, agent_id, &action);
         self.agent_action_with_secret_deferring(
             entity_id,
             agent_id,
             action,
             None,
             &TaskAdmission::Unscoped,
+            &files,
         )
     }
 
@@ -835,6 +892,7 @@ impl AppState {
         action: BridgeAction,
         secret: Option<crate::store::TaskSecretRequest>,
         task_admission: &TaskAdmission,
+        files: &AgentFiles,
     ) -> AgentActionReply {
         let queued_before = self.delivery_queue.checkpoint();
         self.device_lifecycle_holds += 1;
@@ -851,6 +909,7 @@ impl AppState {
                     &action,
                     Some(request),
                     &TaskAdmission::Unscoped,
+                    files,
                 )
                 .unwrap_or_else(|| Err("invalid MCP action request".into())),
             None => AgentWrite::inline(self).on_agent_mcp_action(
@@ -858,6 +917,7 @@ impl AppState {
                 agent_id,
                 action,
                 task_admission,
+                files,
             ),
         };
         self.device_lifecycle_holds -= 1;
@@ -1108,11 +1168,13 @@ impl AppState {
         agent_id: &str,
         action: BridgeAction,
     ) -> Result<Value, String> {
+        let files = AgentFiles::inline(self, entity_id, agent_id, &action);
         let reply = AgentWrite::inline(self).on_agent_mcp_action(
             entity_id,
             agent_id,
             action,
             &TaskAdmission::Unscoped,
+            &files,
         )?;
         // Run what the tool returned the way the socket would, so the answer
         // is the tool's final one.
@@ -1134,6 +1196,7 @@ impl AgentWrite<'_> {
         agent_id: &str,
         action: BridgeAction,
         task_admission: &TaskAdmission,
+        files: &AgentFiles,
     ) -> Result<VerbReply, String> {
         // The surface a session is on is a property of the SESSION — its
         // agent's persisted purpose says which one, never its id's prefix or
@@ -1153,7 +1216,7 @@ impl AgentWrite<'_> {
         if let BridgeAction::MessageAgent {
             agent_id: target,
             body,
-            attachments,
+            ..
         } = &action
         {
             let sender = crate::app::AgentSender {
@@ -1161,7 +1224,7 @@ impl AgentWrite<'_> {
                 agent_id,
             };
             return self
-                .agent_message_agent(sender, target, body, attachments)
+                .agent_message_agent(sender, target, body, files)
                 .map(VerbReply::from);
         }
         // The task tracker, before the per-surface tables: it is the one
@@ -1171,7 +1234,7 @@ impl AgentWrite<'_> {
             return answered;
         }
         if let Some(answered) =
-            self.task_surface_action(entity_id, agent_id, &action, None, task_admission)
+            self.task_surface_action(entity_id, agent_id, &action, None, task_admission, files)
         {
             return answered;
         }
@@ -1195,7 +1258,7 @@ impl AgentWrite<'_> {
         if let Some(answered) = self.source_tool_action(entity_id, &action) {
             return answered;
         }
-        self.on_agent_tool_action(entity_id, agent_id, action)
+        self.on_agent_tool_action(entity_id, agent_id, action, files)
             .map(VerbReply::from)
     }
 
@@ -1205,6 +1268,7 @@ impl AgentWrite<'_> {
         entity_id: &str,
         agent_id: &str,
         mut action: BridgeAction,
+        files: &AgentFiles,
     ) -> Result<Value, String> {
         if let Some(answered) = self.project_scoped_action(entity_id, agent_id, &action) {
             return answered;
@@ -1236,7 +1300,6 @@ impl AgentWrite<'_> {
         }
         let attachments = if let BridgeAction::PostThreadMessage {
             body,
-            attachments,
             waiting,
             alert,
             ..
@@ -1246,7 +1309,7 @@ impl AgentWrite<'_> {
             if *waiting {
                 self.require_an_open_ask(agent_id, alert.as_ref())?;
             }
-            self.take_in_agent_message_files(entity_id, agent_id, attachments)?
+            self.register_agent_message_files(entity_id, agent_id, files.publish(self)?)?
         } else {
             Vec::new()
         };
@@ -1418,6 +1481,37 @@ mod scope_tests {
         seen
     }
 
+    #[tokio::test]
+    async fn authenticated_agent_copy_keeps_checkout_edits_out_of_the_durable_file() {
+        let (root, state, plane, caller) = fixture();
+        let path = root.path().join("report.pdf");
+        let bytes = vec![42u8; 512 * 1024 + 1];
+        std::fs::write(&path, &bytes).unwrap();
+        let frame = json!({
+            "task_id":caller.agent_id,"session_token":"sender-token",
+            "request":{"action":"post_thread_message","still_working":true,"body":"report",
+                       "attachments":[{"path":path}]}
+        });
+        let timer = plane.clock.frame(control_timing::writer(&frame));
+        let mut turn = Turn::take(&plane, &timer).await;
+        let reply = handle_authenticated_mcp_frame(&state, &frame, &timer, &mut turn)
+            .await
+            .unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        let app = state.lock().unwrap();
+        let stored = format!("{}-report.pdf", &crate::app::sha256_hex(&bytes)[..12]);
+        let worktree = app
+            .attachment_homes("sender")
+            .unwrap()
+            .worktree
+            .unwrap()
+            .join(&stored);
+        let local = app.local_attachments_dir().join(stored);
+        assert_eq!(std::fs::read(&worktree).unwrap(), bytes);
+        std::fs::write(worktree, b"edited").unwrap();
+        assert_eq!(std::fs::read(local).unwrap(), bytes);
+    }
+
     #[test]
     fn message_agent_reserves_both_records_but_not_a_sibling() {
         let (_dir, state, plane, caller) = fixture();
@@ -1451,7 +1545,14 @@ mod scope_tests {
         let saved = check_next_save(&state);
         let mut writer = AgentWrite::reserved(&state, &timer, guard);
         let (answer, job) = writer
-            .authorized_agent_action(&frame, &caller, action, &plane, &admission)
+            .authorized_agent_action(
+                &frame,
+                &caller,
+                action,
+                &plane,
+                &admission,
+                &Default::default(),
+            )
             .unwrap();
         let reply = answer.unwrap();
         assert!(job.is_none());

@@ -67,7 +67,7 @@ import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
 import { keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
-import { taskAttachmentRefusal } from "./taskAttachments.js";
+import { uploadTaskFile } from "./attachmentUpload.js";
 import { carriesWatching, watchStateOf } from "./trackerWatch.js";
 import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall } from "./taskMutationFence.js";
 import { onDeviceStateChanged } from "./deviceContexts.js";
@@ -1442,12 +1442,7 @@ export function mountTaskPage(host, options) {
   let comments = null;
   let voice = null;
 
-  const uploadCommentFile = (file, base64) =>
-    state.callRpc("tasks.attach", {
-      project_id: state.projectId,
-      filename: file.name,
-      content_b64: base64,
-    }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); });
+  const uploadCommentFile = (file, base64, transfer) => uploadTaskFile(state, file, base64, transfer);
 
   function wireCommentAttachments(form) {
     comments = mountComposerAttachments(form, {

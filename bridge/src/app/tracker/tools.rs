@@ -19,7 +19,6 @@ use super::{
     AssignTarget, TaskWrite,
 };
 use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
-use crate::app::conversations::AttachmentAuthor;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredWork};
@@ -42,6 +41,7 @@ impl AppState {
         action: &BridgeAction,
         secret: Option<TaskSecretRequest>,
         task_admission: &TaskAdmission,
+        agent_files: &super::AgentFiles,
     ) -> Option<Result<VerbReply, String>> {
         // Resolved once, before any arm runs: an agent whose owner is bound to
         // no project has no tasks to reach, and saying so once beats each arm
@@ -113,7 +113,6 @@ impl AppState {
                 status,
                 labels,
                 priority,
-                attachments,
                 level,
                 placement,
                 ..
@@ -124,7 +123,7 @@ impl AppState {
                 status,
                 labels,
                 priority,
-                attachments,
+                agent_files,
                 *level,
                 placement,
                 waiting_on,
@@ -135,7 +134,6 @@ impl AppState {
                 task_id,
                 body,
                 refs,
-                attachments,
                 alert,
                 ..
             } => match split_deferred(self.comment_task_as_agent(
@@ -143,7 +141,7 @@ impl AppState {
                 task_id,
                 body,
                 refs,
-                attachments,
+                agent_files,
                 CommentAsks {
                     alert: alert.clone(),
                     metadata: Value::Null,
@@ -158,7 +156,6 @@ impl AppState {
                 task_id,
                 body,
                 refs,
-                attachments,
                 anchor,
                 reply_to,
                 opinion,
@@ -169,7 +166,7 @@ impl AppState {
                 task_id,
                 body,
                 refs,
-                attachments,
+                agent_files,
                 CommentAsks {
                     alert: alert.clone(),
                     metadata: json!({"anchor": anchor, "reply_to": reply_to, "opinion": opinion}),
@@ -522,7 +519,7 @@ impl AppState {
         status: &Option<String>,
         labels: &[String],
         priority: &Option<String>,
-        attachments: &[Value],
+        attachments: &super::AgentFiles,
         level: Option<AttentionLevel>,
         placement: &Placement,
         waiting_on: &[crate::store::WaitingOnEdge],
@@ -545,8 +542,7 @@ impl AppState {
         }
         // Taken in only once the rest of the filing has been read: a refused
         // title should not leave a copied recording behind it.
-        params["attachments"] = json!(self.take_in_agent_files(attachments)?);
-        draft.attachments = self.parse_task_attachments(&params, AttachmentAuthor::Agent)?;
+        draft.attachments = attachments.publish(self)?;
         // A task an agent files starts muted. The filing agent can name another
         // level, and the device's own setting can start them all on messages.
         if let Some(level) = level {
@@ -697,7 +693,7 @@ impl AppState {
         task_id: &str,
         body: &str,
         refs: &[crate::thread::ThreadLink],
-        attachments: &[Value],
+        attachments: &super::AgentFiles,
         asks: CommentAsks,
     ) -> Result<VerbReply, String> {
         let task = self.task_of_this_agents_project(scope, task_id)?;
@@ -743,7 +739,7 @@ impl AppState {
                 post: asks.post,
                 secret_request: asks.secret,
                 device_files: None,
-                agent_files: attachments.to_vec(),
+                agent_files: attachments.clone(),
             });
         }
         let write = super::comments::comment_write(task, comment, metadata.expected_review_version);

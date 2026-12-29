@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["948437cc", "efb95b79", "0f4b4c22", "7bf6d8be", "0c6d9041", "db7f2b24", "1f086b35", "08de03d1"].join("");
+const baseCapabilitiesFingerprint = ["e1cdfffd", "3f7e7073", "53cb5c8a", "e6e1c9ca", "cf7e77bd", "f1dae372", "bc3e64f7", "05f65cd6"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -22,6 +22,10 @@ const baseCapabilitiesFingerprint = ["948437cc", "efb95b79", "0f4b4c22", "7bf6d8
 // #410, #721: what a sandboxed page may ask the app, over its own port. None is a bridge method.
 const PAGE_METHODS = ["3ad298fd", "0f605ce4", "ab1b56a1", "59ca8334", "33f93828", "eb4fcf5b", "2f4aa08d", "ce61baec"].join("");
 const metadataUses = {
+  // #746 local MessageChannel handoff to the download worker.
+  "core/streamDownload.js": [
+    ["build.download","{ type : [\"build.download\"] , name ,",["661d3d92","ed5544b4","0e122712","892824ef","0bb6f18d","984d6436","c92eed22","36a9d966"].join("")],
+  ],
   // #2060: check current advertised catalog support at both SPA admission boundaries.
   "core/dynamicModelCatalog.js": [
     ["models.dynamicCatalog","const DYNAMIC_CATALOG_CAPABILITY = [\"models.dynamicCatalog\"] ; export const","14b40b94b14b90987d1cf463cec813bee517c0544a54f72b2579451c015046a8"],
@@ -154,7 +158,8 @@ const metadataUses = {
     ["fs.treePaged",". has ( [\"fs.treePaged\"] ) , projectSources",baseCapabilitiesFingerprint],
     ["fs.projectSources",". has ( [\"fs.projectSources\"] ) , projectSourcePath",baseCapabilitiesFingerprint],
     ["fs.projectSourcePath",". has ( [\"fs.projectSourcePath\"] ) , uploads",baseCapabilitiesFingerprint],
-    ["fs.uploadBegin",". has ( [\"fs.uploadBegin\"] ) , createDirectory",baseCapabilitiesFingerprint],
+    ["fs.uploadBegin",". has ( [\"fs.uploadBegin\"] ) , largeUploads",baseCapabilitiesFingerprint],
+    ["fs.largeUploads",". has ( [\"fs.largeUploads\"] ) , createDirectory",baseCapabilitiesFingerprint],
     ["fs.createDirectory",". has ( [\"fs.createDirectory\"] ) , createFile",baseCapabilitiesFingerprint],
     ["fs.createFile",". has ( [\"fs.createFile\"] ) , }",baseCapabilitiesFingerprint],
     ["requests.priority",". has ( [\"requests.priority\"] ) } ,",baseCapabilitiesFingerprint],
@@ -442,6 +447,9 @@ const stagedConsumerExclusions = {};
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
+  "core/streamDownload.js": ["8b436549", "caefcf0f", "585b5c72", "9664e982", "5e3dc8b0", "f00e0463", "9cadc339", "8b68c80d"],
+  "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
+  "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
   // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.
   "core/dynamicModelCatalog.js": ["7c7e0fbc", "b9c358df", "c22e2f8c", "e11b5b61", "ee339452", "f09c2271", "6500dc60", "630a6887"],
@@ -502,7 +510,7 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
-  "connection.js": ["6ebdb083", "4715c914", "368e9a2f", "bcab6c66", "20c1009d", "134cd805", "8c7a5c7c", "1057e928"],
+  "connection.js": ["8d02cc97", "6770fb13", "319b740b", "e5d014ae", "5c68b9de", "72209890", "76125e39", "7821cb1d"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -543,7 +551,7 @@ const sourceFingerprintParts = {
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
   // #724: The shared pill replaces rail count markup and amber canvas ink. No RPC or producer changes.
   // #736: omit the extra project chip when the bar links the project. No RPC or producer changes.
-  "core/agentRail.js": ["dfa9c9f9", "613e13be", "07782e83", "934119d6", "d097129b", "114361f8", "80018798", "b5dd9bf3"],
+  "core/agentRail.js": ["fd6949a0", "a386afdc", "64c895f3", "a54c681d", "9c70c4c8", "a7296cff", "be382c17", "ebd4286e"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -561,7 +569,7 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  "core/bridgeApi/v1/index.js": ["9deb42c1", "1c42c1eb", "a9b07c49", "5086fd3a", "ff3f0854", "fffc4cc2", "50315093", "c807f99f"],
+  "core/bridgeApi/v1/index.js": ["bf42faf0", "67b5a2fb", "5081cfb3", "29509f70", "15e8c30f", "51129601", "29519e01", "c38a9588"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -593,7 +601,7 @@ const sourceFingerprintParts = {
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
-  "core/changeEvents.js": ["f41a98a4", "11c8759b", "37656e44", "d70dd891", "39746137", "e9cd50cb", "d1c9b89d", "2dd922b2"],
+  "core/changeEvents.js": ["6f7739eb", "2254d38e", "618d5c3c", "efbcb35b", "283281b8", "63401633", "f3170db7", "6c34cdbb"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -635,12 +643,12 @@ const sourceFingerprintParts = {
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
-  "core/fileDownload.js": ["311939c3", "a5a2c6a2", "b014bb97", "a9eebccf", "908d4657", "c22b0e25", "2a84ea39", "d513cf86"],
+  "core/fileDownload.js": ["e713e938", "a5c157a3", "50eac5d5", "50af5595", "ff4cb756", "259e68e9", "9120daaa", "a4f63d98"],
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
   "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
-  "core/fileUploadRpc.js": ["7891a6ca", "183a9b67", "b7fe41fc", "ba71c70a", "1896ec75", "2809155c", "1375617f", "a9ab96d0"],
-  "core/fileUploads.js": ["a1a4c2df", "5ef03503", "483e7b99", "099e04a0", "77c9e865", "a22a23dd", "a704cd79", "6678f239"],
-  "core/fileUploadsModel.js": ["d11fdd79", "8bb9318c", "fbc2cff2", "29b16930", "9d73b3ee", "89d5d976", "7e2b756a", "69d40aac"],
+  "core/fileUploadRpc.js": ["e14eba39", "83553dbf", "cd5e43b0", "108230f9", "0ecbfdf9", "4b2d0127", "27567577", "2fb3305c"],
+  "core/fileUploads.js": ["32b15962", "28df6abc", "38ca2feb", "27510c41", "6d9fb364", "93e1530e", "11fdd318", "0c5918e3"],
+  "core/fileUploadsModel.js": ["7da52819", "80d79279", "675bcd7a", "631c8d99", "231cf8cc", "0d97a7c4", "6083ff04", "eee89c4b"],
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
   "core/environmentSettingsProjects.js": ["c9ca19e3", "8688e54f", "6e1b3396", "11a2c633", "08562858", "7da1d02a", "558a00e3", "84b1ebf8"],
   "core/githubRepos.js": ["4526fb16", "bfe42e0f", "57b963ea", "fe623873", "0fe9ccce", "521ecc83", "b9117e59", "af64462f"],
@@ -830,7 +838,7 @@ const sourceFingerprintParts = {
   // #369: the Send mousedown guard moved to composer.js keepFieldFocusOnSend; RPC call sites and params are unchanged.
   // #417: words are sent through taskCommentSend.js, which calls the same post; RPC call sites and params are unchanged.
   // #701: Chat shares the status notice. Attach and comment calls are unchanged.
-  "core/taskChatComposer.js": ["5000b00d", "60abbf9b", "497389bb", "5589ec0a", "dbcd5584", "3a0fc3b1", "1482b3af", "52bf8bc1"],
+  "core/taskChatComposer.js": ["1a6700ac", "bef57c4c", "441fb86d", "d9468455", "8d6bdc5d", "31f7d127", "ecbedce0", "0db19709"],
   // #467: the task's own message in its chat. Its editor and checklist save through taskBodyWrites.js, which calls only tasks.update.
   "core/taskChatMessage.js": ["3de1afb0", "0620b434", "b9460ee1", "8af09de9", "e502d242", "1f07eb74", "7a51618d", "3c80c948"],
   "core/taskChatReadMarks.js": ["12e6e5c6", "8c55aa9a", "70fc8ad5", "30d4a16e", "c64f9602", "b5021c54", "430bbd5d", "1c0311ea"],
@@ -848,13 +856,13 @@ const sourceFingerprintParts = {
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
-  "core/taskAttachmentBodies.js": ["800fad62", "bfdb09c3", "6eb74d30", "4181f6bd", "8e20b9a7", "d2bf1ff2", "3b806df6", "30628825"],
+  "core/taskAttachmentBodies.js": ["44ad2ded", "2abfbaec", "57b91981", "1d7c681f", "1aaa25a0", "065595f8", "db4d7fe3", "44aa5613"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
   // #425: adds level to the filing parameters; dispatch is unchanged.
   // #638: the description can be dictated through core/voiceMessage.js; tasks.create and tasks.attach are unchanged.
-  "core/taskComposer.js": ["4fd8e9b4", "0a6ac70d", "ba25a1b4", "7a75cc65", "58bc714a", "36f95645", "a72c2e08", "35029b0d"],
+  "core/taskComposer.js": ["404909ab", "12cd3bf3", "23bacdfb", "225c34f5", "5cb1e821", "3be2f892", "d0a6da1e", "fc5b7f47"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
@@ -888,7 +896,7 @@ const sourceFingerprintParts = {
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
-  "core/threadAttachmentPages.js": ["841d7f00", "02588762", "2d287b03", "51112f4a", "a46f1c5c", "f58f2633", "a4196654", "97b8544a"],
+  "core/threadAttachmentPages.js": ["2f0b436f", "6a4c1738", "9084c77b", "35ba8fdd", "1e897406", "846b3bf1", "ed5b1ec4", "b2b1aa08"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
@@ -908,7 +916,7 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["c83506b0", "87b29186", "b57f9f44", "83288463", "d56c8852", "1b7f776c", "7a288fab", "4391aacc"],
+  "core/trackerTaskPage.js": ["747a712f", "50cdb78f", "30b764ff", "f638a78f", "75a9416b", "7b80fdf8", "ac03f1bf", "e650252a"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.
@@ -1146,6 +1154,8 @@ const sourceFingerprints = Object.fromEntries(Object.entries(sourceFingerprintPa
 // from literal collection. New/changed dynamic sites must be reviewed rather
 // than disappearing because their first argument is not a quoted string.
 const dynamicSites = {
+  // #746 selects tasks.attach or thread.attach. fileUploadRpc sends the same four Files upload methods.
+  "core/attachmentUpload.js": ["call ( method )", "fileUploadRpc ( context )"],
   // #556: machineCall binds one device; its callers name literal transcription methods.
   // #557: ask(call) is each watcher's own literal read, given that caller.
   "core/transcriptionSettings.js": ["ask ( call )", "context . rpc ( ... asked )"],

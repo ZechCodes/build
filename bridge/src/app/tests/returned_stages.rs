@@ -231,6 +231,7 @@ fn an_agent_assignment_with_tracking_returns_its_delivery() {
             },
             None,
             &TaskAdmission::Unscoped,
+            &Default::default(),
         )
         .expect("a tracker tool")
         .expect("an agent may assign");

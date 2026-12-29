@@ -64,7 +64,8 @@ import {
 import { STARTING_LEVEL } from "./attentionLevel.js";
 import { levelFieldHtml, levelParam, mountLevelField, startingLevelOr } from "./levelField.js";
 import { fieldTraits } from "./fieldTraits.js";
-import { taskAttachmentRefusal, uploadedTaskFiles } from "./taskAttachments.js";
+import { uploadedTaskFiles } from "./taskAttachments.js";
+import { uploadTaskFile } from "./attachmentUpload.js";
 import { contextFor } from "./deviceContexts.js";
 import { mountTaskSecretForm } from "./taskSecretForm.js";
 import { taskSecretFormStatusHtml } from "./taskSecretRender.js";
@@ -349,7 +350,7 @@ export function openTaskComposer(host, {
 
   attachments = mountComposerAttachments(root, {
     ids: { input: INPUT_ID },
-    upload: (file, base64) => upload(file, base64),
+    upload: (file, base64, transfer) => uploadTaskFile({ deviceId, projectId, callRpc }, file, base64, transfer),
     onError: (message) => say(message),
     accepting: () => !state.busy && !secrets.pending(),
     readAttachments: () => files,
@@ -469,15 +470,7 @@ export function openTaskComposer(host, {
 
   // ---- filing --------------------------------------------------------------
 
-  async function upload(file, base64) {
-    try {
-      return await callRpc("tasks.attach", { project_id: projectId, filename: file.name, content_b64: base64 });
-    } catch (error) {
-      throw new Error(taskAttachmentRefusal(error));
-    }
-  }
-
-  const cannotFileYet = () => [state.busy, state.closed, secrets.busy(), secrets.pending(), voiceWait()].some(Boolean);
+  const cannotFileYet = () => [state.busy, state.closed, attachments?.busy(), secrets.busy(), secrets.pending(), voiceWait()].some(Boolean);
 
   /** The attachment or recording that has to be settled first. */
   function unsettledNote() {
@@ -551,6 +544,7 @@ export function openTaskComposer(host, {
   function close({ filed = false } = {}) {
     if (state.closed) return;
     state.closed = true;
+    if (attachments && (attachments.busy() || attachments.hasFailed())) attachments.clear();
     stopCatalog?.();
     voice?.dispose();
     closeSecrets();

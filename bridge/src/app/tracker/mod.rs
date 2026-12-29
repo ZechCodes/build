@@ -92,8 +92,8 @@ mod waiting_on_api;
 
 #[cfg(test)]
 pub(in crate::app) use agent_files::between_check_and_copy;
-pub(in crate::app) use agent_files::checked_agent_file;
 pub use agent_files::AGENT_ATTACHMENT_MAX_BYTES;
+pub(in crate::app) use agent_files::{open_regular as open_agent_file, AgentFilePlan, AgentFiles};
 pub use attachments::ATTACHMENT_READ_CHUNK_BYTES;
 
 pub(in crate::app) use dispatch::AssignTarget;
@@ -344,7 +344,7 @@ impl AppState {
                 post: None,
                 secret_request,
                 device_files,
-                agent_files: Vec::new(),
+                agent_files: AgentFiles::default(),
             });
         }
         let write = comments::comment_write(task, comment, metadata.expected_review_version);
@@ -354,7 +354,7 @@ impl AppState {
             &now,
             secret_request.as_ref(),
             device_files.as_ref(),
-            &[],
+            &AgentFiles::default(),
         )
         .map(VerbReply::from)
     }

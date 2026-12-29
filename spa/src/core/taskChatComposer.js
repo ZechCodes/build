@@ -32,7 +32,7 @@ import { trackDraftInput } from "./draftEdits.js";
 import { autoGrow, keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountComposerExpansion } from "./composerExpansion.js";
 import { mountTaskVoice } from "./taskVoice.js";
-import { taskAttachmentRefusal } from "./taskAttachments.js";
+import { uploadTaskFile } from "./attachmentUpload.js";
 import { mountTaskCommentRecovery } from "./taskCommentRecovery.js";
 import { mountTaskCommentSecrets } from "./taskCommentSecrets.js";
 import { provenExpiredFailure } from "./writeOperationIntent.js";
@@ -132,11 +132,9 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
     eligible: () => canReply() && !readOnly(),
   });
 
-  const upload = (file, base64) => {
+  const upload = (file, base64, transfer) => {
     if (terminal()) throw new Error(taskCommentRestriction(state.task));
-    return state.callRpc("tasks.attach", {
-      project_id: state.projectId, filename: file.name, content_b64: base64,
-    }).catch((error) => { throw new Error(taskAttachmentRefusal(error)); });
+    return uploadTaskFile(state, file, base64, transfer);
   };
   const attachments = mountComposerAttachments(form, {
     ids: { input: inputId },

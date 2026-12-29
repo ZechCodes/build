@@ -105,6 +105,30 @@ describe("upload races and folder drops", () => {
     expect(restored.snapshot().recent[0]).toMatchObject({ name: "a", canRetry: false, status: "failed" });
     expect(restored.retry(id)).toBe(false); restored.dispose();
   });
+  it.each(["prune", "dispose"])("releases a retained retry on %s", async action => {
+    vi.useFakeTimers();
+    const callRpc = vi.fn(async (method, params) => {
+      if (method === "fs.uploadAbort") return {};
+      if (params.resume_only) return { upload_id: "held" };
+      throw new Error("session closed");
+    });
+    callRpc.uploadParameters = async params => ({ ...params, resume_key: "original" });
+    const engine = createFileUploads({ callRpc });
+    try {
+      engine.enqueue({ scope: {}, files: [file("a")] });
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(engine.snapshot().recent[0]).toMatchObject({ status: "failed", canRetry: true });
+      expect(callRpc).toHaveBeenCalledTimes(9);
+      if (action === "dispose") engine.dispose();
+      else await vi.advanceTimersByTimeAsync(31 * 60_000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(callRpc.mock.calls.slice(9)).toEqual([
+        ["fs.uploadBegin", expect.objectContaining({ resume_key: "original", resume_only: true })],
+        ["fs.uploadAbort", { upload_id: "held" }],
+      ]);
+    } finally { engine.dispose(); vi.useRealTimers(); }
+  });
+
   it("automatically prunes completed rows after thirty minutes", async () => {
     vi.useFakeTimers(); const engine = createFileUploads({ callRpc: rpc() });
     engine.enqueue({ scope: {}, files: [file("a", "")] }); await tick();
@@ -208,16 +232,16 @@ describe("upload input validation", () => {
     expect(engine.snapshot().recent[0]).toMatchObject({ status: "failed", canRetry: false });
     expect(engine.snapshot().recent[0].error).toMatch(/name/i); engine.dispose();
   });
-  it("rejects a too-large file before RPC but accepts the exact 256 MiB boundary", async () => {
+  it("rejects a too-large file before RPC but accepts the exact 1 GiB boundary", async () => {
     const begin = deferred(); const callRpc = vi.fn(() => begin.promise); const engine = createFileUploads({ callRpc });
-    const oversized = { name: "large.bin", size: 256 * 1024 * 1024 + 1, slice: vi.fn() };
+    const oversized = { name: "large.bin", size: 1024 ** 3 + 1, slice: vi.fn() };
     const [id] = engine.enqueue({ scope: {}, files: [oversized] });
     expect(callRpc).not.toHaveBeenCalled(); expect(oversized.slice).not.toHaveBeenCalled();
     expect(engine.snapshot().recent[0]).toMatchObject({ status: "failed", canRetry: false });
-    expect(engine.snapshot().recent[0].error).toMatch(/256 MiB/); expect(engine.retry(id)).toBe(false);
-    const boundary = { name: "limit.bin", size: 256 * 1024 * 1024, slice: vi.fn() };
+    expect(engine.snapshot().recent[0].error).toMatch(/1 GiB/); expect(engine.retry(id)).toBe(false);
+    const boundary = { name: "limit.bin", size: 1024 ** 3, slice: vi.fn() };
     const [accepted] = engine.enqueue({ scope: {}, files: [boundary] });
-    expect(callRpc).toHaveBeenCalledWith("fs.uploadBegin", { parent: "", name: "limit.bin", size: 256 * 1024 * 1024 });
+    expect(callRpc).toHaveBeenCalledWith("fs.uploadBegin", { parent: "", name: "limit.bin", size: 1024 ** 3 });
     engine.cancel(accepted); begin.resolve({ upload_id: "max", chunk_bytes: 4194304, path: "limit.bin" });
     await tick(); expect(boundary.slice).not.toHaveBeenCalled(); engine.dispose();
   });

@@ -349,6 +349,9 @@ pub struct ThreadAttachmentParams {
     pub entity_id: String,
     #[serde(flatten)]
     pub address: ConversationAddress,
+    /// The reader streams large files and checks each returned version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaming: Option<bool>,
     pub path: String,
     /// Where the piece starts (1.30). Absent is the start of the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -683,6 +686,8 @@ pub struct AttachmentContent {
     /// The first byte carried by this answer; absent on bridges before 1.30.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offset: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub content_b64: String,
 }
 

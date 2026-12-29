@@ -10,7 +10,7 @@ use std::io::{Read, Seek, SeekFrom};
 pub(in crate::app) struct AttachmentHomes {
     /// `<worktree>/.build/attachments`, when the entity has a checkout: the
     /// copy the agent is told about.
-    worktree: Option<std::path::PathBuf>,
+    pub(in crate::app) worktree: Option<std::path::PathBuf>,
     /// The bridge's own store: the copy that outlives every checkout.
     local: std::path::PathBuf,
 }
@@ -30,12 +30,8 @@ impl AttachmentHomes {
     }
 }
 
-/// How large one conversation attachment may be. An upload crosses the DataChannel,
-/// reassembled under the 8 MiB DataChannel cap (`MAX_REASSEMBLED_BYTES`,
-/// `rtc/chunk.rs`), and base64
-/// costs a third on top, so the cap is set where a file plus its envelope still fits
-/// with room to spare — and refused here, with a number the composer can show,
-/// rather than by a closed channel.
+/// Limit for legacy, single-RPC thread.attach and tasks.attach only. Base64
+/// plus the request must fit the 8 MiB DataChannel reassembly budget.
 pub const ATTACHMENT_MAX_BYTES: u64 = 5 * 1_048_576;
 
 /// The one folder a conversation attachment may live in, worktree-relative.
@@ -89,6 +85,32 @@ pub(super) fn capped_name(name: &str, max_chars: usize) -> String {
     format!("{head}{extension}")
 }
 
+/// A filesystem component has a byte limit independent of the display
+/// name's character limit. Budget each prefix, including a collision UUID,
+/// without cutting a UTF-8 character or losing the file type.
+fn prefixed_leaf(prefix: &str, name: &str) -> String {
+    const MAX_BYTES: usize = 255;
+    let budget = MAX_BYTES - prefix.len() - 1;
+    if name.len() <= budget {
+        return format!("{prefix}-{name}");
+    }
+    let suffix = name
+        .rfind('.')
+        .map(|dot| &name[dot..])
+        .filter(|ext| ext.len() + 4 <= budget)
+        .unwrap_or_default();
+    let end = name.floor_char_boundary(budget - suffix.len());
+    format!("{prefix}-{}{suffix}", &name[..end])
+}
+
+pub(in crate::app) fn attachment_leaf(hash: &str, name: &str) -> String {
+    prefixed_leaf(&hash[..12], name)
+}
+
+pub(in crate::app) fn fresh_attachment_leaf(leaf: &str) -> String {
+    prefixed_leaf(&uuid::Uuid::new_v4().simple().to_string(), leaf)
+}
+
 pub(in crate::app) fn write_attachment(
     home: &std::path::Path,
     stored_name: &str,
@@ -97,30 +119,103 @@ pub(in crate::app) fn write_attachment(
     let _admission = crate::store::attachment_admission();
     std::fs::create_dir_all(home)
         .map_err(|e| format!("cannot create the attachments folder: {e}"))?;
+    crate::scoped_upload::check_space(home, content.len() as u64)
+        .map_err(|e| e.message().to_owned())?;
     std::fs::write(home.join(stored_name), content)
         .map_err(|e| format!("cannot write {stored_name}: {e}"))
 }
 
-/// Keep a worktree's attachments out of every diff and every commit.
-///
-/// `.build/.gitignore` already exists to hold `mcp.json` back from the agent's
-/// own `git add -A`; conversation attachments need exactly the same protection
-/// for the same reason, and appending is idempotent so a worktree scaffolded by
-/// an older build picks the rule up the first time a file is attached to it.
-pub(in crate::app) fn ensure_attachments_ignored(
-    build_dir: &std::path::Path,
-) -> std::io::Result<()> {
-    let ignore = build_dir.join(".gitignore");
-    let existing = std::fs::read_to_string(&ignore).unwrap_or_default();
-    if existing.lines().any(|line| line.trim() == "attachments/") {
+/// The legacy single-message path can share a draft between conversations.
+/// Compare the existing checkout in bounded reads, without following a link.
+fn reuse_small_copy(path: &std::path::Path, content: &[u8]) -> bool {
+    let Some(name) = path.to_str() else {
+        return false;
+    };
+    let Ok((mut file, size)) = crate::app::tracker::open_agent_file(name) else {
+        return false;
+    };
+    if size != content.len() as u64 {
+        return false;
+    }
+    let mut buffer = [0; 8192];
+    for chunk in content.chunks(buffer.len()) {
+        let part = &mut buffer[..chunk.len()];
+        if file.read_exact(part).is_err() || part != chunk {
+            return false;
+        }
+    }
+    file.set_modified(std::time::SystemTime::now()).is_ok()
+}
+
+/// Treat the existing checkout as a boundary. Create only its two attachment
+/// directories. Never recreate a removed checkout while a copy is in flight.
+pub(in crate::app) fn prepare_attachment_checkout(
+    home: &std::path::Path,
+) -> Result<&std::path::Path, crate::api::ApiError> {
+    let root = home
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(|| crate::api::ApiError::invalid_params("missing attachment checkout"))?;
+    prepare_directories(root).map_err(|e| {
+        crate::api::ApiError::internal(format!(
+            "Cannot prepare the attachment folder or its git ignore rule: {e}"
+        ))
+    })?;
+    Ok(root)
+}
+
+fn prepare_directories(root: &std::path::Path) -> std::io::Result<()> {
+    use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
+    use rustix::io::Errno;
+
+    let directory = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let checkout = open(root, directory, Mode::empty())?;
+    let child = |parent: &std::os::fd::OwnedFd, name: &str| match mkdirat(parent, name, Mode::RWXU)
+    {
+        Ok(()) | Err(Errno::EXIST) => openat(parent, name, directory, Mode::empty()),
+        Err(error) => Err(error),
+    };
+    let build = child(&checkout, ".build")?;
+    child(&build, "attachments")?;
+    let flags = OFlags::RDWR
+        | OFlags::APPEND
+        | OFlags::CREATE
+        | OFlags::CLOEXEC
+        | OFlags::NOFOLLOW
+        | OFlags::NONBLOCK;
+    let file = openat(&build, ".gitignore", flags, Mode::RUSR | Mode::WUSR)?;
+    ensure_attachments_ignored(file.into())
+}
+
+/// Append one line without replacing any existing rules. A checkout may hold
+/// an arbitrary object under this name, so bound the read and require a file.
+fn ensure_attachments_ignored(mut file: std::fs::File) -> std::io::Result<()> {
+    use std::io::{Error, Write};
+    use std::os::unix::fs::MetadataExt;
+    const MAX_IGNORE_BYTES: u64 = 1 << 20;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(Error::other(
+            ".build/.gitignore must be a regular file without links",
+        ));
+    }
+    let mut existing = Vec::new();
+    (&file)
+        .take(MAX_IGNORE_BYTES + 1)
+        .read_to_end(&mut existing)?;
+    if existing.len() as u64 > MAX_IGNORE_BYTES {
+        return Err(Error::other(".build/.gitignore exceeds 1 MiB"));
+    }
+    if existing
+        .split(|b| *b == b'\n')
+        .any(|line| line.trim_ascii() == b"attachments/")
+    {
         return Ok(());
     }
-    let mut updated = existing;
-    if !updated.is_empty() && !updated.ends_with('\n') {
-        updated.push('\n');
+    if !existing.is_empty() && !existing.ends_with(b"\n") {
+        file.write_all(b"\n")?;
     }
-    updated.push_str("attachments/\n");
-    std::fs::write(&ignore, updated)
+    file.write_all(b"attachments/\n")
 }
 
 /// Extension-based mime hint for `fs.read` previews (spec §4.3's pinned
@@ -331,7 +426,7 @@ impl AppState {
             return Err("attachment is empty".to_string());
         }
         let name = sanitize_attachment_name(&filename);
-        let stored = format!("{}-{name}", &sha256_hex(&content)[..12]);
+        let stored = attachment_leaf(&sha256_hex(&content), &name);
         let wire_path = self.store_conversation_attachment(&address, &stored, &content)?;
         let head = &content[..content.len().min(MIME_SNIFF_BYTES)];
         Ok(json!({
@@ -354,19 +449,45 @@ impl AppState {
         let homes = self.attachment_homes(&address.entity_id)?;
         if let Some(worktree_home) = &homes.worktree {
             self.refuse_writers_while_reserved(worktree_home)?;
+            prepare_attachment_checkout(worktree_home)
+                .map_err(|error| error.message().to_owned())?;
         }
-        write_attachment(&homes.local, stored, content)?;
+        let mut leaf = stored.to_owned();
+        if let Some(home) = &homes.worktree {
+            let existing = home.join(stored);
+            if existing.try_exists().map_err(|e| e.to_string())? {
+                let reusable = {
+                    let _admission = crate::store::attachment_admission();
+                    reuse_small_copy(&existing, content)
+                };
+                if reusable {
+                    write_attachment(&homes.local, stored, content)?;
+                    return self.register_stored_leaf(address, stored);
+                }
+                leaf = fresh_attachment_leaf(stored);
+            }
+        }
+        write_attachment(&homes.local, &leaf, content)?;
+        if let Some(home) = &homes.worktree {
+            use std::io::Write;
+            let _admission = crate::store::attachment_admission();
+            crate::scoped_upload::check_space(home, content.len() as u64)
+                .map_err(|e| e.message().to_owned())?;
+            std::fs::File::create_new(home.join(&leaf))
+                .and_then(|mut file| file.write_all(content))
+                .map_err(|e| format!("cannot write {leaf}: {e}"))?;
+        }
+        self.register_stored_leaf(address, &leaf)
+    }
+
+    fn register_stored_leaf(
+        &self,
+        address: &super::ConversationAddress,
+        stored: &str,
+    ) -> Result<String, String> {
+        let homes = self.attachment_homes(&address.entity_id)?;
         let wire_path = match &homes.worktree {
             Some(worktree_home) => {
-                write_attachment(worktree_home, stored, content)?;
-                // The agent's own `git add -A` runs in this tree, and so does
-                // the diff the human reviews. Conversation is neither.
-                ensure_attachments_ignored(
-                    worktree_home
-                        .parent()
-                        .expect("a worktree home is always .build/attachments"),
-                )
-                .map_err(|e| format!("cannot keep attachments out of git: {e}"))?;
                 if self
                     .attachments_root_for_reader_elsewhere(&address.entity_id)
                     .is_some()
@@ -380,48 +501,48 @@ impl AppState {
             }
             None => homes.local.join(stored).display().to_string(),
         };
+        self.register_uploaded_attachment(address, &wire_path)?;
+        Ok(wire_path)
+    }
+
+    pub(in crate::app) fn register_uploaded_attachment(
+        &self,
+        address: &super::ConversationAddress,
+        wire_path: &str,
+    ) -> Result<(), String> {
         if let Some(store) = self.store.as_ref() {
             store
                 .register_conversation_attachment(
                     &address.conversation_id,
                     &self.conversation_at(address)?.id,
-                    &wire_path,
+                    wire_path,
                 )
                 .map_err(|error| format!("attachment store: {error}"))?;
         }
-        Ok(wire_path)
+        Ok(())
     }
 
-    /// Copy agent-authored files using task evidence's intake policy, then
-    /// give this conversation paths its harness can open. Preserve the stored
-    /// leaf so forwarding and reset retain one shared durable object.
-    pub(in crate::app) fn take_in_agent_message_files(
+    /// Agent intake has already streamed the same bytes to every home.
+    /// Register this generation's path without reading the file again.
+    pub(in crate::app) fn register_agent_message_files(
         &self,
         entity_id: &str,
         agent_id: &str,
-        listed: &[Value],
+        mut files: Vec<crate::thread::MessageAttachment>,
     ) -> Result<Vec<crate::thread::MessageAttachment>, String> {
-        if listed.is_empty() {
-            return Ok(Vec::new());
+        if files.is_empty() {
+            return Ok(files);
         }
         let address = self.agent_message_attachment_destination(entity_id, agent_id)?;
-        let taken = self.take_in_agent_files(listed)?;
-        let files =
-            self.parse_task_attachments(&json!({ "attachments": taken }), AttachmentAuthor::Agent)?;
-        files
-            .into_iter()
-            .map(|mut attachment| {
-                let source = self.resolve_task_attachment(&attachment.path)?;
-                let stored = source
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .ok_or("attachment has no stored filename")?;
-                let content = std::fs::read(&source)
-                    .map_err(|error| format!("cannot read the attachment: {error}"))?;
-                attachment.path = self.store_conversation_attachment(&address, stored, &content)?;
-                Ok(attachment)
-            })
-            .collect()
+        for attachment in &mut files {
+            let source = self.resolve_task_attachment(&attachment.path)?;
+            let stored = source
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("attachment has no stored filename")?;
+            attachment.path = self.register_stored_leaf(&address, stored)?;
+        }
+        Ok(files)
     }
 
     /// Preflight a conversation file destination before copying any sources.
@@ -545,42 +666,58 @@ pub(in crate::app) fn read_thread_attachment(
 ) -> Result<Value, String> {
     let path = require_str(params, "path")?;
     let target = resolve_attachment(homes, &path)?;
+    read_attachment_page(&target, &path, params)
+}
+
+/// Older readers automatically join all ranges when painting a thumbnail.
+/// Only a reader that explicitly opts in can cross their previous size limit.
+pub(in crate::app) fn read_attachment_page(
+    target: &std::path::Path,
+    path: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    const LEGACY_MAX_BYTES: u64 = 50 * 1_048_576;
+    let streaming = params.get("streaming").and_then(Value::as_bool) == Some(true);
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
-    let ranged = params.get("offset").is_some() || params.get("length").is_some();
-    let mut file =
-        std::fs::File::open(&target).map_err(|e| format!("cannot read the attachment: {e}"))?;
-    let size = file
-        .metadata()
-        .map_err(|e| format!("cannot read the attachment: {e}"))?
-        .len();
-    let length = if ranged {
-        params
-            .get("length")
-            .and_then(Value::as_u64)
-            .unwrap_or(ATTACHMENT_MAX_BYTES)
-            .min(ATTACHMENT_MAX_BYTES)
-    } else {
-        size.min(ATTACHMENT_MAX_BYTES)
-    };
-    let mut head = Vec::new();
-    (&mut file)
-        .take(MIME_SNIFF_BYTES as u64)
-        .read_to_end(&mut head)
-        .map_err(|e| format!("cannot read the attachment: {e}"))?;
-    file.seek(SeekFrom::Start(offset.min(size)))
-        .map_err(|e| format!("cannot read the attachment: {e}"))?;
-    let mut content = Vec::new();
-    (&mut file)
-        .take(length)
-        .read_to_end(&mut content)
-        .map_err(|e| format!("cannot read the attachment: {e}"))?;
-    Ok(json!({
+    let limit = crate::app::ATTACHMENT_READ_CHUNK_BYTES;
+    let length = params
+        .get("length")
+        .and_then(Value::as_u64)
+        .unwrap_or(limit)
+        .min(limit);
+    let failure = |error| format!("cannot read the attachment: {error}");
+    let mut file = std::fs::File::open(target).map_err(failure)?;
+    let ((head, content), metadata) =
+        crate::app::fs::read_unchanged(&mut file, path, |file, size| {
+            if size > LEGACY_MAX_BYTES && !streaming {
+                return Err(
+                    "Update the Build app to download attachments larger than 50 MB.".into(),
+                );
+            }
+            let mut head = Vec::new();
+            file.rewind().map_err(failure)?;
+            file.take(MIME_SNIFF_BYTES as u64)
+                .read_to_end(&mut head)
+                .map_err(failure)?;
+            file.seek(SeekFrom::Start(offset.min(size)))
+                .map_err(failure)?;
+            let mut content = Vec::new();
+            file.take(length)
+                .read_to_end(&mut content)
+                .map_err(failure)?;
+            Ok((head, content))
+        })?;
+    let mut reply = json!({
         "path": path,
-        "size": size,
-        "mime": served_mime(&target, &head),
+        "size": metadata.len(),
+        "mime": served_mime(target, &head),
         "offset": offset,
         "content_b64": b64encode(&content),
-    }))
+    });
+    if streaming {
+        reply["version"] = json!(crate::app::fs::file_version(&metadata));
+    }
+    Ok(reply)
 }
 
 fn resolve_attachment(homes: AttachmentHomes, path: &str) -> Result<std::path::PathBuf, String> {
@@ -606,7 +743,13 @@ fn resolve_attachment(homes: AttachmentHomes, path: &str) -> Result<std::path::P
             let Ok(resolved) = std::fs::canonicalize(&attempt) else {
                 continue;
             };
-            if resolved.starts_with(&canonical_home) && resolved.is_file() {
+            if resolved.starts_with(&canonical_home)
+                && resolved.is_file()
+                && !resolved
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(crate::scoped_upload::is_staging_name)
+            {
                 return Ok(resolved);
             }
         }

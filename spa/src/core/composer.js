@@ -6,13 +6,15 @@
 // the composer takes files — picked, pasted, or dropped — and a paste too big
 // to read becomes one instead of burying the box it was pasted into.
 //
-// The bytes go up BEFORE the message does (`thread.attach`), so a send is
+// The bytes go up BEFORE the message does, so a send is
 // always just a message naming files that already exist. That is what lets a
 // failed upload sit on its own chip instead of failing the whole send, and what
 // lets the tray survive the timeline repainting under it: the tray's state is
 // the view's draft, not the DOM's.
 
 import { esc } from "./text.js";
+import { discardUploadRetry } from "./fileTransfer.js";
+import { MAX_UPLOAD_BYTES } from "./fileUploadsModel.js";
 import {
   ICON_FILE,
   ICON_FILE_ARCHIVE,
@@ -38,10 +40,8 @@ import { wireComposerTips } from "./composerTip.js";
 import { applyFieldTraits, fieldTraits } from "./fieldTraits.js";
 import { attachSecretAgainLabel, failedAttachmentProblem, isSecretPlaceholder } from "./secretPlaceholder.js";
 
-/// Mirrors the bridge's own cap (`ATTACHMENT_MAX_BYTES`). Checked here too, so
-/// a file that cannot land is refused before it is read rather than after a
-/// slow encode and a round trip.
-export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
+export const ATTACHMENT_MAX_BYTES = MAX_UPLOAD_BYTES;
+const INLINE_ATTACHMENT_BYTES = 5 * 1024 ** 2;
 
 /// Past this many characters a paste stops being text you are writing and
 /// starts being a document you are handing over — a log, a trace, a file's
@@ -118,8 +118,13 @@ export const readAsBase64 = (file) => readAsDataUrl(file).then(base64OfDataUrl);
 
 // ---- markup ---------------------------------------------------------------
 
+const percent = (entry) => Math.floor(100 * entry.transfer.received / entry.size);
 const CHIP_NOTES = {
-  uploading: () => "Attaching…",
+  uploading(entry) {
+    if (!entry.transfer) return "Attaching…";
+    if (entry.transfer.waiting) return `Reconnecting… · ${percent(entry)}%`;
+    return `${percent(entry)}% · ${formatAttachmentSize(entry.transfer.received)} of ${formatAttachmentSize(entry.size)}`;
+  },
   failed: (entry) => entry.error || "Could not attach",
   ready: (entry) => formatAttachmentSize(entry.size),
 };
@@ -146,8 +151,9 @@ const chipHtml = (entry, index) => {
   if (isSecretPlaceholder(entry)) return secretPlaceholderHtml(entry, index);
   const direct = opensPreview(entry);
   const label = `${direct ? "Preview " : ""}${entry.name}, ${tileNote(entry)}`;
+  const progress = entry.transfer ? `<span class="composer-upload-percent">${percent(entry)}%</span>` : "";
   return `<button type="button" class="composer-chip ${esc(entry.status)}" data-index="${index}" data-composer-tip="${esc(entry.name)}"
-    aria-haspopup="dialog"${direct ? "" : ' aria-expanded="false"'} aria-label="${esc(label)}">${thumbnailHtml(entry)}</button>`;
+    aria-haspopup="dialog"${direct ? "" : ' aria-expanded="false"'} aria-label="${esc(label)}">${thumbnailHtml(entry)}${progress}</button>`;
 };
 
 const secretPlaceholderHtml = (entry, index) => {
@@ -374,9 +380,32 @@ export function mountComposerModelMenu(root, { ids, onChoose, onOpen }) {
 
 // ---- the tray -------------------------------------------------------------
 
+async function startUpload(entry, upload) {
+  if (entry.size <= INLINE_ATTACHMENT_BYTES) {
+    const dataUrl = await readAsDataUrl(entry.file);
+    if (isImageAttachment(entry.mime)) entry.dataUrl = dataUrl;
+    return upload(entry.file, base64OfDataUrl(dataUrl));
+  }
+  const transfer = { controller: new AbortController(), received: 0 };
+  entry.transfer = transfer;
+  return upload(entry.file, undefined, {
+    signal: transfer.controller.signal,
+    retryHandle: entry.retryHandle ??= {},
+    onWaiting(waiting) {
+      transfer.waiting = waiting;
+      transfer.paint?.();
+    },
+    onProgress(received) {
+      transfer.received = received;
+      transfer.paint?.();
+    },
+  });
+}
+
 /// Wire the attachment half of a composer: the paperclip, paste, and drop.
 ///
-/// `upload(file, contentBase64)` resolves to the bridge's attachment descriptor
+/// `upload(file, contentBase64, transfer)` receives either inline bytes or
+/// chunk progress and cancellation for a large file. It resolves to the bridge's attachment descriptor
 /// (`{name, path, mime, size}`) — the thing a send names. `readAttachments` /
 /// `writeAttachments` are the view's draft: without them the tray is emptied by
 /// the next repaint, which on a polling surface is about a second away.
@@ -421,7 +450,12 @@ export function mountComposerAttachments(root, {
 
   let popover = null;
   let viewing = null; // the open preview, and the entry it shows
+  const discard = (entry) => {
+    entry.transfer?.controller.abort();
+    discardUploadRetry(entry.retryHandle);
+  };
   const remove = (entry) => {
+    discard(entry);
     entries = entries.filter((other) => other !== entry);
     persist();
     render();
@@ -475,9 +509,26 @@ export function mountComposerAttachments(root, {
   };
   wireComposerTips(tray);
 
-  const settle = (entry, promise) =>
+  // Draft copies share one live transfer. Update only the tile and its open
+  // popover, never the draft cache or the focused controls on every chunk.
+  const paintProgress = (entry) => {
+    const tile = tileOf(entry);
+    const progress = tile?.querySelector(".composer-upload-percent");
+    if (!progress) return;
+    progress.textContent = `${percent(entry)}%`;
+    tile.setAttribute("aria-label", `${entry.name}, ${attachmentNote(entry)}`);
+    if (tile.getAttribute("aria-expanded") !== "true") return;
+    popover.element.querySelector(".composer-file-note").textContent = attachmentNote(entry);
+    popover.element.querySelector("progress").value = entry.transfer.received;
+  };
+  const settle = (entry, promise) => {
+    const transfer = entry.transfer;
+    if (transfer) transfer.paint = () => paintProgress(entry);
+    const current = () => entries.includes(entry) && !transfer?.controller.signal.aborted && entry.pending === promise;
     promise.then(
       (descriptor) => {
+        if (!current()) return;
+        entry.transfer = null;
         entry.status = "ready";
         entry.descriptor = descriptor;
         entry.size = descriptor.size ?? entry.size;
@@ -486,6 +537,8 @@ export function mountComposerAttachments(root, {
         render();
       },
       (error) => {
+        if (!current()) return;
+        entry.transfer = null;
         entry.status = "failed";
         entry.error = (error && error.message) || "Could not attach";
         persist();
@@ -493,6 +546,7 @@ export function mountComposerAttachments(root, {
         onError(`${entry.name}: ${entry.error}`);
       },
     );
+  };
 
   // An upload started under a previous mount is still running; adopt it so the
   // repainted tray stops showing "Attaching…" when it finishes.
@@ -503,12 +557,7 @@ export function mountComposerAttachments(root, {
   const send = (entry) => {
     entry.status = "uploading";
     entry.error = "";
-    entry.pending = readAsDataUrl(entry.file).then((dataUrl) => {
-      // Kept for the thumbnail: the read already cost the bytes, so an image
-      // preview is free and no object URL needs revoking.
-      if (isImageAttachment(entry.mime)) entry.dataUrl = dataUrl;
-      return upload(entry.file, base64OfDataUrl(dataUrl));
-    });
+    entry.pending = startUpload(entry, upload);
     settle(entry, entry.pending);
     persist();
     render();
@@ -522,7 +571,7 @@ export function mountComposerAttachments(root, {
     }
     for (const file of accepted) {
       if (file.size > ATTACHMENT_MAX_BYTES) {
-        onError(`${file.name} is ${formatAttachmentSize(file.size)}; the limit is ${formatAttachmentSize(ATTACHMENT_MAX_BYTES)}.`);
+        onError(`${file.name} exceeds the 1 GiB attachment limit.`);
         continue;
       }
       const entry = {
@@ -632,6 +681,7 @@ export function mountComposerAttachments(root, {
       return entries.length === 0 && !hasExtra();
     },
     clear(options) {
+      for (const entry of entries) discard(entry);
       entries = [];
       persist(options);
       render();

@@ -1156,7 +1156,8 @@ describe("sending a message that carries files", () => {
   });
 
   it("waits for a file still going up rather than sending a message that points at nothing", async () => {
-    const { host, sent } = mountWithTray({ upload: () => new Promise(() => {}) });
+    const pending = Promise.withResolvers();
+    const { host, sent } = mountWithTray({ upload: () => pending.promise });
     drop(host, [new File(["a"], "slow.png", { type: "image/png" })]);
     await settle();
     host.querySelector("#ti").value = "here";
@@ -1165,6 +1166,14 @@ describe("sending a message that carries files", () => {
 
     expect(sent).toEqual([]);
     expect(host.querySelector("#th").textContent).toContain("still attaching");
+    pending.resolve({ name: "slow.png", path: "saved", size: 1 });
+    await settle();
+    expect(host.querySelector("#th").textContent).toBe("");
+    expect(host.querySelector("#ti").value).toBe("here");
+    expect(sent).toEqual([]);
+    host.querySelector("#ts").click();
+    await settle();
+    expect(sent).toHaveLength(1);
   });
 
   it("keeps the files when the send fails, exactly as it keeps the words", async () => {

@@ -39,10 +39,9 @@ pub enum AgentProvider {
 }
 
 impl AgentProvider {
-    /// Every provider Build can dispatch to. The one place they are enumerated:
-    /// anything that has to visit them all — the catalog RPC, the tests that
-    /// hold each harness to the same contract — reads this rather than writing
-    /// the list out again.
+    /// The providers offered publicly by the bridge. The legacy catalog and
+    /// compatibility settings enumerate this list; private fixture carriers
+    /// have separate admission.
     pub const ALL: [AgentProvider; 5] = [
         AgentProvider::Claude,
         AgentProvider::Codex,

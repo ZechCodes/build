@@ -123,10 +123,10 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
 
     let held_inbox = Mock::given(method("GET"))
         .and(path(format!("/api/session/{SESSION}/inbox")))
-        .with_priority(1)
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{
             "id":first,"sessionID":SESSION
         }]})))
+        .with_priority(1)
         .mount_as_scoped(&http)
         .await;
     let disconnected = worker.events.as_mut().unwrap().next().await;
@@ -160,11 +160,22 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         ["operation-first"]
     );
 
+    history(&http, &second, "operation-second").await;
+    worker.reconcile().await.unwrap();
+    assert_eq!(
+        shared.receipts.borrow().seen_operation_ids,
+        ["operation-first", "operation-second"]
+    );
+
+    worker.input.take();
+    let third = prompt_id(SESSION, "operation-third");
+    mock_inbox(&http, &third).await;
+    assert_eq!(pending_turn(&mut worker, "operation-third").await, third);
     let unresolved = worker.input.take().unwrap();
     unresolved.fail(&shared, "fixture shutdown before consumption");
     assert_eq!(
         shared.receipts.borrow().uncertain_operation_ids,
-        ["operation-second"]
+        ["operation-third"]
     );
     worker.server.shutdown().await.unwrap();
     http.verify().await;

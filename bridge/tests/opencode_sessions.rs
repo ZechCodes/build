@@ -4,7 +4,13 @@
 
 mod project_bridge;
 
-use axum::{extract::State, http::header, routing::post, Json, Router};
+use axum::{
+    extract::State,
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+    Json, Router,
+};
 use project_bridge::{init_repo, Bridge, PATIENCE};
 use serde_json::{json, Value};
 use std::process::Command;
@@ -47,6 +53,7 @@ fn privately_registered_opencode_handles_build_chat() {
     assert_eq!(count_replies(&initial_page), 1);
     begin_chat(&bridge, &owner, &main, "op-opencode-fixture-followup");
     wait_for(&bridge, &owner, &main, |page| count_replies(page) == 2);
+    missing_credentials_are_actionable(&bridge, &owner);
     bridge.shutdown();
 }
 
@@ -84,6 +91,10 @@ fn configure(root: &std::path::Path, address: &str) {
             "name":"Fixture","package":"@opencode/ai/providers/openai-compatible",
             "settings":{"baseURL":format!("{address}/v1"),"apiKey":"synthetic-fixture"},
             "models":{"fast":{"name":"Fast fixture","capabilities":{"tools":true}}}
+        },"no-key":{
+            "name":"Missing credentials fixture","package":"@opencode/ai/providers/openai-compatible",
+            "settings":{"baseURL":format!("{address}/v1")},
+            "models":{"missing-auth":{"name":"Missing credentials","capabilities":{"tools":true}}}
         }}
     });
     std::fs::write(config.join("opencode.json"), settings.to_string()).unwrap();
@@ -103,10 +114,24 @@ fn create_agent(bridge: &Bridge, repo: &std::path::Path) -> (String, String) {
     );
     let owner = bridge.ensure(project["project_id"].as_str().unwrap());
     let agent = bridge.ok("agent.add", json!({
-        "entity_id":owner, "name":"Native fixture", "provider":"opencode", "model":"fixture/fast"
+        "entity_id":owner, "name":"Native fixture", "provider":"opencode", "model":"fixture/fast", "effort":"low"
     }));
     assert_eq!(agent["agent"]["provider"], "opencode");
     (owner, agent["agent"]["id"].as_str().unwrap().to_string())
+}
+
+fn missing_credentials_are_actionable(bridge: &Bridge, owner: &str) {
+    let agent = bridge.ok("agent.add", json!({
+        "entity_id":owner,"name":"Missing credentials","provider":"opencode","model":"no-key/missing-auth"
+    }));
+    let id = agent["agent"]["id"].as_str().unwrap();
+    bridge.ok("thread.post", json!({
+        "entity_id":owner,"agent_id":id,"operation_id":"op-opencode-fixture-auth","body":"fixture auth check"
+    }));
+    wait_for(bridge, owner, id, |page| {
+        let text = page.to_string().to_ascii_lowercase();
+        text.contains("sign in") && !text.contains("synthetic auth diagnostic")
+    });
 }
 
 fn begin_chat(bridge: &Bridge, owner: &str, agent: &str, operation: &str) -> Value {
@@ -183,10 +208,12 @@ impl Provider {
     }
 }
 
-async fn chat(
-    State(calls): State<Arc<AtomicUsize>>,
-    Json(input): Json<Value>,
-) -> ([(header::HeaderName, &'static str); 1], String) {
+async fn chat(State(calls): State<Arc<AtomicUsize>>, Json(input): Json<Value>) -> Response {
+    if input["model"] == "missing-auth" {
+        return (StatusCode::UNAUTHORIZED, Json(json!({
+            "error":{"type":"invalid_request_error","code":"invalid_api_key","message":"synthetic auth diagnostic"}
+        }))).into_response();
+    }
     let last = input["messages"]
         .as_array()
         .and_then(|messages| messages.last());
@@ -223,4 +250,5 @@ async fn chat(
             chunk(json!({}), json!(finish))
         ),
     )
+        .into_response()
 }

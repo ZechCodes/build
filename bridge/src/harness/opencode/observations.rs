@@ -256,10 +256,35 @@ pub(super) fn failure(error: &Value) -> &'static str {
         Some(401 | 403) => "OpenCode authentication failed. Sign in to the selected provider on this device and retry.",
         Some(404) => "The OpenCode provider could not find this model. Check the exact model ID and retry.",
         Some(500..=599) => "The OpenCode provider is temporarily unavailable. Retry the turn.",
-        _ if matches!(kind, "AuthError" | "AuthenticationError" | "MissingCredentialError") =>
+        _ if missing_credentials(kind, error["message"].as_str()) =>
             "OpenCode could not authenticate the selected provider. Sign in on this device and retry.",
         _ => "OpenCode could not finish this turn. Check the model and provider configuration, then retry.",
     }
+}
+
+fn missing_credentials(kind: &str, message: Option<&str>) -> bool {
+    if matches!(
+        kind,
+        "AuthError"
+            | "AuthenticationError"
+            | "MissingCredentialError"
+            | "ProviderAuthError"
+            | "AI_LoadAPIKeyError"
+    ) {
+        return true;
+    }
+    let Some(message) = message else { return false };
+    let message =
+        message[..message.floor_char_boundary(message.len().min(1024))].to_ascii_lowercase();
+    [
+        "api key is missing",
+        "missing api key",
+        "authentication required",
+        "invalid api key",
+        "no credential",
+    ]
+    .iter()
+    .any(|clue| message.contains(clue))
 }
 
 #[cfg(test)]

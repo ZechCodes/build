@@ -450,6 +450,11 @@ impl Worker<'_> {
     async fn stop_input(&mut self, error: Option<Error>) -> Result<(), Error> {
         self.permissions = None;
         let Some(mut input) = self.input.take() else {
+            if let Some(error) = error {
+                self.shared
+                    .observe(ActivityReport::bounded_task_update(&error.to_string()));
+                self.server.interrupt(&self.id).await?;
+            }
             return Ok(());
         };
         let result = self.server.interrupt(&self.id).await;

@@ -4,6 +4,7 @@
 // (#2040). The app finds the tasks, and changes those and no others.
 import { beforeEach, expect, it, vi } from "vitest";
 import { dialog, everyTransport, PERMISSIONS, press, taskBridge, voiceFeed, voiceOn, voiceSettings } from "./voiceTaskFixture.js";
+import { addOnBridge, addOrchard, ANA, BEN, board, changeOnBridge, cutOff, giveAgents, heldBy, holdOrchard, holdTasks, nameTheProject, notices, openPage, PEAR, projectAgent, refusedByBuild, TASKS } from "./voiceBoardFixture.js";
 import { deviceId } from "./voiceBridgeFixture.js";
 import { columns, task as wireTask } from "./trackerWireFixture.js";
 import { steadyCall } from "./voiceRequest.js";
@@ -17,58 +18,6 @@ import { createRequestLimits } from "../src/core/voiceAgent/requestLimits.js";
 import * as settingsStore from "../src/core/voiceAgent/settings.js";
 import { stopSummary } from "../src/core/voiceAgent/stopSummary.js";
 import { createToolDispatch } from "../src/core/voiceAgent/toolDispatch.js";
-
-const COLUMNS = [...columns(), { id: "closed", name: "Closed" }];
-const ANA = "agent-ana";
-const BEN = "agent-ben";
-const heldBy = (agentId) => ({ kind: "agent", agent_id: agentId });
-
-const projectAgent = (id, name) => ({ id, name, provider: "claude", state: "idle", watched: true });
-/** Gives the project these agents, as its device lists them. */
-const giveAgents = (...agents) => Object.assign(voiceFeed().projects[0], { entity_id: "relay-chat", projectRoster: { agents } });
-
-const TASKS = [
-  { number: 1, title: "Oil the hinges", status: "backlog", assignee: heldBy(ANA) },
-  { number: 2, title: "Paint the fence", status: "in_progress", assignee: heldBy(ANA) },
-  { number: 3, title: "Mend the gate", status: "done", assignee: heldBy(ANA) },
-  { number: 4, title: "Sweep the path", status: "backlog", assignee: heldBy(BEN) },
-  { number: 5, title: "Plant the bulbs", status: "backlog" },
-  { number: 6, title: "Rake the leaves", status: "in_review" },
-];
-
-/** A bridge that lists tasks in pages and moves them as Build does, and what
- * it was asked to move. */
-function board(tasks = TASKS, { pageSize = 100 } = {}) {
-  const server = taskBridge(...tasks.map(({ number, ...over }) =>
-    ({ task: wireTask({ id: `task-${number}`, number, project_id: "relay", ...over }), timeline: [] })));
-  server.moves = [];
-  server.pages = [];
-  server.operations["tasks.columns"] = async () => ({ columns: COLUMNS });
-  server.operations["tasks.list"] = async ({ project_id: projectId, cursor }) => {
-    server.pages.push(cursor ?? "first");
-    const rows = [...server.tasks.values()].map(({ task }) => task)
-      .filter((task) => task.project_id === projectId && (!cursor || task.number < Number(cursor)))
-      .sort((left, right) => right.number - left.number);
-    const page = structuredClone(rows.slice(0, pageSize));
-    return { tasks: page, next_cursor: rows.length > pageSize ? String(page.at(-1).number) : null };
-  };
-  server.operations["tasks.update"] = async ({ task_id: id, status }) => {
-    server.moves.push([Number(id.slice(5)), status]);
-    const detail = server.tasks.get(id);
-    Object.assign(detail.task, movedTaskFields(status));
-    return { task: structuredClone(detail.task) };
-  };
-  server.lookups = [];
-  server.operations["tasks.lookup"] = async ({ project_id, number }) => {
-    server.lookups.push(number);
-    const task = [...server.tasks.values()].map((detail) => detail.task).find((row) => row.project_id === project_id && row.number === number) ?? null;
-    return { project_id, number, basis: "basis", identities: {}, task: structuredClone(task) };
-  };
-  return server;
-}
-
-const holdTasks = (server, change = (tasks) => tasks) => writeTasksRecord(deviceId, "relay",
-  { tasks: change([...server.tasks.values()].map(({ task }) => structuredClone(task))), columns: server.columns ?? COLUMNS });
 
 /** `held` is the part of the bridge's tasks that the app has saved. */
 async function voice(server, { permission = "always", held, ...options } = {}) {
@@ -84,34 +33,11 @@ async function listed(server, held) {
   return (args) => call("find_tasks", args);
 }
 
-/** Something else changes a task on the bridge, which the app hasn't heard of. */
-const changeOnBridge = (server, number, over) => Object.assign(server.tasks.get(`task-${number}`).task, over);
-const addOnBridge = (server, number, over) => server.tasks.set(`task-${number}`,
-  { task: wireTask({ id: `task-${number}`, number, project_id: "relay", ...over }), timeline: [] });
 const only = (...numbers) => (tasks) => tasks.filter(({ number }) => numbers.includes(number));
 
 const movedTasks = ({ moves }) => moves.map(([number]) => number).sort((left, right) => left - right);
-const openPage = (number) => {
-  App.route = { name: "task", deviceId, projectId: "relay", taskId: `task-${number}` };
-  window.dispatchEvent(new Event("hashchange"));
-};
-const notices = () => [...document.querySelectorAll("#notices .notice-summary")].map(({ textContent }) => textContent);
 const shownTasks = (found) => [...found.querySelectorAll(".voice-status-changes li")].map((row) => [...row.children].map(({ textContent }) => textContent));
-/** A connection that failed carries no reply. A refusal is one. */
-const cutOff = () => Object.assign(new Error("The connection ended."), { uncertain: true });
-const refusedByBuild = (message) => Object.assign(new Error(message), { error_code: "conflict", bridgeRefusal: true });
-
-/** A second project, whose tasks the app has not loaded. */
-const addOrchard = () => voiceFeed().projects.push({ ...voiceFeed().projects[0], key: `${deviceId}:orchard`,
-  projectKey: deviceKey(deviceId, "orchard"), id: "orchard", projectId: "orchard", name: "Orchard" });
-const PEAR = { number: 21, title: "Prune the pear", status: "backlog", project_id: "orchard" };
-const holdOrchard = (...tasks) => writeTasksRecord(deviceId, "orchard",
-  { tasks: tasks.map((over) => wireTask({ id: `task-${over.number}`, project_id: "orchard", ...over })), columns: COLUMNS });
-
-beforeEach(() => {
-  voiceFeed().projects[0].name = "Build Relay";
-  giveAgents(projectAgent(ANA, "Ana"), projectAgent(BEN, "Ben"));
-});
+beforeEach(nameTheProject);
 
 it.each(everyTransport(PERMISSIONS))("over %s with %s, changes exactly the tasks that fit", async (transport, permission) => {
   const server = board();

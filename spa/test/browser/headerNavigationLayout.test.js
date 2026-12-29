@@ -24,7 +24,7 @@ async function mountHeader(page, basePath, { kind, active = "files", longNames =
     window.__selected = [];
     const paint = (face) => {
       paintDirectoryRail(host, {
-        tabs: project ? [...PROJECT_TABS, ...extra] : WORKSPACE_TABS, active: face, sidebar: face !== "tasks",
+        tabs: project ? [...PROJECT_TABS, ...extra] : WORKSPACE_TABS, active: face, sidebar: ["files", "changes"].includes(face),
         settings: { onOpen: () => window.__selected.push("settings"), label: project ? "Project settings" : "Workspace settings" },
         onSelect: (next) => { window.__selected.push(next); paint(next); },
       });
@@ -286,6 +286,23 @@ it("keeps the widest badge and scrolling page tabs clear of the toolbar from a 7
       expect(row).toEqual({ width, spill: 0, clear: true, visible: true });
     }
   }, { width: 1440, height: 740 });
+});
+
+it("keeps a selected project page in view on count changes and still lets the reader scroll back to Tasks", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountHeader(page, basePath, { kind: "project", pages: ["Assets", "Calendar", "Notes", "Schedule"], active: "page:Schedule" });
+    const strip = page.locator(".dirtabs");
+    const clipped = (count) => strip.evaluate(async (row, unread) => {
+      window.__layoutModules.directoryRail.paintFaceCount(row.querySelector("[data-tab=tasks]"), unread, { asks: 1, updates: 0 });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      return row.querySelector(".active").getBoundingClientRect().right - row.getBoundingClientRect().right;
+    }, count);
+    expect(await clipped(120)).toBeLessThan(1);
+    await strip.evaluate(row => { row.scrollLeft = 0; });
+    await clipped(1);
+    expect(await strip.evaluate(row => row.scrollLeft)).toBe(0);
+  }, { width: 780, height: 740 });
 });
 
 // 1024 shows words, 600 icons alone, 390 the trigger and, opened, its menu.

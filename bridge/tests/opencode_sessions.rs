@@ -38,21 +38,33 @@ fn privately_registered_opencode_handles_build_chat() {
     let (owner, main) = create_agent(&bridge, &repo);
     begin_chat(&bridge, &owner, &main, "op-opencode-fixture-initial");
     assert!(provider.calls.load(Ordering::SeqCst) >= 1);
+    wait_for_idle(&bridge, &owner, &main, "low");
+    let chosen = bridge.ok(
+        "agent.choose",
+        json!({
+            "entity_id":owner,"agent_id":main,"model":"fixture/fast"
+        }),
+    );
+    assert!(chosen["effort"].is_null());
+    begin_chat(&bridge, &owner, &main, "op-opencode-fixture-default");
+    wait_for(&bridge, &owner, &main, |page| count_replies(page) == 2);
+    wait_for_idle(&bridge, &owner, &main, "");
     bridge.shutdown();
 
     // The reopened Build roster and native home are the same, while both
     // daemons and their private MCP bindings are new.
     let bridge = Bridge::boot_native(&root, bridge_exe);
-    begin_chat(&bridge, &owner, &main, "op-opencode-fixture-initial");
+    begin_chat(&bridge, &owner, &main, "op-opencode-fixture-default");
     let initial_page = bridge.ok(
         "thread.page",
         json!({
             "entity_id":owner,"agent_id":main,"limit":50
         }),
     );
-    assert_eq!(count_replies(&initial_page), 1);
+    assert_eq!(count_replies(&initial_page), 2);
     begin_chat(&bridge, &owner, &main, "op-opencode-fixture-followup");
-    wait_for(&bridge, &owner, &main, |page| count_replies(page) == 2);
+    wait_for(&bridge, &owner, &main, |page| count_replies(page) == 3);
+    wait_for_idle(&bridge, &owner, &main, "");
     missing_credentials_are_actionable(&bridge, &owner);
     bridge.shutdown();
 }
@@ -118,6 +130,31 @@ fn create_agent(bridge: &Bridge, repo: &std::path::Path) -> (String, String) {
     }));
     assert_eq!(agent["agent"]["provider"], "opencode");
     (owner, agent["agent"]["id"].as_str().unwrap().to_string())
+}
+
+fn wait_for_idle(bridge: &Bridge, owner: &str, id: &str, effort: &str) {
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let roster = bridge.roster(owner, true);
+        let agent = roster["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["id"] == id)
+            .unwrap();
+        if agent["state"] == "live"
+            && agent["turn_open"] == false
+            && agent["effort"] == effort
+            && agent["active_effort"] == effort
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "OpenCode did not confirm the idle variant: {agent}"
+        );
+        std::thread::sleep(Duration::from_millis(75));
+    }
 }
 
 fn missing_credentials_are_actionable(bridge: &Bridge, owner: &str) {

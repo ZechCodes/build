@@ -84,6 +84,7 @@ async fn fake_worker<'a>(http: &MockServer, shared: &'a Shared, use_events: bool
         permissions: None,
         reconnects: 0,
         read_failures: 0,
+        model_confirmed: true,
     }
 }
 
@@ -279,4 +280,80 @@ async fn failed_current_compaction_preserves_context_despite_prior_success() {
     );
     assert!(activity.try_recv().is_err());
     worker.server.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn default_readback_refuses_an_explicit_high_before_prompting() {
+    use crate::models::{AgentProvider, ModelChoice};
+
+    let http = MockServer::start().await;
+    let (events, mut activity) = broadcast::channel(8);
+    let shared = Shared::new(fixture_model(), events);
+    let mut worker = fake_worker(&http, &shared, false).await;
+    for (route, data) in [
+        ("/api/session/active".to_owned(), json!({})),
+        (
+            format!("/api/session/{SESSION}"),
+            json!({
+                "id":SESSION,"location":{"directory":"/fixture"},
+                "model":{"providerID":"fixture","id":"model","variant":"default"}
+            }),
+        ),
+        (
+            "/api/plugin".into(),
+            json!([{"id":"opencode.config.mcp","state":{"status":"active"}}]),
+        ),
+        (
+            "/api/provider".into(),
+            json!([{"id":"fixture","name":"Fixture"}]),
+        ),
+        ("/api/integration".into(), json!([])),
+        (
+            "/api/model".into(),
+            json!([{
+                "id":"model","name":"Fixture","providerID":"fixture",
+                "enabled":true,"limit":{},"variants":[{"id":"high"}]
+            }]),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+            .mount(&http)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .and(path(format!("/api/session/{SESSION}/model")))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"model":{"variant":"high"}}),
+        ))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&http)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/session/{SESSION}/prompt")))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&http)
+        .await;
+    let choice = ModelChoice {
+        provider: AgentProvider::OpenCode,
+        model: Some("fixture/model".into()),
+        effort: Some("high".into()),
+    };
+    worker
+        .begin(Turn::with_choice("must not send", choice, 1).with_operation_id("op-high"))
+        .await;
+    assert!(worker.input.is_none());
+    assert!(!worker.model_confirmed);
+    assert_eq!(*shared.model.lock().unwrap(), fixture_model());
+    assert!(
+        matches!(activity.try_recv().unwrap().activity, AgentActivity::TurnFailed { ref summary, .. }
+        if summary.contains("could not confirm"))
+    );
+    assert!(shared.receipts.borrow().seen_operation_ids.is_empty());
+    assert!(shared.receipts.borrow().uncertain_operation_ids.is_empty());
+    worker.server.shutdown().await.unwrap();
+    http.verify().await;
 }

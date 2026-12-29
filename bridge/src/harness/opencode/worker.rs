@@ -142,6 +142,7 @@ struct Worker<'a> {
     permissions: Option<watch::Receiver<Option<Error>>>,
     reconnects: u32,
     read_failures: u32,
+    model_confirmed: bool,
 }
 
 pub(super) async fn run(
@@ -162,6 +163,7 @@ pub(super) async fn run(
         permissions: None,
         reconnects: 0,
         read_failures: 0,
+        model_confirmed: true,
     };
     let result = worker.drive(&mut inbox, &mut stop, &mut closing).await;
     if let Some(mut input) = worker.input.take() {
@@ -233,10 +235,11 @@ impl Worker<'_> {
             self.report_recovered_outcome(input).await?;
             return Ok(false);
         }
-        if let Some(frozen) = input.turn.choice.as_ref() {
-            let model = Model::from_choice(&frozen.model_choice)?;
-            self.apply_model(model).await?;
-        }
+        let model = match input.turn.choice.as_ref() {
+            Some(frozen) => Model::from_choice(&frozen.model_choice)?,
+            None => self.shared.model.lock().unwrap().clone(),
+        };
+        self.apply_model(model).await?;
         self.permissions = Some(self.server.monitor_permissions(&self.id)?);
         let client = &self.server.client;
         if client.input_in_inbox(&self.id, &input.id).await? {
@@ -267,15 +270,17 @@ impl Worker<'_> {
     }
 
     async fn apply_model(&mut self, model: Model) -> Result<(), Error> {
-        if *self.shared.model.lock().unwrap() == model {
+        if self.model_confirmed && *self.shared.model.lock().unwrap() == model {
             return Ok(());
         }
         if self.server.client.active(&self.id).await? {
             return Err(Error::SessionBusy);
         }
         validate_model(&self.server, &model).await?;
+        self.model_confirmed = false;
         self.server.client.set_model(&self.id, &model).await?;
         *self.shared.model.lock().unwrap() = model;
+        self.model_confirmed = true;
         Ok(())
     }
 

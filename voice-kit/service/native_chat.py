@@ -12,6 +12,8 @@ from chat_protocol import (
 )
 from chat_socket import check_peer, private_socket
 
+REPLY_TIMEOUT = 60
+
 
 class PrivateConnector(aiohttp.UnixConnector):
     async def _create_connection(self, req, traces, timeout):
@@ -63,15 +65,19 @@ class Client:
         except (OSError, InvalidReply, aiohttp.ClientError, TimeoutError):
             return False
 
-    async def complete(self, messages, tools):
+    async def stream(self, messages, tools):
         self.connect()
         body = request(self.model, messages, tools)
-        async with self.http.post(PATH, json=body, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=60)) as reply:
+        async with self.http.post(PATH, json=body, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=REPLY_TIMEOUT)) as reply:
             if reply.status != 200:
                 raise InvalidReply()
             response = Response(reply.headers.get("Content-Type", ""), tools)
             async for chunk in reply.content.iter_chunked(8192):
-                response.feed(chunk)
+                for text in response.feed(chunk):
+                    yield "text", text
                 if response.done:
                     break
-            return response.finish()
+            text, calls = response.finish()
+            if text and not response.streamed:
+                yield "text", text
+            yield "finished", (text, calls)

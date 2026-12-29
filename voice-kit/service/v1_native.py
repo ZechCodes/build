@@ -1,6 +1,10 @@
 """Use structured model messages in the shared Build v1 speech pipeline."""
-from chat_protocol import encode
-from v1_model import ResultsTooLong
+import re
+from contextlib import aclosing
+
+from aiohttp import ClientError
+from chat_protocol import InvalidReply, encode
+from v1_model import ReplyFailed, ResultsTooLong
 
 CONTEXT = 24 * 1024  # UTF-8 JSON bytes for messages and tools.
 DIRECTIONS = """
@@ -43,8 +47,27 @@ class History:
                     yield from results
 
 
+SENTENCE_END = re.compile(r"""[.!?]+["'”’)]*(?=\s|$)|\n+""")
+
+
+class Sentences:
+    def __init__(self):
+        self.pending = ""
+
+    def add(self, text):
+        self.pending += text
+        start = 0
+        for boundary in SENTENCE_END.finditer(self.pending):
+            sentence = self.pending[start:boundary.end()]
+            if sentence.strip():
+                yield sentence
+                start = boundary.end()
+        self.pending = self.pending[start:]
+
+
 class Native:
     room = 4096
+    speech_separator = ""
 
     def __init__(self, client, profile, tools):
         self.client, self.tools = client, tools
@@ -60,11 +83,23 @@ class Native:
         self.memory.add("user", text)
 
     async def write(self, messages, missing_audio=False):
-        text, calls = await self.client.complete(messages, [] if missing_audio else self.tools)
-        if text:
-            yield "speech", text
-        for call in calls:
-            yield "call", call
+        sentences = Sentences()
+        try:
+            async with aclosing(self.client.stream(messages, [] if missing_audio else self.tools)) as reply:
+                async for kind, value in reply:
+                    if kind == "text":
+                        for sentence in sentences.add(value):
+                            yield "speech", sentence
+                    else:
+                        text, calls = value
+                        if sentences.pending.strip():
+                            yield "speech", sentences.pending
+                        if text.strip() or (text and calls):
+                            yield "content", text
+                        for call in calls:
+                            yield "call", call
+        except (InvalidReply, OSError, ClientError) as error:
+            raise ReplyFailed() from error
 
     def called(self, turn, source):
         turn.message.setdefault("tool_calls", []).append(source.message())

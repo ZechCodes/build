@@ -92,8 +92,13 @@ class Call:
             self.raw = string(self.raw + string(arguments, ARGUMENTS), ARGUMENTS)
 
     def ready(self, offered):
-        need(self.type == "function" and self.name in offered and CALL_ID.fullmatch(self.id))
-        return fields(decode(self.raw))
+        need(self.type == "function" and self.name and CALL_ID.fullmatch(self.id))
+        if self.name not in offered:
+            return None, '{"error":"no_such_function","hint":"This function was not offered."}'
+        try:
+            return fields(decode(self.raw)), None
+        except InvalidReply:
+            return None, '{"error":"invalid_arguments","hint":"Arguments must be a valid JSON object."}'
 
     def message(self):
         return {"id": self.id, "type": "function", "function": {"name": self.name, "arguments": self.raw}}
@@ -130,16 +135,21 @@ class Reply:
             need(type(index) is int and 0 <= index < MAX_CALLS)
             self.calls.setdefault(index, Call()).update(part)
         self.reason = choice.get("finish_reason")
+        return text
 
     def finish(self):
         need(self.reason in ("stop", "tool_calls", "length"))
         if not self.calls:
             need(self.reason != "tool_calls")
             return self.text, []
-        need(self.reason == "tool_calls" and set(self.calls) == set(range(len(self.calls))))
+        need(self.reason in ("stop", "tool_calls") and set(self.calls) == set(range(len(self.calls))))
         ordered = [self.calls[index] for index in range(len(self.calls))]
         need(len({call.id for call in ordered}) == len(ordered))
-        return self.text, [(call.name, call.ready(self.offered), call) for call in ordered]
+        calls = []
+        for call in ordered:
+            arguments, error = call.ready(self.offered)
+            calls.append((call.name, arguments, call, error))
+        return self.text, calls
 
 
 class Response:
@@ -153,16 +163,20 @@ class Response:
         self.done = False
 
     def feed(self, chunk):
+        """Consume bytes and yield new text from each complete stream event."""
         self.received += len(chunk)
         need(self.received <= LIMIT)
         if not self.streamed:
             self.data.extend(chunk)
             return
         self.buffer.extend(chunk)
+        if b"\n" not in chunk:
+            return
         lines = self.buffer.split(b"\n")
         self.buffer = lines.pop()
         for line in lines:
-            self.line(line.rstrip(b"\r"))
+            if text := self.line(line.rstrip(b"\r")):
+                yield text
 
     def line(self, line):
         if line.startswith(b"data:"):
@@ -174,9 +188,10 @@ class Response:
         elif not line and self.data:
             if self.data == b"[DONE]":
                 self.done = True
-            else:
-                self.reply.add(self.data, streamed=True)
-            self.data.clear()
+                self.data.clear()
+                return None
+            data, self.data = self.data, bytearray()
+            return self.reply.add(data, streamed=True)
 
     def finish(self):
         if self.streamed:

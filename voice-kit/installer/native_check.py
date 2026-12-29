@@ -38,7 +38,8 @@ def complete(settings, messages, tools):
             raise Refused(reply.status)
         response = Response(reply.getheader("Content-Type", ""), tools)
         while data := reply.read1(8192):
-            response.feed(data)
+            for _ in response.feed(data):
+                pass
             if response.done:
                 break
         return response.finish()
@@ -62,13 +63,13 @@ def probe(settings):
         text, calls = complete(settings, messages, [TOOL])
         if len(calls) != 1 or calls[0][1] != {}:
             raise Trouble('The model did not return a native tool call. Check the server template or use tools = false.', CHAT)
-        _, _, call = calls[0]
+        _, _, call, _ = calls[0]
         messages += [{"role": "assistant", "content": text or None, "tool_calls": [call.message()]},
                      {"role": "tool", "tool_call_id": call.id, "content": '{"color":"blue"}'}]
     else:
         messages.append({"role": "user", "content": "Say hello."})
-    text, _ = complete(settings, messages, [])
-    if not text.strip():
+    text, calls = complete(settings, messages, [])
+    if not text.strip() or calls:
         raise Trouble("The model did not return a text reply.", CHAT)
 
 

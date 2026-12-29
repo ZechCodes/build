@@ -2,13 +2,14 @@
 import asyncio
 import time
 from collections import deque
+from contextlib import aclosing
 from dataclasses import dataclass, field
 
 from chat_protocol import MAX_CALLS
 from echo import Echo
 from line import BLOCK
 from v1_audio import Input, Playback
-from v1_model import MISSING_AUDIO, ResultsTooLong
+from v1_model import MISSING_AUDIO, ReplyFailed, ResultsTooLong
 from v1_wire import (FORMAT, TERMINAL, Fault, boolean, context, features_for,
                      integer, pcm, require, result, setup, valid_text)
 from voice import Voice
@@ -52,9 +53,15 @@ class Round:
     retired: bool = False
     results_used: bool = False
     message: dict | None = None
+    complete_text: str | None = None
+    speech_separator: str = " "
 
     def remember(self, played=None):
         if self.message is None:
+            return
+        if played is None and self.complete_text is not None:
+            self.message["content"] = self.complete_text
+            self.complete_text = None
             return
         if played is None:
             words = [saying.text for saying in self.sayings]
@@ -62,7 +69,8 @@ class Round:
             for saying in self.sayings:
                 saying.out = saying.heard(self, played)
             words = [saying.out for saying in self.sayings]
-        self.message["content"] = "\n".join(filter(None, (" ".join(filter(None, words)), *self.lines)))
+        speech = self.speech_separator.join(filter(None, words))
+        self.message["content"] = "\n".join(filter(None, (speech, *self.lines)))
 
 
 class Conversation:
@@ -348,7 +356,7 @@ class Conversation:
                 await self.wire.send("playback.stop", turn=turn.number)
 
     def has_pending(self, turn):
-        return turn and not turn.retired and any(self.calls[key].pending for key in turn.calls)
+        return turn and not turn.retired and any(call.pending for call in turn.calls)
 
     def ready_to_continue(self):
         turn = self.latest
@@ -357,13 +365,12 @@ class Conversation:
 
     async def continue_request(self, turn):
         turn.results_used = True
-        outputs = [self.calls[key] for key in turn.calls if self.calls[key].output is not None]
+        outputs = [call for call in turn.calls if call.output is not None]
         size = sum(len(call.output.encode()) for call in outputs) + 32 * max(0, len(outputs) - 1)
         if outputs and size > min(4096, self.model.room):
             await self.overflow(turn)
             return
-        for key in turn.calls:
-            call = self.calls[key]
+        for call in turn.calls:
             self.model.result(call, call.output)
         for notice in turn.notices:
             self.model.notice(notice)
@@ -386,7 +393,8 @@ class Conversation:
         retained = {id(message) for message in self.model.memory.messages}
         for turn in self.rounds.values():
             if turn.message is not None and id(turn.message) not in retained:
-                turn.message = None
+                turn.message = turn.complete_text = None
+                turn.calls.clear()
                 turn.sayings.clear()
                 turn.lines.clear()
 
@@ -395,6 +403,7 @@ class Conversation:
         self.turn += 1
         self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn = Round(self.turn, missing_audio=missing_audio)
         turn.message = self.model.memory.add("assistant", "")
+        turn.speech_separator = getattr(self.model, "speech_separator", " ")
         await self.wire.send("response.created", turn=turn.number)
         return turn
 
@@ -405,47 +414,63 @@ class Conversation:
             # A superseded notice should not become part of the next request's history.
             messages.append({"role": "user", "content": MISSING_AUDIO})
         turn = None if defer else await self.begin()
+        failed = False
         try:
-            async for kind, value in self.model.write(messages, missing_audio):
-                if not value or (missing_audio and kind != "speech"):
-                    continue
-                turn = turn or await self.begin(missing_audio)
-                await self.take(turn, kind, value)
-            if turn:
-                while self.voice.to_say:
-                    await asyncio.sleep(.01)
-                await self.audio.flush(turn)
-                turn.remember()
-                if missing_audio and turn.samples and self.gate is True:
-                    self.input.repeat_emitted(loss)
-                await self.seal(turn, "completed")
-                if turn.calls and self.model.room <= 0:
-                    await self.overflow(turn)
+            async with aclosing(self.model.write(messages, missing_audio)) as reply:
+                async for kind, value in reply:
+                    if not value or (missing_audio and kind not in ("speech", "content")):
+                        continue
+                    turn = turn or await self.begin(missing_audio)
+                    await self.take(turn, kind, value)
+        except ReplyFailed:
+            failed = True
         except ResultsTooLong:
             if not turn or not turn.calls:
                 raise
             await self.stop_audio(turn)
             await self.overflow(turn)
+            return
+        if turn:
+            await self.finish_turn(turn, loss, failed)
+
+    async def finish_turn(self, turn, loss, failed):
+        while self.voice.to_say:
+            await asyncio.sleep(.01)
+        await self.audio.flush(turn)
+        turn.remember()
+        if not failed and turn.missing_audio and turn.samples and self.gate is True:
+            self.input.repeat_emitted(loss)
+        await self.seal(turn, "cancelled" if failed else "completed")
+        if turn.calls and self.model.room <= 0:
+            await self.overflow(turn)
 
     async def take(self, turn, kind, value):
         if kind == "speech":
             turn.sayings.append(self.voice.say(value))
+        elif kind == "content":
+            turn.complete_text = value
         elif kind == "invalid":
             turn.notices.append(f"[Call to {value} was not sent. Write one line with named arguments.]")
         elif kind == "call":
             await self.propose(turn, *value)
 
-    async def propose(self, turn, name, arguments, source):
+    def can_propose(self):
         active = sum(call.pending and not call.withdrawn and not self.rounds[call.turn].retired
                      for call in self.calls.values())
-        if len(turn.calls) >= MAX_CALLS or active >= MAX_CALLS or len(self.calls) >= MAX_IDS:
+        return active < MAX_CALLS and len(self.calls) < MAX_IDS
+
+    async def propose(self, turn, name, arguments, source, error=None):
+        if len(turn.calls) >= MAX_CALLS or (error is None and not self.can_propose()):
             if not turn.notices:
                 turn.notices.append("[The function call limit was reached.]")
             return
-        call_id = f"call-{len(self.calls) + 1}"
-        turn.calls.append(call_id)
+        call = Call(name, turn.number, time.monotonic() + TOOL_WAIT, source, output=error)
+        turn.calls.append(call)
         self.model.called(turn, source)
-        self.calls[call_id] = Call(name, turn.number, time.monotonic() + TOOL_WAIT, source)
+        if error is not None:
+            return
+        call_id = f"call-{len(self.calls) + 1}"
+        self.calls[call_id] = call
         await self.wire.send("response.function_call_arguments.done", turn=turn.number,
                              call_id=call_id, name=name, arguments=arguments)
 

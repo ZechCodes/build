@@ -153,13 +153,13 @@ async def receive(ws, timeout=2):
     return await ws.receive_json(timeout=timeout)
 
 
-async def audible(ws):
-    emitted = 0
+async def audible(ws, start=0):
+    emitted = start
     while (msg := await receive(ws))["type"] == "response.output_audio.delta":
         assert msg["start"] == emitted
         emitted += len(base64.b64decode(msg["delta"])) // 2
     assert msg["type"] == "response.done", msg
-    return emitted, msg
+    return emitted - start, msg
 
 
 class V1(unittest.IsolatedAsyncioTestCase):

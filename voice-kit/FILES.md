@@ -106,7 +106,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_voice.py` | moved, then changed |
 | `service/v1_audio.py` | written for this folder using the kit's recognition and playback code |
 | `service/v1_model.py` | written for this folder |
-| `service/v1_native.py` | written for this folder |
+| `service/v1_native.py` | written for this folder, using the shared v1 speech and tool lifecycle |
 | `service/v1_plain.py` | written for this folder using the kit's Plain profile and streamed Dory calls |
 | `service/v1_session.py` | written for this folder from the shared Build voice service v1 contract |
 | `service/v1_wire.py` | written for this folder from the shared Build voice service v1 contract |

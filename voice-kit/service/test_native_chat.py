@@ -1,9 +1,11 @@
 """Native Chat Completions through the real v1 listener with replaceable speech helpers."""
 import asyncio
+import base64
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from aiohttp import ClientOSError, web
 from native_chat import Client
@@ -44,14 +46,16 @@ class Backend:
         output = next(self.replies)
         if isinstance(output, dict):
             return web.json_response(output)
+        if isinstance(output, web.Response):
+            return output
         response = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
         await response.prepare(request)
         for item in output:
             if item is None:
                 self.started.set()
                 await self.release.wait()
-                break
-            data = ("data: " + json.dumps(item) + "\r\n\r\n").encode()
+                continue
+            data = item if isinstance(item, bytes) else ("data: " + json.dumps(item) + "\r\n\r\n").encode()
             for at in range(0, len(data), 17):
                 await response.write(data[at:at + 17])
         return response
@@ -99,13 +103,13 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         ws = await listener.connect((TOOL, OTHER) if tools else ())
         return backend, helper, ws
 
-    async def speak(self, ws, start=0):
+    async def speak(self, ws, start=0, *, played=0):
         await send(ws, "input.gate", open=True)
         await send(ws, "input_audio_buffer.append", start=start, audio=BLOCK)
         await send(ws, "input.gate", open=False)
         incoming = await receive(ws)
         if incoming["type"] == "playback.stop":
-            await send(ws, "conversation.item.truncate", turn=incoming["turn"], played_samples=0)
+            await send(ws, "conversation.item.truncate", turn=incoming["turn"], played_samples=played)
             incoming = await receive(ws)
         self.assertEqual(incoming["type"], "response.created")
 
@@ -129,7 +133,7 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
                 "type": "function_call_output", "call_id": message["call_id"], "output": result})
         self.assertEqual((await receive(ws))["type"], "response.created")
         self.assertGreater((await audible(ws))[0], 0)
-        self.assertEqual(helper.spoken, [SPEECH])
+        self.assertEqual("".join(helper.spoken), SPEECH)
         self.assertEqual(backend.requests[0]["tools"][0], {
             "type": "function", "function": {k: v for k, v in TOOL.items() if k != "type"}})
         assistant, a, b = backend.requests[1]["messages"][-3:]
@@ -145,7 +149,7 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         backend, helper, ws = await self.setup_chat(completed({"content": SPEECH}), socket=False, tools=False)
         await self.speak(ws)
         self.assertGreater((await audible(ws))[0], 0)
-        self.assertEqual(helper.spoken, [SPEECH])
+        self.assertEqual("".join(helper.spoken), SPEECH)
         self.assertNotIn("tools", backend.requests[0])
 
     async def test_bridge_can_negotiate_the_readiness_offer_with_or_without_tools(self):
@@ -178,18 +182,116 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
                                                      "features": selected, "tools": tools})
                 await self.speak(ws)
                 self.assertGreater((await audible(ws))[0], 0)
-                self.assertEqual(helper.spoken, [SPEECH])
+                self.assertEqual("".join(helper.spoken), SPEECH)
                 self.assertEqual("tools" in backend.requests[0], enabled)
 
-    async def test_partial_batch_is_never_dispatched(self):
-        _, helper, ws = await self.setup_chat([
-            event({"tool_calls": [fragment(0, id="valid", name="create_task", arguments='{"title":"A"}'),
-                                  fragment(1, id="partial", name="send_instruction", arguments='{"title":')]}),
+    async def test_bad_calls_return_matched_results_without_reaching_build(self):
+        backend, helper, ws = await self.setup_chat([
+            event({"tool_calls": [fragment(0, id="unknown", name="no_such_tool", arguments="{}"),
+                                  fragment(1, id="broken", name="create_task", arguments='{"title":'),
+                                  fragment(2, id="valid", name="create_task", arguments='{"title":"Sample"}')]}),
             event({}, "tool_calls"),
-        ])
+        ], completed({"content": "I received the tool results."}))
         await self.speak(ws)
-        self.assertEqual((await receive(ws))["code"], "backend_unavailable")
-        self.assertEqual(helper.spoken, [])
+        proposal = await receive(ws)
+        self.assertEqual(proposal["type"], "response.function_call_arguments.done")
+        self.assertEqual(proposal["arguments"], {"title": "Sample"})
+        self.assertEqual((await receive(ws))["type"], "response.done")
+        await send(ws, "conversation.item.create", item={
+            "type": "function_call_output", "call_id": proposal["call_id"], "output": RESULTS[0]})
+        self.assertEqual((await receive(ws))["type"], "response.created")
+        self.assertGreater((await audible(ws))[0], 0)
+
+        assistant, *results = backend.requests[1]["messages"][-4:]
+        self.assertEqual([item["id"] for item in assistant["tool_calls"]], ["unknown", "broken", "valid"])
+        self.assertEqual([(item["role"], item["tool_call_id"]) for item in results],
+                         [("tool", "unknown"), ("tool", "broken"), ("tool", "valid")])
+        self.assertEqual([json.loads(item["content"])["error"] for item in results],
+                         ["no_such_function", "invalid_arguments", "declined"])
+        self.assertEqual(helper.spoken, ["I received the tool results."])
+
+    async def test_complete_json_accepts_a_tool_call_with_stop(self):
+        call = {"id": "valid", "type": "function", "function": {"name": "create_task", "arguments": '{"title":"Sample"}'}}
+        _, _, ws = await self.setup_chat(completed({"tool_calls": [call]}, "stop"))
+        await self.speak(ws)
+        proposal = await receive(ws)
+        self.assertEqual(proposal["type"], "response.function_call_arguments.done")
+        self.assertEqual(proposal["arguments"], {"title": "Sample"})
+        self.assertEqual((await receive(ws))["status"], "completed")
+
+    async def test_speech_starts_before_the_last_chunk_and_calls_wait(self):
+        backend, helper, ws = await self.setup_chat([
+            event({"content": "The first sentence."}),
+            event({"tool_calls": [fragment(0, id="valid", name="create_task", arguments='{"title":"Sample"}')]}),
+            None,
+            event({"content": "  The last sentence."}),
+            event({}, "stop"),
+        ], completed({"content": "The action was declined."}))
+        await self.speak(ws)
+        await asyncio.wait_for(backend.started.wait(), 1)
+        first = await receive(ws, 1)
+        self.assertEqual(first["type"], "response.output_audio.delta")
+        emitted = len(base64.b64decode(first["delta"])) // 2
+        with self.assertRaises(TimeoutError):
+            while True:
+                frame = await receive(ws, .10)
+                self.assertEqual(frame["type"], "response.output_audio.delta")
+                self.assertEqual(frame["start"], emitted)
+                emitted += len(base64.b64decode(frame["delta"])) // 2
+        self.assertEqual(helper.spoken, ["The first sentence."])
+        backend.release.set()
+
+        incoming = await receive(ws)
+        while incoming["type"] == "response.output_audio.delta":
+            self.assertEqual(incoming["start"], emitted)
+            emitted += len(base64.b64decode(incoming["delta"])) // 2
+            incoming = await receive(ws)
+        self.assertEqual(incoming["type"], "response.function_call_arguments.done")
+        await audible(ws, emitted)
+        await send(ws, "conversation.item.create", item={
+            "type": "function_call_output", "call_id": incoming["call_id"], "output": RESULTS[0]})
+        self.assertEqual((await receive(ws))["type"], "response.created")
+        await audible(ws)
+        self.assertEqual(backend.requests[1]["messages"][-2]["content"],
+                         "The first sentence.  The last sentence.")
+
+    async def test_failed_stream_keeps_the_same_socket_after_speech(self):
+        for ending in ([], [b"data: invalid JSON\n\n"]):
+            with self.subTest(ending=ending):
+                backend, helper, ws = await self.setup_chat([
+                    event({"content": "First sentence. Unfinished"}),
+                    event({"tool_calls": [fragment(0, id="abandoned", name="create_task", arguments='{"title":')]}),
+                    None, *ending,
+                ], completed({"content": "Fresh answer."}),
+                    words=(("Sample request.", True), ("Next request.", True)))
+                await self.speak(ws)
+                try:
+                    first = await receive(ws, 1)
+                    self.assertEqual(first["type"], "response.output_audio.delta")
+                finally:
+                    backend.release.set()
+                emitted = len(base64.b64decode(first["delta"])) // 2
+                rest, done = await audible(ws, emitted)
+                self.assertEqual(done["status"], "cancelled")
+                await self.speak(ws, 960, played=emitted + rest)
+                self.assertGreater((await audible(ws))[0], 0)
+                self.assertEqual(helper.spoken, ["First sentence.", "Fresh answer."])
+                self.assertEqual(backend.requests[-1]["messages"][-2]["content"], "First sentence.")
+                self.assertFalse(any("tool_calls" in message for message in backend.requests[-1]["messages"]))
+
+    async def test_bad_json_http_failure_and_timeout_leave_the_socket_open(self):
+        for failed in (web.Response(text="{", content_type="application/json"), web.Response(status=500), [None]):
+            with self.subTest(failed=failed), patch("native_chat.REPLY_TIMEOUT", .40):
+                backend, _, ws = await self.setup_chat(failed, completed({"content": "Fresh answer."}),
+                    words=(("Sample request.", True), ("Next request.", True)))
+                await self.speak(ws)
+                try:
+                    done = await receive(ws, 1)
+                    self.assertEqual((done["type"], done["status"]), ("response.done", "cancelled"))
+                finally:
+                    backend.release.set()
+                await self.speak(ws, 960)
+                self.assertGreater((await audible(ws))[0], 0)
 
     async def test_hold_cancels_partial_generation_and_fresh_request_works(self):
         backend, helper, ws = await self.setup_chat([
@@ -212,7 +314,7 @@ class ChatProtocol(unittest.TestCase):
     def complete(self, payload, tools=(TOOL,)):
         from chat_protocol import Response
         response = Response("application/json", tools)
-        response.feed(json.dumps(payload).encode())
+        list(response.feed(json.dumps(payload).encode()))
         return response.finish()
 
     def test_malformed_complete_batches_are_rejected(self):
@@ -222,28 +324,23 @@ class ChatProtocol(unittest.TestCase):
         cases = [
             completed({"tool_calls": [valid, valid]}, "tool_calls"),
             completed({"tool_calls": [valid]}, "length"),
-            completed({"tool_calls": [valid]}, "stop"),
             completed({"role": "user", "tool_calls": [valid]}, "tool_calls"),
             *(completed({"tool_calls": [{**valid, "function": {**valid["function"], **overrides}}]}, "tool_calls")
-              for overrides in ({"arguments": "[]"}, {"name": "not_offered"},
-                                {"arguments": '{"a":1,"a":2}'}, {"arguments": '{"a":1e999}'},
-                                {"arguments": " " * 4097}, {"name": False})),
+              for overrides in ({"arguments": " " * 4097}, {"name": False})),
         ]
         for payload in cases:
             with self.subTest(payload=str(payload)[:140]), self.assertRaises(InvalidReply):
                 self.complete(payload)
-        with self.assertRaises(InvalidReply):
-            self.complete(completed({"tool_calls": [valid]}, "tool_calls"), tools=())
 
     def test_stream_requires_explicit_completion_and_bounded_body(self):
         from chat_protocol import LIMIT, InvalidReply, Response
 
         stream = Response("text/event-stream", [TOOL])
-        stream.feed(b'data: {"choices":[{"index":0,"delta":{"content":"Partial"}}]}\n\n')
+        list(stream.feed(b'data: {"choices":[{"index":0,"delta":{"content":"Partial"}}]}\n\n'))
         with self.assertRaises(InvalidReply):
             stream.finish()
         with self.assertRaises(InvalidReply):
-            stream.feed(b" " * LIMIT)
+            list(stream.feed(b" " * LIMIT))
 
     def test_false_argument_fragment_cannot_hide_after_complete_arguments(self):
         from chat_protocol import InvalidReply, Reply
@@ -350,7 +447,8 @@ asyncio.run(main())
         Path(address["socket"]).parent.chmod(0o755)
         self.assertFalse(await client.available())
         with self.assertRaises(ClientOSError) as error:
-            await client.complete([{"role": "user", "content": "Sample request."}], [])
+            async for _ in client.stream([{"role": "user", "content": "Sample request."}], []):
+                pass
         self.assertIsInstance(error.exception.__cause__, UnsafeSocket)
         self.assertEqual(backend.requests, [])
 
@@ -369,5 +467,6 @@ asyncio.run(main())
         client = Client(await backend.start(self, socket=False), "fixture")
         self.addAsyncCleanup(client.close)
         with self.assertRaises(InvalidReply):
-            await client.complete([{"role": "user", "content": "Sample request."}], [])
+            async for _ in client.stream([{"role": "user", "content": "Sample request."}], []):
+                pass
         self.assertEqual(backend.requests, ["/v1/chat/completions"])

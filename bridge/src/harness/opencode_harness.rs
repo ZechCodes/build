@@ -26,14 +26,16 @@ pub(crate) fn internal_route() -> bool {
         && std::env::var_os("BUILD_TEST_OPENCODE").is_some()
 }
 
+pub(crate) fn picker_requested() -> bool {
+    internal_route()
+        && std::env::var_os("BUILD_TEST_ENABLE_OPENCODE_PICKER").is_some_and(|value| value == "1")
+        && std::env::var_os("OPENCODE_DISABLE_MODELS_FETCH").is_some_and(|value| value == "1")
+}
+
 /// The picker is an isolated test surface. A normal dev or prod process
 /// cannot acquire it from the session fixture's flags alone.
 pub(crate) fn picker_home(context: &HarnessContext) -> Option<PathBuf> {
-    if !internal_route()
-        || context.channel != crate::config::Channel::Dev
-        || std::env::var_os("BUILD_TEST_ENABLE_OPENCODE_PICKER").as_deref() != Some("1".as_ref())
-        || std::env::var_os("OPENCODE_DISABLE_MODELS_FETCH").as_deref() != Some("1".as_ref())
-    {
+    if !picker_requested() || context.channel != crate::config::Channel::Dev {
         return None;
     }
     let home = std::fs::canonicalize(std::env::var_os("HOME")?).ok()?;
@@ -175,10 +177,10 @@ impl Harness for OpenCodeHarness {
             ));
         }
         choice.validate().map_err(HarnessError::Setup)?;
-        if choice.model.is_none() && picker_home(context).is_none() {
-            return Err(HarnessError::Setup(
-                "Choose an exact OpenCode provider/model ID.".into(),
-            ));
+        if choice.model.is_none() {
+            choice
+                .require_available_harness_default(picker_home(context).is_some())
+                .map_err(HarnessError::Setup)?;
         }
         let binary = std::env::var_os("BUILD_TEST_OPENCODE")
             .map(PathBuf::from)

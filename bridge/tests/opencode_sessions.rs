@@ -22,22 +22,28 @@ use tokio::sync::Semaphore;
 const REPLY: &str = "OpenCode fixture replied through MCP.";
 const REVIEWER_PROMPT: &str = "Answer the fixture using the supplied Build conversation.";
 const EXECUTE: &str = r#"return await tools.build.post_thread_message({status:"Working",body:"OpenCode fixture replied through MCP."})"#;
+const CHILD: &str = "BUILD_TEST_OPENCODE_SESSIONS_CHILD";
+const ROOT_PREFIX: &str = "oc-sessions-";
 
 #[test]
 #[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
 fn privately_registered_opencode_handles_build_chat() {
-    if std::env::var_os("BUILD_TEST_ENABLE_OPENCODE").is_none() {
-        run_in_clean_home("privately_registered_opencode_handles_build_chat", false);
-        return;
-    }
-    let root = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
-    let bridge_exe = std::path::PathBuf::from(env!("CARGO_BIN_EXE_build-bridge"));
+    run_in_clean_home("session-only");
+}
+
+fn session_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
     let provider = Provider::start();
     let repo = init_repo(&root);
     configure(&root, &provider.address, false);
     let bridge = Bridge::boot_native(&root, bridge_exe.clone());
     assert!(!advertises_picker(&bridge));
+    let settings = bridge.call("settings.set", json!({"default_harness":"opencode"}));
+    assert_eq!(
+        settings["ok"], false,
+        "session-only device default: {settings}"
+    );
     let (owner, main) = create_agent(&bridge, &repo);
+    eprintln!("session-only: initial explicit turn");
     begin_chat(&bridge, &owner, &main, "op-opencode-fixture-initial");
     assert!(provider.calls.load(Ordering::SeqCst) >= 1);
     wait_for_idle(&bridge, &owner, &main, "low");
@@ -48,6 +54,14 @@ fn privately_registered_opencode_handles_build_chat() {
         }),
     );
     assert!(chosen["effort"].is_null());
+    let refused = bridge.call("agent.choose", json!({"entity_id":owner,"agent_id":main}));
+    assert_eq!(refused["ok"], false, "session-only reset: {refused}");
+    assert!(
+        refused["error"].to_string().contains("exact OpenCode"),
+        "{refused}"
+    );
+    assert_saved_choice(&bridge, &owner, &main, &chosen);
+    eprintln!("session-only: turn after clearing effort");
     begin_chat(&bridge, &owner, &main, "op-opencode-fixture-default");
     wait_for(&bridge, &owner, &main, |page| count_replies(page) == 2);
     wait_for_idle(&bridge, &owner, &main, "");
@@ -55,7 +69,9 @@ fn privately_registered_opencode_handles_build_chat() {
 
     // The reopened Build roster and native home are the same, while both
     // daemons and their private MCP bindings are new.
+    eprintln!("session-only: restart and replay");
     let bridge = Bridge::boot_native(&root, bridge_exe);
+    assert_saved_choice(&bridge, &owner, &main, &chosen);
     begin_chat(&bridge, &owner, &main, "op-opencode-fixture-default");
     let initial_page = bridge.ok(
         "thread.page",
@@ -64,25 +80,37 @@ fn privately_registered_opencode_handles_build_chat() {
         }),
     );
     assert_eq!(count_replies(&initial_page), 2);
+    eprintln!("session-only: follow-up after restart");
     begin_chat(&bridge, &owner, &main, "op-opencode-fixture-followup");
     wait_for(&bridge, &owner, &main, |page| count_replies(page) == 3);
     wait_for_idle(&bridge, &owner, &main, "");
+    eprintln!("session-only: missing credentials");
     missing_credentials_are_actionable(&bridge, &owner);
     bridge.shutdown();
+}
+
+fn assert_saved_choice(bridge: &Bridge, owner: &str, id: &str, chosen: &Value) {
+    let roster = bridge.roster(owner, true);
+    let saved = roster["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(saved["model"], "fixture/fast");
+    assert_eq!(saved["choice_revision"], chosen["choice_revision"]);
 }
 
 #[test]
 #[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
 fn isolated_picker_discovers_the_native_catalog() {
-    if std::env::var_os("BUILD_TEST_ENABLE_OPENCODE").is_none() {
-        run_in_clean_home("isolated_picker_discovers_the_native_catalog", true);
-        return;
-    }
-    let root = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    run_in_clean_home("picker");
+}
+
+fn picker_fixture(root: std::path::PathBuf, binary: std::path::PathBuf) {
     let provider = Provider::start();
     let repo = init_repo(&root);
     configure(&root, &provider.address, true);
-    let binary = std::path::PathBuf::from(env!("CARGO_BIN_EXE_build-bridge"));
     let prod =
         Bridge::boot_native_for_channel(&root, binary.clone(), build_bridge::config::Channel::Prod);
     assert!(!advertises_picker(&prod));
@@ -92,7 +120,7 @@ fn isolated_picker_discovers_the_native_catalog() {
     );
     prod.shutdown();
 
-    let bridge = Bridge::boot_native(&root, binary);
+    let bridge = Bridge::boot_native(&root, binary.clone());
     assert!(advertises_picker(&bridge));
     let legacy = bridge.ok("models.list", json!({}));
     assert!(legacy.get("dynamic_harnesses").is_none());
@@ -106,7 +134,61 @@ fn isolated_picker_discovers_the_native_catalog() {
     provider.slow.add_permits(8);
     wait_for_offer(&bridge, "ollama/slow:fixture");
     test_project_default_and_variant(&bridge, &repo, &provider);
+    eprintln!("picker: save OpenCode as the device fallback");
+    let settings = bridge.ok("settings.set", json!({"default_harness":"opencode"}));
+    assert_eq!(settings["default_harness"], "opencode");
+    assert_default_catalog(&bridge);
     bridge.shutdown();
+
+    eprintln!("picker: restart and create from the saved device fallback");
+    let bridge = Bridge::boot_native(&root, binary);
+    assert_eq!(
+        bridge.ok("settings.get", json!({}))["default_harness"],
+        "opencode"
+    );
+    assert_default_catalog(&bridge);
+    let other = root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let repo = init_repo(&other);
+    let project = bridge.ok(
+        "project.create",
+        json!({"name":"Fallback","sources":[{"path":repo}]}),
+    );
+    let owner = bridge.ensure(project["project_id"].as_str().unwrap());
+    let roster = bridge.roster(&owner, true);
+    let agent = &roster["agents"][0];
+    assert_eq!(agent["provider"], "opencode");
+    assert_eq!(agent["model"], "");
+    let id = agent["id"].as_str().unwrap();
+    begin_chat(&bridge, &owner, id, "op-opencode-device-fallback");
+    let digest = wait_for_idle(&bridge, &owner, id, "");
+    assert_eq!(digest["active_model"], "fixture/z-default");
+    assert_eq!(
+        provider.models.lock().unwrap().last(),
+        Some(&("z-default".to_owned(), None))
+    );
+    bridge.shutdown();
+}
+
+fn assert_default_catalog(bridge: &Bridge) {
+    let legacy = bridge.ok("models.list", json!({}));
+    let dynamic = bridge.ok("models.list", json!({"include_dynamic":true}));
+    for reply in [&legacy, &dynamic] {
+        assert_eq!(reply["default_provider"], "opencode");
+        assert_eq!(reply["models"], json!([]));
+        assert_eq!(reply["efforts"], json!([]));
+        assert!(reply["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["id"] != "opencode"));
+    }
+    assert!(legacy.get("dynamic_harnesses_with_completeness").is_none());
+    assert_eq!(dynamic["dynamic_harnesses"], json!([]));
+    assert_eq!(
+        dynamic["dynamic_harnesses_with_completeness"][0]["id"],
+        "opencode"
+    );
 }
 
 fn wait_for_offer(bridge: &Bridge, model: &str) -> Value {
@@ -195,26 +277,83 @@ fn advertises_picker(bridge: &Bridge) -> bool {
         .contains(&json!("models.dynamicCatalog"))
 }
 
-fn run_in_clean_home(test: &str, picker: bool) {
+#[test]
+#[ignore = "private fixture child"]
+fn opencode_sessions_child() {
+    let Ok(scenario) = std::env::var(CHILD) else {
+        return;
+    };
+    let root = fresh_child_home();
+    let binary = std::env::var_os("BUILD_TEST_BRIDGE_BIN")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
+    match scenario.as_str() {
+        "picker" => picker_fixture(root, binary),
+        "session-only" => session_fixture(root, binary),
+        _ => panic!("unknown isolated OpenCode fixture scenario"),
+    }
+}
+
+fn fresh_child_home() -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    assert_eq!(home.canonicalize().unwrap(), home);
+    assert!(home.starts_with("/tmp") || home.starts_with("/var/tmp"));
+    assert!(home
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .starts_with(ROOT_PREFIX));
+    for key in ["TMPDIR", "OPENCODE_TEST_HOME"] {
+        assert_eq!(std::env::var_os(key).as_deref(), Some(home.as_os_str()));
+    }
+    assert_eq!(home.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    assert!(
+        home.read_dir().unwrap().next().is_none(),
+        "fixture home must be fresh"
+    );
+    home
+}
+
+fn run_in_clean_home(scenario: &str) {
     let native = std::env::var_os("BUILD_TEST_OPENCODE").expect("set the native binary path");
+    let scratch = std::env::temp_dir().canonicalize().unwrap();
+    assert!(scratch.starts_with("/tmp") || scratch.starts_with("/var/tmp"));
+    if let Some(home) = std::env::home_dir().and_then(|home| home.canonicalize().ok()) {
+        assert!(
+            !scratch.starts_with(home),
+            "fixture TMPDIR must be outside the caller's home"
+        );
+    }
     let root = tempfile::Builder::new()
-        .prefix("oc2062-")
-        .tempdir()
+        .prefix(ROOT_PREFIX)
+        .tempdir_in(scratch)
         .unwrap();
+    let home = root.path().canonicalize().unwrap();
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--ignored", "--exact", test])
+        .args([
+            "--ignored",
+            "--exact",
+            "opencode_sessions_child",
+            "--nocapture",
+        ])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("HOME", root.path())
-        .env("TMPDIR", root.path())
-        .env("OPENCODE_TEST_HOME", root.path())
+        .env("HOME", &home)
+        .env("TMPDIR", &home)
+        .env("OPENCODE_TEST_HOME", &home)
+        .env(CHILD, scenario)
         .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
         .env("OPENCODE_DISABLE_FILEWATCHER", "1")
         .env("BUILD_TEST_ENABLE_OPENCODE", "1")
         .env("BUILD_TEST_OPENCODE", native);
-    if picker {
+    if scenario == "picker" {
         command.env("BUILD_TEST_ENABLE_OPENCODE_PICKER", "1");
+    }
+    if let Some(binary) = std::env::var_os("BUILD_TEST_BRIDGE_BIN") {
+        command.env("BUILD_TEST_BRIDGE_BIN", binary);
     }
     let result = command.status().unwrap();
     assert!(result.success(), "isolated OpenCode app fixture failed");

@@ -91,18 +91,17 @@ impl AppState {
         let agent_modes = self.agent_modes;
         let role_models = self.role_models.clone();
         move || {
-            let selected = catalogs
-                .iter()
-                .find(|row| row.id == default_harness)
-                .expect("the installed catalog includes every provider");
-            json!({
-                "models": selected.models,
-                "efforts": selected.efforts,
+            let mut result = json!({
                 "default_provider": default_harness,
                 "agent_modes": agent_modes,
-                "providers": *catalogs,
                 "role_models": role_models,
-            })
+            });
+            crate::app::model_catalog::project_legacy_catalog(
+                &mut result,
+                &catalogs,
+                default_harness,
+            );
+            result
         }
     }
 
@@ -133,7 +132,9 @@ impl AppState {
             Some(asked) => asked.over(&self.project_agent),
             None => self.project_agent.clone(),
         };
-        chosen.resolved(default_harness).validate()?;
+        let choice = chosen.resolved(default_harness);
+        choice.validate()?;
+        choice.require_available_harness_default(self.cli_readings.private_opencode_picker())?;
         Ok(chosen)
     }
 

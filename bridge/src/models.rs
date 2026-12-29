@@ -300,11 +300,12 @@ impl ModelChoice {
         use crate::harness::dynamic_catalog::{short_id, DynamicModelId};
 
         let Some(model) = self.model.as_deref() else {
-            return if self.effort.is_none() {
-                Ok(())
-            } else {
-                Err("Choose an exact OpenCode provider/model ID for this variant.".into())
-            };
+            if self.effort.is_some() {
+                return Err("Choose an exact OpenCode provider/model ID for this variant.".into());
+            }
+            return self.require_available_harness_default(
+                crate::harness::opencode_harness::picker_requested(),
+            );
         };
         if DynamicModelId::parse(model).is_none() {
             return Err("Choose an exact OpenCode provider/model ID.".into());
@@ -315,6 +316,13 @@ impl ModelChoice {
             .is_some_and(|effort| !short_id(effort))
         {
             return Err("Invalid OpenCode model variant.".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_available_harness_default(&self, allowed: bool) -> Result<(), String> {
+        if self.provider == AgentProvider::OpenCode && self.model.is_none() && !allowed {
+            return Err("Choose an exact OpenCode provider/model ID.".into());
         }
         Ok(())
     }

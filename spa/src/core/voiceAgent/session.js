@@ -27,10 +27,10 @@ export function connectVoiceSession({
     audio.stop();
   }
   const openAudio = () => startAudio({
-    signal, onMicLevel, onPlaybackLevel, onHeard: heard, onOpening, onFailure, stopWhenHidden, targetedCuts: authority.speechOnly,
+    signal, onMicLevel, onPlaybackLevel, onHeard: heard, onOpening, onFailure, stopWhenHidden, targetedCuts: authority.usesServiceV1,
     onBargeIn: (turn) => {
       if (!current() || !canPlay()) return;
-      if (authority.speechOnly) stream?.interrupt(turn);
+      if (authority.usesServiceV1) stream?.interrupt(turn);
       else stream?.interrupt();
     },
     onCapture: sendCapture,
@@ -72,7 +72,7 @@ export function connectVoiceSession({
       onAudio: (pcm, id, span) => current() && canPlay()
         ? audio.play(pcm, id, span) : (stream?.consumed(id, false, 0) ?? false),
       onCut: (turn, all) => {
-        audio.cut(authority.speechOnly && !all ? turn : undefined);
+        audio.cut(authority.usesServiceV1 && !all ? turn : undefined);
         return audio.heardPrefix(turn);
       },
       onEnd: onFailure,
@@ -83,7 +83,7 @@ export function connectVoiceSession({
 
   function voiceOptions() {
     if (requests) return [schema(), undefined];
-    return authority.speechOnly ? [undefined, undefined] : [schema(), startingMap()];
+    return authority.usesServiceV1 ? [undefined, undefined] : [schema(), startingMap()];
   }
 
   function dispatchTool(call) {
@@ -116,7 +116,7 @@ export function connectVoiceSession({
     chime: (enabled) => audio?.chime(enabled),
     hold: (held) => {
       requests?.hold(held);
-      return authority.speechOnly ? stream?.setHold(held, audio?.renderedTurn?.()) : stream?.setHold(held);
+      return authority.usesServiceV1 ? stream?.setHold(held, audio?.renderedTurn?.()) : stream?.setHold(held);
     },
     announce: (text) => current() && canPlay() && stream?.announce(requests ? announcementText(text) : text) === true,
     answer: (id) => current() && stream?.answer(id) === true,

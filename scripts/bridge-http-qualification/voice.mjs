@@ -13,7 +13,7 @@ const { chromium, _electron: electron } = createRequire(resolve(process.cwd(), "
 const fixture = JSON.parse(await readFile(process.env.BUILD_HTTP_QUALIFICATION_FIXTURE, "utf8"));
 const { hostedOrigin, bridgeOrigin, deviceId, email, runDir, caFile } = fixture;
 const model = process.env.VOICE_MODEL;
-const speechOnly = process.env.VOICE_ADAPTER === "build";
+const buildService = process.env.VOICE_ADAPTER === "build";
 const permissions = Boolean(process.env.VOICE_PERMISSIONS);
 const nativeHttps = Boolean(process.env.VOICE_ELECTRON && process.env.VOICE_TRANSPORT === "https");
 
@@ -36,12 +36,12 @@ page.on("response", (response) => requests.push({
 }));
 await context.route("**/*", (route) =>
   [hostedOrigin, bridgeOrigin].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
-if (speechOnly && process.env.VOICE_TRANSPORT === "https") {
+if (buildService && process.env.VOICE_TRANSPORT === "https") {
   await context.routeWebSocket("ws://localhost:18090/**", (socket) => socket.close());
 }
 await context.addInitScript(measureSpeakers);
 await context.addInitScript(measureChannels);
-if (speechOnly) await context.addInitScript(measureVoiceReadiness);
+if (buildService) await context.addInitScript(measureVoiceReadiness);
 page.on("websocket", (socket) => {
   const seen = { origin: new URL(socket.url()).origin, bytes: 0 };
   sockets.push(seen);
@@ -51,10 +51,10 @@ page.on("websocket", (socket) => {
 try {
   await signIn();
   await transport.connect();
-  if (speechOnly) await refreshRegisteredService();
+  if (buildService) await refreshRegisteredService();
   else await offerAppearsByItself();
   await chooseDevice();
-  if (speechOnly) {
+  if (buildService) {
     const relayBeforeSpeech = socketBytes();
     if (permissions) await buildPermissions();
     else await buildSpeech();
@@ -243,9 +243,9 @@ function waitForDeviceOption({ offered }) {
 }
 
 async function chooseDevice() {
-  const service = await turnOnVoice(page, deviceId, 15_000, speechOnly ? model : undefined);
+  const service = await turnOnVoice(page, deviceId, 15_000, buildService ? model : undefined);
   assert.ok(service.includes(model), `the service is ${service}, not ${model}`);
-  if (speechOnly) {
+  if (buildService) {
     const selected = JSON.parse(await page.locator("#voice-agent-model").inputValue());
     assert.equal(selected[1], "speech-fixture", "selected the explicit voice.d registration");
     await page.locator("#voice-agent-features").filter({
@@ -490,7 +490,7 @@ async function onlyTheVoiceChannelCarriedAudio(relayBeforeSpeech = 0) {
   const live = (await peerConnections()).filter(({ state }) => state === "connected");
   assert.equal(live.length, 1, "Stop left the app on its own connection");
   const { voice } = live[0].channels;
-  const floor = speechOnly ? 15_000 : 100_000;
+  const floor = buildService ? 15_000 : 100_000;
   assert.ok(voice.sent > floor && voice.received > (permissions ? 500 : floor), `voice carried ${JSON.stringify(voice)}`);
   assert.deepEqual([...new Set(sockets.map(({ origin }) => origin))], ["ws://localhost:18090"], "no socket but the relay's");
   const relayed = socketBytes() - relayBeforeSpeech;

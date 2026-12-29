@@ -59,11 +59,14 @@ class Input:
         self.hearing.heard, self.hearing.spent = [], 0
 
     def gap(self):
-        self.tainted = True
+        notify = not (self.tainted or self.held)
+        self.tainted = not self.held
         self.reset()
+        return notify
 
     def hold(self, held):
         self.held = held
+        self.tainted = False
         self.reset()
 
     def check_lag(self):

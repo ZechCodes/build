@@ -11,9 +11,10 @@ from unittest.mock import patch
 from prompts import CONTEXT, PLAIN, SPARE
 from test_v1 import Listener, Script
 import v1_session
+from v1_plain import MISSING_AUDIO
 from v1_wire import FEATURES
 
-MANIFEST = "2c152e4c76285ad74a6a2ad55be618d891f5aecfbc42fd5fedecf3498e1dcfd0"
+MANIFEST = "4ca8bd5a4c13174da5d3ab12d15be2a7ae4bb863abc3c8fff7130373543299c7"
 PACKAGE = os.environ.get("VOICE_CHECK_PACKAGE")
 SPOKEN = "Fixture reply.\n"
 LOOKUP = "get_context()\n"
@@ -97,6 +98,10 @@ class Scripted(Script):
 
     async def write(self, messages, **_):
         self.read.append([dict(message) for message in messages])
+        if messages[-1]["content"] == MISSING_AUDIO:
+            # The discard vector opens a new gate before a reply to the damaged press.
+            await asyncio.Event().wait()
+            return
         action = next(self.actions, "-")
         for text, pause in ([(action, 0)] if isinstance(action, str) else action):
             if text:

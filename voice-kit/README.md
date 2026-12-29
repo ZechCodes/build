@@ -54,7 +54,7 @@ The service's tests need the packages in `locks/front.txt`. A few also need an e
 skipped without it. `test_plain_mode.py` holds whole conversations, and `test_talking.py` tries when a turn begins and ends.
 
 For the v1 connection check, use the shared contract and checker from Build at
-`4b7238f94ba694c02c2b6a8649ee9104e2700fca`. Export its `voice-service/` directory to a scratch folder, then run
+`d2eee10cdfb535ff6411d955a38fc6d10fe8a42e`. Export its `voice-service/` directory to a scratch folder, then run
 `VOICE_CHECK_PACKAGE=/path/to/voice-service python -B -m unittest -v test_v1_checker` from `service/`.
 The test verifies the pinned manifest and connects the checker to the kit's actual listener with scripted recognition, Dory replies and synthesis.
 

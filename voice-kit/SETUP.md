@@ -256,7 +256,8 @@ approval: Build decides that.
 If you wrote yours for version 0.1.12 or earlier, begin again with a copy of the new file. The tools and notes that Dory gets have changed.
 For Build v1, the profile supplies the speech and recognition guidance. Build supplies the available functions and their argument definitions
 at each Start. Plain can use the offered `get_context` function for the current screen. Tool results go back to the model in the form Build returned.
-Announcements stay in Build's visual feed.
+Announcements stay in Build's visual feed. If some microphone audio is lost, Plain can ask you to repeat the request. A new push-to-talk press
+supersedes the earlier repeat reply.
 
 ## Install
 

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from echo import Echo
 from line import BLOCK
 from v1_audio import Input, Playback
-from v1_plain import Plain, ResultsTooLong
+from v1_plain import MISSING_AUDIO, Plain, ResultsTooLong
 from v1_wire import (FEATURES, FORMAT, TERMINAL, Fault, boolean, context, integer,
                      pcm, require, result, setup, valid_text)
 from voice import Voice
@@ -37,6 +37,7 @@ class Call:
 @dataclass
 class Round:
     number: int
+    missing_audio: bool = False
     calls: list = field(default_factory=list)
     sayings: list = field(default_factory=list)
     lines: list = field(default_factory=list)
@@ -68,7 +69,8 @@ class Conversation:
         self.wire, self.helpers, self.note = wire, helpers, note
         self.features, self.model, self.input, self.voice = [], None, None, None
         self.gate, self.has_context, self.held = None, False, False
-        self.hold_generation = 0
+        self.hold_generation = self.gate_generation = 0
+        self.missed_gate = self.loss_job = None
         self.samples = self.turn = self.runs = 0
         self.audio, self.echo = Playback(wire.send), Echo()
         self.utterances = deque()
@@ -133,6 +135,10 @@ class Conversation:
         opened = boolean(message, "open")
         require(self.gate != opened)
         self.gate = opened
+        if opened:
+            self.gate_generation += 1
+            self.missed_gate = None
+            await self.discard_loss_reply()
         if opened or self.samples:
             await self.input.gate(opened)
 
@@ -144,7 +150,8 @@ class Conversation:
 
     async def gap(self, message):
         require(self.gate is True and integer(message, "at") == self.samples)
-        self.input.gap()
+        if self.input.gap():
+            self.missed_gate = self.gate_generation
         self.partial = None
 
     async def hold(self, message):
@@ -153,6 +160,7 @@ class Conversation:
         self.held = held
         self.input.hold(held)
         self.partial = None
+        self.missed_gate = None
         self.utterances.clear()
         if held:
             self.hold_generation += 1
@@ -182,12 +190,22 @@ class Conversation:
         require(turn is not None)
         return turn
 
-    async def stop_turn(self, turn):
+    async def stop_turn(self, turn, *, cut_playback=False):
         await self.stop_audio(turn)
         if turn is self.live:
             await self.stop_job()
+        if cut_playback:
+            await self.request_cut(turn)
         if not turn.sealed:
             await self.seal(turn, "cancelled")
+
+    async def discard_loss_reply(self):
+        pending = self.job is not None and self.job is self.loss_job
+        turn = self.live if pending else self.audio.turn
+        if turn and turn.missing_audio:
+            await self.stop_turn(turn, cut_playback=turn is self.audio.turn)
+        elif pending:
+            await self.stop_job()
 
     async def silence(self):
         # Synthesis belongs to the generating round. The app may still be
@@ -217,6 +235,8 @@ class Conversation:
         outcome, = await asyncio.gather(job, return_exceptions=True)
         if self.job is job:
             self.job = None
+        if self.loss_job is job:
+            self.loss_job = None
         if isinstance(outcome, Exception):
             raise outcome
 
@@ -263,7 +283,7 @@ class Conversation:
             self.input.check_lag()
             if self.job and self.job.done():
                 self.job.result()
-                self.job, self.live = None, None
+                self.job = self.live = self.loss_job = None
             await self.expire()
             if not self.held:
                 await self.next_request()
@@ -277,6 +297,7 @@ class Conversation:
             since = None if self.voice.playing else time.monotonic() - self.voice.ended_at
             if self.echo.is_it(text, self.voice.maybe_said(), since):
                 return
+            self.missed_gate = None
             generation = self.hold_generation
             await self.interrupt()
             if generation != self.hold_generation:
@@ -287,16 +308,22 @@ class Conversation:
             self.start(defer=self.has_pending(self.latest))
         elif not self.job and self.ready_to_continue():
             await self.continue_request(self.latest)
+        elif not self.job and self.missed_gate is not None:
+            await self.repeat_after_loss()
+
+    async def repeat_after_loss(self):
+        missed_gate, self.missed_gate = self.missed_gate, None
+        hold = self.hold_generation
+        await self.interrupt()
+        if missed_gate == self.gate_generation and hold == self.hold_generation and not self.utterances:
+            self.start(missing_audio=True)
 
     async def interrupt(self):
         playing = self.audio.turn
         live = self.live
         await self.silence()
         await self.stop_job()
-        if playing and not (playing.cut or playing.stopped):
-            playing.stopped = True
-            if playing.samples:
-                await self.wire.send("playback.stop", turn=playing.number)
+        await self.request_cut(playing)
         if live and not live.sealed:
             await self.seal(live, "cancelled")
         if playing and playing.samples and playing.stopped and not playing.cut:
@@ -304,6 +331,12 @@ class Conversation:
                 await asyncio.wait_for(playing.cut_receipt.wait(), .5)
             except TimeoutError:
                 pass
+
+    async def request_cut(self, turn):
+        if turn and not (turn.cut or turn.stopped):
+            turn.stopped = True
+            if turn.samples:
+                await self.wire.send("playback.stop", turn=turn.number)
 
     def has_pending(self, turn):
         return turn and not turn.retired and any(self.calls[key].pending for key in turn.calls)
@@ -331,10 +364,11 @@ class Conversation:
         if self.runs < ROUNDS_PER_REQUEST:
             self.start(defer=True)
 
-    def start(self, *, defer=False):
+    def start(self, *, defer=False, missing_audio=False):
         self.runs += 1
         self.live = None
-        self.job = asyncio.create_task(self.generate(defer))
+        self.job = asyncio.create_task(self.generate(defer or missing_audio, missing_audio))
+        self.loss_job = self.job if missing_audio else None
 
     def release_old_history(self):
         retained = {id(message) for message in self.model.memory.messages}
@@ -344,22 +378,25 @@ class Conversation:
                 turn.sayings.clear()
                 turn.lines.clear()
 
-    async def begin(self):
+    async def begin(self, missing_audio=False):
         require(self.turn < MAX_TURNS)
         self.turn += 1
-        self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn = Round(self.turn)
+        self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn = Round(self.turn, missing_audio=missing_audio)
         turn.message = self.model.memory.add("assistant", "")
         await self.wire.send("response.created", turn=turn.number)
         return turn
 
-    async def generate(self, defer):
+    async def generate(self, defer, missing_audio):
         messages = self.model.memory.to_send()
+        if missing_audio:
+            # A superseded notice should not become part of the next request's history.
+            messages.append({"role": "user", "content": MISSING_AUDIO})
         turn = None if defer else await self.begin()
         try:
             async for kind, value in self.model.write(messages):
-                if not value:
+                if not value or (missing_audio and kind != "speech"):
                     continue
-                turn = turn or await self.begin()
+                turn = turn or await self.begin(missing_audio)
                 await self.take(turn, kind, value)
             if turn:
                 while self.voice.to_say:

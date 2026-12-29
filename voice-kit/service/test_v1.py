@@ -26,6 +26,9 @@ class Script(stand_ins.Helpers):
         super().__init__()
         self.words, self.actions = iter(words), iter(replies)
         self.tail, self.feed = None, 0
+        self.loss_reply = "-"
+        self.loss_started = asyncio.Event()
+        self.delay_loss = None
 
     async def start(self):
         pass
@@ -64,7 +67,13 @@ class Script(stand_ins.Helpers):
 
     async def write(self, messages, **_):
         self.read.append([dict(message) for message in messages])
-        action = next(self.actions, "-")
+        if messages[-1]["content"].startswith("[Some microphone audio"):
+            self.loss_started.set()
+            if self.delay_loss:
+                await self.delay_loss.wait()
+            action = self.loss_reply
+        else:
+            action = next(self.actions, "-")
         if isinstance(action, tuple):
             text, pause = action
             yield "text", text
@@ -166,7 +175,7 @@ class V1(unittest.IsolatedAsyncioTestCase):
         await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
         await send(ws, "input.gate", open=False)
         await self.quiet(ws)
-        self.assertEqual(helper.read, [])
+        self.assertEqual(helper.spoken, [])
 
         await send(ws, "input.gate", open=True)
         await send(ws, "input_audio_buffer.append", start=1920, audio=BLOCK)
@@ -176,7 +185,7 @@ class V1(unittest.IsolatedAsyncioTestCase):
         samples, done = await audible(ws)
         self.assertEqual(done["status"], "completed")
         self.assertGreater(samples, 0)
-        self.assertEqual(helper.read[0][-1]["content"], "fresh")
+        self.assertEqual(helper.read[-1][-1]["content"], "fresh")
         self.assertEqual(helper.feed, 3)
         await self.quiet(ws)
 
@@ -184,7 +193,7 @@ class V1(unittest.IsolatedAsyncioTestCase):
         await send(ws, "input_audio_buffer.append", start=2880, audio=BLOCK)
         self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
         await audible(ws)
-        self.assertEqual(helper.read[1][-1]["content"], "again")
+        self.assertEqual(helper.read[-1][-1]["content"], "again")
 
     async def test_result_goes_to_the_model_and_arguments_can_be_corrected(self):
         helper = Script([("File an example", True)], ['create_task()', 'create_task(title="Example")', "Filed."])
@@ -228,7 +237,105 @@ class V1(unittest.IsolatedAsyncioTestCase):
         call = await receive(ws)
         self.assertEqual((call["name"], call["arguments"]), ("create_task", {"title": "Example"}))
         self.assertEqual((await receive(ws))["status"], "completed")
-        self.assertEqual([messages[-1]["content"] for messages in helper.read], ["clean request"])
+        self.assertEqual(helper.read[-1][-1]["content"], "clean request")
+
+    async def test_open_mic_loss_lets_plain_ask_for_a_repeat_before_a_clean_request(self):
+        helper = Script([("damaged beginning", False), ("damaged ending", True), ("clean request", True)],
+                        ["Fresh reply."])
+        helper.loss_reply = 'Could you repeat that?\ncreate_task(title="Unrequested")'
+        helper.lasts = .04
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect([TOOL])
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        await send(ws, "input.gap", at=960)
+        await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        samples, done = await audible(ws)
+        self.assertGreater(samples, 0)
+        self.assertEqual(done, {"type": "response.done", "turn": 1, "status": "completed"})
+        self.assertIn("repeat", helper.read[0][-1]["content"])
+        self.assertNotIn("damaged", helper.read[0][-1]["content"])
+        await self.quiet(ws)  # Give the app time to play the single 40 ms block.
+
+        await send(ws, "input_audio_buffer.append", start=1920, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
+        await audible(ws)
+        self.assertEqual(helper.read[-1][-1]["content"], "clean request")
+        self.assertEqual(helper.spoken, ["Could you repeat that?", "Fresh reply."])
+        self.assertFalse(any("damaged" in message["content"] for prompt in helper.read for message in prompt))
+
+    async def test_muting_allows_the_loss_reply_to_finish(self):
+        helper = Script([("damaged beginning", False)], [])
+        helper.loss_reply = "Could you repeat that?"
+        helper.delay_loss = asyncio.Event()
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        await send(ws, "input.gap", at=960)
+        await asyncio.wait_for(helper.loss_started.wait(), 2)
+
+        await send(ws, "input.gate", open=False)
+        await self.quiet(ws)
+        helper.delay_loss.set()
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        samples, done = await audible(ws)
+        self.assertGreater(samples, 0)
+        self.assertEqual(done, {"type": "response.done", "turn": 1, "status": "completed"})
+        self.assertEqual(helper.spoken, ["Could you repeat that?"])
+
+    async def test_a_new_press_supersedes_a_loss_reply_before_it_opens_a_turn(self):
+        helper = Script([("damaged beginning", False), ("damaged ending", False), ("clean request", True)],
+                        ["Fresh reply."])
+        helper.loss_reply = "Could you repeat that?"
+        helper.delay_loss = asyncio.Event()
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        await send(ws, "input.gap", at=960)
+        await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+        await asyncio.wait_for(helper.loss_started.wait(), 2)
+
+        await send(ws, "input.gate", open=False)
+        await self.quiet(ws)
+        await send(ws, "input.gate", open=True)
+        await self.quiet(ws)
+        helper.delay_loss.set()
+        await send(ws, "input_audio_buffer.append", start=1920, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        await audible(ws)
+        await self.quiet(ws)
+        self.assertEqual(helper.read[-1][-1]["content"], "clean request")
+        self.assertEqual(helper.spoken, ["Fresh reply."])
+        self.assertFalse(any("damaged" in message["content"] for prompt in helper.read for message in prompt))
+
+    async def test_a_new_press_cuts_an_audible_loss_reply(self):
+        helper = Script([("damaged beginning", False), ("clean request", True)], ["Fresh reply."])
+        helper.loss_reply = ("Could you repeat that?\n", 8)
+        helper.lengths["Could you repeat that?"] = .32
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        await send(ws, "input.gap", at=960)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        audio = await receive(ws)
+        self.assertEqual((audio["type"], audio["turn"]), ("response.output_audio.delta", 1))
+
+        await send(ws, "input.gate", open=False)
+        await send(ws, "input.gate", open=True)
+        while (message := await receive(ws))["type"] == "response.output_audio.delta":
+            self.assertEqual(message["turn"], 1)
+        self.assertEqual(message, {"type": "playback.stop", "turn": 1})
+        await send(ws, "conversation.item.truncate", turn=1, played_samples=0)
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "cancelled"})
+
+        await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
+        await audible(ws)
+        self.assertEqual(helper.read[-1][-1]["content"], "clean request")
 
     async def test_hold_retires_calls_and_releases_only_on_fresh_input(self):
         helper = Script([("first", True), ("held", True), ("fresh", True)], [('create_task(title="Example")\n', 8), "Fresh."])

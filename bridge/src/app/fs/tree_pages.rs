@@ -674,6 +674,36 @@ mod lease_tests {
     }
 
     #[test]
+    fn tree_listings_omit_reserved_git_names() {
+        let root = fixture();
+        for name in [".GiT", ".gitignore", ".github"] {
+            std::fs::write(root.path().join(name), "fixture").unwrap();
+        }
+        let listing = super::super::directory_listing(root.path(), "").unwrap();
+        let handle = File::open(root.path()).unwrap();
+        let expected = [".github", ".gitignore"];
+        for rows in [
+            listing["entries"].as_array().unwrap().clone(),
+            select(root.path(), None, 10)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.row)
+                .collect(),
+            select_lease(&handle, None, 10)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.row)
+                .collect(),
+        ] {
+            let names: Vec<_> = rows
+                .iter()
+                .map(|row| row["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, expected);
+        }
+    }
+
+    #[test]
     fn directory_lease_idle_expiry_releases_last_file_without_another_request() {
         let root = fixture();
         let retained = Arc::new(File::open(root.path()).unwrap());

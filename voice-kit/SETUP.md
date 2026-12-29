@@ -4,11 +4,10 @@ With this service you can talk with Build. It runs on your own computer, next to
 Three programs work together:
 
 1. **Nemotron** turns what you say into text. The service runs it, on the processor.
-2. **A chat server** with the model Dory answers and uses Build's tools. You run it yourself.
+2. **A chat server** with a local model answers and uses Build's tools. You run it yourself.
 3. **Pocket** reads the answer out. The service runs it, on the processor.
 
-Voice takes what it hears for yours. It can also hear someone farther away, or a television, and do what they seem to ask. Dory is told when
-words were much quieter than yours usually are, but it can still be wrong about them. Mute voice or use push to talk while others speak, and
+Voice takes what it hears for yours. It can also hear someone farther away, or a television, and do what they seem to ask. Mute voice or use push to talk while others speak, and
 have it ask first for what matters: see "Permissions" under "Let Build find it".
 
 voice-kit installs our own program and the Python packages it needs. It never downloads a model, a chat server or a driver: you get those
@@ -92,6 +91,19 @@ The service reads the files where they are. Don't move or delete them while it i
 `embeddings` folder next to `alba.safetensors`, and name it in the settings file.
 
 ## The chat server
+
+Run a local server that supports Chat Completions at `/v1/chat/completions` and lists its models at `/v1/models`. Supply the model ID shown
+by your server. Choose a model and chat template that return structured function calls. The kit accepts complete JSON or streamed SSE.
+For conversation without functions, set `tools = false` in `[chat]`.
+
+Use a socket owned by your account in a private directory under `XDG_RUNTIME_DIR`. For a loopback server use an explicit
+`base_url = "http://127.0.0.1:18742/v1"`. Other accounts on the computer can reach loopback ports. Run a server you trust with request
+logging and telemetry disabled. The server receives recognized speech, available tool definitions and the tool results Build returns.
+
+For Qwen3 on llama.cpp, disable thinking in the chat template with `--chat-template-kwargs '{"enable_thinking":false}'`. A zero reasoning
+budget alone can surface thinking as ordinary reply text. The kit reads the reply text as received.
+
+### Dory recipe
 
 If you already run Dory with llama.cpp, only check the points under "What it has to be like". The rest of this part is a recipe for one
 way to get there. We tested these files and options, but these steps haven't been tried on a second computer yet.
@@ -208,10 +220,11 @@ adapter = "nemotron"
 file = "/home/you/models/build-voice/nemotron-speech-streaming-en-0.6b.nemo"
 
 [chat]
-adapter = "dory"
-socket = "/run/user/1000/dory-for-build/server.sock"
-# url = "http://127.0.0.1:8080"     # instead of the socket, if the server has a port
-model = "dory"
+adapter = "openai"        # This is the default.
+socket = "/run/user/1000/local-chat/server.sock"
+# base_url = "http://127.0.0.1:18742/v1"  # Use in place of socket for loopback.
+model = "my-local-model"
+# tools = false           # For a text-only model.
 
 [tts]
 adapter = "pocket"
@@ -223,20 +236,31 @@ profile = "standard"
 # file = "/home/you/.config/build-voice/prompt/mine.json"     # instead of the profile, for your own
 
 # [service]
-# adapter = "build"        # Explicitly choose Build voice service v1.
+# adapter = "build"        # Native chat uses Build voice service v1.
 # name = "Desk voice"     # what Build calls it
 # port = 18741            # Without this it has a private socket, which is safer.
 ```
 
 The service uses the settings as they were when you installed or updated it, so run `./voice-kit update desk` after a change.
 
-Use `[service]` with `adapter = "build"` when the app and bridge support Build voice service v1. Leave the setting out for EdgeInstant on a
-new install, or set `adapter = "edgeinstant"` explicitly. An installed service keeps its current adapter when the setting is omitted.
-The `[chat]` table selects the model server independently of the bridge adapter. Build v1 uses the same Dory server and speech files.
+New native installations default to Build voice service v1. An installed service keeps its current Build adapter when the setting is
+omitted. For Dory, put `adapter = "dory"`, the Dory socket shown in the recipe, and `model = "dory"` in `[chat]`. The Dory recipe also
+accepts `url = "http://127.0.0.1:8080"` instead of the socket. New Dory installs default to EdgeInstant. Choose `adapter = "build"` in
+`[service]` to use Dory over Build v1.
+
+On an existing Build v1 installation, use `./voice-kit update desk --migrate-chat` to select a different configured model or switch chat
+adapters. To move an EdgeInstant installation to native chat, choose `adapter = "build"` in `[service]` and run
+`./voice-kit update desk --migrate-adapter`. Run `./voice-kit doctor desk` after either change. `./voice-kit back desk` restores the
+previous installed settings and code.
 
 ## Your own prompt
 
-Standard is what Dory is told when you choose nothing else. It is the file `service/profiles/plain.json`. To change it, copy that into a **folder of its
+Each chat adapter has its own Standard. For native chat, save JSON such as
+`{"format":1,"instructions":"Speak in brief, natural English."}` in a private regular file with mode 0600 or 0400. Use a dedicated,
+owner-controlled directory and set `file` in `[prompts]` in place of `profile`. The file limit is 64 KiB and instructions are limited to
+4,096 UTF-8 bytes.
+
+Dory Standard is what Dory is told when you choose nothing else. It is the file `service/profiles/plain.json`. To change it, copy that into a **folder of its
 own** and change the copy. The service can read everything in that folder. Nobody else may be able to change the file or the folder. This
 stops if you have a copy already:
 

@@ -102,7 +102,11 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         await send(ws, "input.gate", open=True)
         await send(ws, "input_audio_buffer.append", start=start, audio=BLOCK)
         await send(ws, "input.gate", open=False)
-        self.assertEqual((await receive(ws))["type"], "response.created")
+        incoming = await receive(ws)
+        if incoming["type"] == "playback.stop":
+            await send(ws, "conversation.item.truncate", turn=incoming["turn"], played_samples=0)
+            incoming = await receive(ws)
+        self.assertEqual(incoming["type"], "response.created")
 
     async def test_fragmented_interleaved_calls_and_real_results(self):
         backend, helper, ws = await self.setup_chat([

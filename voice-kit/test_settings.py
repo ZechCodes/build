@@ -44,7 +44,7 @@ class TheSettingsFile(unittest.TestCase):
         notes = (Path(__file__).parent / "SETUP.md").read_text()
         example = notes.split("```toml\n")[1].split("```")[0]
         with mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000"):
-            self.assertEqual(self.read(example).chat, {"socket": "/run/user/1000/dory-for-build/server.sock"})
+            self.assertEqual(self.read(example).chat, {"socket": "/run/user/1000/local-chat/server.sock"})
             every_option = example.replace("# [", "[").replace("# name", "name").replace("# port", "port")
             found = self.read(every_option)
         self.assertEqual((found.name, found.port), ("Desk voice", 18741))
@@ -97,11 +97,6 @@ class TheSettingsFile(unittest.TestCase):
         self.file.unlink()
         with self.assertRaisesRegex(Trouble, "there is no file"): settings.read(self.file, "desk")
 
-
-if __name__ == "__main__": unittest.main()
-
-
-class NativeSettings(TheSettingsFile):
     def test_default_native_chat_and_explicit_dory(self):
         native = GOOD.replace('adapter = "dory"\n', '')
         found = self.read(native)
@@ -118,3 +113,6 @@ class NativeSettings(TheSettingsFile):
                        "http://127.0.0.1:18742/v1/elsewhere", "http://user@127.0.0.1:18742/v1"):
             with self.subTest(target):
                 self.refused(native.replace("http://127.0.0.1:18742/v1", target), "base_url")
+
+
+if __name__ == "__main__": unittest.main()

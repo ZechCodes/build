@@ -1,7 +1,7 @@
 # voice-kit
 
 A voice service for Build that runs on your own computer: you talk, it answers aloud, and it uses Build's tools with the permissions that
-you gave it. Nemotron hears, Dory thinks, and Pocket speaks. You supply these models and the chat server for Dory. This folder has only
+you gave it. Nemotron hears and Pocket speaks. You supply the speech models and a local Chat Completions server. Dory is an optional recipe. This folder has only
 our own code and a list of the packages that it needs.
 
 **To set it up, read [SETUP.md](SETUP.md).** To see where each file came from, read [FILES.md](FILES.md).
@@ -9,11 +9,11 @@ our own code and a list of the packages that it needs.
 ## What it does and doesn't do
 
 - It takes one conversation at a time from Build's bridge on the same computer, over a private socket or a port of `127.0.0.1`.
-  Choose EdgeInstant or Build voice service v1 in [the settings](SETUP.md#the-settings-file).
+  Native chat uses Build voice service v1. Dory also supports EdgeInstant. See [the settings](SETUP.md#the-settings-file).
 - It uses no network. The parts that hear and speak run in a sandbox with no network, no home folder and no graphics card. The program in front of
   them sees its own files, yours that you named, and the chat server.
 - It keeps no sound and no words. Its log has times, tool names and outcomes.
-- It never decides what is allowed, and it doesn't judge what Dory says or does: Build checks each call, and shows you what needs your approval.
+- It never decides what is allowed, and it passes through the model's reply text: Build checks each call, and shows you what needs your approval.
 - It never downloads or changes a model, the chat server, llama.cpp or CUDA.
 - It never changes, stops or deletes what it didn't make. The service says its name when it is asked, and the installer leaves everything
   else at that address alone. A unit or registration that somebody replaced stays as it is, and so does any file of yours.
@@ -24,7 +24,7 @@ our own code and a list of the packages that it needs.
 | | |
 |---|---|
 | `voice-kit` | the command, and `installer/`, its parts. It needs only Python, `uv`, `bwrap` and systemd. |
-| `service/` | the installed program. `serve.py` listens locally, `plain_mode.py` handles EdgeInstant, and `v1_session.py` handles Build v1. Both use the kit's Plain profile and speech helpers. |
+| `service/` | the installed program. `serve.py` listens locally, `plain_mode.py` handles EdgeInstant, and `v1_session.py` handles Build v1. Both use the kit's speech helpers. |
 | `service/profiles/plain.json` | what Dory is told. A user's own file can take its place. |
 | `locks/` | every Python package with its exact version and checksum. `sizes.json` says how large they are. |
 | `VERSION` | goes up with each change that users should get. |

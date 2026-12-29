@@ -18,6 +18,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `installer/commands.py` | written for this folder |
 | `installer/deleting.py` | written for this folder |
 | `installer/http.py` | written for this folder |
+| `installer/native_check.py` | written for this folder |
 | `installer/packages.py` | written for this folder |
 | `installer/place.py` | written for this folder |
 | `installer/registration.py` | written for this folder |
@@ -37,6 +38,8 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/build_side.py` | moved, then changed |
 | `service/by_ear.py` | moved, then changed |
 | `service/carry_on.py` | moved, then changed |
+| `service/chat_protocol.py` | written for this folder |
+| `service/chat_socket.py` | written for this folder |
 | `service/chime.py` | moved, unchanged |
 | `service/cut_off.py` | moved, then changed |
 | `service/distance.py` | written in Build's `scripts/voice-seven-tools` after that commit, then moved |
@@ -54,6 +57,9 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/lag.py` | moved, then changed |
 | `service/line.py` | moved, then changed |
 | `service/loudness.py` | split out of `near.py`, which is no longer here |
+| `service/native_chat.py` | written for this folder |
+| `service/native_helpers.py` | written for this folder |
+| `service/native_profile.py` | written for this folder |
 | `service/notes.py` | split out of `front.py` and `transcript.py`; the log with a largest size is new |
 | `service/on_screen.py` | moved, then changed |
 | `service/one_profile.py` | written for this folder |
@@ -84,6 +90,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_lag.py` | moved, then changed |
 | `service/test_line.py` | moved, then changed |
 | `service/test_loudness.py` | split out of `test_near.py`, which is no longer here |
+| `service/test_native_chat.py` | written for this folder |
 | `service/test_on_screen.py` | moved, then changed |
 | `service/test_plain_mode.py` | written in Build's `scripts/voice-seven-tools` after that commit, then moved |
 | `service/test_prompt_folder.py` | moved, then changed |
@@ -98,6 +105,8 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_v1_checker.py` | written for this folder, using the pinned Build checker and its shared vectors |
 | `service/test_voice.py` | moved, then changed |
 | `service/v1_audio.py` | written for this folder using the kit's recognition and playback code |
+| `service/v1_model.py` | written for this folder |
+| `service/v1_native.py` | written for this folder |
 | `service/v1_plain.py` | written for this folder using the kit's Plain profile and streamed Dory calls |
 | `service/v1_session.py` | written for this folder from the shared Build voice service v1 contract |
 | `service/v1_wire.py` | written for this folder from the shared Build voice service v1 contract |

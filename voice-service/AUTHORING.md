@@ -164,6 +164,14 @@ CUDA_VISIBLE_DEVICES="" llama-server --model "$LLAMA_MODEL_FILE" \
 From the service terminal, use the same port and alias. Check the running
 server's model ID with `curl --noproxy '*' -fsS "http://127.0.0.1:$CHAT_PORT/v1/models"`.
 
+On a heavily loaded computer, the CPU chat server can answer an HTTP
+probe while recognition, reply generation or synthesis still misses its
+voice deadline. Check CPU load and memory pressure with `uptime` and
+`free -h`. Wait for capacity, rerun the kit's doctor command for your
+service (for example, `./voice-kit doctor desk`), then try one short spoken
+request through the app before relying on voice. For an independent service,
+repeat its readiness check and the spoken request.
+
 The source bundle contains no weights or audio. Obtain compatible files separately
 from their publishers and check their provenance and terms. The service has no
 model acquisition command.

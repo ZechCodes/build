@@ -245,10 +245,10 @@ impl VoiceService {
                 result.err().and_then(|error| error.notice())
             }
         };
-        if let Some(debug) = peer.debug.take() {
-            debug.finish(code);
-        }
         if let Some(code) = code {
+            if let Some(debug) = peer.debug.take().filter(|_| peer.check().is_ok()) {
+                debug.error(code);
+            }
             // Registry revocation can finish with a fixed error on the still
             // authorized carrier. No further provider data crosses it.
             peer.selection = None;
@@ -328,7 +328,7 @@ impl<'a, S: VoiceSocket, F: Fn() -> bool> Peer<'a, S, F> {
         self.debug.as_mut()
     }
 
-    fn debug_frame(&mut self, frame: &ClientFrame) -> bool {
+    fn debug_frame(&mut self, frame: &ClientFrame) -> Result<bool, Failure> {
         match frame {
             ClientFrame::DebugClient { version, mode } => {
                 if let Some(debug) = self.debug() {
@@ -340,9 +340,15 @@ impl<'a, S: VoiceSocket, F: Fn() -> bool> Peer<'a, S, F> {
                     debug.permission(call_id, *decision);
                 }
             }
-            _ => return false,
+            ClientFrame::DebugEnd(boundary) => {
+                if let Some(debug) = self.debug.take().filter(|_| self.check().is_ok()) {
+                    debug.end(*boundary);
+                    return Err(Failure::Closed);
+                }
+            }
+            _ => return Ok(false),
         }
-        true
+        Ok(true)
     }
 
     fn exclude_map(&mut self, map: &StartingMap) -> Result<(), Failure> {
@@ -509,7 +515,7 @@ impl Flow {
         if !matches!(frame, ClientFrame::Input { .. }) {
             self.control_rate.spend(Instant::now())?;
         }
-        if peer.debug_frame(&frame) {
+        if peer.debug_frame(&frame)? {
             return Ok(());
         }
         match frame {
@@ -562,7 +568,9 @@ impl Flow {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
             }
-            ClientFrame::DebugClient { .. } | ClientFrame::DebugPermission { .. } => Ok(()),
+            ClientFrame::DebugClient { .. }
+            | ClientFrame::DebugPermission { .. }
+            | ClientFrame::DebugEnd(_) => Ok(()),
         }
     }
 

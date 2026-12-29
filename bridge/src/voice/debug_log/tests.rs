@@ -1,4 +1,70 @@
 use super::*;
+use std::{fs, path::Path, thread, time::Duration};
+
+fn wait_for_record(root: &Path, marker: &str) -> String {
+    let path = root.join(DIRECTORY).join("voice.jsonl");
+    let started = Instant::now();
+    loop {
+        let contents = fs::read_to_string(&path).unwrap_or_default();
+        if contents.contains(marker) {
+            return contents;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "missing synthetic record"
+        );
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn unqualified_transport_close_creates_no_end_record() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = Writer::new(root.path());
+    let log = DebugLog::start(&writer, Adapter::Build, None, || true);
+    let following = writer.session();
+    drop(log);
+    let started = Instant::now();
+    while !following.record(br#"{"event":"test_writer_barrier"}"#.to_vec()) {
+        assert!(started.elapsed() < Duration::from_secs(3));
+        thread::yield_now();
+    }
+    assert!(!wait_for_record(root.path(), "test_writer_barrier").contains("session_end"));
+}
+
+#[test]
+fn opted_out_session_has_one_fixed_record_at_its_boundary() {
+    let root = tempfile::tempdir().unwrap();
+    let writer = Writer::new(root.path());
+    let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
+    let id = log.id().to_string();
+    log.gate(true);
+    log.heard();
+    log.begin(1, true, false);
+    log.call(&proposal(1, "Orchid hummingbird", ""), true);
+    log.end(Boundary::Revoked);
+
+    assert!(writer
+        .session()
+        .record_boundary(br#"{"event":"test_writer_barrier"}"#.to_vec()));
+    let contents = wait_for_record(root.path(), "test_writer_barrier");
+    let session: Vec<Value> = contents
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["session_id"] == id)
+        .collect();
+    let end = session.last().unwrap();
+    assert_eq!(
+        session
+            .iter()
+            .filter(|line| line["event"] == "session_end")
+            .count(),
+        1
+    );
+    assert_eq!(end["event"], "session_end");
+    assert_eq!(end["reason"], "revoked");
+    assert!(end.get("arguments").is_none());
+}
 
 fn proposal(turn: u64, title: &str, body: &str) -> ToolCall {
     ToolCall {

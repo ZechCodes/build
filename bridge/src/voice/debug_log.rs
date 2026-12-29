@@ -35,6 +35,21 @@ pub(super) enum Mode {
     Ptt,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Boundary {
+    Stopped,
+    Revoked,
+}
+
+impl Boundary {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Stopped => "stopped",
+            Self::Revoked => "revoked",
+        }
+    }
+}
+
 struct Call {
     name: &'static str,
     number: u64,
@@ -55,7 +70,6 @@ pub(super) struct DebugLog<'a> {
     calls: HashMap<String, Call>,
     number: u64,
     client_seen: bool,
-    ended: bool,
 }
 
 impl<'a> DebugLog<'a> {
@@ -79,7 +93,6 @@ impl<'a> DebugLog<'a> {
             calls: HashMap::new(),
             number: 0,
             client_seen: false,
-            ended: false,
         };
         let mut event = json!({"event":"session_start", "bridge_version":env!("CARGO_PKG_VERSION"),
             "wire_version":crate::api::API_VERSION, "adapter":adapter.as_str()});
@@ -247,12 +260,15 @@ impl<'a> DebugLog<'a> {
         emit(&self.metadata, self.id, event);
     }
 
-    pub(super) fn finish(mut self, code: Option<&'static str>) {
-        self.ended = true;
-        self.record_end(code, "closed");
+    pub(super) fn end(self, boundary: Boundary) {
+        self.record_end(None, boundary.reason());
     }
 
-    fn record_end(&self, code: Option<&'static str>, fallback: &'static str) {
+    pub(super) fn error(self, code: &'static str) {
+        self.record_end(Some(code), code);
+    }
+
+    fn record_end(&self, code: Option<&'static str>, reason: &'static str) {
         self.discard();
         let end = self.writer.session();
         if let Some(code) = code {
@@ -261,7 +277,7 @@ impl<'a> DebugLog<'a> {
         emit(
             &end,
             self.id,
-            json!({"event":"session_end", "reason":code.unwrap_or(fallback)}),
+            json!({"event":"session_end", "reason":reason}),
         );
     }
 
@@ -275,18 +291,21 @@ impl<'a> DebugLog<'a> {
 
 impl Drop for DebugLog<'_> {
     fn drop(&mut self) {
-        if !self.ended {
-            self.record_end(None, "transport_ended");
-        }
+        self.discard();
     }
 }
 
 fn emit(writer: &SessionWriter, id: Uuid, mut event: Value) {
+    let boundary = event["event"] == "session_end";
     event["v"] = json!(1);
     event["session_id"] = json!(id.to_string());
     event["at"] = json!(jiff::Timestamp::now().to_string());
     if let Ok(record) = serde_json::to_vec(&event) {
-        writer.record(record);
+        if boundary {
+            writer.record_boundary(record);
+        } else {
+            writer.record(record);
+        }
     }
 }
 

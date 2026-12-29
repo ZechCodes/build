@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::debug_log::{Decision, Mode};
+use super::debug_log::{Boundary, Decision, Mode};
 use super::{announcement::Announcement, starting_map::StartingMap, tools::ToolResult};
 
 pub(super) const FRAME_BYTES: usize = 16 * 1024;
@@ -59,6 +59,10 @@ enum ClientBody {
     DebugClient { version: String, mode: Option<Mode> },
     #[serde(rename = "build.debug.permission")]
     DebugPermission { call_id: String, decision: Decision },
+    #[serde(rename = "build.debug.stop")]
+    DebugStop {},
+    #[serde(rename = "build.debug.revoke")]
+    DebugRevoke {},
 }
 
 #[derive(Deserialize)]
@@ -122,6 +126,7 @@ pub(super) enum ClientFrame {
         call_id: String,
         decision: Decision,
     },
+    DebugEnd(Boundary),
 }
 
 #[derive(Serialize)]
@@ -260,6 +265,8 @@ impl Wire {
             ClientBody::DebugClient { .. } | ClientBody::DebugPermission { .. } => {
                 return Err(Protocol)
             }
+            ClientBody::DebugStop {} => ClientFrame::DebugEnd(Boundary::Stopped),
+            ClientBody::DebugRevoke {} => ClientFrame::DebugEnd(Boundary::Revoked),
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

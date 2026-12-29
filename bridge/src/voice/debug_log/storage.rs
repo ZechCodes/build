@@ -75,6 +75,16 @@ impl SessionWriter {
 
     /// A stalled disk or a full queue costs records, never media progress.
     pub(super) fn record(&self, sanitized_json: Vec<u8>) -> bool {
+        self.offer(sanitized_json, false)
+    }
+
+    /// Terminal boundaries can wait for the queue's in-memory lock. No disk
+    /// operation holds it and the session no longer has media to deliver.
+    pub(super) fn record_boundary(&self, sanitized_json: Vec<u8>) -> bool {
+        self.offer(sanitized_json, true)
+    }
+
+    fn offer(&self, sanitized_json: Vec<u8>, boundary: bool) -> bool {
         let sanitized = Zeroizing::new(sanitized_json);
         if sanitized.is_empty() || sanitized.len() >= MAX_RECORD_BYTES || sanitized.contains(&b'\n')
         {
@@ -84,10 +94,13 @@ impl SessionWriter {
         bytes.extend_from_slice(&sanitized);
         bytes.push(b'\n');
         self.queue.as_ref().is_some_and(|queue| {
-            queue.push(Record {
-                bytes,
-                lifetime: self.lifetime.clone(),
-            })
+            queue.push(
+                Record {
+                    bytes,
+                    lifetime: self.lifetime.clone(),
+                },
+                boundary,
+            )
         })
     }
 
@@ -152,8 +165,13 @@ impl Queue {
         }
     }
 
-    fn push(&self, record: Record) -> bool {
-        let Ok(mut state) = self.state.try_lock() else {
+    fn push(&self, record: Record, boundary: bool) -> bool {
+        let state = if boundary {
+            self.state.lock().ok()
+        } else {
+            self.state.try_lock().ok()
+        };
+        let Some(mut state) = state else {
             return false;
         };
         if state.closed || state.records.len() >= QUEUE_LIMIT || !record.lifetime.active() {

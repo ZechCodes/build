@@ -250,7 +250,7 @@ impl Speech {
         if !matches!(frame, ClientFrame::Input { .. }) {
             self.app.control_rate.spend(Instant::now())?;
         }
-        if peer.debug_frame(&frame) {
+        if peer.debug_frame(&frame)? {
             return Ok(());
         }
         match frame {

@@ -184,6 +184,37 @@ it.each([
   }, { width, height });
 }, 60_000);
 
+it.each([
+  { preferred: "workspace", width: 390 },
+  { preferred: "one", width: 1180 },
+  { preferred: "two", width: 1440 },
+])("opens the task's own project from the $preferred chat header at $width px", async ({ preferred, width }) => {
+  const phone = width === 390;
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(8000);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, hostedShellHtml({ conversation: "none" }), { basePath });
+    await loadChatOverviewModules(page, basePath, modules);
+    await page.evaluate(seedProjects, { devices, preferred, path: PAGE });
+    await groupInboxBy(page, "projects");
+    // Both devices have the same project and task IDs. Goblin is selected.
+    const project = projectGroup(page, "beast/build");
+    await expandInboxGroup(project);
+    await project.locator(`${inboxTaskSelector("same-task")} button[data-conversation-key]`).click();
+    const head = page.locator("#conversation-host .task-chat-header");
+    await head.getByText("Task on the-beast", { exact: true }).waitFor();
+    const name = head.getByText("Build", { exact: true });
+    await name.waitFor();
+    expect.soft(await head.getByRole("link", { name: "Go to project Build", exact: true }).count()).toBe(1);
+    if (phone) await name.tap();
+    else await name.click();
+    await expect.poll(async () => (await readPage(page)).route).toMatchObject({
+      name: "project", deviceId: "beast", projectId: "build", tab: "tasks",
+    });
+    await expect.poll(() => page.locator("#side-panel").evaluate(panel => panel.inert)).toBe(preferred === "workspace");
+  }, { width, height: 800, hasTouch: phone });
+}, 30_000);
+
 it.each([1440, 390])("keeps projects in registration order as messages arrive at %spx", async width => {
   const mobile = width < 900;
   await session.withPage(async ({ page, basePath }) => {
@@ -491,9 +522,14 @@ it.each([
         }
         await back.focus();
         await page.keyboard.press("Tab");
-        // More stands before a task's "Open in project" (#548); this device has no bell.
-        const next = kind === "agent" ? open : head.getByRole("button", { name: "More task actions" });
-        expect(await next.evaluate((node) => node === document.activeElement)).toBe(true);
+        const project = head.getByRole("link", { name: "Go to project Build", exact: true });
+        expect(await project.evaluate((node) => node === document.activeElement)).toBe(true);
+        if (kind === "task") {
+          // This device has no bell, so More follows the project.
+          await page.keyboard.press("Tab");
+          const more = head.getByRole("button", { name: "More task actions" });
+          expect(await more.evaluate((node) => node === document.activeElement)).toBe(true);
+        }
       }
       if (split) continue;
       await last.focus();

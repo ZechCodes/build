@@ -18,7 +18,7 @@ const logPath = resolve(logDir, "voice.jsonl");
 const projectName = "Disposable voice board";
 const echo = "Juniper ledger echomarker";
 const dictated = "Orchid hummingbird";
-const secret = "password=fixturesecretmark";
+const secret = "X-API-Key: authcanaryibis";
 const muted = "Muted lantern mutemarker";
 const controls = "#voice-desktop";
 const live = `${controls} .voice-active[data-connection="live"]`;
@@ -159,6 +159,11 @@ async function optedIn(page, project) {
   const words = await logEvent("tool_arguments", (entry) => entry.session_id === debugId && entry.arguments?.title === dictated);
   await logEvent("tool_call", (entry) => entry.session_id === debugId && entry.call === words.call && entry.name === "create_task");
   await logEvent("tool_result", (entry) => entry.session_id === debugId && entry.outcome === "filed" && Number.isFinite(entry.duration_ms));
+  const credentialCall = (entry) => entry.session_id === debugId && entry.call === words.call + 1;
+  await logEvent("tool_call", (entry) => credentialCall(entry) && entry.name === "create_task");
+  await logEvent("tool_result", credentialCall);
+  assert.ok(!(await jsonLines(logPath)).events.some((entry) => entry.event === "tool_arguments" && credentialCall(entry)));
+  console.log("PASS an API-key header was excluded while the microphone gate was still open");
   for (const decision of ["asked", "approved", "declined"]) {
     await logEvent("permission", (entry) => entry.session_id === debugId && entry.decision === decision);
   }
@@ -233,7 +238,7 @@ try {
     await turnOnVoice(page, deviceId, timeout, "debuggable");
     assert.equal(await page.locator(debug).isChecked(), false, "the original grant remains revoked on returning to the service");
     const { raw } = await jsonLines(logPath);
-    for (const marker of ["echomarker", "fixturesecretmark", "mutemarker"]) assert.ok(!raw.includes(marker), "an excluded marker did not reach disk");
+    for (const marker of ["echomarker", "authcanaryibis", "mutemarker"]) assert.ok(!raw.includes(marker), "an excluded marker did not reach disk");
     assert.equal((await stat(logDir)).mode & 0o777, 0o700);
     assert.equal((await stat(logPath)).mode & 0o777, 0o600);
     assert.deepEqual(errors, []);

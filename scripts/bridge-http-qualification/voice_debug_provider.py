@@ -15,7 +15,7 @@ from voice_provider import SPEECH_LEVEL, Evidence, level
 PROJECT = "Disposable voice board"
 ECHO = "Juniper ledger echomarker"
 DICTATED = "Orchid hummingbird"
-BAD_SECRET = "password=fixturesecretmark"
+BAD_SECRET = "X-API-Key: authcanaryibis"
 MUTED = "Muted lantern mutemarker"
 FEATURES = ["tools", "context", "announcements", "local_debug"]
 

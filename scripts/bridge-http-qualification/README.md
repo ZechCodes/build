@@ -126,6 +126,17 @@ throwaway credentials, so don't attach all of it. Ports 18486 (issuer), 19486
 (bridge) and 18686 (provider) must be free, or pass `--issuer-port`,
 `--bridge-port` and `--provider-port`.
 
+Add `--adapter build` to check the v1 speech service. The runner adds a private
+`voice.d` registration to the isolated bridge and refreshes the app's existing
+connection. The scripted listener offers optional features and verifies that
+Build selects none. Chromium keeps capture closed while the listener delays
+the exact setup echo. The listener checks for real audio blocks after the
+echo, and the app's playback analyser confirms a reply after mute. A second
+Start receives an invalid echo and must close without sending input. The v1
+fixture uses synthetic audio and needs no model or device microphone.
+With `--adapter build`, add `--electron <path>` to verify the native HTTPS path
+in the locked desktop build. Set `DISPLAY` to a test X server such as Xvfb.
+
 `--transport webrtc` runs the same conversation over a peer connection. The
 bridge starts with its HTTPS listener off and signs in to a real relay on port
 18090, which the runner starts. Beside the conversation, it checks that the

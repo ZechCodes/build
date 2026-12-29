@@ -15,6 +15,8 @@ Return an empty feature list. For a tool-using service, offer `tools`, echo the 
 selected by B, and implement calls, results and withdrawal. The [synthetic conversations](VECTORS.md)
 show both cases. Use [voice-check](CHECKER.md) to exercise your adapter over the actual local listener.
 
+Start with the [author guide](AUTHORING.md) to connect a service or run an independent example.
+
 ## Local registration and HTTP
 
 Register version 1 with adapter `build`, a display `name`, and exactly one of `socket` or `port`.

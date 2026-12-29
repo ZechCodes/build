@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{broadcast, mpsc, watch};
 
 use crate::harness::opencode_harness::Launch;
-use crate::harness::surfaces::{AgentSurfaces, SurfaceRevision};
+use crate::harness::surfaces::{AgentSurfaces, SurfaceActivity, SurfaceAgent, SurfaceRevision};
 use crate::harness::{
     ActivityReport, AgentSession, AgentStatus, HarnessError, OpenedSession, SessionOpenRequest,
     SessionOutput, SessionStatusSnapshot, Turn, TurnChoiceSupport, TurnReceiptSnapshot,
@@ -36,10 +36,17 @@ pub(super) struct Shared {
     pub model: Mutex<Option<Model>>,
     pub epitaph: Mutex<Option<String>>,
     pub last_work: Mutex<Instant>,
-    pub surfaces: Mutex<AgentSurfaces>,
+    surfaces: Mutex<PublishedSurfaces>,
     pub surface_revision: SurfaceRevision,
     exited: Mutex<bool>,
     reaped: Condvar,
+}
+
+#[derive(Default)]
+struct PublishedSurfaces {
+    rows: AgentSurfaces,
+    activity: SurfaceActivity,
+    children_running: bool,
 }
 
 impl Shared {
@@ -66,16 +73,35 @@ impl Shared {
     }
 
     pub(super) fn active(&self, open: bool) {
-        self.status.send_if_modified(|status| {
-            status.observe_turn(
-                if open {
-                    AgentStatus::Working
-                } else {
-                    AgentStatus::Waiting
-                },
-                open,
-            )
-        });
+        let state = self.work_status(open);
+        self.status
+            .send_if_modified(|status| status.observe_turn(state, open));
+    }
+
+    pub(super) fn work_status(&self, open: bool) -> AgentStatus {
+        if open || self.surfaces.lock().unwrap().children_running {
+            AgentStatus::Working
+        } else {
+            AgentStatus::Waiting
+        }
+    }
+
+    pub(super) fn publish_children(&self, children: Vec<SurfaceAgent>) {
+        {
+            let mut held = self.surfaces.lock().unwrap();
+            if held.rows.subagents == children {
+                return;
+            }
+            held.activity = SurfaceActivity::from_execution(children.iter(), &[], &[]);
+            held.children_running = children
+                .iter()
+                .any(|child| child.state.as_deref() == Some("running"));
+            held.rows.subagents = children;
+        }
+        *self.last_work.lock().unwrap() = Instant::now();
+        let open = self.status.borrow().turn_open == Some(true);
+        self.active(open);
+        self.surface_revision.bump();
     }
 
     fn ended(&self, error: Option<Error>) {
@@ -352,7 +378,7 @@ impl AgentSession for OpenCodeSession {
     }
 
     fn can_interrupt(&self) -> bool {
-        self.work_state().1
+        self.status() == AgentStatus::Working
     }
 
     fn interrupt(&self) -> Result<(), HarnessError> {
@@ -381,7 +407,16 @@ impl AgentSession for OpenCodeSession {
     }
 
     fn surfaces(&self) -> Option<AgentSurfaces> {
-        Some(self.shared.surfaces.lock().unwrap().clone())
+        Some(self.shared.surfaces.lock().unwrap().rows.clone())
+    }
+
+    fn surface_activity(&self) -> SurfaceActivity {
+        self.shared.surfaces.lock().unwrap().activity
+    }
+
+    fn surfaces_with_activity(&self) -> (Option<AgentSurfaces>, SurfaceActivity) {
+        let held = self.shared.surfaces.lock().unwrap();
+        (Some(held.rows.clone()), held.activity)
     }
 
     fn surfaces_changed(&self) -> Option<watch::Receiver<u64>> {

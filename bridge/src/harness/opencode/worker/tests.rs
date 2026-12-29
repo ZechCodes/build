@@ -92,6 +92,8 @@ async fn fake_worker<'a>(http: &MockServer, shared: &'a Shared, use_events: bool
         reconnects: 0,
         read_failures: 0,
         model_confirmed: true,
+        children: ChildSessions::default(),
+        child_read_error: None,
     }
 }
 

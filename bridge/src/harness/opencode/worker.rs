@@ -7,10 +7,10 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
 use crate::harness::dynamic_catalog::SelectionError;
-use crate::harness::surfaces::SurfaceAgent;
 use crate::harness::{ActivityReport, AgentActivity, Turn};
 
 use super::chat::{prompt_id, Model};
+use super::children::ChildSessions;
 use super::events::{Event, Events};
 use super::observations::{self, Observations};
 use super::session::{QueuedTurn, Shared};
@@ -19,6 +19,7 @@ use super::{Error, OpenCode};
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
 const INPUT_DEADLINE: Duration = Duration::from_secs(20);
 const INACTIVE_HISTORY_GRACE: Duration = Duration::from_secs(8);
+const CHILD_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const FAILURE_BUDGET: u32 = 4;
 
 pub(super) async fn validate_model(server: &OpenCode, model: &Model) -> Result<(), Error> {
@@ -150,6 +151,8 @@ struct Worker<'a> {
     reconnects: u32,
     read_failures: u32,
     model_confirmed: bool,
+    children: ChildSessions,
+    child_read_error: Option<Error>,
 }
 
 pub(super) async fn run(
@@ -171,6 +174,8 @@ pub(super) async fn run(
         reconnects: 0,
         read_failures: 0,
         model_confirmed: true,
+        children: ChildSessions::default(),
+        child_read_error: None,
     };
     let result = worker.drive(&mut inbox, &mut stop, &mut closing).await;
     if let Some(mut input) = worker.input.take() {
@@ -203,9 +208,7 @@ impl Worker<'_> {
                 _ = closing.changed() => return Ok(()),
                 _ = stop.changed() => {
                     let generation = *stop.borrow_and_update();
-                    if self.input.as_ref().is_some_and(|input| input.stop_generation != generation) {
-                        self.stop_input(None).await?;
-                    }
+                    self.stop_tree(generation).await?;
                 }
                 error = permission_failure(&mut self.permissions) => {
                     self.stop_input(Some(error)).await?;
@@ -320,11 +323,13 @@ impl Worker<'_> {
 
     async fn reconcile(&mut self) -> Result<(), Error> {
         self.server.check_running()?;
+        let mut reconnected = false;
         if self.events.is_none() {
             match Events::subscribe(&self.server.client).await {
                 Ok(stream) => {
                     self.events = Some(stream);
                     self.reconnects = 0;
+                    reconnected = true;
                 }
                 Err(_) => {
                     self.reconnects += 1;
@@ -344,7 +349,8 @@ impl Worker<'_> {
                 }
             }
         }
-        if let Some(error) = self.observe_children().await? {
+        self.refresh_children(reconnected).await;
+        if let Some(error) = self.check_child_permissions().await? {
             self.stop_input(Some(error)).await?;
         }
         Ok(())
@@ -462,6 +468,9 @@ impl Worker<'_> {
                 return Ok(());
             }
         };
+        if self.children.observes(&self.id, &event) {
+            self.refresh_children(true).await;
+        }
         if event.data["sessionID"].as_str() != Some(&self.id) {
             return Ok(());
         }
@@ -551,13 +560,37 @@ impl Worker<'_> {
         result.and(cancelled)
     }
 
+    async fn stop_tree(&mut self, generation: u64) -> Result<(), Error> {
+        let mut result = if self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.stop_generation != generation)
+        {
+            self.stop_input(None).await
+        } else {
+            Ok(())
+        };
+        self.refresh_children(false).await;
+        let targets = self.children.stop_targets(&self.id);
+        if targets.is_empty() {
+            return result;
+        }
+        for id in targets {
+            result = result.and(self.server.client.post_owned(id, "interrupt").await);
+        }
+        result = result.and(self.server.interrupt(&self.id).await);
+        self.refresh_children(true).await;
+        result
+    }
+
     fn finished(&self, succeeded: bool) {
+        let state = self.shared.work_status(false);
         self.shared.status.send_modify(|status| {
             if succeeded {
                 *status = status.successful_response().completed_turn();
             }
             status.ended_turn_count = status.ended_turn_count.saturating_add(1);
-            status.observe_turn(crate::harness::AgentStatus::Waiting, false);
+            status.observe_turn(state, false);
         });
     }
 
@@ -601,44 +634,33 @@ impl Worker<'_> {
         }
     }
 
-    async fn observe_children(&mut self) -> Result<Option<Error>, Error> {
-        let client = &self.server.client;
-        let children = match client.children(&self.id).await {
-            Ok(children) => children,
-            Err(_) => return Ok(None),
-        };
-        let mut surfaces = Vec::new();
-        for child in children {
-            let active = client.active(&child.id).await?;
-            if active {
-                // A verified child can use ordinary native permissions,
-                // but never receives the parent's Build MCP grant.
-                if let Err(error) = client.reconcile_permissions(&child.id).await {
-                    client.post_owned(&child.id, "interrupt").await?;
-                    return Ok(Some(error));
+    async fn refresh_children(&mut self, force: bool) {
+        let refresh = self.children.refresh(&self.server.client, &self.id, force);
+        let observation = tokio::time::timeout(CHILD_READ_TIMEOUT, refresh)
+            .await
+            .unwrap_or(Err(Error::TimedOut));
+        match observation {
+            Ok(rows) => {
+                self.child_read_error = None;
+                if let Some(rows) = rows {
+                    self.shared.publish_children(rows);
                 }
             }
-            surfaces.push(SurfaceAgent {
-                id: child.id,
-                label: "OpenCode sub-agent".into(),
-                model: child.model.as_ref().map(Model::exact_id),
-                reasoning_effort: child.model.and_then(|model| model.variant),
-                state: Some(
-                    match (active, child.outcome.as_deref()) {
-                        (true, _) => "running",
-                        (false, Some("failed" | "interrupted")) => "failed",
-                        (false, Some("succeeded")) => "completed",
-                        _ => "waiting",
-                    }
-                    .into(),
-                ),
-                ..SurfaceAgent::default()
-            });
+            Err(error) if self.child_read_error.replace(error) != Some(error) => {
+                eprintln!("OpenCode child activity: {error}");
+            }
+            Err(_) => {}
         }
-        let mut held = self.shared.surfaces.lock().unwrap();
-        if held.subagents != surfaces {
-            held.subagents = surfaces;
-            self.shared.surface_revision.bump();
+    }
+
+    async fn check_child_permissions(&self) -> Result<Option<Error>, Error> {
+        let client = &self.server.client;
+        for id in self.children.running() {
+            // Native children share permission handling and never the Build MCP grant.
+            if let Err(error) = client.reconcile_permissions(id).await {
+                client.post_owned(id, "interrupt").await?;
+                return Ok(Some(error));
+            }
         }
         Ok(None)
     }

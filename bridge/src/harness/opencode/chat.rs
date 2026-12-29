@@ -4,6 +4,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 
 use crate::harness::dynamic_catalog::DynamicModelId;
 use crate::models::{AgentProvider, ModelChoice};
@@ -92,6 +93,17 @@ pub(super) struct Session {
     #[serde(default)]
     pub tokens: Tokens,
     pub outcome: Option<String>,
+    pub agent: Option<String>,
+    pub title: Option<String>,
+    #[serde(default)]
+    pub time: SessionTime,
+}
+
+#[derive(Default, Deserialize)]
+pub(super) struct SessionTime {
+    pub created: Option<u64>,
+    pub busy: Option<u64>,
+    pub idle: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -270,6 +282,12 @@ impl Client {
         Ok(sessions.data.get(session).is_some())
     }
 
+    pub(super) async fn active_sessions(&self) -> Result<HashSet<String>, Error> {
+        let sessions: Data<HashMap<String, serde::de::IgnoredAny>> =
+            self.read("/api/session/active").await?;
+        Ok(sessions.data.into_keys().collect())
+    }
+
     pub(super) async fn changed_files(&self, session: &str, id: &str) -> Result<usize, Error> {
         if !valid_id(id, "msg_") {
             return Err(Error::Request);
@@ -280,22 +298,18 @@ impl Client {
         Ok(reply.data.len())
     }
 
-    pub(super) async fn children(&self, parent: &str) -> Result<Vec<Session>, Error> {
-        if !valid_id(parent, "ses_") {
-            return Err(Error::Session);
-        }
-        let reply: Data<Vec<Session>> = self
-            .read(&format!("/api/session?limit=16&parentID={parent}"))
-            .await?;
-        Ok(reply
-            .data
-            .into_iter()
-            .filter(|child| {
-                valid_id(&child.id, "ses_")
-                    && child.parent_id.as_deref() == Some(parent)
-                    && child.location.directory == self.directory()
-            })
-            .collect())
+    pub(super) async fn worktree_sessions(
+        &self,
+        cursor: Option<&str>,
+    ) -> Result<SessionPage, Error> {
+        let path = match cursor {
+            Some(cursor) => format!("/api/session?cursor={}", encode_query(cursor)),
+            None => format!(
+                "/api/session?limit=16&directory={}",
+                encode_query(self.directory()),
+            ),
+        };
+        self.read(&path).await
     }
 
     pub(super) async fn input_in_inbox(&self, session: &str, id: &str) -> Result<bool, Error> {
@@ -377,6 +391,18 @@ struct MessagePage {
 #[derive(Deserialize)]
 struct MessageCursor {
     next: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct SessionPage {
+    pub data: Vec<Session>,
+    cursor: Option<MessageCursor>,
+}
+
+impl SessionPage {
+    pub(super) fn next_cursor(&mut self) -> Option<String> {
+        self.cursor.take().and_then(|cursor| cursor.next)
+    }
 }
 
 #[derive(Deserialize)]

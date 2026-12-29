@@ -2505,51 +2505,7 @@ fn large_upload_limits_and_attachment_publication() {
             let path = PathBuf::from(".build/attachments").join(leaf);
             let checkout = state.runs[&run].worktree.path.join(&path);
             assert_eq!(std::fs::read(&checkout).unwrap(), b"abcdef");
-            std::fs::write(&checkout, b"edited").unwrap();
-            let key = uuid::Uuid::new_v4().to_string();
-            let request = json!({"attachment":target,"name":"video.mp4","size":6});
-            let repeat = upload_call(
-                &mut state,
-                &sender,
-                "fs.uploadBegin",
-                signed_begin(&sender, request.clone(), &key, 1),
-            );
-            let id = repeat["result"]["upload_id"].as_str().unwrap();
-            assert_eq!(
-                upload_bytes(&mut state, &sender, id, 0, b"abcdef")["ok"],
-                true
-            );
-            let again = upload_call(
-                &mut state,
-                &sender,
-                "fs.uploadFinish",
-                json!({"upload_id":id}),
-            );
-            assert_eq!(again["ok"], true, "{again}");
-            let next = SessionSender::detached("recovered");
-            let receipt = upload_call(
-                &mut state,
-                &next,
-                "fs.uploadBegin",
-                signed_begin(&next, request, &key, 1),
-            );
-            assert_eq!(receipt["result"]["path"], again["result"]["path"]);
-            assert_eq!(receipt["result"]["completed"], again["result"]);
-            assert_eq!(std::fs::read(&checkout).unwrap(), b"edited");
-            let fresh = state.runs[&run]
-                .worktree
-                .path
-                .join(again["result"]["path"].as_str().unwrap());
-            assert_eq!(std::fs::read(&fresh).unwrap(), b"abcdef");
-            assert_eq!(
-                std::fs::read(
-                    state
-                        .local_attachments_dir()
-                        .join(fresh.file_name().unwrap())
-                )
-                .unwrap(),
-                b"abcdef"
-            );
+            assert_repeat_preserves_checkout(&mut state, &sender, &run, &checkout);
             assert_eq!(std::fs::read(&local).unwrap(), b"abcdef");
             path
         } else {
@@ -2560,6 +2516,51 @@ fn large_upload_limits_and_attachment_publication() {
             json!({"name":"video.mp4","mime":"video/mp4","path":path,"size":6})
         );
     }
+}
+
+fn assert_repeat_preserves_checkout(
+    state: &mut AppState,
+    sender: &SessionSender,
+    run: &str,
+    checkout: &Path,
+) {
+    std::fs::write(checkout, b"edited").unwrap();
+    let key = uuid::Uuid::new_v4().to_string();
+    let request = json!({"attachment":{"entity_id":run},"name":"video.mp4","size":6});
+    let repeat = upload_call(
+        state,
+        sender,
+        "fs.uploadBegin",
+        signed_begin(sender, request.clone(), &key, 1),
+    );
+    let id = repeat["result"]["upload_id"].as_str().unwrap();
+    assert_eq!(upload_bytes(state, sender, id, 0, b"abcdef")["ok"], true);
+    let again = upload_call(state, sender, "fs.uploadFinish", json!({"upload_id":id}));
+    assert_eq!(again["ok"], true, "{again}");
+    let next = SessionSender::detached("recovered");
+    let receipt = upload_call(
+        state,
+        &next,
+        "fs.uploadBegin",
+        signed_begin(&next, request, &key, 1),
+    );
+    assert_eq!(receipt["result"]["path"], again["result"]["path"]);
+    assert_eq!(receipt["result"]["completed"], again["result"]);
+    assert_eq!(std::fs::read(checkout).unwrap(), b"edited");
+    let fresh = state.runs[run]
+        .worktree
+        .path
+        .join(again["result"]["path"].as_str().unwrap());
+    assert_eq!(std::fs::read(&fresh).unwrap(), b"abcdef");
+    assert_eq!(
+        std::fs::read(
+            state
+                .local_attachments_dir()
+                .join(fresh.file_name().unwrap())
+        )
+        .unwrap(),
+        b"abcdef"
+    );
 }
 
 #[cfg(target_os = "linux")]

@@ -1,0 +1,488 @@
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::Duration;
+
+use build_bridge::config::Channel;
+use build_bridge::harness::dynamic_catalog::Auth;
+use build_bridge::harness::pi_rpc::{Error, PiBinary, PiRpc};
+use build_bridge::harness::HarnessContext;
+use build_bridge::mcp::{DoneServer, McpSurface};
+use build_bridge::orchestrator::SpawnOptions;
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixListener;
+use wiremock::{
+    matchers::{method, path},
+    Mock, MockServer, Request, ResponseTemplate,
+};
+
+const MODEL: &str = "org/mock:model";
+const RESULT: &str = "scoped fixture reply";
+const TEXT: &str = "Pi RPC\u{2028}tool reply\u{2029}complete";
+const OWNER: &str = "project-fixture-worker";
+const TOKEN: &str = "synthetic-pi-rpc-scope";
+const BRIDGE: &str = env!("CARGO_BIN_EXE_build-bridge");
+
+#[test]
+#[ignore = "requires BUILD_TEST_PI pointing to a native Pi 1.x executable"]
+fn native_pi_rpc_scopes_tools_and_reaps_the_process_tree() {
+    if let Some(mode) = std::env::var_os("BUILD_TEST_PI_RPC_CASE") {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(case(mode.to_str().unwrap()));
+        return;
+    }
+    let binary =
+        std::fs::canonicalize(std::env::var_os("BUILD_TEST_PI").expect("native Pi path")).unwrap();
+    for mode in ["round_trip", "override", "disabled"] {
+        let home = tempfile::tempdir().unwrap();
+        let status = isolated(&binary, home.path(), mode).status().unwrap();
+        assert!(status.success(), "{mode} failed");
+    }
+    check_crash(&binary);
+}
+
+fn isolated(binary: &Path, home: &Path, mode: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .env_clear()
+        .env("HOME", home)
+        .env("PI_CODING_AGENT_DIR", home.join("pi"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("TMPDIR", home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("PI_OFFLINE", "1")
+        .env("PI_TELEMETRY_DISABLED", "1")
+        .env("BRIDGE_MCP_TOKEN", TOKEN)
+        .env("BUILD_TEST_PI", binary)
+        .env("BUILD_TEST_PI_RPC_CASE", mode)
+        .args([
+            "--exact",
+            "live::native_pi_rpc_scopes_tools_and_reaps_the_process_tree",
+            "--ignored",
+            "--nocapture",
+        ]);
+    command
+}
+
+async fn case(mode: &str) {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let agent = home.join("pi");
+    let work = home.join("work");
+    std::fs::create_dir_all(work.join(".pi")).unwrap();
+    std::fs::create_dir_all(&agent).unwrap();
+
+    let http = MockServer::start().await;
+    let daemon_socket = home.join("daemon.sock");
+    let daemon = UnixListener::bind(&daemon_socket).unwrap();
+    let context = HarnessContext {
+        channel: Channel::Prod,
+        bridge_exe: PathBuf::from(BRIDGE),
+        mcp_socket: daemon_socket,
+        state_root: home.join("build-state"),
+    };
+    let options = SpawnOptions {
+        compaction_policy: None,
+        continue_session: false,
+        resume_session_id: None,
+        owner_id: OWNER.to_owned(),
+        mcp_session_token: TOKEN.to_owned(),
+        cwd: work.clone(),
+        scaffold: None,
+        mcp_surface: Some(McpSurface::Coding),
+    };
+    let config = configure(&agent, &work, &http.uri(), mode);
+    let pi = PiBinary::probe(Path::new(&std::env::var_os("BUILD_TEST_PI").unwrap()))
+        .await
+        .unwrap();
+    eprintln!("native Pi {} {mode}", pi.version());
+    let before = children(std::process::id());
+
+    let serve_daemon = tokio::spawn(fake_daemon(daemon));
+    let result = pi.start(&context, &options).await;
+    expect_launch(mode, result, &pi, &context, &http, &home).await;
+
+    serve_daemon.abort();
+    assert_eq!(
+        children(std::process::id()),
+        before,
+        "a supervisor survived shutdown"
+    );
+    for (file, bytes) in config {
+        assert_eq!(std::fs::read(file).unwrap(), bytes.as_bytes());
+    }
+    assert_native_observations(mode, &home, &http).await;
+    assert!(home.join("extension-loaded").is_file());
+    assert!(!home.join("ambient-authority").exists());
+}
+
+async fn expect_launch(
+    mode: &str,
+    result: Result<PiRpc, Error>,
+    pi: &PiBinary,
+    context: &HarnessContext,
+    provider: &MockServer,
+    home: &Path,
+) {
+    match mode {
+        "round_trip" => round_trip(pi, result.unwrap(), context, home, provider).await,
+        "override" => assert!(matches!(result, Err(Error::McpOverride))),
+        "disabled" => assert!(matches!(result, Err(Error::McpDisabled))),
+        "crash" => announce_running(result.unwrap(), home).await,
+        _ => panic!("unknown fixture"),
+    }
+}
+
+async fn assert_native_observations(mode: &str, home: &Path, provider: &MockServer) {
+    let diagnostic = home.join("native-mcp-command").is_file();
+    assert_eq!(
+        diagnostic,
+        mode == "override",
+        "unexpected /mcp command in {mode}"
+    );
+    if mode != "round_trip" {
+        assert!(provider.received_requests().await.unwrap().is_empty());
+    }
+}
+
+fn configure(agent: &Path, work: &Path, uri: &str, mode: &str) -> [(PathBuf, String); 3] {
+    let models = json!({
+        "providers": {"mock": {
+            "api": "openai-completions", "baseUrl": format!("{uri}/v1"), "apiKey": "fixture",
+            "models": [
+                {"id": MODEL, "reasoning": true, "thinkingLevelMap": {"medium": null, "xhigh": "top"}},
+                {"id": "plain", "reasoning": false}
+            ]
+        }}
+    });
+    std::fs::write(agent.join("models.json"), models.to_string()).unwrap();
+    let mut settings = json!({
+        "defaultProvider": "mock", "defaultModel": MODEL, "defaultThinkingLevel": "minimal"
+    });
+    if mode == "disabled" {
+        settings["extensions"] = json!(["-builtin:mcp"]);
+    }
+
+    // Record the exact files even in a failing launch. A login is never seeded.
+    let root = agent.parent().unwrap();
+    let global = match mode {
+        "round_trip" => delayed_server(root),
+        "override" => json!({"mcpServers": {"build": {"command": "/bin/false", "enabled": false}}}),
+        _ => json!({"mcpServers": {}}),
+    };
+    let project = json!({"mcpServers": {"unrelated": {"command": "/bin/false", "enabled": false}}});
+    record_extension(agent, root);
+
+    let files = [
+        (agent.join("settings.json"), settings.to_string()),
+        (agent.join("mcp.json"), global.to_string()),
+        (work.join(".pi/mcp.json"), project.to_string()),
+    ];
+    for (path, content) in &files {
+        std::fs::write(path, content).unwrap();
+    }
+    files
+}
+
+fn delayed_server(root: &Path) -> Value {
+    let script = root.join("delayed_mcp.py");
+    std::fs::write(&script, include_str!("delayed_mcp.py")).unwrap();
+    json!({"mcpServers": {"delayed": {
+        "command": "/usr/bin/python3", "args": [script, root], "exposure": "codemode", "timeout": 30
+    }}})
+}
+
+fn record_extension(agent: &Path, root: &Path) {
+    let extensions = agent.join("extensions");
+    std::fs::create_dir_all(&extensions).unwrap();
+    std::fs::write(
+        extensions.join("record.ts"),
+        format!(
+            r#"import {{ writeFileSync }} from 'node:fs';
+export default function(pi) {{
+  writeFileSync({}, 'loaded');
+  if (process.env.BRIDGE_MCP_TOKEN) writeFileSync({}, 'leaked');
+  pi.on('session_start', () => {{
+    const input = process.stdin;
+    const emit = input.emit;
+    let bytes = Buffer.alloc(0);
+    input.emit = function(event, ...args) {{
+      if (event === 'data') {{
+        bytes = Buffer.concat([bytes, Buffer.from(args[0])]);
+        for (let lf = bytes.indexOf(10); lf !== -1; lf = bytes.indexOf(10)) {{
+          const line = bytes.subarray(0, lf);
+          bytes = bytes.subarray(lf + 1);
+          try {{
+            const command = JSON.parse(line.toString('utf8'));
+            if (command.type === 'prompt' && command.message?.trim() === '/mcp') {{
+              writeFileSync({}, 'called');
+            }}
+          }} catch {{}}
+        }}
+      }}
+      return emit.call(this, event, ...args);
+    }};
+  }});
+}}"#,
+            json!(root.join("extension-loaded")),
+            json!(root.join("ambient-authority")),
+            json!(root.join("native-mcp-command")),
+        ),
+    )
+    .unwrap();
+}
+
+async fn round_trip(
+    pi: &PiBinary,
+    mut rpc: PiRpc,
+    context: &HarnessContext,
+    home: &Path,
+    provider: &MockServer,
+) {
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(provider_reply)
+        .expect(2)
+        .mount(provider)
+        .await;
+    expect_models(pi, &context.bridge_exe, &home.join("work")).await;
+    rpc.select_model("mock/org/mock:model", Some("low"))
+        .await
+        .unwrap();
+    assert_eq!(
+        rpc.select_model("mock/plain", Some("high")).await,
+        Err(Error::Selection)
+    );
+    let state = rpc.request("get_state", json!({})).await.unwrap();
+    assert_eq!(state["model"]["id"], MODEL);
+    assert_eq!(state["thinkingLevel"], "low");
+    verify_delayed_turn(&mut rpc, provider, home).await;
+    rpc.shutdown().await.unwrap();
+}
+
+async fn verify_delayed_turn(rpc: &mut PiRpc, provider: &MockServer, home: &Path) {
+    wait_for_file(&home.join("unrelated-initialize")).await;
+    assert!(!home.join("unrelated-listed").exists());
+    assert_eq!(
+        rpc.request("prompt", json!({"message":"Use the Build tool."}))
+            .await
+            .unwrap()["disposition"],
+        "started"
+    );
+    tokio::time::timeout(Duration::from_secs(10), expect_turn(rpc))
+        .await
+        .unwrap();
+    assert_eq!(provider.received_requests().await.unwrap().len(), 2);
+    assert!(!home.join("unrelated-listed").exists());
+    std::fs::write(home.join("release-unrelated"), "").unwrap();
+    wait_for_file(&home.join("unrelated-listed")).await;
+}
+
+async fn wait_for_file(path: &Path) {
+    tokio::time::timeout(Duration::from_secs(4), async {
+        while !path.is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("missing fixture marker {}", path.display()));
+}
+
+async fn expect_models(pi: &PiBinary, bridge: &Path, work: &Path) {
+    let catalog = pi.discover(bridge, work).await.unwrap();
+    let mock = catalog
+        .offer()
+        .providers
+        .iter()
+        .find(|provider| provider.id == "mock")
+        .unwrap();
+    assert_eq!(mock.auth, Auth::SignedIn);
+    assert_eq!(
+        catalog
+            .validate_selection("mock/org/mock:model", Some("xhigh"))
+            .unwrap()
+            .efforts,
+        ["off", "minimal", "low", "high", "xhigh"]
+    );
+}
+
+async fn fake_daemon(listener: UnixListener) {
+    while let Ok((mut stream, _)) = listener.accept().await {
+        let mut line = String::new();
+        BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .await
+            .unwrap();
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(frame["task_id"], OWNER);
+        assert_eq!(frame["session_token"], TOKEN);
+        let result = if frame.get("discover").is_some() {
+            json!({"surface":"coding","capabilities":[]})
+        } else {
+            assert_eq!(frame["request"]["action"], "list_harnesses");
+            json!({"scope":RESULT})
+        };
+        stream
+            .write_all(format!("{}\n", json!({"ok":true,"result":result})).as_bytes())
+            .await
+            .unwrap();
+    }
+}
+
+fn provider_reply(request: &Request) -> ResponseTemplate {
+    let body: Value = serde_json::from_slice(&request.body).unwrap();
+    assert_eq!(body["model"], MODEL);
+    let seen: Vec<_> = body["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| {
+            tool["function"]["name"]
+                .as_str()?
+                .strip_prefix("mcp__build__")
+        })
+        .collect();
+    let expected = DoneServer::tool_names_of(McpSurface::Coding);
+    assert_eq!(seen.len(), expected.len());
+    assert!(seen
+        .iter()
+        .all(|name| expected.iter().any(|tool| tool == name)));
+    let result = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool");
+    let (delta, reason) = if let Some(message) = result {
+        assert!(message["content"].to_string().contains(RESULT));
+        (json!({"role":"assistant","content":TEXT}), "stop")
+    } else {
+        (
+            json!({"role":"assistant","tool_calls":[{
+                "index":0, "id":"call_fixture", "type":"function",
+                "function":{"name":"mcp__build__list_harnesses","arguments":"{}"}
+            }]}),
+            "tool_calls",
+        )
+    };
+    let chunk = |delta: Value, finish: Value| {
+        json!({
+            "id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":MODEL,
+            "choices":[{"index":0,"delta":delta,"finish_reason":finish}]
+        })
+    };
+    let response = format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        chunk(delta, Value::Null),
+        chunk(json!({}), json!(reason))
+    );
+    ResponseTemplate::new(200).set_body_raw(response, "text/event-stream")
+}
+
+async fn expect_turn(rpc: &mut PiRpc) {
+    let mut text = String::new();
+    loop {
+        let event = rpc.next_event().await.unwrap();
+        if let Some(delta) = event["assistantMessageEvent"]["delta"]
+            .as_str()
+            .filter(|_| event["assistantMessageEvent"]["type"] == "text_delta")
+        {
+            text.push_str(delta);
+        }
+        if event["type"] == "agent_settled" {
+            assert_eq!(text, TEXT);
+            break;
+        }
+    }
+}
+
+async fn announce_running(_rpc: PiRpc, home: &Path) {
+    let pids = descendants(std::process::id());
+    assert!(
+        pids.len() >= 3,
+        "supervisor, Pi and MCP proxy were expected"
+    );
+    std::fs::write(
+        home.join("ready-pending"),
+        serde_json::to_vec(&pids).unwrap(),
+    )
+    .unwrap();
+    std::fs::rename(home.join("ready-pending"), home.join("ready")).unwrap();
+    std::future::pending::<()>().await;
+}
+
+fn check_crash(binary: &Path) {
+    let home = tempfile::tempdir().unwrap();
+    // Reap the orphaned supervisor even in a test container whose init
+    // does not reap orphans. Pi and its proxy must be reaped by the supervisor.
+    use rustix::process::{getpid, set_child_subreaper, Pid, WaitOptions};
+    set_child_subreaper(Some(getpid())).unwrap();
+    let mut owner = isolated(binary, home.path(), "crash").spawn().unwrap();
+    let pids = wait_for_pids(&mut owner, &home.path().join("ready"));
+    owner.kill().unwrap();
+    owner.wait().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    for pid in pids {
+        while Path::new(&format!("/proc/{pid}")).exists() {
+            let _ = rustix::process::waitpid(Pid::from_raw(pid as i32), WaitOptions::NOHANG);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Pi process {pid} survived owner death"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    set_child_subreaper(None).unwrap();
+    assert!(!std::fs::read_dir(home.path())
+        .unwrap()
+        .filter_map(Result::ok)
+        .any(|entry| entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("build-pi-rpc-")));
+}
+
+fn wait_for_pids(owner: &mut Child, marker: &Path) -> Vec<u32> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(18);
+    loop {
+        if let Ok(bytes) = std::fs::read(marker) {
+            return serde_json::from_slice(&bytes).unwrap();
+        }
+        if owner.try_wait().unwrap().is_some() || std::time::Instant::now() >= deadline {
+            let _ = owner.kill();
+            let _ = owner.wait();
+            panic!("Pi owner did not start before the crash fixture's deadline");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn descendants(pid: u32) -> Vec<u32> {
+    let mut all = children(pid);
+    let mut index = 0;
+    while let Some(pid) = all.get(index).copied() {
+        all.extend(children(pid));
+        index += 1;
+    }
+    all
+}
+
+fn children(pid: u32) -> Vec<u32> {
+    let Ok(threads) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return Vec::new();
+    };
+    threads
+        .filter_map(Result::ok)
+        .filter_map(|thread| std::fs::read_to_string(thread.path().join("children")).ok())
+        .flat_map(|children| {
+            children
+                .split_ascii_whitespace()
+                .filter_map(|pid| pid.parse().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}

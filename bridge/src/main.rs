@@ -90,6 +90,24 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        #[cfg(target_os = "linux")]
+        Some(build_bridge::harness::pi_rpc::supervisor::COMMAND) => {
+            if build_bridge::harness::pi_rpc::supervisor::run().is_err() {
+                std::process::exit(1);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        Some(build_bridge::harness::pi_rpc::PROXY_COMMAND) => {
+            if build_bridge::harness::pi_rpc::run_mcp_proxy().is_err() {
+                std::process::exit(1);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        Some(build_bridge::harness::pi_rpc::SERVER_COMMAND) => {
+            if build_bridge::harness::pi_rpc::run_mcp_server().is_err() {
+                std::process::exit(1);
+            }
+        }
         Some(command) if command != "serve" => run_main_runtime(dispatch(command)),
         _ => {
             let config = bridge_config();

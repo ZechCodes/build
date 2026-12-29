@@ -3100,6 +3100,15 @@ existing agents retain their saved choices. The person can choose another
 device default for future agents. See the [OpenCode rollout and catalog
 contract](../../ARCHITECTURE.md#opencode-on-the-dev-bridge-2065).
 
+**Private Pi RPC transport (#2066).** On Linux, Build qualifies Pi 1.4.0
+through compatible 1.x releases, owns its LF-framed RPC process and registers
+a scoped Build MCP server with direct exposure. The private catalog preserves
+exact model IDs and per-model thinking levels, with auth status from Pi's
+non-refreshing probe. Session persistence, chat integration and picker
+enablement remain follow-up work. The existing Pi terminal path stays
+available to its saved agents.
+
+
 `AppState.claude_mode` (`app.rs:1844`) becomes `default_harness:
 AgentProvider`, default `ClaudeAdk`. The wire value is a concrete provider
 token — the same vocabulary every other provider field speaks, so there is no

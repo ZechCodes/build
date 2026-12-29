@@ -7364,6 +7364,39 @@ the stopped turn. Provider error text stays private to OpenCode. Build
 reports typed authentication and limit failures and uses structured reset
 times when present.
 
+#### Private Pi RPC transport (#2066)
+
+The Linux adapter qualifies an absolute native Pi executable with an isolated
+version check. Pi 1.4.0 or a newer stable 1.x release must answer the commands
+for state, models, thinking levels and native MCP. The bridge places the
+ephemeral `--mode rpc` process in the agents slice where systemd is available.
+Its supervisor inherits the RPC stdin pipe as a lease, then reaps Pi and its
+detached descendants when the bridge closes the pipe or dies. A bounded reader
+splits stdout at LF and correlates command replies by ID. Streaming events have
+a separate bounded queue. Pi stderr and native error strings stay private.
+
+The launch passes a temporary TypeScript extension with an explicit
+`registerMcpServer("build", ...)` registration and direct exposure. Pi applies
+its own project trust and MCP configuration. The bridge checks the native
+command source, the active Build tool namespace and the connection from the
+launcher's own proxy. On a failed readiness check the native status identifies
+a conflicting registration. The extension and Unix socket are private launch
+files. User and project MCP files are read by Pi under its normal rules.
+The scoped Build server runs in its own child with the existing conversation
+owner, surface and MCP token. Pi receives the proxy endpoint, and the token
+stays in the Build server. The bridge verifies the connecting executable and
+its process ancestry. A replacement connection gets its own scoped child.
+The supervisor removes its launch files on exit.
+
+Private discovery projects `get_available_models` into the shared catalog.
+It retains exact provider/model IDs, applies the selected model's thinking
+map, and reads typed auth status with `auth check --json --no-refresh`.
+The native list can omit models, so an absent ID stays unresolved. Live
+selection checks the model's levels at an idle boundary and confirms the
+native result. The RPC setters keep global defaults intact. This transport
+has no public provider, picker offer or persisted session adapter. Terminal
+Pi continues to use its existing extension and saved sessions.
+
 ### Messages to agents
 
 A post owns its acceptance receipt and any secret binding through the same

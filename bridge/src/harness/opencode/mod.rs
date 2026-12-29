@@ -13,7 +13,6 @@ pub mod supervisor;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -23,7 +22,7 @@ use serde::Deserialize;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use super::{DAEMON_IDENTITY_VARS, INHERITED_AGENT_MARKERS};
+use super::child_process::strip_bridge_authority;
 use crate::priority::{ChildKind, ChildPlacement, Gate};
 use client::Client;
 use mcp::{Binding, Mcp};
@@ -328,27 +327,10 @@ fn spawn_supervisor(
 }
 
 fn native_executable(binary: &Path) -> Result<String, Error> {
-    use std::io::Read;
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-
-    if !binary.is_absolute() {
-        return Err(Error::Unavailable);
-    }
-    let mut file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY)
-        .open(binary)
-        .map_err(|_| Error::Unavailable)?;
-    let mode = file.metadata().map_err(|_| Error::Unavailable)?;
-    if !mode.is_file() || mode.permissions().mode() & 0o111 == 0 {
-        return Err(Error::Unavailable);
-    }
-    let mut magic = [0; 4];
-    file.read_exact(&mut magic)
-        .map_err(|_| Error::Unavailable)?;
-    if magic != *b"\x7fELF" {
-        return Err(Error::Unsupported);
-    }
+    super::child_process::check_native_elf(binary).map_err(|error| match error {
+        super::child_process::NativeBinaryError::Unavailable => Error::Unavailable,
+        super::child_process::NativeBinaryError::NotElf => Error::Unsupported,
+    })?;
     binary.to_str().map(str::to_owned).ok_or(Error::Unavailable)
 }
 
@@ -382,24 +364,6 @@ pub(super) fn qualify_native(binary: &Path, state_root: &Path) -> Result<PathBuf
 
 fn supports_version(version: &semver::Version) -> bool {
     version.major == 2 && *version >= semver::Version::new(2, 6, 7) && version.pre.is_empty()
-}
-
-fn strip_bridge_authority(command: &mut std::process::Command) {
-    for name in INHERITED_AGENT_MARKERS
-        .into_iter()
-        .chain(DAEMON_IDENTITY_VARS)
-    {
-        command.env_remove(name);
-    }
-    let names: Vec<OsString> = command
-        .get_envs()
-        .map(|(name, _)| name.to_owned())
-        .chain(std::env::vars_os().map(|(name, _)| name))
-        .filter(|name| name.as_encoded_bytes().starts_with(b"BRIDGE_"))
-        .collect();
-    for name in names {
-        command.env_remove(name);
-    }
 }
 
 #[derive(Deserialize)]

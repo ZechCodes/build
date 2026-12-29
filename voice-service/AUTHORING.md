@@ -310,6 +310,14 @@ boundary is uncertain, stop the session and check the board before retrying.
 | Wrong words, wrong action or silence | Compare what recognition heard, the model's structured proposal, the Build preview or result, and emitted PCM. A correctly formed proposal with the wrong target is a model/recognition issue. An unexpected close or no negotiated tool definitions calls for a transport or settings check. A `denied` or `declined` result is a permission outcome. If the model says “done” despite that result, the model's wording is wrong. |
 | `part_not_heard`, `invalid_arguments` or uncertainty | Repeat the whole incomplete request on fresh input. Inspect the offered schema for invalid fields before correcting a proposal with a fresh call ID. Check actual task state on an `unknown` outcome. |
 
+In an isolated trial, the model said it created a task under **Never**. The
+negotiated tool list contained no `create_task`, there was no call or result for
+it, and the task count stayed the same. The spoken claim was a model mistake.
+Under **Ask**, cancelling the preview yielded an actual `declined` result
+for the call and left the same task count. When diagnosing a similar mismatch,
+compare the negotiated tool list, any matching result, and the actual task list
+before trusting what was said.
+
 Leave text debugging off unless you need it. In **App settings → Voice agent**,
 the selected registration's debug checkbox applies on the next Start. Turning it
 off stops the session and drops pending text. Build can write bridge-side

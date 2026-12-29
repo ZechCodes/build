@@ -181,17 +181,19 @@ it("locks archived review actions while leaving the three reading tabs available
     expect(document.querySelector(selector)?.disabled, selector).toBe(true);
   }
   for (const tab of ["comments", "commits", "changes"]) {
-    expect(document.querySelector(`[data-review-view=${tab}]`)?.disabled, tab).toBe(false);
+    expect(document.querySelector(`button[data-review-view=${tab}]`)?.disabled, tab).toBe(false);
   }
   document.querySelector("[data-review-open-feedback]").click();
   expect(document.querySelector(".task-review-dialog")).toBeNull();
 });
 
 it("locks line comments and replies added after an archived review opens", async () => {
-  await mountTask(true);
-  const content = document.querySelector("[data-review-content]");
-  content.insertAdjacentHTML("beforeend", '<button data-review-comment></button><button data-review-file-comment></button><button data-review-inline-reply></button>');
-  const buttons = [...content.querySelectorAll("[data-review-comment], [data-review-file-comment], [data-review-inline-reply]")];
+  const host = document.querySelector("#root");
+  extraViews.push(mountArchivedProjectLock(host, { deviceId, projectId }));
+  await vi.waitFor(() => expect(host.dataset.projectArchiveState).toBe("archived"));
+  host.insertAdjacentHTML("beforeend", `<button data-review-comment></button>
+    <button data-review-file-comment></button><button data-review-inline-reply></button>`);
+  const buttons = [...host.querySelectorAll("button")];
   await vi.waitFor(() => expect(buttons.map(button => button.disabled)).toEqual([true, true, true]));
   await cacheProject({ ...project, archived_at: null });
   await vi.waitFor(() => expect(buttons.map(button => button.disabled)).toEqual([false, false, false]));

@@ -241,7 +241,7 @@ export function mountTaskReviewPage(host, options) {
     target.innerHTML = "";
     if (key) feedback = mountTaskReviewFeedback(target, {
       ...scope, ...feedbackOptions, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost, feed: options.feed, projectKey: options.projectKey,
-      keepReadingPlace: options.keepReadingPlace, allowComments: () => !isTerminal(), onTerminal: options.onTaskChanged,
+      keepReadingPlace: options.keepReadingPlace, allowComments: () => !isTerminal() && !options.readOnly?.(), onTerminal: options.onTaskChanged,
       onSent: async () => { await repository.refresh(); await options.onTaskChanged?.(); },
       latestSnapshotId: () => review()?.snapshots.at(-1)?.id,
       priorAnchors: () => postedBatchAnchors(rows, saved.id),
@@ -557,6 +557,15 @@ export function mountTaskReviewPage(host, options) {
     ready,
     whenPainted: () => cachePaint,
     feedMoved: paint,
+    archiveChanged() {
+      // The dialog moves the actual verdict buttons outside the locked page.
+      if (options.readOnly()) {
+        decision?.closeDialog();
+        picker?.close();
+      }
+      // Reapply current submission rules after the page restores disabled states.
+      queueMicrotask(() => feedback?.update());
+    },
     showConversation() {
       if (dedicated && selection.view !== "comments") selectReview({ view: "comments" });
     },

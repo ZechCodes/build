@@ -6054,6 +6054,8 @@ controls and feedback controller, including the saved summary and pending
 comments. A pending comment can be edited, removed or reopened at its line.
 Clicking a line opens an inline composer, and existing threads offer Reply.
 The dialog returns the controls to Conversation when it closes.
+Archiving the project closes the review dialog and reviewer picker so the
+page can lock their actions. The three reading tabs remain available.
 
 `router.js` and `taskReviewSelection.js` address the reading place as
 `#/device/<d>/project/<p>/tasks/<id>/review/r<N>/<all|since|commit/<sha>>/<directory>/<path>?side=new&line=42`.

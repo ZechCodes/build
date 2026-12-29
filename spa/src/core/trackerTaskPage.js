@@ -192,7 +192,10 @@ export function focusTaskComment(host, commentId, { scroll = true } = {}) {
 }
 
 export function mountTaskPage(host, options) {
-  const archiveView = mountArchivedProjectView(host, { ...options, onArchiveChanged: () => paint() });
+  const archiveView = mountArchivedProjectView(host, { ...options, onArchiveChanged() {
+    reviewPage?.archiveChanged?.();
+    paint();
+  } });
   options = { ...options, callRpc: archiveView.callRpc };
   wireReaderMotion(host);
   let quoting;
@@ -1572,7 +1575,7 @@ export function mountTaskPage(host, options) {
   function wireReview() {
     reviewPage?.dispose();
     reviewPage = mountTaskReviewPage(host.querySelector('[data-task-review]'), {
-      ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate,
+      ...options, dedicated: reviewTemplate, taskHeaderOutside: reviewTemplate, readOnly: archiveView.readOnly,
       initialView: continuingReviewComments || state.commentId ? "comments" : null,
       task: () => state.task, rows: () => [...state.anchorRows, ...state.rows], workspaces: projectWorkspaces, onTaskChanged: refresh,
       generationOf: () => deviceSession(state.deviceId),

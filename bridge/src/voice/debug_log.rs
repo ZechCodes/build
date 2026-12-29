@@ -344,6 +344,7 @@ fn tool_name(name: &str) -> Option<&'static str> {
         "answer_request",
         "create_task",
         "change_task_status",
+        "assign_task",
         "submit_verdict",
     ]
     .into_iter()

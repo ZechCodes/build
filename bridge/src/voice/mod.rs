@@ -442,6 +442,16 @@ fn setup_failure(error: ProviderError, explicit: bool) -> (ServiceState, Failure
     }
 }
 
+/// Passes on which calls wait for the user on the screen.
+async fn waiting_calls<S: VoiceSocket, F: Fn() -> bool>(
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    waiting: &[String],
+) -> Result<(), Failure> {
+    peer.check()?;
+    Ok(input.approvals(waiting).await?)
+}
+
 /// The model reads the map before it hears anything, so it is taken once and
 /// only while nothing else has been sent.
 async fn describe<S: VoiceSocket, F: Fn() -> bool>(
@@ -528,13 +538,7 @@ impl Flow {
                 self.release_calls(peer, provider).await
             }
             ClientFrame::CutAck { turn, samples } => {
-                let cut = self.cut.take().ok_or(Failure::Protocol)?;
-                if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
-                    return Err(Failure::Protocol);
-                }
-                self.output.page_is_empty();
-                let said = self.output.said(turn, samples);
-                truncate(peer, input, &cut.interruption, said).await
+                self.finish_cut(peer, input, turn, samples).await
             }
             ClientFrame::InputGate { open, at } => {
                 self.input_gate(peer, input, provider, open, at).await
@@ -565,6 +569,7 @@ impl Flow {
                 Ok(())
             }
             ClientFrame::EndTurn(call) => self.end_turn(peer, input, provider, &call).await,
+            ClientFrame::Approvals(waiting) => waiting_calls(peer, input, &waiting).await,
             ClientFrame::Heartbeat => {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
@@ -573,6 +578,23 @@ impl Flow {
             | ClientFrame::DebugPermission { .. }
             | ClientFrame::DebugEnd(_)) => peer.debug_frame(&debug),
         }
+    }
+
+    /// The page has stopped its sound and says how much of the reply was played.
+    async fn finish_cut<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        input: &mut ProviderInput,
+        turn: u64,
+        samples: u64,
+    ) -> Result<(), Failure> {
+        let cut = self.cut.take().ok_or(Failure::Protocol)?;
+        if turn != cut.interruption.turn || samples > self.output.sent_prefix(turn) {
+            return Err(Failure::Protocol);
+        }
+        self.output.page_is_empty();
+        let said = self.output.said(turn, samples);
+        truncate(peer, input, &cut.interruption, said).await
     }
 
     async fn input_gate<S: VoiceSocket, F: Fn() -> bool>(

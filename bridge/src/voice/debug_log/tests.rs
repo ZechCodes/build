@@ -147,6 +147,7 @@ fn result_summaries_use_fixed_codes_and_refuse_to_echo_values_or_keys() {
         outcome(r#"{"status":"invented by the provider"}"#),
         "returned"
     );
+    assert_eq!(tool_name("assign_task"), Some("assign_task"));
     assert_eq!(tool_name("private tool name"), None);
     let mut filter = Filter::default();
     filter.exclude(&json!({"syntheticHiddenKey": {"report": "syntheticHiddenValue"}}));

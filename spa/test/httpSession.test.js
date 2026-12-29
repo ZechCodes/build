@@ -518,6 +518,7 @@ describe("dedicated HTTPS voice access", () => {
     ["context", "voice.context.v1"],
     ["notices", "voice.notices.v1"],
     ["clock", "voice.clock.v1"],
+    ["approvals", "voice.approvals.v1"],
   ])("takes %s from the Opening alone", async (name, capability) => {
     const offer = { ...enabledGreeting, capabilities: [...enabledGreeting.capabilities, capability] };
     const { endpoint } = make({ open: vi.fn().mockResolvedValue({ ...enabledOpening, greeting: offer }), voiceCurrent: () => true });

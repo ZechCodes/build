@@ -2045,6 +2045,9 @@ nothing, gets the older behaviour described in this section. EdgeIn says nothing
   calls, whatever the program said.
 - `input_gate`: the program gets `{"type": "edgeinstant.input.gate", "open": …}`
   when the user opens or closes the microphone, before the silence that follows.
+- `approvals`: the program gets `{"type": "edgeinstant.approvals", "waiting": […]}`
+  with the IDs of all its calls that wait for the user on the screen, each time
+  that changes. It hears nothing about calls from an app that doesn't tell.
 
 The SPA answers a withdrawn call that asked for a change once, with how it ended:
 the real result if it was already on its way, `unknown` if nobody can tell, or an
@@ -2081,6 +2084,17 @@ talk: the page sends the same frames for it as for an open microphone that is
 muted and unmuted, so the bridge could not answer one without answering the
 other. The capability also covers `build.answer` and `build.end_turn`, which an
 earlier bridge would end voice on, so the page never sends it either.
+
+`voice.approvals.v1` lets the page say which calls wait for the user on the
+screen, so that voice can tell "you have to approve it" from "it is still being
+done" (#2129). The page sends `{kind: "build.approvals", waiting}` with an empty
+list straight after `session.created`, which says that this page tells, and then
+the whole list each time a permission question opens or closes. A call leaves the
+list before its result is sent. It holds call IDs only, at most eight, and not
+how the user answered. Nothing depends on it: the bridge passes it to a voice
+program that claimed `approvals` and changes nothing itself, and only the page
+can answer a permission question. A bridge without the capability gets no such
+frame, and a Build voice service is neither sent nor told it.
 
 The model's vocabulary has markers such as `<|im_end|>`, and its server reads them
 wherever they appear in text. Every one starts with `<`, so the bridge escapes `<`
@@ -2644,7 +2658,9 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.87.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.88.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.88.0 adds `voice.approvals.v1` to authorized Voice Openings and a verified
+  peer's greeting, wherever `voice.clock.v1` is offered (#2129).
   3.87.0 adds `agents.projectWorkerSurfaces` for opt-in project roster detail (#2131).
   3.86.0 adds `voice.debug.v1` to verified voice transports on Linux x86-64
   when the bridge can offer local log storage (#2087). The registry supplies

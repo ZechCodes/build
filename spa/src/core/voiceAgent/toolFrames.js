@@ -42,11 +42,12 @@ function outputOf(value) {
 /** The dispatcher budgets work. The bridge retires calls when their provider
  * lifetime ends. Keep the one wire reply available until the tool finishes: a
  * withdrawn call still says how it ended, because it may have been too late. */
-export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live, settleStopped = false, localDebug, debug }) {
+export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live, settleStopped = false, approvals, localDebug, debug, send }) {
   const offered = new Set((tools ?? []).map(({ name }) => name));
   const seen = new Set();
   const pending = new Set();
   const withdrawn = new Set();
+  const asking = new Set();
 
   function retire(callId, reason) {
     if (!pending.delete(callId)) return;
@@ -61,13 +62,27 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTo
 
   const owesAnswer = (callId) => pending.delete(callId) || withdrawn.delete(callId);
 
+  /** Names every call that waits for the user on the screen, and nothing else.
+   * The first, empty list says that this page tells. */
+  function tellApprovals() {
+    if (approvals && live()) send({ kind: "build.approvals", waiting: [...asking] });
+  }
+
+  function permission(callId, decision) {
+    const open = pending.has(callId);
+    if (localDebug === true && open && permissionDecisions.has(decision)) {
+      debug({ kind: "build.debug.permission", call_id: callId, decision });
+    }
+    if (decision !== "asked" && asking.delete(callId)) tellApprovals();
+    if (decision === "asked" && open) {
+      asking.add(callId);
+      tellApprovals();
+    }
+  }
+
   /** `onToolCall` returns undefined when it ended the turn instead of answering. */
-  async function dispatch(call, send) {
-    if (localDebug === true) call.debugPermission = (decision) => {
-      if (pending.has(call.id) && permissionDecisions.has(decision)) {
-        debug({ kind: "build.debug.permission", call_id: call.id, decision });
-      }
-    };
+  async function dispatch(call) {
+    if (approvals || localDebug === true) call.onPermission = (decision) => permission(call.id, decision);
     let value;
     try { value = await onToolCall?.(call); }
     catch { value = { status: "error", code: "tool_failed" }; }
@@ -79,7 +94,7 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTo
     } });
   }
 
-  function receive(frame, only, send) {
+  function receive(frame, only) {
     if (frame.kind === tooLongKind) {
       only(frame, []);
       return onResultsTooLong?.();
@@ -94,12 +109,12 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTo
     if (seen.has(call.id) || seen.size >= MAX_SEEN || pending.size >= MAX_CALLS) invalid();
     seen.add(call.id);
     pending.add(call.id);
-    void dispatch(call, send);
+    void dispatch(call);
   }
 
   function close() {
     for (const callId of [...pending, ...withdrawn]) drop(callId);
   }
 
-  return { receive, close };
+  return { receive, tellApprovals, close };
 }

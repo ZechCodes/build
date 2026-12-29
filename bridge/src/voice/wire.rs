@@ -55,6 +55,9 @@ enum ClientBody {
     // The app stops the turn a call belongs to, instead of answering the call.
     #[serde(rename = "build.end_turn")]
     EndTurn { call_id: String },
+    // Every call that waits for the user on the screen, each time that changes.
+    #[serde(rename = "build.approvals")]
+    Approvals { waiting: Vec<String> },
     #[serde(rename = "build.debug.client")]
     DebugClient { version: String, mode: Option<Mode> },
     #[serde(rename = "build.debug.permission")]
@@ -118,6 +121,7 @@ pub(super) enum ClientFrame {
         id: u64,
     },
     EndTurn(String),
+    Approvals(Vec<String>),
     DebugClient {
         version: String,
         mode: Option<Mode>,
@@ -253,7 +257,10 @@ impl Wire {
             ClientBody::EndTurn { call_id } if super::tools::call_id(&call_id) => {
                 ClientFrame::EndTurn(call_id)
             }
-            ClientBody::EndTurn { .. } => return Err(Protocol),
+            ClientBody::Approvals { waiting } if super::tools::open_calls(&waiting) => {
+                ClientFrame::Approvals(waiting)
+            }
+            ClientBody::EndTurn { .. } | ClientBody::Approvals { .. } => return Err(Protocol),
             ClientBody::DebugClient { version, mode } if version.len() <= 64 => {
                 ClientFrame::DebugClient { version, mode }
             }

@@ -166,6 +166,7 @@ impl Registry {
                     "voice.context.v1",
                     "voice.notices.v1",
                     "voice.clock.v1",
+                    "voice.approvals.v1",
                     "voice.service_options.v1",
                 ]
                 .map(|capability| json!(capability)),

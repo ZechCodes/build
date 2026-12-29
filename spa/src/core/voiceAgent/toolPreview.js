@@ -73,13 +73,13 @@ function permissionDecision(current, answer) {
 }
 
 async function showPermission(lifetime, show, signal, current, reconsider) {
-  lifetime.debugPermission?.("asked");
+  lifetime.onPermission?.("asked");
   let answer;
   try {
     answer = await show(signal);
     if (answer) reconsider();
     return answer;
-  } finally { lifetime.debugPermission?.(permissionDecision(current, answer)); }
+  } finally { lifetime.onPermission?.(permissionDecision(current, answer)); }
 }
 
 async function waitForTurn(account, lifetime, prepare, previous) {

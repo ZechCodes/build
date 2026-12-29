@@ -223,8 +223,8 @@ describe("a page that changes while voice reads the screen", () => {
 
   it.each([
     ["status", { name: "this task" }],
-    ["change_task_status", { tasks: ["#1"], status: "done" }],
-    ["navigate", { target: "Attic" }],
+    ["change_task_status", { task: "#1", to: "Done" }],
+    ["navigate", { name: "Attic" }],
   ])("still refuses %s when the page changed under it", async (name, args) => {
     allow({ status: "always" });
     const { call, heard } = await onTask(ONE);

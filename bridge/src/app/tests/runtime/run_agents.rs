@@ -579,6 +579,76 @@ async fn agent_start_with_a_provider_switches_and_persists_the_choice() {
     );
 }
 
+#[tokio::test]
+async fn agent_start_refuses_disabled_opencode_before_creating_the_first_agent() {
+    assert_first_start_refuses_disabled_opencode(None).await;
+}
+
+#[tokio::test]
+async fn agent_start_refuses_disabled_opencode_with_an_exact_model() {
+    assert_first_start_refuses_disabled_opencode(Some("fixture/fast")).await;
+}
+
+async fn assert_first_start_refuses_disabled_opencode(model: Option<&str>) {
+    let (dir, repo) = init_repo();
+    let (state, handler) = shared_qa_state_and_handler(&repo, dir.path());
+    let project_id = state.lock().unwrap().project_at(0).id.clone();
+    add_external_worktree(&repo, dir.path(), "first-agent", "first-agent");
+    let worktree_id = external_id(&mut state.lock().unwrap(), &project_id, Some("first-agent"));
+    let adopted = call(
+        &handler,
+        "run.adopt",
+        json!({"project_id": project_id, "worktree_id": worktree_id, "provider": "claude_adk"}),
+    );
+    let run_id = run_id_of(&adopted);
+    let store = state.lock().unwrap().require_store().unwrap().clone();
+    let read_saved = || {
+        store
+            .load_all_runs()
+            .unwrap()
+            .into_iter()
+            .find(|run| run.id == run_id)
+            .unwrap()
+    };
+    let original = read_saved();
+    assert_eq!(original.provider, AgentProvider::ClaudeAdk);
+    assert!(original.agents.is_empty());
+
+    let mut selection = json!({"run_id": run_id, "provider": "opencode"});
+    if let Some(model) = model {
+        selection["model"] = json!(model);
+    }
+    let refused = call(&handler, "agent.start", selection);
+    assert_eq!(refused["ok"], false, "{refused:?}");
+    assert!(refused["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("OpenCode is unavailable on this device."));
+    {
+        let app = state.lock().unwrap();
+        assert_eq!(app.runs[&run_id].model_choice.provider, original.provider);
+        assert!(app.runs[&run_id].agents.is_empty());
+        assert!(app.delivery_queue.is_idle());
+    }
+    assert_eq!(read_saved(), original);
+
+    let started = call(
+        &handler,
+        "agent.start",
+        json!({"run_id": run_id, "provider": "codex"}),
+    );
+    assert_eq!(started["ok"], true, "{started:?}");
+    wait_for_deliveries(&state).await;
+    let saved = read_saved();
+    assert_eq!(saved.provider, AgentProvider::Codex);
+    assert_eq!(saved.agents[0].choice.provider, AgentProvider::Codex);
+    let app = state.lock().unwrap();
+    let root = app.entity_agent_root(&run_id).unwrap();
+    assert!(app
+        .session_registry
+        .contains(&primary_agent_key(&app, &root, &run_id)));
+}
+
 /// Legacy plan records remain readable, but cannot start agents now that
 /// planning is retired. The refusal happens before changing the stored choice.
 #[tokio::test]

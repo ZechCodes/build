@@ -519,10 +519,9 @@ fn legacy_job_without_checkpoint_keeps_valid_candidate_in_probation() {
     fs::write(&service, manager.render_unit(&config)).unwrap();
     assert!(super::super::provenance::managed_binary(&job.home, &job.installed_binary).is_ok());
     let mut serialized = serde_json::to_value(&job).unwrap();
-    serialized
-        .as_object_mut()
-        .unwrap()
-        .remove("backup_protocol");
+    let legacy = serialized.as_object_mut().unwrap();
+    legacy.remove("backup_protocol");
+    legacy.remove("startup_digest");
     fs::create_dir_all(updates_dir(&job.home)).unwrap();
     write_json(&job_file(dir.path()), &serialized).unwrap();
     write_json(&active_path(&job.home), &serialized).unwrap();
@@ -1114,6 +1113,10 @@ fn mac_unstarted_legacy_attempt_leaves_probation_without_launching() {
         .unwrap()
         .set_modified(UNIX_EPOCH)
         .unwrap();
+    let lock = try_helper_lock(dir.path()).unwrap().unwrap();
+    ensure_recovery(&job.home).unwrap();
+    assert!(probation_active(&job.home));
+    drop(lock);
     ensure_recovery(&job.home).unwrap();
     assert!(!probation_active(&job.home));
     assert!(dir.path().join("completed").exists());

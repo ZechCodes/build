@@ -279,15 +279,7 @@ fn provision() {
 async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
     // Capture this daemon's image before recovery, pairing or a queued update.
     // Each new process (including a candidate or rollback) starts afresh.
-    let startup_digest = if cfg!(target_os = "macos") && config.channel == config::Channel::Prod {
-        std::env::current_exe()
-            .map_err(|error| error.to_string())
-            .and_then(|path| build_bridge::update::provenance::binary_digest(&path))
-            .inspect_err(|error| eprintln!("cannot record bridge startup digest: {error}"))
-            .ok()
-    } else {
-        None
-    };
+    let startup_digest = build_bridge::update::provenance::startup_digest(config.channel);
     build_bridge::core_dump::report_fork_timing();
     // Before anything opens TLS: pairing (https), the relay socket (wss) and
     // the peer transport (DTLS) all run on the one provider this installs.

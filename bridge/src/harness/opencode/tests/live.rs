@@ -855,9 +855,12 @@ async fn live_restart_rejects_foreign_ids_and_preserves_one_mcp_call() {
         .unwrap();
     assert_eq!(original["metadata"]["buildOperation"], operation);
     let variant = Model {
-        variant: Some("fixture-variant".into()),
+        variant: Some("high".into()),
         ..model
     };
+    crate::harness::opencode::worker::validate_model(&restarted, &variant)
+        .await
+        .unwrap();
     restarted.client.set_model(&id, &variant).await.unwrap();
     assert_eq!(
         restarted.client.session(&id).await.unwrap().unwrap().model,
@@ -880,5 +883,14 @@ async fn live_restart_rejects_foreign_ids_and_preserves_one_mcp_call() {
             .await
             .is_err()
     );
+    prompt(&restarted, &id, "fixture read before Stop").await;
+    wait_until(async || pending(&restarted, &id).await).await;
+    restarted.interrupt(&id).await.unwrap();
+    wait_until(async || !pending(&restarted, &id).await).await;
+
+    let _rearmed = restarted.monitor_permissions(&id).unwrap();
+    prompt(&restarted, &id, "fixture read after Stop").await;
+    let followup = provider.outcome().await;
+    assert!(followup.contains_file && !followup.rejected);
     restarted.shutdown().await.unwrap();
 }

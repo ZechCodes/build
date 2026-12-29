@@ -50,12 +50,54 @@ async fn mock_inbox(http: &MockServer, id: &str) {
         .await;
 }
 
-#[tokio::test]
-async fn inbox_receipt_survives_lost_events_and_identical_followups() {
-    let http = MockServer::start().await;
+async fn fake_worker<'a>(http: &MockServer, shared: &'a Shared, use_events: bool) -> Worker<'a> {
     let SocketAddr::V4(address) = *http.address() else {
         panic!("IPv4 fixture")
     };
+    let client = Arc::new(Client::new(address, "/fixture".into(), "synthetic-fixture").unwrap());
+    let child = std::process::Command::new("/bin/cat")
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let events = if use_events {
+        Some(Events::subscribe(&client).await.unwrap())
+    } else {
+        None
+    };
+    let server = OpenCode {
+        client,
+        version: "2.6.7".into(),
+        child: Lease::for_test(child),
+        owned: Arc::default(),
+        mcp: None,
+        permissions: Default::default(),
+    };
+    server.owned.write().unwrap().insert(SESSION.into());
+    Worker {
+        server,
+        id: SESSION.into(),
+        shared,
+        input: None,
+        events,
+        permissions: None,
+        reconnects: 0,
+        read_failures: 0,
+    }
+}
+
+fn fixture_model() -> Model {
+    Model {
+        provider: "fixture".into(),
+        id: "model".into(),
+        variant: None,
+    }
+}
+
+#[tokio::test]
+async fn inbox_receipt_survives_lost_events_and_identical_followups() {
+    let http = MockServer::start().await;
     for suffix in ["inbox", "permission", "form", "message"] {
         Mock::given(method("GET"))
             .and(path(format!("/api/session/{SESSION}/{suffix}")))
@@ -80,40 +122,8 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         .mount(&http)
         .await;
 
-    let client = Arc::new(Client::new(address, "/fixture".into(), "synthetic-fixture").unwrap());
-    let child = std::process::Command::new("/bin/cat")
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let lease = Lease::for_test(child);
-    let model = Model {
-        provider: "fixture".into(),
-        id: "model".into(),
-        variant: None,
-    };
-    let events = Events::subscribe(&client).await.unwrap();
-    let shared = Shared::new(model, broadcast::channel(8).0);
-    let server = OpenCode {
-        client,
-        version: "2.6.7".into(),
-        child: lease,
-        owned: Arc::default(),
-        mcp: None,
-        permissions: Default::default(),
-    };
-    server.owned.write().unwrap().insert(SESSION.into());
-    let mut worker = Worker {
-        server,
-        id: SESSION.into(),
-        shared: &shared,
-        input: None,
-        events: Some(events),
-        permissions: None,
-        reconnects: 0,
-        read_failures: 0,
-    };
+    let shared = Shared::new(fixture_model(), broadcast::channel(8).0);
+    let mut worker = fake_worker(&http, &shared, true).await;
 
     let first = prompt_id(SESSION, "operation-first");
     mock_inbox(&http, &first).await;
@@ -179,4 +189,70 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
     );
     worker.server.shutdown().await.unwrap();
     http.verify().await;
+}
+
+#[tokio::test]
+async fn failed_current_compaction_preserves_context_despite_prior_success() {
+    let http = MockServer::start().await;
+    let (events, mut activity) = broadcast::channel(8);
+    let shared = Shared::new(fixture_model(), events);
+    let context = crate::harness::TurnContext {
+        context_tokens: 90_000,
+        cache_read_tokens: 45_000,
+    };
+    crate::harness::publish_context(&shared.status, context);
+    let mut worker = fake_worker(&http, &shared, false).await;
+    let mut input = Input::new(
+        SESSION,
+        Turn::new("/compact").with_operation_id("op-current-compact"),
+    );
+    input.submitted = true;
+    input.accepted = true;
+    let current = json!({"id":input.id,"type":"compaction","status":"failed",
+        "error":{"type":"APIError","status":503,"message":"private diagnostics"}});
+    for (suffix, data) in [
+        ("active".to_owned(), json!({})),
+        (
+            SESSION.to_owned(),
+            json!({"id":SESSION,"location":{"directory":"/fixture"}}),
+        ),
+        (format!("{SESSION}/message/{}", input.id), current.clone()),
+        (
+            format!("{SESSION}/message"),
+            json!([
+                {"id":"msg_idle","type":"idle","outcome":"succeeded"},
+                {"id":"msg_partial","type":"assistant","tokens":{"input":1}},
+                current,
+                {"id":"msg_old_idle","type":"idle","outcome":"succeeded"},
+                {"id":"msg_old_compact","type":"compaction","status":"completed"}
+            ]),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/session/{suffix}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+            .mount(&http)
+            .await;
+    }
+    worker.input = Some(input);
+    worker
+        .on_event(Ok(Event {
+            kind: "session.compaction.ended".into(),
+            data: json!({"sessionID":SESSION}),
+        }))
+        .await
+        .unwrap();
+    worker.reconcile_input().await.unwrap();
+    let status = shared.status.borrow().clone();
+    assert_eq!(status.context, Some(context));
+    assert_eq!(status.context_reset_count, 0);
+    assert_eq!(status.successful_turn_count, 0);
+    assert!(shared.receipts.borrow().seen_operation_ids.is_empty());
+    let failure = activity.try_recv().unwrap().activity;
+    assert!(
+        matches!(failure, AgentActivity::TurnFailed { ref summary, ref operation_id, .. }
+        if summary.contains("compaction failed") && operation_id.as_deref() == Some("op-current-compact"))
+    );
+    assert!(activity.try_recv().is_err());
+    worker.server.shutdown().await.unwrap();
 }

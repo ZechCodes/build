@@ -42,7 +42,6 @@ impl Observations {
             "session.tool.success" => self.tool_result(shared, data, ToolOutcome::Ok),
             "session.tool.failed" => self.tool_result(shared, data, ToolOutcome::Error),
             "session.compaction.started" => self.compaction(shared, false),
-            "session.compaction.ended" => self.compaction(shared, true),
             "session.retry.scheduled" => shared.observe(ActivityReport::bounded_task_update(
                 "OpenCode will retry the provider request.",
             )),

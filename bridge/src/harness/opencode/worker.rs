@@ -81,6 +81,12 @@ impl Input {
             return;
         }
         self.seen = true;
+        if !self.is_compaction() {
+            self.publish_receipt(shared);
+        }
+    }
+
+    fn publish_receipt(&self, shared: &Shared) {
         if let Some(operation) = &self.turn.operation_id {
             shared.receipts.send_modify(|receipts| {
                 receipts
@@ -280,7 +286,9 @@ impl Worker<'_> {
         let outcome = turn_tail(&messages, &input.id)
             .and_then(|(message, tail)| idle_marker(tail).map(|end| (message, end)));
         if let Some((message, end)) = outcome {
-            self.report_outcome(input, message, end);
+            if self.report_outcome(input, message, end) && input.is_compaction() {
+                input.publish_receipt(self.shared);
+            }
         } else if !self.server.client.active(&self.id).await? {
             self.shared.observe(ActivityReport::bounded_task_update(
                 "OpenCode consumed this message before restart. Send a follow-up to continue its session.",
@@ -372,13 +380,17 @@ impl Worker<'_> {
             .cache
             .read;
         let mut input = self.input.take().expect("reconciled input");
-        // Include a manual compaction entry. Its own status matters even
-        // when OpenCode reports the enclosing execution as successful.
-        input
-            .view
-            .messages(self.shared, &messages[index..=tail.len()], cache);
-        input.view.finish(self.shared);
         let succeeded = self.report_outcome(&input, message, end);
+        if !input.is_compaction() || succeeded {
+            // Keep the old context through a refused manual compaction.
+            input
+                .view
+                .messages(self.shared, &messages[index..=tail.len()], cache);
+        }
+        input.view.finish(self.shared);
+        if succeeded && input.is_compaction() {
+            input.publish_receipt(self.shared);
+        }
         if succeeded && !input.is_compaction() {
             if let Ok(changed) = client.changed_files(&self.id, &input.id).await {
                 if changed > 0 {
@@ -431,7 +443,9 @@ impl Worker<'_> {
         *self.shared.last_work.lock().unwrap() = Instant::now();
         let delivery_hint =
             event.kind == "session.inbox.delivered" && event.data["inboxID"] == input.id;
-        if input.seen {
+        let manual_compaction_start =
+            event.kind == "session.compaction.started" && event.data["inputID"] == input.id;
+        if input.seen || manual_compaction_start {
             input.view.event(self.shared, &event);
         }
         // An execution outcome is a wake-up. Only a durable idle marker
@@ -495,9 +509,12 @@ impl Worker<'_> {
     }
 
     fn report_outcome(&self, input: &Input, message: &Value, end: &Value) -> bool {
-        if input.is_compaction() && message["status"] == "failed" {
-            self.report_failure(input, &message["error"]);
-            return false;
+        if input.is_compaction() {
+            let completed = message["status"] == "completed" && message["error"].is_null();
+            if !completed {
+                self.report_failure(input, &message["error"]);
+            }
+            return completed;
         }
         match end["outcome"].as_str() {
             Some("succeeded") => true,

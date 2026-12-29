@@ -10,6 +10,7 @@ pub(in crate::voice) struct Features {
     pub(super) tools: bool,
     pub(super) context: bool,
     pub(super) announcements: bool,
+    pub(super) local_debug: bool,
 }
 
 impl Features {
@@ -23,6 +24,7 @@ impl Features {
             tools: has("tools"),
             context: has("context"),
             announcements: has("announcements"),
+            local_debug: has("local_debug"),
         }
     }
 
@@ -32,10 +34,19 @@ impl Features {
             tools: has_tools,
             context: has_tools && self.context && tools.offered("get_context"),
             announcements: tools.supplied() && self.announcements,
+            local_debug: self.local_debug,
         }
     }
 
     pub(in crate::voice) fn names(self) -> Vec<&'static str> {
+        let mut app = self.app_names();
+        if self.local_debug {
+            app.push("local_debug");
+        }
+        app
+    }
+
+    pub(super) fn app_names(self) -> Vec<&'static str> {
         [
             (self.tools, "tools"),
             (self.context, "context"),

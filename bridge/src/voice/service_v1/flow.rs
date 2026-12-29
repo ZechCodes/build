@@ -35,13 +35,25 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
 ) -> Result<(), Failure> {
     let started = WallInstant::now();
     let deadline = Instant::now() + SETUP_TIMEOUT;
+    let debug_id = peer
+        .debug
+        .as_ref()
+        .map(crate::voice::debug_log::DebugLog::id);
     let current = || (peer.is_live)() && selection.ensure_current().is_ok();
     let setup = async {
         let readiness = timeout_at(deadline, registry.probe_selected(selection, current))
             .await
             .map_err(|_| ProviderError::Unavailable)??;
         let offered = readiness.require_ready()?;
-        connect(&selection.endpoint, current, deadline, offered, tools).await
+        connect(
+            &selection.endpoint,
+            current,
+            deadline,
+            offered,
+            tools,
+            debug_id,
+        )
+        .await
     };
     let result = tokio::select! {
         biased;
@@ -61,10 +73,14 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
         }
     };
     let ready = page_clock::now_ms();
+    let features = session.features();
+    if let Some(debug) = peer.debug() {
+        debug.provider_ready(features.local_debug);
+    }
     let result = async {
         let frame = if session.has_app_options() {
             ServerFrame::BuildReady {
-                features: session.features().names(),
+                features: features.app_names(),
             }
         } else {
             ServerFrame::Ready
@@ -234,6 +250,9 @@ impl Speech {
         if !matches!(frame, ClientFrame::Input { .. }) {
             self.app.control_rate.spend(Instant::now())?;
         }
+        if peer.debug_frame(&frame) {
+            return Ok(());
+        }
         match frame {
             ClientFrame::Input { start, pcm, at } => {
                 self.input(peer, session, start, at, &pcm).await?;
@@ -254,6 +273,9 @@ impl Speech {
                     .await
             }
             ClientFrame::Interrupt { turn, samples } => {
+                if let Some(debug) = peer.debug() {
+                    debug.cut("app");
+                }
                 self.local_cut(session, turn, samples).await
             }
             ClientFrame::CutAck { turn, samples } => self.cut_ack(session, turn, samples).await,
@@ -299,7 +321,13 @@ impl Speech {
             session.send_input(pcm).await?;
             self.loss_reported = false;
             if !self.app.controls.held {
+                let already_heard = self.input.sound;
                 self.input.delivered(at, pcm);
+                if self.input.sound && !already_heard {
+                    if let Some(debug) = peer.debug() {
+                        debug.heard();
+                    }
+                }
             }
         }
         Ok(())
@@ -311,6 +339,9 @@ impl Speech {
         session: &mut Session,
         at: Option<u64>,
     ) -> Result<(), Failure> {
+        if let Some(debug) = peer.debug() {
+            debug.boundary();
+        }
         if !self.app.controls.held {
             if self.response_input.awaiting_input {
                 self.response_input.lost = true;
@@ -344,6 +375,9 @@ impl Speech {
         }
         let before = self.app.controls.set_input_gate(open);
         if before != Some(open) {
+            if let Some(debug) = peer.debug() {
+                debug.gate(open);
+            }
             session.gate(open).await?;
             self.loss_reported = false;
             self.opened_at = at.filter(|_| open);
@@ -371,6 +405,9 @@ impl Speech {
             return Err(Failure::Protocol);
         }
         self.app.controls.held = held;
+        if let Some(debug) = peer.debug() {
+            debug.hold(held);
+        }
         self.input = RequestInput::default();
         self.response_input = ResponseInput::default();
         self.announcement_due = false;
@@ -480,7 +517,15 @@ impl Speech {
             Event::Audio { turn, start, pcm } => self.enqueue(turn, start, &pcm),
             Event::Finished { turn, cancelled } => {
                 self.generating = false;
+                if cancelled {
+                    if let Some(debug) = peer.debug() {
+                        debug.boundary();
+                    }
+                }
                 for result in self.rounds.done(turn, cancelled) {
+                    if let Some(debug) = peer.debug() {
+                        debug.result(&result);
+                    }
                     session.result(result).await?;
                 }
             }
@@ -514,6 +559,9 @@ impl Speech {
     ) -> Result<(), Failure> {
         if self.is_retired(turn) {
             return Ok(());
+        }
+        if let Some(debug) = peer.debug() {
+            debug.cut("provider");
         }
         if turn > self.app.output.sent_turn() {
             return self.truncate_if_unretired(session, turn, 0).await;

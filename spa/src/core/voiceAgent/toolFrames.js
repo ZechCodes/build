@@ -11,6 +11,7 @@ const invalid = () => { throw new Error("protocol"); };
 /** The bridge cancels a call when it hears the user speak or the model withdraws
  * it. The app's own "cancelled" means the session ended, so this gets its own name. */
 const reasons = new Map([["cancelled", "interrupted"], ["expired", "expired"]]);
+const permissionDecisions = new Set(["asked", "approved", "declined", "withdrawn"]);
 
 export const toolFrame = (frame) => frame.kind === callKind || frame.kind === retireKind || frame.kind === tooLongKind;
 const isId = (value) => typeof value === "string" && id.test(value);
@@ -41,7 +42,7 @@ function outputOf(value) {
 /** The dispatcher budgets work. The bridge retires calls when their provider
  * lifetime ends. Keep the one wire reply available until the tool finishes: a
  * withdrawn call still says how it ended, because it may have been too late. */
-export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live, settleStopped = false }) {
+export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live, settleStopped = false, localDebug, debug }) {
   const offered = new Set((tools ?? []).map(({ name }) => name));
   const seen = new Set();
   const pending = new Set();
@@ -62,6 +63,11 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTo
 
   /** `onToolCall` returns undefined when it ended the turn instead of answering. */
   async function dispatch(call, send) {
+    if (localDebug === true) call.debugPermission = (decision) => {
+      if (pending.has(call.id) && permissionDecisions.has(decision)) {
+        debug({ kind: "build.debug.permission", call_id: call.id, decision });
+      }
+    };
     let value;
     try { value = await onToolCall?.(call); }
     catch { value = { status: "error", code: "tool_failed" }; }

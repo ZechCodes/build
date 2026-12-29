@@ -19335,7 +19335,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.85.0",
+                        "api_version": "3.86.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -33189,6 +33189,7 @@
                       "result": {
                         "bridge_epoch": "bridge-epoch-1",
                         "revision": 7,
+                        "debug_log_path": "/state/voice-logs",
                         "services": [
                           {
                             "id": "desk",

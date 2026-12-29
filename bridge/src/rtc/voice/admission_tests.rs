@@ -56,10 +56,56 @@ async fn a_challenge_answered_in_time_admits_one_attempt_once() {
         panic!("the proof fits");
     };
     assert_eq!(admitted.attempt, ATTEMPT);
+    assert!(!admitted.local_debug);
     assert!(matches!(
         offered.prove(proof, Duration::from_secs(4)),
         Step::Refuse { attempt } if attempt == ATTEMPT
     ));
+}
+
+#[tokio::test]
+async fn local_debug_requires_a_bound_opt_in_on_this_proof() {
+    let binding = "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8";
+    for (fields, expected) in [
+        (json!({"local_debug": true}), None),
+        (
+            json!({"service_id": "desk", "binding": binding, "local_debug": null}),
+            None,
+        ),
+        (
+            json!({"service_id": "desk", "binding": binding, "local_debug": false}),
+            None,
+        ),
+        (
+            json!({"service_id": "desk", "binding": binding, "local_debug": "true"}),
+            None,
+        ),
+        (
+            json!({"service_id": "desk", "binding": binding}),
+            Some(false),
+        ),
+        (
+            json!({"service_id": "desk", "binding": binding, "local_debug": true}),
+            Some(true),
+        ),
+    ] {
+        let mut offered = offered();
+        let mut proof = offered.proof.clone();
+        proof
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let admitted = match offered.prove(proof.clone(), Duration::ZERO) {
+            Step::Admit(admitted) => Some(admitted.local_debug),
+            Step::Refuse { .. } => None,
+            _ => panic!("expected a decision"),
+        };
+        assert_eq!(admitted, expected);
+        assert!(matches!(
+            offered.prove(proof, Duration::ZERO),
+            Step::Refuse { .. }
+        ));
+    }
 }
 
 #[tokio::test]

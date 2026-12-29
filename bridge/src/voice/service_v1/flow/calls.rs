@@ -22,10 +22,14 @@ impl Speech {
                     return Err(Failure::Protocol);
                 }
                 self.context_sent = true;
+                peer.exclude_map(&map)?;
                 session.context(map).await?;
             }
             ClientFrame::Announcement(line) if features.announcements => {
                 if !self.generating && !self.app.controls.held {
+                    if let Some(debug) = peer.debug() {
+                        debug.exclude(&serde_json::Value::String(line.text().into()));
+                    }
                     session.announce(line.text()).await?;
                     self.announcement_due = true;
                     self.input = RequestInput {
@@ -35,6 +39,9 @@ impl Speech {
                 }
             }
             ClientFrame::ToolResult(result) if features.tools => {
+                if let Some(debug) = peer.debug() {
+                    debug.result(&result);
+                }
                 self.result(session, result).await?
             }
             ClientFrame::EndTurn(id) if features.tools => {
@@ -80,6 +87,15 @@ impl Speech {
                 lost: !announced && lost,
                 awaiting_input: !closed && !announced && input.received,
             };
+        }
+        if let Some(debug) = peer.debug() {
+            debug.begin(
+                turn,
+                !self.app.controls.held
+                    && !self.response_input.unprompted
+                    && !self.response_input.lost,
+                continued,
+            );
         }
         if self.app.controls.held || !(input.received || announced || continued || lost) {
             // A turn with no input, announcement or continuation cannot start work.
@@ -138,6 +154,12 @@ impl Speech {
     ) -> Result<(), Failure> {
         if !self.rounds.show(&call.call_id) {
             return Ok(());
+        }
+        if let Some(debug) = peer.debug() {
+            debug.call(
+                &call,
+                !self.response_input.unprompted && !self.response_input.lost,
+            );
         }
         peer.send(ServerFrame::ToolCall {
             response_id: &call.response_id,
@@ -208,6 +230,9 @@ impl Speech {
         turn: u64,
     ) -> Result<(), Failure> {
         if self.rounds.overflow(turn)? {
+            if let Some(debug) = peer.debug() {
+                debug.boundary();
+            }
             session.seal(turn);
             for result in self.rounds.done(turn, true) {
                 session.result(result).await?;

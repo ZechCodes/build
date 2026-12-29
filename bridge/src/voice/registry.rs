@@ -23,10 +23,11 @@ use uuid::Uuid;
 use self::bindings::Bindings;
 use self::selection::Generation;
 use super::config::{Adapter, LegacyRegistration, VoiceConfig};
+use super::debug_log::DIRECTORY;
 use super::edgeinstant::ProviderError;
 use super::endpoint::{Endpoint, Probe, Readiness};
 use crate::api::v1::voice_services::{
-    ListResult, ServiceRow, ServiceState, TransportKind, SCOPED_CAPABILITIES,
+    ListResult, ServiceRow, ServiceState, TransportKind, CAPABILITY, DEBUG_CAPABILITY, METHOD,
 };
 
 const LEGACY: &str = "legacy";
@@ -40,6 +41,7 @@ pub(super) struct Registry {
     snapshot: Arc<Mutex<Snapshot>>,
     checking: AsyncMutex<()>,
     readiness: Readiness,
+    debug_log_path: Option<String>,
 }
 
 struct Files {
@@ -89,6 +91,10 @@ impl Registry {
             snapshot: Arc::new(snapshot),
             checking: AsyncMutex::new(()),
             readiness: Readiness::default(),
+            debug_log_path: (cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                && root.is_absolute())
+            .then(|| root.join(DIRECTORY))
+            .and_then(|path| path.into_os_string().into_string().ok()),
         }
     }
 
@@ -112,6 +118,7 @@ impl Registry {
             snapshot: Arc::new(Mutex::new(snapshot)),
             checking: AsyncMutex::new(()),
             readiness: Readiness::default(),
+            debug_log_path: None,
         }
     }
 
@@ -131,14 +138,24 @@ impl Registry {
         Some((entry.config.model.clone(), entry.selection(LEGACY, false)))
     }
 
+    pub(super) fn debug_log_path(&self) -> Option<&str> {
+        self.debug_log_path.as_deref()
+    }
+
+    pub(super) fn debug_model(&self, selection: &VoiceSelection) -> Option<String> {
+        let snapshot = self.snapshot.lock().unwrap();
+        let entry = snapshot.entries.get(&selection.id)?;
+        Arc::ptr_eq(entry.generation(selection.explicit), &selection.generation)
+            .then(|| entry.config.model.clone())
+    }
+
     pub(super) fn advertise(&self, greeting: &mut Value) -> Option<VoiceSelection> {
         let legacy = self.legacy();
         if let Some(capabilities) = greeting["capabilities"].as_array_mut() {
-            capabilities.extend(
-                SCOPED_CAPABILITIES
-                    .iter()
-                    .map(|capability| json!(capability)),
-            );
+            capabilities.extend([METHOD, CAPABILITY].map(|capability| json!(capability)));
+            if self.debug_log_path().is_some() {
+                capabilities.push(json!(DEBUG_CAPABILITY));
+            }
             if legacy.is_some() {
                 capabilities.push(json!("voice.duplex.v1"));
             }
@@ -197,6 +214,7 @@ impl Registry {
             revision: snapshot.revision,
             services: snapshot.rows(),
             registration_error: snapshot.registration_error,
+            debug_log_path: self.debug_log_path.clone(),
         }
     }
 

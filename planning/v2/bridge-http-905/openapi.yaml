@@ -579,7 +579,9 @@ paths:
         exact live Opening generation and an explicit allowed HTTPS Origin.
         Select a service using the ID and binding returned by voice.services.list.
         Omitting both fields uses only the original, still-current legacy offer
-        for this Opening. A new ticket replaces the previous pending Voice
+        for this Opening. An Opening with voice.debug.v1 accepts local_debug
+        set to true as explicit opt-in at Start for the selected registration.
+        Omission leaves logging off. A new ticket replaces the previous pending Voice
         ticket for this Opening. Tickets expire within 15 seconds or at the
         earlier authority deadline. Limits are 8 pending per family, 128 total,
         and 8 issues per family burst with one refill per second. Use the fixed
@@ -598,6 +600,7 @@ paths:
               dependentRequired:
                 service_id: [binding]
                 binding: [service_id]
+                local_debug: [service_id, binding]
               properties:
                 opening_generation:
                   $ref: '#/components/schemas/Handle'
@@ -607,6 +610,9 @@ paths:
                 binding:
                   type: string
                   pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+                local_debug:
+                  type: boolean
+                  const: true
                 tools:
                   type: array
                   maxItems: 32

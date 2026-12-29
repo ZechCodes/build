@@ -103,6 +103,7 @@ struct PendingTicket {
     mint_live: Arc<AtomicBool>,
     tools: ToolDefinitions,
     selection: VoiceSelection,
+    local_debug: bool,
     kind: TicketKind,
 }
 
@@ -124,6 +125,7 @@ impl PendingTicket {
             && self.origin == request.origin
             && self.authority.same_credential(&request.authority)
             && self.selection.same_generation(&request.selection)
+            && self.local_debug == request.local_debug
     }
 }
 
@@ -447,6 +449,7 @@ fn bind(
         socket_permit: Arc::new(socket_permit),
         tools: ticket.tools.clone(),
         selection: ticket.selection.clone(),
+        local_debug: ticket.local_debug,
     })
 }
 
@@ -522,6 +525,7 @@ struct VoiceAdmission {
     socket_permit: Arc<OwnedSemaphorePermit>,
     tools: ToolDefinitions,
     selection: VoiceSelection,
+    local_debug: bool,
 }
 
 impl VoiceAdmission {
@@ -620,9 +624,11 @@ struct IssueRequest {
     service_id: Option<Value>,
     #[serde(default, deserialize_with = "present")]
     binding: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    local_debug: Option<Value>,
 }
 
-/// The destination parser distinguishes the explicit JSON null from omission.
+/// Admission distinguishes explicit JSON null from omission.
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
 }
@@ -631,6 +637,7 @@ struct StartRequest {
     tools: ToolDefinitions,
     takeover: Option<String>,
     selection: VoiceSelection,
+    local_debug: bool,
 }
 
 pub(super) async fn create(State(state): State<HttpState>, request: Request) -> Response {
@@ -684,6 +691,12 @@ async fn issue_response(
     }
     let destination = VoiceDestination::parse(body.service_id.as_ref(), body.binding.as_ref())
         .map_err(|_| refusal(StatusCode::BAD_REQUEST, "invalid_request"))?;
+    let local_debug =
+        VoiceDestination::debug_consent(destination.as_ref(), body.local_debug.as_ref())
+            .map_err(|_| refusal(StatusCode::BAD_REQUEST, "invalid_request"))?;
+    if local_debug && !service.supports_debug() {
+        return Err(refusal(StatusCode::BAD_REQUEST, "invalid_request").into());
+    }
     service.refresh().await;
     if !state.accepting.load(Ordering::SeqCst) || !opening.authorization.is_valid() {
         return Err(invalid());
@@ -696,6 +709,7 @@ async fn issue_response(
         tools: body.tools,
         takeover: body.takeover,
         selection,
+        local_debug,
     };
     let issued = mint(
         state,
@@ -800,6 +814,7 @@ fn mint(
                 kind: TicketKind::Start,
                 tools: request.tools,
                 selection: request.selection,
+                local_debug: request.local_debug,
             };
             if !state.accepting.load(Ordering::SeqCst) || !ticket.is_live(now) {
                 return Err(invalid());
@@ -935,7 +950,7 @@ async fn upgrade_response(state: &HttpState, mut request: Request) -> HttpResult
                     tokio::select! {
                         biased;
                         _ = run.ended() => {},
-                        _ = service.run_selected(socket, model_permit, run.tools.clone(), run.selection.clone(), || run.is_live()) => {},
+                        _ = service.run_selected_debug(socket, model_permit, run.tools.clone(), (run.selection.clone(), run.local_debug), || run.is_live()) => {},
                     }
                     if run.is_taken_over() {
                         let _ = tokio::time::timeout(GOODBYE_WAIT, say_taken_over(socket)).await;

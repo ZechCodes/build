@@ -4,6 +4,7 @@ mod abilities;
 mod announcement;
 mod config;
 mod controls;
+mod debug_log;
 mod edgeinstant;
 mod endpoint;
 mod heard;
@@ -61,6 +62,7 @@ use uuid::Uuid;
 use abilities::Abilities;
 use announcement::Announcement;
 use controls::Controls;
+use debug_log::{DebugLog, Writer as DebugWriter};
 use edgeinstant::{Interruption, ProviderError, ProviderEvent, ProviderInput, ProviderOutput};
 use output::Output;
 use page_clock::PageClock;
@@ -112,13 +114,19 @@ impl<S> VoiceSocket for S where
 pub struct VoiceService {
     registry: Registry,
     slot: VoiceSlot,
+    debug_writer: Option<DebugWriter>,
 }
 
 impl VoiceService {
     pub fn load(state_root: &Path) -> Self {
+        let registry = Registry::load(state_root);
+        let debug_writer = registry
+            .debug_log_path()
+            .map(|_| DebugWriter::new(state_root));
         Self {
-            registry: Registry::load(state_root),
+            registry,
             slot: VoiceSlot::default(),
+            debug_writer,
         }
     }
 
@@ -127,6 +135,7 @@ impl VoiceService {
         Self {
             registry: Registry::for_test(port),
             slot: VoiceSlot::default(),
+            debug_writer: None,
         }
     }
 
@@ -170,6 +179,10 @@ impl VoiceService {
         self.slot.is_busy()
     }
 
+    pub(crate) fn supports_debug(&self) -> bool {
+        self.debug_writer.is_some()
+    }
+
     #[cfg(test)]
     pub async fn run(
         &self,
@@ -183,12 +196,25 @@ impl VoiceService {
             .await;
     }
 
+    #[cfg(test)]
     pub async fn run_selected(
+        &self,
+        socket: &mut impl VoiceSocket,
+        permit: VoicePermit,
+        tools: ToolDefinitions,
+        selection: VoiceSelection,
+        is_live: impl Fn() -> bool + Send + Sync,
+    ) {
+        self.run_selected_debug(socket, permit, tools, (selection, false), is_live)
+            .await;
+    }
+
+    pub(crate) async fn run_selected_debug(
         &self,
         socket: &mut impl VoiceSocket,
         _permit: VoicePermit,
         tools: ToolDefinitions,
-        selection: VoiceSelection,
+        (selection, consent): (VoiceSelection, bool),
         is_live: impl Fn() -> bool + Send + Sync,
     ) {
         self.refresh().await;
@@ -199,7 +225,19 @@ impl VoiceService {
             selection: Some(&selection),
             takes_notices: false,
             patience: IO_DEADLINE,
+            debug: None,
         };
+        if consent && selection.explicit && peer.check().is_ok() {
+            if let Some(writer) = &self.debug_writer {
+                let generation = selection.clone();
+                peer.debug = Some(DebugLog::start(
+                    writer,
+                    selection.adapter,
+                    self.registry.debug_model(&selection).as_deref(),
+                    move || generation.ensure_current().is_ok(),
+                ));
+            }
+        }
         let code = tokio::select! {
             biased;
             invalidated = selection.invalidated() => selection.explicit.then_some(invalidated.code()),
@@ -207,6 +245,9 @@ impl VoiceService {
                 result.err().and_then(|error| error.notice())
             }
         };
+        if let Some(debug) = peer.debug.take() {
+            debug.finish(code);
+        }
         if let Some(code) = code {
             // Registry revocation can finish with a fixed error on the still
             // authorized carrier. No further provider data crosses it.
@@ -270,13 +311,45 @@ struct Peer<'a, S, F> {
     takes_notices: bool,
     /// How long it may take to take a message, or to answer one.
     patience: Duration,
+    debug: Option<DebugLog<'a>>,
 }
 
-impl<S: VoiceSocket, F: Fn() -> bool> Peer<'_, S, F> {
+impl<'a, S: VoiceSocket, F: Fn() -> bool> Peer<'a, S, F> {
     fn check(&self) -> Result<(), Failure> {
         ((self.is_live)() && self.selection.is_none_or(|it| it.ensure_current().is_ok()))
             .then_some(())
             .ok_or(Failure::Closed)
+    }
+
+    fn debug(&mut self) -> Option<&mut DebugLog<'a>> {
+        if self.check().is_err() {
+            return None;
+        }
+        self.debug.as_mut()
+    }
+
+    fn debug_frame(&mut self, frame: &ClientFrame) -> bool {
+        match frame {
+            ClientFrame::DebugClient { version, mode } => {
+                if let Some(debug) = self.debug() {
+                    debug.client(version, *mode);
+                }
+            }
+            ClientFrame::DebugPermission { call_id, decision } => {
+                if let Some(debug) = self.debug() {
+                    debug.permission(call_id, *decision);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn exclude_map(&mut self, map: &StartingMap) -> Result<(), Failure> {
+        if let Some(debug) = self.debug() {
+            debug.exclude_json(&map.json()?);
+        }
+        Ok(())
     }
 
     async fn send(&mut self, frame: ServerFrame<'_>) -> Result<(), Failure> {
@@ -311,6 +384,9 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
 ) -> Result<(), Failure> {
     peer.check()?;
     if selection.adapter == config::Adapter::Build {
+        if let Some(debug) = peer.debug() {
+            debug.exclude(&Value::Array(tools.provider_schema()));
+        }
         return service_v1::flow::run(peer, registry, selection, tools).await;
     }
     let started = std::time::Instant::now();
@@ -365,6 +441,7 @@ async fn describe<S: VoiceSocket, F: Fn() -> bool>(
         return Err(Failure::Protocol);
     }
     peer.check()?;
+    peer.exclude_map(map)?;
     input.describe(map).await?;
     Ok(())
 }
@@ -432,6 +509,9 @@ impl Flow {
         if !matches!(frame, ClientFrame::Input { .. }) {
             self.control_rate.spend(Instant::now())?;
         }
+        if peer.debug_frame(&frame) {
+            return Ok(());
+        }
         match frame {
             ClientFrame::Input { start, pcm, at } => {
                 self.add_input(peer, input, provider, start, at, &pcm)
@@ -452,6 +532,9 @@ impl Flow {
             }
             ClientFrame::Clock { id, at } => self.page_time(peer, id, at),
             ClientFrame::Interrupt { turn, samples } => {
+                if let Some(debug) = peer.debug() {
+                    debug.cut("app");
+                }
                 self.local_cut(peer, input, provider, turn, samples).await
             }
             ClientFrame::Hold {
@@ -479,6 +562,7 @@ impl Flow {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
             }
+            ClientFrame::DebugClient { .. } | ClientFrame::DebugPermission { .. } => Ok(()),
         }
     }
 
@@ -498,6 +582,9 @@ impl Flow {
         }
         if before != Some(open) {
             peer.check()?;
+            if let Some(debug) = peer.debug() {
+                debug.gate(open);
+            }
             input.gate(open).await?;
         }
         if open {
@@ -580,6 +667,9 @@ impl Flow {
             return Err(Failure::Protocol);
         }
         self.controls.held = held;
+        if let Some(debug) = peer.debug() {
+            debug.hold(held);
+        }
         let active = provider
             .current_interruption()
             .or_else(|| provider.interruption_for(self.output.latest_turn()));
@@ -608,6 +698,9 @@ impl Flow {
             return Ok(());
         }
         peer.check()?;
+        if let Some(debug) = peer.debug() {
+            debug.result(&result);
+        }
         input.tool_result(result).await?;
         Ok(())
     }
@@ -626,6 +719,9 @@ impl Flow {
         }
         peer.check()?;
         provider.announced();
+        if let Some(debug) = peer.debug() {
+            debug.exclude(&Value::String(line.text().into()));
+        }
         input.announce(line).await?;
         Ok(())
     }
@@ -831,6 +927,9 @@ impl Flow {
                     return self.retire(peer, input, interruption, 0).await;
                 }
                 self.silence_turn(peer, input, interruption.turn).await?;
+                if let Some(debug) = peer.debug() {
+                    debug.cut("provider");
+                }
                 peer.send(ServerFrame::Cut {
                     turn: interruption.turn,
                 })
@@ -903,6 +1002,10 @@ impl Flow {
             return Ok(());
         }
         self.calls.open(&call, Instant::now())?;
+        // EdgeInstant cannot tie a proposal to a Build-verified input generation.
+        if let Some(debug) = peer.debug() {
+            debug.call(&call, false);
+        }
         peer.send(ServerFrame::ToolCall {
             response_id: &call.response_id,
             call_id: &call.call_id,
@@ -1028,6 +1131,9 @@ async fn send_retirements<S: VoiceSocket, F: Fn() -> bool>(
     reason: &'static str,
 ) -> Result<(), Failure> {
     for call_id in &ids {
+        if let Some(debug) = peer.debug() {
+            debug.settle(call_id, reason);
+        }
         peer.send(ServerFrame::ToolRetired { call_id, reason })
             .await?;
     }

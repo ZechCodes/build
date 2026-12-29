@@ -41,7 +41,7 @@ Run `nice -n 10 node scripts/http-resource-manifest.mjs` from the repository roo
 to regenerate `fixtures/api/http/{resource-manifest,openapi}.json`; `--check`
 rejects drift. The browser imports the manifest; desktop copies the reviewed
 artifact into its packaged source tree and checks equality at integration.
-Manifest version 1 identifies the resource schema. Wire 3.85.0 has 222
+Manifest version 1 identifies the resource schema. Wire 3.86.0 has 222
 resources. Operation IDs are method names with dots replaced by underscores.
 Opening `transport` advertises the mounted operation IDs, plus
 `resource_manifest_version: 1`, `terminal: "webrtc"` and
@@ -99,6 +99,10 @@ An authorized owner Opening with both read and write scopes adds
 `voice.services.list` and `voice.services.v1` in the greeting. The
 `POST /v1/voice-service-queries` resource returns the available services,
 including an empty list. The optional boolean `check` allows readiness probes.
+An Opening with `voice.debug.v1` includes the bridge log directory as
+`debug_log_path` in that resource. An explicit `local_debug: true` on Start
+requires a bound registration. Omission leaves logging off. The ticket and
+any takeover confirmation preserve the exact Start choice and authority.
 The legacy `voice` descriptor and `voice.duplex.v1` are present when
 `voice.json` is enabled. The separate ticket POST and WSS upgrade bind the
 exact Opening and HTTPS Origin. The socket carries only live voice frames

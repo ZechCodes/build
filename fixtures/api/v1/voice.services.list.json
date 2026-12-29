@@ -1,12 +1,18 @@
 {
   "method": "voice.services.list",
   "since": "3.81.0",
+  "voice_debug": {
+    "since": "3.86.0",
+    "capability": "voice.debug.v1",
+    "optional_result_fields": ["debug_log_path"]
+  },
   "params": {
     "check": true
   },
   "result": {
     "bridge_epoch": "bridge-epoch-1",
     "revision": 7,
+    "debug_log_path": "/state/voice-logs",
     "services": [
       {
         "id": "desk",

@@ -610,6 +610,11 @@ async fn only_the_greeted_app_channel_can_list_a_peer_registry_as_it_changes() {
     let greeting = peer.app.call("session.hello", json!({})).await;
     let mut expected = registry_contract()["greetings"]["peer_only"].clone();
     expected["voice"] = Value::Null;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    expected["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .insert(2, json!("voice.debug.v1"));
     assert_eq!(voice_part(&greeting["result"]), expected);
     assert_eq!(peer.term.call(method, json!({})).await["ok"], false);
     assert_eq!(relay.call(method, json!({})).await["ok"], false);
@@ -619,6 +624,11 @@ async fn only_the_greeted_app_channel_can_list_a_peer_registry_as_it_changes() {
     );
     let empty = peer.app.call(method, json!({})).await["result"].clone();
     assert_eq!(empty["services"], json!([]));
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        empty["debug_log_path"],
+        json!(bridge.state.path().join("voice-logs"))
+    );
     bridge.register("test", 18741);
     let filled = peer.app.call(method, json!({"check": false})).await["result"].clone();
     assert_eq!(filled["services"][0]["id"], "test");

@@ -4,6 +4,66 @@ use std::{io::Write, os::unix::fs::DirBuilderExt, path::Path};
 
 const LIST_PATH: &str = "/v1/voice-service-queries";
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn debug_location_and_ticket_require_interactive_authority_and_explicit_consent() {
+    let root = tempfile::tempdir().unwrap();
+    set_legacy(root.path(), 1024);
+    let bridge = MountedTls::start_with(VoiceService::load(root.path())).await;
+    let opening = bridge.open("write").await;
+    let read_opening = bridge.open("read").await;
+    let offers_debug = |opening: &Value| {
+        opening["greeting"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("voice.debug.v1"))
+    };
+    let inventory = list(&bridge, &opening).await;
+    assert_eq!(
+        inventory["debug_log_path"],
+        json!(root.path().join("voice-logs"))
+    );
+    assert!(offers_debug(&opening));
+    assert!(!offers_debug(&read_opening));
+    assert!(!root.path().join("voice-logs").exists());
+
+    let legacy = &inventory["services"][0];
+    let bound = |consent| json!({"service_id": "legacy", "binding": legacy["binding"], "local_debug": consent});
+    let issue = |bearer, mut fields: Value| {
+        fields["opening_generation"] = opening["opening_generation"].clone();
+        bridge.send_ticket(&opening, bearer, APP, fields)
+    };
+    for malformed in [
+        json!({"local_debug": true}),
+        bound(json!(false)),
+        bound(json!(null)),
+        bound(json!("true")),
+    ] {
+        assert_eq!(
+            issue("write", malformed).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        issue("read", bound(json!(true))).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        issue("unrelated", bound(json!(true))).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        issue("write", bound(json!(true))).await.status(),
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        issue("write", json!({})).await.status(),
+        StatusCode::CREATED
+    );
+    assert!(!root.path().join("voice-logs").exists());
+    bridge.join().await;
+}
+
 #[tokio::test]
 async fn discovery_and_explicit_voice_ticket_selection_use_the_exact_opening() {
     let bridge = MountedTls::start(1024).await;
@@ -122,7 +182,7 @@ fn set_registration(root: &Path, id: &str, port: u16) {
     );
 }
 
-fn set_legacy(root: &Path, port: u16) {
+pub(super) fn set_legacy(root: &Path, port: u16) {
     private_json(
         &root.join("voice.json"),
         json!({
@@ -279,6 +339,25 @@ async fn registry_switches_edgeinstant_services_over_wss_and_fences_takeover() {
     assert_eq!(offer["error_code"], "takeover_available");
     assert_conflict(
         selected_ticket(&bridge, &challenger, a, Some(&offer["takeover"])).await,
+        "takeover_stale",
+    )
+    .await;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_conflict(
+        bridge
+            .send_ticket(
+                &challenger,
+                "write",
+                APP,
+                json!({
+                    "opening_generation": challenger["opening_generation"],
+                    "service_id": b["id"],
+                    "binding": b["binding"],
+                    "takeover": offer["takeover"],
+                    "local_debug": true,
+                }),
+            )
+            .await,
         "takeover_stale",
     )
     .await;

@@ -44,6 +44,17 @@ impl VoiceDestination {
             binding,
         }))
     }
+
+    pub(crate) fn debug_consent(
+        destination: Option<&Self>,
+        local_debug: Option<&Value>,
+    ) -> Result<bool, InvalidVoiceDestination> {
+        match (destination, local_debug) {
+            (_, None) => Ok(false),
+            (Some(_), Some(Value::Bool(true))) => Ok(true),
+            _ => Err(InvalidVoiceDestination),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

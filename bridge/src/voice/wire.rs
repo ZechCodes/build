@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::debug_log::{Decision, Mode};
 use super::{announcement::Announcement, starting_map::StartingMap, tools::ToolResult};
 
 pub(super) const FRAME_BYTES: usize = 16 * 1024;
@@ -54,6 +55,10 @@ enum ClientBody {
     // The app stops the turn a call belongs to, instead of answering the call.
     #[serde(rename = "build.end_turn")]
     EndTurn { call_id: String },
+    #[serde(rename = "build.debug.client")]
+    DebugClient { version: String, mode: Option<Mode> },
+    #[serde(rename = "build.debug.permission")]
+    DebugPermission { call_id: String, decision: Decision },
 }
 
 #[derive(Deserialize)]
@@ -109,6 +114,14 @@ pub(super) enum ClientFrame {
         id: u64,
     },
     EndTurn(String),
+    DebugClient {
+        version: String,
+        mode: Option<Mode>,
+    },
+    DebugPermission {
+        call_id: String,
+        decision: Decision,
+    },
 }
 
 #[derive(Serialize)]
@@ -236,6 +249,17 @@ impl Wire {
                 ClientFrame::EndTurn(call_id)
             }
             ClientBody::EndTurn { .. } => return Err(Protocol),
+            ClientBody::DebugClient { version, mode } if version.len() <= 64 => {
+                ClientFrame::DebugClient { version, mode }
+            }
+            ClientBody::DebugPermission { call_id, decision }
+                if super::tools::call_id(&call_id) =>
+            {
+                ClientFrame::DebugPermission { call_id, decision }
+            }
+            ClientBody::DebugClient { .. } | ClientBody::DebugPermission { .. } => {
+                return Err(Protocol)
+            }
         };
         self.incoming = self.incoming.checked_add(1).ok_or(Protocol)?;
         Ok(frame)

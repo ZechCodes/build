@@ -215,9 +215,13 @@ async fn converse(
         tools,
         destination,
         legacy,
+        local_debug,
     }: Admitted,
 ) -> bool {
     let voice = &line.voice.service;
+    if local_debug && !voice.supports_debug() {
+        return line.end(&attempt, None).await;
+    }
     voice.refresh().await;
     if !line.is_live() {
         return false;
@@ -237,7 +241,7 @@ async fn converse(
         _ = line.voice.retired() => {}
         _ = line.codec.opening().closed() => {}
         _ = selection.invalidated() => {}
-        _ = voice.run_selected(&mut link, permit, tools, selection.clone(), || line.is_live()) => {}
+        _ = voice.run_selected_debug(&mut link, permit, tools, (selection.clone(), local_debug), || line.is_live()) => {}
     }
     let refused = link.refused;
     drop(link);

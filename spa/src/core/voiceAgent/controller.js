@@ -207,7 +207,7 @@ export function createVoiceController({ connect } = {}) {
 
   async function openSession(opening, existing) {
     try {
-      const session = connect({ ...callbacks(opening), providerDeviceId, takeover: existing,
+      const session = connect({ ...callbacks(opening), providerDeviceId, takeover: existing, voiceMode: snapshot.mode,
         signal: opening.lifetime.signal, destination: snapshot.destination });
       if (!opening.current()) { session.close(); return; }
       opening.session = session;

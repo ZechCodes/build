@@ -282,6 +282,25 @@ function assertPrivateContents(raw) {
   }
 }
 
+function assertKitToolArguments(events) {
+  const opened = events.findIndex((entry) => entry.event === "gate" && entry.open === true);
+  const closed = events.findIndex((entry, index) => index > opened && entry.event === "gate" && entry.open === false);
+  assert.ok(opened >= 0 && closed > opened, "the kit recorded Mute closing the open gate");
+  const proposals = events.filter((entry) => entry.event === "tool_call" && entry.name === "create_task");
+  const calls = proposals.map((proposal) => {
+    assert.equal(typeof proposal.call_id, "string");
+    assert.ok(events.indexOf(proposal) > closed, "the kit recorded the proposal after Mute");
+    const result = events.find((entry) => entry.event === "tool_result" && entry.name === proposal.name
+      && entry.turn === proposal.turn && entry.call_id === proposal.call_id);
+    assert.ok(result && events.indexOf(result) > events.indexOf(proposal), "the kit recorded an outcome for the exact proposal");
+    return { arguments: proposal.arguments, outcome: result.outcome };
+  });
+  assert.deepEqual(calls, [
+    { arguments: { title: dictatedTitle, body: dictatedBody }, outcome: "filed" },
+    { arguments: { title: projectName }, outcome: "declined" },
+  ], "the kit kept the exact safe arguments for each completed post-Mute call");
+}
+
 async function inspectAndEraseKitLogs(debugId) {
   const bridge = await joinedFamily(logPath);
   const provider = await joinedFamily(kitLogPath);
@@ -291,11 +310,12 @@ async function inspectAndEraseKitLogs(debugId) {
   assert.deepEqual(events.filter((entry) => entry.event === "heard").map(({ text }) => text), [heardWords],
     "the kit stored exactly one recognized request from before Mute");
   assert.ok(events.some((entry) => entry.event === "speech_sent" && entry.text === sentWords && entry.sent_samples > 0));
+  assertKitToolArguments(events);
   assertPrivateContents(bridge);
   assertPrivateContents(provider);
   for (const directory of [logDir, kitLogDir]) assert.equal((await stat(directory)).mode & 0o777, 0o700);
   for (const file of [logPath, kitLogPath]) assert.equal((await stat(file)).mode & 0o777, 0o600);
-  console.log("PASS the kit saved heard and sent text under the bridge's negotiated debug ID");
+  console.log("PASS the kit saved the exact safe arguments, heard text and sent text under the bridge's negotiated debug ID");
 
   const cli = (action, ...extras) => execFileSync(process.env.VOICE_DEBUG_PYTHON, ["-B", resolve(kit, "voice-kit"),
     "logs", action, "debuggable", "--folder", kitRoot, "--bridge-folder", bridgeState, ...extras], { timeout });

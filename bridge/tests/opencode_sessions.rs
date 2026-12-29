@@ -13,6 +13,7 @@ use axum::{
 };
 use project_bridge::{init_repo, Bridge, PATIENCE};
 use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -295,8 +296,6 @@ fn opencode_sessions_child() {
 }
 
 fn fresh_child_home() -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
     assert_eq!(home.canonicalize().unwrap(), home);
     assert!(home.starts_with("/tmp") || home.starts_with("/var/tmp"));
@@ -328,6 +327,7 @@ fn run_in_clean_home(scenario: &str) {
     }
     let root = tempfile::Builder::new()
         .prefix(ROOT_PREFIX)
+        .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(scratch)
         .unwrap();
     let home = root.path().canonicalize().unwrap();

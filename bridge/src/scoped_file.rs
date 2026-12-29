@@ -254,6 +254,46 @@ mod tests {
     }
 
     #[test]
+    fn replacement_refuses_git_aliases() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("nested/.git")).unwrap();
+        let config = root.path().join("nested/.git/config");
+        std::fs::write(&config, "original").unwrap();
+        for name in [
+            ".GIT",
+            ".GiT",
+            ".g\u{200c}it",
+            "\u{feff}.GiT\u{202e}",
+            ".g\u{0130}t",
+        ] {
+            let path = format!("nested/{name}/config");
+            let result = replace_text(root.path(), &path, &revision_hex(b"original"), b"new");
+            assert_eq!(std::fs::read(&config).unwrap(), b"original", "{path:?}");
+            assert_eq!(
+                result.unwrap_err(),
+                "refusing to edit git metadata",
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn replacement_checks_git_file_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join(".git");
+        std::fs::write(&marker, "original").unwrap();
+        std::fs::hard_link(&marker, root.path().join("alias")).unwrap();
+        for name in [".GiT", "alias"] {
+            let result = replace_text(root.path(), name, &revision_hex(b"original"), b"new");
+            assert_eq!(
+                result.unwrap_err(),
+                "refusing to edit git metadata",
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn replacement_refuses_git_metadata() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join(".git")).unwrap();

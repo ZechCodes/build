@@ -4,6 +4,7 @@
 
 import { taskAttentionById, attentionReasonLabel } from "./trackerAttentionModel.js";
 import { agentLabels, assignableAgents, projectName } from "./trackerAssignee.js";
+import { agentDisplayName } from "./agentName.js";
 import { actorName } from "./trackerLineWords.js";
 import { firstLine } from "./activityDigest.js";
 import { taskStatus, columnName, isFinished, isLaterItem } from "./trackerModel.js";
@@ -182,14 +183,58 @@ const activityReader = (activityByAgent, projectKey) => {
   };
 };
 
-/** Who holds a task, as its Assigned row says it: the name every other
- *  surface gives that agent, read off the cached task's own identities. */
-const holderOf = (task, reading) => {
-  const holder = task.assignee || task.deferred_assignment?.target;
-  const creatingNames = { new_workspace: "New workspace", new_agent: "New agent" };
-  return creatingNames[holder?.kind] ||
-    actorName(holder, { ...reading, identities: task.identities || {} }) || null;
-};
+// Keep names separate from their workspace. Either can itself contain " · ".
+function workspaceIdentities(groups) {
+  const identities = new Map();
+  for (const group of groups) {
+    if (group.kind === "project") continue;
+    group.agents.forEach((agent, index) => identities.set(agent.id, {
+      name: agent.name, ordinal: index + 1, workspace_name: group.name, provider: agent.provider,
+    }));
+  }
+  return identities;
+}
+
+const creatingNames = { new_workspace: "New workspace", new_agent: "New agent", new_project_agent: "New project worker" };
+
+function holderOf(task, holding, reading) {
+  const target = task.assignee || task.deferred_assignment?.target;
+  if (!["agent", "project_agent"].includes(target?.kind)) {
+    return { holder: creatingNames[target?.kind] || actorName(target, reading) };
+  }
+  return agentHolder(target, holding?.agent, { ...reading, identities: task.identities || {} });
+}
+
+function agentHolder(target, agent, reading) {
+  const id = agent?.id || target.agent_id;
+  const saved = target.identity || reading.identities[id];
+  const workspace = reading.workspaces.get(id);
+  const identity = workspace ? { ...workspace, ordinal: agent?.ordinal || workspace.ordinal, ...saved } : saved;
+  const actor = { ...target, agent_id: id, identity };
+  const holder = holderName(actor, agent, reading);
+  return { holder, actor, provider: agent?.provider };
+}
+
+function holderName(actor, agent, reading) {
+  if (actor.kind === "project_agent") return actorName(actor, reading);
+  if (agent?.working && agent.name) return agentDisplayName(agent);
+  if (actor.identity?.workspace_name) return agentDisplayName(actor.identity, 1);
+  return agent?.name || actorName(actor, reading);
+}
+
+// A second task for the same agent is not a second agent. Count only holders
+// actually drawn after filtering and sub-task roll-up.
+function qualifyNamesakes(entries) {
+  const ids = new Map();
+  for (const { actor, holder } of entries) {
+    if (!actor) continue;
+    if (!ids.has(holder)) ids.set(holder, new Set());
+    ids.get(holder).add(actor.agent_id);
+  }
+  for (const entry of entries) {
+    if (ids.get(entry.holder)?.size > 1) entry.workspaceName = entry.actor?.identity?.workspace_name;
+  }
+}
 
 /** Readiness-aware user-held tasks also stand in Active. Older tasks retain
  *  their assignment-only Needs-you placement. */
@@ -296,40 +341,33 @@ function dashboardRows(tasks, { feed, projectKey, detailById, askedOnly, reviewS
   return { rows, attentionById, later: laterEntries(selected, tasksById, detailById) };
 }
 
-function agentWorkingRow(row, holding, reading, activityOf) {
-  const id = holding.agent.id;
-  return {
-    ...row, working: true,
-    agentName: actorName({ kind: "agent", agent_id: id }, reading),
-    activity: activityOf(id),
-  };
-}
-
-function childActivityRow(row, holding, reading, activityOf, columns) {
-  const { task, group } = row.openChild;
-  const label = `Sub-task #${task.number}`;
-  if (hasLiveHolder(task, holding)) {
-    const { agentName, activity } = agentWorkingRow(row, holding, reading, activityOf);
-    const childWork = [label, agentName, "working now", activity].filter(Boolean).join(" · ");
-    return { ...row, working: true, childWork };
+function activitySource(row, attentionById) {
+  const { task, openChild } = row;
+  const group = ownActivityGroup(task, attentionById.get(task.id).holdingAgent);
+  if (openChild && (!group || ACTIVITY_GROUPS.indexOf(openChild.group) < ACTIVITY_GROUPS.indexOf(group))) {
+    return openChild;
   }
-  const holder = group === "assigned" || group === "blocked" ? holderOf(task, reading) : null;
-  const note = [label, holder && `With ${holder}`, columnName(columns, taskStatus(task))].filter(Boolean).join(" · ");
-  return group === "backlog" ? { ...row, columnName: note } : { ...row, working: group === "working", childWork: note };
+  return { task, group };
 }
 
 function activePlacement(row, attentionById, reading, activityOf, columns) {
-  const { task, openChild } = row;
-  const holding = attentionById.get(task.id).holdingAgent;
-  const group = ownActivityGroup(task, holding);
-  if (openChild && (!group || ACTIVITY_GROUPS.indexOf(openChild.group) < ACTIVITY_GROUPS.indexOf(group))) {
-    const childHolder = attentionById.get(openChild.task.id).holdingAgent;
-    return [openChild.group, childActivityRow(row, childHolder, reading, activityOf, columns)];
-  }
-  if (group === "working") return [group, agentWorkingRow(row, holding, reading, activityOf)];
+  const { task, group } = activitySource(row, attentionById);
   const column = columnName(columns, taskStatus(task));
-  return group === "backlog" ? [group, { ...row, columnName: column }]
-    : [group, { ...row, holder: holderOf(task, reading), columnName: column }];
+  if (group === "backlog") {
+    const label = task === row.task ? column : `Sub-task #${task.number} · ${column}`;
+    return [group, { ...row, columnName: label }];
+  }
+  const holding = attentionById.get(task.id).holdingAgent;
+  const entry = { ...row, ...holderOf(task, holding, reading) };
+  if (task !== row.task) entry.childNumber = task.number;
+  if (hasLiveHolder(task, holding)) {
+    return [group, { ...entry, working: true, state: "Working", activity: activityOf(holding.agent.id) }];
+  }
+  // An in-progress or review child can raise its parent to the Working
+  // group even if nobody is working now. Report only its known column.
+  if (group === "working") return [group, { ...entry, state: column }];
+  const state = group === "blocked" ? "Blocked" : "Assigned";
+  return [group, { ...entry, state, columnName: column }];
 }
 
 /** One stable priority pass uses cached readiness and child activity. */
@@ -345,6 +383,8 @@ function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
   const activeGroups = ACTIVE_GROUPS.map((id) => ({
     id, title: id[0].toUpperCase() + id.slice(1), entries: buckets[id],
   })).filter((group) => group.entries.length);
+  const active = activeGroups.flatMap(group => group.entries);
+  qualifyNamesakes(active);
   const { backlog } = buckets;
   const entriesById = new Map(backlog.map((entry) => [entry.task.id, entry]));
   // Older cached task lists retain their flat Backlog presentation.
@@ -352,7 +392,7 @@ function activeAndBacklog(rows, attentionById, reading, activityOf, columns) {
     ? taskReadinessGroups(backlog.map((entry) => entry.task)).map(({ id, title, tasks: held }) => ({
       id, title, entries: held.map((task) => entriesById.get(task.id)),
     })) : undefined;
-  return { active: activeGroups.flatMap((group) => group.entries), activeGroups, backlog, ...(backlogGroups ? { backlogGroups } : {}) };
+  return { active, activeGroups, backlog, ...(backlogGroups ? { backlogGroups } : {}) };
 }
 
 // Later links to the immediate parent, even when the dashboard rolls up
@@ -389,7 +429,7 @@ export function dashboardSections(tasks, options = {}) {
   } = options;
   const agentGroups = assignableAgents(feed, projectKey);
   const reading = {
-    agentGroups, agentLabels: agentLabels(agentGroups),
+    agentGroups, agentLabels: agentLabels(agentGroups), workspaces: workspaceIdentities(agentGroups),
     projectName: projectName(feed, projectKey),
   };
   const { rows, attentionById, later } = dashboardRows(tasks, { ...options, feed, projectKey, detailById, reading });

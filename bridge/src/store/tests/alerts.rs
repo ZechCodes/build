@@ -271,3 +271,83 @@ fn cleared() -> AlertEnding {
 fn withdrawn() -> AlertEnding {
     AlertEnding::Withdraw { reason: None }
 }
+
+fn admission_key(store: &Store, id: &str) -> Option<String> {
+    let before = store.alert_row_queries();
+    let key = store.alert_project_key(id).unwrap();
+    assert_eq!(
+        store.alert_row_queries(),
+        before,
+        "admission read an alert row"
+    );
+    key
+}
+
+#[test]
+fn alert_admission_tracks_commits_rollbacks_and_reopened_resolutions() {
+    let mut world = World::new();
+    world.agent("agent-2", None, AttentionLevel::Messages);
+    let alert = world.ask("agent-2");
+    let store = world.store.clone();
+    assert_eq!(admission_key(&store, &alert.id).as_deref(), Some(PROJECT));
+    let failed: Result<(), StoreError> = store.in_transaction(|tx| {
+        tx.execute("DELETE FROM alerts WHERE id=?1", [&alert.id])?;
+        Err(StoreError::Io(std::io::Error::other(
+            "rollback alert removal",
+        )))
+    });
+    assert!(failed.is_err());
+    world
+        .end(&alert, "op-1", &Actor::User, chosen(&["option-1"], None))
+        .unwrap();
+    assert_eq!(admission_key(&store, &alert.id).as_deref(), Some(PROJECT));
+    drop(store);
+    let world = world.reopened();
+    assert_eq!(
+        admission_key(&world.store, &alert.id).as_deref(),
+        Some(PROJECT)
+    );
+    assert_eq!(admission_key(&world.store, "unknown"), None);
+}
+
+#[test]
+fn alert_admission_forgets_a_deleted_tasks_alert() {
+    let world = World::new();
+    let task = world.task(Actor::User, AttentionLevel::Messages, LevelSetBy::User);
+    let alert = world.raise(on_task(&task, Actor::Build, ask()));
+    assert_eq!(
+        admission_key(&world.store, &alert.id).as_deref(),
+        Some(PROJECT)
+    );
+    world
+        .store
+        .delete_tracker_tasks_of_project(PROJECT, |_| Ok(()))
+        .unwrap();
+    assert!(world.store.load_alert(&alert.id).unwrap().is_none());
+    assert_eq!(admission_key(&world.store, &alert.id), None);
+}
+
+#[test]
+fn alert_admission_refuses_unreadable_ownership_without_falling_back_to_sql() {
+    let mut world = World::new();
+    world.agent("agent-2", None, AttentionLevel::Messages);
+    let alert = world.ask("agent-2");
+    world
+        .end(&alert, "op-1", &Actor::User, chosen(&["option-1"], None))
+        .unwrap();
+    world
+        .store
+        .in_transaction(|tx| {
+            tx.execute("UPDATE alerts SET context='{}' WHERE id=?1", [&alert.id])?;
+            Ok(())
+        })
+        .unwrap();
+    {
+        let store = &world.store;
+        let before = store.alert_row_queries();
+        assert!(store.alert_project_key(&alert.id).is_err());
+        assert_eq!(store.alert_row_queries(), before);
+    }
+    let world = world.reopened();
+    assert!(world.store.alert_project_key(&alert.id).is_err());
+}

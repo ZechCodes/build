@@ -4,6 +4,7 @@ use super::*;
 use crate::app::projects::ProjectSource;
 use crate::app::AppMutex;
 use crate::lifecycle::{CloneRepo, OpenRepo, WorktreeMutation};
+use crate::store::mutations::creation_error::{token_offset, CreationFailure};
 use std::path::{Path, PathBuf};
 
 pub(super) fn reserve(
@@ -12,6 +13,12 @@ pub(super) fn reserve(
     params: &Value,
     operation: &str,
 ) -> Result<Value, ApiError> {
+    if method == "environment.create" {
+        validate_clone_remotes(&params["sources"], "environment")?;
+        validate_clone_remotes(&params["project"]["added_sources"], "project")?;
+    } else {
+        validate_clone_remotes(&params["added_sources"], "project")?;
+    }
     let app = state.lock().unwrap();
     let parent = params["parent"]
         .as_str()
@@ -21,6 +28,8 @@ pub(super) fn reserve(
         .unwrap_or_else(|| app.projects_dir.clone());
     let root =
         crate::worktree::canonical_planned_path(&parent.join(format!("environment-{operation}")));
+    app.refuse_creation_recovery_path(&root)
+        .map_err(ApiError::unavailable)?;
     app.validate_secret_source(&root).map_err(|message| {
         source_refusal(
             message,
@@ -70,11 +79,60 @@ pub(super) fn reserve(
         .as_array_mut()
         .unwrap()
         .extend(additions.as_array().unwrap().iter().cloned());
+    let added_paths = additions
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|entry| entry["source"]["path"].as_str().map(Path::new));
+    for path in inherited
+        .iter()
+        .map(|source| source.path.as_path())
+        .chain(added_paths)
+    {
+        app.refuse_creation_recovery_path(path)
+            .map_err(ApiError::unavailable)?;
+    }
     // Planning never creates the parent. A failed attempt removes only ancestors
     // that were absent at admission, and only while they are still empty.
     evidence["source_parents"] = json!(missing_parents(&root));
     Ok(evidence)
 }
+fn validate_clone_remotes(sources: &Value, scope: &str) -> Result<(), ApiError> {
+    let has_credentials = sources
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|source| source["remote"].as_str())
+        .any(credential_bearing_url);
+    if has_credentials {
+        return Err(ApiError::InvalidParams {
+            message: "Use a clone URL without embedded credentials, a query, or a fragment.".into(),
+            details: Some(json!({"creation":source_details(scope)})),
+        });
+    }
+    Ok(())
+}
+
+fn credential_bearing_url(remote: &str) -> bool {
+    let decoded = percent_encoding::percent_decode_str(remote).decode_utf8_lossy();
+    if token_offset(&decoded).is_some() {
+        return true;
+    }
+    let Some((scheme, address)) = remote.trim().split_once("://") else {
+        return false;
+    };
+    if address.contains(['?', '#']) {
+        return true;
+    }
+    let authority = address.split('/').next().unwrap_or_default();
+    authority.rsplit_once('@').is_some_and(|(userinfo, _)| {
+        !matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "ssh" | "git+ssh" | "ssh+git"
+        ) || userinfo.contains([':', '@'])
+    })
+}
+
 fn source_details(scope: &str) -> Value {
     json!({"step":"sources","source_scope":scope})
 }
@@ -149,12 +207,13 @@ pub(super) fn prepare(
             retain_source_refusal(evidence, &record.method);
             // A cleanup failure must never turn a known source failure into a
             // later provisioning run. Freeze intent before attempting unwind.
-            evidence["source_failure"] = json!(error);
-            evidence["failure_intent"] = json!({"error":error});
+            let failure = CreationFailure::new(&error);
+            evidence["source_failure"] = json!(failure.error);
+            evidence["failure_intent"] = json!(failure);
             writer
                 .checkpoint_creation(PRINCIPAL, &record.operation_id, evidence.clone())
                 .map_err(|e| e.to_string())?;
-            rollback(state, writer, record, evidence, &error)?;
+            rollback(state, writer, record, evidence, &failure)?;
             return Err(error);
         }
     };
@@ -339,7 +398,7 @@ pub(super) fn rollback(
     writer: &StoreWriter,
     record: &MutationRecord,
     evidence: &mut Value,
-    error: &str,
+    failure: &CreationFailure,
 ) -> Result<(), String> {
     let root = PathBuf::from(
         evidence["source_root"]
@@ -359,7 +418,7 @@ pub(super) fn rollback(
         remove_owned_source_root(evidence, &root)?;
     }
     evidence["effect_state"] = json!("settled");
-    evidence["failure_intent"] = json!({"error":error});
+    evidence["failure_intent"] = json!(failure);
     writer
         .park_creation(
             PRINCIPAL,

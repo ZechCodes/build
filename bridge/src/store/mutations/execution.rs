@@ -1,4 +1,6 @@
+use super::creation_error::{sanitize_execution, sanitize_write_error};
 use super::*;
+use crate::api::writes::ConfirmationOutcome;
 
 pub(super) fn require(
     transaction: &Transaction<'_>,
@@ -27,8 +29,15 @@ fn validate_outcome(
     if state == "succeeded" && outcome.get("result").is_none() {
         return Err(invalid("successful outcome requires a result"));
     }
-    let typed: crate::api::writes::ConfirmationOutcome<Value> = serde_json::from_value(outcome)
+    let creation = super::creation::is_creation(&record.method);
+    if let Some(evidence) = outcome.get_mut("creation").filter(|_| creation) {
+        sanitize_execution(evidence);
+    }
+    let mut typed: ConfirmationOutcome<Value> = serde_json::from_value(outcome)
         .map_err(|error| invalid(&format!("invalid terminal outcome: {error}")))?;
+    if let (true, ConfirmationOutcome::Failed { error, .. }) = (creation, &mut typed) {
+        sanitize_write_error(error);
+    }
     let outcome = json!(typed);
     if outcome.to_string().len() > 256 * 1024 {
         return Err(invalid("result byte limit exceeded"));
@@ -42,6 +51,9 @@ pub(super) fn terminal(
     outcome: Value,
 ) -> Result<(), StoreError> {
     let outcome = validate_outcome(record, state, outcome)?;
+    if super::creation::is_creation(&record.method) {
+        sanitize_execution(&mut record.execution);
+    }
     record.state = state.into();
     record.revision += 1;
     record.outcome = Some(outcome);
@@ -109,7 +121,9 @@ impl StoreWriter {
     pub fn claim_mutation(&self, principal: &str, id: &str) -> Result<bool, StoreError> {
         let claimed=self.transaction(|transaction| {
             let mut record=require(transaction,principal,id)?;
-            if record.state!="accepted" {return Ok(false);}
+            if record.state != "accepted" || record.creation_recovery_refusal.is_some() {
+                return Ok(false);
+            }
             let (pending,failed)=predecessor_state(transaction,&record)?;
             if failed {
                 terminal(transaction,&mut record,"failed",json!({"effect":"unapplied","error":{"code":"dependency_failed","message":"A predecessor failed","retryable":false}}))?;
@@ -228,6 +242,19 @@ impl StoreWriter {
         self.wakeup.notify_waiters();
         Ok(recovery)
     }
+    /// Capture the active creation journal for fence publication at startup.
+    /// Store open already repaired the terminal outbox for every method.
+    pub(crate) fn recover_creation_mutations(&self) -> Result<MutationRecovery, StoreError> {
+        let recovery = self.transaction(|transaction| {
+            let mut recovery = MutationRecovery::default();
+            for record in super::creation::pending_creations(transaction)? {
+                recover_one(transaction, record, &mut recovery)?;
+            }
+            Ok(recovery)
+        })?;
+        self.wakeup.notify_waiters();
+        Ok(recovery)
+    }
     /// Record a verb-specific reconciliation after evidence proves the effect.
     /// Successful outcomes require canonical publication before this call.
     pub fn reconcile_mutation(
@@ -270,7 +297,7 @@ fn recover_one(
             record.state = "unknown".into();
             record.revision += 1;
             save(transaction, &record)?;
-            recovery.accepted.push(record);
+            recovery.unresolved.push(record);
         }
         "executing" if record.recovery_policy == "sql_only" => {
             record.state = "accepted".into();
@@ -288,6 +315,7 @@ fn recover_one(
             recovery.terminal.push(record);
         }
         "accepted" => recovery.accepted.push(record),
+        "unknown" | "reconciling" => recovery.unresolved.push(record),
         "committed" => recovery.committed.push(record),
         _ => {}
     }

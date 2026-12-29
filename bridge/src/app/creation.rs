@@ -15,12 +15,14 @@ mod agent;
 mod claims;
 mod environment;
 mod execution;
+mod recovery;
 mod rift_preflight;
 mod service;
 mod sources;
 pub(in crate::app) use execution::execute;
 #[cfg(test)]
 use execution::project_step;
+pub(in crate::app) use recovery::RecoveryDestination;
 pub(in crate::app) use service::{dispatch, start, CreationDispatches};
 #[cfg(test)]
 mod tests;
@@ -101,6 +103,9 @@ fn guard_archived_creation_record(app: &AppState, record: &MutationRecord) -> Re
     if matches!(record.state.as_str(), "succeeded" | "failed") {
         return Ok(());
     }
+    if record.creation_recovery_refusal.is_some() {
+        return Err(ApiError::unavailable(recovery::DESTINATION_REFUSAL));
+    }
     if let Some(id) = record.execution["project_key"]
         .as_str()
         .and_then(|key| app.project_id_for_archive_key(key))
@@ -153,6 +158,8 @@ struct CreationScope {
     project_key: Option<String>,
 }
 fn capture_scope(app: &AppState, method: &str, params: &Value) -> Result<CreationScope, ApiError> {
+    app.refuse_creation_recovery(method, params)
+        .map_err(ApiError::unavailable)?;
     if app.project_deletion_in_progress {
         return Err(ApiError::busy(super::rpc::PROJECT_DELETION_IN_PROGRESS));
     }
@@ -432,6 +439,7 @@ impl AppState {
     pub(in crate::app) fn release_deleted_creations(&mut self, records: &[MutationRecord]) {
         let state = self.self_handle.as_ref().and_then(std::sync::Weak::upgrade);
         for record in records {
+            self.creation_recovery_blocks.remove(&record.command_id);
             if let Some(state) = &state {
                 state.creation_dispatches.settle(&record.operation_id);
             }

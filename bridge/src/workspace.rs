@@ -412,6 +412,14 @@ impl WorkspaceRegistry {
         &self.root
     }
 
+    pub(crate) fn creation_directory(&self, project_id: &str) -> Result<PathBuf, String> {
+        Ok(self
+            .storage
+            .for_new_workspace(project_id)?
+            .path()
+            .join(project_id))
+    }
+
     /// The anchor of the storage root that owns `path`. A path no project
     /// location owns is judged against the primary root, which refuses it.
     pub fn storage_anchor_for(&self, path: &Path) -> crate::reclaim::containment::StorageAnchor {

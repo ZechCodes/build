@@ -1,4 +1,5 @@
 //! Creation checkpoints retain external evidence without publishing an outcome.
+use super::creation_error::sanitize_execution;
 use super::execution::{require, terminal};
 use super::*;
 
@@ -94,6 +95,28 @@ impl StoreWriter {
         pending_creations(&self.connection())
     }
 
+    /// Retain the evidence and fence so a later boot cannot retry this effect.
+    pub(crate) fn refuse_creation_recovery(
+        &self,
+        recovered: &MutationRecord,
+        reason: &'static str,
+    ) -> Result<(), StoreError> {
+        self.durable_transaction(|tx| {
+            let mut record = require(tx, &recovered.principal, &recovered.operation_id)?;
+            if !is_creation(&record.method)
+                || !nonterminal(&record)
+                || record.revision != recovered.revision
+            {
+                return Err(invalid("creation changed during recovery"));
+            }
+            record.creation_recovery_refusal = Some(reason.into());
+            record.revision += 1;
+            save(tx, &record)
+        })?;
+        self.wakeup.notify_waiters();
+        Ok(())
+    }
+
     /// Runs only inside the checked deletion transaction. Any intervening
     /// claim, checkpoint or new reservation invalidates the whole confirmation.
     pub(super) fn cancel_creations_for_deletion(
@@ -109,6 +132,11 @@ impl StoreWriter {
             ));
         }
         for record in current {
+            if record.state == "committed" {
+                return Err(invalid(
+                    "Project has a committed creation that needs recovery.",
+                ));
+            }
             let landed = record.method != "workspace.create"
                 || record.execution["effect_state"] == "started";
             let outcome = json!({
@@ -134,12 +162,13 @@ impl StoreWriter {
         principal: &str,
         id: &str,
         state: &str,
-        evidence: Value,
+        mut evidence: Value,
     ) -> Result<MutationRecord, StoreError> {
-        if !matches!(state, "executing" | "unknown" | "reconciling")
-            || !evidence.is_object()
-            || evidence.to_string().len() > 160 * 1024
-        {
+        if !matches!(state, "executing" | "unknown" | "reconciling") || !evidence.is_object() {
+            return Err(invalid("invalid creation checkpoint"));
+        }
+        sanitize_execution(&mut evidence);
+        if evidence.to_string().len() > 160 * 1024 {
             return Err(invalid("invalid creation checkpoint"));
         }
         // Checkpoints precede external filesystem/config effects. Flush their

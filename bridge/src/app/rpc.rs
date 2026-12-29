@@ -939,6 +939,11 @@ impl AppState {
     /// this mutex with no handler behind it, and both must record against one
     /// set of since-boot counters.
     pub fn handler(state: Arc<AppMutex>) -> FrameHandler {
+        Self::try_handler(state).expect("creation recovery must finish before building the handler")
+    }
+
+    /// Build the daemon's handler only after the creation recovery fences are restored.
+    pub fn try_handler(state: Arc<AppMutex>) -> Result<FrameHandler, String> {
         let (
             clock,
             peers,
@@ -978,74 +983,79 @@ impl AppState {
             )
         };
         state.install_session_leaves(leaves);
+        super::creation::start(&state)?;
         let control = super::session_control::SessionControl::start(control);
-        super::creation::start(&state);
         let ending = Arc::clone(&state);
         let cleanup_state = Arc::clone(&state);
-        FrameHandler::with_reply_work(clock, move |sender, frame, timer, after_reply| {
-            dispatch_frame(&state, &peers, sender, frame, timer, after_reply)
-        })
-        .with_secret_management(management)
-        .with_observation_reply_work(pool.clone(), move |frame, connection| {
-            observations.prepare_reply(frame, connection)
-        })
-        .with_sql_reads(pool, move |sender, frame, _timer, connection| {
-            if frame.payload["method"] == "secrets.inventory" {
-                inventory.call(&sender, frame, connection)
-            } else if matches!(
-                frame.payload["method"].as_str(),
-                Some("secrets.list" | "secrets.audit")
-            ) {
-                secret_reads.call(&sender, frame, connection)
-            } else if matches!(
-                frame.payload["method"].as_str(),
-                Some("writes.status" | "writes.subscribe")
-            ) {
-                mutations.call(sender, frame, connection)
-            } else {
-                let read = || {
-                    if frame.payload["method"] == "tasks.secretDetail" {
-                        return secret_reads.task_detail(&reads, &sender, frame, connection);
+        let handler =
+            FrameHandler::with_reply_work(clock, move |sender, frame, timer, after_reply| {
+                dispatch_frame(&state, &peers, sender, frame, timer, after_reply)
+            });
+        let handler = handler
+            .with_secret_management(management)
+            .with_observation_reply_work(pool.clone(), move |frame, connection| {
+                observations.prepare_reply(frame, connection)
+            })
+            .with_sql_reads(pool, move |sender, frame, _timer, connection| {
+                if frame.payload["method"] == "secrets.inventory" {
+                    inventory.call(&sender, frame, connection)
+                } else if matches!(
+                    frame.payload["method"].as_str(),
+                    Some("secrets.list" | "secrets.audit")
+                ) {
+                    secret_reads.call(&sender, frame, connection)
+                } else if matches!(
+                    frame.payload["method"].as_str(),
+                    Some("writes.status" | "writes.subscribe")
+                ) {
+                    mutations.call(sender, frame, connection)
+                } else {
+                    let read = || {
+                        if frame.payload["method"] == "tasks.secretDetail" {
+                            return secret_reads.task_detail(&reads, &sender, frame, connection);
+                        }
+                        reads.call_for_opening(
+                            frame,
+                            connection,
+                            &sender.opening().diagnostic_id().to_string(),
+                            sender.bridge_epoch(),
+                        )
+                    };
+                    #[cfg(test)]
+                    {
+                        _timer.sample_read_work(read)
                     }
-                    reads.call_for_opening(
-                        frame,
-                        connection,
-                        &sender.opening().diagnostic_id().to_string(),
-                        sender.bridge_epoch(),
-                    )
-                };
-                #[cfg(test)]
-                {
-                    _timer.sample_read_work(read)
+                    #[cfg(not(test))]
+                    {
+                        read()
+                    }
                 }
-                #[cfg(not(test))]
-                {
-                    read()
+            })
+            .with_snapshot_reads(move |frame| snapshots.call(frame))
+            .with_session_control(move |sender, frame, arrived| {
+                control.offer(sender, frame, arrived)
+            })
+            .with_greeting_reads(move |epoch| {
+                let mut greeting = greeting.clone();
+                greeting["bridge_epoch"] = json!(epoch);
+                greeting
+            })
+            .with_output_cleanup(move || {
+                let uploads = cleanup_state.lock().unwrap().prune_output_resources();
+                for upload in uploads {
+                    upload.dispose();
                 }
-            }
-        })
-        .with_snapshot_reads(move |frame| snapshots.call(frame))
-        .with_session_control(move |sender, frame, arrived| control.offer(sender, frame, arrived))
-        .with_greeting_reads(move |epoch| {
-            let mut greeting = greeting.clone();
-            greeting["bridge_epoch"] = json!(epoch);
-            greeting
-        })
-        .with_output_cleanup(move || {
-            let uploads = cleanup_state.lock().unwrap().prune_output_resources();
-            for upload in uploads {
-                upload.dispose();
-            }
-        })
-        .on_session_end(move |session_id| {
-            let removed = ending
-                .lock()
-                .unwrap()
-                .drop_ended_session_uploads(session_id);
-            for upload in removed {
-                upload.dispose();
-            }
-        })
+            })
+            .on_session_end(move |session_id| {
+                let removed = ending
+                    .lock()
+                    .unwrap()
+                    .drop_ended_session_uploads(session_id);
+                for upload in removed {
+                    upload.dispose();
+                }
+            });
+        Ok(handler)
     }
 
     pub(in crate::app) fn prune_output_resources(&mut self) -> Vec<super::fs::uploads::Upload> {

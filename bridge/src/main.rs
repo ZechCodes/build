@@ -873,7 +873,8 @@ async fn run_daemon(runtime: RuntimePaths, loaded: LoadedIdentity, app: AppState
         .shared();
     // Built now, over the shared app; spawned only after probation below.
     let webhook_service = device_webhooks.and_then(|device| device.service(app.clone()));
-    let handler = AppState::handler(app.clone());
+    let handler = AppState::try_handler(app.clone())
+        .unwrap_or_else(|error| exit_startup(format!("recover durable writes: {error}")));
     // Start all shared SQL workers before either relay or peer transport can
     // accept requests. Both read lanes reuse this handler's executor.
     handler

@@ -953,6 +953,7 @@ impl AppState {
     }
 
     pub(crate) fn workspace_create(&mut self, params: &Value) -> Result<VerbReply, String> {
+        self.refuse_creation_recovery("workspace.create", params)?;
         self.mark_device_lifecycle_dirty()?;
         let project_id = require_str(params, "project_id")?;
         self.refuse_pending_creation(&project_id)?;
@@ -974,6 +975,9 @@ impl AppState {
             .collect::<Vec<_>>();
         if sources.is_empty() {
             return Err("workspace.create: project has no sources".to_string());
+        }
+        for source in &sources {
+            self.refuse_creation_recovery_path(&source.path)?;
         }
         let secret_sources = self.workspace_secret_source_policy();
         secret_sources.sources(&sources)?;

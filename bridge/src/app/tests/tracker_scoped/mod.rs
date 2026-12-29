@@ -263,7 +263,7 @@ type CreationWorker = (
 fn start_creation_worker(state: &std::sync::Arc<crate::app::AppMutex>) -> CreationWorker {
     let (signal, swept) = std::sync::mpsc::channel();
     state.lock().unwrap().creation_sweep_witness = Some(signal);
-    crate::app::creation::start(state);
+    crate::app::creation::start(state).unwrap();
     swept
         .recv_timeout(std::time::Duration::from_secs(5))
         .expect("the first creation sweep finishes");

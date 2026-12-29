@@ -443,9 +443,12 @@ impl Worker<'_> {
         *self.shared.last_work.lock().unwrap() = Instant::now();
         let delivery_hint =
             event.kind == "session.inbox.delivered" && event.data["inboxID"] == input.id;
-        let manual_compaction_start =
-            event.kind == "session.compaction.started" && event.data["inputID"] == input.id;
-        if input.seen || manual_compaction_start {
+        let relevant = if event.kind == "session.compaction.started" && input.is_compaction() {
+            event.data["inputID"] == input.id
+        } else {
+            input.seen
+        };
+        if relevant {
             input.view.event(self.shared, &event);
         }
         // An execution outcome is a wake-up. Only a durable idle marker

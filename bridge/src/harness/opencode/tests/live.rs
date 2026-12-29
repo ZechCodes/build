@@ -234,7 +234,11 @@ async fn chat(
     Json(input): Json<Value>,
 ) -> ([(header::HeaderName, &'static str); 1], String) {
     let messages = input["messages"].as_array().unwrap();
-    let tool = messages.iter().rev().find(|item| item["role"] == "tool");
+    let tool = messages
+        .iter()
+        .rev()
+        .take_while(|item| item["role"] != "user")
+        .find(|item| item["role"] == "tool");
     let (delta, reason) = if let Some(tool) = tool {
         let result = tool["content"].to_string().to_lowercase();
         let _ = state.outcomes.send(Outcome {

@@ -11969,7 +11969,9 @@ message bounds its sticky `.thread-speaker` against the conversation panel.
 `agentActivity.js` samples that edge to identify the current speaker. When
 a continuation reaches it, the repeated name shares the body's grid cell
 and the existing buttons keep their place in the text flow as they pin.
-The activity layer and jump targets leave room for a pinned speaker.
+The activity layer and jump targets leave room for a pinned speaker. An
+open panel leaves none over a row with no speaker, such as a notice, and pins a
+continuation's name as soon as the row reaches the edge. `domPatch.js` keeps the pinned mark when a message repaints.
 
 Task chat uses `.task-entry-head` for the task description, comments,
 answers and action lists with a named actor. Its related tasks panel

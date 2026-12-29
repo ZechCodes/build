@@ -62,12 +62,16 @@ const menuTheReaderOpened = (live, name) => name === "hidden" && live.classList.
 /// whatever is repainted meanwhile.
 const copiedAMomentAgo = (live, name) => name === COPIED_ATTRIBUTE;
 
+/// The name standing over a long message is marked by the watcher that follows
+/// the scroll (agentActivity.js, taskChatRelations.js), which also unmarks it.
+const pinnedByTheScroll = (live, name) => name === "data-pinned";
+
 const shownByAMove = (live, name) => MOVED_PROPERTIES.includes(name) && live.hasAttribute("data-motion");
 
 /** What the render declares but the reader or a move has since changed. */
 const HELD_AGAINST_THE_RENDER = [menuTheReaderOpened, expansionTheReaderOwns, shownByAMove];
 /** What the render leaves out but something other than the render put there. */
-const HELD_WHEN_UNRENDERED = [foldTheReaderOpened, copiedAMomentAgo, expansionTheReaderOwns, shownByAMove];
+const HELD_WHEN_UNRENDERED = [foldTheReaderOpened, copiedAMomentAgo, pinnedByTheScroll, expansionTheReaderOwns, shownByAMove];
 const heldBy = (rules, live, name) => rules.some((rule) => rule(live, name));
 
 // eslint-disable-next-line complexity -- ratchet: patchAttributes is at 16, cap 10 — reduce it, then drop this line

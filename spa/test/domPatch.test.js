@@ -64,6 +64,14 @@ describe("patching a live tree to say what a rendered one says", () => {
   // A fold the render owns is the other half of that rule: a run of activity
   // draws its rows only while it is open, so a render that shut one has to be
   // able to take `open` back off — nobody else writes it.
+  it("leaves the name pinned over a long message pinned when the message repaints", () => {
+    const live = tree(`<div class="thread-speaker" data-pinned>Claude</div>`);
+    const speaker = live.firstElementChild;
+    patchElement(live, tree(`<div class="thread-speaker">Claude · 7:02 PM</div>`));
+    expect(speaker.textContent).toBe("Claude · 7:02 PM");
+    expect(speaker.hasAttribute("data-pinned")).toBe(true);
+  });
+
   it("shuts the fold whose renderer owns it", () => {
     const live = tree(`<details data-rendered-fold open><summary>a</summary></details>`);
     patchElement(live, tree(`<details data-rendered-fold><summary>a</summary></details>`));

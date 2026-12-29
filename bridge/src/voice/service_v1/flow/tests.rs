@@ -1071,24 +1071,35 @@ async fn a_late_stop_can_cut_an_older_turn_without_cutting_the_current_turn() {
 
 #[tokio::test]
 async fn a_dropped_announcement_preserves_a_gap_in_pending_input() {
-    announcement_with_pending_loss(false).await;
+    let (mut line, sound, call) = announcement_with_pending_loss().await;
+    line.input(&sound, 2880, Some(1160)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1161)).await;
+    request_call(&mut line, &call, 1, false, true).await;
+    line.stop().await;
 }
 
 #[tokio::test]
 async fn an_announcement_only_turn_is_unprompted_with_loss_in_a_separate_request() {
-    announcement_with_pending_loss(true).await;
+    let (mut line, _, call) = announcement_with_pending_loss().await;
+    line.gate(false, Some(1121)).await;
+    line.service_event(&json!({"type":"response.created","turn":1}))
+        .await;
+    assert!(line.app_next("build.turn").await["input_at"].is_null());
+    line.service_event(&call).await;
+    let proposal = line.app_next(call["type"].as_str().unwrap()).await;
+    assert_eq!(proposal["unprompted"], true);
+    assert_ne!(proposal["incomplete"], true);
+    line.stop().await;
 }
 
-async fn announcement_with_pending_loss(speak_update: bool) {
+async fn announcement_with_pending_loss() -> (Line, Value, Value) {
     let traces = Traces::load();
     let events = traces.events("reverse_results");
-    let [mut offer, mut update, _echo] =
-        <[Value; 3]>::try_from(traces.setup("tool_session")).unwrap();
-    offer["features"] = json!(["tools", "announcements"]);
-    update["features"] = offer["features"].clone();
-    let mut line = Line::with_options(offer["features"].clone(), app_definitions(&update)).await;
-    line.offer(&offer, &update).await;
-    line.echo(update).await;
+    let mut line = open_update_trace(&traces).await;
     line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
         .await;
     line.gate(true, Some(1000)).await;
@@ -1106,30 +1117,33 @@ async fn announcement_with_pending_loss(speak_update: bool) {
         "input_audio_buffer.append"
     );
 
-    line.app_event(json!({"kind":"conversation.item.create","item":{
-        "type":"message","role":"user","content":[{"type":"input_text","text":"Task 1 has an update"}]
-    }})).await;
+    send_update(&mut line).await;
+    (line, sound, events[3].clone())
+}
+
+async fn open_update_trace(traces: &Traces) -> Line {
+    let [mut offer, mut update, _echo] =
+        <[Value; 3]>::try_from(traces.setup("tool_session")).unwrap();
+    offer["features"] = json!(["tools", "announcements"]);
+    update["features"] = offer["features"].clone();
+    let mut line = Line::with_options(offer["features"].clone(), app_definitions(&update)).await;
+    line.offer(&offer, &update).await;
+    line.echo(update).await;
+    line
+}
+
+async fn send_update(line: &mut Line) {
+    let announcement = serde_json::from_str(
+        r#"{
+            "kind": "conversation.item.create",
+            "item": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "Task 1 has an update"}]
+            }
+        }"#,
+    )
+    .unwrap();
+    line.app_event(announcement).await;
     assert_eq!(line.service_next().await["type"], "announcement");
-
-    if speak_update {
-        line.gate(false, Some(1121)).await;
-        line.service_event(&json!({"type":"response.created","turn":1}))
-            .await;
-        assert!(line.app_next("build.turn").await["input_at"].is_null());
-        line.service_event(&events[3]).await;
-        let proposal = line.app_next(events[3]["type"].as_str().unwrap()).await;
-        assert_eq!(proposal["unprompted"], true);
-        assert_ne!(proposal["incomplete"], true);
-        line.stop().await;
-        return;
-    }
-
-    line.input(&sound, 2880, Some(1160)).await;
-    assert_eq!(
-        line.service_next().await["type"],
-        "input_audio_buffer.append"
-    );
-    line.gate(false, Some(1161)).await;
-    request_call(&mut line, &events[3], 1, false, true).await;
-    line.stop().await;
 }

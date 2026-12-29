@@ -1,5 +1,5 @@
 """The commands in SETUP.md, run as they stand there for a made-up user. Nothing is downloaded or built."""
-import json, os, re, signal, subprocess, sys, tempfile, time, unittest
+import json, os, re, signal, subprocess, sys, tempfile, time, tomllib, unittest
 from pathlib import Path
 
 NOTES = (Path(__file__).parent / "SETUP.md").read_text()
@@ -7,6 +7,10 @@ BLOCKS = re.findall(r"^```sh\n(.*?)^```$", NOTES, re.M | re.S)
 MODELS, SETTINGS = "models/build-voice", ".config/build-voice"
 SPEECH = ("nemotron-speech-streaming-en-0.6b.nemo", "english/model.safetensors", "english/tokenizer.json", "english/alba.safetensors")
 SERVER = """#!/usr/bin/bash
+if [[ " $* " == *" --host 127.0.0.1 "* ]]; then
+    printf '%s\n' "$@" > "$HOME/qwen-arguments"
+    exit 0
+fi
 while (( $# )); do [[ $1 == --host ]] && socket=$2; shift; done
 : > "$socket"; echo "up" >> "$HOME/server.log"
 exec sleep "${SERVES:-0}\""""
@@ -58,7 +62,39 @@ class TheCommands(unittest.TestCase):
             (self.home / name).parent.mkdir(parents=True, exist_ok=True)
             (self.home / name).write_text("mine")
 
-    def test_every_block_is_tried_here(self): self.assertEqual(sorted(BLOCKS), sorted(ALL))
+    def test_every_block_is_tried_here(self):
+        qwen = block("--alias qwen3-4b"), block("7485fe6f11af29433")
+        self.assertEqual(sorted(BLOCKS), sorted((*ALL, *qwen)))
+
+    def test_qwen_checks_the_supplied_gguf_before_cpu_launch(self):
+        verify = block("7485fe6f11af29433")
+        launch = block("--alias qwen3-4b")
+        self.works(FETCH)
+        self.works(BUILD)
+        self.assertNotEqual(self.run_in("bash", verify).returncode, 0)
+        weights = f"{MODELS}/Qwen3-4B-Q4_K_M.gguf"
+        self.mine(weights)
+        self.works(verify)
+        self.assertEqual(len((self.home / "curl.log").read_text().splitlines()), len(SPEECH))
+        self.works(launch)
+        args = (self.home / "qwen-arguments").read_text().splitlines()
+        expected = {"--model": str(self.home / weights), "--alias": "qwen3-4b",
+                    "--host": "127.0.0.1", "--port": "18742", "--ctx-size": "8192",
+                    "--parallel": "1", "--gpu-layers": "0",
+                    "--chat-template-kwargs": '{"enable_thinking":false}'}
+        for flag, value in expected.items():
+            self.assertEqual(args[args.index(flag) + 1], value)
+        self.assertIn("--offline", args)
+        self.assertIn("--log-disable", args)
+
+    def test_first_settings_use_the_qwen_alias_and_private_service_socket(self):
+        config = self.home / SETTINGS / "desk.toml"
+        self.works(EMPTY)
+        wanted = tomllib.loads(config.read_text())
+        self.assertEqual(wanted["chat"], {"base_url": "http://127.0.0.1:18742/v1", "model": "qwen3-4b"})
+        self.assertEqual(wanted["service"], {"name": "Desk voice"})
+        self.assertEqual(wanted["tts"]["voice"], "alba")
+        self.assertEqual(config.stat().st_mode & 0o777, 0o600)
 
     def test_read_export_and_erase_private_voice_logs(self):
         (Path(self.has["PATH"].split(os.pathsep)[0]) / "python3").symlink_to(sys.executable)

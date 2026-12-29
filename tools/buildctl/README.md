@@ -273,6 +273,24 @@ deploy reuses the staged bridge binary, rewrites the service without the
 setting and restarts it. Use the deployment procedure in `AGENTS.md` from a
 separate local or SSH terminal because this restarts the dev agent sessions.
 
+## Optional dev Pi RPC harness
+
+To offer Pi in the Linux dev app, create `~/.local/state/build-dev/pi.toml`
+as a mode `0600` file owned by the bridge service user. Set its only key,
+`binary`, to the absolute path of the installed native Linux ELF executable.
+Build requires stable Pi 1.x starting at 1.4.0. Pi uses its normal provider
+configuration.
+
+```toml
+binary = "/absolute/path/to/pi"
+```
+
+The next authorized dev `bridge deploy` applies the setting. Invalid settings
+stop the deployment before service changes. To withdraw Pi RPC, move `pi.toml`
+aside and deploy the current verified SHA again. The dev service is rewritten
+and restarted on a same-SHA deploy. Pi TUI remains available and OpenCode uses
+its own setting. Follow the bridge restart procedure in `AGENTS.md`.
+
 ## Prod to dev state cutover
 
 `buildctl migrate --from prod --to dev` is a reversible state migration. It

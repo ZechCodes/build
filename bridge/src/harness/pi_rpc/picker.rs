@@ -1,4 +1,4 @@
-//! Catalog discovery for the isolated Pi test route.
+//! Catalog discovery for the configured Pi RPC harness.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};

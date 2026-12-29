@@ -122,6 +122,7 @@ def management_lock(env):
     # Refuse invalid device settings before creating locks or state.
     env.http_settings()
     env.opencode_settings()
+    env.pi_settings()
     root = env.path(env.state_root)
     with migration_lock(root):
         with environment_lock(env, root):

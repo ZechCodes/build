@@ -111,7 +111,7 @@ impl PiBinary {
         let version = std::str::from_utf8(&text)
             .ok()
             .and_then(|value| semver::Version::parse(value.trim()).ok())
-            .filter(|version| version.major == 1 && version.minor >= 4 && version.pre.is_empty())
+            .filter(supports_version)
             .filter(|_| status.success())
             .ok_or(Error::Unsupported)?;
         Ok(Self { path, version })
@@ -156,8 +156,8 @@ impl PiBinary {
         options: &SpawnOptions,
         session: Option<identity::Session>,
     ) -> Result<PiRpc, Error> {
-        let offer_private_pi_rpc =
-            session.is_some() && super::pi_rpc_harness::PiRpcHarness::configured(context).is_some();
+        let offer_private_pi_rpc = session.is_some()
+            && super::pi_rpc_harness::PiRpcHarness::fixture_configured(context).is_some();
         let binding = mcp::Binding::for_spawn(context, options, offer_private_pi_rpc)?;
         let root = tempfile::Builder::new()
             .prefix("build-pi-rpc-")
@@ -339,13 +339,25 @@ fn configure_supervisor(command: &mut std::process::Command, cwd: &Path) {
         .env_remove("BUILD_PI_RPC_READY");
 }
 
-fn native_executable(path: &Path) -> Result<PathBuf, Error> {
+pub(super) fn native_executable(path: &Path) -> Result<PathBuf, Error> {
     if !path.is_absolute() {
         return Err(Error::Unavailable);
     }
     let path = path.canonicalize().map_err(|_| Error::Unavailable)?;
     super::child_process::check_native_elf(&path).map_err(|_| Error::Unavailable)?;
     Ok(path)
+}
+
+fn supports_version(version: &semver::Version) -> bool {
+    version.major == 1 && version.minor >= 4 && version.pre.is_empty()
+}
+
+pub(super) fn qualify_native(path: &Path) -> Result<PathBuf, Error> {
+    let binary = native_executable(path)?;
+    let home = tempfile::tempdir().map_err(|_| Error::Startup)?;
+    let version = super::installed::probe::pi_rpc_version(&binary, home.path());
+    version.filter(supports_version).ok_or(Error::Unsupported)?;
+    Ok(binary)
 }
 
 async fn probe_output(

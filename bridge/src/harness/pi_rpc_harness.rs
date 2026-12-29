@@ -1,4 +1,4 @@
-//! Build's headless Pi carrier, enabled only by the isolated test bridge.
+//! Build's headless Pi carrier for opted-in Linux dev bridges and isolated fixtures.
 
 use std::path::{Path, PathBuf};
 
@@ -38,28 +38,45 @@ impl PiRpcHarness {
 
     #[cfg(target_os = "linux")]
     pub(super) fn configured(context: &HarnessContext) -> Option<Self> {
-        if !cfg!(feature = "testing")
-            || std::env::var_os("BUILD_TEST_ENABLE_PI_RPC").is_none_or(|value| value != "1")
+        if context.channel != crate::config::Channel::Dev {
+            return None;
+        }
+        if test_route_requested() {
+            return Self::fixture_configured(context);
+        }
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        if !home.is_absolute() {
+            return None;
+        }
+        let binary = PathBuf::from(std::env::var_os("BRIDGE_PI_BIN")?);
+        let binary = super::pi_rpc::qualify_native(&binary).ok()?;
+        Some(Self {
+            binary: Some(binary),
+            home: Some(home),
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn fixture_configured(context: &HarnessContext) -> Option<Self> {
+        if !test_route_requested()
             || std::env::var_os("PI_OFFLINE").is_none_or(|value| value != "1")
             || context.channel != crate::config::Channel::Dev
         {
             return None;
         }
         let home = std::fs::canonicalize(std::env::var_os("HOME")?).ok()?;
+        let state = crate::config::canonicalize_state_path(&context.state_root).ok()?;
         if ![Path::new("/tmp"), Path::new("/var/tmp")]
             .iter()
             .any(|root| home != *root && home.starts_with(root))
             || !context.state_root.starts_with(&home)
+            || !state.starts_with(&home)
             || !pi_paths_within(&home)
         {
             return None;
         }
         let binary = PathBuf::from(std::env::var_os("BUILD_TEST_PI")?);
-        if !binary.is_absolute() {
-            return None;
-        }
-        let binary = binary.canonicalize().ok()?;
-        super::child_process::check_native_elf(&binary).ok()?;
+        let binary = super::pi_rpc::native_executable(&binary).ok()?;
         Some(Self {
             binary: Some(binary),
             home: Some(home),
@@ -70,6 +87,12 @@ impl PiRpcHarness {
     pub(super) fn discovery(&self) -> Option<(&Path, &Path)> {
         Some((self.binary.as_deref()?, self.home.as_deref()?))
     }
+}
+
+#[cfg(target_os = "linux")]
+fn test_route_requested() -> bool {
+    cfg!(feature = "testing")
+        && std::env::var_os("BUILD_TEST_ENABLE_PI_RPC").is_some_and(|value| value == "1")
 }
 
 #[cfg(target_os = "linux")]

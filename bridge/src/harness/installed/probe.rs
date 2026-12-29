@@ -92,6 +92,19 @@ pub(crate) fn opencode_version(binary: &str, home: &std::path::Path) -> Option<V
     version_in(&read_version_answer(&mut child).ok()?)
 }
 
+/// Test Pi's native version under an empty home with no provider environment.
+#[cfg(target_os = "linux")]
+pub(crate) fn pi_rpc_version(binary: &std::path::Path, home: &std::path::Path) -> Option<Version> {
+    let mut command = child::command(binary.to_str()?, &["--version"], false);
+    command
+        .env_clear()
+        .env("HOME", home)
+        .env("PI_OFFLINE", "1")
+        .current_dir(home);
+    let mut child = ProbeChild::spawn(command, PROBE_DEADLINE).ok()?;
+    Version::parse(read_version_answer(&mut child).ok()?.trim()).ok()
+}
+
 fn read_version_answer(child: &mut ProbeChild) -> std::io::Result<String> {
     let mut lines = Vec::new();
     while let Some(line) = child.next_line()? {

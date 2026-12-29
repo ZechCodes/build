@@ -4,11 +4,12 @@ from dataclasses import dataclass
 from pathlib import Path
 import json
 import re
+import sys
 import tomllib
 from urllib.parse import urlsplit
 
+from .harness_settings import load_harness_settings
 from .http_settings import load_http_settings
-from .opencode_settings import load_opencode_settings
 from .runtime import BuildctlError
 
 CHANNELS = {
@@ -89,13 +90,21 @@ class Environment:
         child.update(self.migration_roots())
         child.update(self.http_settings())
         child.update(self.opencode_settings())
+        child.update(self.pi_settings())
         return child
 
     def http_settings(self):
         return load_http_settings(self)
 
     def opencode_settings(self):
-        return load_opencode_settings(self)
+        return load_harness_settings(
+            self, filename="opencode.toml", name="OpenCode", variable="BRIDGE_OPENCODE_BIN"
+        )
+
+    def pi_settings(self):
+        if sys.platform != "linux":
+            return {}
+        return load_harness_settings(self, filename="pi.toml", name="Pi", variable="BRIDGE_PI_BIN")
 
     def migration_roots(self):
         manifest = self.path(self.state_root / "migration-roots.json")

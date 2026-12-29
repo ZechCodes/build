@@ -96,6 +96,14 @@ impl ServiceManager for Systemd {
                 format!("Environment={}\n", systemd_quote(&format!("{key}={value}")))
             })
             .collect::<String>();
+        // Remove a user-manager setting when buildctl supplied no Pi executable.
+        let unset_pi = if self.channel == Channel::Dev
+            && !config.env.iter().any(|(key, _)| key == "BRIDGE_PI_BIN")
+        {
+            "UnsetEnvironment=BRIDGE_PI_BIN\n"
+        } else {
+            ""
+        };
         format!(
             "[Unit]\n\
              Description=Build bridge (device daemon)\n\
@@ -107,7 +115,7 @@ impl ServiceManager for Systemd {
              RestartSec=5\n\
              TimeoutStopSec={stop_timeout}\n\
              CPUWeight=500\n\
-             {environment}\
+             {environment}{unset_pi}\
              StandardOutput=append:{stdout}\n\
              StandardError=append:{stderr}\n\
              \n\
@@ -177,6 +185,25 @@ mod tests {
 
     /// The Linux home every fixture in this module is built around.
     const HOME: &str = "/home/dev";
+
+    #[test]
+    fn dev_unit_only_inherits_pi_from_the_explicit_install_environment() {
+        let mut config = sample_config(HOME);
+        let dev = Systemd::for_channel(Channel::Dev);
+        assert!(dev
+            .render_unit(&config)
+            .contains("UnsetEnvironment=BRIDGE_PI_BIN\n"));
+        config
+            .env
+            .push(("BRIDGE_PI_BIN".into(), "/opt/native pi".into()));
+        let configured = dev.render_unit(&config);
+        assert!(configured.contains("Environment=\"BRIDGE_PI_BIN=/opt/native pi\"\n"));
+        assert!(!configured.contains("UnsetEnvironment=BRIDGE_PI_BIN"));
+        config.env.clear();
+        assert!(!Systemd::default()
+            .render_unit(&config)
+            .contains("BRIDGE_PI_BIN"));
+    }
 
     #[test]
     fn unit_path_is_the_users_systemd_dir() {

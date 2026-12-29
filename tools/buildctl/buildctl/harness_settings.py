@@ -1,4 +1,4 @@
-"""Load the dev device's explicit native OpenCode executable setting."""
+"""Load an explicitly selected native harness executable for a dev device."""
 
 import os
 from pathlib import Path
@@ -8,12 +8,13 @@ import tomllib
 from .runtime import BuildctlError
 
 
-def load_opencode_settings(env):
+def load_harness_settings(env, *, filename, name, variable):
     if env.channel != "dev":
         return {}
-    path = env.state_root / "opencode.toml"
+    path = env.state_root / filename
     try:
-        return read_opencode_settings(env.path(path))
+        binary = read_harness_binary(env.path(path))
+        return {variable: binary} if binary is not None else {}
     except BuildctlError as error:
         reason = str(error)
     except tomllib.TOMLDecodeError:
@@ -23,16 +24,16 @@ def load_opencode_settings(env):
     except (OSError, RuntimeError):
         reason = "cannot read configuration or inspect executable"
     raise BuildctlError(
-        f"invalid OpenCode configuration in {path}: {reason}; "
-        "fix it or move it aside to run without OpenCode"
+        f"invalid {name} configuration in {path}: {reason}; "
+        f"fix it or move it aside to run without {name}"
     ) from None
 
 
-def read_opencode_settings(path):
+def read_harness_binary(path):
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        return {}
+        return None
     with os.fdopen(descriptor, "rb") as stream:
         metadata = os.fstat(stream.fileno())
         if (
@@ -42,10 +43,10 @@ def read_opencode_settings(path):
         ):
             raise BuildctlError("configuration must be a regular mode 0600 file you own")
         raw = tomllib.load(stream)
-    return {"BRIDGE_OPENCODE_BIN": opencode_binary(raw)}
+    return executable_path(raw)
 
 
-def opencode_binary(raw):
+def executable_path(raw):
     if set(raw) != {"binary"}:
         raise BuildctlError("configuration must contain exactly one binary key")
     binary = raw["binary"]

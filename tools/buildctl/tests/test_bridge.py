@@ -72,7 +72,7 @@ class FakeRunner:
             code, stderr = self.runtime_failure
         elif args[-1] == "install-service":
             self.installed = Path(args[0])
-            assert {k for k in env if k.startswith("BRIDGE_")} - {"BRIDGE_OPENCODE_BIN"} == {
+            assert {k for k in env if k.startswith("BRIDGE_")} - {"BRIDGE_OPENCODE_BIN", "BRIDGE_PI_BIN"} == {
                 "BRIDGE_CHANNEL",
                 "BRIDGE_API_URL",
                 "BRIDGE_WEB_URL",
@@ -273,6 +273,72 @@ def test_same_sha_deploy_reinstalls_and_restarts_for_opencode_setting(setup, mon
         assert not any("cargo" in args for args, _, _ in runner.calls)
 
 
+def test_pi_setting_applies_on_redeploy_and_rollback_independently(setup, monkeypatch):
+    bridge, runner, env = setup
+    monkeypatch.setenv("BRIDGE_PI_BIN", "/inherited/pi")
+    bridge.deploy(A)
+    runner.sha = B
+    bridge.deploy(B)
+
+    def installed_harnesses():
+        return [
+            (variables.get("BRIDGE_PI_BIN"), variables.get("BRIDGE_OPENCODE_BIN"))
+            for args, _, variables in runner.calls
+            if args[-1] == "install-service"
+        ]
+
+    assert installed_harnesses() == [(None, None), (None, None)]
+    for name in ("pi", "opencode"):
+        binary = env.home / f"native {name}"
+        binary.touch(mode=0o700)
+        config = env.state_root / f"{name}.toml"
+        config.write_text(f"binary = {json.dumps(str(binary))}\n")
+        config.chmod(0o600)
+
+    pi = str(env.home / "native pi")
+    opencode = str(env.home / "native opencode")
+    runner.calls.clear()
+    assert bridge.deploy(B)["current"] == B
+    assert installed_harnesses() == [(pi, opencode)]
+    assert not any("cargo" in args for args, _, _ in runner.calls)
+    (env.state_root / "opencode.toml").unlink()
+    assert bridge.rollback()["current"] == A
+    assert installed_harnesses()[-1] == (pi, None)
+    (env.state_root / "pi.toml").unlink()
+    runner.sha = A
+    assert bridge.deploy(A)["current"] == A
+    assert installed_harnesses()[-1] == (None, None)
+
+
+def test_pi_config_rejects_symlink_and_unsafe_permissions(setup):
+    bridge, runner, env = setup
+    env.state_root.mkdir(parents=True)
+    config = env.state_root / "pi.toml"
+    target = env.home / "pi-settings"
+    target.write_text('binary = "/synthetic/pi"\n')
+    target.chmod(0o600)
+    config.symlink_to(target)
+    with pytest.raises(BuildctlError, match="uses a symlink"):
+        bridge.deploy(A)
+    config.unlink()
+    config.write_bytes(target.read_bytes())
+    config.chmod(0o644)
+    with pytest.raises(BuildctlError, match="regular mode 0600"):
+        bridge.deploy(A)
+    assert runner.calls == []
+
+
+def test_pi_config_is_linux_dev_only(tmp_path, monkeypatch):
+    registry = load_registry(REGISTRY, tmp_path)
+    for channel in ("dev", "prod"):
+        state = registry[channel].state_root
+        state.mkdir(parents=True)
+        (state / "pi.toml").write_text("malformed file")
+    assert registry["prod"].pi_settings() == {}
+    monkeypatch.setattr("sys.platform", "darwin")
+    assert registry["dev"].pi_settings() == {}
+
+
 @pytest.mark.parametrize(
     ("content", "reason"),
     [
@@ -284,17 +350,18 @@ def test_same_sha_deploy_reinstalls_and_restarts_for_opencode_setting(setup, mon
         ('binary = "/native/opencode"\nother = true', "exactly one binary key"),
     ],
 )
-def test_malformed_opencode_setting_refuses_before_touching_the_bridge(setup, content, reason):
+@pytest.mark.parametrize("harness", ["opencode", "pi"])
+def test_malformed_harness_setting_refuses_before_touching_the_bridge(setup, harness, content, reason):
     bridge, runner, env = setup
     env.state_root.mkdir(parents=True)
-    config = env.state_root / "opencode.toml"
+    config = env.state_root / f"{harness}.toml"
     config.write_text(content)
     config.chmod(0o600)
 
     with pytest.raises(BuildctlError, match=reason) as caught:
         bridge.deploy(A)
 
-    assert "opencode.toml" in str(caught.value)
+    assert f"{harness}.toml" in str(caught.value)
     assert "/not-installed/private-example" not in str(caught.value)
     assert runner.calls == []
     assert list(env.state_root.iterdir()) == [config]

@@ -50,6 +50,16 @@ const CONFIRM_NOTICE: &str = "Pi requested confirmation in an extension";
 #[test]
 #[ignore = "requires BUILD_TEST_PI pointing to a native Pi 1.x executable"]
 fn native_pi_exercises_build_sessions_in_isolation() {
+    run_in_clean_home("fixture");
+}
+
+#[test]
+#[ignore = "requires BUILD_TEST_PI pointing to a native Pi 1.x executable"]
+fn dev_pi_setting_offers_pi_and_removal_withdraws_it() {
+    run_in_clean_home("dev-setting");
+}
+
+fn run_in_clean_home(scenario: &str) {
     let native =
         std::fs::canonicalize(std::env::var_os("BUILD_TEST_PI").expect("native Pi path")).unwrap();
     let root = tempfile::Builder::new()
@@ -67,7 +77,7 @@ fn native_pi_exercises_build_sessions_in_isolation() {
             "--nocapture",
         ])
         .env_clear()
-        .env(CHILD, "1")
+        .env(CHILD, scenario)
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
         .env("TMPDIR", &home)
@@ -78,7 +88,6 @@ fn native_pi_exercises_build_sessions_in_isolation() {
         .env("XDG_STATE_HOME", home.join("state"))
         .env("PI_OFFLINE", "1")
         .env("PI_TELEMETRY_DISABLED", "1")
-        .env("BUILD_TEST_ENABLE_PI_RPC", "1")
         .env("BUILD_TEST_PI", native);
     if let Some(binary) = std::env::var_os("BUILD_TEST_BRIDGE_BIN") {
         child.env("BUILD_TEST_BRIDGE_BIN", binary);
@@ -92,14 +101,14 @@ fn native_pi_exercises_build_sessions_in_isolation() {
 #[test]
 #[ignore = "private fixture child"]
 fn native_pi_sessions_child() {
-    if std::env::var_os(CHILD).is_none() {
+    let Ok(scenario) = std::env::var(CHILD) else {
         return;
-    }
+    };
     let root = fresh_child_home();
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let native = std::env::var_os("BUILD_TEST_PI").unwrap();
-    std::os::unix::fs::symlink(native, bin.join("pi")).unwrap();
+    std::os::unix::fs::symlink(&native, bin.join("pi")).unwrap();
     std::env::set_var(
         "PATH",
         std::env::join_paths([bin.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap(),
@@ -107,7 +116,14 @@ fn native_pi_sessions_child() {
     let exe = std::env::var_os("BUILD_TEST_BRIDGE_BIN")
         .map(PathBuf::from)
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
-    native_sessions(&root, &exe);
+    match scenario.as_str() {
+        "fixture" => {
+            std::env::set_var("BUILD_TEST_ENABLE_PI_RPC", "1");
+            native_sessions(&root, &exe);
+        }
+        "dev-setting" => dev_setting(&root, &exe, Path::new(&native)),
+        _ => panic!("unknown Pi session fixture"),
+    }
 }
 
 fn fresh_child_home() -> PathBuf {
@@ -129,6 +145,77 @@ fn fresh_child_home() -> PathBuf {
         "fixture home must be fresh"
     );
     home
+}
+
+fn dev_setting(root: &Path, exe: &Path, native: &Path) {
+    let provider = Provider::start();
+    let repo = init_repo(root);
+    configure(root, &repo, &provider.address);
+    let outside = tempfile::tempdir_in("/var/tmp").unwrap();
+    assert_fixture_rejects_external_home(root, exe, outside.path());
+    assert_invalid_dev_executable_is_hidden(root, exe);
+
+    std::env::set_var("BRIDGE_PI_BIN", native);
+    assert_hidden_in_production(root, exe, &repo);
+    let bridge = Bridge::boot_native(root, exe.to_path_buf());
+    wait_catalog(&bridge);
+    let project = bridge.ok(
+        "project.create",
+        json!({"name":"Dev Pi setting","sources":[{"path":repo}]}),
+    );
+    let owner = bridge.ensure(project["project_id"].as_str().unwrap());
+    let agent = add(
+        &bridge,
+        &owner,
+        "Dev Pi",
+        "pi_rpc",
+        Some(MODEL),
+        Some("low"),
+    );
+    let legacy = add(&bridge, &owner, "Pi TUI", "pi", None, None);
+    assert_eq!(digest(&bridge, &owner, &agent)["has_terminal"], false);
+    prompt_replied(&bridge, &owner, &agent, "op-dev-pi-fixture", FIRST);
+    wait_idle(&bridge, &owner, &agent, MODEL, "low");
+    assert_eq!(provider.count(FIRST), 1);
+    shutdown_bridge(bridge, root);
+
+    std::env::remove_var("BRIDGE_PI_BIN");
+    let bridge = Bridge::boot_native(root, exe.to_path_buf());
+    assert_pi_hidden(&bridge);
+    assert_eq!(digest(&bridge, &owner, &agent)["provider"], "pi_rpc");
+    assert_saved_tui_can_start(&bridge, &provider, &owner, &legacy);
+    shutdown_bridge(bridge, root);
+}
+
+fn assert_fixture_rejects_external_home(root: &Path, exe: &Path, outside: &Path) {
+    std::env::set_var("BUILD_TEST_ENABLE_PI_RPC", "1");
+    std::env::set_var("PI_CODING_AGENT_DIR", outside);
+    let bridge = Bridge::boot_native(root, exe.to_path_buf());
+    assert_pi_hidden(&bridge);
+    shutdown_bridge(bridge, root);
+    std::env::set_var("PI_CODING_AGENT_DIR", root.join("pi"));
+    std::env::remove_var("BUILD_TEST_ENABLE_PI_RPC");
+}
+
+fn assert_invalid_dev_executable_is_hidden(root: &Path, exe: &Path) {
+    let script = root.join("pi-wrapper");
+    std::fs::write(&script, "#!/bin/sh\ntouch \"$HOME/wrapper-ran\"\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for binary in [script.as_path(), Path::new("/usr/bin/true")] {
+        std::env::set_var("BRIDGE_PI_BIN", binary);
+        let bridge = Bridge::boot_native(root, exe.to_path_buf());
+        assert_pi_hidden(&bridge);
+        shutdown_bridge(bridge, root);
+    }
+    assert!(!root.join("wrapper-ran").exists());
+}
+
+fn assert_pi_hidden(bridge: &Bridge) {
+    let offers = bridge.ok("models.list", json!({"include_dynamic":true}));
+    assert!(
+        !offers.to_string().contains("pi_rpc"),
+        "Pi RPC leaked into the catalog"
+    );
 }
 
 fn native_sessions(root: &Path, exe: &Path) {
@@ -283,11 +370,7 @@ fn assert_hidden_in_production(root: &Path, exe: &Path, repo: &Path) {
     let state = root.join("prod");
     std::fs::create_dir(&state).unwrap();
     let bridge = Bridge::boot_native_for_channel(&state, exe.to_path_buf(), Channel::Prod);
-    let offers = bridge.ok("models.list", json!({"include_dynamic":true}));
-    assert!(
-        !offers.to_string().contains("pi_rpc"),
-        "Pi RPC leaked into production catalog"
-    );
+    assert_pi_hidden(&bridge);
     let project = bridge.ok(
         "project.create",
         json!({"name":"Production control","sources":[{"path":repo}]}),

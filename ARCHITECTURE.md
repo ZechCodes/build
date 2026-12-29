@@ -7379,7 +7379,7 @@ agent selections retain their harness identity. An OpenCode session refuses
 to start while the harness is unavailable.
 Changing the device default applies to new work. A role selects the first
 declared model that the device catalog can confirm. Both HTTP and MCP use the
-completeness-aware offer. Pi RPC stays hidden during this rollout.
+completeness-aware offer. The Pi RPC opt-in is independent.
 
 #### Private OpenCode transport (#2061)
 
@@ -7512,13 +7512,21 @@ native result. The RPC setters keep global defaults intact.
 
 #### Private Pi RPC sessions (#2067)
 
-Build registers `pi_rpc` as Pi alongside `pi` as Pi TUI. Only the Linux
-test bridge can offer Pi RPC. The local fixture opts in with the `testing`
+Build registers `pi_rpc` as Pi alongside `pi` as Pi TUI. On Linux dev,
+`buildctl` reads the absolute `binary` path in `pi.toml` under the dev state
+root and passes it as `BRIDGE_PI_BIN` to the installed service (#2141). The
+bridge checks the native ELF and requires stable Pi 1.x starting at 1.4.0.
+The version check uses an empty temporary home. The catalog and sessions use
+Pi's normal provider configuration. Removing the file and deploying the same
+verified SHA withdraws Pi RPC from the device after restart. OpenCode uses its
+own opt-in.
+
+The Linux test bridge can offer Pi RPC. The local fixture opts in with the `testing`
 feature, `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute
 `BUILD_TEST_PI` executable and a temporary home containing the bridge state.
 It uses the Dev channel configuration with isolated state and services. The
-production binaries cannot enable this route with environment variables.
-Only the isolated Pi session's scoped MCP server adds `pi_rpc` to the two
+production channel offers neither Pi RPC route. Only the isolated Pi
+session's scoped MCP server adds `pi_rpc` to the two
 agent creation schemas. A child created through those tools is a Build
 roster agent with a `created_by` link. Pi's supported RPC stream describes
 the current session and its tool calls, so it supplies no native child rows.

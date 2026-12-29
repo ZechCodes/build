@@ -130,6 +130,12 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.path.exists())
 
     async def test_pre_mute_request_safe_arguments_outcomes_and_late_zero_cut(self):
+        await self.check_pre_mute_reply(final_before_release=True)
+
+    async def test_clean_release_flush_keeps_output_without_the_heard_text(self):
+        await self.check_pre_mute_reply(final_before_release=False)
+
+    async def check_pre_mute_reply(self, *, final_before_release):
         released = asyncio.Event()
 
         class AfterMute(Script):
@@ -141,13 +147,18 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         tool = {**TOOL, "parameters": {**TOOL["parameters"], "properties": {
             "title": {"type": "string"}, "body": {"type": "string"},
         }}}
-        listener = await self.start(AfterMute([(HEARD, True)], OPERATIONS))
+        script = AfterMute([(HEARD, final_before_release)], OPERATIONS)
+        listener = await self.start(script)
         ws = await listener.connect([tool], features=["local_debug"], debug_id=SESSION)
         await send(ws, "input.gate", open=True)
         await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
-        self.assertEqual((await receive(ws))["type"], "response.created")
+        if final_before_release:
+            self.assertEqual((await receive(ws))["type"], "response.created")
         await send(ws, "input.gate", open=False)
+        if not final_before_release:
+            self.assertEqual((await receive(ws))["type"], "response.created")
         await read_until(self.path, lambda rows: any(r.get("open") is False for r in rows))
+        script.listener("Late muted callback marker", True)
         released.set()
         for offset, status in enumerate(("filed", "declined"), 1):
             call = await receive(ws)
@@ -165,7 +176,8 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         await send(ws, "conversation.item.truncate", turn=response["turn"], played_samples=0)
         rows = await read_until(self.path, lambda rows: any(r["event"] == "speech_cut" for r in rows))
         self.assertEqual({r["session_id"] for r in rows}, {SESSION})
-        self.assertEqual([r["text"] for r in rows if r["event"] == "heard"], [HEARD])
+        self.assertEqual([r["text"] for r in rows if r["event"] == "heard"],
+                         [HEARD] if final_before_release else [])
         self.assertEqual([r["arguments"] for r in rows if r["event"] == "tool_call"], [
             {"title": TITLE, "body": BODY}, {"title": "Inspect the garden"},
         ])
@@ -176,6 +188,7 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((cut["played_samples"], cut.get("text")), (0, None))
         self.assertNotIn("RAWRESULTMARKER", self.path.read_text())
         self.assertNotIn("authcanaryibis", self.path.read_text())
+        self.assertNotIn("Late muted callback marker", self.path.read_text())
 
     async def test_mute_flush_and_damaged_input_do_not_save_words(self):
         script = Script([("mutespanmarker", False), ("gapspanmarker", False)], ["-"])

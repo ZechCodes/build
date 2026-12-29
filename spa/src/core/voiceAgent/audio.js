@@ -7,7 +7,8 @@ import { createSpeechStart } from "./speechStart.js";
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
-const CAPTURE_MAX_AGE = 0.12;
+// As late as a bridge takes sound (`LATE_BY_MS`).
+export const CAPTURE_MAX_AGE = 0.4;
 // A microphone delivers sound late, so what arrives first after an unmute can be
 // from the mute. This covers one that is 300 ms late, with room for a busy
 // computer. No browser says how late a Bluetooth headset is, so it is for all.

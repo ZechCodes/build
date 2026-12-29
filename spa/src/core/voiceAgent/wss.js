@@ -1,4 +1,5 @@
 import { VOICE_PROTOCOL } from "./descriptor.js";
+import { CAPTURE_MAX_AGE } from "./audio.js";
 import { createAnnouncement } from "./announcement.js";
 import { createPageTimer } from "./pageTimer.js";
 import { createToolFrames, toolFrame } from "./toolFrames.js";
@@ -17,6 +18,8 @@ const SEND_STALL_MS = { untimed: 1000, timed: 8000 };
 // Without a clock the page can't tell the bridge that sound is missing, so the
 // model would take two halves for one sentence.
 const LONGEST_UNTOLD_GAP_MS = 1500;
+// Nor does it take more than three blocks at once.
+const UNTOLD_MAX_AGE = 0.12;
 const DROPPED_MEDIA = Symbol("dropped voice input");
 // Two seconds more, because the last greeting may have come just before a stall.
 const LEASE_MS = { untimed: 6000, timed: 10_000 };
@@ -69,6 +72,8 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
   let inputAt = null;
   // Speech that was under way as the microphone opened, until the bridge is told.
   let missedStart = 0;
+  // Sound that the connection has no room for yet, oldest first.
+  const waiting = [];
   let clockId = 0;
   let rendered = { turn: 0, end: 0 };
   let serverRetiredTurn = 0;
@@ -93,12 +98,38 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
   }
 
   /** How much sound to report as lost before this block. */
-  function leftOut({ end, missed = 0 }) {
-    missedStart += Math.round(missed * SAMPLE_RATE);
-    inputEnd ??= end - BLOCK_SECONDS;
+  function leftOut({ end }) {
     const samples = Math.round((end - inputEnd) * SAMPLE_RATE) - BLOCK_SAMPLES;
     // Blocks end on the audio graph's own steps, up to 6 ms apart.
     return missedStart + (samples < BLOCK_SAMPLES / 2 ? 0 : samples);
+  }
+
+  function take(pcm, current, recorded) {
+    if (clock) {
+      missedStart += Math.round((recorded.missed ?? 0) * SAMPLE_RATE);
+      inputEnd ??= recorded.end - BLOCK_SECONDS;
+    }
+    waiting.push({ pcm, current, recorded });
+  }
+
+  const isTooOld = (recorded) => pageTime() - recorded?.at > (clock ? CAPTURE_MAX_AGE : UNTOLD_MAX_AGE) * 1000;
+
+  /** True once the connection has some of it, null when it has room for none, and false when voice can't go on. */
+  function sendWaiting(send) {
+    let result = null;
+    while (waiting.length) {
+      const [{ pcm, current, recorded }] = waiting;
+      if (current() && !isTooOld(recorded)) {
+        const start = inputNext + (clock ? leftOut(recorded) : 0);
+        const handedOff = send(soundFrame(pcm, start, recorded), current);
+        if (handedOff === DROPPED_MEDIA) break;
+        if (!handedOff) return false;
+        countSent(start, recorded);
+        result = true;
+      }
+      waiting.shift();
+    }
+    return result;
   }
 
   function countSent(start, recorded) {
@@ -187,21 +218,23 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       if (!Object.hasOwn(receive, frame.kind)) badFrame();
       receive[frame.kind](frame, send);
     },
-    /** True once the socket has the sound, null when it was left out, and false when voice can't go on. */
+    /** True once the socket has sound, null when it has none of this yet, and false when voice can't go on. */
     sendAudio(pcm, send, current, recorded) {
       if (controls && inputOpen !== true || !current()) return null;
       if (!(pcm instanceof Uint8Array) || pcm.length !== BLOCK_SAMPLES * 2) return finish("protocol");
+      if (!clock && isTooOld(recorded)) return null;
       if (followsLongUntoldGap(recorded)) return false;
-      const start = inputNext + (clock ? leftOut(recorded) : 0);
-      const handedOff = send(soundFrame(pcm, start, recorded), current);
-      if (handedOff === true) countSent(start, recorded);
-      return handedOff === DROPPED_MEDIA ? null : handedOff;
+      take(pcm, current, recorded);
+      const result = sendWaiting(send);
+      if (!clock) waiting.length = 0;
+      return result;
     },
     /** An open microphone's sound starts after `wait` seconds. Only the page knows
      * whether anyone spoke in them, and says so with the sound. */
     setInputGate(open, wait, send) {
       if (!controls || inputOpen === open) return true;
       inputOpen = open;
+      waiting.length = 0;
       inputEnd = null;
       missedStart = 0;
       const at = pageTime() + Math.round(wait * 1000);

@@ -334,7 +334,7 @@ it("drops expired capture without sending it or ending a briefly delayed session
   const onFailure = vi.fn();
   await start({ onCapture, onFailure }).ready;
   audio.startCapture();
-  const expired = captured({ capturedAt: 0.8 });
+  const expired = captured({ capturedAt: 0.59 });
   expect(captureNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "recycle", buffer: expired }, [expired]);
   expect(onCapture).not.toHaveBeenCalled();
   expect(onFailure).not.toHaveBeenCalled();
@@ -359,12 +359,19 @@ describe("while the page is busy", () => {
     FakeContext.instance.currentTime += ms / 1000;
   }
 
-  it.each([500, 1500, 3000, 6000])("drops the sound of %i ms and goes on", (ms) => {
+  it("keeps the sound of 400 ms, in order", () => {
+    blockPage(400);
+    const ends = Array.from({ length: 11 }, (_, block) => 1.0001 + block * 0.04);
+    for (const capturedAt of ends) captured({ capturedAt });
+    expect(onCapture.mock.calls.map(([, , { end }]) => end)).toEqual(ends);
+    expect(onCapture.mock.calls[0][2].at).toBeCloseTo(performance.now() - 399.9);
+  });
+
+  it.each([600, 1500, 3000, 6000])("drops what is older than 400 ms after %i ms and goes on", (ms) => {
     captured();
     onCapture.mockClear();
     blockPage(ms);
-    // The recorder had room for three blocks. They come once the page is free, too late.
-    for (const capturedAt of [1.04, 1.08, 1.12]) captured({ capturedAt });
+    for (const capturedAt of [1.04, 1.12, 1 + ms / 1000 - 0.41]) captured({ capturedAt });
     expect(onCapture).not.toHaveBeenCalled();
     const end = 1 + ms / 1000 - 0.03;
     captured({ capturedAt: end });

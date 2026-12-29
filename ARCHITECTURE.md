@@ -2316,13 +2316,13 @@ or save speech. Hosted TLS terminates at Cloudflare, which can read the audio.
 Processes under the bridge’s OS account can reach the raw provider port, so
 the proof is limited to the verified lab runtime.
 
-The capture worklet has three 40 ms transfer buffers. It drops samples when the
-pool is exhausted, and the browser discards capture older than 120 ms. The
+The capture worklet has 25 transfer buffers of 40 ms. It drops samples when the
+pool is exhausted, and the browser discards capture older than 400 ms. The
 bridge allows 26 arriving blocks/s with a 200-block burst, for what a stalled
 connection delivers at once, but forwards at most 25.25 blocks/s with a 12-block
 burst. Dropped input advances validated wire positions without adding a provider
 queue. The forwarding rate accommodates a capture clock 0.1% fast. Browser WSS
-buffering allows 12 KiB of media and 1 KiB of control headroom.
+buffering allows 12 KiB, of which media may use 10 KiB, about three blocks.
 
 **Late speech (#2002).** Voice goes on after the connection stalls, and speech
 that was held up is dropped, not heard late. `voice.clock.v1` offers this, and a
@@ -2410,13 +2410,21 @@ stops at the first gap. One second without playback progress while audio is
 queued ends voice.
 
 **A busy page (#2027).** A page that redraws a lot can't take the microphone's
-sound for a while. The recorder worklet has three blocks. When the page holds all
-of them it drops sound at the source, for as long as it takes, and starts again
-with the first block that comes back. The page drops blocks older than 120 ms, so
-nothing is sent late. The next block's `start` leaves out what is missing, so the
+sound for a while. The recorder worklet has 25 blocks, one second, because opening
+a project can keep the page busy for longer than the three it had before (#2086).
+When the page holds all of them the worklet drops sound at the source, for as long
+as it takes, and starts again with the first block that comes back.
+
+The page sends blocks up to 400 ms old, which is as late as the bridge takes them.
+What a busy page gets at once is more than the connection may buffer, so the rest
+waits in the page and goes out in order as new blocks come. Closing the microphone
+drops all that waits. The next block's `start` leaves out what is missing, so the
 bridge treats it like sound lost on the way: a request with a hole in it may
-change nothing (#2002). A bridge without the page's clock can't be told, so there
-voice ends with `audio_stalled` after 1.5 seconds of missing sound.
+change nothing (#2002).
+
+A bridge without the page's clock takes only three blocks at once and can't be told
+that sound is missing. There the page drops blocks older than 120 ms and keeps none
+waiting, and voice ends with `audio_stalled` after 1.5 seconds of missing sound.
 
 Voice ends with `mic_silent` when an open microphone has sent no block at all for
 five seconds, or with `mic_lost` as soon as its track ends. A late block also

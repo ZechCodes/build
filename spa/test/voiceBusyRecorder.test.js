@@ -36,11 +36,18 @@ function record(seconds, { busy }) {
 
 const giveBack = ({ buffer }) => recorder.port.onmessage({ data: { kind: "recycle", buffer } });
 
-it.each([0.5, 1.5, 3, 6, 30])("holds three blocks for a page that is busy for %d s, and goes on after it", (seconds) => {
+it("holds all sound for a page that is busy for a second", () => {
+  record(1, { busy: true });
+  const ends = posted.map(({ capturedAt }) => capturedAt);
+  expect(ends).toHaveLength(25);
+  ends.slice(1).forEach((end, index) => expect(Math.abs(end - ends[index] - BLOCK_SECONDS)).toBeLessThan(0.006));
+});
+
+it.each([1.5, 3, 6, 30])("holds one second for a page that is busy for %d s, and goes on after it", (seconds) => {
   record(1, { busy: false });
   posted.length = 0;
   record(seconds, { busy: true });
-  expect(posted.map(({ kind }) => kind)).toEqual(["capture", "capture", "capture"]);
+  expect(posted).toHaveLength(25);
   posted.splice(0).forEach(giveBack);
   const returned = frame / RATE;
   record(1, { busy: false });

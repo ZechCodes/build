@@ -228,9 +228,10 @@ bounds, offsets and decoded size. Reject gaps, duplicates and wrong direction. D
 IDs. Serialize writes and advance sequence on handoff only. On ambiguous handoff close the stream.
 
 - **V1 fixed limits.** Cap a Build message including fragments at 16 KiB, local provider JSON at
-  256 KiB. The capture worklet holds three transferable 40 ms blocks. It drops input when all
-  credits are in use, and the renderer discards capture older than 120 ms. Bound browser outbound
-  buffering at 12 KiB for media plus 1 KiB for controls. Drop new capture while media cannot fit.
+  256 KiB. The capture worklet holds 25 transferable 40 ms blocks. It drops input when all
+  credits are in use, and the renderer discards capture older than 400 ms (#2086). Bound browser
+  outbound buffering at 12 KiB, of which media may use 10 KiB. While media cannot fit, capture waits
+  in the page until it is too old or the microphone closes.
   The bridge accepts up to 26 input blocks/s with a 200-block burst and forwards up to 25.25 blocks/s
   with a 12-block burst. It drops blocks that arrive too long after they were recorded (#2002). It
   consumes sequence and sample positions on valid dropped input without

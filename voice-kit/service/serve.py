@@ -14,7 +14,8 @@ SETTINGS is what the installer made of the user's file:
     GET  /state         for the installer: {"service": "desk", "ready": false, "talking": false, "waits_for": "chat", "own_profile": true}
     POST /rest          for the installer: no conversation begins for a while. 409 if there is one now
 
-FOLDER gets `log.jsonl`, with times, tool names and outcomes. Sound and words are never kept.
+FOLDER gets the operational `log.jsonl`, with times, tool names and outcomes.
+The Build v1 adapter can also store opted-in text diagnostics in `logs/`.
 """
 import argparse, asyncio, json, logging, os, signal, socket, sys, time
 from pathlib import Path
@@ -23,6 +24,7 @@ from aiohttp import WSCloseCode, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # `python -I` leaves it out.
+from debug_log import Writer  # noqa: E402
 from notes import CappedLog  # noqa: E402
 from talk import LARGEST, hand_over, sender, until_one_leaves  # noqa: E402
 from v1_session import Conversation  # noqa: E402
@@ -55,10 +57,11 @@ class OwnSocket:
 
 
 class Service:
-    def __init__(self, open_helpers, note, port=None, name=None, adapter="edgeinstant"):
+    def __init__(self, open_helpers, note, port=None, name=None, adapter="edgeinstant", *, debug=None):
         self.open_helpers, self.note, self.port, self.name = open_helpers, note, port, name
         if adapter not in ("edgeinstant", "build"): raise ValueError("unknown service adapter")
         self.adapter = adapter
+        self.debug = debug
         self.helpers, self.waits_for = None, "helpers"   # None when nothing is missing.
         self.chat_gone = asyncio.Event()
         self.talking, self.count, self.rests_until = None, 0, 0.0
@@ -135,7 +138,7 @@ class Service:
             blocked = self.busy_or_starting()
             if blocked is not None:
                 return blocked
-            return web.json_response({"versions": [1], "features": features_for(self.helpers)})
+            return web.json_response({"versions": [1], "features": features_for(self.helpers, self.debug)})
         return web.Response(text="ready") if self.ready else web.Response(status=503, text="not ready")
 
     async def state(self, _):
@@ -186,7 +189,7 @@ class Service:
     async def converse_v1(self, note, down):
         wire = Wire(down)
         try:
-            return await Conversation(wire, self.helpers, note).run(self.chat_gone)
+            return await Conversation(wire, self.helpers, note, self.debug).run(self.chat_gone)
         except ConnectionError:
             return "app_left"
         except Fault as fault:
@@ -248,12 +251,22 @@ async def main(o):
     note = CappedLog(o.state / "log.jsonl")
     quietly(note)
     over = asyncio.Event()
-    for s in (signal.SIGTERM, signal.SIGINT): asyncio.get_running_loop().add_signal_handler(s, over.set)
+    loop = asyncio.get_running_loop()
+    for s in (signal.SIGTERM, signal.SIGINT): loop.add_signal_handler(s, over.set)
     open_helpers = lambda note: helpers_for(settings, note)
+
+    def storage_notice(event):
+        if not debug.closed:
+            note(event)
+
+    debug = Writer(o.state.absolute(), lambda event: loop.call_soon_threadsafe(storage_notice, event))
     try:
-        service = Service(open_helpers, note, settings["at"].get("port"), settings.get("service"), settings.get("adapter", "edgeinstant"))
+        service = Service(open_helpers, note, settings["at"].get("port"), settings.get("service"),
+                          settings.get("adapter", "edgeinstant"), debug=debug)
         await service.run(settings["at"], over)
-    finally: note.close()
+    finally:
+        debug.close()
+        note.close()
 
 
 if __name__ == "__main__":

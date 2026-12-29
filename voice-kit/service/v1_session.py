@@ -27,6 +27,7 @@ class Call:
     turn: int
     deadline: float
     source: object
+    started: float
     output: str | None = None
     withdrawn: bool = False
     timed_out: bool = False
@@ -62,6 +63,7 @@ class ModelReply:
 class Round:
     number: int
     missing_audio: bool = False
+    debug_generation: int | None = None
     calls: list = field(default_factory=list)
     build_calls: bool = False
     replies: list = field(default_factory=list)
@@ -81,8 +83,10 @@ class Round:
 
 
 class Conversation:
-    def __init__(self, wire, helpers, note):
+    def __init__(self, wire, helpers, note, debug=None):
         self.wire, self.helpers, self.note = wire, helpers, note
+        self.debug_writer, self.debug = debug, None
+        self.input_generation, self.debug_generation = 0, None
         self.features, self.model, self.input, self.voice = [], None, None, None
         self.gate, self.has_context, self.held = None, False, False
         self.hold_generation = self.gate_generation = 0
@@ -102,18 +106,23 @@ class Conversation:
     async def run(self, chat_gone):
         try:
             async with asyncio.timeout(5):
-                offered = features_for(self.helpers)
+                offered = features_for(self.helpers, self.debug_writer)
                 await self.wire.send("session.created", version=1, features=offered, format=FORMAT)
                 update = await self.wire.receive()
                 if update is None:
                     return "app_left"
-                self.features, tools = setup(update, offered)
+                self.features, tools, debug_id = setup(update, offered)
                 self.model = await self.choose_model(tools)
                 self.input = Input(self.helpers, self.heard, self.hearing)
                 self.voice = Voice(self.audio, self.helpers.speak, lead=0, pad=False)
-                await self.wire.send("session.updated", version=1, features=self.features, tools=tools)
+                debug_fields = {"debug_id": debug_id} if debug_id is not None else {}
+                await self.wire.send("session.updated", version=1, features=self.features, tools=tools, **debug_fields)
+                if debug_id is not None:
+                    self.debug = self.debug_writer.session(debug_id)
+                    self.debug.record("session_start", protocol_version=1)
             return await self.connected(chat_gone)
         finally:
+            self.close_debug()
             if self.job:
                 self.job.cancel()
                 await asyncio.gather(self.job, return_exceptions=True)
@@ -144,21 +153,38 @@ class Conversation:
                 raise Fault("backend_unavailable")
             return "app_left"
         finally:
+            self.close_debug()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def receive(self):
-        while (message := await self.wire.receive()) is not None:
-            handler = self.incoming.get(message["type"])
-            require(handler is not None)
-            await handler(message)
+        try:
+            while (message := await self.wire.receive()) is not None:
+                handler = self.incoming.get(message["type"])
+                require(handler is not None)
+                await handler(message)
+        finally:
+            # Stop, revocation and an unexpected disconnect have the same v1
+            # boundary. None may flush pending kit records.
+            self.close_debug()
+
+    def close_debug(self):
+        if self.debug is not None:
+            self.debug.close()
+            self.debug = None
+
+    def debug_record(self, event, **fields):
+        if self.debug is not None:
+            self.debug.record(event, **fields)
 
     async def set_gate(self, message):
         opened = boolean(message, "open")
         require(self.gate != opened)
         self.gate = opened
+        self.debug_record("gate", open=opened)
         if opened:
+            self.input_generation += 1
             self.gate_generation += 1
             self.missed_gate = None
             await self.discard_loss_reply()
@@ -173,6 +199,8 @@ class Conversation:
 
     async def gap(self, message):
         require(self.gate is True and integer(message, "at") == self.samples)
+        self.input_generation += 1
+        self.debug_record("input_gap")
         if self.input.gap():
             self.missed_gate = self.gate_generation
         self.partial = None
@@ -181,6 +209,8 @@ class Conversation:
         held = boolean(message, "held")
         require(held != self.held)
         self.held = held
+        self.input_generation += 1
+        self.debug_record("hold", held=held)
         self.input.hold(held)
         self.partial = None
         self.missed_gate = None
@@ -206,6 +236,10 @@ class Conversation:
         turn.cut = True
         await self.stop_turn(turn)
         turn.remember(played)
+        if self.debug is not None:
+            # Refers to a specific turn's delivered audio, even if Hold has
+            # already invalidated the active request.
+            self.debug.speech(turn, turn.debug_generation is not None, played=played)
         turn.cut_receipt.set()
 
     def find_turn(self, message):
@@ -270,6 +304,8 @@ class Conversation:
         require(call is not None)
         if call.output is None:
             call.output = output
+            if self.debug is not None and not (call.timed_out or self.rounds[call.turn].retired):
+                self.debug.settled(call, call_id, output)
 
     async def context(self, message):
         require("context" in self.features and self.gate is None and not self.has_context)
@@ -291,7 +327,10 @@ class Conversation:
     def heard(self, text, unclear):
         if len(self.utterances) >= 8:
             raise Fault("backend_unavailable")
-        self.utterances.append((text, unclear))
+        # The normal model may use a recognizer flush after Mute. A diagnostic
+        # request needs a completed recognition in the open gate.
+        generation = self.input_generation if self.gate is True else None
+        self.utterances.append((text, unclear, generation))
 
     def hearing(self, partial):
         self.partial = partial
@@ -318,7 +357,7 @@ class Conversation:
         if partial and self.voice.playing and not self.echo.is_it(partial, self.voice.maybe_said(), None):
             await self.interrupt()
         if self.utterances:
-            text, unclear = self.utterances.popleft()
+            text, unclear, debug_generation = self.utterances.popleft()
             since = None if self.voice.playing else time.monotonic() - self.voice.ended_at
             if self.echo.is_it(text, self.voice.maybe_said(), since):
                 return
@@ -327,6 +366,9 @@ class Conversation:
             await self.interrupt()
             if generation != self.hold_generation:
                 return
+            self.debug_generation = debug_generation if debug_generation == self.input_generation else None
+            if self.debug is not None and self.debug_generation is not None:
+                self.debug.heard(text)
             self.model.request(text, unclear)
             self.runs = 0
             self.start(defer=self.has_pending(self.latest))
@@ -413,7 +455,9 @@ class Conversation:
     async def begin(self, missing_audio=False):
         require(self.turn < MAX_TURNS)
         self.turn += 1
-        self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn = Round(self.turn, missing_audio=missing_audio)
+        turn = Round(self.turn, missing_audio=missing_audio,
+                     debug_generation=None if missing_audio else self.debug_generation)
+        self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn
         self.add_reply(turn)
         await self.wire.send("response.created", turn=turn.number)
         return turn
@@ -485,6 +529,7 @@ class Conversation:
             turn.replies[-1].complete_text = value
         elif kind == "invalid":
             turn.notices.append(f"[Call to {value} was not sent. Write one line with named arguments.]")
+            self.debug_record("tool_rejected", turn=turn.number, outcome="invalid_arguments")
         elif kind == "call":
             await self.propose(turn, *value)
 
@@ -498,13 +543,19 @@ class Conversation:
             if not turn.notices:
                 turn.notices.append("[The function call limit was reached.]")
             return
-        call = Call(name, turn.number, time.monotonic() + TOOL_WAIT, source, output=error)
+        now = time.monotonic()
+        call = Call(name, turn.number, now + TOOL_WAIT, source, now, output=error)
         turn.calls.append(call)
         self.model.called(turn.replies[-1], source)
+        call_id = None if error is not None else f"call-{len(self.calls) + 1}"
+        if self.debug is not None:
+            fields = arguments if self.debug_current(turn) else None
+            self.debug.proposed(turn.number, name, fields, call_id)
+            if error is not None:
+                self.debug.settled(call, None, error)
         if error is not None:
             return
         turn.build_calls = True
-        call_id = f"call-{len(self.calls) + 1}"
         self.calls[call_id] = call
         await self.wire.send("response.function_call_arguments.done", turn=turn.number,
                              call_id=call_id, name=name, arguments=arguments)
@@ -514,7 +565,12 @@ class Conversation:
             return
         turn.sealed = True
         turn.cancelled = status == "cancelled"
+        if self.debug is not None and not turn.cut:
+            self.debug.speech(turn, self.debug_current(turn))
         await self.wire.send("response.done", turn=turn.number, status=status)
+
+    def debug_current(self, turn):
+        return turn.debug_generation == self.input_generation
 
     async def overflow(self, turn):
         turn.retired = turn.sealed = True
@@ -531,5 +587,7 @@ class Conversation:
                 withdraw.setdefault(call.turn, []).append(key)
             else:
                 call.timed_out = True
+                if self.debug is not None:
+                    self.debug.settled(call, key, None)
         for turn, ids in withdraw.items():
             await self.wire.send("tools.cancel", turn=turn, call_ids=ids)

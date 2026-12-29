@@ -101,7 +101,7 @@ class Call:
             return None, ('{"error":"invalid_arguments","hint":"Arguments must be a valid JSON object. '
                           'The invalid_arguments field preserves the rejected text. No function ran."}')
         if self.name not in offered:
-            return None, '{"error":"no_such_function","hint":"This function was not offered."}'
+            return arguments, '{"error":"no_such_function","hint":"This function was not offered."}'
         return arguments, None
 
     def message(self):

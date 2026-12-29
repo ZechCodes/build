@@ -107,8 +107,9 @@ class PendingSound:
 
 
 class Listener:
-    def __init__(self, test, scripts):
+    def __init__(self, test, scripts, *, debug=None):
         self.test, self.scripts = test, iter(scripts)
+        self.debug = debug
 
     async def wait(self, runner):
         self.over.set()
@@ -118,7 +119,7 @@ class Listener:
         folder = tempfile.TemporaryDirectory()
         self.test.addCleanup(folder.cleanup)
         self.socket = str(Path(folder.name) / "voice")
-        self.service = serve.Service(self.open_helpers, lambda *a, **k: None, adapter="build")
+        self.service = serve.Service(self.open_helpers, lambda *a, **k: None, adapter="build", debug=self.debug)
         self.over = asyncio.Event()
         runner = asyncio.create_task(self.service.run({"socket": self.socket}, self.over))
         self.test.addAsyncCleanup(self.wait, runner)
@@ -135,13 +136,16 @@ class Listener:
         self.helper = next(self.scripts)
         return self.helper
 
-    async def connect(self, tools=(), *, features=()):
+    async def connect(self, tools=(), *, features=(), debug_id=None):
         ws = await self.http.ws_connect("/v1/realtime", protocols=[PROTOCOL])
         self.test.addAsyncCleanup(ws.close)
         self.test.assertEqual((await receive(ws))["type"], "session.created")
         selected = ["tools", *features] if tools else list(features)
-        await send(ws, "session.update", version=1, features=selected, tools=list(tools))
-        self.test.assertEqual((await receive(ws))["type"], "session.updated")
+        debug_fields = {"debug_id": debug_id} if debug_id is not None else {}
+        await send(ws, "session.update", version=1, features=selected, tools=list(tools), **debug_fields)
+        updated = await receive(ws)
+        self.test.assertEqual(updated["type"], "session.updated")
+        self.test.assertEqual(updated.get("debug_id"), debug_id)
         return ws
 
 

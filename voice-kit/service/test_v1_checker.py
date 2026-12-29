@@ -6,13 +6,15 @@ import sys
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from debug_log import Writer
 from prompts import CONTEXT, PLAIN, SPARE
 from test_v1 import Listener, Script
 import v1_session
 from v1_plain import MISSING_AUDIO
-from v1_wire import FEATURES
+from v1_wire import FEATURES, LOCAL_DEBUG
 
 MANIFEST = "4ca8bd5a4c13174da5d3ab12d15be2a7ae4bb863abc3c8fff7130373543299c7"
 PACKAGE = os.environ.get("VOICE_CHECK_PACKAGE")
@@ -116,23 +118,35 @@ class Scripted(Script):
 
 @unittest.skipUnless(PACKAGE, "set VOICE_CHECK_PACKAGE to the pinned voice-service directory")
 class Checker(unittest.IsolatedAsyncioTestCase):
-    async def test_pinned_checker(self):
+    async def test_pinned_checker_without_consent(self):
+        await self.check_pinned(consent=False)
+
+    async def test_pinned_checker_with_consent(self):
+        await self.check_pinned(consent=True)
+
+    async def check_pinned(self, *, consent):
         package = Path(PACKAGE).resolve()
         self.assertEqual(hashlib.sha256((package / "manifest.json").read_bytes()).hexdigest(), MANIFEST)
         with patch.object(sys, "path", [str(package), *sys.path]):
             from check_cases import Scenarios
             from validate import load
         contract = load(package)
-        scenarios = Scenarios(contract).all(frozenset(FEATURES), consent=False)
+        scenarios = Scenarios(contract).all(frozenset((*FEATURES, LOCAL_DEBUG)), consent=consent)
+        self.assertEqual(len(scenarios), 34 if consent else 31)
         sizes = contract.fixtures["pcm"]
         selected = os.environ.get("VOICE_CHECK_SCENARIO")
         selected_cases = [case for case in scenarios if not selected or case.name == selected]
+        if not selected_cases and selected and not consent:
+            self.skipTest("the selected scenario requires debug consent")
         self.assertTrue(selected_cases)
         admissions = admissions_for(selected_cases)
         prefix = next(contract.event(step) for step in Scenarios(contract).steps("minimal")
                       if step["event"]["type"] == "input_audio_buffer.append")
         script = Scripted(sizes["output"]["samples"], sizes["tail"]["samples"])
-        listener = await Listener(self, [script]).start()
+        state = Path(self.enterContext(TemporaryDirectory()))
+        writer = Writer(state)
+        self.addCleanup(writer.close)
+        listener = await Listener(self, [script], debug=writer).start()
         run = v1_session.Conversation.run
 
         async def scripted(conversation, chat_gone):
@@ -153,6 +167,8 @@ class Checker(unittest.IsolatedAsyncioTestCase):
                 return await run(conversation, chat_gone)
 
         options = ["--scenario", selected] if selected else []
+        if consent:
+            options.append("--allow-local-debug")
         with patch.object(v1_session.Conversation, "run", scripted):
             checker = await asyncio.create_subprocess_exec(
                 sys.executable, "-B", str(package / "voice-check"), "--socket", listener.socket, *options,
@@ -164,8 +180,12 @@ class Checker(unittest.IsolatedAsyncioTestCase):
                 if checker.returncode is None:
                     checker.kill()
                     await checker.wait()
-        print(output.decode().strip())
-        self.assertEqual(checker.returncode, 0, output.decode())
+        report = output.decode().strip()
+        print(report)
+        self.assertEqual(checker.returncode, 0 if consent or selected else 2, report)
+        if not consent:
+            self.assertIsNone(writer.worker, "the checker must never negotiate debug without consent")
+            self.assertFalse((state / "logs").exists())
 
 
 def admissions_for(cases):

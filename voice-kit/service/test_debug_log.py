@@ -2,7 +2,6 @@
 import asyncio
 import json
 import threading
-import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -157,7 +156,7 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
             })
         self.assertEqual((await receive(ws))["type"], "response.done")
         response = await receive(ws)
-        next_event, samples = await audible(ws)
+        samples, next_event = await audible(ws)
         self.assertEqual(next_event["type"], "response.done")
         self.assertGreater(samples, 0)
         await read_until(self.path, lambda rows: any(r["event"] == "speech_sent" for r in rows))

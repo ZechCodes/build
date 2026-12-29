@@ -13,6 +13,7 @@ from line import BLOCK
 PROTOCOL = "build.voice.service.v1"
 FORMAT = "pcm_s16le_24000_mono"
 FEATURES = ("tools", "context", "announcements")
+LOCAL_DEBUG = "local_debug"
 LIMIT = 32_768
 MAX_INTEGER = (1 << 53) - 1
 NAME = re.compile(r"[a-z][a-z0-9_]{0,47}")
@@ -21,9 +22,10 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 TERMINAL = {"protocol": 1002, "backend_unavailable": 1011, "slow_connection": 1011}
 
 
-def features_for(helpers):
+def features_for(helpers, debug=None):
     """The same capabilities are advertised in readiness and session setup."""
-    return getattr(helpers, "session_features", FEATURES)
+    features = tuple(getattr(helpers, "session_features", FEATURES))
+    return (*features, LOCAL_DEBUG) if debug is not None else features
 
 
 class Fault(Exception):
@@ -122,17 +124,22 @@ def valid_tool(tool):
 def setup(message, offered=FEATURES):
     require(message.get("type") == "session.update" and integer(message, "version") == 1)
     features, tools = message.get("features"), message.get("tools")
-    require(isinstance(features, list) and len(features) <= len(FEATURES))
+    require(isinstance(features, list) and len(features) <= len(offered))
     require(all(feature in offered for feature in features) and len(set(features)) == len(features))
     require("context" not in features or "tools" in features)
-    require("debug_id" not in message and isinstance(tools, list) and len(tools) <= 32)
+    debug_id = message.get("debug_id")
+    if LOCAL_DEBUG in features:
+        require(isinstance(debug_id, str) and ID.fullmatch(debug_id))
+    else:
+        require("debug_id" not in message)
+    require(isinstance(tools, list) and len(tools) <= 32)
     require(not tools or "tools" in features)
     for tool in tools:
         valid_tool(tool)
     require(len({tool["name"] for tool in tools}) == len(tools))
     catalogue = [{key: value for key, value in tool.items() if key != "type"} for tool in tools]
     require(len(compact(catalogue).encode()) <= 12 * 1024)
-    return features, tools
+    return features, tools, debug_id
 
 
 def context(message):

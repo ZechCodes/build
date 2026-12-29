@@ -81,7 +81,7 @@ const composerHtml = (inputId) => `<form class="task-chat-composer task-composer
  *  everything said about it. */
 const taskMessageHtml = `<article class="task-chat-brief" data-task-chat-message aria-label="Task message" hidden>
       <div class="task-comment-card">
-        <div data-task-chat-message-head></div>
+        <div class="task-entry-head" data-task-chat-message-head></div>
         ${taskBodyEditorHtml}
         <div data-task-chat-message-content></div>
       </div>
@@ -143,18 +143,17 @@ const timeHtml = (at) => {
   return said ? `<time class="task-chat-time" datetime="${esc(at)}" title="${esc(new Date(at).toLocaleString("en-US"))}">${esc(said)}</time>` : "";
 };
 
-function speakerHeadHtml(actor, context, saidHtml) {
+function speakerHtml(actor, context) {
   const name = actorName(actor, context);
   const avatar = actor?.kind === "user"
     ? chatAvatarHtml({ kind: "user", title: name })
     : taskAvatarHtml(actor, context);
-  return `<div class="task-entry-head">
-    <div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>
-    ${saidHtml}
-  </div>`;
+  return `<div class="task-comment-author">${avatar}<strong class="task-actor-name">${esc(name)}</strong></div>`;
 }
-const commentHeadHtml = (item, context) => speakerHeadHtml(item.actor, context,
-  `${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : commentStampHtml(item.row, chatTimeHtml(item.row.at, context.now), context.domId)}${commentCopyButtonHtml(item.row)}${commentReplyButtonHtml(item.row, context)}`);
+const commentHeadHtml = (item, context) => `<div class="task-entry-head">
+    ${speakerHtml(item.actor, context)}
+    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : commentStampHtml(item.row, chatTimeHtml(item.row.at, context.now), context.domId)}${commentCopyButtonHtml(item.row)}${commentReplyButtonHtml(item.row, context)}
+  </div>`;
 
 /** The day as well as the time once it was filed before today: no day line
  *  stands above the task's message to say it. */
@@ -165,13 +164,13 @@ function filedTimeHtml(at, now) {
 }
 
 /** Who filed the task, and when, with a comment's copy button. */
-export const taskChatMessageHeadHtml = (task, context) => speakerHeadHtml(task.created_by, context,
-  `${filedTimeHtml(task.created_at, context.now)}${commentCopyButtonHtml({ actor: task.created_by, body: task.body })}`);
+export const taskChatMessageHeadHtml = (task, context) => speakerHtml(task.created_by, context)
+  + filedTimeHtml(task.created_at, context.now) + commentCopyButtonHtml({ actor: task.created_by, body: task.body });
 
 function actionHeadHtml(item, context) {
   if (!item.head) return "";
   const name = actorName(item.actor, context);
-  return `<div class="task-chat-head">${taskAvatarHtml(item.actor, context)}<strong class="task-chat-name">${esc(name)}</strong>${chatTimeHtml(item.rows[0].at, context.now)}</div>`;
+  return `<div class="task-entry-head task-chat-head">${taskAvatarHtml(item.actor, context)}<strong class="task-chat-name">${esc(name)}</strong>${chatTimeHtml(item.rows[0].at, context.now)}</div>`;
 }
 const rowsAttribute = (item) => ` data-task-chat-rows="${esc(itemRowKeys(item).join(" "))}"`;
 

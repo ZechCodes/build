@@ -23,6 +23,31 @@ const rowHtml = (row, { deviceId, projectId }, columns) => {
   return `<li class="task-relation"><a class="task-relation-link" href="${esc(subtaskHref({ deviceId, projectId }, row.id))}">${numberHtml(row)} <span class="task-relation-title">${esc(row.title)}</span></a>${status ? statusChipHtml(columns, status) : ""}</li>`;
 };
 
+// Only the overlay moves. Look through it once at the transcript edge,
+// even with the panel open, instead of measuring each card on scroll.
+function followPinnedAuthor(host) {
+  const scroller = host.parentElement.querySelector("[data-task-chat-scroll]");
+  if (!scroller || typeof ResizeObserver !== "function") return () => {};
+  const layer = host.querySelector(".floating-panels-layer");
+  function sync() {
+    if (host.hidden) return;
+    const { left, top, width } = scroller.getBoundingClientRect();
+    if (!width) return;
+    const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, top + 1);
+    const head = stack.find(el => el.matches(".task-entry-head") && scroller.contains(el));
+    layer.style.top = head ? `${head.getBoundingClientRect().bottom - top}px` : "";
+  }
+  const observer = new ResizeObserver(sync);
+  observer.observe(layer);
+  observer.observe(scroller);
+  observer.observe(scroller.querySelector("[data-task-chat-content]"));
+  scroller.addEventListener("scroll", sync);
+  return () => {
+    observer.disconnect();
+    scroller.removeEventListener("scroll", sync);
+  };
+}
+
 export function mountTaskChatRelations(host, { deviceId, projectId, taskId, call }) {
   let task = null, columns = [];
   let open = null; // { id, view }: the group whose panel stands open
@@ -33,6 +58,7 @@ export function mountTaskChatRelations(host, { deviceId, projectId, taskId, call
     paintPanel,
     onOpenChange: (id) => { if (!id) release(); },
   });
+  const stopTracking = followPinnedAuthor(host);
   const offered = () => (task
     ? TASK_RELATIONS.map(({ id, label, icon, count }) => ({ id, label, icon, count: count(task) })).filter(({ count }) => count > 0)
     : []);
@@ -85,6 +111,7 @@ export function mountTaskChatRelations(host, { deviceId, projectId, taskId, call
     },
     dispose() {
       release();
+      stopTracking();
       panels.dispose();
     },
   };

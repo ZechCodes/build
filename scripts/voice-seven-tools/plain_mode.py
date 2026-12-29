@@ -11,7 +11,7 @@ import dory_words as D
 import hearing as H
 import needle_words as W
 from build_side import CHANGES, Side, brief, identity, places, tidy, unknown
-from by_ear import Known
+from by_ear import Known, task_number
 from carry_on import CarryOn
 from cut_off import Before, cut_off
 from dory_calls import Pieces, parse, refusal
@@ -53,7 +53,8 @@ UNREADABLE = "[Your last reply could not be read, and the user heard nothing. Wr
 WENT_ON = "Not done, because the user began to talk first. Call it again if they still want it."
 NOT_KNOWN = "Build didn't say whether this was done. It may have been."
 NO_ANSWER = "Build didn't answer."
-TOLD = {"declined": "declined by the user", "denied": "not allowed by Build's settings", "unavailable": "not allowed by Build's settings"}
+TOLD = {"declined": "declined by the user", "denied": "not allowed by Build's settings", "unavailable": "not allowed by Build's settings",
+        "part_not_heard": "this one call was not done, because some sound was lost while the user spoke. Say what was done and what wasn't, and ask them to say only the rest again"}
 NO_SUCH_NAME = "Nothing has exactly this name. The choices are the closest."
 CHANGING = {*CHANGES, "change_task_status"}
 NAMED = {"read": "name", "open": "name", "send_message": "agent"}   # Where a call can have the name of an agent.
@@ -110,6 +111,7 @@ class PlainSide(Side):
         return seeing
 
     async def numbered(self, name, near):
+        name = in_figures(name)
         only = re.fullmatch(r"#(\d+)", name)
         if not only: return await super().numbered(name, near)
         kinds = ("task", "request") if near else ("task",)   # A request can be read and opened, but only a task has a status and a review.
@@ -121,11 +123,25 @@ class PlainSide(Side):
         name = await self.numbered(name, False)
         return name if ON_SCREEN.fullmatch(name) or name.startswith("#") else await self.task_id(name, False) or name
 
+    async def search(self, given, _=None):
+        """A task whose title isn't what was searched for may have it as its number."""
+        answer, words = await super().search(given), given.get("words", "")
+        number = in_figures(words)
+        if given["kind"] != "task" or answer.get("rows") or number == words: return answer
+        named = await self.looked_up("status", "name", await self.numbered(number, False))
+        return named if named.get("rows") or named.get("choices") else answer
+
     async def do(self, name, arguments, said=None):
         if name != "set_status": return await super().do(name, arguments, said)
         given = tidy(arguments)
         if lacking := [one for one in ("task", "status") if one not in given]: return {"error": "incomplete", "hint": f"Nothing was done, because {' and '.join(lacking)} was left out."}
         return brief(await self.use("change_task_status", {"task": await self.task(given["task"]), "to": given["status"]}))
+
+
+def in_figures(name):
+    """ "#212" for a number, however it was said. Any other name stays as it is."""
+    number = task_number(name)
+    return name if number is None else f"#{number}"
 
 
 def in_words(result):
@@ -658,7 +674,7 @@ class PlainMode(CarryOn):
     async def say_aside(self, r, more):
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
         begun, text = time.monotonic(), ""
-        calls = " and ".join(call.line for call in self.waiting_for(r) if not call.done) or "your answer"
+        calls = " and ".join(call.line for call in self.waiting_for(r) if not call.done) or "nothing yet, you are still thinking about what they said"
         told = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)), calls=calls, more=more)}
         async for kind, what in self.helpers.write([*self.memory.to_send_before(self.writing and self.writing.message), told], ASIDE, 30, grammar=ONE_SENTENCE):
             if self.voice.busy: break

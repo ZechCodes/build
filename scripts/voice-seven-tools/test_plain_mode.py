@@ -211,6 +211,35 @@ class Calls(Talk):
         for words in ("First one.", "Look for all.", "Second one.", "Third one.", "Fourth one."): await self.ask(words)
         self.assertEqual(self.changed(), ["task-screen", "task-other", "#2", "#9"])
 
+    async def test_a_number_can_be_written_in_words(self):
+        """The words that are heard for one are "two one two" at one time and "two hundred and twelve" at another."""
+        self.allow_status()
+        self.answers["status"] = {"rows": [{"id": "task-gate", "name": "Fix the gate", "number": 212, "project": "Pear"}], "total": 1}
+        self.replies |= {"About": 'read("task two hundred and twelve", "status")', "Result of read": "It's the gate.", "Mark": 'set_status("two one two", "Done")', "Result of set_status": "Done."}
+        await self.ask("About two hundred and twelve.")
+        self.assertIn(("status", {"name": "#212"}), self.called())
+        await self.ask("Mark two one two as done.")
+        self.assertEqual(self.changed(), ["task-gate"])
+
+    async def test_a_search_for_a_number_finds_the_task_with_it(self):
+        self.answers |= {"find_tasks": {"rows": [], "total": 0}, "status": {"rows": [{"id": "task-gate", "name": "Fix the gate", "number": 212, "project": "Pear"}], "total": 1}}
+        self.replies |= {"About": 'search("task", words="two hundred and twelve")', "Result of search": "It's the gate."}
+        await self.ask("About two hundred and twelve.")
+        self.assertIn("Fix the gate", self.result())
+
+    async def test_a_title_with_a_number_in_it_is_found_first(self):
+        self.answers["find_tasks"] = {"rows": [{"id": "task-two", "name": "Two", "number": 9}], "total": 1}
+        self.replies |= {"About": 'search("task", words="two")', "Result of search": "There is one."}
+        await self.ask("About two.")
+        self.assertEqual([name for name, _ in self.called()], ["find_tasks"])
+
+    async def test_what_was_not_done_for_lost_sound_does_not_hide_what_was(self):
+        self.answers["send_instruction"] = {"error": "part_not_heard", "hint": "Ask them to say all of it again."}
+        self.replies |= {"Tell": 'send("Pip", "Stop.")', "Result of send": "Please say that again."}
+        await self.ask("Tell Pip to stop.")
+        self.assertIn("this one call was not done", self.result())
+        self.assertNotIn("all of it", self.result())
+
     async def test_a_number_can_be_that_of_a_request(self):
         self.answers |= {"list_requests": {"rows": [{"id": "request-a", "name": "Pick the logo", "number": 1}], "total": 1}, "open_request": {"status": "opened"}}
         self.replies |= {"waiting": 'search("request")', "Result of search": "One.", "Open": 'open("#1", "request")', "Result of open": "It's open."}

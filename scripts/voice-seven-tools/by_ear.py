@@ -6,6 +6,7 @@ none is chosen: the user is asked which one they mean.
 import json, re, time
 
 from lost_verb import THAT, name_starts
+from needle_words import TENS, UNITS, figures
 
 A_LITTLE = .5           # From here on a name is worth telling Dory of, if Build doesn't know the one that it wrote.
 SURE, LIKELY = .87, .7   # How well a name has to fit what was heard: to be taken for it, and to be asked about.
@@ -33,6 +34,19 @@ WHAT_TO_SAY = re.compile(r"\bwhat\b.*\b(?:tell|ask|say|send|message|pass|let)\b.
 SAID_FIRST = re.compile(r"(?:(?:to|for|no|yes|yeah|it's|it is|i mean|i meant|i said)\W+)*", re.I)
 ENDS = re.compile(r"\W*$")
 OWNER = re.compile(r"([\w-]+?)(?:'s|s)(?= (?:project )?agent\b)", re.I)
+
+
+A_NUMBER = re.compile(r"(?:the )?(?:task |number |review )?(?P<number>.+)", re.I)
+IN_A_NUMBER = {*UNITS, *TENS, "hundred", "thousand", "and"}
+
+
+def task_number(said):
+    """212 for "two hundred and twelve", "two twelve", "task two one two" and "212". None if that isn't all they say."""
+    words = ["zero" if word in ("oh", "o") else word for word in A_NUMBER.sub(r"\g<number>", said.lower().strip()).split()]
+    if not all(word in IN_A_NUMBER or word.isdecimal() for word in words): return None
+    parts = [str(UNITS.get(part, part)) for part in figures(" ".join(words)).split()]
+    if not parts or not all(map(str.isdecimal, parts)) or len(parts) > 1 and {"hundred", "thousand"} & set(words): return None
+    return int("".join(parts))
 
 
 def flat(name): return re.sub(r"[^a-z0-9]", "", name.lower())

@@ -1,7 +1,7 @@
 """Misheard names: `python -m unittest test_by_ear`."""
 import unittest
 
-from by_ear import Known, Names, owner, put_right, sound
+from by_ear import Known, Names, owner, put_right, sound, task_number
 from stand_ins import Conversation, NAMES
 
 FIXER = {"id": "agent-2", "name": "Relay fixer", "project": "Pear", "device": "Workshop"}
@@ -13,6 +13,16 @@ class Sounds(unittest.TestCase):
     def test_what_sounds_the_same_is_the_same(self):
         for one, other in (("Relay fixer", "really fix her"), ("Quarry", "query"), ("phase", "faze"), ("Knots", "nots")):
             self.assertEqual(sound(one), sound(other), one)
+
+
+class TaskNumbers(unittest.TestCase):
+    def test_a_number_can_be_said_in_several_ways(self):
+        for said in ("two one two", "two twelve", "two hundred and twelve", "two hundred twelve", "task two one two", "the task two twelve", "212", "Task 212", "number 212", "2 1 2"):
+            self.assertEqual(task_number(said), 212, said)
+        self.assertEqual([task_number(said) for said in ("four oh seven", "task one", "twenty one", "one thousand and five")], [407, 1, 21, 1005])
+
+    def test_a_title_is_not_a_number(self):
+        for said in ("Fix the gate", "task", "two gates", "#212", "one two buckle my shoe", "and", "", "two hundred and one two"): self.assertIsNone(task_number(said), said)
 
 
 class PutRight(unittest.TestCase):

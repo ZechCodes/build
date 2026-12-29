@@ -1266,7 +1266,8 @@ fn pruning_records_the_newest_sent_message_it_deletes_without_its_body() {
     ]);
     assert_eq!(
         legacy_complete,
-        serde_json::json!({"sequence": 2, "created_at": "2026-10-01T11:00:00Z", "completed": true})
+        serde_json::json!({"sequence": 2, "created_at": "2026-10-01T11:00:00Z", "completed": true,
+            "chat_turn": {"sequence": 1, "created_at": "2026-10-01T10:00:00Z"}})
     );
 
     let ordinary_reply = prune(&[(
@@ -1275,7 +1276,8 @@ fn pruning_records_the_newest_sent_message_it_deletes_without_its_body() {
     )]);
     assert_eq!(
         ordinary_reply,
-        serde_json::json!({"sequence": 4, "created_at": "2026-10-02T10:00:00Z", "completed": false})
+        serde_json::json!({"sequence": 4, "created_at": "2026-10-02T10:00:00Z", "completed": false,
+            "chat_turn": {"sequence": 4, "created_at": "2026-10-02T10:00:00Z"}})
     );
 
     let sparse = prune(&[
@@ -1294,7 +1296,8 @@ fn pruning_records_the_newest_sent_message_it_deletes_without_its_body() {
     ]);
     assert_eq!(
         sparse,
-        serde_json::json!({"sequence": 6, "created_at": "2026-10-03T11:00:00Z", "completed": false})
+        serde_json::json!({"sequence": 6, "created_at": "2026-10-03T11:00:00Z", "completed": false,
+            "chat_turn": {"sequence": 4, "created_at": "2026-10-02T10:00:00Z"}})
     );
 }
 

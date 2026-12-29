@@ -248,6 +248,15 @@ fn every_production_writer_is_classified_by_who_spoke() {
         .iter()
         .all(|item| matches!(item, ThreadItem::Message(_))));
     assert_eq!(counted(&store), expected);
+    let resident: Vec<_> = thread
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            ThreadItem::Message(message) if message.is_chat_turn() => Some(message.sequence as i64),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(resident, expected, "resident and indexed chat turns agree");
 }
 
 #[test]

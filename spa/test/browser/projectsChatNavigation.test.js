@@ -217,13 +217,33 @@ it.each([1440, 390])("keeps projects in registration order as messages arrive at
     const coordinator = beast.locator("button[data-conversation-key]").filter({ hasText: "Coordinator" });
     await coordinator.focus();
     const focused = await coordinator.elementHandle();
+    // Another agent's message starts the draft agent working. The roster's
+    // message date stays put until that agent replies in its own chat.
+    await page.evaluate(async () => {
+      const { cache } = window.__layoutModules;
+      const scope = { deviceId: "beast", entityId: "project-run" };
+      const address = { ...scope, kind: "row" };
+      const { value } = await cache.readCached(address);
+      const draft = value.agents.find(agent => agent.id === "draft");
+      const stamp = new Date().toISOString();
+      await cache.writeCached({ ...scope, kind: "thread", sub: draft.id }, { deliveredSequence: 2, items: [
+        { type: "message", data: { sequence: 1, role: "agent", body: "Draft ready", created_at: draft.last_message_at } },
+        { type: "message", data: { sequence: 2, role: "user", from_agent: { id: "coordinator" },
+          body: "Check the edits", created_at: stamp } },
+      ] });
+      draft.working = true;
+      await cache.writeCached(address, { ...value, last_activity: stamp, last_activity_ms: Date.parse(stamp) });
+    });
+    await beast.locator(".conversation-row").filter({ hasText: "Draft review" }).locator(".conversation-working").waitFor();
+    expect(await names()).toEqual(["Coordinator", "Draft review", "Task on the-beast", "Quiet agent"]);
+
     await page.evaluate(async () => {
       const { cache } = window.__layoutModules;
       const deviceId = "beast";
       const address = { deviceId, entityId: "project-run", kind: "row" };
       const { value } = await cache.readCached(address);
       const stamp = new Date().toISOString();
-      const agents = value.agents.map(agent => agent.id === "draft" ? { ...agent, last_message_at: stamp } : agent);
+      const agents = value.agents.map(agent => agent.id === "draft" ? { ...agent, working: false, last_message_at: stamp } : agent);
       await cache.writeCached(address, { ...value, last_activity: stamp, agents });
     });
     await expect.poll(names).toEqual(["Draft review", "Coordinator", "Task on the-beast", "Quiet agent"]);

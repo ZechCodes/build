@@ -19,6 +19,7 @@ pub(crate) use replies::reply_excerpt;
 pub use replies::MessageReply;
 pub use secrets::{MessageSecret, MessageSecretScope, SecretEnvironment};
 pub use sent_messages::SentMessageFacts;
+pub(crate) use sent_messages::{ChatTurn, MessageSummary};
 #[cfg(test)]
 pub(crate) use user_messages::tests as user_message_cases;
 pub use user_messages::{

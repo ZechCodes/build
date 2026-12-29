@@ -42,15 +42,11 @@ function agentRow(agent, facts) {
     context: agent.detail || "",
     status: agent.done ? "Ended" : agent.working ? "Working" : "",
     finished: agent.done,
-    at: agent.lastMessageMs ?? agent.doneAtMs ?? 0,
+    at: agent.lastMessageMs ?? 0,
     hash: hashFromRoute(agent.route),
     target: { ...agent, kind: CHAT_ROW },
   };
 }
-
-const lastTaskActivity = (task) => Math.max(
-  navigationTime(task.updated_at), navigationTime(task.last_comment_at), navigationTime(task.created_at),
-);
 
 function taskRow(task, { project, columns, facts, workspaces }) {
   const { deviceId, id: projectId, projectKey } = project;
@@ -69,7 +65,7 @@ function taskRow(task, { project, columns, facts, workspaces }) {
     context: "",
     status: columnName(columns, taskStatus(task)),
     finished: isFinished(task),
-    at: lastTaskActivity(task),
+    at: navigationTime(task.last_comment_at),
     hash: hashFromRoute(route),
     target: row,
   };

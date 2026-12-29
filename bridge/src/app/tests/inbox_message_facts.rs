@@ -61,6 +61,7 @@ fn the_roster_dates_the_last_sent_message_and_the_complete_that_ended_the_chat()
             None,
             "2026-12-14T11:00:00Z",
         );
+        thread.wear_thread_post(crate::thread::NewPost::Said);
         thread.post_user_from_build("Build restarted", "2026-12-14T12:00:00Z");
     });
     let ended = listed(&mut state, &entity_id, &agent_id);
@@ -70,6 +71,17 @@ fn the_roster_dates_the_last_sent_message_and_the_complete_that_ended_the_chat()
     );
     assert_eq!(ended["ended_at"], "2026-12-14T11:00:00Z", "{ended:?}");
     assert_ne!(ended["state"], "ended", "a Complete does not end the agent");
+
+    say(&mut state, &entity_id, &agent_id, |thread| {
+        thread.post_user_from_agent(
+            "another request",
+            crate::thread::AgentIdentity::new("other"),
+            "2026-12-14T12:30:00Z",
+        );
+    });
+    let handed_off = listed(&mut state, &entity_id, &agent_id);
+    assert_eq!(handed_off["last_message_at"], ended["last_message_at"]);
+    assert!(handed_off.get("ended_at").is_none(), "{handed_off:?}");
 
     say(&mut state, &entity_id, &agent_id, |thread| {
         thread.post_user("one more thing", None, "2026-12-14T13:00:00Z");

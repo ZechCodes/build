@@ -1,16 +1,10 @@
-//! The newest message somebody sent in a conversation, for the inbox.
-//!
-//! "Sent" is the human's and the agents' words: every message except Build's
-//! own notices (`from_build`), the same set the session times count. A
-//! conversation is resident only as its tail, so the newest sent message may
-//! sit below it; the store reads it at load and retention folds it in before
-//! trimming, the way the other durable summaries survive. When retention
-//! deletes the message from the store, it records these facts in its place.
+//! A chat's inbox date and its completion can come from different messages.
+//! A handoff reopens the chat but only a chat turn can change its date.
+//! The store reads both below the tail and retention keeps them without bodies.
 
-use super::{MessageOutcome, MessageRole, Thread, ThreadItem, ThreadMessage};
+use super::{MessageOutcome, MessageRole, MessageSource, Thread, ThreadItem, ThreadMessage};
 
-/// What the inbox reads off the newest sent message. Retention keeps exactly
-/// this, never the body, when it prunes the message itself.
+/// The newest non-Build message determines whether the chat is still over.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SentMessageFacts {
     pub sequence: u64,
@@ -31,6 +25,50 @@ impl SentMessageFacts {
     }
 }
 
+/// A user message or the agent's own post in this conversation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ChatTurn {
+    pub sequence: u64,
+    pub created_at: String,
+}
+
+impl ThreadMessage {
+    /// Resident equivalent of the store's CHAT_TURN_SQL. Before thread_post,
+    /// only plain replies are distinguishable from automatic agent-side rows.
+    pub(crate) fn is_chat_turn(&self) -> bool {
+        if self.from_build {
+            return false;
+        }
+        match self.role {
+            MessageRole::User => {
+                self.from_agent.is_none() && self.from_task.is_none() && self.task_notice.is_none()
+            }
+            MessageRole::Agent => {
+                self.sent_to.is_none()
+                    && self.task_action.is_none()
+                    && (self.thread_post || self.is_plain_reply())
+            }
+        }
+    }
+
+    fn is_plain_reply(&self) -> bool {
+        self.outcome.is_none()
+            && !self.done
+            && self.source == MessageSource::Chat
+            && self.links.is_empty()
+    }
+}
+
+/// Keep the old top-level shape so an older reader can still read completion.
+/// A pre-upgrade summary has no evidence of who wrote the pruned message.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct MessageSummary {
+    #[serde(flatten)]
+    pub sent: SentMessageFacts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_turn: Option<ChatTurn>,
+}
+
 /// When the user ended the chat, and how far it had got.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct UserCompletion {
@@ -46,18 +84,44 @@ impl Thread {
             ThreadItem::Message(message) => SentMessageFacts::of(message),
             _ => None,
         });
-        match (resident, &self.latest_sent_message_summary) {
-            (Some(resident), Some(stored)) if stored.sequence > resident.sequence => {
-                Some(stored.clone())
+        let stored = self
+            .stored_message_summary
+            .as_ref()
+            .map(|summary| &summary.sent);
+        match (resident, stored) {
+            (Some(current), Some(saved)) if saved.sequence > current.sequence => {
+                Some(saved.clone())
             }
-            (None, stored) => stored.clone(),
-            (resident, _) => resident,
+            (None, saved) => saved.cloned(),
+            (current, _) => current,
         }
     }
 
-    /// When the chat was sent its last word: the inbox's `last_message_at`.
+    fn latest_chat_turn(&self) -> Option<ChatTurn> {
+        let stored = self
+            .stored_message_summary
+            .as_ref()
+            .and_then(|summary| summary.chat_turn.as_ref());
+        // Only a newer creation can move the inbox date. A read receipt
+        // or change of outcome on an existing post keeps its original date.
+        let through = stored.map_or(0, |turn| turn.sequence);
+        self.items
+            .iter()
+            .rev()
+            .take_while(|item| item.sequence() > through)
+            .find_map(|item| match item {
+                ThreadItem::Message(message) if message.is_chat_turn() => Some(ChatTurn {
+                    sequence: message.sequence,
+                    created_at: message.created_at.clone(),
+                }),
+                _ => None,
+            })
+            .or_else(|| stored.cloned())
+    }
+
+    /// The inbox sort date. A newer sent message can still reopen the chat.
     pub fn last_message_at(&self) -> Option<String> {
-        self.latest_sent_message().map(|facts| facts.created_at)
+        self.latest_chat_turn().map(|turn| turn.created_at)
     }
 
     /// When the chat ended: the agent's Complete while it is still the newest
@@ -88,25 +152,32 @@ impl Thread {
         now.to_string()
     }
 
-    /// Install what the store read below the resident tail.
-    pub fn adopt_latest_sent_message(&mut self, stored: Option<SentMessageFacts>) {
-        self.latest_sent_message_summary = stored;
+    pub(crate) fn message_summary(&self) -> Option<MessageSummary> {
+        self.latest_sent_message().map(|sent| MessageSummary {
+            sent,
+            chat_turn: self.latest_chat_turn(),
+        })
     }
 
-    /// Keep the newest sent message before a trim can drop it.
-    pub(crate) fn remember_latest_sent_message(&mut self) {
-        self.latest_sent_message_summary = self.latest_sent_message();
+    /// Keep both dates before a trim can drop either message.
+    pub(crate) fn remember_message_summary(&mut self) {
+        self.stored_message_summary = self.message_summary();
     }
 
-    /// A removed message no longer dates the chat. What preceded it is either
-    /// resident or reloaded from the store at the next load.
+    /// Removing an open comment can invalidate the inbox date even when
+    /// a handoff still supplies the completion facts.
     pub(super) fn forget_sent_message(&mut self, sequence: u64) {
-        if self
-            .latest_sent_message_summary
+        let Some(summary) = &mut self.stored_message_summary else {
+            return;
+        };
+        if summary.sent.sequence == sequence {
+            self.stored_message_summary = None;
+        } else if summary
+            .chat_turn
             .as_ref()
-            .is_some_and(|stored| stored.sequence == sequence)
+            .is_some_and(|turn| turn.sequence == sequence)
         {
-            self.latest_sent_message_summary = None;
+            summary.chat_turn = None;
         }
     }
 }
@@ -124,10 +195,72 @@ mod tests {
         let mut thread = Thread::for_agent("agent-a");
         assert_eq!(thread.last_message_at(), None);
         thread.post_user("hello", None, AT);
+        thread.read_unread(LATER);
         thread.post_user_from_build("Build restarted", LATER);
         assert_eq!(thread.last_message_at().as_deref(), Some(AT));
         thread.post_agent("hi", None, LATER);
         assert_eq!(thread.last_message_at().as_deref(), Some(LATER));
+    }
+
+    #[test]
+    fn handoffs_reopen_the_chat_without_redating_it() {
+        use crate::thread::{AgentIdentity, NewPost};
+        let mut thread = Thread::for_agent("agent-a");
+        thread.post_outcome(MessageOutcome::Completed, "done", None, AT);
+        thread.wear_thread_post(NewPost::Said);
+        thread.post_user_from_agent("a handoff", AgentIdentity::new("b"), LATER);
+        assert_eq!(thread.completed_at(), None);
+        assert_eq!(thread.last_message_at().as_deref(), Some(AT));
+        thread.complete_for_user(LATER);
+        thread.post_agent_sent("a reply", AgentIdentity::new("b"), LATER);
+        assert_eq!(thread.completed_at(), None);
+        assert_eq!(thread.last_message_at().as_deref(), Some(AT));
+        thread.apply_retention_boundary(thread.last_sequence(), thread.last_sequence(), 1);
+        assert_eq!(
+            thread.clone_without_items().last_message_at().as_deref(),
+            Some(AT)
+        );
+    }
+
+    #[test]
+    fn task_traffic_and_automatic_reports_leave_an_undated_chat_undated() {
+        use serde_json::json;
+        let mut thread = Thread::for_agent("agent-a");
+        thread.post_user("assigned", None, AT);
+        thread.wear_task(
+            serde_json::from_value(json!({
+                "task_id":"t", "title":"task", "number":1, "links":{}
+            }))
+            .unwrap(),
+        );
+        assert_eq!(thread.last_message_at(), None);
+        thread.post_user("changed", None, AT);
+        thread.wear_task_notice(
+            serde_json::from_value(json!({
+                "actor":{"kind":"user"}, "action":"edited"
+            }))
+            .unwrap(),
+        );
+        assert_eq!(thread.last_message_at(), None);
+        thread.post_agent_task_action(
+            "moved",
+            serde_json::from_value(json!({
+                "task_id":"t", "title":"task", "number":1, "action":"moved"
+            }))
+            .unwrap(),
+            AT,
+        );
+        assert_eq!(thread.last_message_at(), None);
+        thread.post_outcome(MessageOutcome::Failed, "provider failed", None, AT);
+        assert_eq!(thread.last_message_at(), None);
+        thread.push_event(
+            crate::thread::ThreadEventKind::Committed,
+            Some("activity".into()),
+            None,
+            None,
+            LATER,
+        );
+        assert_eq!(thread.last_message_at(), None);
     }
 
     #[test]
@@ -174,19 +307,27 @@ mod tests {
     fn an_outcome_marked_in_place_completes_the_newest_message() {
         let mut thread = Thread::for_agent("agent-a");
         let id = thread.post_agent("shipped", None, AT);
+        thread.wear_thread_post(crate::thread::NewPost::Said);
         assert_eq!(thread.completed_at(), None);
         assert!(thread.mark_agent_message_outcome(&id, MessageOutcome::Completed, "shipped", None));
         assert_eq!(thread.completed_at().as_deref(), Some(AT));
+        assert_eq!(thread.last_message_at().as_deref(), Some(AT));
     }
 
     #[test]
     fn stored_summary_answers_below_the_tail_and_loses_to_newer_resident_words() {
         let mut thread = Thread::for_agent("agent-a");
-        thread.adopt_latest_sent_message(Some(SentMessageFacts {
-            sequence: 40,
-            created_at: AT.into(),
-            completed: true,
-        }));
+        thread.stored_message_summary = Some(MessageSummary {
+            sent: SentMessageFacts {
+                sequence: 40,
+                created_at: AT.into(),
+                completed: true,
+            },
+            chat_turn: Some(ChatTurn {
+                sequence: 40,
+                created_at: AT.into(),
+            }),
+        });
         assert_eq!(thread.completed_at().as_deref(), Some(AT));
         thread.advance_sequence_to(40);
         thread.post_user_from_build("Build restarted", LATER);
@@ -215,6 +356,7 @@ mod tests {
         let mut thread = Thread::for_agent("agent-a");
         thread.post_user("look at this", None, AT);
         let id = thread.post_doc_comment("task-1", "stage", "plan.md", None, "nit", LATER);
+        thread.post_agent_sent("out", crate::thread::AgentIdentity::new("other"), LATER);
         thread.post_user_from_build("Build restarted", "2026-12-14T12:00:00Z");
         let first = thread.items.first().map(ThreadItem::sequence).unwrap();
         let last = thread.last_sequence();

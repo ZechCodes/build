@@ -49,8 +49,8 @@ export function connectVoiceSession({
     voiced = false;
     const allowed = () => current() && canSend() && generationCurrent();
     if (!allowed()) return null;
+    requests?.capture(recorded, talking);
     const sent = stream ? stream.sendAudio(pcm, allowed, recorded) : false;
-    requests?.capture(recorded, sent, talking);
     if (requests && sent === true && talking) onHeard?.();
     return sent;
   }
@@ -68,7 +68,7 @@ export function connectVoiceSession({
     const opened = await authority.open({
       signal, takeover, tools, startingMap: map, readStartingMap: requests ? startingMap : undefined,
       onToolCall: dispatchTool, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, isCurrent: current,
-      onVoiceTurn: requests?.begin, onInputLoss: (at) => { requests?.missed(at); onSpeechMissed?.(); },
+      onVoiceTurn: requests?.begin, onInputLoss: onSpeechMissed,
       onAudio: (pcm, id, span) => current() && canPlay()
         ? audio.play(pcm, id, span) : (stream?.consumed(id, false, 0) ?? false),
       onCut: (turn, all) => {
@@ -88,7 +88,7 @@ export function connectVoiceSession({
 
   function dispatchTool(call) {
     if (!requests) return onToolCall?.(call);
-    return onToolCall?.({ ...call, requestEvidence: (unheard) => requests.inspect(call.responseId, unheard) });
+    return onToolCall?.({ ...call, requestEvidence: () => requests.inspect(call.responseId) });
   }
 
   function openInput() {

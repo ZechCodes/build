@@ -59,6 +59,21 @@ it("acknowledges a completed Build turn's cut while preserving the next reply", 
   stream.close();
 });
 
+it("plays a real v1 reply while talking after a dropped announcement", async () => {
+  const f = fixture({ controls: true, targetedCuts: true, buildOptions: true, announcements: true, tools: contract.setups.tool_session[1].event.tools });
+  await pause(0);
+  f.socket.open();
+  f.socket.receive(frame(0, { kind: "session.created", features: ["tools", "announcements"] }));
+  const stream = await f.ready;
+  expect(stream.announce("Task 7 is finished.")).toBe(true);
+  stream.setTalking(true);
+  f.socket.receive(frame(1, { kind: "build.turn", turn: 1, input_at: 1000, input_closed: false, continues: false }));
+  f.socket.receive({ ...outputFrame(0), seq: 2 });
+  expect(f.onAudio).toHaveBeenCalledOnce();
+  expect(f.onCut).not.toHaveBeenCalled();
+  stream.close();
+});
+
 it("accepts discarded newer Build blocks while the preceding response is still rendering", async () => {
   const f = fixture({ controls: true, targetedCuts: true });
   const stream = await handshake(f);

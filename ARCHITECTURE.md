@@ -2001,10 +2001,13 @@ Hold retires all output while input still follows the mic gate.
 
 For tool-enabled v1 sessions the bridge sends the latest delivered app capture
 position with each turn. A proposal while the mic is open waits for the next
-input block or gate. The app ties each request to its own capture evidence and
-current permission revision. Input loss invalidates that evidence and retires
-pending work. An independent clean utterance can qualify a new turn. Service
-speech reports cannot clear loss. A pure cut leaves earlier proposals pending.
+input block or gate to check for loss across the open boundary. The bridge
+records loss for the affected request. The app binds each fresh turn to the
+sound it captured and the current permission revision. A continuation keeps
+its original request and a clean next request needs no quiet interval. An
+update alone has no capture receipt. User sound after a dropped update can
+own the next turn. Service speech reports have no permission authority.
+A pure cut leaves earlier proposals pending.
 Withdrawal, Hold, expiry, cancellation and Stop retire the relevant calls.
 An overflow notice for a superseded tool round leaves the newer turn alone.
 

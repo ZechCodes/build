@@ -315,6 +315,98 @@ async fn settle(line: &mut Line, result: &Value) {
     assert_eq!(line.service_next().await, *result);
 }
 
+async fn open_proposal_turn(traces: &Traces, events: &[Value]) -> Line {
+    let mut line = open_tool_trace(traces).await;
+    line.gate(true, None).await;
+    line.input(&events[1], 0, None).await;
+    line.service_next().await;
+    line.gate(false, None).await;
+    line.service_event(&events[2]).await;
+    line.app_next("build.turn").await;
+    line
+}
+
+async fn proposal_fault(line: &mut Line) -> Message {
+    assert_eq!(line.app_next("error").await["code"], "protocol");
+    timeout(LIMIT, line.provider.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn invalid_arguments_settle_once_and_a_new_call_can_correct_them() {
+    let traces = Traces::load();
+    let events = traces.events("reverse_results");
+    let mut line = open_proposal_turn(&traces, &events).await;
+
+    let mut invalid = events[4].clone();
+    invalid["call_id"] = json!("needs_correction");
+    invalid["arguments"]["text"] = json!(true);
+    line.service_event(&invalid).await;
+    let message = timeout(LIMIT, line.provider.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        message.is_text(),
+        "expected a correctable result, got {message:?}"
+    );
+    let result: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+    assert_eq!(result["type"], "conversation.item.create");
+    assert_eq!(result["item"]["type"], "function_call_output");
+    assert_eq!(result["item"]["call_id"], "needs_correction");
+    let output: Value = serde_json::from_str(result["item"]["output"].as_str().unwrap()).unwrap();
+    assert_eq!(output["error"], "invalid_arguments");
+    assert!(output["hint"].as_str().unwrap().contains("new call ID"));
+
+    line.service_event(&json!({"type":"response.done", "turn":1, "status":"completed"}))
+        .await;
+    line.service_event(&json!({"type":"response.created", "turn":2}))
+        .await;
+    // This also checks that the earlier call never reached the app.
+    assert_eq!(line.app_next("build.turn").await["continues"], true);
+    let mut corrected = events[4].clone();
+    corrected["turn"] = json!(2);
+    propose(&mut line, &corrected).await;
+    settle(
+        &mut line,
+        &json!({"type":"conversation.item.create", "item":{
+            "type":"function_call_output", "call_id":corrected["call_id"], "output":"{}"
+        }}),
+    )
+    .await;
+
+    corrected["call_id"] = invalid["call_id"].clone();
+    line.service_event(&corrected).await;
+    let closed = proposal_fault(&mut line).await;
+    assert!(
+        closed.is_close(),
+        "expected a close for the reused ID, got {closed:?}"
+    );
+}
+
+#[tokio::test]
+async fn invalid_arguments_recovery_preserves_protocol_faults() {
+    let traces = Traces::load();
+    let events = traces.events("reverse_results");
+    for (field, value) in [
+        ("turn", json!(2)),
+        ("name", json!("not_offered")),
+        ("arguments", json!("{}")),
+        ("arguments", json!({"text": "x".repeat(4096)})),
+    ] {
+        let mut line = open_proposal_turn(&traces, &events).await;
+        let mut proposal = events[4].clone();
+        proposal[field] = value;
+        line.service_event(&proposal).await;
+        let closed = proposal_fault(&mut line).await;
+        assert!(matches!(closed, Message::Close(Some(frame)) if frame.code == CloseCode::Protocol));
+    }
+}
+
 #[tokio::test]
 async fn the_shared_stale_overflow_trace_preserves_the_new_call_and_audio() {
     let traces = Traces::load();
@@ -490,14 +582,169 @@ async fn a_proposal_waits_for_the_next_input_and_lost_input_cannot_admit_it() {
     line.input(&events[1], 1920, Some(1120)).await;
     let loss = line.app_next("build.input_loss").await;
     assert_eq!(loss["at"], 1120);
-    let result = line.service_next().await;
-    assert_eq!(result["item"]["call_id"], events[4]["call_id"]);
-    assert_eq!(result["item"]["output"], r#"{"error":"interrupted"}"#);
     assert_eq!(line.service_next().await["type"], "input.gap");
     let audio = line.service_next().await;
     assert_eq!(audio["start"], events[1]["start"].as_u64().unwrap() + 960);
-    assert!(timeout(SHORT, line.app.next()).await.is_err());
+    let refused = line.app_next(events[4]["type"].as_str().unwrap()).await;
+    assert_eq!(refused["call_id"], events[4]["call_id"]);
+    assert_eq!(refused["incomplete"], true);
     line.stop().await;
+}
+
+#[tokio::test]
+async fn an_unanswered_announcement_does_not_own_the_next_request() {
+    let traces = Traces::load();
+    let events = traces.events("reverse_results");
+    let [mut offer, mut update, _echo] =
+        <[Value; 3]>::try_from(traces.setup("tool_session")).unwrap();
+    offer["features"] = json!(["tools", "announcements"]);
+    update["features"] = offer["features"].clone();
+    let mut line = Line::with_options(offer["features"].clone(), app_definitions(&update)).await;
+    line.offer(&offer, &update).await;
+    line.echo(update).await;
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+
+    for turn in [1, 2] {
+        line.app_event(json!({"kind":"conversation.item.create","item":{
+            "type":"message","role":"user","content":[{"type":"input_text","text":"Task 1 has an update"}]
+        }})).await;
+        assert_eq!(line.service_next().await["type"], "announcement");
+        let at = 1000 + 80 * turn;
+        line.gate(true, Some(at)).await;
+        let sample = if turn == 1 { 0i16 } else { 3000i16 };
+        let block = json!({"audio":STANDARD.encode(sample.to_le_bytes().repeat(960))});
+        line.input(&block, (turn - 1) * 960, Some(at + 40)).await;
+        assert_eq!(
+            line.service_next().await["type"],
+            "input_audio_buffer.append"
+        );
+        line.gate(false, Some(at + 41)).await;
+        line.service_event(&json!({"type":"response.created","turn":turn}))
+            .await;
+        let receipt = line.app_next("build.turn").await;
+        assert_eq!(
+            receipt["input_at"],
+            if turn == 1 {
+                Value::Null
+            } else {
+                json!(at + 40)
+            }
+        );
+        let mut call = events[3].clone();
+        call["turn"] = json!(turn);
+        call["call_id"] = json!(format!("call_{turn}"));
+        line.service_event(&call).await;
+        let proposal = line.app_next(call["type"].as_str().unwrap()).await;
+        assert_eq!(proposal["unprompted"].as_bool().unwrap_or(false), turn == 1);
+        line.service_event(&json!({"type":"response.done","turn":turn,"status":"completed"}))
+            .await;
+        // A full result crosses only after done, so the next announcement
+        // cannot race the preceding response's completion.
+        let output = format!("\"{}\"", "a".repeat(4094));
+        settle(
+            &mut line,
+            &json!({"type":"conversation.item.create","item":{
+                "type":"function_call_output","call_id":call["call_id"],"output":output
+            }}),
+        )
+        .await;
+    }
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn input_loss_is_pinned_to_the_request_and_its_continuation() {
+    let traces = Traces::load();
+    let events = traces.events("reverse_results");
+    let mut line = open_tool_trace(&traces).await;
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+    line.gate(true, Some(1000)).await;
+    let sound = json!({"audio":STANDARD.encode(3000i16.to_le_bytes().repeat(960))});
+    let silence = json!({"audio":STANDARD.encode([0u8; 1920])});
+    line.input(&sound, 0, Some(1040)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.input(&sound, 1920, Some(1120)).await;
+    assert_eq!(line.app_next("build.input_loss").await["at"], 1120);
+    assert_eq!(line.service_next().await["type"], "input.gap");
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1121)).await;
+
+    request_call(&mut line, &events[3], 1, false, true).await;
+    request_call(&mut line, &events[3], 2, true, true).await;
+
+    // The first sound of a fresh request can follow without a recovery pause.
+    line.gate(true, Some(1122)).await;
+    line.input(&sound, 2880, Some(1162)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1163)).await;
+    request_call(&mut line, &events[3], 3, false, false).await;
+
+    // Later input loss with no new captured sound must not taint turn 3.
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    line.gate(true, Some(1164)).await;
+    line.input(&silence, 4800, Some(1244)).await;
+    assert_eq!(line.app_next("build.input_loss").await["at"], 1244);
+    assert_eq!(line.service_next().await["type"], "input.gap");
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1245)).await;
+    request_call(&mut line, &events[3], 4, true, false).await;
+
+    // The silent press with a gap is over. The next press delivers a clean request.
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    line.gate(true, Some(1246)).await;
+    line.input(&sound, 5760, Some(1286)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1287)).await;
+    request_call(&mut line, &events[3], 5, false, false).await;
+    line.stop().await;
+}
+
+async fn request_call(
+    line: &mut Line,
+    template: &Value,
+    turn: u64,
+    continues: bool,
+    incomplete: bool,
+) {
+    line.service_event(&json!({"type":"response.created","turn":turn}))
+        .await;
+    assert_eq!(line.app_next("build.turn").await["continues"], continues);
+    let mut call = template.clone();
+    call["turn"] = json!(turn);
+    call["call_id"] = json!(format!("request_{turn}"));
+    line.service_event(&call).await;
+    let proposal = line.app_next(call["type"].as_str().unwrap()).await;
+    assert_eq!(
+        proposal["incomplete"].as_bool().unwrap_or(false),
+        incomplete
+    );
+    line.service_event(&json!({"type":"response.done","turn":turn,"status":"completed"}))
+        .await;
+    let output = format!("\"{}\"", "a".repeat(4094));
+    settle(
+        line,
+        &json!({"type":"conversation.item.create","item":{
+            "type":"function_call_output","call_id":call["call_id"],"output":output
+        }}),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -820,4 +1067,83 @@ async fn a_late_stop_can_cut_an_older_turn_without_cutting_the_current_turn() {
     );
     assert!(timeout(SHORT, line.provider.next()).await.is_err());
     line.stop().await;
+}
+
+#[tokio::test]
+async fn a_dropped_announcement_preserves_a_gap_in_pending_input() {
+    let (mut line, sound, call) = announcement_with_pending_loss().await;
+    line.input(&sound, 2880, Some(1160)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1161)).await;
+    request_call(&mut line, &call, 1, false, true).await;
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn an_announcement_only_turn_is_unprompted_with_loss_in_a_separate_request() {
+    let (mut line, _, call) = announcement_with_pending_loss().await;
+    line.gate(false, Some(1121)).await;
+    line.service_event(&json!({"type":"response.created","turn":1}))
+        .await;
+    assert!(line.app_next("build.turn").await["input_at"].is_null());
+    line.service_event(&call).await;
+    let proposal = line.app_next(call["type"].as_str().unwrap()).await;
+    assert_eq!(proposal["unprompted"], true);
+    assert_ne!(proposal["incomplete"], true);
+    line.stop().await;
+}
+
+async fn announcement_with_pending_loss() -> (Line, Value, Value) {
+    let traces = Traces::load();
+    let events = traces.events("reverse_results");
+    let mut line = open_update_trace(&traces).await;
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+    line.gate(true, Some(1000)).await;
+    let sound = json!({"audio":STANDARD.encode(3000i16.to_le_bytes().repeat(960))});
+    line.input(&sound, 0, Some(1040)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.input(&sound, 1920, Some(1120)).await;
+    assert_eq!(line.app_next("build.input_loss").await["at"], 1120);
+    assert_eq!(line.service_next().await["type"], "input.gap");
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+
+    send_update(&mut line).await;
+    (line, sound, events[3].clone())
+}
+
+async fn open_update_trace(traces: &Traces) -> Line {
+    let [mut offer, mut update, _echo] =
+        <[Value; 3]>::try_from(traces.setup("tool_session")).unwrap();
+    offer["features"] = json!(["tools", "announcements"]);
+    update["features"] = offer["features"].clone();
+    let mut line = Line::with_options(offer["features"].clone(), app_definitions(&update)).await;
+    line.offer(&offer, &update).await;
+    line.echo(update).await;
+    line
+}
+
+async fn send_update(line: &mut Line) {
+    let announcement = serde_json::from_str(
+        r#"{
+            "kind": "conversation.item.create",
+            "item": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "Task 1 has an update"}]
+            }
+        }"#,
+    )
+    .unwrap();
+    line.app_event(announcement).await;
+    assert_eq!(line.service_next().await["type"], "announcement");
 }

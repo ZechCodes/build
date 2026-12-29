@@ -74,7 +74,7 @@ function reportedDelay(track) {
 const louderThanEcho = (level, echoLevel) => level > 0.045 + 0.6 * echoLevel;
 
 /** Tells a voice in the room from this device's own playback and its fading echo. */
-function createVoiceCheck(onHeard) {
+function createVoiceCheck(onHeard, minimumBlocks) {
   let echoLevel = 0;
   let blocks = 0;
   return {
@@ -82,7 +82,7 @@ function createVoiceCheck(onHeard) {
     listen(level, playbackLevel) {
       echoLevel = Math.max(playbackLevel, echoLevel * ECHO_DECAY);
       blocks = louderThanEcho(level, echoLevel) ? blocks + 1 : 0;
-      if (blocks >= VOICE_BLOCKS) onHeard?.();
+      if (blocks >= minimumBlocks) onHeard?.();
     },
   };
 }
@@ -114,7 +114,7 @@ export function startVoiceAudio(options = {}) {
   let playbackGeneration = 0;
   let playbackLevel = 0;
   let voiceFrames = 0;
-  const voiceCheck = createVoiceCheck(onHeard);
+  const voiceCheck = createVoiceCheck(onHeard, targetedCuts ? 1 : VOICE_BLOCKS);
   let interruptedTurn = null;
   let playbackTurn = null;
   let clock, sounds;

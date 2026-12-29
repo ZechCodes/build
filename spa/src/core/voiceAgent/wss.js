@@ -236,6 +236,9 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     },
   };
   return {
+    voiceTurn({ inputAt, continues }) {
+      if (inputAt !== null && !continues) announcement.userTurn();
+    },
     receive(frame, send) {
       if (!Object.hasOwn(receive, frame.kind)) badFrame();
       receive[frame.kind](frame, send);
@@ -497,6 +500,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     }
     const turn = readBuildTurn(frame, lastTurn);
     lastTurn = frame.turn;
+    state.voiceTurn(turn);
     onVoiceTurn?.(turn);
   }
 

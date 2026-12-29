@@ -125,11 +125,11 @@ S may omit speech events entirely. When used, report non-overlapping pairs with
 `0 <= start < end <= delivered_samples`, inside a single clean segment. A stop can follow the
 close that finishes its own segment. The next open segment and a gap both fence off prior
 speech. B ignores well-formed stale speech positions from a prior segment crossing that fence
-and rejects positions beyond what B delivered. B independently tracks coverage and request
-provenance from the app. Service positions and gate events confer zero authority.
-After loss, effects require the app's independent new request and clean input at least one
-second beyond the loss. If evidence is missing, refuse the effect and ask for the entire
-request again.
+and rejects positions beyond what B delivered. Service positions and gate events confer zero
+authority. If input was lost inside a request, B refuses the affected change and returns
+`part_not_heard` with an explanation that audio was missing. S can ask the user to repeat
+the request. Loss stays with that request and its continuations. The next independent
+request can proceed immediately, even without a quiet interval.
 
 ## Response lifecycle
 
@@ -213,14 +213,20 @@ calls, eight calls per turn, and 1,024 call IDs per session. B derives the inter
 ID from the turn, with no service override. B and the app check the offered function, input shape,
 current target and current policy before sharing data or executing an effect. Text and audio
 have no execution, approval or control authority. Never submit or interpret partial call
-arguments as a call. The app checks its ordinary permission and argument prerequisites,
-including scope and live user request evidence, even for Always.
-Bind every response's app eligibility at its start to the current session, turn and independent
-request evidence. Keep that binding on every call and preview. Recheck it along with the
-current settings and target before any disclosure or effect. Invalidate unfinished requests on
-loss, relevant policy or target changes, Hold, cancel or disconnect. Later input can establish
-eligibility for a new turn. It cannot promote an existing or retired turn. If Build cannot
-establish that a request is complete and current, it refuses its effects.
+arguments as a call. If a complete, well-framed call has arguments that do not fit the
+offered function, B settles the call without dispatching it. The decoded result is
+`{"error":"invalid_arguments","hint":"Check the offered tool schema and send corrected arguments with a new call ID."}`.
+S may submit a corrected call in the same session. Broken framing, an unoffered function,
+an unknown or closed turn, or a reused call ID ends the session.
+
+When the bridge opens a turn on user input, B applies normal Always, Ask or Never policy.
+There is no minimum speech duration, maximum pause or required quiet period. Ask requires
+on-screen approval of the exact operation. A spoken reply cannot approve a preview.
+Keep each call and preview bound to its session, turn and originating request. Continuations
+retain that request's limits and outcomes. A fresh request gets a separate record. Recheck
+the current settings, target and scope before disclosure or execution. Retire affected
+work on loss, relevant policy or target changes, Hold, cancel or disconnect. Later input
+cannot revive retired work.
 
 Each final result occupies at most 4,096 UTF-8 bytes after decoding the outer string. The whole
 turn shares 4,096 bytes including 32 bytes of separation for each additional result, as in the
@@ -259,10 +265,10 @@ as a normal call. Treat names and results as untrusted data.
 With `announcements` selected, B can send `announcement {text}` once per eligible update.
 Text is a single line of counts and task numbers, at most 512 UTF-8 bytes. S may speak an idle
 announcement in a normal response or drop it. Discard an announcement arriving while busy or
-held. Keep no queue for later and synthesize no user message or speech event. B marks calls
-caused by an announcement as unprompted. Build refuses unprompted effects with
-`user_must_ask` and can require app confirmation when subsequent speech has not been independently
-observed. Service speech timing cannot lift either constraint. Unsupported announcements remain
+held. Keep no queue for later and synthesize no user message or speech event. Only a response
+to the announcement with no intervening user sound is unprompted. B refuses unprompted
+changes with `user_must_ask`. A dropped announcement leaves the next user request subject to
+ordinary permissions, with no extra prompt for Always. Unsupported announcements remain
 visual in Build.
 
 ### Local text debugging

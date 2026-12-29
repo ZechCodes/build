@@ -2,7 +2,10 @@
 
 use crate::voice::{send_retirements, ToolResult, Withdrawn, TOOL_WORK_BUDGET_MS};
 
-use super::{ClientFrame, Failure, Peer, ServerFrame, Session, Speech, ToolCall, VoiceSocket};
+use super::{
+    ClientFrame, Failure, Peer, RequestInput, ResponseInput, ServerFrame, Session, Speech,
+    ToolCall, VoiceSocket,
+};
 
 impl Speech {
     pub(super) async fn options<S: VoiceSocket, F: Fn() -> bool>(
@@ -25,8 +28,10 @@ impl Speech {
                 if !self.generating && !self.app.controls.held {
                     session.announce(line.text()).await?;
                     self.announcement_due = true;
-                    self.heard_input = false;
-                    self.last_input_at = None;
+                    self.input = RequestInput {
+                        lost: self.input.lost,
+                        ..Default::default()
+                    };
                 }
             }
             ClientFrame::ToolResult(result) if features.tools => {
@@ -56,31 +61,37 @@ impl Speech {
         }
         self.latest_turn = turn;
         self.generating = true;
-        let announced = std::mem::take(&mut self.announcement_due);
-        let continued = self.rounds.continued();
+        let input = std::mem::take(&mut self.input);
+        let announced = std::mem::take(&mut self.announcement_due) && !input.sound;
+        let continued = self.rounds.continued() && !announced && !input.sound;
         self.rounds.begin(turn);
-        self.unprompted = announced || (!self.heard_input && continued && self.unprompted);
-        if self.app.controls.held || !(self.heard_input || announced || continued) {
-            // A round crossed a gap or Hold, or opened without a request or continuation.
+        // Later input loss belongs to the pending request, outside a
+        // continuation or an announcement-only turn.
+        self.input.lost = input.lost && (continued || announced);
+        if !continued {
+            let closed = !self.app.controls.mic_is_open();
+            self.response_input = ResponseInput {
+                at: if announced { None } else { input.at },
+                closed,
+                unprompted: announced,
+                lost: !announced && input.lost,
+                awaiting_input: !closed && !announced && input.received,
+            };
+        }
+        if self.app.controls.held || !(input.received || announced || continued || input.lost) {
+            // A turn with no input, announcement or continuation cannot start work.
             self.retire(turn)?;
             session.cancel(turn).await?;
             if self.app.controls.held {
                 self.app.controls.retired_turn = turn;
             }
         }
-        if !continued || self.heard_input || announced {
-            self.response_input_at = (!announced).then_some(self.last_input_at).flatten();
-            self.response_input_closed = !self.app.controls.mic_is_open();
-            self.input_lost &= self.response_input_at.is_none();
-        }
-        self.heard_input = false;
-        self.last_input_at = None;
         if session.features().tools {
             peer.send(ServerFrame::BuildTurn {
                 turn,
-                input_at: self.response_input_at,
-                input_closed: self.response_input_closed,
-                continues: continued && !announced,
+                input_at: self.response_input.at,
+                input_closed: self.response_input.closed,
+                continues: continued,
             })
             .await?;
         }
@@ -110,6 +121,7 @@ impl Speech {
         &mut self,
         peer: &mut Peer<'_, S, F>,
     ) -> Result<(), Failure> {
+        self.response_input.awaiting_input = false;
         for call in std::mem::take(&mut self.waiting_for_input) {
             self.show(peer, call).await?;
         }
@@ -130,8 +142,8 @@ impl Speech {
             name: &call.name,
             arguments: &call.arguments,
             remaining_ms: TOOL_WORK_BUDGET_MS,
-            unprompted: self.unprompted,
-            incomplete: self.input_lost,
+            unprompted: self.response_input.unprompted,
+            incomplete: self.response_input.lost,
         })
         .await
     }
@@ -198,7 +210,7 @@ impl Speech {
                 session.result(result).await?;
             }
             self.generating = false;
-            self.response_input_at = None;
+            self.response_input = ResponseInput::default();
             let ids = self.rounds.retire_where(|other| other == turn);
             self.withdraw(peer, session, ids).await?;
             peer.notify(ServerFrame::ResultsTooLong).await?;
@@ -215,7 +227,7 @@ impl Speech {
     ) -> Result<(), Failure> {
         if self.cancelled.insert(turn) {
             if self.latest_turn == turn {
-                self.response_input_at = None;
+                self.response_input = ResponseInput::default();
             }
             let ids = self.rounds.retire_where(|other| other == turn);
             self.withdraw(peer, session, ids).await?;

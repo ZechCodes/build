@@ -4,7 +4,7 @@ import { createVoiceController } from "../src/core/voiceAgent/controller.js";
 import { REQUEST_LIMITS } from "../src/core/voiceAgent/requestLimits.js";
 import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
 
-async function fixture(firstOutcome) {
+async function fixture(firstOutcome, mode = "ptt") {
   let audio;
   let wire;
   let effects = 0;
@@ -34,7 +34,7 @@ async function fixture(firstOutcome) {
   });
   onTestFinished(() => controller.stop());
   controller.configure({ enabled: true, providerDeviceId: "device" });
-  controller.setMode("ptt");
+  controller.setMode(mode);
   controller.setToolCallHandler(createBuildVoiceDispatch({
     revision: () => settings.revision, policy, report() {}, reportLate() {},
     prepare: async (_, args, _settings, lifetime) => ({
@@ -57,12 +57,12 @@ async function fixture(firstOutcome) {
   }
   function beginTurn(continues = false) {
     turn += 1;
-    wire.onVoiceTurn({ turn, inputAt: at, inputClosed: true, continues });
+    wire.onVoiceTurn({ turn, inputAt: at, inputClosed: mode === "ptt", continues });
   }
   async function request() {
-    controller.press("fixture");
+    if (mode === "ptt") controller.press("fixture");
     capture(true, 15);
-    controller.release("fixture");
+    if (mode === "ptt") controller.release("fixture");
     beginTurn();
     expect(await call()).toMatchObject({ status: firstOutcome });
   }
@@ -118,3 +118,17 @@ it("allows the same action on a fresh independently captured request", async () 
   expect(await f.call()).toMatchObject({ status: "filed" });
   expect(f.effects()).toBe(2);
 });
+
+it.each([["filed", "already_done"], ["unknown", "unknown"]])(
+  "keeps a %s result on its own turn when an open mic captures a new reply",
+  async (first, repeated) => {
+    const f = await fixture(first, "open");
+    await f.request();
+    f.capture(true, 4);
+    expect(await f.call()).toMatchObject({ status: repeated, repeated: true });
+    expect(f.effects()).toBe(1);
+    f.beginTurn();
+    expect(await f.call()).toMatchObject({ status: "filed" });
+    expect(f.effects()).toBe(2);
+  },
+);

@@ -50,6 +50,7 @@ pub(super) enum Event {
     Finished { turn: u64, cancelled: bool },
     Interrupt { turn: u64 },
     Tool(ToolCall),
+    InvalidArguments { turn: u64, call_id: String },
     Withdrawal { turn: u64, ids: Vec<String> },
     Overflow { turn: u64 },
 }
@@ -280,7 +281,14 @@ impl Session {
             .tools
             .valid_arguments(&proposal.name, &proposal.arguments)
         {
-            return Err(Fault::Protocol);
+            return self
+                .tools
+                .offered(&proposal.name)
+                .then_some(Event::InvalidArguments {
+                    turn: proposal.turn,
+                    call_id: proposal.id,
+                })
+                .ok_or(Fault::Protocol);
         }
         Ok(Event::Tool(ToolCall {
             turn: proposal.turn,

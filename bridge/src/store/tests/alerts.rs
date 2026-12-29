@@ -297,6 +297,7 @@ fn alert_admission_tracks_commits_rollbacks_and_reopened_resolutions() {
         )))
     });
     assert!(failed.is_err());
+    assert_eq!(admission_key(&store, &alert.id).as_deref(), Some(PROJECT));
     world
         .end(&alert, "op-1", &Actor::User, chosen(&["option-1"], None))
         .unwrap();
@@ -350,4 +351,35 @@ fn alert_admission_refuses_unreadable_ownership_without_falling_back_to_sql() {
     }
     let world = world.reopened();
     assert!(world.store.alert_project_key(&alert.id).is_err());
+}
+
+#[test]
+fn alert_admission_reads_the_last_commit_while_the_writer_is_held() {
+    let mut world = World::new();
+    world.agent("agent-2", None, AttentionLevel::Messages);
+    let alert = world.ask("agent-2");
+    let reader = world.store.clone();
+    let (send, receive) = std::sync::mpsc::channel();
+    let id = alert.id.clone();
+    world
+        .store
+        .in_transaction(|tx| {
+            tx.execute(
+                "UPDATE alerts SET context=json_set(context,'$.project_path',?1) WHERE id=?2",
+                ("other", &alert.id),
+            )?;
+            std::thread::spawn(move || {
+                let _ = send.send(reader.alert_project_key(&id));
+            });
+            let current = receive
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .expect("alert admission waited on the writer")?;
+            assert_eq!(current.as_deref(), Some(PROJECT));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        admission_key(&world.store, &alert.id).as_deref(),
+        Some("other")
+    );
 }

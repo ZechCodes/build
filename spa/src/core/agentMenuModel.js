@@ -1,6 +1,7 @@
 // What the toolbar's Agents menu lists: a project's own agents, then every
 // workspace with the agents working in it. Pure, no DOM.
 
+import { navigationTime } from "./destinationRecency.js";
 import { workspaceKey } from "./deviceKey.js";
 import { fuzzyScore } from "./fuzzy.js";
 import { workspaceRoute } from "./projectModel.js";
@@ -33,11 +34,21 @@ export function createHeldOrder() {
 
 const byKey = (left, right) => (left.key < right.key ? -1 : Number(left.key > right.key));
 
-const byMessage = (left, right) => (right.lastMessageMs ?? 0) - (left.lastMessageMs ?? 0)
+const byMessage = (left, right) => (right.lastMessageMs ?? 0) - (left.lastMessageMs ?? 0);
+
+const byAgentRecency = (left, right) => Number(right.pinned) - Number(left.pinned)
+  || byMessage(left, right)
   || byKey(left, right);
 
-const byAgentRecency = (left, right) => Number(right.pinned) - Number(left.pinned) || byMessage(left, right);
-const byWorkspaceRecency = (left, right) => Number(right.current) - Number(left.current) || byMessage(left, right);
+const byWorkspaceRecency = (left, right) => Number(right.current) - Number(left.current)
+  || byMessage(left, right)
+  || right.visitedAt - left.visitedAt
+  || right.createdAt - left.createdAt
+  || byKey(left, right);
+
+const latestVisit = (key, visits) => visits
+  .filter((visit) => visit.kind === "workspace" && visit.key === key)
+  .reduce((latest, visit) => Math.max(latest, navigationTime(visit.at)), 0);
 
 /** Where an agent is started for a workspace: null for one that takes none. */
 export const workspaceNewAgentRoute = (workspace) => (workspaceTakesAgents(workspace) ? { ...workspaceRoute(workspace), newAgent: true } : null);
@@ -49,7 +60,7 @@ function agentCounts(agents) {
 
 /** Include background agents in the date and counts so the checkbox and
  *  search leave workspace order alone. */
-function workspaceGroup(row, agents, currentKey) {
+function workspaceGroup(row, agents, currentKey, visits) {
   return {
     ...row,
     agents,
@@ -57,6 +68,8 @@ function workspaceGroup(row, agents, currentKey) {
     current: row.key === currentKey,
     newAgentRoute: workspaceNewAgentRoute(row.workspace),
     lastMessageMs: agents.reduce((last, agent) => Math.max(last, agent.lastMessageMs ?? 0), 0),
+    visitedAt: latestVisit(row.key, visits),
+    createdAt: navigationTime(row.workspace.created_at),
   };
 }
 
@@ -118,12 +131,12 @@ function createSearch(query, showBackground) {
  * workspace stays listed when all its agents are hidden.
  */
 export function agentMenuModel({
-  workspaces = [], agents = [], currentKey = null, order, query = "", showBackground = false,
+  workspaces = [], agents = [], currentKey = null, visits = [], order, query = "", showBackground = false,
 }) {
   const homes = agentsByHome(order.arrange(agents, byAgentRecency));
   const unique = [...new Map(workspaces.map((row) => [row.key, row])).values()];
   const groups = order.arrange(
-    unique.map((row) => workspaceGroup(row, homes.get(row.key) || [], currentKey)), byWorkspaceRecency,
+    unique.map((row) => workspaceGroup(row, homes.get(row.key) || [], currentKey, visits)), byWorkspaceRecency,
   );
   const sectionOf = (group) => order.sectionOf(group.key, group.status === "finished" && !group.current ? "finished" : "active");
   const search = createSearch(query, showBackground);

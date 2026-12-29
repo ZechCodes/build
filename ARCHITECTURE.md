@@ -8792,7 +8792,9 @@ restores the saved project face, and the workspace name links to the workspace.
 agents, then under **Workspaces**, whose + creates one, every workspace with the
 agents working in it branched below it and a chevron that opens it.
 The current workspace comes first. The others sort by their agents' newest
-chat turn, then by key. Within each roster pinned agents come first, then
+chat turn. When those dates tie or both are missing, the most recently
+visited workspace comes first, then the newest workspace, then the key
+breaks any remaining tie. Within each roster pinned agents come first, then
 agents sort by the same message date and key. `agentMenuModel.js` holds the
 order while the menu is open. Live updates change rows in place and new rows
 are appended. Agents nobody

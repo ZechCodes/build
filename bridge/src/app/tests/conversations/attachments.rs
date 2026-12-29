@@ -451,3 +451,28 @@ fn checkout_staging_never_follows_links_or_recreates_a_removed_checkout() {
     prepare_attachment_checkout(&home).unwrap();
     assert_eq!(std::fs::read(&ignore).unwrap(), b"mcp.json\nattachments/\n");
 }
+
+#[test]
+fn thread_attachment_reuses_unchanged_small_files_and_preserves_checkout_edits() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let (_, run) = planned_run_in_review(&mut state, "reattach a file");
+    let root = state.runs[&run].worktree.path.clone();
+    let mut send = || {
+        let reply = state.handle(req(
+            "thread.attach",
+            json!({
+                "entity_id": run, "filename":"notes.txt", "content_b64":b64encode(b"recipe")
+            }),
+        ));
+        assert_eq!(reply["ok"], true, "{reply}");
+        root.join(reply["result"]["path"].as_str().unwrap())
+    };
+    let first = send();
+    assert_eq!(first, send());
+    std::fs::write(&first, b"edited").unwrap();
+    let second = send();
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read(first).unwrap(), b"edited");
+    assert_eq!(std::fs::read(second).unwrap(), b"recipe");
+}

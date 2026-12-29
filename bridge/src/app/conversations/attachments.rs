@@ -99,6 +99,28 @@ pub(in crate::app) fn write_attachment(
         .map_err(|e| format!("cannot write {stored_name}: {e}"))
 }
 
+/// The legacy single-message path can share a draft between conversations.
+/// Compare the existing checkout in bounded reads, without following a link.
+fn reuse_small_copy(path: &std::path::Path, content: &[u8]) -> bool {
+    let Some(name) = path.to_str() else {
+        return false;
+    };
+    let Ok((mut file, size)) = crate::app::tracker::open_agent_file(name) else {
+        return false;
+    };
+    if size != content.len() as u64 {
+        return false;
+    }
+    let mut buffer = [0; 8192];
+    for chunk in content.chunks(buffer.len()) {
+        let part = &mut buffer[..chunk.len()];
+        if file.read_exact(part).is_err() || part != chunk {
+            return false;
+        }
+    }
+    file.set_modified(std::time::SystemTime::now()).is_ok()
+}
+
 /// Treat the existing checkout as a boundary. Create only its two attachment
 /// directories. Never recreate a removed checkout while a copy is in flight.
 pub(in crate::app) fn prepare_attachment_checkout(
@@ -406,7 +428,16 @@ impl AppState {
         }
         let mut leaf = stored.to_owned();
         if let Some(home) = &homes.worktree {
-            if home.join(stored).try_exists().map_err(|e| e.to_string())? {
+            let existing = home.join(stored);
+            if existing.try_exists().map_err(|e| e.to_string())? {
+                let reusable = {
+                    let _admission = crate::store::attachment_admission();
+                    reuse_small_copy(&existing, content)
+                };
+                if reusable {
+                    write_attachment(&homes.local, stored, content)?;
+                    return self.register_stored_leaf(address, stored);
+                }
                 leaf = format!("{}-{stored}", uuid::Uuid::new_v4().simple());
             }
         }

@@ -8,7 +8,7 @@ import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
 import { notifyError, notifySuccess, notifyUnsettled } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
-import { createVoiceContext, onlyProject, openWhileSpeaking, sharesDevices, tasksOpenWhileSpeaking, voiceDeviceName } from "./context.js";
+import { createVoiceContext, sharesDevices, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
 import { displayText } from "./displayText.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
@@ -27,6 +27,7 @@ import { voiceTargetIds } from "./targetIds.js";
 import { createVoiceConfirmations } from "./toolPreview.js";
 import { VOICE_TOOLS } from "./toolDefinitions.js";
 import { publicRow } from "./voiceRows.js";
+import { onlyProject, openWhileSpeaking, tasksOpenWhileSpeaking } from "./whileSpeaking.js";
 
 const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL_PLANS,
   create_task(args, directory, lifetime, account, filings) {
@@ -67,15 +68,20 @@ function rememberRow(remembered, row) {
   if (remembered.size < 64) remembered.set(row.key, row);
 }
 
+/** What the user shared with voice, for as long as they stay where they did. */
+const sharedStill = (selection, context) =>
+  selection?.revision === context.revision() && selection.deviceId === App.route?.deviceId ? selection.text : null;
+
 async function directoryFor(held, first) {
   const { context, settings, ids, remembered, memory, preview, confirm, lifetime, tasks } = held;
+  const revision = context.revision();
   const info = await context.directory(settings, { tasks, first });
   const requestsIn = (found) => pendingRequests({ sources: { ...found.sources, tasks: selectRows(found, ["tasks"], remembered) },
     alerts: found.alerts, taskLists: found.taskLists, lifetime });
   const describe = (row) => publicRow(row, ids);
   const describeWhole = (row) => publicRow(row, ids, wholeRequest);
   const openSince = context.openSince(lifetime.spokenSince);
-  const { open: onScreen, unsure } = openWhileSpeaking(info.sources, openSince);
+  const { open: onScreen, unsure, opened } = openWhileSpeaking(info.sources, openSince);
   const namesOf = (...kinds) => kinds.flatMap((kind) => info.sources[kind]).map(({ name }) => name);
   const named = { places: namesOf("projects", "devices"), rooms: namesOf("environments", "workspaces") };
   const scopeLabel = settings.shareAcrossDevices ? "Paired devices" : voiceDeviceName(settings.provider?.deviceId);
@@ -136,9 +142,12 @@ async function directoryFor(held, first) {
     return taskLists.find(({ project }) => project.deviceId === deviceId && project.id === id)?.tasks ?? [];
   }
 
-  return { ...info, ...requests, onScreen, unsure, openTasks: tasksOpenWhileSpeaking(info.sources, openSince), currentTasks,
+  return { ...info, ...requests, onScreen, opened, openTasks: tasksOpenWhileSpeaking(info.sources, openSince), currentTasks,
     /** The same, from what the app holds once the tasks of this project were read. */
     again: (project) => directoryFor(held, project),
+    /** Whether the user went elsewhere since. */
+    outdated: () => context.revision() !== revision,
+    sharedSelection: () => sharedStill(held.selection, context),
     onlyProject: onlyProject(info, openSince),
     isId: (value) => isIssued(value, ids),
     scopeLabel, ids, describe, resolve, addressee, refuse, offering, currentRow, confirm,
@@ -237,20 +246,13 @@ export function mountBuildVoiceTools(account, selected = () => true) {
   const prepare = async (name, args, settings, lifetime) => {
     const held = session;
     if (!held || !lifetime.current() || !Object.hasOwn(toolPlans, name)) return { error: "unavailable" };
-    if (held.revision !== lifetime.revision) {
-      held.revision = lifetime.revision;
-      held.selection = null;
-    }
     const directory = await directoryFor({ context, settings, preview, confirm, lifetime, tasks: withTasks.has(name), ...held });
-    if (held.selection?.revision === lifetime.revision && held.selection.deviceId === App.route?.deviceId) {
-      directory.sharedSelection = held.selection.text;
-    }
     return lifetime.current() ? toolPlans[name](args, directory, lifetime, account, filings) : { error: "stale" };
   };
   const handler = createBuildVoiceDispatch({ policy: (isCurrent) => createVoicePolicy({ account, isCurrent, selected }),
     prepare, preview, report, reportLate, revision: context.revision, definitions });
   const tools = async ({ signal }) => {
-    const held = { ids: voiceTargetIds(), remembered: new Map(), memory: createRequestMemory(), revision: context.revision() };
+    const held = { ids: voiceTargetIds(), remembered: new Map(), memory: createRequestMemory() };
     session = held;
     signal.addEventListener("abort", () => { if (session === held) session = null; }, { once: true });
     const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted, selected });

@@ -108,6 +108,10 @@ const tellingRules = (gate) => async (from) => {
   return { places, names: places && choice === "always" };
 };
 
+/** Reading the screen answers with what is open by then, so going to another page
+ * cuts short only the other calls. */
+const READS_SCREEN = "get_context";
+
 /** A plan's `change` identifies the effect within a spoken request. A repeat is
  * answered before anything is shown or sent again. */
 export function createBuildVoiceDispatch({ policy, prepare, preview, report, reportLate, revision, definitions }) {
@@ -117,9 +121,9 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const args = parseVoiceArguments(call.name, call.arguments, definitions);
     if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
     const held = revision();
-    const current = () => lifetime.isCurrent() && revision() === held;
-    const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince,
-      heardAt: call.heardAt, debugPermission: call.debugPermission };
+    const current = () => lifetime.isCurrent() && (call.name === READS_SCREEN || revision() === held);
+    const owned = { ...lifetime, current, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt,
+      debugPermission: call.debugPermission };
     const gate = policy(current);
     const mayTell = tellingRules(policy());
     joinAlike(call, args, owned);

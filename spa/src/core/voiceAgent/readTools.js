@@ -12,6 +12,7 @@ import { namedPlaces, namedStatus } from "./placeFilters.js";
 import { isRequest } from "./pendingRequests.js";
 import { refused } from "./refusals.js";
 import { nearNames } from "./resolve.js";
+import { lookingAgain } from "./screenLookup.js";
 import { targetIdentity } from "./targetIds.js";
 import { agentNamed } from "./taskHolder.js";
 import { chatRequestReading, taskReading, withComments } from "./taskReading.js";
@@ -277,7 +278,7 @@ const listOf = (title, kind) => (args, directory) => listPlan(title, kind, args,
 export const READ_TOOL_PLANS = {
   // Voice reads this before each request, so the page doesn't say each time that it did.
   get_context: (_, directory) => ({ reportDone: false,
-    ...lookedUp("Read Build context", directory.scopeLabel, () => currentBuildContext(directory)) }),
+    ...lookingAgain(directory, (seen) => lookedUp("Read Build context", seen.scopeLabel, () => currentBuildContext(seen))) }),
   list_devices: listOf("List Build devices", "devices"),
   list_environments: listOf("List environments", "environments"),
   list_projects: listOf("List projects", "projects"),

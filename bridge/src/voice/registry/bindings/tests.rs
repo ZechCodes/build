@@ -350,7 +350,7 @@ fn retirement_failure_cannot_mark_unverified_edgeinstant_history() {
     });
     assert!(refused);
     assert_eq!(unavailable.get("lab"), original.get("lab"));
-    assert!(unavailable.get("desk").is_none());
+    assert!(!unavailable.contains_key("desk"));
     assert_eq!(fs::read(path.join(FILE_NAME)).unwrap(), edge_document);
     assert!(!edge_history(path).unwrap());
     let old = read_document(&directory, Adapter::Build).unwrap();

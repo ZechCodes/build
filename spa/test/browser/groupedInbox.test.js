@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { contrast } from "../themeTokens.js";
 import {
   clearInboxFilter, closeInboxFilters, groupInboxBy, inboxFilterPress, openInboxFilters, projectGroup, toggleInboxFilter,
 } from "./inboxGrouping.mjs";
@@ -197,6 +198,18 @@ async function expectIconSizes(icons, count) {
 const headerBoxes = head => head.locator(".inbox-views label, .inbox-title, button:visible")
   .evaluateAll(controls => controls.map(el => el.getBoundingClientRect().toJSON()));
 
+async function expectNeutralSelection(views) {
+  const { thumb, track, icon } = await views.evaluate(el => ({
+    thumb: getComputedStyle(el, "::before").backgroundColor,
+    track: getComputedStyle(el).backgroundColor,
+    icon: getComputedStyle(el.querySelector("input:checked + svg")).color,
+  }));
+  const hex = rgb => "#" + rgb.match(/\d+/g).map(n => Number(n).toString(16).padStart(2, "0")).join("");
+  expect(new Set(thumb.match(/\d+/g)).size, thumb).toBe(1);
+  expect(contrast(hex(thumb), hex(track))).toBeGreaterThanOrEqual(3);
+  expect(contrast(hex(thumb), hex(icon))).toBeGreaterThanOrEqual(3);
+}
+
 async function expectGroupingPill(views, mobile) {
   const track = await views.boundingBox();
   expect(track.height).toBe(mobile ? 26 : 22);
@@ -259,6 +272,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     expect(byStatus.height).toBe(filterBox.height);
     expect(byProject.height).toBe(filterBox.height);
     await expectGroupingPill(views, mobile);
+    await expectNeutralSelection(views);
     const bounds = await head.boundingBox();
     const controlGap = bounds.width <= 350 ? 2 : 4;
     expect(byStatus.left).toBe(bounds.x + 10);
@@ -278,6 +292,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     expect(await project.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await views.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe("none");
     await expect.poll(async () => (await thumb()).offset).toBe(byStatus.width);
+    await expectNeutralSelection(views);
     expect(await heading.innerText()).toBe("Projects");
     expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");
     expect(await headerBoxes(head)).toEqual(before);

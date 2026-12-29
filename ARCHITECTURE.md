@@ -7377,11 +7377,12 @@ a separate bounded queue. Pi stderr and native error strings stay private.
 
 The launch passes a temporary TypeScript extension with an explicit
 `registerMcpServer("build", ...)` registration and direct exposure. Pi applies
-its own project trust and MCP configuration. The bridge checks the native
-command source, the active Build tool namespace and the connection from the
-launcher's own proxy. On a failed readiness check the native status identifies
-a conflicting registration. The extension and Unix socket are private launch
-files. User and project MCP files are read by Pi under its normal rules.
+its own project trust and MCP configuration. The bridge requires the active
+Build tool namespace and the connection from the launcher's own proxy.
+Native status can identify a conflicting registration after a failed
+readiness check. The reader handles the private readiness notice and leaves
+other startup events in the bounded event queue for the session adapter.
+The extension and Unix socket are private launch files. User and project MCP files are read by Pi under its normal rules.
 The scoped Build server runs in its own child with the existing conversation
 owner, surface and MCP token. Pi receives the proxy endpoint, and the token
 stays in the Build server. The bridge verifies the connecting executable and

@@ -111,13 +111,13 @@ impl PiBinary {
         std::fs::write(&extension, LAUNCH_EXTENSION).map_err(|_| Error::Startup)?;
 
         let notice = format!("Build MCP ready {}", uuid::Uuid::new_v4());
+        let (notices, mut signals) = mcp::StartupNotices::new(notice.clone());
         let bridge = context.bridge_exe.clone();
         let cwd = options.cwd.clone();
         let binary = self.path.clone();
         let launch_root = root.path().to_owned();
-        let ready_notice = notice.clone();
         let mut rpc = tokio::task::spawn_blocking(move || {
-            spawn_placed(&bridge, &binary, &cwd, &launch_root, &ready_notice)
+            spawn_placed(&bridge, &binary, &cwd, &launch_root, &notice, notices)
         })
         .await
         .map_err(|_| Error::Startup)??;
@@ -129,7 +129,7 @@ impl PiBinary {
             context.bridge_exe.clone(),
         ));
         rpc.root = Some(root);
-        let probe = tokio::time::timeout(STARTUP_TIMEOUT, rpc.probe(&notice))
+        let probe = tokio::time::timeout(STARTUP_TIMEOUT, rpc.probe(&mut signals))
             .await
             .unwrap_or(Err(Error::TimedOut));
         if let Err(error) = probe {
@@ -148,7 +148,7 @@ impl PiBinary {
     pub async fn discover(&self, bridge: &Path, cwd: &Path) -> Result<Catalog, Error> {
         let mut command = self.rpc_command(bridge, cwd)?;
         command.arg("--no-mcp");
-        let rpc = PiRpc::spawn(command)?;
+        let rpc = PiRpc::spawn(command, None)?;
         let observed = rpc.request("get_available_models", json!({})).await;
         let shutdown = rpc.shutdown().await;
         let models = observed?;
@@ -206,6 +206,7 @@ fn spawn_placed(
     cwd: &Path,
     root: &Path,
     notice: &str,
+    notices: mcp::StartupNotices,
 ) -> Result<PiRpc, Error> {
     use crate::priority::{ChildKind, ChildPlacement, Launch};
 
@@ -229,7 +230,7 @@ fn spawn_placed(
         .env("BUILD_PI_RPC_SOCKET", root.join("mcp"))
         .env("BUILD_PI_RPC_READY", notice)
         .env(supervisor::LAUNCH_DIR_ENV, root);
-    let mut rpc = PiRpc::spawn(Command::from(command))?;
+    let mut rpc = PiRpc::spawn(Command::from(command), Some(notices))?;
     let pid = rpc.child.id().ok_or(Error::Startup)?;
     let placed = ChildPlacement::current().place(launch.gate, ChildKind::Agent, pid, &mut || {
         matches!(rpc.child.try_wait(), Ok(None))
@@ -306,7 +307,7 @@ pub struct PiRpc {
 }
 
 impl PiRpc {
-    fn spawn(mut command: Command) -> Result<Self, Error> {
+    fn spawn(mut command: Command, notices: Option<mcp::StartupNotices>) -> Result<Self, Error> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -316,14 +317,17 @@ impl PiRpc {
         let stdin = child.stdin.take().ok_or(Error::Startup)?;
         let stdout = child.stdout.take().ok_or(Error::Startup)?;
         Ok(Self {
-            wire: wire::Wire::new(stdin, stdout),
+            wire: wire::Wire::new(stdin, stdout, notices),
             child,
             link: None,
             root: None,
         })
     }
 
-    async fn probe(&mut self, notice: &str) -> Result<(), Error> {
+    async fn probe(
+        &self,
+        signals: &mut tokio::sync::watch::Receiver<mcp::StartupSignals>,
+    ) -> Result<(), Error> {
         let state = self.request("get_state", json!({})).await?;
         if state["sessionId"].as_str().is_none() {
             return Err(Error::Unsupported);
@@ -336,7 +340,7 @@ impl PiRpc {
         if levels["levels"].as_array().is_none() {
             return Err(Error::Unsupported);
         }
-        mcp::verify(self, notice).await
+        mcp::verify(self, signals).await
     }
 
     pub async fn request(&self, command: &str, fields: Value) -> Result<Value, Error> {
@@ -345,10 +349,6 @@ impl PiRpc {
 
     pub async fn next_event(&mut self) -> Result<Value, Error> {
         self.wire.event().await
-    }
-
-    fn try_event(&mut self) -> Option<Value> {
-        self.wire.try_event()
     }
 
     /// Apply an exact selection at an idle session boundary. Pi's RPC

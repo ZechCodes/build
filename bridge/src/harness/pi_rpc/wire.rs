@@ -10,7 +10,7 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::sync::{mpsc, oneshot, Semaphore};
 use tokio::task::JoinHandle;
 
-use super::Error;
+use super::{mcp::StartupNotices, Error};
 
 const MAX_RECORD: usize = 8 * 1024 * 1024;
 const MAX_COMMAND: usize = 1024 * 1024;
@@ -40,7 +40,11 @@ struct Event {
 }
 
 impl Wire {
-    pub(super) fn new(input: ChildStdin, output: ChildStdout) -> Self {
+    pub(super) fn new(
+        input: ChildStdin,
+        output: ChildStdout,
+        notices: Option<StartupNotices>,
+    ) -> Self {
         let (tx, commands) = mpsc::channel(PENDING_CALLS);
         let (events, receiver) = mpsc::channel(EVENTS);
         let pending = Arc::new(Mutex::new(Pending {
@@ -51,7 +55,7 @@ impl Wire {
         let task = tokio::spawn(async move {
             let result = tokio::select! {
                 result = write(input, commands) => result,
-                result = read(output, &state, &events) => result,
+                result = read(output, &state, &events, notices.as_ref()) => result,
             };
             let mut state = state.lock().expect("Pi RPC pending");
             state.error = Some(result);
@@ -113,10 +117,6 @@ impl Wire {
                     .unwrap_or(Error::Exited)
             })
     }
-
-    pub(super) fn try_event(&mut self) -> Option<Value> {
-        self.receiver.try_recv().ok().map(|event| event.record)
-    }
 }
 
 struct CallSlot<'a> {
@@ -157,11 +157,12 @@ async fn read(
     output: ChildStdout,
     pending: &Mutex<Pending>,
     events: &mpsc::Sender<Event>,
+    notices: Option<&StartupNotices>,
 ) -> Error {
     let budget = Arc::new(Semaphore::new(EVENT_BYTES));
     let mut output = BufReader::new(output);
     loop {
-        if let Err(error) = frame(&mut output, pending, events, &budget).await {
+        if let Err(error) = frame(&mut output, pending, events, &budget, notices).await {
             return error;
         }
     }
@@ -172,11 +173,13 @@ async fn frame(
     pending: &Mutex<Pending>,
     events: &mpsc::Sender<Event>,
     budget: &Arc<Semaphore>,
+    notices: Option<&StartupNotices>,
 ) -> Result<(), Error> {
     let line = read_lf(output, MAX_RECORD).await?.ok_or(Error::Exited)?;
     let record: Value = serde_json::from_slice(&line).map_err(|_| Error::Protocol)?;
     match record["type"].as_str() {
         Some("response") => response(pending, record),
+        Some(_) if notices.is_some_and(|notices| notices.capture(&record)) => Ok(()),
         Some(_) => {
             let permit = budget
                 .clone()
@@ -278,7 +281,7 @@ mod tests {
 {"type":"response","id":"one","command":"get_state","success":true,"data":1}
 "#[..];
         for _ in 0..4 {
-            frame(&mut source, &pending, &events, &budget)
+            frame(&mut source, &pending, &events, &budget, None)
                 .await
                 .unwrap();
         }
@@ -292,5 +295,45 @@ mod tests {
             receiver.recv().await.unwrap().record["type"],
             "agent_settled"
         );
+    }
+
+    #[tokio::test]
+    async fn early_ready_notice_survives_until_wait_and_stays_out_of_the_event_queue() {
+        let (state_reply, state) = oneshot::channel();
+        let pending = Mutex::new(Pending {
+            error: None,
+            calls: [("state".into(), ("get_state".into(), state_reply))]
+                .into_iter()
+                .collect(),
+        });
+        let (notices, mut signals) = StartupNotices::new("private ready".into());
+        let (events, mut receiver) = mpsc::channel(EVENTS);
+        let budget = Arc::new(Semaphore::new(EVENT_BYTES));
+        let mut source = &br#"{"type":"extension_ui_request","method":"notify","message":"before"}
+{"type":"extension_ui_request","method":"notify","message":"private ready"}
+{"type":"extension_ui_request","method":"confirm","id":"dialog"}
+{"type":"extension_ui_request","method":"notify","message":"after"}
+{"type":"response","id":"state","command":"get_state","success":true,"data":{}}
+"#[..];
+        for _ in 0..5 {
+            frame(&mut source, &pending, &events, &budget, Some(&notices))
+                .await
+                .unwrap();
+        }
+
+        assert_eq!(state.await.unwrap(), Ok(serde_json::json!({})));
+        assert!(
+            tokio::time::timeout(Duration::ZERO, signals.wait_for(|signals| signals.active))
+                .await
+                .unwrap()
+                .is_ok()
+        );
+        assert_eq!(receiver.try_recv().unwrap().record["message"], "before");
+        assert_eq!(receiver.try_recv().unwrap().record["id"], "dialog");
+        assert_eq!(receiver.try_recv().unwrap().record["message"], "after");
+        assert!(matches!(
+            receiver.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
     }
 }

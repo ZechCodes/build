@@ -10,11 +10,14 @@ export default function (pi) {
   let watch;
   const stop = () => clearInterval(watch);
   pi.on("session_start", (_event, ctx) => {
+    let wasActive = false;
     watch = setInterval(() => {
-      if (pi.getActiveTools().some((tool) => tool.startsWith("mcp__build__"))) {
+      const active = pi.getActiveTools().some((tool) => tool.startsWith("mcp__build__"));
+      if (active && wasActive) {
         stop();
         ctx.ui.notify(process.env.BUILD_PI_RPC_READY, "info");
       }
+      wasActive = active;
     }, 40);
     watch.unref();
   });

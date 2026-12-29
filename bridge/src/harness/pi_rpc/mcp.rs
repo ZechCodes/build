@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::process::{Child, Command};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::harness::{HarnessContext, SpawnOptions};
@@ -240,53 +240,81 @@ pub fn proxy() -> io::Result<()> {
     Ok(())
 }
 
-pub(super) async fn verify(rpc: &mut PiRpc, ready_notice: &str) -> Result<(), Error> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct StartupSignals {
+    pub(super) active: bool,
+    overridden: bool,
+}
+
+pub(super) struct StartupNotices {
+    ready_notice: String,
+    signals: watch::Sender<StartupSignals>,
+}
+
+impl StartupNotices {
+    pub(super) fn new(ready_notice: String) -> (Self, watch::Receiver<StartupSignals>) {
+        let (signals, receiver) = watch::channel(StartupSignals::default());
+        (
+            Self {
+                ready_notice,
+                signals,
+            },
+            receiver,
+        )
+    }
+
+    /// Observe launch diagnostics on the reader. Only the private ready
+    /// notice is internal. Other events stay in the original bounded queue.
+    pub(super) fn capture(&self, event: &Value) -> bool {
+        if self.signals.is_closed() {
+            return false;
+        }
+        let Some(message) = notification(event) else {
+            return false;
+        };
+        if message == self.ready_notice {
+            self.signals.send_modify(|signals| signals.active = true);
+            return true;
+        }
+        if message
+            .lines()
+            .any(|line| line.starts_with("overridden: \"build\" registered by "))
+        {
+            self.signals
+                .send_modify(|signals| signals.overridden = true);
+        }
+        false
+    }
+}
+
+pub(super) async fn verify(
+    rpc: &PiRpc,
+    signals: &mut watch::Receiver<StartupSignals>,
+) -> Result<(), Error> {
     let commands = rpc.request("get_commands", json!({})).await?;
     if !native_command(&commands) {
         return Err(Error::McpDisabled);
     }
 
     // Native /mcp waits for every configured server, including unrelated
-    // ones. Use the scoped server and actual direct tools for the fast path.
-    if tokio::time::timeout(NATIVE_READY_GRACE, wait_for_direct(rpc, ready_notice))
-        .await
-        .is_ok_and(|result| result.is_ok())
-    {
+    // ones. Only the active namespace and scoped connection admit launch.
+    let active = tokio::time::timeout(
+        NATIVE_READY_GRACE,
+        signals.wait_for(|signals| signals.active),
+    )
+    .await
+    .is_ok_and(|result| result.is_ok());
+    if active && rpc.link.as_ref().is_some_and(Link::connected) {
         return Ok(());
     }
-    diagnose(rpc).await
-}
 
-async fn wait_for_direct(rpc: &mut PiRpc, notice: &str) -> Result<(), Error> {
-    loop {
-        let event = rpc.next_event().await?;
-        if notification(&event) == Some(notice) && connected(rpc) {
-            return Ok(());
-        }
-    }
-}
-
-async fn diagnose(rpc: &mut PiRpc) -> Result<(), Error> {
-    // verify checked the built-in source before sending this slash command.
+    // Keep the diagnostic for overrides, but a registered tool count does
+    // not prove the tools are active and cannot admit a launch.
     let data = rpc.request("prompt", json!({"message": "/mcp"})).await?;
-    if data["disposition"] != "handled" {
-        return Err(Error::Mcp);
-    }
-    let mut status = McpStatus::default();
-    while let Some(event) = rpc.try_event() {
-        status.observe(event);
-    }
-    if status.overridden {
+    if data["disposition"] == "handled" && signals.borrow().overridden {
         return Err(Error::McpOverride);
     }
-    if !status.direct || !connected(rpc) {
-        return Err(Error::Mcp);
-    }
-    Ok(())
-}
-
-fn connected(rpc: &PiRpc) -> bool {
-    rpc.link.as_ref().is_some_and(Link::connected)
+    Err(Error::Mcp)
 }
 
 fn native_command(data: &Value) -> bool {
@@ -306,30 +334,4 @@ fn notification(event: &Value) -> Option<&str> {
         return None;
     }
     event["message"].as_str()
-}
-
-#[derive(Default)]
-struct McpStatus {
-    direct: bool,
-    overridden: bool,
-}
-
-impl McpStatus {
-    fn observe(&mut self, event: Value) {
-        let Some(message) = notification(&event) else {
-            return;
-        };
-        for line in message.lines() {
-            self.overridden |= line.starts_with("overridden: \"build\" registered by ");
-            self.direct |= direct(line);
-        }
-    }
-}
-
-fn direct(line: &str) -> bool {
-    let count = line
-        .strip_prefix("build: connected, ")
-        .and_then(|line| line.strip_suffix(" tools (direct)"))
-        .and_then(|count| count.parse::<u32>().ok());
-    count.is_some_and(|count| count > 0)
 }

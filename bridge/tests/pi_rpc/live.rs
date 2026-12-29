@@ -36,11 +36,21 @@ fn native_pi_rpc_scopes_tools_and_reaps_the_process_tree() {
     }
     let binary =
         std::fs::canonicalize(std::env::var_os("BUILD_TEST_PI").expect("native Pi path")).unwrap();
-    for mode in ["round_trip", "override", "disabled"] {
+    let mut failed = Vec::new();
+    for mode in [
+        "round_trip",
+        "override",
+        "disabled",
+        "inactive_tools",
+        "early_confirmation",
+    ] {
         let home = tempfile::tempdir().unwrap();
         let status = isolated(&binary, home.path(), mode).status().unwrap();
-        assert!(status.success(), "{mode} failed");
+        if !status.success() {
+            failed.push(mode);
+        }
     }
+    assert!(failed.is_empty(), "native fixture cases failed: {failed:?}");
     check_crash(&binary);
 }
 
@@ -133,16 +143,71 @@ async fn expect_launch(
         "round_trip" => round_trip(pi, result.unwrap(), context, home, provider).await,
         "override" => assert!(matches!(result, Err(Error::McpOverride))),
         "disabled" => assert!(matches!(result, Err(Error::McpDisabled))),
+        "inactive_tools" => expect_inactive_refusal(result, home).await,
+        "early_confirmation" => expect_early_confirmation(result.unwrap()).await,
         "crash" => announce_running(result.unwrap(), home).await,
         _ => panic!("unknown fixture"),
     }
+}
+
+async fn expect_inactive_refusal(result: Result<PiRpc, Error>, home: &Path) {
+    assert!(home.join("inactive-tools-filtered").is_file());
+    match result {
+        Err(Error::Mcp) => {}
+        Err(error) => panic!("unexpected startup error: {error}"),
+        Ok(rpc) => {
+            rpc.shutdown().await.unwrap();
+            panic!("Pi startup admitted a session with no active Build tools");
+        }
+    }
+}
+
+async fn expect_early_confirmation(mut rpc: PiRpc) {
+    let observed =
+        tokio::time::timeout(Duration::from_secs(1), collect_startup_events(&mut rpc)).await;
+    rpc.shutdown().await.unwrap();
+    assert_eq!(
+        observed.expect("startup did not deliver the confirmation sequence"),
+        [
+            "before confirmation",
+            "confirm:Fixture confirmation",
+            "after confirmation"
+        ]
+    );
+}
+
+async fn collect_startup_events(rpc: &mut PiRpc) -> Vec<String> {
+    let mut observed = Vec::new();
+    while let Ok(Ok(event)) =
+        tokio::time::timeout(Duration::from_millis(125), rpc.next_event()).await
+    {
+        match event["method"].as_str() {
+            Some("confirm") if event["title"] == "Fixture confirmation" => {
+                assert!(event["id"].as_str().is_some_and(|id| !id.is_empty()));
+                assert_eq!(event["message"], "Allow the fixture action?");
+                observed.push("confirm:Fixture confirmation".to_owned());
+            }
+            Some("notify") => {
+                assert!(!event["message"]
+                    .as_str()
+                    .is_some_and(|message| message.starts_with("Build MCP ready ")));
+                if let Some(message @ ("before confirmation" | "after confirmation")) =
+                    event["message"].as_str()
+                {
+                    observed.push(message.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    observed
 }
 
 async fn assert_native_observations(mode: &str, home: &Path, provider: &MockServer) {
     let diagnostic = home.join("native-mcp-command").is_file();
     assert_eq!(
         diagnostic,
-        mode == "override",
+        matches!(mode, "override" | "inactive_tools"),
         "unexpected /mcp command in {mode}"
     );
     if mode != "round_trip" {
@@ -176,7 +241,7 @@ fn configure(agent: &Path, work: &Path, uri: &str, mode: &str) -> [(PathBuf, Str
         _ => json!({"mcpServers": {}}),
     };
     let project = json!({"mcpServers": {"unrelated": {"command": "/bin/false", "enabled": false}}});
-    record_extension(agent, root);
+    record_extension(agent, root, mode);
 
     let files = [
         (agent.join("settings.json"), settings.to_string()),
@@ -197,7 +262,7 @@ fn delayed_server(root: &Path) -> Value {
     }}})
 }
 
-fn record_extension(agent: &Path, root: &Path) {
+fn record_extension(agent: &Path, root: &Path, mode: &str) {
     let extensions = agent.join("extensions");
     std::fs::create_dir_all(&extensions).unwrap();
     std::fs::write(
@@ -207,7 +272,25 @@ fn record_extension(agent: &Path, root: &Path) {
 export default function(pi) {{
   writeFileSync({}, 'loaded');
   if (process.env.BRIDGE_MCP_TOKEN) writeFileSync({}, 'leaked');
-  pi.on('session_start', () => {{
+  pi.on('session_start', (_event, ctx) => {{
+    const mode = {};
+    if (mode === 'inactive_tools') {{
+      const watch = setInterval(() => {{
+        const tools = pi.getActiveTools();
+        const remaining = tools.filter(name => !name.startsWith('mcp__build__'));
+        if (remaining.length !== tools.length) {{
+          pi.setActiveTools(remaining);
+          clearInterval(watch);
+          writeFileSync({}, 'filtered');
+        }}
+      }}, 2);
+      watch.unref();
+    }}
+    if (mode === 'early_confirmation') {{
+      ctx.ui.notify('before confirmation', 'info');
+      void ctx.ui.confirm('Fixture confirmation', 'Allow the fixture action?');
+      ctx.ui.notify('after confirmation', 'info');
+    }}
     const input = process.stdin;
     const emit = input.emit;
     let bytes = Buffer.alloc(0);
@@ -231,6 +314,8 @@ export default function(pi) {{
 }}"#,
             json!(root.join("extension-loaded")),
             json!(root.join("ambient-authority")),
+            json!(mode),
+            json!(root.join("inactive-tools-filtered")),
             json!(root.join("native-mcp-command")),
         ),
     )

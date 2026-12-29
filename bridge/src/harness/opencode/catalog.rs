@@ -4,8 +4,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::harness::dynamic_catalog::{
-    Auth, Availability, Discovery, DynamicCatalog, DynamicHarness, DynamicModel, DynamicModelId,
-    DynamicOffer, DynamicProvider, SelectionError,
+    Auth, Availability, Discovery, DynamicCatalog, DynamicHarness, DynamicModel, DynamicOffer,
+    DynamicProvider, SelectionError,
 };
 
 use super::Error;
@@ -26,21 +26,8 @@ impl Catalog {
         id: &str,
         variant: Option<&str>,
     ) -> Result<&DynamicModel, SelectionError> {
-        if DynamicModelId::parse(id).is_some_and(|parsed| {
-            self.initial_offer().providers.iter().any(|provider| {
-                provider.id == parsed.provider
-                    && provider.availability == Availability::Unknown
-                    && provider.auth != Auth::SignedOut
-            })
-        }) {
-            return Err(SelectionError::IncompleteCatalog);
-        }
         self.0
             .validate_selection(DynamicHarness::OpenCode, id, variant)
-            .map_err(|error| match error {
-                SelectionError::MissingModel => SelectionError::IncompleteCatalog,
-                other => other,
-            })
     }
 }
 
@@ -170,6 +157,7 @@ pub(super) fn observation(
         id: DynamicHarness::OpenCode,
         label: String::new(),
         discovery: Discovery::Ready,
+        complete: Some(false),
         dropped_models: 0,
         providers: rows.into_values().collect(),
     };

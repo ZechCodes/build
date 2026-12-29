@@ -100,10 +100,9 @@ pub(in crate::app) fn harness_table_from(
         // And which model answers each role right now.
         "roles_in_effect": by_role,
     });
-    let dynamic = readings.dynamic_catalog_snapshot();
-    if !dynamic.is_empty() {
-        table["dynamic_harnesses"] = json!(*dynamic);
-    }
+    readings
+        .dynamic_catalog_snapshot()
+        .project(&mut table, false);
     table
 }
 

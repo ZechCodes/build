@@ -40,3 +40,32 @@ Run the full-app fixture using the native binary and the documented Cargo gate.
 ```text
 cargo test --test opencode_sessions -- --ignored --nocapture
 ```
+
+## Isolated app picker (#2098)
+
+| Control | Score | Evidence |
+| --- | --- | --- |
+| The Linux `testing` feature, dev channel and explicit opt-in must agree. Build state and OpenCode's home and configuration paths are scoped to scratch. The existing session fixture and ordinary greetings withhold the offer. | 20/20 | `isolated_picker_discovers_the_native_catalog`, `privately_registered_opencode_handles_build_chat` and the HTTPS qualification controls. |
+| Discovery uses an authenticated supervised native server and publishes only sanitized catalog observations. No Build MCP binding is installed for discovery. Native auto-update and external model catalog fetching are disabled in the isolated path. | 20/20 | `isolated_picker_discovers_the_native_catalog` and the private transport lifecycle tests above. |
+| Completeness and omitted row counts are independent. Only a complete ready offer with no omissions can confirm removal. Older HTTP and MCP consumers only see the legacy field. | 20/20 | `dynamic_catalog_partial_offer_keeps_saved_choices_unresolved_until_a_complete_read`, `mounted_models_resource_honors_only_the_explicit_dynamic_catalog_accept_value` and the guarded MCP catalog test. |
+| The SPA withdraws both offer fields on downgrade and retains explicit IDs. A listed choice remains usable while the native registry adds a second provider. | 20/20 | `modelCatalogAuthority.test.js`, `isolated_picker_discovers_the_native_catalog` and `live_slow_catalog_preserves_saved_id_across_refresh`. |
+| An explicit variant is confirmed on its exact model. Clearing the variant keeps that ID. Clearing both overrides resolves the native default and confirms the resulting session model. Provider traffic stays inside the network namespace in qualification. | 20/20 | `isolated_picker_discovers_the_native_catalog` and the loopback HTTPS and Chromium qualification. |
+
+**Total 100/100 for the isolated picker.**
+
+For the Rust fixture, set `BUILD_TEST_OPENCODE` to the native OpenCode 2.6.7
+ELF executable. The fixture re-execs itself with a temporary home, scratch
+configuration and the explicit test flags. Build with the documented Cargo
+gate, then run the ignored fixture in a loopback-only network namespace.
+
+For the app, use the HTTPS qualification launcher attached to #2098 from the
+reviewed checkout. Build the SPA for `dev` with the launcher's loopback relay
+URL and build `build-bridge` with `--features testing`. Keep that executable
+stable for the whole run. The launcher starts a disposable issuer, bridge and
+synthetic model server under `unshare -Urn`. Run `picker`, `session-only` and
+`off` with separate homes. The test bridge requires `HOME` and
+`OPENCODE_TEST_HOME` to resolve to the same temporary directory under `/tmp`
+or `/var/tmp`, with Build state and any XDG overrides under that directory.
+Its environment sets `OPENCODE_DISABLE_MODELS_FETCH=1`,
+`BUILD_TEST_ENABLE_OPENCODE=1`, `BUILD_TEST_OPENCODE` and, only in `picker`
+mode, `BUILD_TEST_ENABLE_OPENCODE_PICKER=1`.

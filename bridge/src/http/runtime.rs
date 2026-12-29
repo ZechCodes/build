@@ -2114,10 +2114,12 @@ mod tests {
             serde_json::from_str(include_str!("../../../fixtures/api/v1/models.list.json"))
                 .unwrap();
         let contract = &fixture["dynamic_catalog"];
-        let offers =
-            serde_json::json!([contract["dynamic_harnesses"][0], contract["partial_offer"],]);
+        let mut open_code = contract["dynamic_harnesses"][0].clone();
+        open_code["complete"] = serde_json::json!(false);
+        let aware = serde_json::json!([open_code]);
+        let legacy = serde_json::json!([contract["partial_offer"]]);
         let readings = crate::harness::installed::Readings::inert();
-        for offer in offers.as_array().unwrap() {
+        for offer in [&aware[0], &legacy[0]] {
             readings.publish_dynamic_offer(serde_json::from_value(offer.clone()).unwrap());
         }
         let state = crate::app::AppState::new_unrooted(
@@ -2151,7 +2153,10 @@ mod tests {
             .contains(&contract["capability"]));
         let session_id = opening["session_id"].as_str().unwrap();
         let accept = contract["http_accept"].as_str().unwrap();
-        for (accept, expected) in [("application/json", None), (accept, Some(&offers))] {
+        for (accept, expected, extended) in [
+            ("application/json", None, None),
+            (accept, Some(&legacy), Some(&aware)),
+        ] {
             let mut request = Request::get("/v1/models")
                 .header(AUTHORIZATION, "Bearer account-bound-token")
                 .header("X-Build-Session", session_id)
@@ -2169,6 +2174,10 @@ mod tests {
             let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(reply["ok"], true);
             assert_eq!(reply["result"].get("dynamic_harnesses"), expected);
+            assert_eq!(
+                reply["result"].get("dynamic_harnesses_with_completeness"),
+                extended
+            );
         }
     }
 

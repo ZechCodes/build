@@ -7048,6 +7048,14 @@ The reply is ordinary JSON. With opt-in the reply includes
 With omission or `false`, the legacy catalog has the same fields as before.
 The HTTPS resource path, operation ID and JSON body rules stay the same.
 
+The isolated OpenCode picker (#2098) also returns
+`dynamic_harnesses_with_completeness` over that same opt-in. This field uses
+the same offer shape with an explicit `complete` boolean. A harness appears
+in only one of the two arrays. Older clients can keep reading
+`dynamic_harnesses` without seeing an offer whose interpretation they do
+not support. The SPA drops both arrays when a new greeting withdraws the
+capability. MCP `list_harnesses` projects the same two fields.
+
 Each entry in `dynamic_harnesses` has `id` (`opencode` or `pi_rpc`),
 `label`, `discovery`, `providers` and an optional `dropped_models` count.
 An omitted count means zero. Discovery is
@@ -7075,9 +7083,9 @@ characters. Carry it to the tool as one argument or JSON value. Preserve
 the original bytes and avoid shell interpolation. Static model validation
 has its own rules.
 
-Dynamic selection requires an exact model, ready discovery, an available
+Explicit dynamic selection requires an exact model, ready discovery, an available
 provider and any explicit effort on that model. In a ready offer with
-`dropped_models > 0`, a missing model or provider leaves the saved choice
+`complete: false` or `dropped_models > 0`, a missing model or provider leaves the saved choice
 unresolved. Choices still listed retain their own efforts. Known sign-out
 and unavailable-provider states keep their specific errors. The next
 complete ready offer can establish a removal. A refusal leaves the saved
@@ -7100,7 +7108,17 @@ harness returns a distinct size error so callers can keep the saved ID. The next
 replaces the error. The bridge uses the existing content-free
 `models.changed` invalidation. An identical sanitized observation sends
 no change. MCP `list_harnesses` adds the same
-`dynamic_harnesses` array when at least one observation exists.
+offer arrays when observations exist.
+
+Linux `testing` bridges can opt into the OpenCode picker only with the existing
+session flags, `BUILD_TEST_ENABLE_OPENCODE_PICKER=1`, disabled external model
+fetch, the dev channel and a temporary home containing the bridge state. Its
+own authenticated native discovery server samples one provider registry across
+refreshes. OpenCode can add providers after initial discovery, so its offers
+remain incomplete. An unset model and effort uses OpenCode's native default
+resolver, and Build confirms the selected model on the session without saving
+it as an override. The ordinary greeting and session-only fixture withhold
+the capability and catalog.
 
 The wire and snapshot are exercised with synthetic offers. The adapter
 slices register and run each harness, supply bounded discovery and login

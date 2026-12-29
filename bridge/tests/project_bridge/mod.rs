@@ -84,8 +84,16 @@ impl Bridge {
     }
 
     pub fn boot_native(root: &Path, bridge_exe: PathBuf) -> Bridge {
+        Self::boot_native_for_channel(root, bridge_exe, build_bridge::config::Channel::Dev)
+    }
+
+    pub fn boot_native_for_channel(
+        root: &Path,
+        bridge_exe: PathBuf,
+        channel: build_bridge::config::Channel,
+    ) -> Bridge {
         let context = HarnessContext {
-            channel: build_bridge::config::Channel::Dev,
+            channel,
             bridge_exe,
             mcp_socket: root.join("mcp.sock"),
             state_root: root.to_path_buf(),

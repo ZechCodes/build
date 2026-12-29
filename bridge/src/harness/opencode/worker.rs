@@ -258,11 +258,22 @@ impl Worker<'_> {
             input.mark_seen(self.shared);
             return Ok(());
         }
-        let model = match input.turn.choice.as_ref() {
-            Some(frozen) => Model::from_choice(&frozen.model_choice)?,
-            None => self.shared.model.lock().unwrap().clone(),
-        };
-        self.apply_model(model).await?;
+        if let Some(frozen) = input.turn.choice.as_ref() {
+            let model = match Model::from_choice(&frozen.model_choice)? {
+                Some(model) => model,
+                None => self.server.client.default_model().await?,
+            };
+            self.apply_model(model).await?;
+        } else if !self.model_confirmed {
+            let model = self
+                .shared
+                .model
+                .lock()
+                .unwrap()
+                .clone()
+                .ok_or(Error::ModelRequired)?;
+            self.apply_model(model).await?;
+        }
         self.permissions = Some(self.server.monitor_permissions(&self.id)?);
         let client = &self.server.client;
         if client.input_in_inbox(&self.id, &input.id).await? {
@@ -293,7 +304,7 @@ impl Worker<'_> {
     }
 
     async fn apply_model(&mut self, model: Model) -> Result<(), Error> {
-        if self.model_confirmed && *self.shared.model.lock().unwrap() == model {
+        if self.model_confirmed && self.shared.model.lock().unwrap().as_ref() == Some(&model) {
             return Ok(());
         }
         if self.server.client.active(&self.id).await? {
@@ -302,7 +313,7 @@ impl Worker<'_> {
         validate_model(&self.server, &model).await?;
         self.model_confirmed = false;
         self.server.client.set_model(&self.id, &model).await?;
-        *self.shared.model.lock().unwrap() = model;
+        *self.shared.model.lock().unwrap() = Some(model);
         self.model_confirmed = true;
         Ok(())
     }

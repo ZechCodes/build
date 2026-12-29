@@ -66,7 +66,9 @@ impl AppState {
             "role_models": self.role_models,
         });
         if include_dynamic {
-            listed["dynamic_harnesses"] = json!(*self.cli_readings.dynamic_catalog_snapshot());
+            self.cli_readings
+                .dynamic_catalog_snapshot()
+                .project(&mut listed, true);
         }
         listed
     }

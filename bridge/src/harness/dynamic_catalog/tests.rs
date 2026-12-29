@@ -168,6 +168,27 @@ fn dynamic_catalog_partial_offer_keeps_saved_choices_unresolved_until_a_complete
         .as_array_mut()
         .unwrap()
         .remove(1);
+    offer["complete"] = json!(false);
+    readings.publish_dynamic_offer(serde_json::from_value(offer.clone()).unwrap());
+    let unresolved = readings.dynamic_catalog_snapshot();
+    assert_eq!(unresolved.offer(OpenCode).unwrap().dropped_models, 0);
+    assert_eq!(
+        unresolved.validate_selection(OpenCode, "mock/plain", None),
+        Err(IncompleteCatalog)
+    );
+    assert_eq!(
+        unresolved.validate_selection(OpenCode, "pending/model", None),
+        Err(IncompleteCatalog)
+    );
+    assert_eq!(
+        unresolved
+            .validate_selection(OpenCode, exact, Some("meditative"))
+            .unwrap()
+            .id,
+        exact
+    );
+
+    offer["complete"] = json!(true);
     readings.publish_dynamic_offer(serde_json::from_value(offer).unwrap());
     let complete = readings.dynamic_catalog_snapshot();
     for id in ["mock/plain", "absent/model"] {
@@ -333,6 +354,7 @@ fn dynamic_catalog_bounds_metadata_and_drops_mismatched_or_duplicate_rows() {
         id: DynamicHarness::OpenCode,
         label: "untrusted label".into(),
         discovery: Discovery::Ready,
+        complete: None,
         dropped_models: 0,
         providers,
     }

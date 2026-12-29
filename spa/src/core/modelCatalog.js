@@ -33,8 +33,10 @@ export function retryModelCatalog(deviceId) {
 }
 
 function catalogReply(value, dynamic) {
-  const { dynamic_harnesses, dynamic_catalog_supported, dynamic_catalog_stale, ...legacy } = value;
-  return dynamic ? { ...legacy, dynamic_harnesses, dynamic_catalog_supported: true } : legacy;
+  const { dynamic_harnesses, dynamic_harnesses_with_completeness,
+    dynamic_catalog_supported, dynamic_catalog_stale, ...legacy } = value;
+  return dynamic ? { ...legacy, dynamic_harnesses, dynamic_harnesses_with_completeness,
+    dynamic_catalog_supported: true } : legacy;
 }
 
 /** What a bridge that cannot be asked offers: the harness's own default, and

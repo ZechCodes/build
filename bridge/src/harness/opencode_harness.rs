@@ -26,6 +26,51 @@ pub(crate) fn internal_route() -> bool {
         && std::env::var_os("BUILD_TEST_OPENCODE").is_some()
 }
 
+/// The picker is an isolated test surface. A normal dev or prod process
+/// cannot acquire it from the session fixture's flags alone.
+pub(crate) fn picker_home(context: &HarnessContext) -> Option<PathBuf> {
+    if !internal_route()
+        || context.channel != crate::config::Channel::Dev
+        || std::env::var_os("BUILD_TEST_ENABLE_OPENCODE_PICKER").as_deref() != Some("1".as_ref())
+        || std::env::var_os("OPENCODE_DISABLE_MODELS_FETCH").as_deref() != Some("1".as_ref())
+    {
+        return None;
+    }
+    let home = std::fs::canonicalize(std::env::var_os("HOME")?).ok()?;
+    let test_home = std::fs::canonicalize(std::env::var_os("OPENCODE_TEST_HOME")?).ok()?;
+    let state = std::fs::canonicalize(&context.state_root).ok()?;
+    let temporary = [Path::new("/tmp"), Path::new("/var/tmp")];
+    if home != test_home
+        || !temporary
+            .iter()
+            .any(|root| home != *root && home.starts_with(root))
+        || !state.starts_with(&home)
+        || !picker_paths_within(&home)
+    {
+        return None;
+    }
+    Some(home)
+}
+
+fn picker_paths_within(home: &Path) -> bool {
+    [
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "XDG_RUNTIME_DIR",
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+    ]
+    .into_iter()
+    .all(|key| {
+        std::env::var_os(key).is_none_or(|path| {
+            crate::config::canonicalize_state_path(Path::new(&path))
+                .is_ok_and(|path| path.starts_with(home))
+        })
+    })
+}
+
 impl Harness for OpenCodeHarness {
     fn provider(&self) -> AgentProvider {
         AgentProvider::OpenCode
@@ -130,6 +175,11 @@ impl Harness for OpenCodeHarness {
             ));
         }
         choice.validate().map_err(HarnessError::Setup)?;
+        if choice.model.is_none() && picker_home(context).is_none() {
+            return Err(HarnessError::Setup(
+                "Choose an exact OpenCode provider/model ID.".into(),
+            ));
+        }
         let binary = std::env::var_os("BUILD_TEST_OPENCODE")
             .map(PathBuf::from)
             .ok_or_else(|| {

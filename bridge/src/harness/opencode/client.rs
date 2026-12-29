@@ -125,7 +125,7 @@ impl Client {
         catalog::observation(models.data, providers.data, integrations.data)
     }
 
-    async fn wait_for_plugins(&self) -> Result<(), Error> {
+    pub(super) async fn wait_for_plugins(&self) -> Result<(), Error> {
         // v2.6.7 publishes this builtin in the initial activation inventory,
         // after the batch installs its transforms. Model reads alone can show
         // an empty or partial registry before the first inventory.

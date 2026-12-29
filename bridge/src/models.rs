@@ -299,12 +299,14 @@ impl ModelChoice {
     fn validate_opencode(&self) -> Result<(), String> {
         use crate::harness::dynamic_catalog::{short_id, DynamicModelId};
 
-        if self
-            .model
-            .as_deref()
-            .and_then(DynamicModelId::parse)
-            .is_none()
-        {
+        let Some(model) = self.model.as_deref() else {
+            return if self.effort.is_none() {
+                Ok(())
+            } else {
+                Err("Choose an exact OpenCode provider/model ID for this variant.".into())
+            };
+        };
+        if DynamicModelId::parse(model).is_none() {
             return Err("Choose an exact OpenCode provider/model ID.".into());
         }
         if self

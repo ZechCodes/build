@@ -249,7 +249,7 @@ fn assert_state_path_outside_home(path: &Path, home: &Path) {
 
 /// Resolve existing symlinks in order, retaining missing components for a fresh
 /// installation. Resolving `..` only after symlinks prevents alias/../ escapes.
-fn canonicalize_state_path(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn canonicalize_state_path(path: &Path) -> io::Result<PathBuf> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {

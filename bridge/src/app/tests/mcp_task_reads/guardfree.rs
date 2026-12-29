@@ -392,6 +392,24 @@ async fn mcp_harness_catalogue_reports_the_partial_offer() {
     let answer = fixture.reply(fixture.frame(action)).await;
     assert_eq!(answer["ok"], true);
     assert_eq!(answer["result"]["dynamic_harnesses"], json!([partial]));
+
+    let mut aware = wire["dynamic_catalog"]["dynamic_harnesses"][0].clone();
+    aware["complete"] = json!(false);
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .cli_readings
+        .publish_dynamic_offer(serde_json::from_value(aware.clone()).unwrap());
+    let answer = fixture
+        .reply(fixture.frame(BridgeAction::ListHarnesses))
+        .await;
+    assert_eq!(answer["ok"], true);
+    assert_eq!(answer["result"]["dynamic_harnesses"], json!([partial]));
+    assert_eq!(
+        answer["result"]["dynamic_harnesses_with_completeness"],
+        json!([aware])
+    );
 }
 
 #[test]

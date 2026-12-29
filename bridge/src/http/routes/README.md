@@ -52,10 +52,12 @@ operation sets before enabling the HTTP connection.
 The optional dynamic model catalog uses the existing `GET /v1/models`
 resource. On a device advertising `models.dynamicCatalog`, send
 `Accept: application/json; build-model-catalog=dynamic` to opt in to
-`dynamic_harnesses`. Each offer can include a `dropped_models` count. An
-omitted count means zero. On a ready offer, a positive count means an
-absent saved choice may still exist in the tool. The resource returns
-ordinary JSON. The capability is withheld in 3.82.0.
+`dynamic_harnesses`. Offers that report upstream completeness appear in
+`dynamic_harnesses_with_completeness` with a `complete` boolean. Each offer
+can include a `dropped_models` count. A missing count means zero. In a ready
+offer, `complete: false` or a positive count leaves absent saved choices
+unconfirmed. The resource returns ordinary JSON. Only the isolated OpenCode
+test bridge advertises this capability.
 
 Live transcription uses four optional `transcription.live_*` operations, all
 requiring `bridge:write` on the initiating Opening. The chunk POST carries at

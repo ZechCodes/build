@@ -885,6 +885,7 @@ impl AppState {
         };
         let state_root = context.state_root.clone();
         let bridge_exe = context.bridge_exe.clone();
+        let cli_readings = crate::harness::installed::readings_for_context(&context);
         let mut session_registry = SessionRegistry::new();
         session_registry.configure_secret_context(&context);
         let agent = build_agent(qa_agent, context);
@@ -968,7 +969,7 @@ impl AppState {
             updates: None,
             rift_install: None,
             transcription: None,
-            cli_readings: Arc::clone(crate::harness::installed::readings()),
+            cli_readings,
             harness_inventory: Arc::clone(crate::harness::inventory::shared()),
             session_pushes: Default::default(),
             alert_feed: Arc::default(),

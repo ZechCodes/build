@@ -22,20 +22,19 @@ pub(super) struct Model {
 }
 
 impl Model {
-    pub(super) fn from_choice(choice: &ModelChoice) -> Result<Self, Error> {
-        if choice.provider != AgentProvider::OpenCode {
+    pub(super) fn from_choice(choice: &ModelChoice) -> Result<Option<Self>, Error> {
+        if choice.provider != AgentProvider::OpenCode || choice.validate().is_err() {
             return Err(Error::ModelRequired);
         }
-        let parsed = choice
-            .model
-            .as_deref()
-            .and_then(DynamicModelId::parse)
-            .ok_or(Error::ModelRequired)?;
-        Ok(Self {
+        let Some(id) = choice.model.as_deref() else {
+            return Ok(None);
+        };
+        let parsed = DynamicModelId::parse(id).ok_or(Error::ModelRequired)?;
+        Ok(Some(Self {
             provider: parsed.provider.to_owned(),
             id: parsed.model.to_owned(),
             variant: choice.effort.clone(),
-        })
+        }))
     }
 
     fn confirmed_by(&self, observed: &Self) -> bool {
@@ -156,6 +155,19 @@ impl OpenCode {
 }
 
 impl Client {
+    pub(super) async fn default_model(&self) -> Result<Model, Error> {
+        let read = async {
+            self.wait_for_plugins().await?;
+            self.read::<Data<Option<Model>>>("/api/model/default")
+                .await?
+                .data
+                .ok_or(Error::DefaultModelUnavailable)
+        };
+        tokio::time::timeout(super::DISCOVERY_TIMEOUT, read)
+            .await
+            .map_err(|_| Error::TimedOut)?
+    }
+
     async fn create_bound(&self, identity: &Identity, model: &Model) -> Result<Session, Error> {
         let request = json!({
             "id": identity.id,

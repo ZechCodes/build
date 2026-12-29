@@ -90,6 +90,7 @@ fn finish_vacuum_checkpoint(connection: &Connection) -> Result<(), StoreError> {
 #[derive(Debug)]
 pub struct StorageMaintenanceProgress {
     pub sync: super::sync::GcProgress,
+    pub mutation_cleanup_pending: bool,
     pub scanned_operations: usize,
     pub cleared_deliveries: usize,
     pub cleanup_complete: bool,
@@ -98,11 +99,12 @@ pub struct StorageMaintenanceProgress {
 }
 
 impl StoreWriter {
-    /// At most 1,000 indexed rowid entries and 32 reclaimed pages per call.
+    /// At most 64 journal entries, 1,000 deliveries and 32 reclaimed pages per call.
     /// The durable cursor advances in the same transaction as payload removal.
     /// Callers must run this outside app/domain guards, on a blocking thread.
     pub fn maintain_storage_batch(&self) -> Result<StorageMaintenanceProgress, StoreError> {
         let sync = self.sync_gc_batch(super::sync::now_ms())?;
+        let mutation_cleanup_pending = self.maintain_mutations()?;
         let mut connection = self.connection();
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (scanned_operations, cleared_deliveries, cleanup_complete) =
@@ -122,6 +124,7 @@ impl StoreWriter {
             connection.pragma_query_value(None, "freelist_count", |row| row.get(0))?;
         Ok(StorageMaintenanceProgress {
             sync,
+            mutation_cleanup_pending,
             scanned_operations,
             cleared_deliveries,
             cleanup_complete,
@@ -215,7 +218,8 @@ fn maintenance_delay(
 ) -> Duration {
     match result {
         Ok(Ok(progress))
-            if !progress.cleanup_complete
+            if progress.mutation_cleanup_pending
+                || !progress.cleanup_complete
                 || progress.remaining_free_pages > 0
                 || progress.sync.pending =>
         {

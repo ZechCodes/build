@@ -74,8 +74,17 @@ pub(in crate::app) fn dispatch(
             if let Some(wakeup) = wakeup {
                 let _ = wakeup.try_send(());
             }
-            let reply = json!({"id":id,"ok":true,"bridge_epoch":crate::bridge_epoch::current(),"write":{"phase":"ack","state":"accepted","operation_id":record.operation_id,"revision":1,"accepted_epoch":record.accepted_epoch,"owners":record.owners},"result":record.acceptance,"outcome":record.outcome});
-            reply
+            let outcome = if record.expired {
+                Some(crate::app::mutations::expired_outcome(&record))
+            } else {
+                record.outcome
+            };
+            json!({
+                "id":id, "ok":true, "bridge_epoch":crate::bridge_epoch::current(),
+                "write":{"phase":"ack","state":"accepted","operation_id":record.operation_id,
+                    "revision":1,"accepted_epoch":record.accepted_epoch,"owners":record.owners},
+                "result":record.acceptance, "outcome":outcome
+            })
         }
     }
 }

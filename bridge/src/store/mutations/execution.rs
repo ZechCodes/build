@@ -259,25 +259,6 @@ impl StoreWriter {
         self.wakeup.notify_waiters();
         Ok(record)
     }
-    /// Full results expire after thirty days. Identity, hash, original bindings,
-    /// outcome and owner fences survive for the lifetime of this database.
-    pub fn compact_mutations(&self, now_unix: i64) -> Result<usize, StoreError> {
-        self.transaction(|transaction| {
-            let mut statement=transaction.prepare("SELECT record FROM mutation_commands WHERE terminal_at<?1 AND (state='succeeded' OR (state='failed' AND json_extract(record,'$.outcome.effect')='unapplied')) AND intent<>'' LIMIT 256")?;
-            let records=statement.query_map([now_unix-30*86400],|row|row.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-            drop(statement);let count=records.len();
-            for raw in records {
-                let mut record=decode(raw)?;record.expired=true;record.params=Value::Null;record.acceptance=Value::Null;
-                if let Some(value)=record.outcome.as_mut().and_then(Value::as_object_mut) {
-                    value.remove("result");
-                    value.remove("published");
-                    value.remove("refresh");
-                }
-                save(transaction,&record)?;
-                transaction.execute("UPDATE mutation_commands SET intent='' WHERE command_id=?1",[record.command_id])?;
-            } Ok(count)
-        })
-    }
 }
 fn recover_one(
     transaction: &Transaction<'_>,

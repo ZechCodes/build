@@ -491,22 +491,37 @@ describe("while the page is busy", () => {
   });
 });
 
-it("ends when an open microphone brings nothing for five seconds", async () => {
+it("ends when an open microphone brings nothing for seven and a half seconds", async () => {
   vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
   const onFailure = vi.fn();
   await start({ onFailure }).ready;
   audio.startCapture();
-  await vi.advanceTimersByTimeAsync(4999);
+  await vi.advanceTimersByTimeAsync(7499);
   expect(onFailure).not.toHaveBeenCalled();
   audio.setCapture(false);
-  await vi.advanceTimersByTimeAsync(5000);
+  await vi.advanceTimersByTimeAsync(7500);
   expect(onFailure).not.toHaveBeenCalled();
   audio.setCapture(true);
-  await vi.advanceTimersByTimeAsync(4999);
+  await vi.advanceTimersByTimeAsync(7499);
   expect(onFailure).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(onFailure).toHaveBeenCalledExactlyOnceWith("mic_silent");
   expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it.each([1000, 5000, 7000])("goes on when the whole audio side stood still for %i ms", async (ms) => {
+  vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+  const onFailure = vi.fn();
+  const onCapture = vi.fn(() => true);
+  await start({ onFailure, onCapture }).ready;
+  audio.startCapture();
+  captured();
+  const before = onCapture.mock.lastCall[2].at;
+  await vi.advanceTimersByTimeAsync(ms);
+  captured();
+  expect(onFailure).not.toHaveBeenCalled();
+  // The audio clock stood still too, so only this time tells the bridge what is missing.
+  expect(onCapture.mock.lastCall[2].at - before).toBeCloseTo(ms);
 });
 
 it.each(["backpressure", "track ended", "page exit"])("cleans up on %s", async (cause) => {

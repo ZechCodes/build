@@ -17,8 +17,9 @@ const OPENING_SECONDS = 0.4;
 const REPORTED_ROOM_SECONDS = 0.1;
 // One slow moment can make a browser report many seconds, and it keeps the longest.
 const LONGEST_OPENING_SECONDS = 2;
-// An open microphone also sends silence. The bridge waits for eight seconds.
-const MIC_SILENT_MS = 5000;
+// An open microphone also sends silence. The bridge waits for eight seconds
+// (`LONGEST_STALL`), then blames the connection, so this ends first, also when it runs late.
+const MIC_SILENT_MS = 7500;
 // Chromium never frees a context that closes while its worklets still run.
 const WORKLET_END_MS = 100;
 const VOICE_BLOCKS = 2;

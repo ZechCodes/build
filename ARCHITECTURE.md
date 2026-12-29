@@ -2470,7 +2470,8 @@ that sound is missing. There the page drops blocks older than 120 ms and keeps n
 waiting, and voice ends with `audio_stalled` after 1.5 seconds of missing sound.
 
 Voice ends with `mic_silent` when an open microphone has sent no block at all for
-five seconds, or with `mic_lost` as soon as its track ends. A late block also
+7.5 seconds, or with `mic_lost` as soon as its track ends. The bridge gives up after
+eight and would blame the connection, so the page ends first. A late block also
 shows that the microphone works. When the page comes back, its timers can run
 before the messages that came meanwhile, so the limits for the microphone and for
 playback (`pageTimer.js`) count a stretch in which the page was busy as a fifth

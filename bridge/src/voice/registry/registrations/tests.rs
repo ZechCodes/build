@@ -98,6 +98,26 @@ fn fixture_name_and_schema_refusals_isolate_the_bad_file() {
 }
 
 #[test]
+fn the_v1_examples_are_strict_voice_directory_registrations() {
+    for registration in fixture()["valid_v1"].as_object().unwrap().values() {
+        let text = registration.to_string();
+        assert!(parse_registration(text.as_bytes()).is_ok());
+        for bad in [
+            text.replace("\"build\"", "\"Build\""),
+            text.replace("\"version\":1", "\"version\":2"),
+            text.replace(
+                "\"adapter\":\"build\"",
+                "\"adapter\":\"edgeinstant\",\"adapter\":\"build\"",
+            ),
+            text.replace("\"adapter\":\"build\",", ""),
+        ] {
+            assert_ne!(text, bad);
+            assert!(parse_registration(bad.as_bytes()).is_err());
+        }
+    }
+}
+
+#[test]
 fn refuses_positional_records_null_extra_endpoint_and_non_utf8() {
     for bytes in [
         br#"[1,"Desk","edgeinstant",18741]"#.as_slice(),

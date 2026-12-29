@@ -54,6 +54,14 @@ fn register(root: &Path, id: &str, label: &str, port: u16) {
     );
 }
 
+fn register_build(root: &Path, id: &str, port: u16) {
+    write(
+        root,
+        id,
+        json!({"version":1,"name":"Synthetic voice","adapter":"build","port":port}),
+    );
+}
+
 fn destination(id: &str, binding: &str) -> VoiceDestination {
     VoiceDestination::parse(Some(&json!(id)), Some(&json!(binding)))
         .unwrap()
@@ -74,6 +82,153 @@ fn bindings(result: &crate::api::v1::voice_services::ListResult) -> Vec<(&str, &
         .iter()
         .map(|row| (row.id.as_str(), row.binding.as_str()))
         .collect()
+}
+
+#[tokio::test]
+async fn mixed_registry_preserves_the_deployed_store_and_bindings_across_restart() {
+    use std::io::Write;
+
+    let root = root();
+    legacy(root.path(), 18741);
+    register(root.path(), "desk", "Desk", 18742);
+    let legacy_store = root.path().join("voice-bindings.json");
+    let deployed_document = concat!(
+        r#"{"version":1,"entries":{"desk":{"identity":{"edgeinstant_port":18742},"binding":"#,
+        r#""3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8"},"legacy":{"identity":{"edgeinstant_port":18741},"binding":"#,
+        r#""1f62edab-01f4-4a22-abad-4f243f83c3ed"}}}"#,
+    );
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&legacy_store)
+        .unwrap()
+        .write_all(deployed_document.as_bytes())
+        .unwrap();
+
+    register_build(root.path(), "sample", 18742);
+    let expected = VoiceService::load(root.path())
+        .list("upgraded", false)
+        .await;
+    assert_eq!(
+        bindings(&expected)[..2],
+        [
+            ("desk", "3c3c94b7-0169-4adf-bf97-2bfb9e42b8f8"),
+            ("legacy", "1f62edab-01f4-4a22-abad-4f243f83c3ed"),
+        ],
+    );
+    assert_eq!(expected.services[2].adapter, "build");
+    assert_ne!(expected.services[2].binding, expected.services[0].binding);
+    assert!(!expected.registration_error);
+    assert_eq!(
+        fs::read(&legacy_store).unwrap(),
+        deployed_document.as_bytes()
+    );
+    assert_eq!(
+        fs::metadata(root.path().join("voice-bindings-v1.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777,
+        0o600,
+    );
+    assert_eq!(
+        bindings(
+            &VoiceService::load(root.path())
+                .list("restarted", false)
+                .await
+        ),
+        bindings(&expected),
+    );
+}
+
+#[tokio::test]
+async fn each_observed_adapter_switch_retires_the_previous_binding_at_the_same_address() {
+    let root = root();
+    register(root.path(), "desk", "Desk", 18742);
+    register(root.path(), "lab", "Lab", 18743);
+    let service = VoiceService::load(root.path());
+    let original = service.list("old", false).await;
+    let old = &original.services[0].binding;
+    let original_request = destination("desk", old);
+    let active = service.select(Some(&original_request), None).unwrap();
+    let legacy_store = root.path().join("voice-bindings.json");
+
+    register_build(root.path(), "desk", 18742);
+    let changed = service.list("old", false).await;
+    let build = &changed.services[0].binding;
+    assert_eq!(changed.services[0].adapter, "build");
+    assert_ne!(build, old);
+    assert_eq!(changed.services[1], original.services[1]);
+    assert_eq!(
+        active.ensure_current(),
+        Err(VoiceRefusal::DestinationChanged)
+    );
+    assert!(matches!(
+        service.select(Some(&original_request), None),
+        Err(VoiceRefusal::DestinationChanged)
+    ));
+    // The deployed reader still recognizes every entry in its original store.
+    let disk: Value = serde_json::from_slice(&fs::read(legacy_store).unwrap()).unwrap();
+    assert_eq!(disk["entries"].as_object().unwrap().len(), 1);
+    assert_eq!(
+        disk["entries"]["lab"]["identity"],
+        json!({"edgeinstant_port":18743})
+    );
+    assert_eq!(
+        disk["entries"]["lab"]["binding"],
+        original.services[1].binding
+    );
+    drop(service);
+
+    let service = VoiceService::load(root.path());
+    let build_request = destination("desk", build);
+    let active_build = service.select(Some(&build_request), None).unwrap();
+    register(root.path(), "desk", "Desk", 18742);
+    let returned = service.list("new", false).await;
+    assert_eq!(returned.services[0].adapter, "edgeinstant");
+    assert_ne!(&returned.services[0].binding, old);
+    assert_ne!(&returned.services[0].binding, build);
+    assert_eq!(
+        active_build.ensure_current(),
+        Err(VoiceRefusal::DestinationChanged)
+    );
+    drop(service);
+
+    register_build(root.path(), "desk", 18742);
+    let final_list = VoiceService::load(root.path()).list("newer", false).await;
+    assert_eq!(final_list.services[0].adapter, "build");
+    assert_ne!(&final_list.services[0].binding, build);
+    assert_eq!(final_list.services[1], original.services[1]);
+}
+
+#[tokio::test]
+async fn a_fault_retiring_the_old_binding_defers_only_the_affected_adapter_switch() {
+    let root = root();
+    register(root.path(), "desk", "Desk", 18742);
+    register(root.path(), "lab", "Lab", 18743);
+    register_build(root.path(), "sample", 18744);
+    let service = VoiceService::load(root.path());
+    let original = service.list("epoch", false).await;
+    let store = root.path().join("voice-bindings.json");
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o640)).unwrap();
+
+    register_build(root.path(), "desk", 18742);
+    let fault = service.list("epoch", false).await;
+    assert!(fault.registration_error);
+    assert_eq!(fault.services, &original.services[1..]);
+    let build_store: Value =
+        serde_json::from_slice(&fs::read(root.path().join("voice-bindings-v1.json")).unwrap())
+            .unwrap();
+    assert!(build_store["entries"].get("desk").is_none());
+
+    register(root.path(), "desk", "Desk", 18742);
+    assert_eq!(service.list("epoch", false).await.services, fault.services);
+    fs::set_permissions(&store, fs::Permissions::from_mode(0o600)).unwrap();
+    let recovered = service.list("epoch", false).await;
+    assert!(!recovered.registration_error);
+    assert_ne!(recovered.services[0].binding, original.services[0].binding);
+    assert_eq!(recovered.services[1..], original.services[1..]);
 }
 
 #[tokio::test]
@@ -580,6 +735,31 @@ async fn list_without_check_does_not_dial_and_observations_advance_revision() {
     assert!(checked.revision > unchecked.revision);
     let cached = service.list("epoch", true).await;
     assert_eq!(cached, checked);
+}
+
+#[test]
+fn compatible_v1_readiness_recovers_a_previously_incompatible_row() {
+    use super::{Adapter, Endpoint, Entry, Observation, VoiceConfig};
+    use std::time::Instant;
+    use uuid::Uuid;
+
+    for (adapter, expected) in [
+        (Adapter::Build, ServiceState::Ready),
+        (Adapter::Edgeinstant, ServiceState::Incompatible),
+    ] {
+        let config = VoiceConfig {
+            model: "Desk".into(),
+            adapter,
+            endpoint: Endpoint::Port(18742),
+        };
+        let mut entry = Entry::replace("desk", None, config, Some(Uuid::new_v4()));
+        entry.observe(
+            Observation::new(ServiceState::Incompatible, Instant::now()),
+            false,
+        );
+        entry.observe(Observation::new(ServiceState::Ready, Instant::now()), true);
+        assert_eq!(entry.row("desk").unwrap().state, expected);
+    }
 }
 
 async fn start_test_stream(service: &VoiceService, selection: VoiceSelection) {

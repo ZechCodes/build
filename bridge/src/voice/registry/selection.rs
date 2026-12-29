@@ -5,7 +5,7 @@ use tokio::sync::watch;
 use uuid::{Uuid, Variant, Version};
 
 use super::registrations::valid_id;
-use crate::voice::endpoint::Endpoint;
+use crate::voice::{config::Adapter, endpoint::Endpoint};
 
 #[derive(Debug)]
 pub struct InvalidVoiceDestination;
@@ -87,6 +87,7 @@ pub struct VoiceSelection {
     pub(super) id: String,
     pub(super) generation: Arc<Generation>,
     pub(in crate::voice) endpoint: Endpoint,
+    pub(in crate::voice) adapter: Adapter,
     pub(in crate::voice) explicit: bool,
 }
 

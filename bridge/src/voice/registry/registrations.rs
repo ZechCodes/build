@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use serde::{Deserialize, Deserializer};
 
 use crate::voice::{
-    config::{valid_model, VoiceConfig},
+    config::{valid_model, Adapter, VoiceConfig},
     endpoint::Endpoint,
 };
 
@@ -172,12 +172,6 @@ fn parse_registration(bytes: &[u8]) -> Result<VoiceConfig, Refused> {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Adapter {
-    Edgeinstant,
-}
-
-#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registration {
     version: u8,
@@ -202,7 +196,7 @@ impl Registration {
         let Self {
             version,
             name,
-            adapter: Adapter::Edgeinstant,
+            adapter,
             port,
             socket,
         } = self;
@@ -217,6 +211,7 @@ impl Registration {
         Ok(VoiceConfig {
             model: name,
             endpoint: endpoint.valid().ok_or(Refused)?,
+            adapter,
         })
     }
 }

@@ -314,6 +314,47 @@ async fn registry_switches_edgeinstant_services_over_wss_and_fences_takeover() {
 }
 
 #[tokio::test]
+async fn a_ticket_cannot_follow_an_adapter_swap_at_the_same_endpoint() {
+    let (port, mut providers) =
+        crate::voice::synthetic_provider_sequence(ToolDefinitions::default()).await;
+    let root = tempfile::tempdir().unwrap();
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(root.path().join("voice.d"))
+        .unwrap();
+    set_registration(root.path(), "desk", port);
+    let bridge = MountedTls::start_with(VoiceService::load(root.path())).await;
+    let opening = bridge.open("write").await;
+    let inventory = list(&bridge, &opening).await;
+    let former = &inventory["services"][0];
+    let reply = selected_ticket(&bridge, &opening, former, None).await;
+    assert_eq!(reply.status(), StatusCode::CREATED);
+    let ticket: Value = reply.json().await.unwrap();
+
+    private_json(
+        &root.path().join("voice.d/desk.json"),
+        json!({"version":1,"name":"Same display name","adapter":"build","port":port}),
+    );
+    let inventory = list(&bridge, &opening).await;
+    let replacement = &inventory["services"][0];
+    assert_eq!(replacement["adapter"], "build");
+    assert_ne!(former["binding"], replacement["binding"]);
+    let (status, socket) = bridge
+        .upgrade(ticket["ticket"].as_str().unwrap(), APP)
+        .await;
+    assert_eq!(status, 409);
+    assert!(socket.is_none());
+    assert_conflict(
+        selected_ticket(&bridge, &opening, former, None).await,
+        "destination_changed",
+    )
+    .await;
+    assert_conflict(bridge.ticket(&opening).await, "service_gone").await;
+    assert!(providers.try_recv().is_err());
+    bridge.join().await;
+}
+
+#[tokio::test]
 async fn an_old_desktop_opening_and_ticket_cannot_follow_a_replaced_legacy_offer() {
     let (a_port, mut a_providers) =
         crate::voice::synthetic_provider_sequence(ToolDefinitions::default()).await;

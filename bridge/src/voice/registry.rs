@@ -22,8 +22,9 @@ use uuid::Uuid;
 
 use self::bindings::Bindings;
 use self::selection::Generation;
-use super::config::{LegacyRegistration, VoiceConfig};
-use super::endpoint::{Endpoint, Readiness};
+use super::config::{Adapter, LegacyRegistration, VoiceConfig};
+use super::edgeinstant::ProviderError;
+use super::endpoint::{Endpoint, Probe, Readiness};
 use crate::api::v1::voice_services::{
     ListResult, ServiceRow, ServiceState, TransportKind, SCOPED_CAPABILITIES,
 };
@@ -43,7 +44,7 @@ pub(super) struct Registry {
 
 struct Files {
     root: PathBuf,
-    bindings: Option<Bindings>,
+    bindings: Bindings,
     legacy_warning: Option<Instant>,
     registry_warning: Option<Instant>,
     bindings_warning: Option<Instant>,
@@ -75,7 +76,7 @@ impl Registry {
     pub(super) fn load(root: &Path) -> Self {
         let mut files = Files {
             root: root.into(),
-            bindings: None,
+            bindings: Bindings::default(),
             legacy_warning: None,
             registry_warning: None,
             bindings_warning: None,
@@ -99,6 +100,7 @@ impl Registry {
                 VoiceConfig {
                     model: "Synthetic EdgeIn".into(),
                     endpoint: Endpoint::Port(port),
+                    adapter: Adapter::Edgeinstant,
                 },
             )]),
             BTreeMap::from([(LEGACY.into(), Uuid::new_v4())]),
@@ -225,9 +227,19 @@ impl Registry {
         let verdict = tokio::select! {
             biased;
             _ = target.invalidated() => return None,
-            result = self.readiness.check(&target.endpoint, || target.ensure_current().is_ok()) => result.ok()?,
+            result = self.probe_selected(&target, || target.ensure_current().is_ok()) => result.ok()?,
         };
         Some((target, Observation::new(verdict.state(), started)))
+    }
+
+    pub(super) async fn probe_selected(
+        &self,
+        selection: &VoiceSelection,
+        is_live: impl Fn() -> bool,
+    ) -> Result<Probe, ProviderError> {
+        self.readiness
+            .check(&selection.endpoint, selection.adapter, is_live)
+            .await
     }
 
     pub(super) fn record_start(
@@ -255,7 +267,7 @@ impl Files {
             Ok(LegacyRegistration::Missing) => (false, false),
             Err(_) => (true, true),
         };
-        let (bindings, bindings_error) = self.reconcile(&scan.entries, |id| {
+        let (bindings, bindings_error) = self.bindings.reconcile(&self.root, &scan.entries, |id| {
             if id == LEGACY {
                 legacy_present
             } else {
@@ -270,23 +282,6 @@ impl Files {
         );
     }
 
-    fn reconcile(
-        &mut self,
-        configs: &BTreeMap<String, VoiceConfig>,
-        may_exist: impl Fn(&str) -> bool,
-    ) -> (BTreeMap<String, Uuid>, bool) {
-        if self.bindings.is_none() {
-            self.bindings = Bindings::load(&self.root).ok();
-        }
-        let Some(bindings) = &mut self.bindings else {
-            return (BTreeMap::new(), true);
-        };
-        match bindings.reconcile(configs, may_exist) {
-            Ok(available) => (available, false),
-            Err(_) => (bindings.available(configs), true),
-        }
-    }
-
     fn log_refusals(&mut self, legacy: bool, registry: bool, bindings: bool) {
         if legacy && log_due(&mut self.legacy_warning) {
             eprintln!("{}", super::config::REFUSED);
@@ -295,7 +290,7 @@ impl Files {
             eprintln!("Voice service registration refused. Check the local voice configuration.");
         }
         if bindings && log_due(&mut self.bindings_warning) {
-            eprintln!("Voice service binding store refused. Check voice-bindings.json.");
+            eprintln!("Voice service binding store refused. Check the local voice binding files.");
         }
     }
 }
@@ -394,7 +389,7 @@ impl Entry {
     ) -> Self {
         let legacy = id == LEGACY;
         if let Some(mut entry) = previous {
-            if entry.config.endpoint == config.endpoint {
+            if entry.config.endpoint == config.endpoint && entry.config.adapter == config.adapter {
                 if entry.binding != binding {
                     entry
                         .generation
@@ -444,6 +439,7 @@ impl Entry {
             id: id.into(),
             generation: Arc::clone(self.generation(explicit)),
             endpoint: self.config.endpoint.clone(),
+            adapter: self.config.adapter,
             explicit,
         }
     }
@@ -452,7 +448,7 @@ impl Entry {
         Some(ServiceRow {
             id: id.into(),
             name: self.config.model.clone(),
-            adapter: "edgeinstant".into(),
+            adapter: self.config.adapter.as_str().into(),
             binding: self.binding?.to_string(),
             transport_kind: match self.config.endpoint {
                 Endpoint::Port(_) => TransportKind::Port,
@@ -472,6 +468,7 @@ impl Entry {
             || self.observation.as_ref().is_some_and(|previous| {
                 previous.started > observation.started
                     || (probe
+                        && self.config.adapter == Adapter::Edgeinstant
                         && observation.state == ServiceState::Ready
                         && previous.state == ServiceState::Incompatible)
             })

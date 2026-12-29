@@ -11,10 +11,14 @@ use rustix::io::Errno;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::{Uuid, Variant, Version};
 
-use super::registrations::valid_id;
-use crate::voice::{config::VoiceConfig, endpoint::Endpoint};
+use super::{registrations::valid_id, LEGACY};
+use crate::voice::{
+    config::{Adapter, VoiceConfig},
+    endpoint::Endpoint,
+};
 
 const FILE_NAME: &str = "voice-bindings.json";
+const V1_FILE_NAME: &str = "voice-bindings-v1.json";
 const MAX_BYTES: u64 = 32 * 1024;
 const MAX_ENTRIES: usize = 33;
 const READ_FLAGS: OFlags = OFlags::RDONLY
@@ -23,85 +27,288 @@ const READ_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::NONBLOCK);
 
 #[derive(Debug)]
-pub(super) struct Refused;
+struct Refused;
 
+/// The deployed document must remain readable with the original EdgeInstant
+/// schema. The v1 adapter has its own document and never extends that schema.
+#[derive(Default)]
 pub(super) struct Bindings {
-    state_root: PathBuf,
-    associations: BTreeMap<String, Association>,
-    /// IDs whose current association was read from or saved to the store.
-    durable: BTreeSet<String>,
-    dirty: bool,
+    edgeinstant: Option<Store>,
+    build: Option<Store>,
 }
 
 impl Bindings {
-    pub(super) fn load(state_root: &Path) -> Result<Self, Refused> {
+    pub(super) fn reconcile(
+        &mut self,
+        root: &Path,
+        entries: &BTreeMap<String, VoiceConfig>,
+        may_exist: impl Fn(&str) -> bool,
+    ) -> (BTreeMap<String, Uuid>, bool) {
+        load(&mut self.edgeinstant, root, Adapter::Edgeinstant);
+        load(&mut self.build, root, Adapter::Build);
+        let edge = self.edgeinstant.as_ref();
+        // Only a downgraded bridge can install an EdgeInstant association
+        // while a v1 association for the same ID is still on disk. Its
+        // association proves the unchanged v1 file is now stale.
+        let build_retirement_failed = self.build.as_mut().is_some_and(|store| {
+            store
+                .retire_replacements(
+                    entries,
+                    |id| edge.is_some_and(|edge| edge.persisted.contains_key(id)),
+                    true,
+                )
+                .is_err()
+        });
+        // Keep the downgrade evidence until the stale v1 binding is gone.
+        let write_edge = may_publish_edge(edge, self.build.as_ref());
+        let edge_retirement_failed = self.edgeinstant.as_mut().is_some_and(|store| {
+            store
+                .retire_replacements(entries, |_| false, write_edge)
+                .is_err()
+        });
+        let (mut bindings, edge_refused) = reconcile_store(
+            self.edgeinstant.as_mut(),
+            self.build.as_ref(),
+            entries,
+            &may_exist,
+            write_edge,
+        );
+        let (build, build_refused) = reconcile_store(
+            self.build.as_mut(),
+            self.edgeinstant.as_ref(),
+            entries,
+            &may_exist,
+            true,
+        );
+        bindings.extend(build);
+        (
+            bindings,
+            edge_retirement_failed || build_retirement_failed || edge_refused || build_refused,
+        )
+    }
+}
+
+fn load(store: &mut Option<Store>, root: &Path, adapter: Adapter) {
+    if store.is_none() {
+        *store = Store::load(root, adapter).ok();
+    }
+}
+
+fn may_publish_edge(edge: Option<&Store>, build: Option<&Store>) -> bool {
+    edge.is_none_or(|edge| match build {
+        Some(build) => build
+            .retiring
+            .iter()
+            .all(|id| !edge.persisted.contains_key(id)),
+        None => edge.persisted.keys().all(|id| id == LEGACY),
+    })
+}
+
+fn reconcile_store(
+    store: Option<&mut Store>,
+    counterpart: Option<&Store>,
+    entries: &BTreeMap<String, VoiceConfig>,
+    may_exist: impl Fn(&str) -> bool,
+    write_allowed: bool,
+) -> (BTreeMap<String, Uuid>, bool) {
+    let Some(store) = store else {
+        return (BTreeMap::new(), true);
+    };
+    let withheld = entries
+        .iter()
+        .filter(|(id, config)| {
+            config.adapter == store.adapter && !store.can_bind(id, config, counterpart)
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    match store.reconcile(entries, may_exist, &withheld, write_allowed) {
+        Ok(bindings) => (bindings, false),
+        Err(_) => (store.available(entries, &withheld), true),
+    }
+}
+
+struct Store {
+    state_root: PathBuf,
+    adapter: Adapter,
+    associations: BTreeMap<String, Association>,
+    /// Last durable document, including evidence of an older bridge's writes.
+    persisted: BTreeMap<String, Association>,
+    /// Observed switches whose prior binding has not been removed on disk.
+    retiring: BTreeSet<String>,
+    dirty: bool,
+}
+
+impl Store {
+    fn load(state_root: &Path, adapter: Adapter) -> Result<Self, Refused> {
         let associations = open_root(state_root)?
             .as_ref()
-            .map(read_document)
+            .map(|directory| read_document(directory, adapter))
             .transpose()?
             .unwrap_or_default();
         Ok(Self {
             state_root: state_root.to_owned(),
-            durable: associations.keys().cloned().collect(),
+            adapter,
+            persisted: associations.clone(),
             associations,
+            retiring: BTreeSet::new(),
             dirty: false,
         })
     }
 
+    fn retire_replacements(
+        &mut self,
+        entries: &BTreeMap<String, VoiceConfig>,
+        saw_downgrade: impl Fn(&str) -> bool,
+        write_allowed: bool,
+    ) -> Result<(), Refused> {
+        self.associations.retain(|id, _| {
+            let replaced = saw_downgrade(id)
+                || entries
+                    .get(id)
+                    .is_some_and(|config| config.adapter != self.adapter);
+            if replaced {
+                self.retiring.insert(id.clone());
+                self.dirty = true;
+            }
+            !replaced
+        });
+        if self.retiring.is_empty() || !write_allowed {
+            return Ok(());
+        }
+        self.persist()
+    }
+
+    fn can_bind(&self, id: &str, config: &VoiceConfig, counterpart: Option<&Self>) -> bool {
+        if id == LEGACY {
+            return true;
+        }
+        match counterpart {
+            Some(other) => !other.retiring.contains(id),
+            // Unknown EdgeInstant history can hide a downgrade. Previously
+            // verified EdgeInstant identities may still serve their own adapter.
+            None => {
+                self.adapter == Adapter::Edgeinstant
+                    && self.is_persisted(id)
+                    && self.associations[id].identity == Identity::for_config(config)
+            }
+        }
+    }
+
+    fn is_persisted(&self, id: &str) -> bool {
+        self.persisted
+            .get(id)
+            .is_some_and(|saved| self.associations.get(id) == Some(saved))
+    }
+
     /// Keep bindings for files that may still exist, even if their entries are
     /// unavailable. Remember confirmed removals even if publication fails.
-    pub(super) fn reconcile(
+    fn reconcile(
         &mut self,
         entries: &BTreeMap<String, VoiceConfig>,
         may_exist: impl Fn(&str) -> bool,
+        withheld: &BTreeSet<&str>,
+        write_allowed: bool,
     ) -> Result<BTreeMap<String, Uuid>, Refused> {
-        let accepted = entries.iter().map(|(id, config)| {
-            (
-                id.clone(),
-                Association::for_endpoint(&config.endpoint, self.associations.get(id)),
-            )
-        });
+        let accepted = entries
+            .iter()
+            .filter(|(id, config)| {
+                config.adapter == self.adapter && !withheld.contains(id.as_str())
+            })
+            .map(|(id, config)| {
+                (
+                    id.clone(),
+                    Association::for_config(config, self.associations.get(id)),
+                )
+            });
         let unavailable = self
             .associations
             .iter()
-            .filter(|(id, _)| !entries.contains_key(*id) && may_exist(id))
+            .filter(|(id, association)| match entries.get(*id) {
+                Some(config) => {
+                    withheld.contains(id.as_str())
+                        && association.identity == Identity::for_config(config)
+                }
+                None => may_exist(id),
+            })
             .map(|(id, association)| (id.clone(), association.clone()));
         let next: BTreeMap<_, _> = accepted.chain(unavailable).collect();
         if self.associations != next {
-            self.durable
-                .retain(|id| self.associations.get(id) == next.get(id));
             self.associations = next;
             self.dirty = true;
         }
+        if write_allowed {
+            self.persist()?;
+        } else {
+            self.preserve_downgrade_evidence()?;
+        }
+        Ok(self.available(entries, withheld))
+    }
+
+    fn preserve_downgrade_evidence(&mut self) -> Result<(), Refused> {
+        if !self.dirty {
+            return Ok(());
+        }
+        // The v1 document could still have a stale association. Keep the
+        // EdgeInstant ID as evidence, but invalidate its former grant now
+        // so an intervening restart cannot restore it.
+        let directory = open_root(&self.state_root)?.ok_or(Refused)?;
+        let mut document = read_document(&directory, self.adapter)?;
+        document.remove(LEGACY);
+        for (id, saved) in &mut document {
+            if self.persisted.get(id) == Some(saved) && self.associations.get(id) != Some(saved) {
+                saved.binding = Uuid::new_v4();
+            }
+        }
+        if let Some(legacy) = self.associations.get(LEGACY) {
+            document.insert(LEGACY.into(), legacy.clone());
+        }
+        write_document(&directory, file_name(self.adapter), &document)?;
+        self.persisted = document;
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn persist(&mut self) -> Result<(), Refused> {
         let Some(directory) = open_root(&self.state_root)? else {
             // Retain any pending retirements for when the root returns.
-            return self
-                .associations
-                .is_empty()
-                .then(BTreeMap::new)
+            return (self.associations.is_empty() && self.retiring.is_empty())
+                .then_some(())
                 .ok_or(Refused);
         };
-        let disk = read_document(&directory)?;
+        let disk = read_document(&directory, self.adapter)?;
         if self.dirty || disk != self.associations {
             self.dirty = true;
-            write_document(&directory, &self.associations)?;
+            write_document(&directory, file_name(self.adapter), &self.associations)?;
             self.dirty = false;
         }
-        self.durable = self.associations.keys().cloned().collect();
-        Ok(self.available(entries))
+        self.persisted.clone_from(&self.associations);
+        self.retiring.clear();
+        Ok(())
     }
 
     /// A store fault can leave verified associations available while a new or
     /// changed registration waits for its binding to be written.
-    pub(super) fn available(
+    fn available(
         &self,
         entries: &BTreeMap<String, VoiceConfig>,
+        withheld: &BTreeSet<&str>,
     ) -> BTreeMap<String, Uuid> {
         entries
-            .keys()
-            .filter(|id| self.durable.contains(*id))
-            .map(|id| (id.clone(), self.associations[id].binding))
+            .iter()
+            .filter(|(id, config)| {
+                config.adapter == self.adapter
+                    && self.is_persisted(id)
+                    && !withheld.contains(id.as_str())
+            })
+            .map(|(id, _)| (id.clone(), self.associations[id].binding))
             .collect()
+    }
+}
+
+fn file_name(adapter: Adapter) -> &'static str {
+    match adapter {
+        Adapter::Edgeinstant => FILE_NAME,
+        Adapter::Build => V1_FILE_NAME,
     }
 }
 
@@ -110,22 +317,27 @@ impl Bindings {
 enum Identity {
     EdgeinstantPort(u16),
     EdgeinstantSocket(PathBuf),
-}
-
-impl From<&Endpoint> for Identity {
-    fn from(endpoint: &Endpoint) -> Self {
-        match endpoint {
-            Endpoint::Port(port) => Self::EdgeinstantPort(*port),
-            Endpoint::Socket(path) => Self::EdgeinstantSocket(path.clone()),
-        }
-    }
+    BuildPort(u16),
+    BuildSocket(PathBuf),
 }
 
 impl Identity {
-    fn is_valid(&self) -> bool {
-        let endpoint = match self {
-            Self::EdgeinstantPort(port) => Endpoint::Port(*port),
-            Self::EdgeinstantSocket(path) => Endpoint::Socket(path.clone()),
+    fn for_config(config: &VoiceConfig) -> Self {
+        match (config.adapter, &config.endpoint) {
+            (Adapter::Edgeinstant, Endpoint::Port(port)) => Self::EdgeinstantPort(*port),
+            (Adapter::Edgeinstant, Endpoint::Socket(path)) => Self::EdgeinstantSocket(path.clone()),
+            (Adapter::Build, Endpoint::Port(port)) => Self::BuildPort(*port),
+            (Adapter::Build, Endpoint::Socket(path)) => Self::BuildSocket(path.clone()),
+        }
+    }
+
+    fn is_valid(&self, adapter: Adapter) -> bool {
+        let endpoint = match (self, adapter) {
+            (Self::EdgeinstantPort(port), Adapter::Edgeinstant)
+            | (Self::BuildPort(port), Adapter::Build) => Endpoint::Port(*port),
+            (Self::EdgeinstantSocket(path), Adapter::Edgeinstant)
+            | (Self::BuildSocket(path), Adapter::Build) => Endpoint::Socket(path.clone()),
+            _ => return false,
         };
         endpoint.valid().is_some()
     }
@@ -143,8 +355,8 @@ struct Association {
 }
 
 impl Association {
-    fn for_endpoint(endpoint: &Endpoint, previous: Option<&Self>) -> Self {
-        let identity = Identity::from(endpoint);
+    fn for_config(config: &VoiceConfig, previous: Option<&Self>) -> Self {
+        let identity = Identity::for_config(config);
         let binding = previous
             .filter(|entry| entry.identity == identity)
             .map_or_else(Uuid::new_v4, |entry| entry.binding);
@@ -175,8 +387,11 @@ struct Document<T> {
     entries: T,
 }
 
-fn read_document(directory: &File) -> Result<BTreeMap<String, Association>, Refused> {
-    let Some(file) = open_document(directory)? else {
+fn read_document(
+    directory: &File,
+    adapter: Adapter,
+) -> Result<BTreeMap<String, Association>, Refused> {
+    let Some(file) = open_document(directory, file_name(adapter))? else {
         return Ok(BTreeMap::new());
     };
     let mut bytes = Vec::new();
@@ -188,17 +403,21 @@ fn read_document(directory: &File) -> Result<BTreeMap<String, Association>, Refu
     }
     let document: Document<BTreeMap<String, Association>> =
         serde_json::from_slice(&bytes).map_err(|_| Refused)?;
-    document.validate()
+    document.validate(adapter)
 }
 
 impl Document<BTreeMap<String, Association>> {
-    fn validate(self) -> Result<BTreeMap<String, Association>, Refused> {
+    fn validate(self, adapter: Adapter) -> Result<BTreeMap<String, Association>, Refused> {
         if self.version != 1 || self.entries.len() > MAX_ENTRIES {
             return Err(Refused);
         }
         let mut bindings = BTreeSet::new();
         for (id, entry) in &self.entries {
-            if !(valid_id(id) && entry.identity.is_valid() && bindings.insert(entry.binding)) {
+            if !(valid_id(id)
+                && (adapter == Adapter::Edgeinstant || id != LEGACY)
+                && entry.identity.is_valid(adapter)
+                && bindings.insert(entry.binding))
+            {
                 return Err(Refused);
             }
         }
@@ -218,8 +437,8 @@ fn open_root(state_root: &Path) -> Result<Option<File>, Refused> {
     Ok(Some(directory))
 }
 
-fn open_document(directory: &File) -> Result<Option<File>, Refused> {
-    let file = match fs::openat(directory, FILE_NAME, READ_FLAGS, Mode::empty()) {
+fn open_document(directory: &File, file_name: &str) -> Result<Option<File>, Refused> {
+    let file = match fs::openat(directory, file_name, READ_FLAGS, Mode::empty()) {
         Err(Errno::NOENT) => return Ok(None),
         result => File::from(result.map_err(|_| Refused)?),
     };
@@ -237,6 +456,7 @@ fn open_document(directory: &File) -> Result<Option<File>, Refused> {
 
 fn write_document(
     directory: &File,
+    file_name: &str,
     entries: &BTreeMap<String, Association>,
 ) -> Result<(), Refused> {
     let bytes = serde_json::to_vec(&Document {
@@ -255,7 +475,7 @@ fn write_document(
         )
         .map_err(|_| Refused)?,
     );
-    let result = publish(directory, &temporary, file, permissions, &bytes);
+    let result = publish(directory, file_name, &temporary, file, permissions, &bytes);
     if result.is_err() {
         let _ = fs::unlinkat(directory, temporary.as_str(), AtFlags::empty());
     }
@@ -264,6 +484,7 @@ fn write_document(
 
 fn publish(
     directory: &File,
+    file_name: &str,
     temporary: &str,
     mut file: File,
     permissions: Mode,
@@ -272,7 +493,7 @@ fn publish(
     fs::fchmod(&file, permissions).map_err(|_| Refused)?;
     file.write_all(bytes).map_err(|_| Refused)?;
     file.sync_all().map_err(|_| Refused)?;
-    fs::renameat(directory, temporary, directory, FILE_NAME).map_err(|_| Refused)?;
+    fs::renameat(directory, temporary, directory, file_name).map_err(|_| Refused)?;
     directory.sync_all().map_err(|_| Refused)
 }
 

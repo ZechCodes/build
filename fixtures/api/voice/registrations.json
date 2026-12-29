@@ -13,6 +13,10 @@
     "lab": { "version": 1, "name": "Desk voice", "adapter": "edgeinstant", "port": 18741 },
     "legacy": { "enabled": true, "adapter": "edgeinstant", "model": "Synthetic EdgeIn", "port": 18742 }
   },
+  "valid_v1": {
+    "sample": { "version": 1, "name": "Sample voice", "adapter": "build", "port": 18741 },
+    "socket_sample": { "version": 1, "name": "Socket voice", "adapter": "build", "socket": "/run/user/1000/voice-example/service.sock" }
+  },
   "invalid": [
     { "filename": "Bad.json", "reason": "invalid_id" },
     { "filename": "legacy.json", "reason": "reserved_id" },

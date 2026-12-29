@@ -16,7 +16,7 @@ pub(super) const EDGEIN_RESULT_TOKENS: u64 = ARGUMENT_BYTES as u64;
 
 #[derive(Clone, Default, Deserialize)]
 #[serde(try_from = "Vec<ToolDefinition>")]
-pub struct ToolDefinitions(Vec<ToolDefinition>);
+pub struct ToolDefinitions(Option<Vec<ToolDefinition>>);
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,7 +73,7 @@ impl TryFrom<Vec<ToolDefinition>> for ToolDefinitions {
         {
             return Err("invalid tool definitions");
         }
-        Ok(Self(value))
+        Ok(Self(Some(value)))
     }
 }
 
@@ -112,14 +112,54 @@ fn description(value: &str) -> bool {
 }
 
 impl ToolDefinitions {
+    pub(super) fn supplied(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub(super) fn provider_schema(&self) -> Vec<Value> {
-        self.0.iter().map(|tool| json!({
+        self.0.iter().flatten().map(|tool| json!({
             "type": "function", "name": tool.name, "description": tool.description, "parameters": tool.parameters
         })).collect()
     }
 
     pub(super) fn offered(&self, name: &str) -> bool {
-        self.0.iter().any(|tool| tool.name == name)
+        self.0.iter().flatten().any(|tool| tool.name == name)
+    }
+
+    pub(super) fn valid_arguments(&self, name: &str, args: &Map<String, Value>) -> bool {
+        self.0
+            .iter()
+            .flatten()
+            .find(|tool| tool.name == name)
+            .is_some_and(|tool| {
+                tool.parameters
+                    .required
+                    .iter()
+                    .all(|key| args.contains_key(key))
+                    && args.iter().all(|(key, value)| {
+                        tool.parameters
+                            .properties
+                            .get(key)
+                            .is_some_and(|field| field.accepts(key, value))
+                    })
+            })
+    }
+}
+
+impl Parameter {
+    fn accepts(&self, key: &str, value: &Value) -> bool {
+        match self.kind {
+            ParameterType::String => value.as_str().is_some_and(|text| {
+                let max = match key {
+                    "path" => 1024,
+                    "text" | "summary" | "body" => 2400,
+                    _ => 192,
+                };
+                text.len() <= max && !text.contains('\0')
+            }),
+            ParameterType::Integer => value.as_u64().is_some_and(|value| value < (1 << 53)),
+            ParameterType::Boolean => value.is_boolean(),
+        }
     }
 }
 

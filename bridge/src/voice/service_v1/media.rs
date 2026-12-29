@@ -97,6 +97,16 @@ struct Turn {
 }
 
 impl Turns {
+    pub(super) fn require_open(&mut self, turn: u64) -> Result<(), Fault> {
+        self.active(turn).map(|_| ())
+    }
+
+    pub(super) fn seal_if_current(&mut self, turn: u64) {
+        if let Some(current) = self.current.as_mut().filter(|current| current.id == turn) {
+            current.done = true;
+        }
+    }
+
     pub(super) fn created(&mut self, turn: u64) -> Result<Option<Event>, Fault> {
         if self
             .current

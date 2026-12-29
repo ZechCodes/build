@@ -18,6 +18,28 @@ const outputFrame = (block) => frame(block + 1, {
 });
 const vector = (name) => contract.vectors.find((trace) => trace.name === name);
 
+it("uses the shared v1 tool trace and binds proposals to the turn's input boundary", async () => {
+  const { event: update } = contract.setups.tool_session[1];
+  const trace = vector("reverse_results").steps;
+  const onToolCall = vi.fn(() => ({ error: "declined" }));
+  const onVoiceTurn = vi.fn();
+  const f = fixture({ tools: update.tools, buildOptions: true, onVoiceTurn, onToolCall });
+  await pause(0);
+  f.socket.open();
+  f.socket.receive(frame(0, { kind: "session.created", features: update.features }));
+  const stream = await f.ready;
+  f.socket.receive(frame(1, { kind: "build.turn", turn: trace[2].event.turn, input_at: 960, input_closed: false, continues: false }));
+  const { name, arguments: args, call_id } = trace[4].event;
+  f.socket.receive(frame(2, { kind: trace[4].event.type, response_id: "v1-1",
+    call_id, name, arguments: args, remaining_ms: 12000 }));
+  expect(onVoiceTurn).toHaveBeenCalledExactlyOnceWith({ turn: 1, inputAt: 960, inputClosed: false, continues: false });
+  expect(onToolCall).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: call_id, responseId: "v1-1" }));
+  await vi.waitFor(() => expect(f.socket.sent).toContainEqual(expect.objectContaining({
+    kind: trace[5].event.type, item: trace[5].event.item,
+  })));
+  stream.close();
+});
+
 it("acknowledges a completed Build turn's cut while preserving the next reply", async () => {
   const f = fixture({ controls: true, targetedCuts: true, onCut: () => 960 });
   const stream = await handshake(f);

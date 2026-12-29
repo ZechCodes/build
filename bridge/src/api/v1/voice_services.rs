@@ -46,6 +46,8 @@ pub struct ServiceRow {
     pub state: ServiceState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]

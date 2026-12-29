@@ -7,6 +7,7 @@ export const VOICE_ANNOUNCEMENTS_CAPABILITY = "voice.announcements.v1";
 export const VOICE_CONTEXT_CAPABILITY = "voice.context.v1";
 export const VOICE_NOTICES_CAPABILITY = "voice.notices.v1";
 export const VOICE_CLOCK_CAPABILITY = "voice.clock.v1";
+export const VOICE_SERVICE_OPTIONS_CAPABILITY = "voice.service_options.v1";
 export const VOICE_SERVICES_LIST = "voice.services.list";
 export const VOICE_SERVICES_CAPABILITY = "voice.services.v1";
 export const VOICE_SERVICES_OPERATION = "voice_services_list";
@@ -15,7 +16,7 @@ export const VOICE_PROTOCOL = "build.voice.v1";
 /** The options a bridge may offer beside voice itself, by the name each has here. */
 const OPTIONAL_CAPABILITIES = {
   tools: VOICE_TOOLS_CAPABILITY, announcements: VOICE_ANNOUNCEMENTS_CAPABILITY, context: VOICE_CONTEXT_CAPABILITY,
-  notices: VOICE_NOTICES_CAPABILITY, clock: VOICE_CLOCK_CAPABILITY,
+  notices: VOICE_NOTICES_CAPABILITY, clock: VOICE_CLOCK_CAPABILITY, buildOptions: VOICE_SERVICE_OPTIONS_CAPABILITY,
 };
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
@@ -48,17 +49,25 @@ function voiceGreetingSupport(greeting, registryAllowed) {
 
 /** What a session may use of what it was given, on a bridge that offered `support`.
  * The starting map explains the tools' answers, so it never goes without them. */
-export function supportedVoice(support, { tools, startingMap, selection }) {
+export function supportedVoice(support, { tools, startingMap, readStartingMap, selection }) {
   const has = (option) => support?.[option] === true;
   const audio = { controls: support?.controls === 2, clock: has("clock") };
   if (selection?.adapter === BUILD_VOICE_ADAPTER) {
-    return { ...audio, targetedCuts: true, announcements: false, notices: false, tools: undefined, startingMap: undefined };
+    return { ...audio, ...serviceOptions(has, tools, readStartingMap) };
   }
   const offered = support?.tools && tools?.length ? tools : undefined;
   return {
     ...audio, announcements: has("announcements"), notices: has("notices"), tools: offered,
     startingMap: offered && support.context ? startingMap : undefined,
   };
+}
+
+function serviceOptions(has, tools, readStartingMap) {
+  if (!has("buildOptions") || !has("clock") || !has("notices")) {
+    return { targetedCuts: true, announcements: false, notices: false, tools: undefined, startingMap: undefined };
+  }
+  return { targetedCuts: true, buildOptions: true, announcements: has("announcements"),
+    notices: true, tools: has("tools") ? tools ?? [] : [], readStartingMap: has("context") ? readStartingMap : undefined };
 }
 
 /** What the HTTPS Opening offers. Voice belongs to the Opening: the greeting

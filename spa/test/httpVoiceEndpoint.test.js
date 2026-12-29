@@ -43,7 +43,8 @@ describe("HTTPS voice endpoint", () => {
   it("admits a Build service by binding and leaves its optional app traffic disabled", async () => {
     const offered = services.greetings.opening_with_legacy;
     const held = { session_id: "session", ...offered, opening_generation: "generation",
-      greeting: { ...offered.greeting, capabilities: [...offered.greeting.capabilities, "voice.clock.v1"] } };
+      greeting: { ...offered.greeting,
+        capabilities: offered.greeting.capabilities.filter((name) => name !== "voice.service_options.v1") } };
     const { endpoint, fetchImpl } = setup({ held });
     const opening = await endpoint.open("range");
     const { service_id: serviceId, binding } = services.start.ticket;

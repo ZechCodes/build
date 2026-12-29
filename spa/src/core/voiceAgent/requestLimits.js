@@ -157,7 +157,18 @@ async function othersFinish({ running }) {
  * the call belongs to. */
 export function createRequestLimits({ onStop }) {
   let current = createRequest();
+  const byRequest = new WeakMap();
   let ended = null;
+
+  function requestFor(key) {
+    if (!key) return current;
+    let request = byRequest.get(key);
+    if (!request) {
+      request = createRequest();
+      byRequest.set(key, request);
+    }
+    return request;
+  }
 
   /** No answer, because the model carries on from any answer. Other calls of the
    * turn finish first, so nothing is cut off halfway. */
@@ -186,11 +197,11 @@ export function createRequestLimits({ onStop }) {
   }
 
   return {
-    /** The user spoke, pressed to talk or pressed Answer. Nothing else starts a new request. */
+    /** Start the next request for a session that doesn't supply capture evidence. */
     begin() { current = createRequest(); },
-    /** Do a call's work, or return undefined when the turn ends instead. */
-    async run(call, work) {
-      const request = current;
+    /** Do a call's work within its captured request, or end the turn at the limit. */
+    async run(call, work, requestKey) {
+      const request = requestFor(requestKey);
       const round = call.responseId ?? call.id;
       if (request.calls >= REQUEST_LIMITS.calls) request.stopped ??= "calls";
       if (request.stopped) return stop(request, call, round);

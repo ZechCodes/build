@@ -33,9 +33,12 @@ def parse_arguments():
     parser.add_argument("--bridge-port", type=int, default=19486)
     parser.add_argument("--provider-port", type=int, default=18686)
     parser.add_argument("--adapter", choices=("edgeinstant", "build"), default="edgeinstant")
+    parser.add_argument("--permissions", action="store_true", help="exercise Build v1 permissions with a synthetic service")
     parser.add_argument("--transport", choices=sorted(TRANSPORTS), default="https")
     parser.add_argument("--electron", type=Path, help="the desktop lock's Electron executable")
     args = parser.parse_args()
+    if args.permissions and args.adapter != "build":
+        parser.error("--permissions requires --adapter build")
     if args.electron and args.transport != "webrtc" and args.adapter != "build":
         parser.error("the desktop app's HTTPS voice has its own check: fixture.py --client electron-voice")
     args.transport = TRANSPORTS[args.transport]
@@ -133,6 +136,10 @@ class QualifiedBridge:
         self.transport = args.transport
         self.fixture = fixture
         self.env = self.transport.bridge_environment(run.bridge_environment(env, fixture, args.bridge_port))
+        if args.permissions:
+            # The isolated test writer seeds and counts effects over HTTPS on either
+            # run. The WebRTC browser still uses only its peer connection.
+            self.env["BRIDGE_HTTP_ENABLED"] = "true"
         if args.adapter == "build" and self.transport.name == "https":
             self.env["BRIDGE_RELAY_URL"] = fixture["hostedOrigin"].replace("https:", "wss:", 1)
         self.run_dir = Path(fixture["runDir"])
@@ -168,6 +175,7 @@ def drive_browser(stack, args, fixture_path, fixture, env, bridge):
         **env, **args.client, "BUILD_HTTP_QUALIFICATION_FIXTURE": str(fixture_path), "VOICE_ENABLE_MARKER": str(enable),
         "VOICE_EVIDENCE": str(run_dir / "provider.jsonl"), "VOICE_RECORDING": str(run_dir / "microphone.wav"),
         "VOICE_MODEL": model, "VOICE_TRANSPORT": args.transport.name, "VOICE_ADAPTER": args.adapter,
+        "VOICE_PERMISSIONS": "1" if args.permissions else "", "NODE_EXTRA_CA_CERTS": fixture["caFile"],
         "VOICE_REGISTERED_MARKER": str(registered)})
     wait_for(driver, enable.exists, deadline, log)
     if args.adapter == "build":
@@ -208,8 +216,9 @@ def main():
         issuer_log = run_dir / "issuer.log"
         issuer = run.launch(stack, [*fixture_command, "serve"], env=env, cwd=args.repo, log=issuer_log)
         provider = "voice_build_provider.py" if args.adapter == "build" else "voice_provider.py"
+        provider_args = ["--permissions"] if args.permissions else []
         run.launch(stack, [sys.executable, script_dir / provider, "--port", args.provider_port,
-            "--evidence", run_dir / "provider.jsonl"], env=env, cwd=run_dir, log=run_dir / "provider.log")
+            "--evidence", run_dir / "provider.jsonl", *provider_args], env=env, cwd=run_dir, log=run_dir / "provider.log")
         run.wait_ready(issuer, fixture["hostedOrigin"] + "/auth/dummy/login", run_dir / "ca.pem", issuer_log)
         args.transport.start_services(stack, args, fixture, env)
         bridge = QualifiedBridge(stack, args, fixture, env)

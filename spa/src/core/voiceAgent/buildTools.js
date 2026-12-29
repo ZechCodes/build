@@ -8,7 +8,7 @@ import { createVoiceFilingRecovery, taskFilingPlan } from "./filing.js";
 import { ACTION_TOOL_PLANS } from "./actionTools.js";
 import { notifyError, notifySuccess, notifyUnsettled } from "../notify.js";
 import { createBuildVoiceDispatch } from "./buildDispatch.js";
-import { createVoiceContext, onlyProject, openWhileSpeaking, tasksOpenWhileSpeaking, voiceDeviceName } from "./context.js";
+import { createVoiceContext, onlyProject, openWhileSpeaking, sharesDevices, tasksOpenWhileSpeaking, voiceDeviceName } from "./context.js";
 import { voiceController } from "./controller.js";
 import { displayText } from "./displayText.js";
 import { NAVIGATION_TOOL_PLANS } from "./navigationTools.js";
@@ -260,8 +260,12 @@ export function mountBuildVoiceTools(account, selected = () => true) {
   /** Names the user lets voice look up without asking, and otherwise none. */
   const mapForModel = async ({ signal }) => {
     const policy = createVoicePolicy({ account, isCurrent: () => !signal.aborted, selected });
-    const { value } = await policy.dispatch("get_context", async (settings) => startingMap(await context.directory(settings)));
-    return value;
+    const initial = await policy.check("get_context");
+    if (initial.choice !== "always") return;
+    const directory = await context.directory(initial.settings);
+    const current = await policy.check("get_context");
+    if (current.choice === "always" && current.revision === initial.revision
+      && sharesDevices(directory.devices.map(({ id }) => id), current.settings)) return startingMap(directory);
   };
   voiceController.setToolCallHandler(handler, { tools, startingMap: mapForModel, onStopped: reportStopped, onResultsTooLong: reportTooLong, onSpeechMissed: reportMissed });
   return () => {

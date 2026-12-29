@@ -1,9 +1,10 @@
-//! The speech-only Build voice service v1 client.
+//! The Build voice service v1 client.
 
 pub(super) mod flow;
 mod http;
 mod json;
 mod media;
+mod options;
 
 #[cfg(test)]
 mod tests;
@@ -21,12 +22,15 @@ use tokio_tungstenite::tungstenite::{
 use super::{
     edgeinstant::ProviderError,
     endpoint::Endpoint,
+    tools::{ToolCall, ToolDefinitions},
     uplink::Rate,
     wire::{BLOCK_BYTES, BLOCK_SAMPLES},
 };
 
 pub(super) use http::{bounded_json_body, is_json, v1_unavailable};
 pub(super) use json::{decode, offers};
+pub(super) use options::Features;
+use options::{Proposal, RoundEvent};
 
 use http::{upgrade, Socket};
 use media::{Input, Turns};
@@ -39,12 +43,15 @@ const MAX_MESSAGE_BYTES: usize = 32 * 1024;
 const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_DEADLINE: Duration = Duration::from_secs(1);
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(super) enum Event {
     Created { turn: u64 },
     Audio { turn: u64, start: u64, pcm: Vec<u8> },
     Finished { turn: u64, cancelled: bool },
     Interrupt { turn: u64 },
+    Tool(ToolCall),
+    Withdrawal { turn: u64, ids: Vec<String> },
+    Overflow { turn: u64 },
 }
 
 pub(super) struct Session {
@@ -54,6 +61,8 @@ pub(super) struct Session {
     data: Rate,
     input: Input,
     turns: Turns,
+    features: Features,
+    tools: ToolDefinitions,
     closing: Closing,
     pong_deadline: Option<Instant>,
 }
@@ -62,6 +71,8 @@ pub(super) async fn connect(
     endpoint: &Endpoint,
     is_live: impl Fn() -> bool,
     deadline: Instant,
+    offered: Features,
+    tools: ToolDefinitions,
 ) -> Result<Session, ProviderError> {
     require_live(&is_live)?;
     let socket = timeout_at(deadline, upgrade(endpoint, &is_live))
@@ -74,6 +85,8 @@ pub(super) async fn connect(
         data: Rate::new(128.0, 1024.0, now),
         input: Input::default(),
         turns: Turns::default(),
+        features: offered.select(&tools),
+        tools,
         closing: Closing::Open,
         pong_deadline: None,
     };
@@ -100,23 +113,74 @@ impl Session {
         {
             return Err(Fault::Protocol);
         }
-        // No optional features are selected for this adapter yet.
+        if !self
+            .features
+            .is_offered_by(Features::offered(&offer["features"]))
+        {
+            return Err(Fault::Protocol);
+        }
+        let features = self.features.names();
+        let tools = if self.features.tools {
+            self.tools.provider_schema()
+        } else {
+            Vec::new()
+        };
         require_live(&is_live).map_err(Fault::Provider)?;
         self.send(
-            json!({"type": "session.update", "version": VERSION, "features": [], "tools": []}),
+            json!({"type": "session.update", "version": VERSION, "features":features, "tools":tools}),
         )
         .await
         .map_err(Fault::Provider)?;
         let echo = self.event().await?;
         if echo["type"] != "session.updated"
             || echo["version"].as_u64() != Some(VERSION)
-            || echo["features"] != json!([])
-            || echo["tools"] != json!([])
+            || echo["features"] != json!(features)
+            || echo["tools"] != json!(tools)
             || echo.get("debug_id").is_some()
         {
             return Err(Fault::Protocol);
         }
         require_live(is_live).map_err(Fault::Provider)
+    }
+
+    pub(super) fn features(&self) -> Features {
+        self.features
+    }
+
+    pub(super) fn has_app_options(&self) -> bool {
+        self.tools.supplied()
+    }
+
+    pub(super) async fn context(
+        &mut self,
+        map: crate::voice::StartingMap,
+    ) -> Result<(), ProviderError> {
+        let json = map.json().map_err(|_| ProviderError::Protocol)?;
+        // Keep the contract's escaped name payload on the wire.
+        let text = format!(
+            r#"{{"type":"session.context",{}}}"#,
+            &json[1..json.len() - 1]
+        );
+        self.send_message(Message::Text(text)).await
+    }
+
+    pub(super) async fn announce(&mut self, text: &str) -> Result<(), ProviderError> {
+        self.send(json!({"type":"announcement", "text":text})).await
+    }
+
+    pub(super) async fn result(
+        &mut self,
+        result: crate::voice::ToolResult,
+    ) -> Result<(), ProviderError> {
+        let output = crate::voice::plain_json::plain_json(&result.output);
+        self.send(json!({"type":"conversation.item.create", "item":{
+            "type":"function_call_output", "call_id":result.call_id, "output":output
+        }}))
+        .await
+    }
+
+    pub(super) fn seal(&mut self, turn: u64) {
+        self.turns.seal_if_current(turn);
     }
 
     pub(super) async fn gate(&mut self, open: bool) -> Result<(), ProviderError> {
@@ -194,8 +258,38 @@ impl Session {
             "input_audio_buffer.speech_stopped" => {
                 self.input.speech_stopped(counter(event, "end")?)
             }
-            _ => Err(Fault::Protocol),
+            _ => self.round_event(event),
         }
+    }
+
+    fn round_event(&mut self, event: &Value) -> Result<Option<Event>, Fault> {
+        if !self.features.tools {
+            return Err(Fault::Protocol);
+        }
+        let event = match RoundEvent::parse(event)? {
+            RoundEvent::Proposal(proposal) => self.proposal(proposal)?,
+            RoundEvent::Withdrawal { turn, ids } => Event::Withdrawal { turn, ids },
+            RoundEvent::Overflow { turn } => Event::Overflow { turn },
+        };
+        Ok(Some(event))
+    }
+
+    fn proposal(&mut self, proposal: Proposal) -> Result<Event, Fault> {
+        self.turns.require_open(proposal.turn)?;
+        if !self
+            .tools
+            .valid_arguments(&proposal.name, &proposal.arguments)
+        {
+            return Err(Fault::Protocol);
+        }
+        Ok(Event::Tool(ToolCall {
+            turn: proposal.turn,
+            response_id: format!("v1-{}", proposal.turn),
+            call_id: proposal.id,
+            name: proposal.name,
+            arguments: proposal.arguments,
+            unprompted: false,
+        }))
     }
 
     async fn event(&mut self) -> Result<Value, Fault> {
@@ -215,7 +309,7 @@ impl Session {
                         .spend(Instant::now())
                         .map_err(|_| Fault::Protocol)?;
                     let event = decode(&text).map_err(|_| Fault::Protocol)?;
-                    if event["type"] == "error" {
+                    if event["type"] == "error" && event["code"] != "results_too_long" {
                         return Err(terminal_error(&event));
                     }
                     return Ok(event);

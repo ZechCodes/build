@@ -70,6 +70,7 @@ struct Observation {
     state: ServiceState,
     started: Instant,
     checked_at: String,
+    features: Option<super::service_v1::Features>,
 }
 
 impl Registry {
@@ -148,6 +149,7 @@ impl Registry {
                     "voice.context.v1",
                     "voice.notices.v1",
                     "voice.clock.v1",
+                    "voice.service_options.v1",
                 ]
                 .map(|capability| json!(capability)),
             );
@@ -229,7 +231,9 @@ impl Registry {
             _ = target.invalidated() => return None,
             result = self.probe_selected(&target, || target.ensure_current().is_ok()) => result.ok()?,
         };
-        Some((target, Observation::new(verdict.state(), started)))
+        let mut observation = Observation::new(verdict.state(), started);
+        observation.features = verdict.features();
+        Some((target, observation))
     }
 
     pub(super) async fn probe_selected(
@@ -459,10 +463,15 @@ impl Entry {
                 .as_ref()
                 .map_or(ServiceState::Unchecked, |it| it.state),
             checked_at: self.observation.as_ref().map(|it| it.checked_at.clone()),
+            features: self
+                .observation
+                .as_ref()
+                .and_then(|it| it.features)
+                .map(|features| features.names().into_iter().map(str::to_owned).collect()),
         })
     }
 
-    fn observe(&mut self, observation: Observation, probe: bool) -> bool {
+    fn observe(&mut self, mut observation: Observation, probe: bool) -> bool {
         self.last_probe = Some(Instant::now());
         if self.binding.is_none()
             || self.observation.as_ref().is_some_and(|previous| {
@@ -475,8 +484,13 @@ impl Entry {
         {
             return false;
         }
+        if !probe && observation.state == ServiceState::Ready {
+            observation.features = self.observation.as_ref().and_then(|it| it.features);
+        }
         let changed = self.observation.as_ref().is_none_or(|previous| {
-            previous.state != observation.state || previous.checked_at != observation.checked_at
+            previous.state != observation.state
+                || previous.checked_at != observation.checked_at
+                || previous.features != observation.features
         });
         self.observation = Some(observation);
         changed
@@ -489,6 +503,7 @@ impl Observation {
             state,
             started,
             checked_at: jiff::Timestamp::now().to_string(),
+            features: None,
         }
     }
 }

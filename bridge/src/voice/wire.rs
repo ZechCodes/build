@@ -116,6 +116,17 @@ pub(super) enum ClientFrame {
 pub(super) enum ServerFrame<'a> {
     #[serde(rename = "session.created")]
     Ready,
+    #[serde(rename = "session.created")]
+    BuildReady { features: Vec<&'static str> },
+    #[serde(rename = "build.turn")]
+    BuildTurn {
+        turn: u64,
+        input_at: Option<u64>,
+        input_closed: bool,
+        continues: bool,
+    },
+    #[serde(rename = "build.input_loss")]
+    BuildInputLoss { at: Option<u64> },
     #[serde(rename = "response.output_audio.delta")]
     Output {
         block: u64,

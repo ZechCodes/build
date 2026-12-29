@@ -27,7 +27,15 @@ function serviceRow(row) {
   const state = knownState(row.state, checked_at, knownAdapter && transport !== null);
   if (!state) return null;
   return { id, name, binding, state, ...(knownAdapter && { adapter }), transport_kind: transport,
-    checked_at: checkedTimestamp(checked_at) ? checked_at : null };
+    checked_at: checkedTimestamp(checked_at) ? checked_at : null, ...serviceFeatures(adapter, row.features) };
+}
+
+const optionNames = new Set(["tools", "context", "announcements"]);
+function serviceFeatures(adapter, options) {
+  if (adapter === BUILD_VOICE_ADAPTER && Array.isArray(options) && options.length <= optionNames.size) {
+    return { features: [...new Set(options.filter((feature) => optionNames.has(feature)))] };
+  }
+  return {};
 }
 
 function validIdentity(id, name, binding) {
@@ -158,7 +166,7 @@ async function pullVoiceServices({ account, deviceId, session, support, current 
   if (!snapshot) return;
   const accepted = await writeInventory(addresses, token, {
     ...snapshot, services: snapshot.services.map(cacheService), registry: true, selectable: true,
-    tools: support.tools === true, announcements: support.announcements === true,
+    tools: support.tools === true, announcements: support.announcements === true, buildOptions: support.buildOptions === true,
   }, current);
   if (accepted) await migrateListedLegacy(account, deviceId, snapshot.services, current);
   return accepted;

@@ -72,7 +72,8 @@ describe("voice in the desktop app", () => {
   it("starts Build speech by binding only and waits for app readiness", async () => {
     const offered = services.greetings.opening_with_legacy;
     const f = await setup({ session_id: "session", ...offered, opening_generation: "generation",
-      greeting: { ...offered.greeting, capabilities: [...offered.greeting.capabilities, "voice.clock.v1"] } });
+      greeting: { ...offered.greeting,
+        capabilities: offered.greeting.capabilities.filter((name) => name !== "voice.service_options.v1") } });
     f.api.voiceServiceSelection = 1;
     const { service_id: serviceId, binding } = services.start.ticket;
     const ready = f.start({ selection: { serviceId, binding, adapter: "build" }, tools: voiceTools.definitions, startingMap: map });

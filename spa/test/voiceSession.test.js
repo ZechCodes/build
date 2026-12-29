@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
 import contract from "../../voice-service/vectors.json";
 
-function fixture({ prepare, speechOnly, schema = async () => [], startingMap = async () => undefined, current = () => true, openStream, onHeard } = {}) {
+function fixture({ prepare, usesServiceV1, schema = async () => [], startingMap = async () => undefined, current = () => true, openStream, onHeard } = {}) {
   const calls = [];
   const audioReady = Promise.withResolvers();
   const audio = {
@@ -18,7 +18,7 @@ function fixture({ prepare, speechOnly, schema = async () => [], startingMap = a
   const abort = new AbortController();
   let send = false;
   const session = connectVoiceSession({
-    authority: { current, open, prepare, speechOnly },
+    authority: { current, open, prepare, usesServiceV1 },
     startAudio: audioStart, canSend: () => send, signal: abort.signal,
     schema, startingMap, onHeard, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
   });
@@ -33,7 +33,7 @@ it.each(["setup_before_media", "bad_echo"])("keeps app capture closed during %s"
   const schema = vi.fn(async () => [{ name: "lookup" }]);
   const startingMap = vi.fn(async () => ({ devices: [{ name: "Private" }], complete: true }));
   const { audioStart, audioReady, audio, session, stream, sending, open } = fixture({
-    schema, startingMap, speechOnly: true, openStream: () => setup.promise,
+    schema, startingMap, usesServiceV1: true, openStream: () => setup.promise,
   });
   let ready = false;
   const appReady = session.ready.then(() => { ready = true; });

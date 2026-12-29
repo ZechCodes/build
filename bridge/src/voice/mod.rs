@@ -311,7 +311,7 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
 ) -> Result<(), Failure> {
     peer.check()?;
     if selection.adapter == config::Adapter::Build {
-        return service_v1::flow::run(peer, registry, selection).await;
+        return service_v1::flow::run(peer, registry, selection, tools).await;
     }
     let started = std::time::Instant::now();
     let is_live = &peer.is_live;

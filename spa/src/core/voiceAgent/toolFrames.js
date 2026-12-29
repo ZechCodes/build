@@ -41,7 +41,7 @@ function outputOf(value) {
 /** The dispatcher budgets work. The bridge retires calls when their provider
  * lifetime ends. Keep the one wire reply available until the tool finishes: a
  * withdrawn call still says how it ended, because it may have been too late. */
-export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live }) {
+export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live, settleStopped = false }) {
   const offered = new Set((tools ?? []).map(({ name }) => name));
   const seen = new Set();
   const pending = new Set();
@@ -65,7 +65,8 @@ export function createToolFrames({ tools, onToolCall, onToolRetired, onResultsTo
     let value;
     try { value = await onToolCall?.(call); }
     catch { value = { status: "error", code: "tool_failed" }; }
-    if (value === undefined) return drop(call.id);
+    if (value === undefined && !settleStopped) return drop(call.id);
+    if (value === undefined) value = { error: "interrupted" };
     if (!live() || !owesAnswer(call.id)) return;
     send({ kind: "conversation.item.create", item: {
       type: "function_call_output", call_id: call.id, output: outputOf(value),

@@ -103,9 +103,17 @@ function localAccess(row) {
 
 function serviceFeatures(row, inventory) {
   if (!row?.id) return "";
-  if (row.adapter === BUILD_VOICE_ADAPTER) return "Speech only. Build tools and spoken updates are unavailable for this service.";
-  const tools = inventory.tools ? "Build tools follow your permissions." : "Build tools unavailable.";
-  const updates = inventory.announcements ? "Spoken updates supported." : "Spoken updates unavailable.";
+  if (row.adapter === BUILD_VOICE_ADAPTER) {
+    if (!inventory.buildOptions || row.features?.length === 0) return "Speech only. Build tools and spoken updates are unavailable for this service.";
+    if (!row.features) return "Refresh to check whether this service offers Build tools and spoken updates.";
+    return describeFeatures(row.features.includes("tools"), row.features.includes("announcements"));
+  }
+  return describeFeatures(inventory.tools, inventory.announcements);
+}
+
+function describeFeatures(supportsTools, supportsUpdates) {
+  const tools = supportsTools ? "Build tools follow your permissions." : "Build tools unavailable.";
+  const updates = supportsUpdates ? "Spoken updates supported." : "Spoken updates unavailable.";
   return `${tools} ${updates}`;
 }
 

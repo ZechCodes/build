@@ -51,6 +51,15 @@ impl Traces {
             .collect()
     }
 
+    fn setup(&self, name: &str) -> Vec<Value> {
+        self.0["setups"][name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| self.expand(step))
+            .collect()
+    }
+
     fn expand(&self, step: &Value) -> Value {
         let mut event = step["event"].clone();
         if let Some(pcm) = step["pcm"].as_str() {
@@ -79,6 +88,14 @@ struct Line {
 
 impl Line {
     async fn open() -> Self {
+        Self::with_options(
+            json!(["tools", "announcements"]),
+            ToolDefinitions::default(),
+        )
+        .await
+    }
+
+    async fn with_options(features: Value, tools: ToolDefinitions) -> Self {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().join("voice.d");
         fs::create_dir(&directory).unwrap();
@@ -101,15 +118,13 @@ impl Line {
         let (bridge, app) = tokio::io::duplex(64 * 1024);
         let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
         let owner = service.clone();
-        let tools: ToolDefinitions =
-            serde_json::from_value(tool_fixture()["definitions"].clone()).unwrap();
         let task = tokio::spawn(async move {
             let mut page = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
             owner
                 .run_selected(&mut page, permit, tools, selected, || true)
                 .await;
         });
-        let provider = timeout(LIMIT, admit(listener, &address.to_string()))
+        let provider = timeout(LIMIT, admit(listener, &address.to_string(), features))
             .await
             .unwrap();
         Self {
@@ -134,11 +149,12 @@ impl Line {
         assert_eq!(self.service_next().await, *update);
     }
 
-    async fn echo(&mut self, mut update: Value) {
+    async fn echo(&mut self, mut update: Value) -> Value {
         update["type"] = json!("session.updated");
         self.service_event(&update).await;
         let ready = self.app_next("session.created").await;
         self.stream = Some(ready["stream"].clone());
+        ready
     }
 
     async fn service_event(&mut self, event: &Value) {
@@ -215,7 +231,11 @@ impl Line {
     }
 }
 
-async fn admit(listener: TcpListener, authority: &str) -> WebSocketStream<TcpStream> {
+async fn admit(
+    listener: TcpListener,
+    authority: &str,
+    features: Value,
+) -> WebSocketStream<TcpStream> {
     let (mut probe, _) = listener.accept().await.unwrap();
     let mut request = Vec::new();
     while !request.ends_with(b"\r\n\r\n") {
@@ -225,7 +245,7 @@ async fn admit(listener: TcpListener, authority: &str) -> WebSocketStream<TcpStr
     let head = String::from_utf8(request).unwrap().to_ascii_lowercase();
     assert!(head.starts_with("get /readyz http/1.1\r\n"));
     assert!(head.contains(&format!("\r\nhost: {authority}\r\n")));
-    let body = r#"{"versions":[1],"features":["tools","announcements"]}"#;
+    let body = json!({"versions":[1], "features":features}).to_string();
     let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     probe.write_all(response.as_bytes()).await.unwrap();
     let (stream, _) = listener.accept().await.unwrap();
@@ -261,6 +281,222 @@ async fn an_exact_echo_is_the_barrier_for_app_readiness_and_every_kind_of_input(
     let input = Traces::load().events("minimal")[2].clone();
     line.input(&input, 0, None).await;
     assert_eq!(line.service_next().await, input);
+    line.stop().await;
+}
+
+fn app_definitions(update: &Value) -> ToolDefinitions {
+    let mut definitions = update["tools"].clone();
+    for tool in definitions.as_array_mut().unwrap() {
+        tool.as_object_mut().unwrap().remove("type");
+    }
+    serde_json::from_value(definitions).unwrap()
+}
+
+async fn open_tool_trace(traces: &Traces) -> Line {
+    let [offer, update, _echo] = <[Value; 3]>::try_from(traces.setup("tool_session")).unwrap();
+    let mut line = Line::with_options(offer["features"].clone(), app_definitions(&update)).await;
+    line.offer(&offer, &update).await;
+    let ready = line.echo(update).await;
+    assert_eq!(ready["features"], json!(["tools"]));
+    line.app_event(json!({"kind":"build.notices"})).await;
+    line
+}
+
+async fn propose(line: &mut Line, call: &Value) {
+    line.service_event(call).await;
+    let proposal = line.app_next(call["type"].as_str().unwrap()).await;
+    assert_eq!(proposal["call_id"], call["call_id"]);
+    assert_eq!(proposal["arguments"], call["arguments"]);
+}
+
+async fn settle(line: &mut Line, result: &Value) {
+    line.app_event(json!({"kind":result["type"],"item":result["item"]}))
+        .await;
+    assert_eq!(line.service_next().await, *result);
+}
+
+#[tokio::test]
+async fn the_shared_stale_overflow_trace_preserves_the_new_call_and_audio() {
+    let traces = Traces::load();
+    let events = traces.events("round_overflow_after_continuation");
+    let mut line = open_tool_trace(&traces).await;
+    line.gate(true, None).await;
+    line.input(&events[1], 0, None).await;
+    assert_eq!(line.service_next().await, events[1]);
+
+    line.service_event(&events[2]).await;
+    assert_eq!(line.app_next("build.turn").await["turn"], 1);
+    propose(&mut line, &events[3]).await;
+    line.service_event(&events[4]).await;
+    settle(&mut line, &events[5]).await;
+
+    line.service_event(&events[6]).await;
+    let turn = line.app_next("build.turn").await;
+    assert_eq!(turn["turn"], 2);
+    assert_eq!(turn["continues"], true);
+    propose(&mut line, &events[7]).await;
+    line.service_event(&events[8]).await;
+    settle(&mut line, &events[9]).await;
+    line.service_event(&events[10]).await;
+    line.service_event(&events[11]).await;
+    let audio = line.app_next("response.output_audio.delta").await;
+    assert_eq!(audio["turn"], 2);
+    assert_eq!(audio["delta"], events[10]["delta"]);
+    assert!(
+        timeout(SHORT, line.provider.next()).await.is_err(),
+        "exactly one settlement"
+    );
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn the_shared_cut_and_withdrawal_trace_preserves_the_other_pending_call() {
+    let traces = Traces::load();
+    let events = traces.events("withdraw_and_cut");
+    let mut line = open_tool_trace(&traces).await;
+    line.gate(true, None).await;
+    line.input(&events[1], 0, None).await;
+    assert_eq!(line.service_next().await, events[1]);
+    line.service_event(&events[2]).await;
+    line.app_next("build.turn").await;
+    line.service_event(&events[3]).await;
+    line.app_next("response.output_audio.delta").await;
+    propose(&mut line, &events[4]).await;
+    propose(&mut line, &events[5]).await;
+    line.service_event(&events[6]).await;
+
+    line.app_event(json!({"kind":"playback.interrupt","turn":1,"samples":0}))
+        .await;
+    assert_eq!(line.service_next().await, events[7]);
+    assert!(
+        timeout(SHORT, line.app.next()).await.is_err(),
+        "a cut alone leaves calls pending"
+    );
+    line.service_event(&events[8]).await;
+    assert_eq!(
+        line.app_next("build.call_retired").await["call_id"],
+        "withdraw"
+    );
+    settle(&mut line, &events[9]).await;
+    settle(&mut line, &events[10]).await;
+
+    line.service_event(&events[11]).await;
+    line.app_next("build.turn").await;
+    line.service_event(&events[12]).await;
+    let audio = line.app_next("response.output_audio.delta").await;
+    assert_eq!(audio["delta"], events[12]["delta"]);
+    line.service_event(&events[13]).await;
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn a_service_approval_in_the_shared_trace_is_a_protocol_fault() {
+    let traces = Traces::load();
+    let mut line = open_tool_trace(&traces).await;
+    let events = traces.events("forged_approval");
+    line.gate(true, None).await;
+    line.service_event(&events[1]).await;
+    assert_eq!(line.app_next("error").await["code"], "protocol");
+    let closed = timeout(LIMIT, line.provider.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(matches!(closed, Message::Close(Some(frame)) if frame.code == CloseCode::Protocol));
+}
+
+#[tokio::test]
+async fn a_failed_binding_retirement_ends_a_live_preview_and_queued_proposal() {
+    let traces = Traces::load();
+    let mut line = open_tool_trace(&traces).await;
+    let events = traces.events("reverse_results");
+    let original = line.service.list("old", false).await.services[0]
+        .binding
+        .clone();
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+    line.gate(true, Some(1000)).await;
+    line.input(&events[1], 0, Some(1040)).await;
+    line.service_next().await;
+    line.gate(false, Some(1042)).await;
+    line.service_event(&events[2]).await;
+    line.app_next("build.turn").await;
+    propose(&mut line, &events[3]).await;
+    line.gate(true, Some(1044)).await;
+    line.service_event(&events[4]).await;
+    assert!(timeout(
+        SHORT,
+        line.app_next("response.function_call_arguments.done")
+    )
+    .await
+    .is_err());
+
+    let files = ["voice-bindings.json", "voice-bindings-v1.json"];
+    for file in files {
+        fs::set_permissions(
+            line.root.path().join(file),
+            fs::Permissions::from_mode(0o640),
+        )
+        .unwrap();
+    }
+    let registration = line.root.path().join("voice.d/speech.json");
+    let prior = fs::read(&registration).unwrap();
+    let mut replacement: Value = serde_json::from_slice(&prior).unwrap();
+    replacement["adapter"] = json!("edgeinstant");
+    fs::write(&registration, replacement.to_string()).unwrap();
+    let faulted = line.service.list("old", false).await;
+    assert!(faulted.registration_error && faulted.services.is_empty());
+    assert_eq!(line.app_next("error").await["code"], "destination_changed");
+    timeout(LIMIT, &mut line.task).await.unwrap().unwrap();
+    let last = timeout(LIMIT, line.provider.next()).await.unwrap();
+    assert!(!matches!(last, Some(Ok(Message::Text(_)))));
+    assert!(!line.service.is_busy());
+
+    fs::write(registration, prior).unwrap();
+    assert!(line.service.list("old", false).await.services.is_empty());
+    for file in files {
+        fs::set_permissions(
+            line.root.path().join(file),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    let restarted = VoiceService::load(line.root.path())
+        .list("fresh", false)
+        .await;
+    assert_eq!(restarted.services[0].binding, original);
+    let retried = line.service.list("old", false).await;
+    assert!(!retried.registration_error);
+    assert_ne!(retried.services[0].binding, original);
+}
+
+#[tokio::test]
+async fn a_proposal_waits_for_the_next_input_and_lost_input_cannot_admit_it() {
+    let traces = Traces::load();
+    let mut line = open_tool_trace(&traces).await;
+    let events = traces.events("reverse_results");
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+    line.gate(true, Some(1000)).await;
+    line.input(&events[1], 0, Some(1040)).await;
+    assert_eq!(line.service_next().await, events[1]);
+    line.service_event(&events[2]).await;
+    let boundary = line.app_next("build.turn").await;
+    assert_eq!(boundary["input_at"], 1040);
+    assert_eq!(boundary["input_closed"], false);
+    line.service_event(&events[4]).await;
+    assert!(timeout(SHORT, line.app.next()).await.is_err());
+
+    line.input(&events[1], 1920, Some(1120)).await;
+    let loss = line.app_next("build.input_loss").await;
+    assert_eq!(loss["at"], 1120);
+    let result = line.service_next().await;
+    assert_eq!(result["item"]["call_id"], events[4]["call_id"]);
+    assert_eq!(result["item"]["output"], r#"{"error":"interrupted"}"#);
+    assert_eq!(line.service_next().await["type"], "input.gap");
+    let audio = line.service_next().await;
+    assert_eq!(audio["start"], events[1]["start"].as_u64().unwrap() + 960);
+    assert!(timeout(SHORT, line.app.next()).await.is_err());
     line.stop().await;
 }
 

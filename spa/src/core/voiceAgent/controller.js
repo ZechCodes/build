@@ -234,6 +234,7 @@ export function createVoiceController({ connect } = {}) {
       },
       onFailure: (error) => { if (current()) finish(error ?? "voice_failed"); },
       schema: tools.schema, startingMap: tools.startingMap, onToolRetired: tools.retire,
+      onRequestInvalidated: (reason) => tools.cancelAll(reason),
       onResultsTooLong: () => { if (current() && !opening.unheard) registration.onResultsTooLong?.(); },
       // Until the user is heard or approves a question after an update, nobody may have asked for the call.
       onHeard: () => {
@@ -250,9 +251,11 @@ export function createVoiceController({ connect } = {}) {
       onSpeechMissed: () => { if (current()) registration.onSpeechMissed?.(); },
       onToolCall: (call) => {
         const heard = { spokenSince: speech.began(), heardAt: opening.heardAt, ...(opening.unheard && { unheard: true }) };
+        const evidence = call.requestEvidence?.(opening.unheard);
         speech.replied();
         ignored.withdrawOffer();
-        return limits.run(call, (request) => tools.dispatch({ ...call, ...heard, request }));
+        const dispatch = (request) => tools.dispatch({ ...call, ...heard, ...requestMarks(evidence), request });
+        return limits.run(call, dispatch, evidence?.requestKey);
       },
     };
   }
@@ -282,6 +285,14 @@ export function createVoiceController({ connect } = {}) {
     setMuted, setMode, setHold, setShortcut, press: beginPress, release, canAnnounce, announce, answerIgnored,
     setToolCallHandler,
   };
+}
+
+function requestMarks(evidence) {
+  if (!evidence) return {};
+  const request = { requestPolicyRevision: evidence.revision };
+  if (evidence.error === "part_not_heard") return { ...request, incomplete: true };
+  if (evidence.error === "user_must_ask") return { ...request, unprompted: true };
+  return { ...request, requestCurrent: evidence.current };
 }
 
 function failureDetails(error) {

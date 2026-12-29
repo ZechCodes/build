@@ -42,11 +42,12 @@ const metadataUses = {
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
     ["voice.notices.v1","const VOICE_NOTICES_CAPABILITY = [\"voice.notices.v1\"] ; export const","3e3d13fb2864b8f2f100579c39ffc11798f8512866b4c39e72646eb05a6d143c"],
     ["voice.clock.v1","const VOICE_CLOCK_CAPABILITY = [\"voice.clock.v1\"] ; export const","2dae47dfba386d7c6f5b2223be14c7a40d87991a4b3e46dc975ea04d2be71349"],
+    ["voice.service_options.v1","const VOICE_SERVICE_OPTIONS_CAPABILITY = [\"voice.service_options.v1\"] ; export const","f381991299b06f3bc23278bde49d4e0b480ff52ca760c61093bd4112cad09e78"],
     ["voice.services.list","const VOICE_SERVICES_LIST = [\"voice.services.list\"] ; export const","c41911a9e4f4ea6b234767e1de78ccc65409c661ccafe2a52bc1af60f1446d46"],
     ["voice.services.v1","const VOICE_SERVICES_CAPABILITY = [\"voice.services.v1\"] ; export const","f3c2a977d0ef2e29bd350e6f16de8a3bd8bc8cffcb085a9251c2e6af5e24c2b4"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891, #1893, #1941, #1968, #1969, #2002 and #2082: Media, control, clock, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893, #1941, #1968, #1969, #2002 and #2082: Media, control, clock, announcement, starting map, end-of-turn, ignored speech, notices and Build v1 turn and loss frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start ,","f9a9234c83e7bdcd5799ac959cb57ef98c4d0f791c6289b341c4854829c1e0e0"],
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
@@ -62,13 +63,17 @@ const metadataUses = {
     ["build.clock","{ kind : [\"build.clock\"] , id :","553a19e91e3a92e2c33560f97e4eaaa380e288cb4df6be194778451eb99c315f"],
     ["build.input_gate","{ kind : [\"build.input_gate\"] , open ,","95d6ace57dcefd8b759aab1174f0f77853dcd35f412cdc247a48d6111e368135"],
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
-    ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
+    ["build.answer","{ kind : [\"build.answer\"] , id }","fe54627c82d225aa6317f25cc6dbde88d88d35e5405dbbdefd58484fa199e1d8"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
     ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","8fb62e533d23c02f99ee03e0f2239d25e509cf8eeeb9e883098827f82db1455d"],
+    ["build.input_loss",". kind === [\"build.input_loss\"] ) { only","1a4362c6b96de2008cb20f054ff2e13c1e46e80c8bbd7eeabce58e6ce661f1f9"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.clock","{ kind : [\"build.clock\"] , id :","76d20fe96f067b95b5081945d2b09e12171556364d4117b660c8bb236ce0c501"],
-    ["build.notices","{ kind : [\"build.notices\"] } ) ;","2dff3c036171b48ad24d5b34221c7293a5cdbd9210c3b02151eb18f9bbe6b400"],
-    ["build.context","{ kind : [\"build.context\"] , ... startingMap","2cc03fce250a0c3b6a89702933cd3ed4c5eadfa33b68737f20a10233c7799336"],
+    ["build.notices","{ kind : [\"build.notices\"] } ) ;","1959fb0a992e71b851c2974dc3cf428e02ed425635bb44e28d624c0e4ec4b901"],
+    ["build.context","{ kind : [\"build.context\"] , ... map","1f7cae07391ad786150a5050bd7e8897fc0a39ee742fbe4940228dd9fdb87009"],
+    ["build.turn",". kind === [\"build.turn\"] || frame .","827ba8215f5a594f34fa480cab9ad45115624fe39c874642a7ba9426ddf23611"],
+    ["build.input_loss",". kind === [\"build.input_loss\"] ) return receiveBuildEvent","827ba8215f5a594f34fa480cab9ad45115624fe39c874642a7ba9426ddf23611"],
+    ["response.function_call_arguments.done",". kind === [\"response.function_call_arguments.done\"] && ( !","9ff01796494cb448c2848b05c7f950ff16f10f81c0741f7c4287df571cb74f20"],
   ],
   // #1890 and #1976: The call and result events use only the authorized Voice socket.
   "core/voiceAgent/toolFrames.js": [
@@ -950,11 +955,11 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
-  "core/voiceAgent/browserAccess.js": ["857e6b82", "6bb8cb36", "d5106128", "c094de16", "a772310e", "becb7f80", "6260651b", "0d0b0851"],
+  "core/voiceAgent/browserAccess.js": ["7fe29dbe", "a728b68d", "fd2cd602", "26b25d5c", "e20b1559", "eb3f54fb", "b85f5425", "27f58efb"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
-  "core/voiceAgent/descriptor.js": ["27a7de0d", "3fcdbb58", "80fada4b", "d35f6aca", "f06416c8", "a73cb91b", "60f70e73", "d235b894"],
+  "core/voiceAgent/descriptor.js": ["76c51fc1", "64c83d98", "d2265491", "34b326b3", "bf59a3cc", "7ad02efb", "dfdb64e6", "4281a090"],
   // #2038: Always sends one exact-snapshot opinion through the existing tasks.comment resource.
   "core/voiceAgent/directVerdict.js": ["5a96aa98", "f18e5d83", "d640f5e1", "12bdad18", "4a738afc", "62160af6", "33713656", "5d8112e0"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
@@ -992,8 +997,8 @@ const sourceFingerprintParts = {
   // #1976: hears that the results of a reply were too long; no method.
   // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
   // #2043 reads the bound service registry on the current greeted session.
-  "core/voiceAgent/serviceList.js": ["180afa74", "7bff5032", "835dc5f5", "8955267d", "32c1f1b8", "ae09d824", "3e8dada4", "ab2e6ab6"],
-  "core/voiceAgent/toolFrames.js": ["888c5525", "18407414", "ee14f30b", "57d1bb3d", "72d89943", "0b4b2352", "60f1eb94", "93cd3675"],
+  "core/voiceAgent/serviceList.js": ["6d881886", "93fcfb18", "55eef3f8", "7997dc95", "a0bd8631", "730fec38", "56e08b86", "70a8e2e6"],
+  "core/voiceAgent/toolFrames.js": ["1472c1ae", "6af582f3", "7580437d", "ac579bba", "4fadbe07", "0568bfaa", "a4f9ee9f", "e3f2f4ab"],
   // #2040: reads one task again with literal tasks.lookup, or tasks.get on an older bridge, then moves it
   // through taskStatusMove.js: tasks.update, and tasks.close or tasks.reopen with older columns.
   "core/voiceAgent/taskMoves.js": ["b88e6683", "131b8be7", "83b913d8", "ba056049", "52984e1e", "42e020b7", "76f9f155", "cf823fe0"],
@@ -1008,7 +1013,7 @@ const sourceFingerprintParts = {
   // #2002: says when sound was recorded; the ticket resource is unchanged.
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
   // #1939: accounts for the microphone opening wait before reporting lost samples.
-  "core/voiceAgent/wss.js": ["4ea4c7a4", "4f46985e", "217fe77b", "2a35edf0", "f9586d50", "7024ca8a", "ef2c54fe", "d911dc33"],
+  "core/voiceAgent/wss.js": ["c4e5fbf2", "50dde6d0", "8cf88163", "99747d55", "eb1d7aec", "ecf6865f", "d50fffe9", "976c2a72"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
   // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
   "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],

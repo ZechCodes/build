@@ -23,9 +23,6 @@ from aiohttp import WSCloseCode, web
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # `python -I` leaves it out.
-from dory_helpers import Server  # noqa: E402
-from plain_mode import PlainMode  # noqa: E402
-from kit_helpers import Helpers  # noqa: E402
 from notes import CappedLog  # noqa: E402
 from talk import LARGEST, hand_over, sender, until_one_leaves  # noqa: E402
 from v1_session import Conversation  # noqa: E402
@@ -178,6 +175,8 @@ class Service:
         return down
 
     async def converse(self, note, down):
+        from plain_mode import PlainMode
+
         mode = PlainMode(sender(down), None, note, self.helpers)
         try: return await until_one_leaves({"app": hand_over(down, mode.from_app), "model": mode.run(), "chat": self.chat_gone.wait()}, note)
         finally: await mode.close()
@@ -232,13 +231,23 @@ def quietly(note):
     asyncio.get_running_loop().set_exception_handler(forgotten)
 
 
+def helpers_for(settings, note):
+    if settings.get("chat_adapter", "dory") == "openai":
+        from native_helpers import NativeHelpers
+        return NativeHelpers(note, settings["chat"], settings["model"], settings["voice"], settings["profile"],
+                             settings.get("chat_tools", True))
+    from dory_helpers import Server
+    from kit_helpers import Helpers
+    return Helpers(note, Server(**settings["chat"]), settings["voice"], settings["profile"])
+
+
 async def main(o):
     settings = json.loads(o.settings.read_text())
     note = CappedLog(o.state / "log.jsonl")
     quietly(note)
     over = asyncio.Event()
     for s in (signal.SIGTERM, signal.SIGINT): asyncio.get_running_loop().add_signal_handler(s, over.set)
-    open_helpers = lambda note: Helpers(note, Server(**settings["chat"]), settings["voice"], settings["profile"])
+    open_helpers = lambda note: helpers_for(settings, note)
     try:
         service = Service(open_helpers, note, settings["at"].get("port"), settings.get("service"), settings.get("adapter", "edgeinstant"))
         await service.run(settings["at"], over)

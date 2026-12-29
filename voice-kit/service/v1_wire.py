@@ -114,11 +114,11 @@ def valid_tool(tool):
         valid_parameter(name, rule)
 
 
-def setup(message):
+def setup(message, offered=FEATURES):
     require(message.get("type") == "session.update" and integer(message, "version") == 1)
     features, tools = message.get("features"), message.get("tools")
     require(isinstance(features, list) and len(features) <= len(FEATURES))
-    require(all(feature in FEATURES for feature in features) and len(set(features)) == len(features))
+    require(all(feature in offered for feature in features) and len(set(features)) == len(features))
     require("context" not in features or "tools" in features)
     require("debug_id" not in message and isinstance(tools, list) and len(tools) <= 32)
     require(not tools or "tools" in features)

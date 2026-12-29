@@ -1,13 +1,11 @@
 """What a conversation with Dory needs: a program that listens and one that speaks, each in its own sandbox, and Dory's server."""
-import asyncio, json, struct, time
+import asyncio, json
 from typing import NamedTuple
 
 import aiohttp
 
 import helpers
 from dory_memory import Memory
-from gaps import Making
-from helpers import HERE, SANDBOX
 from prompt_folder import Prompts
 from remembered import Remembered
 
@@ -33,63 +31,15 @@ class Server(NamedTuple):
         return aiohttp.TCPConnector(force_close=True) if self.port else aiohttp.UnixConnector(path=str(self.socket), force_close=True)
 
 
-class Sound:
-    """One sentence as it is made: pieces of 16-bit sound."""
-
-    def __init__(self, stop):
-        self.stop, self.pieces, self.samples, self.making = stop, asyncio.Queue(), 0, Making()
-
-    @property
-    def needed(self): return self.making.needed
-
-    def add(self, piece):
-        self.samples += len(piece) // 2
-        self.making.piece(len(piece) // 2, time.monotonic())
-        self.pieces.put_nowait(piece)
-
-    async def __aiter__(self):
-        while piece := await self.pieces.get(): yield piece
-        if piece is None: raise RuntimeError("the speech model ended")
-
-
-class Helpers(helpers.Helpers):
-    NEEDS = ("ears", "speech", "speech-model")
-    voice = "alba"   # The file with the voice, beside the speech model.
+class Helpers(helpers.SpeechHelpers):
 
     def __init__(self, note, state=None, server=None):
         super().__init__(note, state)
-        self.server, self.http, self.sounds, self.count = server, None, {}, 0
+        self.server, self.http = server, None
         self.prompts, self.watching = Prompts(chosen_folder(state), self.tokens, note), None
         self.devices = Remembered(state, note)
 
-    async def load(self): await asyncio.gather(super().load(), self.load_speech(), self.load_dory())
-
-    # Speech
-    async def load_speech(self):
-        self.speech = await self.run(SANDBOX, HERE / "speech.py", "speech-model", self.voice)
-        if await self.speech.stdout.readexactly(8) != bytes(8): raise RuntimeError("the speech model didn't start")
-        self.read(self.read_speech())
-
-    async def read_speech(self):
-        try:
-            while True:
-                number, size = struct.unpack("<II", await self.speech.stdout.readexactly(8))
-                piece = await self.speech.stdout.readexactly(size)
-                sound = self.sounds.get(number) if size else self.sounds.pop(number, None)
-                if sound: sound.add(piece)
-        finally:
-            for sound in self.sounds.values(): sound.pieces.put_nowait(None)
-
-    def tell_speech(self, **line): self.speech.stdin.write((json.dumps(line) + "\n").encode())
-
-    def speak(self, text):
-        self.count += 1
-        number = self.count
-        def stop():
-            if self.sounds.pop(number, None): self.tell_speech(stop=number)
-        self.sounds[number] = Sound(stop)
-        self.tell_speech(id=number, text=text)
-        return self.sounds[number]
+    async def load(self): await asyncio.gather(super().load(), self.load_dory())
 
     # Dory
     async def load_dory(self):

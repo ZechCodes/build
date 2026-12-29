@@ -1,8 +1,9 @@
 """The programs that voice needs, each in a sandbox without a network. They stay loaded between conversations."""
-import asyncio, json, os, struct
+import asyncio, json, os, struct, time
 from pathlib import Path
 
 from ears import FLUSH, KINDS, NAMES
+from gaps import Making
 
 HERE = Path(__file__).resolve().parent
 SANDBOX, JAIL = HERE / "sandbox.sh", HERE / "jail.sh"
@@ -130,3 +131,61 @@ class Helpers:
                 await p.wait()
         for task in self.reading: task.cancel()
         await asyncio.gather(*self.reading, return_exceptions=True)
+
+
+class Sound:
+    """One sentence as it is made: pieces of 16-bit sound."""
+
+    def __init__(self, stop):
+        self.stop, self.pieces, self.samples, self.making = stop, asyncio.Queue(), 0, Making()
+
+    @property
+    def needed(self): return self.making.needed
+
+    def add(self, piece):
+        self.samples += len(piece) // 2
+        self.making.piece(len(piece) // 2, time.monotonic())
+        self.pieces.put_nowait(piece)
+
+    async def __aiter__(self):
+        while piece := await self.pieces.get(): yield piece
+        if piece is None: raise RuntimeError("the speech model ended")
+
+
+class SpeechHelpers(Helpers):
+    NEEDS = ("ears", "speech", "speech-model")
+    voice = "alba"
+
+    def __init__(self, note, state=None):
+        super().__init__(note, state)
+        self.sounds, self.count = {}, 0
+
+    async def load(self):
+        await asyncio.gather(super().load(), self.load_speech())
+
+    # Speech
+    async def load_speech(self):
+        self.speech = await self.run(SANDBOX, HERE / "speech.py", "speech-model", self.voice)
+        if await self.speech.stdout.readexactly(8) != bytes(8): raise RuntimeError("the speech model didn't start")
+        self.read(self.read_speech())
+
+    async def read_speech(self):
+        try:
+            while True:
+                number, size = struct.unpack("<II", await self.speech.stdout.readexactly(8))
+                piece = await self.speech.stdout.readexactly(size)
+                sound = self.sounds.get(number) if size else self.sounds.pop(number, None)
+                if sound: sound.add(piece)
+        finally:
+            for sound in self.sounds.values(): sound.pieces.put_nowait(None)
+
+    def tell_speech(self, **line): self.speech.stdin.write((json.dumps(line) + "\n").encode())
+
+    def speak(self, text):
+        self.count += 1
+        number = self.count
+        def stop():
+            if self.sounds.pop(number, None): self.tell_speech(stop=number)
+        self.sounds[number] = Sound(stop)
+        self.tell_speech(id=number, text=text)
+        return self.sounds[number]

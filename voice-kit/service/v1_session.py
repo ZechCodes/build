@@ -4,17 +4,17 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
+from chat_protocol import MAX_CALLS
 from echo import Echo
 from line import BLOCK
 from v1_audio import Input, Playback
-from v1_plain import MISSING_AUDIO, Plain, ResultsTooLong
+from v1_model import MISSING_AUDIO, ResultsTooLong
 from v1_wire import (FEATURES, FORMAT, TERMINAL, Fault, boolean, context, integer,
                      pcm, require, result, setup, valid_text)
 from voice import Voice
 
 TOOL_WAIT = 295.0
 FINAL_WAIT = 5.0
-MAX_CALLS = 8
 MAX_IDS = 1024
 MAX_TURNS = 8192  # The bridge retains at most this many playback ranges.
 ROUNDS_PER_REQUEST = 8
@@ -25,6 +25,7 @@ class Call:
     name: str
     turn: int
     deadline: float
+    source: object
     output: str | None = None
     withdrawn: bool = False
     timed_out: bool = False
@@ -86,13 +87,13 @@ class Conversation:
     async def run(self, chat_gone):
         try:
             async with asyncio.timeout(5):
-                await self.wire.send("session.created", version=1, features=FEATURES, format=FORMAT)
+                offered = getattr(self.helpers, "session_features", FEATURES)
+                await self.wire.send("session.created", version=1, features=offered, format=FORMAT)
                 update = await self.wire.receive()
                 if update is None:
                     return "app_left"
-                self.features, tools = setup(update)
-                profile = await self.helpers.profile()
-                self.model = Plain(self.helpers, profile, tools)
+                self.features, tools = setup(update, offered)
+                self.model = await self.choose_model(tools)
                 self.input = Input(self.helpers, self.heard, self.hearing)
                 self.voice = Voice(self.audio, self.helpers.speak, lead=0, pad=False)
                 await self.wire.send("session.updated", version=1, features=self.features, tools=tools)
@@ -106,6 +107,13 @@ class Conversation:
                 await self.voice.close()
             if self.input:
                 self.input.close(self.note)
+
+    async def choose_model(self, tools):
+        profile = await self.helpers.profile()
+        if factory := getattr(self.helpers, "conversation_model", None):
+            return factory(profile, tools)
+        from v1_plain import Plain
+        return Plain(self.helpers, profile, tools)
 
     async def connected(self, chat_gone):
         reader = asyncio.create_task(self.receive())
@@ -352,17 +360,19 @@ class Conversation:
         turn.results_used = True
         outputs = [self.calls[key] for key in turn.calls if self.calls[key].output is not None]
         size = sum(len(call.output.encode()) for call in outputs) + 32 * max(0, len(outputs) - 1)
-        if outputs and size > min(4096, self.model.memory.profile.room):
+        if outputs and size > min(4096, self.model.room):
             await self.overflow(turn)
             return
         for key in turn.calls:
             call = self.calls[key]
-            if call.output is None:
-                self.model.memory.add("user", f"[Build did not return an outcome for {call.name} before the deadline.]")
-            else:
-                self.model.result(call.name, call.output)
+            self.model.result(call, call.output)
         for notice in turn.notices:
-            self.model.memory.add("user", notice)
+            self.model.notice(notice)
+        try:
+            self.model.memory.to_send()
+        except ResultsTooLong:
+            await self.overflow(turn)
+            return
         if self.runs < ROUNDS_PER_REQUEST:
             self.start(defer=True)
 
@@ -396,7 +406,7 @@ class Conversation:
             messages.append({"role": "user", "content": MISSING_AUDIO})
         turn = None if defer else await self.begin()
         try:
-            async for kind, value in self.model.write(messages):
+            async for kind, value in self.model.write(messages, missing_audio):
                 if not value or (missing_audio and kind != "speech"):
                     continue
                 turn = turn or await self.begin(missing_audio)
@@ -409,7 +419,7 @@ class Conversation:
                 if missing_audio and turn.samples and self.gate is True:
                     self.input.repeat_emitted(loss)
                 await self.seal(turn, "completed")
-                if turn.calls and self.model.memory.profile.room <= 0:
+                if turn.calls and self.model.room <= 0:
                     await self.overflow(turn)
         except ResultsTooLong:
             if not turn or not turn.calls:
@@ -434,8 +444,8 @@ class Conversation:
             return
         call_id = f"call-{len(self.calls) + 1}"
         turn.calls.append(call_id)
-        turn.lines.append(source)
-        self.calls[call_id] = Call(name, turn.number, time.monotonic() + TOOL_WAIT)
+        self.model.called(turn, source)
+        self.calls[call_id] = Call(name, turn.number, time.monotonic() + TOOL_WAIT, source)
         await self.wire.send("response.function_call_arguments.done", turn=turn.number,
                              call_id=call_id, name=name, arguments=arguments)
 

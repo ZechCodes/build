@@ -78,7 +78,7 @@ export function panelSummary(alerts, snoozed = neverSnoozed) {
   const asks = active.filter(isAsk).length;
   const updates = active.length - asks;
   const label = [...plural(asks, "question"), ...plural(updates, "update")].join(", ");
-  if (snoozedCount) return { ask: Boolean(asks), count: asks || updates, label: `${label}, ${snoozedCount} snoozed`, snoozedCount };
+  if (snoozedCount) return { ask: Boolean(asks), count: asks || updates, label: `${label}, ${snoozedCount} snoozed` };
   return { ask: asks > 0 || !updates, count: asks || updates, label: label || "Answered elsewhere" };
 }
 

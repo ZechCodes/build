@@ -41,7 +41,6 @@ const frameHtml = (cardId) => `<div class="alert-panel-content" data-alert-conte
     <button type="button" class="alert-panel-fold" data-alert-fold aria-controls="${cardId}">
       <span class="alert-panel-pill" data-alert-pill aria-hidden="true">
         <span data-alert-symbol></span><span class="alert-panel-count" data-alert-count></span>
-        <span class="alert-panel-snoozed" data-alert-snoozed hidden></span>
       </span>
       <span class="alert-mark" data-alert-mark aria-hidden="true"></span>
       <span class="alert-panel-title" data-alert-title></span>
@@ -92,7 +91,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   function standFrame() {
     host.innerHTML = frameHtml(cardId);
     const part = (name) => host.querySelector(`[data-alert-${name}]`);
-    const names = ["content", "fold", "pill", "symbol", "count", "snoozed", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"];
+    const names = ["content", "fold", "pill", "symbol", "count", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"];
     const parts = Object.fromEntries(names.map((name) => [name, part(name)]));
     const returnFocus = () => parts.fold.focus({ preventScroll: true });
     return { parts, card: mountAlertCard(parts.card, { deviceId, nameOf, returnFocus }) };
@@ -113,13 +112,9 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   };
 
   function paintFold(parts, alert) {
-    const { ask, count, label, snoozed, snoozedCount } = panelSummary(alerts, isSnoozed);
+    const { ask, count, label, snoozed } = panelSummary(alerts, isSnoozed);
     setProps(parts.symbol, { textContent: ask ? "?" : "!" });
     setProps(parts.count, { textContent: String(count) });
-    setProps(parts.snoozed, {
-      hidden: !snoozed && !snoozedCount,
-      textContent: snoozed ? "Snoozed" : snoozedCount ? `${snoozedCount} snoozed` : "",
-    });
     parts.count.classList.toggle("alert-ask", ask);
     parts.count.classList.toggle("alert-update", !ask);
     parts.pill.classList.toggle("is-snoozed", Boolean(snoozed));
@@ -230,25 +225,34 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     if (!motion) paint();
   }
 
+  function foldAfterSnooze() {
+    keep({ folded: true, asked: null });
+    frame.card.closeMenu();
+    if (host.contains(document.activeElement)) frame.parts.fold.focus({ preventScroll: true });
+  }
+
   function readAlerts() {
-    const wasSnoozed = Boolean(snoozes.get(state.id)?.length);
+    const wasActive = isActive(alerts[state.index]);
     const hadActive = alerts.some(isActive);
     snoozes = new Map();
     alerts = keepsAlerts(deviceId) ? panelAlerts({
       open: openAlertsOn(deviceId), drafts: alertDrafts(deviceId), place, snoozed: isSnoozed,
       held: (id) => heldAlert(deviceId, id), resolving: (id) => isResolving(deviceId, id),
     }) : [];
-    const snoozedHere = Boolean(snoozes.get(state.id)?.length);
-    const front = alerts[0];
-    if (front && isActive(front) && snoozedHere && (!wasSnoozed || !hadActive) && !isWriting()) {
-      keep({ ...standOn(alerts), asked: null });
-    }
+    // React once to a snooze, so confirmation respects a manual reopen.
+    // A focused answer stays put. A saved draft can travel with its alert.
+    if (wasActive ? frame.card.isInUse() : hadActive || isWriting()) return;
+    const current = alerts.find(({ id }) => id === state.id);
+    if (!current || !isSnoozed(current)) return;
+    const active = alerts.find(isActive);
+    if (active) keep({ ...standOn(alerts, active), asked: null });
+    else if (wasActive) foldAfterSnooze();
   }
 
   function paint() {
     if (disposed) return;
-    readAlerts();
     const folded = state.folded;
+    readAlerts();
     takeWanted();
     void takeLanding();
     if (alerts.length) keep(standOnUnsent(alerts, state, { drafts: alertDrafts(deviceId), busy: isBusy() }));

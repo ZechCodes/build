@@ -121,7 +121,7 @@ describe.each(SIZES)("on a %s", (name, size) => {
       const painted = (locator) => locator.evaluate((element) => getComputedStyle(element).backgroundColor);
       const active = await painted(mark);
       await page.evaluate((alert) => window.__writeAlerts([alert]), { ...choice, revision: choice.revision + 1, snooze: { until: null } });
-      await page.locator(".alert-panel.is-snoozed").waitFor();
+      await page.getByRole("button", { name: "Show alerts: 1 snoozed question" }).press("Enter");
       await page.getByText("Question · Snoozed", { exact: true }).waitFor();
       const grey = await painted(mark);
       expect(grey).not.toBe(active);
@@ -228,6 +228,7 @@ it.each(["light", "dark"])("keeps both desktop snooze actions text-only on hover
     for (const label of ["Snooze", "Unsnooze"]) {
       if (label === "Unsnooze") {
         await page.evaluate((alert) => window.__writeAlerts([alert]), { ...choice, revision: choice.revision + 1, snooze: { until: null } });
+        await page.getByRole("button", { name: "Show alerts: 1 snoozed question" }).click();
         await page.getByRole("button", { name: "Unsnooze alert" }).waitFor();
       }
       const rest = await appearance();
@@ -264,6 +265,7 @@ it.each([320, 768])("keeps the understated snooze control on the action row at %
     await page.getByRole("menu", { name: "Snooze alert" }).waitFor();
     await page.keyboard.press("Escape");
     await page.evaluate((alert) => window.__writeAlerts([alert]), { ...choice, revision: choice.revision + 1, snooze: { until: null } });
+    await page.getByRole("button", { name: "Show alerts: 1 snoozed question" }).tap();
     await page.getByRole("button", { name: "Unsnooze alert" }).waitFor();
     expect(await page.locator("[data-alert-snooze-chevron]").isVisible()).toBe(false);
     expect((await clear.boundingBox()).x).toBe(before.x);
@@ -290,6 +292,79 @@ const lose = (page, alert, optionId) => page.evaluate(({ alert, optionId }) => w
 const showing = (page, alert) => page.locator("[data-alert-text]").filter({ hasText: alert.text }).waitFor();
 const unsent = (page) => page.locator("[data-alert-unsent]");
 const notice = (page) => page.locator("[data-alert-back]");
+
+const acceptSnoozes = (page, alerts) => page.evaluate(({ DEVICE, alerts }) => {
+  const byId = new Map(alerts.map((alert) => [alert.id, alert]));
+  window.__layoutModules.contexts.adoptDeviceSession({
+    deviceId: DEVICE, close() {}, peer() {}, onCarrier() {}, onPush() {},
+    async call(method, { alert_id: id, until } = {}) {
+      if (method !== "alerts.snooze" && method !== "alerts.unsnooze") return {};
+      const alert = { ...byId.get(id) };
+      alert.revision += 10;
+      if (method === "alerts.snooze") alert.snooze = { until };
+      else delete alert.snooze;
+      byId.set(id, alert);
+      return { alert };
+    },
+  });
+}, { DEVICE, alerts });
+
+async function snoozeCurrent(page, press) {
+  await press(page.getByRole("button", { name: "Snooze", exact: true }));
+  await press(page.getByRole("menuitem", { name: "Until I unsnooze" }));
+}
+
+it.each(SIZES)("moves to the next active alert and folds after snoozing the last one on %s", async (name, size) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await open(page, basePath, { alerts: [choice, update], snooze: true });
+    await acceptSnoozes(page, [choice, update]);
+    const press = (button) => name === "phone" ? button.tap() : button.click();
+    await press(page.getByRole("button", { name: "Next alert" }));
+    await showing(page, update);
+    await snoozeCurrent(page, press);
+    await showing(page, choice);
+
+    const fold = page.locator("[data-alert-fold]");
+    expect(await fold.getAttribute("aria-expanded")).toBe("true");
+    await fold.press("Enter");
+    await page.getByRole("button", { name: "Show alerts: 1 question, 1 snoozed" }).waitFor();
+    const mixedText = await fold.innerText();
+    expect(await fold.getAttribute("aria-expanded")).toBe("false");
+    await fold.press("Enter");
+    await showing(page, choice);
+
+    const draft = page.locator("[data-alert-words]");
+    await draft.fill("Use a scrubbed copy for the preview.");
+    await snoozeCurrent(page, press);
+    await expect.poll(() => fold.getAttribute("aria-expanded")).toBe("false");
+    expect(await page.getByRole("button", { name: "Show alerts: 1 snoozed question, 1 snoozed update" }).isVisible()).toBe(true);
+    expect(await fold.evaluate((button) => document.activeElement === button)).toBe(true);
+    expect(await fold.innerText()).toMatch(/^\?\s*2$/);
+    expect(mixedText).toMatch(/^\?\s*1$/);
+    expect(await page.locator("[data-alert-count]").evaluate((count) => {
+      const probe = document.createElement("span");
+      probe.style.backgroundColor = "var(--secondary)";
+      count.append(probe);
+      const grey = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return getComputedStyle(count).backgroundColor === grey;
+    })).toBe(true);
+
+    await page.keyboard.press("Enter");
+    await page.getByRole("button", { name: "Unsnooze alert" }).waitFor();
+    await showing(page, choice);
+    expect(await draft.inputValue()).toBe("Use a scrubbed copy for the preview.");
+    expect(await fold.getAttribute("aria-expanded")).toBe("true");
+    const revised = { ...choice, revision: choice.revision + 11, snooze: { until: null }, text: "Please check the updated preview." };
+    await page.evaluate((alert) => window.__writeAlerts([alert]), revised);
+    await showing(page, revised);
+    expect(await fold.getAttribute("aria-expanded")).toBe("true");
+    await page.getByRole("button", { name: "Unsnooze alert" }).click();
+    await page.getByRole("button", { name: "Snooze", exact: true }).waitFor();
+    expect(await fold.getAttribute("aria-expanded")).toBe("true");
+  }, { ...size, hasTouch: name === "phone" });
+}, 60_000);
 
 async function answerFirst(page) {
   await page.getByRole("radio", { name: "An empty one" }).click();

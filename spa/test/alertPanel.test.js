@@ -77,11 +77,11 @@ describe("which alert the panel stands on", () => {
     expect(panelSummary(shown)).toEqual({ ask: true, count: 2, label: "2 questions, 1 update" });
   });
 
-  it("puts active alerts first, with a separate collapsed count for snoozed alerts", () => {
+  it("puts active alerts first and includes snoozed alerts in the accessible name", () => {
     const snoozed = (alert) => alert.id === "al-single";
     const shown = panelAlerts({ open: [update(), single()], drafts: {}, held: () => null, place: AGENT, snoozed });
     expect(shown.map(({ id }) => id)).toEqual(["al-update", "al-single"]);
-    expect(panelSummary(shown, snoozed)).toEqual({ ask: false, count: 1, label: "1 update, 1 snoozed", snoozedCount: 1 });
+    expect(panelSummary(shown, snoozed)).toEqual({ ask: false, count: 1, label: "1 update, 1 snoozed" });
     expect(panelSummary([single()], snoozed)).toEqual({ ask: true, count: 1, label: "1 snoozed question", snoozed: true });
   });
 });
@@ -130,11 +130,13 @@ describe("snoozing in the panel", () => {
   beforeEach(() => { adoptDeviceSession(sessionAnswering({ call }, deviceId)); });
   afterEach(() => { retireDeviceContext(deviceId); });
 
-  it.each([free, update])("offers the row's durations and keeps the open card readable", async (make) => {
+  it.each([free, update])("folds on the last snooze and stays open if reopened before confirmation", async (make) => {
     const alert = make();
     const snoozed = { ...alert, revision: alert.revision + 1, snooze: { until: null } };
-    call.mockResolvedValue({ alert: snoozed, applied: true });
+    const confirmation = deferred();
+    call.mockReturnValue(confirmation.promise);
     await open([alert], { snooze: true });
+    if (alert.kind === "ask") write("Keep my draft");
     const control = part("snooze");
     expect(control.nextElementSibling).toBe(part("clear"));
     expect(part("snooze-chevron").hidden).toBe(false);
@@ -143,7 +145,17 @@ describe("snoozing in the panel", () => {
     expect(choices.map((item) => item.textContent)).toEqual(["1 hour", "6 hours", "12 hours", "Tomorrow morning", "Until I unsnooze"]);
     choices.at(-1).click();
     await vi.waitFor(() => expect(sent()).toEqual([["alerts.snooze", { alert_id: alert.id, until: null }]]));
-    await vi.waitFor(() => expect(slot.classList.contains("is-snoozed")).toBe(true));
+    const fold = part("fold");
+    expect(fold.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(fold);
+    expect(slot.classList.contains("is-snoozed")).toBe(true);
+    expect(part("pill").textContent.replace(/\s/g, "")).toBe(alert.kind === "ask" ? "?1" : "!1");
+    fold.click();
+    confirmation.resolve({ alert: snoozed, applied: true });
+    await vi.waitFor(async () => expect((await readAlertRecord(deviceId)).alerts[alert.id]).toEqual(snoozed));
+    panel.show(slot, AGENT);
+    expect(fold.getAttribute("aria-expanded")).toBe("true");
+    if (alert.kind === "ask") expect(part("words").value).toBe("Keep my draft");
     expect(text()).toBe(alert.text);
     expect(part("snooze-status").textContent).toContain("Snoozed until you unsnooze");
     expect(part("clear").hidden).toBe(false);
@@ -151,7 +163,49 @@ describe("snoozing in the panel", () => {
     expect(part("snooze")).toBe(control);
     expect(control.textContent.trim()).toBe("Unsnooze");
     expect(part("snooze-chevron").hidden).toBe(true);
-    expect(document.activeElement).toBe(control);
+    expect(document.activeElement).toBe(fold);
+  });
+
+  it("folds the last active alert among snoozed ones without taking focus from the composer", async () => {
+    const active = update();
+    await open([single({ snooze: { until: null } }), active], { snooze: true });
+    const reply = document.querySelector("#reply");
+    reply.focus();
+    await writeAlerts(deviceId, [{ ...active, revision: active.revision + 1, snooze: { until: null } }]);
+    await vi.waitFor(() => expect(part("fold").getAttribute("aria-expanded")).toBe("false"));
+    expect(part("fold").getAttribute("aria-label")).toBe("Show alerts: 1 snoozed question, 1 snoozed update");
+    expect(part("count").textContent).toBe("2");
+    expect(document.activeElement).toBe(reply);
+    part("fold").click();
+    expect(text()).toBe(active.text);
+    await writeAlerts(deviceId, [free()]);
+    await vi.waitFor(() => expect(text()).toBe("What name?"));
+  });
+
+  it("leaves a focused answer alone when the last alert is snoozed elsewhere", async () => {
+    const alert = free();
+    await open([alert], { snooze: true });
+    const words = part("words");
+    words.focus();
+    write("Still typing");
+    await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 1, snooze: { until: null } }]);
+    await vi.waitFor(() => expect(part("snooze").textContent.trim()).toBe("Unsnooze"));
+    expect(document.activeElement).toBe(words);
+    expect(words.value).toBe("Still typing");
+    words.blur();
+    panel.show(slot, AGENT);
+    expect(part("fold").getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("closes an open duration menu and returns its focus to the pill on a remote snooze", async () => {
+    const alert = update();
+    await open([alert], { snooze: true });
+    part("snooze").click();
+    expect(document.activeElement.getAttribute("role")).toBe("menuitem");
+    await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 1, snooze: { until: null } }]);
+    await vi.waitFor(() => expect(part("fold").getAttribute("aria-expanded")).toBe("false"));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(part("fold"));
   });
 
   it("hides the picker on an older bridge and focuses active alerts ahead of snoozed ones", async () => {
@@ -164,7 +218,7 @@ describe("snoozing in the panel", () => {
     expect(text()).toBe(question.text);
     expect(slot.classList.contains("is-snoozed")).toBe(true);
     part("fold").click();
-    expect(part("snoozed").textContent).toBe("1 snoozed");
+    expect(part("pill").textContent.replace(/\s/g, "")).toBe("!1");
     expect(part("fold").getAttribute("aria-label")).toContain("1 update, 1 snoozed");
   });
 

@@ -20,6 +20,8 @@ class Model:
 
     def next_sentence(self): self.sentences += 1
 
+    def scores(self): return [.5, 1.0] if self.kind.SCORES else []
+
     def hear(self, _):
         self.pieces += self.new
         yield f"word {self.pieces}", False
@@ -70,6 +72,16 @@ class ListeningTest(unittest.TestCase):
         self.assertEqual(self.ends_in_noise(), (["word 1"], 1))
         self.assertEqual(self.model.starts, 1)  # The sound goes on: a word that has just begun isn't lost.
 
+    def test_every_word_comes_with_how_sure_nemotron_is_of_it(self):
+        self.model.kind = ears.Nemotron
+        self.listening.take(LOUD)
+        self.ends_in_noise()
+        self.assertEqual({(m["end"], *m["scores"]) for m in self.told if "words" in m}, {(False, .5, 1.0), (True, .5, 1.0)})
+
+    def test_parakeet_doesnt_say_how_sure_it_is(self):
+        self.listening.take(LOUD)
+        self.assertNotIn("scores", self.told[0])
+
     def test_parakeet_says_itself_when_they_end(self):
         self.listening.take(LOUD)
         self.assertEqual(self.ends_in_noise(), ([], 0))
@@ -117,6 +129,53 @@ class NamesTest(unittest.TestCase):
             made.favour(["Goblin"])
             list(made.hear(np.zeros(1, "float32")))
             favour.assert_not_called()
+
+
+class ScoresTest(unittest.TestCase):
+    """How sure the model is of each word, with a stand-in for its pieces of words."""
+    PIECES = ["▁task", "▁Task", "▁tusk", "▁", "2", "1", ",", "▁Goblin", "▁goblet"]
+
+    def computer(self, names=None):
+        """What finds the words in NeMo. `names` is how much more readily each piece is heard."""
+        computer = mock.Mock(has_fusion_models=lambda: names is not None, advance_fusion_models=lambda: ([self.torch.tensor([names])], "state"))
+        model = mock.Mock(decoding=mock.Mock(decoding=mock.Mock(decoding_computer=computer)))
+        model.tokenizer.vocab_size, model.tokenizer.ids_to_tokens = len(self.PIECES), lambda ids: [self.PIECES[i] for i in ids]
+        ears.score_pieces(model)
+        if names: self.assertEqual(computer.advance_fusion_models()[1], "state")
+        return computer
+
+    def setUp(self):
+        import torch
+        self.torch = torch
+
+    def score(self, computer, blank=.0, **likely):
+        likely = {self.PIECES.index(piece): p for piece, p in likely.items()}
+        p = self.torch.tensor([[*(likely.get(i, 1e-9) for i in range(len(self.PIECES))), blank + 1e-9]])
+        return round(computer._get_confidence_tensor(p.log()).item(), 3)
+
+    def test_another_word_that_is_likely_too_makes_it_less_sure(self):
+        self.assertEqual(self.score(self.computer(), **{"▁task": .6, "▁tusk": .4}), .6)
+
+    def test_a_capital_or_a_comma_doesnt(self):
+        self.assertEqual(self.score(self.computer(), **{"▁task": .5, "▁Task": .4, ",": .1}), 1)
+
+    def test_nor_does_silence_or_a_comma_that_was_heard(self):
+        self.assertEqual(self.score(self.computer(), blank=.5, **{"▁task": .5}), 1)
+        self.assertEqual(self.score(self.computer(), **{"▁task": .4, ",": .6}), 1)
+
+    def test_a_favoured_name_is_as_sure_as_it_was_heard(self):
+        goblin = {"▁Goblin": .4, "▁goblet": .6}
+        self.assertEqual(self.score(self.computer(), **goblin), .6)
+        self.assertGreater(self.score(self.computer([0.] * 7 + [3., 0.]), **goblin), .9)
+
+    def words(self, *pieces): return ears.word_scores(ears.Nemotron, *zip(*pieces))
+
+    def test_a_word_is_as_sure_as_all_its_pieces_together(self):
+        self.assertEqual(self.words(("▁Open", 1), ("Task", .5), ("▁", 1), ("2", .5), ("1", .5), (".", 1), ("▁no", .9)), [.5, .5, .25, .9])
+
+    def test_a_piece_without_a_word_counts_for_none(self): self.assertEqual(self.words(("▁-", .1), ("▁no", .9)), [.9])
+
+    def test_nothing_heard_has_no_scores(self): self.assertEqual(ears.word_scores(ears.Nemotron, [], []), [])
 
 
 class ReadinessTest(unittest.TestCase):

@@ -20,7 +20,7 @@ QUIET_WORDS = 2.2   # ...or without new words, where it is never quiet.
 SETTLED = .6        # A word can still come this long after the last one.
 SECOND = 48_000     # Bytes.
 MUCH = SECOND // 2   # More than this at once came late.
-UNSURE = .5         # A word with a lower score may be misheard.
+UNSURE = .75        # In café noise half of the misheard words score lower, and 3 of 100 right ones.
 MUTED = 19_200      # Bytes of exact silence (.4 s) that mean muted, or a phone that filters the sound. A microphone can give a little of it between words.
 
 

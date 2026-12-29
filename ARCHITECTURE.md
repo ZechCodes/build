@@ -2141,7 +2141,9 @@ no request to a device. `screen.js` gives `chat_panel` (an agent's chat, a task'
 chat or the project thread), `workspace_area` (the page by the name the user sees,
 what it belongs to, and the open file, commit or revision) and `in_front`: a
 phone shows one of the two, and the other is `open_behind`. A new route needs a
-row in its `PAGES` table. `screenQuestions.js` lists the open asks drawn there as
+row in its `PAGES` table. When the user goes elsewhere before the answer is given,
+`screenLookup.js` looks again, at most three times, where any other call ends as
+`stale`. `screenQuestions.js` lists the open asks drawn there as
 `questions_on_screen`: at most five, newest first. Only what the user can see
 counts: the card the alert panel shows while it is unfolded, a message or comment
 in view, a row under Needs you, and a sub-task's question in its parent's strip.
@@ -2239,7 +2241,15 @@ shorter than 500 ms as part of it. Until then the older start stands, so a singl
 noise after a page change cannot make the new page look like the one that was
 meant. A push-to-talk press moves nothing by itself either: once real speech
 follows it, the start is the press. `openHistory.js` remembers which chat,
-project and task were open when.
+project, task and workspace were open when, and `whileSpeaking.js` tells
+`get_context` of every kind that changed since that start:
+`agents_open_while_user_spoke`, and the same for `projects`, `tasks` and
+`workspaces`. Each list is in the order they were open, oldest first, and one the
+user went back to is in it twice. It holds the first and the latest three, or
+fewer where there is little room. `nothing_open_when_user_began` and
+`nothing_open_now` name the changed kinds of which nothing was open. One that
+voice may not see is only left out. These lists refuse nothing: only "this
+agent", "this project" and a change of "this task" are asked about.
 
 A model can repeat a call without end, so `requestLimits.js` bounds what one
 request may do (`REQUEST_LIMITS`). A request lasts from the user speaking (500 ms

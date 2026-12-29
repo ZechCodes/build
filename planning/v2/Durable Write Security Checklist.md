@@ -68,10 +68,14 @@ use an installed bridge, live daemon or the user's state directories.
       the daemon worker with the app locked and retries after reopening.
 - [x] Creation tombstones retain no error body. New diagnostics in the
       journal, including partial, unresolved and cleanup checkpoints, keep
-      at most 1,024 UTF-8 bytes of the first nonblank line. Known credential,
-      URL and structured tails are removed. Recovery classification is stored
-      separately. The settlement, unwind, shared failure and reconciliation
-      tests cover these paths, including restart and a marker past the limit.
+      at most 1,024 UTF-8 bytes of one diagnostic line. Git and SSH failure
+      reasons take precedence over clone progress. URLs are removed in place.
+      Recognized credentials and structured payloads cut off the remaining
+      text. Recovery classification is stored separately. The settlement,
+      unwind, shared failure and reconciliation tests cover these paths,
+      including restart and a marker past the limit. The Git stderr fixtures
+      cover missing repositories, sign-in, host lookup and SSH key failures.
+      The loopback clone failure test compares step detail and final text.
 - [x] Publish active `MutationRecovery` fences before readiness. The handler
       restores creation claims before starting the worker. The
       `admission_recovery` tests cover missing and unreadable prepared
@@ -79,6 +83,11 @@ use an installed bridge, live daemon or the user's state directories.
       creation across two restarts. A blocked record stays out of provisioning.
       Existing projects remain available. Indeterminate destinations block
       all new creations. External reconciliation stays asynchronous.
+      Moving the original ready workspace back and restarting restores the
+      original result without provisioning. A replacement containing the
+      expected directories but lacking the manifest stays blocked even on
+      first boot. Source-only or partial evidence cannot prove a ready
+      workspace and does not lift a saved refusal.
 
 ## Creation intent and legacy records
 

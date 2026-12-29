@@ -77,6 +77,7 @@ class Call:
     type: str = ""
     name: str = ""
     raw: str = ""
+    invalid_arguments: bool = False
 
     def update(self, part):
         for key, limit in (("id", 128), ("type", 8)):
@@ -93,15 +94,21 @@ class Call:
 
     def ready(self, offered):
         need(self.type == "function" and self.name and CALL_ID.fullmatch(self.id))
+        try:
+            arguments = fields(decode(self.raw))
+        except InvalidReply:
+            self.invalid_arguments = True
+            return None, ('{"error":"invalid_arguments","hint":"Arguments must be a valid JSON object. '
+                          'The invalid_arguments field preserves the rejected text. No function ran."}')
         if self.name not in offered:
             return None, '{"error":"no_such_function","hint":"This function was not offered."}'
-        try:
-            return fields(decode(self.raw)), None
-        except InvalidReply:
-            return None, '{"error":"invalid_arguments","hint":"Arguments must be a valid JSON object."}'
+        return arguments, None
 
     def message(self):
-        return {"id": self.id, "type": "function", "function": {"name": self.name, "arguments": self.raw}}
+        # Some chat servers parse argument JSON again when replaying assistant history.
+        # Preserve the rejected text in a JSON object so they can render its matching error.
+        arguments = encode({"invalid_arguments": self.raw}).decode() if self.invalid_arguments else self.raw
+        return {"id": self.id, "type": "function", "function": {"name": self.name, "arguments": arguments}}
 
 
 @dataclass

@@ -204,11 +204,32 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
 
         assistant, *results = backend.requests[1]["messages"][-4:]
         self.assertEqual([item["id"] for item in assistant["tool_calls"]], ["unknown", "broken", "valid"])
+        self.assertEqual(json.loads(assistant["tool_calls"][1]["function"]["arguments"]),
+                         {"invalid_arguments": '{"title":'})
+        self.assertEqual(assistant["tool_calls"][2]["function"]["arguments"], '{"title":"Sample"}')
         self.assertEqual([(item["role"], item["tool_call_id"]) for item in results],
                          [("tool", "unknown"), ("tool", "broken"), ("tool", "valid")])
         self.assertEqual([json.loads(item["content"])["error"] for item in results],
                          ["no_such_function", "invalid_arguments", "declined"])
         self.assertEqual(helper.spoken, ["I received the tool results."])
+
+    async def test_rejected_calls_use_the_existing_round_limit(self):
+        from v1_session import ROUNDS_PER_REQUEST
+
+        call = {"id": "unknown", "type": "function", "function": {"name": "no_such_tool", "arguments": "{}"}}
+        rejected = completed({"tool_calls": [call]}, "tool_calls")
+        backend, _, ws = await self.setup_chat(*[rejected] * ROUNDS_PER_REQUEST, completed({"content": "Fresh answer."}),
+                                               words=(("Sample request.", True), ("Next request.", True)))
+        await self.speak(ws)
+        for turn in range(1, ROUNDS_PER_REQUEST + 1):
+            if turn > 1:
+                self.assertEqual(await receive(ws), {"type": "response.created", "turn": turn})
+            self.assertEqual(await receive(ws), {"type": "response.done", "turn": turn, "status": "completed"})
+        with self.assertRaises(TimeoutError):
+            await receive(ws, .12)
+        self.assertEqual(len(backend.requests), ROUNDS_PER_REQUEST)
+        await self.speak(ws, 960)
+        self.assertGreater((await audible(ws))[0], 0)
 
     async def test_complete_json_accepts_a_tool_call_with_stop(self):
         call = {"id": "valid", "type": "function", "function": {"name": "create_task", "arguments": '{"title":"Sample"}'}}

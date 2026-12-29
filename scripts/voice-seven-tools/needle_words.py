@@ -97,8 +97,9 @@ OPENS = re.compile(r"(please |can you |could you )*(open|show me|go to|take me) 
 ASKED = re.compile(f"{ASKS.pattern}|{TELLS.pattern}|{OPENS.pattern}", re.I)
 TELLS_THEM = re.compile(r"(please )?(tell|ask) (him|her|them|it)\b", re.I)
 # EdgeIn said it would look something up.
-DOING = "opening|sending|telling|asking|creating|filing|adding|getting|finding|fetching|searching|approving|rejecting|answering|pulling up"
-PROMISED = re.compile(rf"(?:^|[.!?] )(?:{DOING})\b|\b(?:let me|i'll|i will|i'm going to|checking|looking|one (?:moment|second|sec)|just a|hang on|hold on|on it|i(?:'m| am) (?:{DOING}))\b", re.I)
+DOING = "opening|sending|telling|asking|creating|filing|adding|getting|finding|fetching|searching|approving|rejecting|answering|pulling up|checking|looking (?:for|into|up|that up|it up)"
+# Not "You're looking at the chart" or "Mira is working on it": those are answers.
+PROMISED = re.compile(rf"(?:^|[.!?] )(?:{DOING})\b|^on it\b|\b(?:let me(?! know)|i'll|i will|i'm going to|(?:one|just a) (?:moment|minute|second|sec)|hang on|hold on|i(?:'m| am) (?:{DOING}|looking))\b", re.I)
 # What Build's word for a change that was made means to the user.
 DONE = {"queued": "The message was sent.", "delivered": "The message was sent.", "filed": "The task was filed.", "answered": "The answer was given."}
 # All that EdgeIn said was that it heard the user.

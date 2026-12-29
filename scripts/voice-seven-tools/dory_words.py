@@ -274,6 +274,7 @@ def is_clear(words):
     return wants_change(words) or bool(OPENS.match(words) or BEGINS_CLEARLY.match(words) or ASIDE.fullmatch(words)) or words.rstrip().endswith("?")
 
 
+IS_IDLE = re.compile(r"\bI(?:['’]m| am) (?:\w+ )?(?:listening|here|ready|waiting for you)\b", re.I)     # Not what it is doing while the user waits.
 PROMISES = re.compile(r"(?<!and )(?<!then )\b(?:let me|I['’]ll|I will|I(?:['’]m| am) going to) (?:also |now |just |first |then |quickly |go )*(?:ask|tell|send|message|pass|let)\b(?! you\b| me\b| again\b)", re.I)
 DOING = re.compile(r"^(?:(?:okay|ok|so|now)[, ]+)*(?:asking|telling|letting|messaging) (?!(?:me|you|us)\b)", re.I)     # "Asking Mira to stop."
 WAITS = re.compile(r"\b(?:if|when|once|unless|until|as soon as) (?:you|that|it|they|we|there)\b|\?$", re.I)

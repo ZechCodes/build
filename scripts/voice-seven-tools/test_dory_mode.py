@@ -8,6 +8,7 @@ import dory_words as D
 import echo as E
 import hearing as H
 import lag
+import needle_words as W
 import whom
 from dory_calls import Pieces, parse, refusal
 from prompts import STANDARD
@@ -362,6 +363,13 @@ class DoryModeTest(Conversation):
         await self.until(lambda: self.count("answered"))
         self.assertEqual((self.facts("corrected"), self.helpers.spoken), ([{"why": "promised"}], ["Searching for Santa Relay.", "Nobody has that name."]))
 
+    async def test_what_the_user_looks_at_is_an_answer(self):
+        """It isn't a promise to look something up: Dory was made to write again, and asked for a task that nobody had mentioned."""
+        said = "You're looking at the chat with Mira and the page of the rain map."
+        self.replies |= {"on screen": said, "called no tool": "Which task do you mean?"}
+        await self.ask("What do I have on screen right now?")
+        self.assertEqual((self.facts("corrected"), self.helpers.spoken), ([], [said]))
+
     async def test_an_unreadable_call_is_handed_back(self):
         self.replies |= {"Who is working": 'search("agent", status="working)', "could not be read": "Sorry, I can't look that up."}
         await self.ask("Who is working?")
@@ -546,6 +554,13 @@ class DoryModeTest(Conversation):
         self.helpers.thinks, self.helpers.says_aside = .8, "I'm sending a message to Paper Boat."
         await self.ask("What can you do?")
         self.assertEqual(self.helpers.spoken, ["One moment.", "A lot."])
+
+    async def test_it_does_not_say_that_it_listens_while_it_works(self):
+        self.replies |= {"What can": "A lot."}
+        for idle in ("I'm listening.", "I am here.", "I'm waiting for you."):
+            self.helpers.thinks, self.helpers.says_aside = .8, idle
+            await self.ask("What can you do?")
+            self.assertEqual(self.helpers.spoken[-2:], ["One moment.", "A lot."], idle)
 
     async def test_the_same_name_is_announced_when_the_user_said_it(self):
         self.replies |= {"What about": "A lot."}
@@ -1292,6 +1307,12 @@ class Sentences(unittest.TestCase):
 
 
 class Words(unittest.TestCase):
+    def test_a_promise_and_an_answer_that_sounds_like_one(self):
+        for words in ("Let me check.", "I'll look.", "I'm looking.", "Looking up the rain map.", "Okay. Checking the tasks.", "One moment.", "Just a second.", "On it.", "I'm opening the chart.", "I'm checking that."):
+            with self.subTest(words): self.assertTrue(W.PROMISED.search(words))
+        for words in ("You're looking at the chart.", "Mira is looking into it.", "Mira is working on it.", "It's just a draft.", "Two are open. Let me know which one you mean.", "She is checking the pump."):
+            with self.subTest(words): self.assertFalse(W.PROMISED.search(words))
+
     def test_how_many_of_a_long_list_there_are_is_counted_for_dory(self):
         def told(offset, shown, note=""):
             rows = [{"name": f"Agent {n}"} for n in range(offset, offset + shown)]

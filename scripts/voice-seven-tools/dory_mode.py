@@ -61,7 +61,7 @@ QUESTION = 20.0     # How long a short answer still belongs to a question.
 WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
 
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'  # So it can neither call a tool nor say that something is done.
-MOMENT = "One moment."    # Said instead, if Dory names something from its examples or says again what it said last time.
+MOMENT = "One moment."    # Said instead, if Dory names something from its examples, says again what it said last time, or that it is waiting for the user.
 STILL_WRONG = {"unsent": "I haven't sent that. Who is it for?", "claimed": "I couldn't do that.", "raw": D.STUCK, "asked_for_id": "Which one do you mean? Tell me its name, and the project or device it is in."}
 NOBODY_YET = "I haven't sent that to anyone yet. Who should I tell first?"
 NOT_YET, NOT_FINISHED = "I haven't sent that yet. Should I?", "Sorry, I couldn't finish that."
@@ -802,7 +802,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         self.note("aside_written", seconds=time.monotonic() - begun, used=used)
         self.words("wrote_aside", used=used, text=text)
         if not used: return
-        if not r.named_task and (text == self.last_aside or self.is_pretend(text)): text = MOMENT
+        if D.IS_IDLE.search(text) or not r.named_task and (text == self.last_aside or self.is_pretend(text)): text = MOMENT
         self.memory.aside = self.last_aside = text
         r.meanwhile = self.say(r, text)
 

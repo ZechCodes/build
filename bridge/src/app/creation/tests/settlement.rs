@@ -243,3 +243,68 @@ fn rollback_and_residue_journal_failures_keep_landed_project_workspace_fenced() 
         b"foreign owned"
     );
 }
+
+#[test]
+fn durable_retention_bounds_failure_evidence_across_restart() {
+    let f = Fixture::new();
+    let id = operation(902);
+    let record = workspace_attempt(&f, &id, "proj-1");
+    let workspace: Workspace =
+        serde_json::from_value(record.execution["workspace"].clone()).unwrap();
+    let error = format!(
+        "Clone failed at https://account:synthetic-password@example.com/repo.git?access_token=synthetic-query\nAuthorization: Bearer synthetic-header\n{}",
+        "界".repeat(60_000)
+    );
+    crate::app::workspaces::journal_creation::fail_next_preparation_for_test(&error);
+    interrupt_settlement(&f, &id);
+
+    let saved = f.record(&id);
+    let retained = saved.execution["failure_intent"]["error"].as_str().unwrap();
+    assert!(retained.starts_with("Clone failed"));
+    assert!(retained.len() <= 1024);
+    assert!(!retained.contains("synthetic-"));
+    let retained = retained.to_owned();
+    assert_settled_restart(f, &id, &workspace, &retained);
+}
+
+#[test]
+fn durable_retention_preserves_ambiguity_beyond_diagnostic_byte_limit() {
+    let f = Fixture::new();
+    let id = operation(903);
+    let record = workspace_attempt(&f, &id, "proj-1");
+    let workspace: Workspace =
+        serde_json::from_value(record.execution["workspace"].clone()).unwrap();
+    let error = format!("{}; outcome unknown", "界".repeat(600));
+    crate::app::workspaces::journal_creation::fail_next_preparation_for_test(&error);
+    interrupt_settlement(&f, &id);
+
+    let f = f.reopen();
+    f.store.writer().recover_mutations().unwrap();
+    f.run(&id);
+    let saved = f.record(&id);
+    assert!(matches!(saved.state.as_str(), "unknown" | "reconciling"));
+    assert!(saved.outcome.is_none());
+    assert!(f.state.lock().unwrap().workspace_reserved(&workspace.id));
+    let retained = saved.execution["failure_intent"]["error"].as_str().unwrap();
+    assert!(retained.len() <= 1024);
+}
+
+#[test]
+fn durable_retention_redacts_partial_creation_failure() {
+    let f = Fixture::new();
+    let id = operation(904);
+    f.admit(&id);
+    let error = "Checkout refused at https://account:synthetic-password@example.com/a.git?access_token=synthetic-query";
+    crate::app::workspaces::journal_creation::fail_next_preparation_for_test(error);
+    f.run(&id);
+    let record = f.record(&id);
+    let outcome = record.outcome.unwrap();
+    assert_eq!(outcome["effect"], "partial");
+    assert!(outcome["error"]["details"]["project"]["project_id"].is_string());
+    assert!(outcome["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Checkout refused"));
+    assert!(!outcome.to_string().contains("synthetic-"));
+    assert!(!record.execution.to_string().contains("synthetic-"));
+}

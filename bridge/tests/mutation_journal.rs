@@ -273,6 +273,17 @@ async fn unresolved_outcomes_keep_evidence_and_owner_fences_until_reconciled() {
     assert_eq!(record.params, json!({"body":"hello"}));
     writer.reconcile_mutation("device:alice",A,json!({"state":"failed","effect":"unapplied","error":{"code":"proven_unapplied","message":"checked","retryable":false}})).unwrap();
     assert!(writer.claim_mutation("device:alice", B).unwrap());
+    // Even a huge wall-clock jump cannot age the newly reconciled revision.
+    assert_eq!(writer.compact_mutations(far_future).unwrap(), 0);
+    drop(reader);
+    drop(writer);
+    store.writer_for_test().execute_batch(
+        "UPDATE meta SET value=json_set(value,'$.elapsed',31*86400) WHERE key='mutation_retention'",
+    ).unwrap();
+    drop(store);
+    let store = Store::new(dir.path()).unwrap();
+    let writer = store.writer();
+    let mut reader = store.read_pool().acquire().await;
     assert_eq!(writer.compact_mutations(far_future).unwrap(), 1);
     let expired = writer.admit_mutation(&intent(A)).unwrap();
     assert!(expired.expired);

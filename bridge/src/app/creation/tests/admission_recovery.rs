@@ -78,6 +78,55 @@ fn concurrent_workspace_same_operation_reuses_winning_ack() {
     );
 }
 
+#[test]
+fn durable_retention_creation_readiness_requires_recovered_source_fences() {
+    let f = Fixture::new();
+    let id = operation(113);
+    let record = admit(
+        &f.state,
+        "environment.create",
+        json!({
+            "name":"Recovered environment",
+            "sources":[{"remote":"https://127.0.0.1:1/source.git"}],
+            "project":{"name":"First project"}
+        }),
+        WriteMetadata {
+            operation_id: id.clone(),
+            after: None,
+        },
+    )
+    .unwrap();
+    let f = f.reopen();
+    let mut competing_claim = record.execution.clone();
+    competing_claim["source_owner"] = json!("competing-owner");
+    {
+        let mut app = f.state.lock().unwrap();
+        app.hold_creation_sources(&competing_claim).unwrap();
+        assert!(app.hold_creation_sources(&record.execution).is_err());
+    }
+
+    let _ = crate::app::creation::start(&f.state);
+
+    assert!(f.state.lock().unwrap().creation_wakeup.is_none());
+    assert_eq!(f.record(&id).state, "accepted");
+}
+
+#[test]
+fn durable_retention_committed_creation_cannot_reprovision() {
+    let f = Fixture::new();
+    let id = operation(114);
+    super::settlement::workspace_attempt(&f, &id, "proj-1");
+    let writer = f.store.writer();
+    assert!(writer.claim_mutation(PRINCIPAL, &id).unwrap());
+    let committed = writer
+        .commit_mutation(PRINCIPAL, &id, |_| Ok(json!({})))
+        .unwrap();
+
+    assert!(execute(&f.state, committed.clone()).is_err());
+    assert_eq!(f.record(&id), committed);
+    assert!(f.state.lock().unwrap().workspaces.list(None).is_empty());
+}
+
 pub(super) fn register_legacy(state: &Arc<AppMutex>, home: &std::path::Path) {
     let path = home.join("legacy");
     std::fs::create_dir(&path).unwrap();

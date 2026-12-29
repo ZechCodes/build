@@ -345,3 +345,5 @@ fn unicode_intents_exhaust_the_store_byte_quota_before_the_command_count_quota()
         Err(StoreError::MutationBusy)
     ));
 }
+
+mod durable_retention;

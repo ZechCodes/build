@@ -813,3 +813,77 @@ fn source_refusal_scope_survives_terminal_clone_failure() {
         );
     }
 }
+
+#[test]
+fn durable_retention_rejects_credential_bearing_clone_sources() {
+    let f = Fixture::new();
+    for (index, remote) in [
+        "https://account:synthetic-password@example.com/org/repo.git",
+        "https://synthetic-token@example.com/org/repo.git",
+        "https://example.com/org/repo.git?access_token=synthetic-token",
+        "ssh://git:synthetic-password@example.com/org/repo.git",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (offset, method, value) in [
+            (
+                0,
+                "environment.create",
+                json!({
+                    "sources":[{"remote":remote}],
+                    "project":{"name":"workspace project"}
+                }),
+            ),
+            (
+                1,
+                "environment.create_project",
+                json!({
+                    "environment_id":"env-1",
+                    "name":"workspace project",
+                    "added_sources":[{"remote":remote}]
+                }),
+            ),
+            (
+                2,
+                "environment.create",
+                json!({
+                    "sources":[{"path":f._root.path().join("home")}],
+                    "project":{"name":"workspace project","added_sources":[{"remote":remote}]}
+                }),
+            ),
+        ] {
+            let id = operation(901 + (index as u128 * 3) + offset);
+            let error = admit(
+                &f.state,
+                method,
+                value,
+                WriteMetadata {
+                    operation_id: id.clone(),
+                    after: None,
+                },
+            )
+            .expect_err("credential-bearing source was admitted");
+            assert!(!error.message().contains("synthetic-"));
+            assert!(f
+                .store
+                .writer()
+                .creation_record(PRINCIPAL, &id)
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    for (index, remote) in [
+        "https://example.com/org/repo.git",
+        "ssh://git@example.net/org/repo.git",
+        "git@example.org:org/repo.git",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut value = params(&f);
+        value["sources"] = json!([{"remote":remote}]);
+        submit(&f, 920 + index as u128, value);
+    }
+}

@@ -86,6 +86,35 @@ fn codex_errors_and_voice_use_the_same_credential_forms() {
 }
 
 #[test]
+fn opaque_ascii_runs_are_filtered_inside_unicode_text() {
+    let title = "Polish the brass compass";
+    let opaque = "abcdefghijklmnopqrstuvwxyz012345";
+    for body in [
+        format!("Use {opaque} at the gate."),
+        format!("Use “{opaque}” at the gate."),
+    ] {
+        let given = json!({"title":title,"body":body});
+        assert_eq!(
+            Value::Object(arguments("create_task", given.as_object().unwrap())),
+            json!({"title":title})
+        );
+    }
+    for body in [
+        "Mark “the garden tools” as ready.",
+        "Use “abcdefghijklmnopqrstuvwxyz01234” at the gate.",
+        "Keep “abcdefghijklmnopqrstuvwxyz01234—7” on the checklist.",
+        "Note “abcdefghijklmnopqrstuvwxyzabcdef” on the checklist.",
+        "Note “01234567890123456789012345678901” on the checklist.",
+    ] {
+        let given = json!({"title":title,"body":body});
+        assert_eq!(
+            Value::Object(arguments("create_task", given.as_object().unwrap())),
+            given
+        );
+    }
+}
+
+#[test]
 fn truncation_respects_utf8_boundaries() {
     let note = format!("a{}", "é".repeat(2100));
     let given = json!({"body":note});

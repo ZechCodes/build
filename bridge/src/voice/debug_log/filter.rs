@@ -60,18 +60,22 @@ fn credential_or_payload(text: &str) -> bool {
     .iter()
     .any(|marker| lower.contains(marker))
         || !credential_spans(text).is_empty()
-        || text.split_whitespace().any(looks_like_key)
+        || text.split_whitespace().any(has_url_userinfo)
+        || text
+            .as_bytes()
+            .split(|byte| !byte.is_ascii_graphic())
+            .any(looks_like_key)
 }
 
-fn looks_like_key(word: &str) -> bool {
-    let userinfo_url = word
-        .split_once("://")
-        .is_some_and(|(_, url)| url.split('/').next().is_some_and(|host| host.contains('@')));
-    let opaque = word.len() >= LONG_TOKEN
-        && word.is_ascii()
-        && word.bytes().any(|byte| byte.is_ascii_digit())
-        && word.bytes().any(|byte| byte.is_ascii_alphabetic());
-    userinfo_url || opaque
+fn has_url_userinfo(word: &str) -> bool {
+    word.split_once("://")
+        .is_some_and(|(_, url)| url.split('/').next().is_some_and(|host| host.contains('@')))
+}
+
+fn looks_like_key(run: &[u8]) -> bool {
+    run.len() >= LONG_TOKEN
+        && run.iter().any(u8::is_ascii_digit)
+        && run.iter().any(u8::is_ascii_alphabetic)
 }
 
 #[cfg(test)]

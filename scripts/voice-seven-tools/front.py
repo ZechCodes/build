@@ -19,6 +19,7 @@ A mode that works alone talks to the bridge itself, without EdgeIn. In place of 
 conversation, and only one conversation is held at a time.
 """
 import argparse, asyncio, importlib, json, logging, os, re, signal, sys, time
+from collections import defaultdict
 from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
@@ -46,6 +47,7 @@ MODES = {
     "needle": Kind("Needle", "EdgeIn talks. Needle listens along and acts, with the seven tools.", "needle_mode", "NeedleMode", "Helpers"),
     "dory": Kind("Dory", "Parakeet listens, Dory thinks and acts with the seven tools, and a speech model talks. EdgeIn isn't used.",
                  "dory_mode", "DoryMode", "Helpers", alone=True),
+    "plain": Kind("Dory, plain", "The same voices, but Dory decides by itself. Only Build's Always, Ask and Never settings limit it.", "plain_mode", "PlainMode", "Helpers", alone=True),
 }
 LARGEST = 1 << 20  # The bridge itself allows 256 KB.
 
@@ -97,6 +99,7 @@ class Front:
         self.transcript = Transcript(state)
         self.open_mode = open_mode or self.load
         self.helpers, self.starting, self.trouble = {}, {}, {}
+        self.loading = defaultdict(asyncio.Lock)   # Two modes with the same helpers share them, so they are loaded once.
         self.talking = set()  # The sockets of open conversations.
         self.count = 0
         self.http = None
@@ -120,20 +123,27 @@ class Front:
         self.trouble.pop(name, None)
         try:
             _, helper = self.parts(name)
-            if helper and name not in self.helpers:
-                begun = time.monotonic()
-                it = helper(self.note, self.state)
-                try: await it.start()
-                except BaseException:
-                    await it.stop()
-                    raise
-                self.helpers[name] = it
-                self.note("helpers_ready", mode=name, seconds=time.monotonic() - begun)
+            if not helper: return
+            async with self.loading[helper]:
+                if name not in self.helpers: self.helpers[name] = self.running(helper) or await self.load_helper(name, helper)
+                self.helpers[name].choose(name)
         except LookupError as e: self.trouble[name] = str(e)
         except Exception as e:
             logging.exception("the %s mode could not start", name)
             self.note("helpers_failed", mode=name, kind=type(e).__name__)
             self.trouble[name] = "This mode couldn't start. The log says why."
+
+    async def load_helper(self, name, helper):
+        begun, it = time.monotonic(), helper(self.note, self.state)
+        it.choose(name)
+        try: await it.start()
+        except BaseException:
+            await it.stop()
+            raise
+        self.note("helpers_ready", mode=name, seconds=time.monotonic() - begun)
+        return it
+
+    def running(self, helper): return next((it for it in self.helpers.values() if type(it) is helper and it.alive()), None)
 
     def begin(self, name):
         if name not in self.starting or self.starting[name].done():
@@ -141,8 +151,12 @@ class Front:
 
     async def tidy(self):
         """Stops the helpers nobody needs any more."""
-        for name in [n for n in self.helpers if n != self.choice.get()]:
-            if not self.talking: await self.helpers.pop(name).stop()
+        chosen, needed = self.choice.get(), None
+        with suppress(LookupError): _, needed = self.parts(chosen)
+        for name in [n for n, it in self.helpers.items() if n != chosen and type(it) is not needed]:
+            if self.talking: return
+            it = self.helpers.pop(name)
+            if it not in self.helpers.values(): await it.stop()
 
     def ready(self, name):
         task = self.starting.get(name)
@@ -297,7 +311,7 @@ class Front:
         for task in self.starting.values(): task.cancel()
         await asyncio.gather(*self.starting.values(), return_exceptions=True)
         for runner in self.runners: await runner.cleanup()
-        for helper in self.helpers.values(): await helper.stop()
+        for helper in set(self.helpers.values()): await helper.stop()
         await self.http.close()
         self.note.close()
         self.transcript.close()

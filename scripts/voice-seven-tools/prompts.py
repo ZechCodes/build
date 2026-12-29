@@ -22,7 +22,7 @@ CONTEXT, SPARE = 8_192, 1_000  # Tokens that Dory can hold in each of its places
 CHARACTERS = 3.7          # To a token, in what is found in Build. Plain English has more.
 MOST_ROOM = 16_000        # Characters of a conversation before the oldest part is forgotten.
 TOOLS = {"search": "kind, status, place, words, offset", "read": "name, what", "open": "name, kind", "send": "agent, message", "create": "task, project",
-         "answer": "request, answer", "approve": "task", "reject": "task", "say": "text"}
+         "answer": "request, answer", "approve": "task", "reject": "task", "set_status": "task, status", "say": "text"}
 # The notes, each with the word that it can't do without.
 NOTES = {"working": None, "working-approval": None, "promised": None, "unsent": None, "claimed": None, "unopened": None, "gave-up": None, "asked-for-id": None,
          "update": "update", "interrupted": "last", "unheard": None, "while-working": "aside", "started": "called", "moved-on": None}
@@ -77,9 +77,10 @@ class Profile:
     def estimate(self): return sum(map(len, (self.rules, *(one["content"] for one in self.shown)))) // 3
 
 
-def read(id, data):
-    """A profile from its file. What it lacks of the tools and notes is taken from Standard."""
-    return _read(id, data, STANDARD.tools, STANDARD.notes)
+def read(id, data, built_in=None):
+    """A profile from its file. What it lacks of the tools and notes is taken from the one that the mode comes with."""
+    built_in = built_in or STANDARD
+    return _read(id, data, built_in.tools, built_in.notes)
 
 
 def _read(id, data, tools, notes):
@@ -151,8 +152,8 @@ def rules(prompt, tools):
 
 
 def tool_lines(tools):
-    """What each tool is for. Neighbours of which the same is said share a line."""
-    for about, same in itertools.groupby(TOOLS, tools.get):
+    """What each tool is for. Neighbours of which the same is said share a line. A tool that a profile doesn't have isn't mentioned."""
+    for about, same in itertools.groupby([name for name in TOOLS if name in tools], tools.get):
         yield f"- {' and '.join(f'{name}({TOOLS[name]})' for name in same)}{about and f': {about}'}"
 
 
@@ -174,3 +175,4 @@ def named_in_calls(text):
 
 
 STANDARD = _read("standard", (HERE / "profiles/standard.json").read_bytes(), {}, {})
+PLAIN = _read("plain", (HERE / "profiles/plain.json").read_bytes(), {}, STANDARD.notes)   # For the mode in which Dory decides by itself.

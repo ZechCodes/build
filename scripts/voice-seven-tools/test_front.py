@@ -191,6 +191,30 @@ class FrontTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["conversation"] for e in self.log()[1:]], [1] * 4)
         self.assertNotIn("the user's words", (self.root / "state/log.jsonl").read_text())
 
+    async def test_two_modes_with_the_same_helpers_share_them(self):
+        """Dory fits on the graphics card once, and takes long to load."""
+        class Shared:
+            made, stopped = [], []
+            def __init__(self, *_): self.made.append(self); self.modes = []
+            def choose(self, mode): self.modes.append(mode)
+            async def start(self): await asyncio.sleep(.05)
+            async def stop(self): self.stopped.append(self)
+            def alive(self): return self not in self.stopped
+        class Other(Shared): made, stopped = [], []
+        self.front.parts = lambda name: (Loud, {"dory": Shared, "plain": Shared, "needle": Other}.get(name))
+        async def chosen(mode):
+            await self.choose(mode)
+            while not self.front.ready(mode): await asyncio.sleep(.01)
+        await self.choose("dory")   # Another choice before it is loaded.
+        await chosen("plain")
+        await chosen("dory")
+        await chosen("plain")
+        self.assertEqual((len(Shared.made), Shared.stopped, Shared.made[0].modes[-1]), (1, [], "plain"))
+        await chosen("needle")
+        self.assertEqual((len(Shared.stopped), len(Other.made)), (1, 1))
+        await chosen("plain")
+        self.assertEqual((len(Shared.made), Shared.made[1].modes[-1], len(Other.stopped)), (2, "plain", 1))
+
     async def test_a_mode_that_is_not_there_says_so(self):
         def missing(name): raise LookupError("This mode isn't installed.")
         self.front.parts = missing

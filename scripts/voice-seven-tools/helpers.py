@@ -32,6 +32,9 @@ class Helpers:
         self.came_late = 0.0        # Seconds of it that were held back and then given all at once.
         self.kind, self.names = chosen_ears(state), []
 
+    def choose(self, mode):
+        """The mode that they are for from now on. Two modes can use the same ones."""
+
     async def start(self):
         if not all((MODELS / part).exists() for part in (*self.NEEDS, KINDS[self.kind].FILE)): raise LookupError(self.MISSING)
         await asyncio.wait_for(self.load(), 120)

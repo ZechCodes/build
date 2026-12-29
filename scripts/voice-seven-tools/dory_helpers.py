@@ -8,6 +8,7 @@ import helpers
 from dory_memory import Memory
 from gaps import Making
 from prompt_folder import Prompts
+from prompts import PLAIN, STANDARD
 from remembered import Remembered
 
 SETTINGS = ("--ctx-size", "16384", "--parallel", "2", "--kv-unified", "--reasoning", "off", "--checkpoint-min-step", "0",
@@ -50,6 +51,8 @@ class Helpers(helpers.Helpers):
         self.sounds, self.count, self.http, self.folder = {}, 0, None, None
         self.prompts, self.watching = Prompts(chosen_folder(state), self.tokens, note), None
         self.devices = Remembered(state, note)
+
+    def choose(self, mode): self.prompts.begin_with(PLAIN if mode == "plain" else STANDARD)
 
     async def load(self): await asyncio.gather(super().load(), self.load_speech(), self.load_dory())
 

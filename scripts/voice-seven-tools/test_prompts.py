@@ -33,12 +33,27 @@ class StandardTest(unittest.TestCase):
         self.assertEqual(hashlib.sha256("\0".join(given).encode()).hexdigest(), AS_BEFORE)
 
     def test_it_has_every_text_and_no_other(self):
-        self.assertEqual([one["name"] for one in FILE["tools"]], list(P.TOOLS))
-        self.assertEqual({one["name"]: one["arguments"] for one in FILE["tools"]}, P.TOOLS)
+        tools = {name: arguments for name, arguments in P.TOOLS.items() if name != "set_status"}   # Only the plain mode has it.
+        self.assertEqual([(one["name"], one["arguments"]) for one in FILE["tools"]], list(tools.items()))
         self.assertEqual({one["id"] for one in FILE["notes"]}, set(P.NOTES))
 
     def test_the_hash_is_that_of_the_file(self):
         self.assertEqual(P.STANDARD.hash, hashlib.sha256((P.HERE / "profiles/standard.json").read_bytes()).hexdigest())
+
+
+class PlainTest(unittest.TestCase):
+    """The profile of the mode in which Dory decides by itself."""
+    def test_it_has_its_own_tools(self):
+        self.assertIn("\n- set_status(task, status): ", P.PLAIN.rules)
+        self.assertNotIn("\n- say(", P.PLAIN.rules)
+        self.assertNotIn("set_status", P.STANDARD.rules)
+
+    def test_a_profile_from_the_folder_gets_what_it_lacks_from_the_one_of_the_mode(self):
+        file = json.loads((P.HERE / "profiles/plain.json").read_text())
+        file["tools"] = [one for one in file["tools"] if one["name"] != "set_status"]
+        self.assertEqual(P.read("mine", json.dumps(file).encode(), P.PLAIN).rules, P.PLAIN.rules)
+
+    def test_it_is_short_enough(self): P.PLAIN.counted(None)
 
 
 class ReadTest(unittest.TestCase):

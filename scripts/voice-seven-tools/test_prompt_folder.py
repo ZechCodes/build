@@ -79,6 +79,18 @@ class ChoiceTest(FolderCase):
         self.it = self.prompts()
         self.assertEqual((await self.it.current()).rules, P.STANDARD.rules)
 
+    async def test_each_mode_has_its_own_standard_and_a_chosen_profile_is_for_all(self):
+        self.it.begin_with(P.PLAIN)
+        self.assertEqual((await self.it.current()).rules, P.PLAIN.rules)
+        self.assertEqual(self.status["in_use"], "plain")
+        self.it.begin_with(P.STANDARD)
+        self.assertEqual((await self.it.current()).rules, P.STANDARD.rules)
+        self.save("short", "Be short.")
+        self.choose("short")
+        for mode in (P.PLAIN, P.STANDARD):
+            self.it.begin_with(mode)
+            self.assertIn("Be short.", await self.rules())
+
     async def test_a_profile_is_loaded_once(self):
         self.save("mine", "One.")
         self.choose("mine")

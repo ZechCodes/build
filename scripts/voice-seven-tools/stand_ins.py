@@ -118,14 +118,15 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
     """The user talks to the Dory mode. A test that fails to notice a broken rule of the bridge fails at its end."""
 
     async def asyncSetUp(self):
-        self.before = [(module, name, getattr(module, name)) for module, values in QUICK.items() for name in values]
-        for module, values in QUICK.items():
+        quick = {self.program if module is M else module: values for module, values in QUICK.items()}
+        self.before = [(module, name, getattr(module, name)) for module, values in quick.items() for name in values]
+        for module, values in quick.items():
             for name, value in values.items(): setattr(module, name, value)
         self.app, self.notes, self.kept, self.answers = [], [], [], {"list_agents": {"rows": [AGENT], "total": 1}, "get_context": NOTHING_OPEN}
         self.open_turn, self.last, self.pending, self.takes, self.stops, self.withdrawn = None, 0, {}, .01, 0, []
         self.helpers = Helpers(self.profile)
         self.replies = self.helpers.replies
-        self.mode = M.DoryMode(self.to_app, None, Notes(self.notes, self.kept), self.helpers)
+        self.mode = self.make(self.to_app, None, Notes(self.notes, self.kept), self.helpers)
         self.running = asyncio.create_task(self.mode.run())
         await self.until(lambda: self.app)
         understood = {"build": self.app[0]["session"].get("build")} if self.owns else {}
@@ -146,6 +147,8 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
     TAKEN_OFF = {"error": "interrupted"}
     withdrawal = TAKEN_OFF  # How the page says that a withdrawn call ended; None if it never says so.
     profile = STANDARD
+    program = M            # The module of the mode.
+    def make(self, *with_these): return M.DoryMode(*with_these)
 
     # The bridge: holds the order it insists on, and answers calls.
     async def to_app(self, m):

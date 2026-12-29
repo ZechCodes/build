@@ -7,6 +7,7 @@ import json, re, time
 
 from lost_verb import THAT, name_starts
 
+A_LITTLE = .5           # From here on a name is worth telling Dory of, if Build doesn't know the one that it wrote.
 SURE, LIKELY = .87, .7   # How well a name has to fit what was heard: to be taken for it, and to be asked about.
 CLEARLY = .1             # The next best has to fit this much worse.
 TELLING = 5              # Consonants in a name. Shorter names sound like too many other words.
@@ -74,7 +75,9 @@ class Name:
         """How well the words fit the name, from 0 to 1. Consonants count for more, because Parakeet mixes up vowels."""
         heard = sound(words)
         if len(self.sound) < TELLING or heard[:1] != self.sound[:1] or abs(len(heard) - len(self.sound)) > 2: return 0
-        return .7 * alike(heard, self.sound) + .3 * alike(flat(words), self.flat)
+        return self.likeness(words)
+
+    def likeness(self, words): return .7 * alike(sound(words), self.sound) + .3 * alike(flat(words), self.flat)
 
 
 class Names:
@@ -160,6 +163,11 @@ class Known:
     def meant(self, name):
         """The agents that a name which Build doesn't know may stand for."""
         return [one.row for _, one in Names(self.agents).best(name, LIKELY)]
+
+    def closest(self, name):
+        """The agents whose names are at all like this one, the most alike first."""
+        found = sorted(((one.likeness(name), one.row) for one in Names(self.agents).all), key=lambda one: one[0], reverse=True)
+        return [row for likeness, row in found if likeness >= A_LITTLE]
 
     async def fetch(self):
         """Now and then, and never again in this conversation once Build has refused it."""

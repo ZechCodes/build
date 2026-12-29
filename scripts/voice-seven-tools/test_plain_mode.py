@@ -1,0 +1,247 @@
+"""The plain mode: `python -m unittest test_plain_mode`. Sound, turns and calls; what Dory says and calls is up to Dory."""
+import asyncio, unittest
+
+import plain_mode as M
+import stand_ins
+from prompts import PLAIN
+from stand_ins import TOOLS
+
+SENT = {"status": "delivered"}
+CREW = [{"id": f"agent-{n}", "name": name, "project": "Pear", "device": "Workshop", "status": "working"} for n, name in enumerate(("Paper Mill", "Mossy Lane", "Pip"), 1)]
+
+
+class Talk(stand_ins.Conversation):
+    program, profile, owns = M, PLAIN, True
+
+    def make(self, *with_these): return M.PlainMode(*with_these)
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.answers |= {"list_agents": {"rows": CREW, "total": 3}, "send_instruction": SENT}
+
+    def result(self): return "\n".join(m["content"] for m in self.helpers.read[-1][1 + len(PLAIN.shown):] if m["content"].startswith("[Result"))
+    def sent(self): return [arguments for name, arguments in self.called() if name == "send_instruction"]
+
+
+class Turns(Talk):
+    async def test_what_dory_writes_is_said_as_it_wrote_it(self):
+        self.replies["yourself"] = [["I'm the voice ", "of Build. I can", " open pages. "]]
+        await self.ask("Tell me about yourself.")
+        self.assertEqual(self.helpers.spoken, ["I'm the voice of Build.", "I can open pages."])
+        self.assertEqual(len(self.sounds()), 1)
+
+    async def test_nothing_it_says_is_checked(self):
+        """The first four are what the other mode takes back or says in words of its own."""
+        for words, reply in (("Send it.", "I've sent it."), ("Look it up.", "I'll look that up."), ("Find the red one.", "I can't do that."), ("Open 31.", "It's open."), ("Tell her.", "What is the agent ID?")):
+            self.replies[words] = reply
+            await self.ask(words)
+            self.assertEqual(self.helpers.spoken[-1], reply)
+        self.assertEqual((self.called(), len(self.helpers.read)), ([], 5))
+
+    async def test_dory_reads_the_words_as_they_were_recognised_with_the_screen_and_the_agents(self):
+        self.answers["get_context"] = {**stand_ins.NOTHING_OPEN, "agent": {"id": "agent-3", "name": "Pip", "project": "Pear"}, "chat_panel": {"agent": "Pip"}}
+        self.replies |= {"paper mail": "Fine.", "again": "Fine."}
+        await self.ask("Ask paper mail.")
+        await self.ask("And again.")
+        first, second = (read[-1]["content"] for read in self.helpers.read)
+        self.assertIn("[The user's agents: Paper Mill, Mossy Lane, Pip.]\n", first)
+        self.assertTrue(first.endswith("\nAsk paper mail."), first)
+        self.assertNotIn("The user's agents", second)
+
+    async def test_more_words_replace_the_request(self):
+        self.replies |= {"in review on Attic": "None.", "in review": "Two tasks."}
+        await self.hear("Which tasks are in review")
+        await self.until(lambda: self.helpers.read)
+        await self.hear("Which tasks are in review on Attic?", True)
+        await self.until(lambda: self.count("answered") == 2)
+        self.assertEqual([saying.text for saying in self.mode.voice.lately], ["None."])
+        self.assertNotIn("Two tasks", self.remembered())
+
+    async def test_a_dash_says_nothing(self):
+        self.replies["Dinner"] = "-"
+        await self.ask("Dinner is ready, love.")
+        self.assertEqual((self.helpers.spoken, self.count("answered")), ([], 1))
+
+    async def test_hums_are_not_requests_but_answer_a_question(self):
+        await self.hear("Mm-hm.", True)
+        await asyncio.sleep(.2)
+        self.assertEqual(self.helpers.read, [])
+        self.mode.hearing.on_words("", True)
+        self.replies |= {"garden gnome": "Do you mean Garden Gate?", "Yes": "Fine."}
+        await self.ask("Look at garden gnome.")
+        await self.ask("Yes.")
+        self.assertEqual(self.helpers.spoken[-1], "Fine.")
+
+    async def test_an_update_is_told_when_it_is_quiet(self):
+        self.replies["Pip is done"] = "Pip is done."
+        await self.mode.from_app({"type": "conversation.item.create", "item": {"type": "message", "content": [{"type": "input_text", "text": "Pip is done"}]}})
+        await self.mode.from_app({"type": "response.create"})
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual(self.helpers.spoken, ["Pip is done."])
+
+    async def test_a_helper_that_ends_ends_the_conversation(self):
+        self.expect_end = True
+        self.helpers.up = False
+        with self.assertRaises(RuntimeError): await self.running
+
+
+class Cuts(Talk):
+    async def test_words_stop_the_reply_and_dory_knows_what_was_heard(self):
+        self.helpers.lasts = 3
+        self.replies |= {"yourself": "I'm the voice of Build and I can open pages for you.", "Stop": "Okay."}
+        await self.hear("Tell me about yourself.", True)
+        await self.until(self.playing)
+        await asyncio.sleep(1)
+        await self.hear("Stop that please.", True)
+        await self.until(lambda: self.count("answered") == 2)
+        self.assertEqual(self.count("interrupted"), 1)
+        self.assertIn("The user interrupted you after", self.last_read())
+        self.assertNotIn("for you", self.remembered())
+
+    async def test_our_own_voice_does_not_stop_the_reply_or_start_another(self):
+        self.helpers.lasts = 1
+        self.replies["yourself"] = "I'm the voice of Build and I can open pages."
+        await self.hear("Tell me about yourself.", True)
+        await self.until(self.playing)
+        await asyncio.sleep(.6)
+        await self.hear("voice of build and i can")
+        await self.until(lambda: self.count("answered"))
+        await asyncio.sleep(1)
+        self.assertEqual((self.count("interrupted"), len(self.helpers.read)), (0, 1))
+
+    async def test_a_hum_does_not_stop_the_reply(self):
+        self.helpers.lasts = 1
+        self.replies["yourself"] = "I'm the voice of Build."
+        await self.hear("Tell me about yourself.", True)
+        await self.until(self.playing)
+        await self.hear("Mm-hm.", True)
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual(self.count("interrupted"), 0)
+
+    async def test_stop_on_screen_ends_it_and_begins_nothing(self):
+        self.helpers.lasts = 3
+        self.replies["yourself"] = "I'm the voice of Build."
+        await self.hear("Tell me about yourself.", True)
+        await self.until(self.playing)
+        await self.mode.from_app({"type": "response.cancel"})
+        await self.until(lambda: self.count("answered"))
+        await asyncio.sleep(1)
+        self.assertEqual((len(self.helpers.read), self.open_turn), (1, None))
+
+
+class Mute(Talk):
+    async def mute(self): await self.mode.from_app({"type": "edgeinstant.input.gate", "open": False})
+
+    async def test_a_mute_ends_the_request_and_later_sound_is_not_used(self):
+        self.replies["agents are working"] = "Two."
+        await self.hear("Which agents are working?")
+        await self.mute()
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual(self.helpers.spoken, ["Two."])
+
+    async def test_a_request_that_the_mute_cut_off_is_dropped(self):
+        self.replies["Tell"] = 'send("Mossy Lane", "Stop the")'
+        await self.hear("Tell Mossy Lane to stop the")
+        await self.mute()
+        await self.until(lambda: self.count("cut_off"))
+        await asyncio.sleep(2)
+        self.assertEqual((self.sent(), self.helpers.spoken), ([], []))
+
+
+class Calls(Talk):
+    async def test_results_go_back_until_nothing_more_is_called(self):
+        self.answers |= {"list_agents": {"rows": CREW, "total": 3}, "status": {"status": "looked_up", "agent": "Pip", "state": "working"}}
+        self.replies |= {"everyone": 'I\'ll look.\nsearch("agent")', "Result of search": 'read("Pip", "status")', "Result of read": "Pip is working."}
+        await self.ask("What is everyone doing?")
+        self.assertEqual(self.helpers.spoken[-1], "Pip is working.")
+        self.assertEqual(self.facts("answered")[-1]["runs"], 3)
+
+    async def test_three_calls_in_one_reply_are_three_messages(self):
+        self.replies |= {"Tell": 'send("Paper Mill", "Commit.")\nsend("Mossy Lane", "Commit.")\nsend("Pip", "Commit.")', "Result of send": "I've told all three."}
+        await self.ask("Tell paper mill mossy lane and pip to commit.")
+        self.assertEqual([one["agent"] for one in self.sent()], ["Paper Mill", "Mossy Lane", "Pip"])
+        self.assertEqual(self.result().count("The message was sent."), 3)
+        self.assertEqual(self.helpers.spoken, ["I've told all three."])
+
+    async def test_a_message_goes_out_as_dory_wrote_it_even_twice(self):
+        """Nothing asks whether the user wanted it, or whether it was sent before."""
+        self.replies |= {"Hello": 'send("Pip", "Hi.")', "Good": 'send("Pip", "Hi.")', "Result of send": "Done."}
+        await self.ask("Hello there.")
+        await self.ask("Good morning.")
+        self.assertEqual(self.sent(), [{"agent": "Pip", "text": "Hi."}] * 2)
+
+    async def test_a_declined_change_is_only_a_result(self):
+        self.answers["send_instruction"] = {"error": "declined"}
+        self.replies |= {"Tell": 'send("Pip", "Stop.")', "Result of send: declined by the user": "Okay."}
+        await self.ask("Tell Pip to stop.")
+        self.assertEqual((self.result(), self.helpers.spoken), ("[Result of send: declined by the user]", ["Okay."]))
+
+    async def test_what_the_settings_never_allow_is_only_a_result(self):
+        self.answers["send_instruction"] = {"error": "denied"}
+        self.replies |= {"Tell": 'send("Pip", "Stop.")', "not allowed by Build's settings": "I'm not allowed to."}
+        await self.ask("Tell Pip to stop.")
+        self.assertEqual(self.helpers.spoken, ["I'm not allowed to."])
+
+    async def test_a_status_is_changed_with_builds_own_tool(self):
+        TOOLS.append("change_task_status")
+        self.addCleanup(TOOLS.remove, "change_task_status")
+        self.mode.offered.add("change_task_status")
+        self.answers["change_task_status"] = {"status": "changed", "task": "#3 Fix the gate", "to": "Done"}
+        self.replies |= {"Mark": 'set_status("this task", "Done")', "Result of set_status": "It's done."}
+        await self.ask("Mark this as done.")
+        self.assertEqual(self.called(), [("change_task_status", {"task": "this task", "to": "Done"})])
+        self.assertEqual(self.helpers.spoken, ["It's done."])
+
+    async def test_a_name_that_build_does_not_know_comes_back_with_those_that_sound_like_it(self):
+        self.answers["send_instruction"] = {"error": "no_exact_match", "choices": [{"id": "agent-9", "name": "Night Owl", "project": "Plum"}]}
+        self.replies |= {"Tell": 'send("mossy lain", "Stop.")', "Result of send": "Do you mean Mossy Lane?"}
+        await self.ask("Tell mossy lain to stop.")
+        told = self.result()
+        self.assertLess(told.index("Mossy Lane"), told.index("Night Owl"))
+        self.assertNotIn("agent-", told)
+        self.assertEqual(self.sent(), [{"agent": "mossy lain", "text": "Stop."}])
+
+    async def test_a_change_waits_until_the_user_has_finished(self):
+        self.replies |= {"Tell Pip to stop the": 'send("Pip", "Stop the build.")', "Tell Pip to stop": 'send("Pip", "Stop.")', "Result of send": "Done."}
+        await self.hear("Tell Pip to stop")
+        await self.until(lambda: self.helpers.read)
+        await self.hear("Tell Pip to stop the build.", True)
+        await self.until(lambda: "Done." in self.helpers.spoken)
+        self.assertEqual(self.sent(), [{"agent": "Pip", "text": "Stop the build."}])
+
+    async def test_an_unreadable_call_is_handed_back(self):
+        self.replies |= {"working": 'search("agent", "wor', "could not be read": "Sorry."}
+        await self.ask("Who is working?")
+        self.assertEqual(self.helpers.spoken, ["Sorry."])
+
+
+class Late(Talk):
+    async def test_after_two_seconds_dory_says_what_it_is_doing(self):
+        self.takes = 1.5
+        self.replies |= {"working": 'search("agent")', "Result of search": "Three."}
+        await self.ask("Who is working?")
+        self.assertEqual(self.helpers.spoken, ["I'm looking that up.", "Three."])
+        self.assertIn("The user has been waiting", self.helpers.asides[0][0][-1]["content"])
+
+    async def test_a_change_that_waits_does_not_block_the_conversation(self):
+        self.answers["send_instruction"] = None
+        self.replies |= {"Tell": 'send("Pip", "Stop.")', "projects": "Three.", "Result of send": "Pip has been told."}
+        await self.hear("Tell Pip to stop.", True)
+        await self.until(lambda: self.sent())
+        await self.until(lambda: self.helpers.spoken)
+        await asyncio.sleep(1)
+        await self.hear("How many projects are there?", True)
+        await self.until(lambda: "Three." in self.helpers.spoken)
+        await asyncio.sleep(1)
+        await self.answer(next(iter(self.pending)), SENT)
+        await self.until(lambda: "Pip has been told." in self.helpers.spoken)
+        self.assertEqual(len(self.sent()), 1)
+
+    async def test_no_answer_to_a_change_is_not_known(self):
+        self.answers["send_instruction"] = {"error": "dropped"}
+        self.replies |= {"Tell": 'send("Pip", "Stop.")', "not_known": "I don't know if it was sent.", "may have been": "I don't know if it was sent."}
+        await self.ask("Tell Pip to stop.")
+        self.assertEqual(self.helpers.spoken, ["I don't know if it was sent."])
+
+
+if __name__ == "__main__": unittest.main()

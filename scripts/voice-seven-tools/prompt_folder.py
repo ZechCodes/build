@@ -22,8 +22,14 @@ class Prompts:
     def __init__(self, folder, count, note):
         """`count(profile)` tells how many tokens it has for Dory."""
         self.folder, self.count, self.note = folder, count, note
-        self.profile, self.settled, self.trouble = STANDARD, None, None
+        self.built_in = self.profile = STANDARD   # `built_in`: what is used when no other is chosen.
+        self.settled, self.trouble = None, None
         self.busy = asyncio.Lock()
+
+    def begin_with(self, built_in):
+        """The mode's own profile takes the place of another mode's."""
+        if self.profile.id == self.built_in.id: self.profile = built_in
+        self.built_in = built_in
 
     async def current(self):
         """The profile for a conversation that begins now."""
@@ -52,12 +58,12 @@ class Prompts:
 
     def look(self):
         """What is chosen: its ID, the bytes of its file, and what is wrong with that."""
-        if not self.folder: return STANDARD.id, None, None
+        if not self.folder: return self.built_in.id, None, None
         try:
             with opened(self.folder, FOLDER, "folder with the profiles") as folder:
                 id = as_json(contents("active.json", folder, "file active.json"), "The file active.json").get("profile")
                 if not isinstance(id, str) or not ID.fullmatch(id): raise Broken("The file active.json has no profile ID of small letters, digits and hyphens.")
-                if id == STANDARD.id: return id, None, None
+                if id == STANDARD.id: return self.built_in.id, None, None
                 with opened("profiles", FOLDER, "folder of the profiles", folder) as profiles:
                     return id, contents(f"{id}.json", profiles, "file of the chosen profile"), None
         except Broken as e: return None, None, str(e)
@@ -66,7 +72,7 @@ class Prompts:
         self.settled, self.trouble = (id, data, trouble), trouble
         try:
             if trouble: raise Broken(trouble)
-            self.profile = await self.counted(STANDARD if data is None else read(id, data))
+            self.profile = await self.counted(self.built_in if data is None else read(id, data, self.built_in))
             self.note("profile_loaded", id=self.profile.id, hash=self.profile.hash, tokens=self.profile.tokens)
         except Exception as e:
             self.trouble = str(e) if isinstance(e, Broken) else "The chosen profile couldn't be read."

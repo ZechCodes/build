@@ -580,7 +580,7 @@ function paintMenu() {
   const { query, order, showBackground, finishedOpen } = open;
   const model = agentMenuModel({
     workspaces: group?.workspaces, agents: menuAgents(), currentKey: routeWorkspaceKey(App.route),
-    order, query, showBackground,
+    visits, order, query, showBackground,
   });
   open.bestMatch = model.bestMatch;
   reconcileMenuRows(agentMenuEntries(model, {

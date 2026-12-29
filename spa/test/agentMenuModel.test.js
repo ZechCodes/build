@@ -33,9 +33,10 @@ describe("the agents menu's groups", () => {
 
   it("hoists the current workspace, sorts the others by message and puts finished ones apart", () => {
     const model = menu({ currentKey: `${DEVICE}/here`, workspaces: [
-      workspace("old", { last_activity_ms: 100 }), workspace("done", { status: "finished", last_activity_ms: 90 }),
+      workspace("old", { last_activity_ms: 100, created_at: "2026-01-02" }), workspace("done", { status: "finished", last_activity_ms: 90 }),
       workspace("new", { last_activity_ms: 50 }), workspace("here", { last_activity_ms: 0 }),
-    ], agents: [agent("Earlier", "old", { lastMessageMs: 1 }), agent("Later", "new", { lastMessageMs: 50 })] });
+    ], visits: [{ kind: "workspace", key: `${DEVICE}/old`, at: 500 }],
+    agents: [agent("Earlier", "old", { lastMessageMs: 1 }), agent("Later", "new", { lastMessageMs: 50 })] });
     expect(names(model.active)).toEqual(["here", "new", "old"]);
     expect(model.active.map((group) => group.current)).toEqual([true, false, false]);
     expect(names(model.finished)).toEqual(["done"]);
@@ -56,14 +57,21 @@ describe("the agents menu's groups", () => {
     expect(shape(model)).toEqual([["b", ["Late", "Early", "Quiet"]], ["a", ["Other"]]]);
   });
 
-  it("keeps undated groups in key order across visits, creation dates and cache order", () => {
+  it.each([null, 20])("breaks workspace ties at %s by latest visit, then creation date, then key", (lastMessageMs) => {
     const workspaces = [
-      workspace("b"), workspace("a"), workspace("created", { created_at: "2026-01-02" }), workspace("visited"),
+      workspace("b", { last_activity_ms: 999 }), workspace("a"),
+      workspace("created", { created_at: "2026-01-02" }), workspace("visited"), workspace("earlier"),
     ];
-    const visits = [{ kind: "workspace", key: `${DEVICE}/visited`, at: 5 }];
-    const expected = ["a", "b", "created", "visited"];
-    expect(names(menu({ workspaces, visits }).active)).toEqual(expected);
-    expect(names(menu({ workspaces: [...workspaces].reverse(), visits }).active)).toEqual(expected);
+    const visits = [
+      { kind: "workspace", key: `${DEVICE}/visited`, at: 5 },
+      { kind: "workspace", key: `${DEVICE}/earlier`, at: 3 },
+      { kind: "workspace", key: `${DEVICE}/visited`, at: 1 },
+      { kind: "project", key: `${DEVICE}/b`, at: 8 },
+    ];
+    const agents = workspaces.map(({ name }) => agent(name, name, { lastMessageMs }));
+    const expected = ["visited", "earlier", "created", "a", "b"];
+    expect(names(menu({ workspaces, visits, agents }).active)).toEqual(expected);
+    expect(names(menu({ workspaces: [...workspaces].reverse(), visits, agents }).active)).toEqual(expected);
   });
 
   it("lists a workspace once, and lists one that has no agents", () => {

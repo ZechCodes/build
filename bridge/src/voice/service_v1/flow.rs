@@ -101,6 +101,7 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
 struct RequestInput {
     received: bool,
     sound: bool,
+    crossed_gate: bool,
     at: Option<u64>,
     loss: InputLoss,
 }
@@ -122,6 +123,13 @@ impl InputLoss {
 }
 
 impl RequestInput {
+    fn start_gate(&mut self) {
+        // Without an input identifier a reply after reopening may belong to
+        // any earlier forwarded block that didn't start a reply yet.
+        self.crossed_gate |= self.received;
+        self.loss.start_gate();
+    }
+
     fn delivered(&mut self, at: Option<u64>, pcm: &[u8]) {
         self.received = true;
         self.at = at;
@@ -381,7 +389,7 @@ impl Speech {
             self.app.heartbeat = now;
         }
         if open && !was_open {
-            self.input.loss.start_gate();
+            self.input.start_gate();
             self.app.ask_time(peer).await?;
         }
         Ok(())

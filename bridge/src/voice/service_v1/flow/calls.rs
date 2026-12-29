@@ -22,14 +22,10 @@ impl Speech {
                     return Err(Failure::Protocol);
                 }
                 self.context_sent = true;
-                peer.exclude_map(&map)?;
                 session.context(map).await?;
             }
             ClientFrame::Announcement(line) if features.announcements => {
                 if !self.generating && !self.app.controls.held {
-                    if let Some(debug) = peer.debug() {
-                        debug.exclude(&serde_json::Value::String(line.text().into()));
-                    }
                     session.announce(line.text()).await?;
                     self.announcement_due = true;
                     self.input = RequestInput {
@@ -96,7 +92,8 @@ impl Speech {
                 turn,
                 !self.app.controls.held
                     && !self.response_input.unprompted
-                    && !self.response_input.lost,
+                    && !self.response_input.lost
+                    && !input.crossed_gate,
                 continued,
             );
         }

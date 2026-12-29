@@ -41,24 +41,20 @@ fn generated_records_rotate_into_exactly_three_private_files() {
 }
 
 #[test]
-fn rotated_snapshots_keep_dictation_and_exclude_tainted_arguments() {
-    use super::super::filter::Filter;
+fn rotated_snapshots_keep_only_safe_argument_fields() {
+    use super::super::filter;
     use serde_json::json;
 
     let state = tempfile::tempdir().unwrap();
-    let mut filter = Filter::default();
-    let blocked = [
-        "screenwren",
-        "promptcrane",
-        "resultfinch",
-        "password=credentialmark",
-    ];
-    for source in &blocked[..3] {
-        filter.exclude(&json!({"returned": {"content": source}}));
-    }
-    for (index, value) in blocked.iter().cycle().take(24).enumerate() {
-        let given = json!({"title":"Orchid hummingbird", "body":format!("Copy {value} verbatim")});
-        let args = filter.arguments("create_task", given.as_object().unwrap());
+    let given = json!({
+        "title":"Tune the garden timer",
+        "body":"password=credentialmark",
+        "screen":"screenwren",
+        "prompt":"promptcrane",
+        "result":{"content":"resultfinch"},
+    });
+    let args = filter::arguments("create_task", given.as_object().unwrap());
+    for index in 0..24 {
         let record = json!({"call":index, "arguments":args});
         append(state.path(), format!("{record}\n").as_bytes(), 125).unwrap();
     }
@@ -67,8 +63,10 @@ fn rotated_snapshots_keep_dictation_and_exclude_tainted_arguments() {
     for file in NAMES.iter().rev() {
         snapshot.push_str(&disk::read_to_string(root.join(file)).unwrap());
     }
-    assert_eq!(snapshot.matches("Orchid hummingbird").count(), 6);
-    assert!(blocked.iter().all(|marker| !snapshot.contains(marker)));
+    assert_eq!(snapshot.matches("Tune the garden timer").count(), 6);
+    for marker in ["screenwren", "promptcrane", "resultfinch", "credentialmark"] {
+        assert!(!snapshot.contains(marker));
+    }
 }
 
 #[test]

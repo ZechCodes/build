@@ -1,5 +1,6 @@
 """Exercise both log families using disposable state and no running services."""
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent / "service"))
@@ -115,6 +118,8 @@ class DebugLogs(unittest.TestCase):
         self.bridge_logs.symlink_to(private, target_is_directory=True)
         self.assertNotEqual(self.cli("delete", "--channel", "dev").returncode, 0)
         self.assertEqual(len(list(private.iterdir())), 3)
+        self.bridge_logs.unlink()
+        self.seed(self.bridge_logs, "bridge")
         alias = self.home / "alias"
         alias.symlink_to(self.bridge.parent, target_is_directory=True)
         self.assertNotEqual(self.cli("show", "--bridge-folder", alias / self.bridge.name).returncode, 0)
@@ -134,6 +139,17 @@ class DebugLogs(unittest.TestCase):
         self.assertEqual(self.export.read_bytes(), b"existing")
         self.assertFalse((public / "out.jsonl").exists())
         self.assertFalse((self.bridge_logs / "out.jsonl").exists())
+
+    def test_export_failure_removes_any_partially_written_file(self):
+        from installer import logs
+
+        self.seed(self.bridge_logs, "bridge")
+        options = SimpleNamespace(id=None, folder=None, channel=None, bridge_folder=str(self.bridge),
+                                  log_action="export", output=self.export)
+        with redirect_stderr(io.StringIO()) as diagnostic, patch("installer.logs.os.fsync", side_effect=OSError("hidden")):
+            self.assertEqual(logs.run(options), 1)
+        self.assertFalse(self.export.exists())
+        self.assertNotIn("hidden", diagnostic.getvalue())
 
     def test_cli_coordinates_with_bridge_writer_lock(self):
         self.seed(self.bridge_logs, "bridge")
@@ -159,6 +175,10 @@ class DebugLogs(unittest.TestCase):
             file = self.kit_logs / f"voice.jsonl{suffix}"
             self.assertEqual(file.read_bytes(), row)
             self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
+
+        self.assertEqual(self.cli("delete", "desk", "--folder", self.install).returncode, 0)
+        debug_files.append(self.kit, b"old\n", lambda: False, limit=4)
+        self.assertEqual(list(self.kit_logs.iterdir()), [])
 
     def test_write_failure_and_in_flight_revocation_roll_back(self):
         import debug_files

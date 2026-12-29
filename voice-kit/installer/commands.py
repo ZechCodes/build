@@ -3,7 +3,7 @@ import argparse, os, signal, sys
 from dataclasses import replace
 from pathlib import Path
 
-from . import checks, registration, running, settings, unit, versions
+from . import checks, logs, registration, running, settings, unit, versions
 from .deleting import drop_if_empty
 from .packages import Packages, gigabytes
 from .place import BRIDGES, Place, config_home
@@ -310,6 +310,7 @@ def arguments():
             one.add_argument("--channel", choices=BRIDGES, default="production", help="which of Build's bridges on this computer it is for")
             one.add_argument("--bridge-folder", help="the folder of the bridge, if it is another one")
         if name == "remove": one.add_argument("--even-if-talking", action="store_true", help="don't ask the service whether somebody is talking")
+    logs.add_arguments(commands, service_id)
     return p.parse_args()
 
 
@@ -323,6 +324,7 @@ def main():
     o = arguments()
     os.umask(0o077)
     for one in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP): signal.signal(one, stop)   # What was begun is undone.
+    if o.command == "logs": return logs.run(o)
     try:
         if "XDG_RUNTIME_DIR" not in os.environ: raise Trouble("voice-kit needs a login of the user that Build runs as, with systemd.", INSTALL)
         place, (command, _) = Place(o.id, o.folder), COMMANDS[o.command]

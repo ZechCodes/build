@@ -29,15 +29,19 @@ def runtime(): return Path(os.environ["XDG_RUNTIME_DIR"])
 
 
 class Place:
-    def __init__(self, id, root=None):
+    def __init__(self, id, root=None, *, resolve_root=True):
         self.id = id
         self.unit_name = f"build-voice-{id}.service"
         self.unit = config_home() / "systemd/user" / self.unit_name
         self.usual = data_home() / "build-voice"
-        self.root = (Path(root) if root else self.root_in_use()).resolve()   # What is in it is compared by its real path.
+        root = Path(root) if root else self.root_in_use()
+        # Installation compares real paths. Log commands verify the original components instead.
+        self.root = root.resolve() if resolve_root else root.absolute()
         self.folder = self.root / id
         self.state, self.versions = self.folder / "state", self.folder / "versions"
-        self.socket = runtime() / f"build-voice-{id}" / "service.sock"
+
+    @property
+    def socket(self): return runtime() / f"build-voice-{self.id}" / "service.sock"
 
     def root_in_use(self):
         """Where the service was installed, as its unit says. Whether the unit is ours is checked before anything is changed."""

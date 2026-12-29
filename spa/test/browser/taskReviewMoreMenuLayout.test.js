@@ -1,4 +1,4 @@
-// The More menu belongs to the review page, so it must fit the page's column
+// The Details menu belongs to the review page, so it must fit the page's column
 // rather than the whole viewport.
 import { expect, it } from "vitest";
 import fixture from "../../../fixtures/api/v1/tasks.review.get.json";
@@ -16,8 +16,12 @@ async function openMoreMenu(page, basePath) {
     bindings: mergeableBindings,
   });
   page.setDefaultTimeout(5_000);
-  await page.locator("[data-review-more] > summary").click();
-  await page.locator("[data-pr-merge-sheet]").waitFor();
+  const menu = page.locator("[data-review-more] > summary");
+  expect(await menu.innerText()).toBe(page.viewportSize().width === 1440 ? "Review actions" : "Details");
+  await menu.click();
+  await page.locator("[data-review-close-sheet]").waitFor();
+  expect(await page.locator("[data-review-more] [data-pr-merge-sheet]").count()).toBe(0);
+  expect(await page.locator("[data-review-decision] [data-pr-merge-sheet]").count()).toBe(1);
 }
 
 const measureMenu = () => {
@@ -47,18 +51,29 @@ function expectMenuInsidePage(layout) {
 }
 
 for (const width of [320, 390, 440]) {
-  it(`keeps the open More menu and its actions inside the review page at ${width}px`, async () => {
+  it(`keeps the open Details menu and its actions inside the review page at ${width}px`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await openMoreMenu(page, basePath);
       await captureLayout(page, `review-more-menu-${width}.png`);
       expectMenuInsidePage(await page.evaluate(measureMenu));
 
-      for (const sheet of ["[data-review-close-sheet]", "[data-review-advanced]", "[data-pr-merge-sheet]"]) {
+      for (const sheet of ["[data-review-close-sheet]", "[data-review-advanced]"]) {
         const summary = page.locator(`${sheet} > summary`);
         await summary.click();
         expectMenuInsidePage(await page.evaluate(measureMenu));
         await summary.click();
       }
+
+      await page.locator("[data-review-more] > summary").click();
+      const merge = page.locator("[data-review-decision] [data-pr-merge-sheet] > summary");
+      await merge.click();
+      await page.locator("[data-pr-merge-form]").waitFor();
+      const dimensions = await page.locator("[data-review-decision]").evaluate(el => ({
+        content: el.scrollWidth, available: el.clientWidth,
+      }));
+      expect(dimensions.content).toBeLessThanOrEqual(dimensions.available + 1);
+      await merge.click();
+      await page.locator("[data-review-more] > summary").click();
 
       await page.evaluate(() => {
         window.__reviewFixtureRpc = (method, params) => {
@@ -77,7 +92,7 @@ for (const width of [320, 390, 440]) {
   }, 60_000);
 }
 
-it("keeps the desktop More menu at its full width under its button", async () => {
+it("keeps the desktop Review actions menu at its full width under its button", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openMoreMenu(page, basePath);
     await captureLayout(page, "review-more-menu-1440.png");

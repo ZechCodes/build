@@ -48,9 +48,10 @@ const wire = (body = BODY) => ({
   task: task({ id: TASK, number: 347, body }),
   timeline: [comment({ id: "tc-347", task_id: TASK, body: "- [x] Reviewed\n- [ ] Discuss" })],
 });
-const mount = async () => {
+const mount = async (reviewRoute) => {
   const { mountTaskPage } = await import("../src/core/trackerTaskPage.js");
   page = mountTaskPage(host, {
+    reviewRoute,
     deviceId: DEVICE, projectId: PROJECT, projectKey: `${DEVICE}|${PROJECT}`, taskId: TASK,
     callRpc: call, catalog: () => ({ providers: [] }), feed: () => ({ items: [], workspaces: [] }),
   });
@@ -552,21 +553,22 @@ it("can clear the body", async () => {
 });
 
 
-it("edits a review task inside its description and keeps the disclosure open", async () => {
+it("edits a review task in its visible opening post", async () => {
   const review = { ...saved, task: { ...saved.task, review_summary: { status: "open" } } };
   await cache.writeTaskRecord(DEVICE, PROJECT, TASK, review);
-  await mount();
+  await mount({ revision: 1, mode: "all" });
+  const template = host.querySelector(".review-task-template");
+  await vi.waitFor(() => expect(template.dataset.reviewView).toBe("changes"));
   const description = host.querySelector(".task-review-description");
-  expect(description.open).toBe(false);
-  description.querySelector("summary").click();
-  expect(description.open).toBe(true);
+  expect(description.querySelector(".task-entry-head")).toBeTruthy();
   editBody();
+  expect(template.dataset.reviewView).toBe("comments");
   expect(description.contains(bodyDraft())).toBe(true);
   typeBody("Review description updated");
   saveBody().click();
   await vi.waitFor(() => expect(writes).toHaveLength(1));
   await vi.waitFor(() => expect(description.querySelector(".task-page-body").textContent).toContain("Review description updated"));
-  expect(description.open).toBe(true);
+  expect(description.hidden).toBe(false);
   writes[0].resolve({ task: { ...review.task, body: "Review description updated" } });
   await vi.waitFor(() => expect(bodyForm().hidden).toBe(true));
 });

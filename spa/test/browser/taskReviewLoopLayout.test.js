@@ -76,7 +76,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
     await withLayoutPage(async ({ page, basePath }) => {
       await mountVerdictReviewTask(page, basePath);
       await prepareLoop(page);
-      expect(await page.locator("[data-review-people]").textContent()).toContain("by @Builder");
+      expect(await page.locator("[data-review-people]").textContent()).toContain("@Builder");
       for (const [state, text] of [["delivered", "Delivered"], ["pending", "Pending (agent unavailable)"], ["failed", "Failed"]]) {
         await page.evaluate((state) => window.__setLoopDelivery(state), state);
         await page.waitForFunction((text) => document.querySelector("[data-review-delivery]")?.textContent.includes(text), text);
@@ -88,6 +88,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await page.waitForFunction(() => window.__loopRetries.length === 1);
       expect(await page.evaluate(() => window.__loopRetries[0])).toEqual({ task_id: "task-1", comment_id: "baseline" });
       await page.waitForFunction(() => document.querySelector("[data-review-delivery]")?.textContent.includes("Pending"));
+      await page.locator('button[data-review-view="changes"]').click();
       await page.locator("[data-review-snapshot]").selectOption("revision-1");
       const banner = page.locator("[data-review-newer-snapshot]");
       await banner.waitFor({ state: "visible" });

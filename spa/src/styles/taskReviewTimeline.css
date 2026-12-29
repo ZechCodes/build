@@ -1,0 +1,62 @@
+/* The opening card keeps the real task body, editor, checklist and attachments. */
+.task-review-description .task-page-body { background:none; padding:0; margin:0; }
+.task-review-description .task-body-disclosure { margin-bottom:0; }
+.review-opening-author {
+  margin-left:auto; padding:1px 7px; border:1px solid var(--line);
+  font-size:11px; font-weight:550; white-space:nowrap; border-radius:99px;
+}
+.review-opening-author + .message-copy { margin-inline-start:0; }
+.review-task-template .task-comment-card > .task-entry-head > :is(.message-copy, .message-reply) {
+  display:grid; place-items:center; padding:0; margin-block:-3px;
+  width:var(--copy-button-size); height:var(--copy-button-size);
+}
+.review-task-template .task-entry-head > .message-copy + .message-reply { margin-inline-start:0; }
+@media (any-pointer:coarse) {
+  .review-task-template .task-comment-card > .task-entry-head > :is(.message-copy, .message-reply) { margin-block:-9px -4px; }
+}
+@media (min-width:641px) {
+  .review-task-template:not(.task-review-reading) .task-comment-author { align-items:flex-start; }
+  .review-task-template:not(.task-review-reading) .task-entry-head .task-actor-name { white-space:normal; overflow-wrap:anywhere; }
+}
+
+.review-history-line {
+  isolation:isolate; position:relative; display:flex; align-items:center; gap:10px;
+  padding-inline:12px; font-size:13px; color:var(--secondary);
+}
+.review-history-line::before {
+  content:""; position:absolute; z-index:-1; inset-block:-10px; left:19px;
+  border-left:2px solid var(--line2);
+}
+.review-history-line > svg { width:16px; height:16px; flex:none; background:var(--panel); }
+.review-history-line > span { min-width:0; overflow-wrap:anywhere; }
+.review-history-line > :is(time, a, code) { margin-left:auto; white-space:nowrap; font-size:12px; }
+.review-history-line > a { color:var(--secondary); text-decoration:none; }
+.review-history-line > a:hover { color:var(--accent); text-decoration:underline; }
+.review-history-line code { font-family:var(--mono); }
+
+.review-anchor { min-width:0; flex-basis:100%; overflow:hidden; border-radius:7px; border:1px solid var(--line); }
+.review-anchor button {
+  display:flex; gap:7px; align-items:center; width:100%; padding:8px 10px;
+  border:0; background:var(--panel2); color:var(--text);
+  font:12px/18px var(--mono); cursor:pointer;
+}
+.review-anchor button:hover { background:var(--hover); }
+.review-anchor button:focus-visible { outline-offset:-2px; }
+.review-anchor svg { flex:none; width:16px; height:16px; }
+.review-anchor button span:first-of-type { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.review-anchor button span:last-child { flex:none; margin-left:auto; color:var(--secondary); }
+.review-snippet { overflow-x:auto; }
+.review-snippet table { border-collapse:collapse; width:100%; font:12.5px/24px var(--mono); }
+.review-snippet td { padding:0; white-space:pre; }
+.review-snippet .ln { width:1%; padding-inline:4px; text-align:right; color:var(--secondary); user-select:none; }
+.review-snippet .code::before { content:" "; display:inline-block; width:2ch; color:var(--secondary); }
+.review-snippet .add .code::before { content:"+"; }
+.review-snippet .del .code::before { content:"−"; }
+
+@media (max-width:640px) {
+  .review-history-line { padding-inline:6px; gap:7px; font-size:12px; }
+  .review-history-line::before { left:13px; }
+  .review-history-line > :is(time, a, code) { font-size:11px; }
+  .review-anchor button { padding:6px; gap:4px; font-size:11.5px; }
+  .review-task-template .task-entry-head { gap:5px; }
+}

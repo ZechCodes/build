@@ -171,7 +171,7 @@ async function observeTaskFrames(page) {
       const newest = pane?.querySelector("#comment-tc-30");
       if (!newest?.getClientRects().length || getComputedStyle(newest).visibility === "hidden") return null;
       const viewport = pane.getBoundingClientRect();
-      const head = pane.querySelector(".task-page-head");
+      const head = pane.querySelector(".task-review-views") || pane.querySelector(".task-page-head");
       const top = Math.max(viewport.top, head?.getBoundingClientRect().bottom ?? viewport.top);
       const line = pane.querySelector(".task-unread-line");
       const lineBox = line?.getBoundingClientRect(), newestBox = newest.getBoundingClientRect();
@@ -464,20 +464,17 @@ it.each([false, true])("opens on the cached unread boundary and handles earlier 
   });
 }, 30_000);
 
-it.each([true, false])("opens Changes first on a phone and lands when Comments is selected (unread=%s)", async (unread) => {
+it.each([true, false])("opens Conversation first on a phone and lands in the timeline (unread=%s)", async (unread) => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
     await page.bringToFront();
     await page.evaluate(seedTask, { unread, review: reviewFixture.result.review });
     await page.evaluate(acknowledgeTaskRead);
-    await page.evaluate(startCachedShell, taskHash);
-    await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
-    expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
-    await frames(page);
-    expect(await page.evaluate(() => window.__taskReads)).toEqual([]);
     await observeTaskFrames(page);
-    await page.locator('button[data-review-view="comments"]').tap();
+    await page.evaluate(startCachedShell, taskHash);
+    await page.locator('[data-review-view="comments"][aria-pressed="true"]').waitFor();
+    expect(await page.locator("#comment-tc-30").isVisible()).toBe(true);
     expectLanding(await page.evaluate(() => window.__firstTaskFrame), unread);
     if (unread) await page.waitForFunction(() => window.__taskReads.length > 0);
     await growImage(page, basePath, unread);
@@ -538,11 +535,22 @@ it("opens an explicitly linked saved revision at the review", async () => {
     page.setDefaultTimeout(5000);
     await loadShell(page, basePath);
     await page.evaluate(seedTask, { unread: true, review: reviewFixture.result.review });
-    await observeTaskFrames(page);
+    await page.evaluate(() => {
+      window.__firstReviewFrame = new Promise(resolve => {
+        function sample() {
+          const pane = document.querySelector("#task-pane");
+          const active = pane?.querySelector('.task-review-views [aria-pressed="true"]');
+          if (!active?.getClientRects().length) return requestAnimationFrame(sample);
+          resolve({ view: active.dataset.reviewView, scrollTop: pane.scrollTop });
+        }
+        requestAnimationFrame(sample);
+      });
+    });
     const directoryId = reviewFixture.result.review.snapshots[0].directories[0].id;
     await page.evaluate(startCachedShell, `${taskHash}/review/r2/all/${directoryId}`);
-    await page.locator("#comment-tc-30").waitFor();
-    expect((await page.evaluate(() => window.__firstTaskFrame)).scrollTop).toBe(0);
+    await page.locator('[data-review-view="changes"][aria-pressed="true"]').waitFor();
+    expect(await page.evaluate(() => window.__firstReviewFrame)).toEqual({ view: "changes", scrollTop: 0 });
+    expect(await page.locator("#comment-tc-30").isVisible()).toBe(false);
   });
 }, 30_000);
 
@@ -574,7 +582,7 @@ const row = (id) => `#comment-tc-${id}`;
 async function readingPosition(page, index) {
   return page.locator(row(index)).evaluate((item) => {
     const pane = document.querySelector("#task-pane");
-    const head = pane.querySelector(".task-page-head");
+    const head = pane.querySelector(".task-review-views") || pane.querySelector(".task-page-head");
     const bar = pane.querySelector("[data-task-comment-bar]");
     const readingTop = Math.max(pane.getBoundingClientRect().top, head.getBoundingClientRect().bottom);
     const line = pane.querySelector(".task-unread-line");

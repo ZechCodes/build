@@ -14,6 +14,7 @@ function threadRecord() {
   task.title = "Keep task comments readable on phones";
   task.body = "Use the available width for conversation.";
   task.watched = false;
+  task.created_by = task.assignee;
   Object.assign(task.identities[task.assignee.agent_id], { name: "Morgan", workspace_name: "" });
   delete task.linked_reviews;
   const comment = (id, author, body, extra = {}) => ({
@@ -52,7 +53,7 @@ async function mountThread(page, basePath) {
     const publish = () => cache.writeTaskRecord(scope.deviceId, scope.projectId, scope.taskId, record);
     await cache.writeTasksRecord(scope.deviceId, scope.projectId, { tasks: [record.task], columns: [] });
     await publish();
-    await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, pullRequests: true, comments: true } });
+    await support.rememberReviewSupport(scope.deviceId, { reviews: { get: true, diff: true, pullRequests: true, comments: true } });
     events.armChangeEvents({ push_events: true }, scope.deviceId);
     const calls = [];
     const mounted = taskPage.mountTaskPage(document.querySelector("#task-pane"), {
@@ -132,16 +133,14 @@ async function publishReview(page) {
     await window.__layoutModules.review.writeReviewRecord(scope, {
       task_id: scope.taskId, workspace_id: workspaceId, mode: "pull_request", state: "open", version: 1,
       snapshots: [{ id: "snapshot-cards", number: 1, created_at: "2026-12-10T14:59:00Z",
-        author: record.task.assignee, directories: [] }],
+        author: record.task.assignee, directories: [{ id: "src", is_git: true, status: "git", name: "Source" }] }],
       actions: [], destinations: [], completion: null,
     }, 1);
   });
   await page.locator(".task-review-comments .task-timeline").waitFor({ state: "attached" });
-  // Leaving the reading-width view also exercises the desktop review rail.
-  await page.getByRole("button", { name: "Changes", exact: true }).click();
-  if (await page.evaluate(() => innerWidth <= 640)) {
-    await page.getByRole("button", { name: "Comments", exact: true }).click();
-  }
+  // Leave the preserved reading width, then return to the normal Conversation column.
+  await page.locator('button[data-review-view="changes"]').click();
+  await page.locator('button[data-review-view="comments"]').click();
 }
 
 it.each([390, 1280])("uses the full task and review timeline width at %ipx", async (width) => {
@@ -156,11 +155,11 @@ it.each([390, 1280])("uses the full task and review timeline width at %ipx", asy
   }, { width, height: 844 });
 }, 30_000);
 
-it("wraps a long author name in the desktop review rail beside its icon", async () => {
+it("wraps a long author name in the desktop review conversation beside its icon", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountThread(page, basePath);
     await publishReview(page);
-    const name = "Morgan Chen from the Task Page Accessibility and Responsive Layout team";
+    const name = "Morgan Chen from the Task Page Accessibility and Responsive Layout team working on comments, author names, inline replies and keyboard navigation";
     await page.evaluate(async (name) => {
       const { record, publish } = window.__cards;
       record.task.identities[record.task.assignee.agent_id].name = name;
@@ -229,4 +228,19 @@ it("keeps the author link, timestamp, parent jump and review reply affordances",
     await page.locator(row("reply")).getByRole("button", { name: "Reply", exact: true }).click();
     await page.getByRole("textbox", { name: "Review comment" }).waitFor();
   }, { width: 390, height: 844 });
+}, 30_000);
+
+it("centres copy and reply on a phone and keeps the opening Author badge clear", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountThread(page, basePath);
+    await publishReview(page);
+    const header = page.locator(`${row("agent")} .task-entry-head`);
+    const copy = await header.locator(".message-copy svg.lucide-copy").boundingBox();
+    const reply = await header.locator(".message-reply svg").boundingBox();
+    expect(Math.abs(copy.y + copy.height / 2 - reply.y - reply.height / 2)).toBeLessThanOrEqual(1);
+    const opening = page.locator(".task-review-description .task-entry-head");
+    const author = await opening.locator(".review-opening-author").boundingBox();
+    const action = await opening.locator(".message-copy").boundingBox();
+    expect(action.x).toBeGreaterThanOrEqual(author.x + author.width);
+  }, { width: 390, height: 844, hasTouch: true });
 }, 30_000);

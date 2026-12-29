@@ -1,7 +1,7 @@
 // Review selections are shareable addresses. These pure mappings never read
 // per-device preferences or connection state.
 const MODES = new Set(["all", "since", "commit"]);
-const VIEWS = new Set(["changes", "files", "comments"]);
+const VIEWS = new Set(["changes", "files", "comments", "commits"]);
 const positiveInteger = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0;
 const validSide = (value) => value === "old" || value === "new";
 const safePath = (path) => typeof path === "string" && !path.startsWith("/")

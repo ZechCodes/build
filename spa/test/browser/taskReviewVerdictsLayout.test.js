@@ -10,6 +10,13 @@ async function assertNoOverflow(page) {
   expect(size.page, JSON.stringify(size)).toBeLessThanOrEqual(size.viewport + 1);
 }
 
+async function waitForReviewDialog(page) {
+  const dialog = page.getByRole("dialog", { name: "Review changes" });
+  await dialog.waitFor();
+  await page.waitForFunction(() => document.activeElement?.hasAttribute("data-review-dialog-close"));
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+}
+
 async function repaintWhileTyping(page) {
   await page.locator('[data-review-inline-composer] textarea').evaluate((field) => field.setSelectionRange(12, 12));
   await page.evaluate(async () => {
@@ -50,7 +57,10 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
   it(`composes a batch and confirms a review verdict on ${label}`, async () => {
     const phone = width <= 640;
     await session.withPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(12_000);
       await mountVerdictReviewTask(page, basePath);
+      expect(await page.locator("[data-review-open-feedback]").isVisible()).toBe(false);
+      await page.locator('[data-review-view="changes"]').click();
       const expansion = page.locator(`[data-review-path="${path}"] [data-review-expand]`);
       if (await expansion.getAttribute("aria-expanded") === "false") await expansion.click();
       await page.waitForSelector('[data-review-comment][data-side="new"]');
@@ -67,10 +77,11 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await page.waitForFunction(() => document.querySelectorAll("[data-review-draft]").length === 1);
       await addDraft(page, "old", 1, "Keep the previous behavior covered by a regression test.");
       await addDraft(page, "new", 2, "Preserve the reading place when switching commits.");
-      if (phone) {
-        expect(await page.locator('button[data-review-view="comments"]').textContent()).toContain("3");
-        await page.locator('button[data-review-view="comments"]').click();
-      }
+      const opener = page.locator("[data-review-open-feedback]");
+      expect(await opener.textContent()).toContain("3");
+      if (phone) await opener.click();
+      else await opener.press("Enter");
+      await waitForReviewDialog(page);
       await page.waitForFunction(() => document.querySelectorAll("[data-review-draft]").length === 3);
       expect(await page.locator("[data-review-pending]").textContent()).toContain("3");
       await page.locator("[data-review-pending]").scrollIntoViewIfNeeded();
@@ -78,12 +89,7 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await captureLayout(page, `review-verdict-tray-${label}.png`);
       const primary = page.getByRole("button", { name: "Approve" });
       expect(await primary.isEnabled()).toBe(true);
-      if (phone) {
-        await page.locator("[data-task-comment-bar]").getByRole("button", { name: "More review actions" }).click();
-        await page.getByRole("menuitem", { name: "Request changes" }).click();
-      } else {
-        await page.locator('[data-review-verdict="request_changes"]').click();
-      }
+      await page.locator('[data-review-verdict="request_changes"]').click();
       const confirmation = page.locator("#confirm-scrim");
       await confirmation.locator("[data-confirm-ok]").waitFor({ state: "visible" });
       await page.evaluate(() => Promise.all(document.querySelector("#confirm-scrim").getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => {}))));
@@ -93,12 +99,12 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
       await captureLayout(page, `review-verdict-confirm-${label}.png`);
       await confirmation.locator("[data-confirm-ok]").click();
       await page.waitForFunction(() => window.__reviewCommentCalls.length === 4);
-      await page.waitForFunction(() => document.querySelector('#comment-posted-4 [data-verdict="request_changes"]'));
+      await page.waitForFunction(() => document.querySelector('[data-review-opinion="posted-4"] [data-verdict="request_changes"]'));
       const calls = await page.evaluate(() => window.__reviewCommentCalls);
       expect(calls.slice(0, 3).every((params) => params.anchor?.snapshot_id === "revision-2")).toBe(true);
       expect(calls[3].opinion).toEqual({ snapshot_id: "revision-2", verdict: "request_changes" });
       expect(calls[3].body).toContain("[[#970:r2:");
-      if (phone) await page.locator('button[data-review-view="comments"]').click();
+      await page.locator('button[data-review-view="comments"]').click();
       await page.locator("#comment-posted-4").scrollIntoViewIfNeeded();
       expect(await page.locator("#comment-posted-4 a.md-ref").count()).toBe(4);
       await assertNoOverflow(page);
@@ -117,22 +123,23 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
 it("fits Reject and its required reason confirmation at 390px", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mountVerdictReviewTask(page, basePath);
+    page.setDefaultTimeout(8_000);
     const reject = page.locator('[data-review-verdict="reject"]');
-    await page.locator('[data-task-comment-review] .caret').waitFor();
-    expect(await reject.isVisible()).toBe(false);
-    const buttons = await page.locator('[data-task-comment-review] :is(.btn, .caret)').evaluateAll((rows) => rows.map((row) => {
+    await reject.scrollIntoViewIfNeeded();
+    expect(await reject.isVisible()).toBe(true);
+    expect(await page.locator("[data-task-comment-bar] [data-review-verdict]").count()).toBe(0);
+    const buttons = await page.locator('[data-review-decision] [data-review-verdict]').evaluateAll((rows) => rows.map((row) => {
       const rect = row.getBoundingClientRect();
       return { left: rect.left, right: rect.right, height: rect.height, bottom: rect.bottom, viewport: innerWidth };
     }));
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(3);
     for (const button of buttons) {
       expect(button.left).toBeGreaterThanOrEqual(0);
       expect(button.right).toBeLessThanOrEqual(button.viewport);
       expect(button.height).toBeGreaterThanOrEqual(44);
     }
     await assertNoOverflow(page);
-    await page.locator("[data-task-comment-bar]").getByRole("button", { name: "More review actions" }).click();
-    await page.getByRole("menuitem", { name: "Reject" }).click();
+    await reject.click();
     const modal = page.locator('#confirm-scrim');
     await modal.locator('[data-review-reject-reason]').waitFor({ state: 'visible' });
     expect(await modal.locator('[data-confirm-ok]').isDisabled()).toBe(true);
@@ -155,55 +162,52 @@ it("fits Reject and its required reason confirmation at 390px", async () => {
   }, { width: 390, height: 900 });
 }, 90_000);
 
-it("keeps the phone verdict menu open and mounted through pointer presses and a cache repaint", async () => {
+it("keeps the phone review dialog open and mounted through pointer presses and a cache repaint", async () => {
   await session.withPage(async ({ page, basePath }) => {
     page.setDefaultTimeout(5_000);
     await mountVerdictReviewTask(page, basePath);
     const bar = page.locator("[data-task-comment-bar]");
-    const opener = bar.getByRole("button", { name: "More review actions" });
-    const menu = page.getByRole("menu", { name: "More review actions" });
-    await opener.waitFor();
-    await page.locator("#task-pane").evaluate((pane) => { pane.scrollTop = 0; });
-    await opener.click();
-    const bounds = await bar.boundingBox();
-    const pane = await page.locator("#task-pane").boundingBox();
-    // The 50px composer row (#261), the verdict row above it and 4px below.
-    expect(bounds.height).toBeLessThanOrEqual(104);
-    expect(bounds.y + bounds.height).toBeCloseTo(pane.y + pane.height, 0);
-    const choices = menu.getByRole("menuitem");
-    expect(await choices.allTextContents()).toEqual(["Reject", "Request changes"]);
+    const opener = page.locator("[data-review-open-feedback]");
+    const dialog = page.getByRole("dialog", { name: "Review changes" });
+    expect((await bar.boundingBox()).height).toBeLessThanOrEqual(76);
+    await page.locator('[data-review-view="changes"]').click();
+    await opener.press("Enter");
+    await waitForReviewDialog(page);
+    const choices = dialog.locator("[data-review-verdict]");
+    expect(await choices.allTextContents()).toEqual(["Reject", "Request changes", "Approve"]);
     await opener.evaluate((node) => { window.__verdictOpener = node; });
-    await menu.evaluate((node) => { window.__verdictMenu = node; });
+    await dialog.evaluate((node) => { window.__verdictDialog = node; });
     await choices.first().evaluate((node) => { window.__verdictChoice = node; });
 
     await page.evaluate(async () => {
       const { tasks } = window.__layoutModules;
       const scope = ["review-layout", "p1", "task-1"];
       const held = await tasks.readTaskRecord(...scope);
-      held.timeline.push({ type: "comment", id: "verdict-cache-repaint", body: "The cache updated while the menu was open.",
+      held.timeline.push({ type: "comment", id: "verdict-cache-repaint", body: "The cache updated while the dialog was open.",
         author: { kind: "user" }, created_at: new Date().toISOString() });
       await tasks.writeTaskRecord(...scope, held);
     });
     await page.locator("#comment-verdict-cache-repaint").waitFor({ state: "attached" });
-    expect(await opener.getAttribute("aria-expanded")).toBe("true");
+    expect(await dialog.isVisible()).toBe(true);
     expect(await opener.evaluate((node) => node === window.__verdictOpener)).toBe(true);
-    expect(await menu.evaluate((node) => node === window.__verdictMenu)).toBe(true);
+    expect(await dialog.evaluate((node) => node === window.__verdictDialog)).toBe(true);
     expect(await choices.first().evaluate((node) => node === window.__verdictChoice)).toBe(true);
-    const button = await opener.boundingBox();
-    const popup = await menu.boundingBox();
-    expect(popup.y + popup.height).toBeLessThanOrEqual(button.y);
-    await captureLayout(page, "task-floating-bar-390-review-menu.png");
+    const popup = await dialog.boundingBox();
+    expect(popup.y).toBeGreaterThanOrEqual(0);
+    expect(popup.y + popup.height).toBeLessThanOrEqual(844);
+    await captureLayout(page, "task-review-dialog-390.png");
 
     const choice = choices.first();
-    await opener.press("ArrowDown");
-    await page.waitForFunction(() => document.activeElement === window.__verdictChoice);
+    expect(await dialog.locator("[data-review-dialog-close]").evaluate(el => el === document.activeElement)).toBe(true);
+    await page.keyboard.press("Shift+Tab");
+    expect(await choices.last().evaluate((node) => node === document.activeElement)).toBe(true);
     await page.keyboard.press("Escape");
-    await menu.waitFor({ state: "hidden" });
+    await dialog.waitFor({ state: "hidden" });
     expect(await opener.evaluate((node) => node === document.activeElement)).toBe(true);
 
     await opener.click();
-    await menu.waitFor();
-    await menu.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+    await waitForReviewDialog(page);
+    await dialog.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
     const row = await choice.boundingBox();
     const point = { x: row.x + row.width / 2, y: row.y + row.height / 2 };
     const underPointer = () => choice.evaluate((node, { x, y }) => node.contains(document.elementFromPoint(x, y)), point);
@@ -211,7 +215,7 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     await page.mouse.move(point.x, point.y);
     await page.mouse.down();
     try {
-      expect(await opener.getAttribute("aria-expanded")).toBe("true");
+      expect(await dialog.isVisible()).toBe(true);
       expect(await underPointer()).toBe(true);
     } finally {
       await page.mouse.up();
@@ -220,7 +224,7 @@ it("keeps the phone verdict menu open and mounted through pointer presses and a 
     await page.locator("#confirm-scrim [data-confirm-cancel]").click();
     await page.locator("#confirm-scrim").waitFor({ state: "detached" });
 
-    await bar.getByRole("button", { name: "Approve" }).click();
+    await dialog.getByRole("button", { name: "Approve" }).click();
     await page.locator("#confirm-scrim [data-confirm-ok]").click();
     await page.waitForFunction(() => window.__reviewCommentCalls.length === 1);
     expect(await page.evaluate(() => window.__reviewCommentCalls[0].opinion)).toEqual({
@@ -246,16 +250,17 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
     await session.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(10_000);
       await mountVerdictReviewTask(page, basePath, { savedDraft: refusedReview() });
-      if (width <= 640) await page.locator('button[data-review-view="comments"]').click();
+      await page.locator('[data-review-open-drafts]').click();
+      await waitForReviewDialog(page);
       const retry = page.locator("[data-review-retry]");
       await retry.waitFor({ state: "visible" });
       await retry.scrollIntoViewIfNeeded();
-      expect(await page.locator("#task-pane").textContent()).not.toContain("durable acceptance");
+      expect(await page.locator(".task-review-dialog").textContent()).not.toContain("durable acceptance");
       expect(await page.evaluate(() => window.__reviewCommentCalls)).toEqual([]);
       await assertNoOverflow(page);
       await captureLayout(page, `review-refused-${label}.png`);
       await retry.click();
-      await page.locator('#comment-posted-2 [data-verdict="request_changes"]').waitFor({ state: "attached" });
+      await page.locator('[data-review-opinion="posted-2"] [data-verdict="request_changes"]').waitFor({ state: "attached" });
       await retry.waitFor({ state: "hidden" });
       // The posted verdict shows before the saved draft is cleared.
       await page.locator("[data-review-draft]").waitFor({ state: "detached" });
@@ -268,3 +273,37 @@ for (const { label, width } of [{ label: "desktop", width: 1440 }, { label: "pho
     }, { width, height: 900 });
   }, 60_000);
 }
+
+it("shows the latest approval and opens the merge plan without submitting it", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(10_000);
+    await mountVerdictReviewTask(page, basePath, { reviewSupport: { merge: true }, bindings: [
+      { directory_id: "dir-api", base_branch_ref: "refs/heads/main", source_repository: "/sources/api" },
+    ] });
+    await page.evaluate(async () => {
+      const { reviews, local } = window.__layoutModules;
+      const scope = { deviceId: "review-layout", projectId: "p1", taskId: "task-1" };
+      const held = (await local.readCached(reviews.reviewAddress(scope))).value;
+      const review = held.review;
+      const directory = review.snapshots.at(-1).directories[0];
+      window.__reviewFixtureRpc = (method) => {
+        if (method === "tasks.review.merge") window.__mergeSubmitted = true;
+      };
+      await reviews.writeReviewReply(scope, {
+        review: { ...review, version: review.version + 1, pull_request: { ...review.pull_request, status: "approved" } },
+        sync: [{ directory_id: directory.id, received_head: directory.head, target_head: "b".repeat(40), health: "current" }],
+      }, held.read_order + 1);
+    });
+    const decision = page.locator('[data-review-decision][data-review-disposition="approved"]');
+    await decision.waitFor();
+    expect(await decision.textContent()).toContain("Approved");
+    await decision.locator("[data-pr-merge-sheet] summary").press("Enter");
+    const submit = decision.locator("[data-pr-merge-submit]");
+    await submit.waitFor();
+    await expect.poll(() => submit.isEnabled()).toBe(true);
+    expect(await page.evaluate(() => window.__mergeSubmitted)).toBeUndefined();
+    await submit.scrollIntoViewIfNeeded();
+    await assertNoOverflow(page);
+    await captureLayout(page, "task-review-approved-merge.png");
+  }, { width: 390, height: 844 });
+}, 45_000);

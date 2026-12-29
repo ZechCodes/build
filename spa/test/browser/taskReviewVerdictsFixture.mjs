@@ -121,5 +121,5 @@ export async function mountVerdictReviewTask(page, basePath, { directoryRail = f
   }, { saved: { ...saved, ...(bindings && { bindings }) }, detail, commit, path, reviewSupport, greeting: hello.result, savedDraft });
   await page.waitForSelector(".review-task-template");
   await page.waitForSelector(`[data-review-commit="${commit}"]`, { state: "attached" });
-  await page.waitForSelector(`[data-review-path="${path}"]`);
+  await page.waitForSelector(`[data-review-path="${path}"]`, { state: "attached" });
 }

@@ -60,3 +60,18 @@ it("reweights saved timeline opinions when the deciding reviewer changes", () =>
   expect(rendered("b").find((row) => row.name === "a").html).toContain("Advisory");
   expect(rendered("b").find((row) => row.name === "b").html).not.toContain("Advisory");
 });
+
+it("shows publication and verdict events even when a revision has no comments", () => {
+  const reviewSnapshots = snapshots.map((snapshot, i) => ({ ...snapshot, created_at: `2026-11-0${i + 1}`, author: { kind: "user" } }));
+  const review = { mode: "pull_request", snapshots: reviewSnapshots, pull_request: { status: "merged" },
+    completion: { completed_at: "2026-11-04", actor: { kind: "user" } } };
+  const rows = [{ ...opinion("first", { kind: "user" }), at: "2026-11-01T04:00:00Z" },
+    { key: "reply", type: "comment", actor: { kind: "user" }, body: "Later reply", replyTo: "first", at: "2026-11-03" }];
+  const parts = timelineParts(rows, { ...context, review, reviewSnapshots }).rows;
+  expect(parts.map(part => part.name)).toEqual(["publication:r1", "opinion:first", "first", "publication:r2", "reply", "completion"]);
+  expect(parts[1].html).toContain("Approved");
+  expect(parts[1].html).toContain("Revision 1");
+  expect(parts[4].html).toContain("Revision 1");
+  expect(parts[5].html).toContain("merged");
+  expect(timelineHtml([], { ...context, review, reviewSnapshots })).toContain("Revision 2");
+});

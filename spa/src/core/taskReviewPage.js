@@ -1,5 +1,7 @@
 import { isFinished } from "./trackerModel.js";
 import "../styles/taskReview.css";
+import { mountReviewDecision } from "./taskReviewDecision.js";
+import { REVIEW_TASK_FRAME, mountReviewLayout } from "./taskReviewLayout.js";
 import { readCached, subscribeCache } from "./localCache.js";
 import { reviewSupportAddress, readReviewSupport, reviewSupportFor, NO_REVIEW_SUPPORT } from "./taskReviewSupport.js";
 import { createTaskReviewRepository, reviewAddress } from "./taskReviewCache.js";
@@ -32,6 +34,18 @@ function postedBatchAnchors(rows, snapshotId) {
   return own.slice(lastVerdict + 1).filter((row) => row.anchor?.snapshot_id === snapshotId).map((row) => row.anchor);
 }
 
+function initialSelection(options, dedicated) {
+  const selection = options.reviewRoute || (dedicated ? { view: "comments" } : {});
+  return options.initialView ? { ...selection, view: options.initialView } : selection;
+}
+
+function standaloneHosts(options, node) {
+  return {
+    gitHost: node("git-actions"), verdictHost: node("verdict-host"),
+    feedbackHost: options.feedbackHost || node("feedback-host"),
+  };
+}
+
 /** Saved review content is drawn from cache; the URL owns the reading place. */
 export function mountTaskReviewPage(host, options) {
   if (options.dedicated === false) return mountTaskReviewCreate(host, options);
@@ -40,10 +54,10 @@ export function mountTaskReviewPage(host, options) {
   const repository = createTaskReviewRepository({ ...scope, callRpc, generationOf: options.generationOf });
   let record = null;
   let support = NO_REVIEW_SUPPORT;
-  let selection = options.reviewRoute || {};
-  if (options.initialView) selection = { ...selection, view: options.initialView };
-  // Phone Comments hides the current centre pane while keeping its reader mounted.
-  let contentView = options.reviewRoute?.view === "files" ? "files" : "changes";
+  const dedicated = Boolean(options.taskHeaderOutside);
+  let selection = initialSelection(options, dedicated);
+  // Conversation and Commits hide the centre pane without losing its reader.
+  let contentView = selection.view === "files" ? "files" : "changes";
   let rows = [];
   let commits = null;
   let commitsReader = null;
@@ -69,7 +83,7 @@ export function mountTaskReviewPage(host, options) {
   let retryPending = false;
   let reviewRead = null;
   host.classList.add("task-review");
-  host.innerHTML = FRAME;
+  host.innerHTML = dedicated ? REVIEW_TASK_FRAME : FRAME;
   const node = (part) => host.querySelector(`[data-review-${part}]`);
   const review = () => record?.review || null;
   const isPr = () => review()?.mode === "pull_request";
@@ -85,9 +99,18 @@ export function mountTaskReviewPage(host, options) {
   const identity = () => ({ ...scope, snapshot: snapshot(), directory: directory() });
   const layout = () => host.closest(".review-task-template") || host;
 
+  const tabs = dedicated && mountReviewLayout(host, { choose: selectReview, setHtml });
+  const decision = dedicated ? mountReviewDecision({
+    decisionHost: layout().querySelector("[data-review-decision]"),
+    feedbackHost: node("feedback-host"), trigger: node("open-feedback"),
+  }) : null;
+  const { gitHost, verdictHost, feedbackHost, feedbackOptions } = decision || standaloneHosts(options, node);
+  const onListing = tabs ? tabs.listing : undefined;
+
   function choose(changes, transition = {}) {
     if (disposed) return;
     selectionGeneration++;
+    if (tabs) tabs.rememberScroll();
     const next = switchReviewSelection(selection, changes, transition);
     const resolved = resolveFileReference(next);
     selection = normalizeSelection(resolved);
@@ -104,6 +127,12 @@ export function mountTaskReviewPage(host, options) {
   function selectReview(changes) {
     leaveReadingLayout();
     choose(changes);
+    if (tabs && !changes.line) tabs.restoreScroll();
+  }
+
+  function selectComparison(changes) {
+    selectReview(tabs ? { ...changes, view: "changes" } : changes);
+    if (!tabs) setSheet(false);
   }
 
   function legacyWorkspaceId() {
@@ -127,7 +156,9 @@ export function mountTaskReviewPage(host, options) {
 
   function paintHead(saved) {
     paintLegacyNotice();
-    setHtml(node("head"), reviewHeadHtml(review(), saved, support, { task: currentTask(), scope, showTitle: !options.taskHeaderOutside, sinceCount: reviewSinceCount(record, reviewBaseline(review(), rows), directory()) }));
+    if (tabs) tabs.update({ review: review(), task: currentTask(), support, dir: directory(), saved, scope,
+      workspaces: workspaces(), selection, commits, rows, baseline: baseline() });
+    else setHtml(node("head"), reviewHeadHtml(review(), saved, support, { task: currentTask(), scope, showTitle: !options.taskHeaderOutside, sinceCount: reviewSinceCount(record, reviewBaseline(review(), rows), directory()) }));
     const select = host.querySelector('[data-review-snapshot]');
     if (select) select.onchange = () => {
       const target = review().snapshots.find((row) => row.id === select.value);
@@ -190,8 +221,8 @@ export function mountTaskReviewPage(host, options) {
     gitActionsKey = key;
     gitActions?.dispose();
     gitActions = null;
-    node("git-actions").innerHTML = "";
-    if (saved) gitActions = mountTaskReviewActions(node("git-actions"), {
+    gitHost.innerHTML = "";
+    if (saved) gitActions = mountTaskReviewActions(gitHost, {
       ...scope, snapshot: saved, review: review(), record, repository, support, onTaskChanged: options.onTaskChanged, keepReadingPlace: options.keepReadingPlace,
     });
   }
@@ -206,10 +237,10 @@ export function mountTaskReviewPage(host, options) {
     feedbackKey = key;
     feedback?.dispose();
     feedback = null;
-    const target = options.feedbackHost || node("feedback-host");
+    const target = feedbackHost;
     target.innerHTML = "";
     if (key) feedback = mountTaskReviewFeedback(target, {
-      ...scope, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost: node("verdict-host"), feed: options.feed, projectKey: options.projectKey,
+      ...scope, ...feedbackOptions, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost, feed: options.feed, projectKey: options.projectKey,
       keepReadingPlace: options.keepReadingPlace, allowComments: () => !isTerminal(), onTerminal: options.onTaskChanged,
       onSent: async () => { await repository.refresh(); await options.onTaskChanged?.(); },
       latestSnapshotId: () => review()?.snapshots.at(-1)?.id,
@@ -240,17 +271,17 @@ export function mountTaskReviewPage(host, options) {
     if (saved?.directories.length < 2) template.content.querySelector(".workspace-dirtabs")?.remove();
     setHtml(node("directories"), template.innerHTML);
     const row = node("directories").querySelector('[role="tablist"]');
-    if (row) wireDirectoryTabs(row, (id) => selectReview({ directoryId: id, view: null, path: "", side: null, line: null }));
+    if (row) wireDirectoryTabs(row, (id) => selectReview({ directoryId: id, view: selection.view === "commits" ? "commits" : null, path: "", side: null, line: null }));
   }
 
   function paintRail() {
     if (disposed) return;
     setHtml(node("rail"), reviewRailHtml({ support, selection, commits, baseline: baseline() }));
     node("rail").querySelectorAll('[data-review-range]').forEach((button) => {
-      button.onclick = () => { selectReview({ mode: button.dataset.reviewRange }); setSheet(false); };
+      button.onclick = () => selectComparison({ mode: button.dataset.reviewRange });
     });
     node("rail").querySelectorAll('[data-review-commit]').forEach((button) => {
-      button.onclick = () => { selectReview({ mode: "commit", commit: button.dataset.reviewCommit }); setSheet(false); };
+      button.onclick = () => selectComparison({ mode: "commit", commit: button.dataset.reviewCommit });
     });
     const more = node("rail").querySelector('[data-review-more-commits]');
     if (more) more.onclick = () => void commitsReader?.more();
@@ -299,7 +330,7 @@ export function mountTaskReviewPage(host, options) {
       return;
     }
     const params = { ...identity(), workspaceId: review().workspace_id, keepReadingPlace: options.keepReadingPlace, callRpc,
-      path: selection.path || "", anchor: selection.anchor, comparison: comparison(), comments: rows, identities: taskIdentities(), autoOpen: true, reviewSupport: support, reviewAssignee: currentTask().assignee,
+      path: selection.path || "", anchor: selection.anchor, comparison: comparison(), comments: rows, identities: taskIdentities(), onListing, reviewSupport: support, reviewAssignee: currentTask().assignee,
       onOpenFile: openFiles,
       ...commentCallbacks(), priorRevision: baseline()?.number,
       onBeforePaint: () => feedback?.captureComposerFocus(),
@@ -320,15 +351,17 @@ export function mountTaskReviewPage(host, options) {
     else queueMicrotask(() => feedback?.placeComposer());
   }
 
+  const canMountPane = () => !commitPending && !selection.fileRef;
   function paintPane(saved, dir, view) {
     const key = JSON.stringify([saved?.id, dir?.id, view, support.diff, canCompose(), commitPending, comparison(), support.reject, currentTask().assignee]);
     if (key !== paneKey) {
+      if (view === "changes") onListing?.(null);
       paneKey = key;
       panePlace = "";
       pane?.dispose();
       pane = null;
       node("content").innerHTML = "";
-      if (!commitPending && !selection.fileRef) mountPane(saved, dir, view);
+      if (canMountPane()) mountPane(saved, dir, view);
       // Each pane restores the supplied path/anchor during its own cache read.
       // Starting a second open here can outlive a subsequent tree selection.
       panePlace = JSON.stringify([selection.path, selection.anchor]);
@@ -392,20 +425,29 @@ export function mountTaskReviewPage(host, options) {
     const saved = snapshot();
     const dir = directory();
     const view = selection.view || "changes";
-    if (view !== "comments") contentView = view;
+    if (view === "files" || view === "changes") contentView = view;
     layout().dataset.reviewView = view;
+    paintCommits(saved, dir);
     paintHead(saved);
     paintControls(saved);
     paintGitActions(saved);
     node("more").hidden = !review();
     paintFeedback(saved);
+    decision?.update({ review: review(), record, snapshot: saved, task: currentTask(), support, terminal: isTerminal() });
     paintDirectories(saved, dir);
-    paintCommits(saved, dir);
     resolveCommitReference();
     paintRail();
-    host.querySelectorAll('[data-review-view]').forEach((button) => {
-      button.setAttribute("aria-pressed", String(button.dataset.reviewView === view));
-      button.onclick = () => selectReview({ view: button.dataset.reviewView });
+    host.querySelectorAll('button[data-review-view]').forEach((button) => {
+      const target = button.dataset.reviewView;
+      if (button.closest(".task-review-views")) {
+        const active = dedicated && view === "files" ? "changes" : view;
+        button.setAttribute("aria-pressed", String(active === target));
+      }
+      button.onclick = () => {
+        const next = dedicated && target === "changes" && dir?.status === "not_git" ? "files" : target;
+        if (next === view && dedicated && !layout().classList.contains("task-review-reading")) return;
+        selectReview({ view: next });
+      };
     });
     paintPane(saved, dir, contentView);
     paintNotices(saved);
@@ -448,7 +490,7 @@ export function mountTaskReviewPage(host, options) {
     setHtml(newer, latest ? `Revision ${latest.number} is ready${countText}${canOpen ? ' · <button type="button" class="btn" data-review-new-revision>View what changed</button>' : ""}` : "");
     const jump = newer.querySelector('[data-review-new-revision]');
     if (jump) jump.onclick = () => selectReview({ snapshotId: latest.id, revision: latest.number,
-      mode: support.since && reviewComparisonBaseline(review(), rows, latest) ? "since" : "all", commit: null });
+      view: "changes", mode: support.since && reviewComparisonBaseline(review(), rows, latest) ? "since" : "all", commit: null });
   }
 
   function newRevisionCount(latest) {
@@ -488,8 +530,9 @@ export function mountTaskReviewPage(host, options) {
   const unwatchRecord = subscribeCache(reviewAddress(scope), () => void readForPaint());
   const unwatchTask = subscribeCache(taskAddress(deviceId, projectId, taskId), () => void readForPaint());
   const unwatchSupport = subscribeCache(reviewSupportAddress(deviceId), () => void readForPaint().then(restartReviewRead));
-  host.querySelector('[data-review-commits-close]').onclick = () => setSheet(false);
-  const onKey = (event) => { if (event.key === "Escape") setSheet(false); };
+  const sheetClose = node("commits-close");
+  if (sheetClose) sheetClose.onclick = () => setSheet(false);
+  const onKey = (event) => { if (event.key === "Escape" && sheetClose) setSheet(false); };
   host.addEventListener("keydown", onKey);
   const stopReviewLinks = installReviewLinkNavigation(scope, (target) => {
     notice = "";
@@ -514,6 +557,9 @@ export function mountTaskReviewPage(host, options) {
     ready,
     whenPainted: () => cachePaint,
     feedMoved: paint,
+    showConversation() {
+      if (dedicated && selection.view !== "comments") selectReview({ view: "comments" });
+    },
     // Reconnect refreshes comparison failures/latest rails through the shared
     // cache service. A task invalidation only needs fresh review metadata.
     refresh() { void repository.refresh(); },
@@ -544,6 +590,8 @@ export function mountTaskReviewPage(host, options) {
       selectionGeneration++;
       reviewRead?.dispose();
       feedback?.dispose();
+      decision?.dispose();
+      if (tabs) tabs.dispose();
       unwatchRecord(); unwatchSupport(); unwatchTask();
       host.removeEventListener("keydown", onKey);
       stopReviewLinks();

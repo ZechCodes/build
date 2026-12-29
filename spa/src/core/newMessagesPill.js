@@ -19,7 +19,12 @@ export function mountNewMessagesPill(scroller, { toolbar, scrollEnd, unreadBelow
     const atEnd = scrollEnd() - scroller.scrollTop <= 1;
     const hidden = !observedContent?.getClientRects().length || (atEnd && !count);
     const label = count ? `Jump to unread (${count})` : "Jump to bottom";
-    if (button.textContent !== label) button.textContent = label;
+    if (button.textContent !== label) {
+      button.textContent = label;
+      button.title = label;
+      if (count) button.dataset.unread = String(count);
+      else delete button.dataset.unread;
+    }
     if (dock.hidden !== hidden) dock.hidden = hidden;
   }
 

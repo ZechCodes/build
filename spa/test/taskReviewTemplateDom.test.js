@@ -99,6 +99,26 @@ describe("cached review task template", () => {
     expect(host.querySelector(".task-rail")).toBeNull();
   });
 
+  it("opens on Conversation and keeps the timeline mounted across counted tabs", async () => {
+    await seed({ summary: true });
+    const navigate = mount();
+    const tab = name => host.querySelector(`button[data-review-view="${name}"]`);
+    await painted(holds(() => expect(host.querySelector("[data-review-commit]")).toBeTruthy()), host);
+    const entry = host.querySelector("#comment-anchored-comment");
+    expect(tab("comments").getAttribute("aria-pressed")).toBe("true");
+    expect(tab("comments").textContent).toContain("Conversation");
+    expect(tab("commits").textContent).toContain("Commits");
+    expect(tab("changes").textContent).toContain("Files changed");
+    expect(host.querySelector("[data-task-comment-review]")).toBeNull();
+    tab("commits").click();
+    expect(navigate.mock.lastCall[0].review.view).toBe("commits");
+    host.querySelector("[data-review-commit]").click();
+    expect(tab("changes").getAttribute("aria-pressed")).toBe("true");
+    expect(navigate.mock.lastCall[0].review).toMatchObject({ mode: "commit", commit });
+    tab("comments").click();
+    expect(host.querySelector("#comment-anchored-comment")).toBe(entry);
+  });
+
   it("keeps an ordinary task's body and composer when no review is cached", async () => {
     await seed({ review: false });
     mount();
@@ -176,10 +196,10 @@ describe("cached review task template", () => {
     host.querySelector('[data-review-view="comments"]').click();
     host.querySelector('[data-review-reply]').click();
     await painted((root) => root.querySelector('.review-task-template[data-review-view="changes"]'), host);
-    const reply = () => host.querySelector("[data-review-inline-composer] textarea");
+    const reply = () => document.querySelector("[data-review-inline-composer] textarea");
     await announced((listener) => {
-      host.addEventListener("focusin", listener);
-      return () => host.removeEventListener("focusin", listener);
+      document.addEventListener("focusin", listener);
+      return () => document.removeEventListener("focusin", listener);
     }, () => document.activeElement === reply());
     expect(host.querySelector(".review-task-template").dataset.reviewView).toBe("changes");
     expect(document.activeElement).toBe(reply());
@@ -217,19 +237,13 @@ describe("cached review task template", () => {
     expect(mark.mock.calls[0][0].review.line).toBe(2);
   });
 
-  it("updates inline threads after timeline writes without remounting the open diff", async ({ onTestFinished }) => {
+  it("updates inline threads after timeline writes without remounting the open diff", async () => {
     await seed({ summary: true });
-    // The first source row can appear during the patch read. Capture the
-    // settled section, once the initial selection scrolls it into view.
-    const opened = vi.fn();
-    const previous = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function () {
-      if (this.matches(".task-review-file")) opened(this);
-    };
-    onTestFinished(() => { Element.prototype.scrollIntoView = previous; });
     mount();
-    await called(opened);
-    const section = opened.mock.calls[0][0];
+    await painted((root) => root.querySelector('[data-review-commit]'), host);
+    host.querySelector('[data-review-view="changes"]').click();
+    await painted((root) => root.querySelector('.task-review-file tr[data-new-line]'), host);
+    const section = host.querySelector('.task-review-file');
     const source = section.querySelector('tr[data-new-line]');
     expect(source).not.toBeNull();
     const scroll = section.querySelector('.task-review-diff-scroll');

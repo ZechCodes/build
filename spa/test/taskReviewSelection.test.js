@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reviewAnchorSelection, routeReviewSelection, selectionForReview, switchReviewSelection } from "../src/core/taskReviewSelection.js";
+import { reviewRoutePath, reviewRouteQuery, reviewAnchorSelection, routeReviewSelection, selectionForReview, switchReviewSelection } from "../src/core/taskReviewSelection.js";
 
 const commit = "a".repeat(40);
 const directory = { id: "dir", is_git: true };
@@ -10,6 +10,12 @@ const review = { snapshots: [
 const anchor = { snapshot_id: "one", directory_id: "dir", path: "src/a.js", side: "new", line: 42, commit };
 
 describe("review URL selections", () => {
+  it("keeps the commits tab independent of a selected comparison", () => {
+    const route = { revision: 2, mode: "since", view: "commits" };
+    expect(reviewRouteQuery("view=commits")).toEqual({ view: "commits" });
+    expect(reviewRoutePath(selectionForReview(review, route))).toBe("/review/r2/since/dir?view=commits");
+  });
+
   it("restores a URL selection without reading any connection or local UI state", () => {
     const url = { revision: 1, mode: "commit", commit, directoryId: "dir", path: "src/a.js", side: "old", line: 3, view: "files" };
     const selection = selectionForReview(review, url);

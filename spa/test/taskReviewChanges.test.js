@@ -48,7 +48,6 @@ describe("snapshot Changes", () => {
     const callRpc = vi.fn(async (_method, params) => params.paths ? { ...list, patch } : list);
     const pane = mountTaskReviewChanges(host, { deviceId: "dev", projectId: "project", taskId: "task", snapshot, directory, callRpc, onOpenFile, onComment });
     await waitForFile(host);
-    host.querySelector("[data-review-expand]").click();
     await vi.waitFor(() => expect(host.querySelector('[data-review-comment][data-side="new"]')).not.toBeNull());
     host.querySelector('[data-review-comment][data-side="new"]').click();
     expect(onComment).toHaveBeenCalledWith({ snapshot_id: "snap-1", directory_id: "repo-a", path: "src/a.js", side: "new", line: 1 });
@@ -67,7 +66,6 @@ describe("snapshot Changes", () => {
     const callRpc = vi.fn((_method, params) => params.paths ? pending : Promise.resolve({ ...list, files_truncated: true }));
     const pane = mountTaskReviewChanges(host, { deviceId: "dev", projectId: "project", taskId: "task", snapshot, directory, callRpc });
     await vi.waitFor(() => expect(host.textContent).toContain("first 1,000 changed files"));
-    host.querySelector("[data-review-expand]").click();
     // Join the patch consumer so the negative cache checks run after it finishes.
     const reading = pane.reveal({ path: "src/a.js", side: "new", line: 1 });
     await vi.waitFor(() => expect(callRpc).toHaveBeenCalledWith("tasks.review.diff", expect.objectContaining({ paths: ["src/a.js"] })));
@@ -93,7 +91,6 @@ describe("snapshot Changes", () => {
     });
     const pane = mountTaskReviewChanges(host, { deviceId: "dev", projectId: "project", taskId: "task", snapshot, directory, callRpc });
     await waitForFile(host);
-    host.querySelector("[data-review-expand]").click();
     await vi.waitFor(() => expect(host.querySelector("[data-review-more]")?.textContent).toContain(`${first.length} of ${patch.length}`));
     const address = { deviceId: "dev", entityId: "project", kind: "task-review-patch", sub: JSON.stringify(["task", "snap-1", "repo-a", "src/a.js", "old..new"]) };
     expect((await readCached(address)).value).toMatchObject({ paged: true, of: "patch-v1" });
@@ -170,7 +167,6 @@ describe("snapshot Changes", () => {
     const callRpc = vi.fn(async (_method, params) => params.paths ? { ...list, patch: "" } : list);
     const pane = mountTaskReviewChanges(host, { deviceId: "dev", projectId: "project", taskId: "task", snapshot, directory, callRpc });
     await waitForFile(host);
-    host.querySelector("[data-review-expand]").click();
     await waitForPatch(host);
     await pane.refresh();
     await vi.waitFor(() => expect(host.textContent).not.toContain("Source unavailable"));
@@ -186,9 +182,12 @@ describe("snapshot Changes", () => {
     const callRpc = vi.fn(async (_method, params) => params.paths ? { ...list, patch } : list);
     const pane = mountTaskReviewChanges(host, { deviceId: "dev", projectId: "project", taskId: "task", snapshot, directory, callRpc });
     await waitForFile(host);
+    await waitForPatch(host);
     const expand = host.querySelector("[data-review-expand]");
     expand.focus();
     expand.click();
+    expect(host.querySelector("[data-review-expand]").ariaExpanded).toBe("false");
+    document.activeElement.click();
     await waitForPatch(host);
     expect(document.activeElement).toBe(host.querySelector('[data-review-path="src/a.js"] [data-review-expand]'));
     const viewed = host.querySelector("[data-review-viewed]");
@@ -212,7 +211,6 @@ describe("snapshot Changes", () => {
     });
     const pane = mountTaskReviewChanges(host, { deviceId: "dev", projectId: "project", taskId: "task", snapshot, directory, callRpc });
     await waitForFile(host);
-    host.querySelector("[data-review-expand]").click();
     await vi.waitFor(() => expect(host.querySelector("[data-review-more]")?.textContent).toContain(`42 of ${patch.length}`));
     const firstMore = host.querySelector("[data-review-more]");
     firstMore.focus();
@@ -269,7 +267,7 @@ describe("selected review comparisons", () => {
     await waitForPatch(host);
     expect(host.querySelector('[aria-label="Changed files"] [data-review-tree-path]')).not.toBeNull();
     expect(host.querySelector('[data-review-tree-path]').getAttribute("aria-level")).toBe("2");
-    expect(host.querySelector('[data-review-tree-directory]').textContent).toBe("src");
+    expect(host.querySelector('[data-review-tree-directory]').textContent.trim()).toBe("src");
     expect(callRpc.mock.calls.every(([, params]) => params.mode === "commit" && params.commit === commit)).toBe(true);
     host.querySelector("[data-review-tree-path]").click();
     expect(onSelectPath).toHaveBeenCalledWith("src/a.js");
@@ -497,4 +495,102 @@ it("does not place an active composer under another commit or directory's matchi
     expect(host.contains(composer)).toBe(false);
     pane.dispose(); host.remove();
   }
+});
+
+describe("Files changed opening policy", () => {
+  const scope = { deviceId: "dev", projectId: "project", taskId: "task", snapshot, directory };
+  const other = "src/b.js";
+  const large = "src/generated.js";
+  const listing = {
+    ...list,
+    files: [...files, { ...files[0], path: other }, { ...files[0], path: large, additions: 500 }],
+    stat: { files_changed: 3, insertions: 502, deletions: 3 },
+  };
+
+  it("expands ordinary files but only reads patches near the viewport, without replacing a neighbouring editor", async () => {
+    const watching = new Set();
+    let show;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback) { show = target => callback([{ target, isIntersecting: true }]); }
+      observe(target) { watching.add(target); }
+      unobserve(target) { watching.delete(target); }
+      disconnect() { watching.clear(); }
+    });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const onListing = vi.fn();
+    const callRpc = vi.fn(async (_method, { paths }) => paths
+      ? { ...listing, patch: patch.replaceAll(files[0].path, paths[0]) } : listing);
+    const pane = mountTaskReviewChanges(host, { ...scope, callRpc, onListing });
+    try {
+      await waitForFile(host);
+      expect(onListing).toHaveBeenCalledWith(listing);
+      expect([...host.querySelectorAll("[data-review-expand]")].map(el => el.ariaExpanded)).toEqual(["true", "true", "false"]);
+      expect(callRpc.mock.calls.some(([, params]) => params.paths)).toBe(false);
+      expect(watching.size).toBe(2);
+      const visibleFile = path => [...watching].find(el => el.closest("[data-review-path]").dataset.reviewPath === path);
+      show(visibleFile(files[0].path));
+      await waitForPatch(host);
+      expect(callRpc.mock.calls.filter(([, params]) => params.paths).map(([, params]) => params.paths)).toEqual([[files[0].path]]);
+      const editor = document.createElement("tr");
+      editor.innerHTML = '<td><textarea>Keep my draft</textarea></td>';
+      pane.placeComposer(editor, { snapshot_id: snapshot.id, directory_id: directory.id, path: files[0].path, side: "new", line: 1 });
+      editor.querySelector("textarea").focus();
+      show(visibleFile(other));
+      await vi.waitFor(() => expect(host.querySelectorAll(".task-review-diff-scroll")).toHaveLength(2));
+      expect(document.activeElement).toBe(editor.querySelector("textarea"));
+      host.querySelector('[data-review-path="src/b.js"] [data-review-expand]').click();
+      expect(host.contains(editor)).toBe(true);
+      expect(await pane.reveal({ path: large, side: "new", line: 1 })).toBe(true);
+      expect(host.querySelector("tr.task-review-anchor").closest("[data-review-path]").dataset.reviewPath).toBe(large);
+    } finally {
+      pane.dispose();
+      vi.unstubAllGlobals();
+    }
+    expect(watching.size).toBe(0);
+  });
+
+  it("folds viewed files across mounts until the content changes or the reader expands one", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const callRpc = vi.fn(async (_method, params) => params.paths ? { ...list, patch } : list);
+    const mount = () => mountTaskReviewChanges(host, { ...scope, callRpc });
+    const expanded = () => host.querySelector("[data-review-expand]").ariaExpanded;
+    const first = mount();
+    await waitForPatch(host);
+    host.querySelector("[data-review-viewed]").click();
+    await watchUiState.mock.results.at(-1).value.flush();
+    expect(expanded()).toBe("false");
+    first.dispose();
+    host.replaceChildren();
+    const second = mount();
+    await waitForFile(host);
+    expect(expanded()).toBe("false");
+    host.querySelector("[data-review-expand]").click();
+    await waitForPatch(host);
+    expect(expanded()).toBe("true");
+    expect(host.querySelector("[data-review-viewed]").ariaPressed).toBe("true");
+    second.dispose();
+    host.replaceChildren();
+    const edited = mountTaskReviewChanges(host, { ...scope, snapshot: { id: "snap-2" },
+      callRpc: async () => ({ ...list, files: [{ ...files[0], content_key: "v2" }], patch }) });
+    await waitForPatch(host);
+    expect(expanded()).toBe("true");
+    edited.dispose();
+  });
+
+  it("shows change totals in the phone tree disclosure and closes it on selection", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const pane = mountTaskReviewChanges(host, { ...scope, callRpc: async () => ({ ...list, patch }) });
+    await waitForFile(host);
+    const toggle = () => host.querySelector("[data-review-tree-toggle]");
+    expect(toggle().textContent).toMatch(/1 file\s*\+1\s*−1/);
+    expect(toggle().ariaExpanded).toBe("false");
+    toggle().click();
+    expect(toggle().ariaExpanded).toBe("true");
+    host.querySelector("[data-review-tree-path]").click();
+    expect(toggle().ariaExpanded).toBe("false");
+    pane.dispose();
+  });
 });

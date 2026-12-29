@@ -149,7 +149,7 @@
   .is-folded .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-fold::after { inset-inline-end:0; }
   .is-folded .alert-panel-notice::after { inset-inline-start:0; }
   .task-chat-scroll:has(+ .alert-panel.is-folded) :is(.task-chat-run, .task-chat-event a) { position:relative; z-index:1; }
-  .agent-observation-host:has(~ .alert-panel.is-folded), .task-comment-bar-actions:has(+ .alert-panel.is-folded) [data-task-comment-review] { z-index:1; }
+  .agent-observation-host:has(~ .alert-panel.is-folded) { z-index:1; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }
 }

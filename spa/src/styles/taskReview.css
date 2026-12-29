@@ -44,14 +44,7 @@
   .task-review-feedback-row { flex-wrap: wrap; }
 }
 
-/* The review and its task timeline share one grid. The task reader still owns
-   timeline rows, read marks and attachment loading. */
-.task-page.review-task-template {
-  max-width:none;
-  grid-template-columns: minmax(140px, 190px) minmax(0, 1fr) minmax(200px, 300px);
-  gap: 16px;
-}
-.review-task-template > .task-page-main, .review-task-template .task-review { display: contents; }
+/* Standalone review embeds, plus controls shared with the task page. */
 .task-review { display: grid; grid-template-columns: minmax(140px, 210px) minmax(0, 1fr); gap: 16px; margin: 0; padding: 0; border: 0; }
 .task-review-header {
   grid-column: 1 / -1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
@@ -63,7 +56,7 @@
 .task-review-title h1 { font-size: 22px; line-height: 1.3; margin: 5px 0 8px; overflow-wrap: anywhere; }
 .task-review-head { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 320px; }
 .task-review-head label { min-width: 0; }
-.task-review-head select { width: 100%; max-width: 350px; height: 36px; font-size: 13px; }
+.task-review-head select { width: 100%; max-width: 350px; }
 .task-review-head .btn { flex: none; align-items: center; justify-content: center; gap: 6px; }
 .task-review-head [data-review-reviewer] { display: inline-flex; }
 .task-review-head svg { width: 16px; height: 16px; }
@@ -91,15 +84,6 @@
 .task-review-navigation { grid-column: 1; grid-row: 2; min-width: 0; }
 .task-review-centre { grid-column: 2; grid-row: 2; min-width: 0; }
 .task-review-standalone-feedback { grid-column: 2; min-width: 0; }
-.task-review-comments { grid-column: 3; grid-row: 2; min-width: 0; border-left: 1px solid var(--line); padding-left: 14px; overflow-wrap: anywhere; }
-.task-review-comments h2, .task-review-navigation h2 { margin: 0 0 12px; font-size: 13px; color: var(--secondary); }
-.task-review-comments .task-timeline { margin-top: 0; }
-.task-review-comments .task-entry { padding-block: 10px; }
-@media (width > 640px) {
-  .task-page:not(.task-review-reading) .task-review-comments .task-entry-head { flex-wrap: wrap; }
-  .task-page:not(.task-review-reading) .task-review-comments .task-comment-author { align-items: flex-start; }
-  .task-page:not(.task-review-reading) .task-review-comments .task-entry-head .task-actor-name { white-space: normal; }
-}
 .task-review-range, .task-review-commit { font: 13px/1.45 var(--sans); display: flex; flex-direction: column; align-items: stretch; width: 100%; text-align: left; border: 0; border-radius: 6px; background: transparent; color: var(--ink); padding: 10px 8px; margin: 2px 0; cursor: pointer; overflow-wrap: anywhere; }
 .task-review-range { font-weight: 600; }
 .task-review-commit { gap: 6px; }
@@ -122,37 +106,29 @@
   .task-review-sheet-close { margin-bottom: 14px; }
 }
 @media (640px < width <= 920px) {
-  .task-page.review-task-template { grid-template-columns: minmax(0, 1fr) minmax(220px, 34%); }
   .task-review { grid-template-columns: minmax(0, 1fr); }
   .task-review-centre, .task-review-standalone-feedback { grid-column: 1; }
-  .task-review-comments { grid-column: 2; }
   .task-review-head { flex-basis: 100%; }
   .task-review-head label { margin-right: auto; }
   [data-review-verdict-host] { margin-left: 0; }
 }
 @media (max-width: 640px) {
-  .task-page.review-task-template, .task-review { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .task-review { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .task-review-header { grid-column: 1; grid-row: 1; gap: 6px; padding-bottom: 8px; }
   .task-review-title h1 { font-size: 19px; }
   .task-review-head { display: contents; }
-  .task-review-head label { flex: 1 0 max(80px, 100% - 216px); }
+  .task-review-head label { flex: 1 0 min(100%, 170px); }
   .task-review-header-facts { flex: 1 0 75%; column-gap: 8px; }
   .task-review-head .task-review-summary { order: 1; padding-inline: 6px; }
-  .task-review-head select { height: 44px; font-size: 12px; padding-left: 6px; --select-arrow-room: 20px; --select-chevron-inset: 6px; }
   .task-review-head selectedcontent span { display: none; }
   .task-review-head .btn, .task-review-more > summary { padding: 0; height: 44px; min-width: 44px; }
   .task-review-more > summary { padding: 11px 8px; }
   .task-review-head [data-review-reviewer] span { display: none; }
   .task-review-head .task-review-phone-commits { padding: 0 8px; }
   .task-review-head .task-review-phone-commits svg { display: none; }
-  /* The floating actions dispatch to the header controls. Standalone reviews still need their header. */
-  .review-task-template:has(~ .task-comment-dock [data-task-comment-review]:not([hidden])) [data-review-verdict-host] { display: none; }
   [data-review-verdict-host] { flex-basis: 100%; order: 2; }
   .task-review-comments-tab { display: inline-flex; }
   .task-review-centre { grid-column: 1; grid-row: 2; }
-  .task-review-comments { display: none; grid-column: 1; grid-row: 3; border-left: 0; padding-left: 0; }
-  [data-review-view="comments"].review-task-template .task-review-comments { display: block; }
-  [data-review-view="comments"].review-task-template [data-review-content] { display: none; }
   .task-review-views .btn { flex: 1; min-height: 44px; padding-inline: 4px; }
 }
 
@@ -169,28 +145,6 @@
 .task-review-create { margin: 24px 0; border-top: 1px solid var(--line); padding-top: 16px; }
 .task-review-create[hidden] { display: none; }
 .task-review-create > header { display: flex; align-items: center; gap: 12px; }
-.task-review-description { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
-.task-review-description > summary { cursor: pointer; color: var(--secondary); }
-/* Shared task header, review controls, description, then the review columns. */
-.review-task-template .task-page-head { grid-column:1 / -1; grid-row:1; }
-.review-task-template .task-page-head:not([data-task-head-scroll]) { position:relative; top:auto; margin:0; background:none; backdrop-filter:none; }
-.review-task-template .task-page-head:not([data-task-head-scroll]) .task-head-content { padding:0; }
-.review-task-template .task-review-header { grid-row:2; }
-.review-task-template .task-review-description { grid-row:3; }
-.review-task-template .task-review-navigation, .review-task-template .task-review-centre, .review-task-template .task-review-comments { grid-row:4; }
-@media (max-width:640px) {
-  .review-task-template .task-review-comments { grid-row:5; }
-}
-
-/* A first review arriving over task history keeps the reader's existing
-   column until they choose a review view. Narrowing that live prose into the
-   desktop comments rail would reflow the line they are reading. */
-.task-page.task-review-reading { grid-template-columns: minmax(0, 1fr); }
-.task-review-reading .task-review-centre { grid-column: 1; }
-.task-review-reading .task-review-comments { display: block; grid-column: 1; grid-row: 5; width: min(100%, var(--task-review-reading-width)); border-left: 0; padding-left: 0; }
-.task-review-reading .task-review-comments .task-entry { padding-block: 0; }
-.task-review-reading .task-review-navigation, .task-review-reading [data-review-content] { display: none; }
-.task-review-reading .task-review-comments-tab, .task-review-reading .task-review-phone-commits { display: inline-flex; }
 @media (max-width: 640px) {
   .task-review-standalone-feedback { grid-column: 1; }
 }

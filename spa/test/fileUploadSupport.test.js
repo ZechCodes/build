@@ -33,16 +33,19 @@ it("refuses older bridges before beginning writes", async () => {
   for (const method of ["fs.uploadBegin", "fs.createDirectory", "fs.createFile"]) await expect(fileUploadRpc(machine)(method, { parent: "", name: "file" })).rejects.toThrow("Update the bridge");
   expect(machine.rpc).not.toHaveBeenCalled();
 });
-it("requires the large upload capability before opening an attachment or a Files upload past 256 MiB", async () => {
+it.each(["3.24.0", "3.84.0"])("requires the large upload capability on %s for attachments over 5 MiB and Files past 256 MiB", async api_version => {
   const machine = context();
-  capabilities = capabilitiesOf({ api_version: "3.24.0", capabilities: ["fs.uploadBegin"] });
+  capabilities = capabilitiesOf({ api_version, capabilities: ["fs.uploadBegin"] });
   const call = fileUploadRpc(machine);
   const attachment = { attachment: { project_id: "p" }, size: 5 * 1024 ** 2 + 1, name: "movie.mov" };
   const large = { parent: "", size: 256 * 1024 ** 2 + 1, name: "big.bin" };
   await expect(call("fs.uploadBegin", attachment)).rejects.toThrow(/5 MB.*Update the bridge/);
   await expect(call("fs.uploadBegin", large)).rejects.toThrow(/256 MB.*Update the bridge/);
   expect(machine.rpc).not.toHaveBeenCalled();
-  capabilities = capabilitiesOf({ api_version: "3.24.0", capabilities: ["fs.uploadBegin", "fs.largeUploads"] });
+  await call("fs.uploadBegin", { ...large, size: 256 * 1024 ** 2 });
+  expect(machine.rpc).toHaveBeenCalledOnce();
+  machine.rpc.mockClear();
+  capabilities = capabilitiesOf({ api_version, capabilities: ["fs.uploadBegin", "fs.largeUploads"] });
   await call("fs.uploadBegin", attachment);
   await call("fs.uploadBegin", large);
   expect(machine.rpc).toHaveBeenCalledTimes(2);
@@ -130,4 +133,14 @@ it("includes a post-greeting pairing hint only on signed uploads", async () => {
   expect(await call.uploadParameters(params)).toEqual(params);
   capabilities.fs.largeUploads = true;
   expect(await call.uploadParameters(params)).toMatchObject({ quota_hint: machine.uploadQuotaHint });
+});
+
+it("supports a legacy 3.84 agent attachment up to 50 MiB without a streaming opt-in", async () => {
+  const { attachmentRange } = await import("../src/core/attachmentRange.js");
+  capabilities = capabilitiesOf({ api_version: "3.84.0", capabilities: ["thread.attachmentChunks", "tasks.attachmentChunks"] });
+  const size = 50 * 1024 ** 2;
+  const read = vi.fn(async () => ({ size, content_b64: btoa("abc") }));
+  await expect(attachmentRange("d", read)).resolves.toMatchObject({ size, legacyRange: true });
+  expect(read).toHaveBeenCalledWith({});
+  await expect(attachmentRange("d", async () => ({ size: size + 1 }))).rejects.toThrow(/Update the bridge/);
 });

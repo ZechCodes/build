@@ -8,8 +8,13 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
     net::{TcpListener, TcpStream},
     task::JoinHandle,
+    time::timeout,
 };
-use tokio_tungstenite::{accept_hdr_async, tungstenite::protocol::Role, WebSocketStream};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::protocol::{frame::coding::CloseCode, Role},
+    WebSocketStream,
+};
 
 use super::super::tests::FixtureUpgrade;
 use super::*;
@@ -260,14 +265,29 @@ async fn an_exact_echo_is_the_barrier_for_app_readiness_and_every_kind_of_input(
 }
 
 #[tokio::test]
-async fn a_setup_timeout_closes_the_provider_without_releasing_media() {
-    let trace = Traces::load().events("setup_before_media");
+async fn a_stalled_offer_closes_the_provider_without_releasing_media() {
+    check_setup_stall(false).await;
+}
+
+#[tokio::test]
+async fn a_stalled_echo_closes_the_provider_without_releasing_media() {
+    check_setup_stall(true).await;
+}
+
+async fn check_setup_stall(send_offer: bool) {
     let mut line = Line::open().await;
-    line.offer(&trace[0], &trace[1]).await;
-    let last = timeout(SETUP_TIMEOUT + LIMIT, line.provider.next())
+    if send_offer {
+        let trace = Traces::load().events("setup_before_media");
+        line.offer(&trace[0], &trace[1]).await;
+    }
+    let close = timeout(SETUP_TIMEOUT + LIMIT, line.provider.next())
         .await
-        .unwrap();
-    assert!(last.is_none_or(|message| message.is_err() || message.unwrap().is_close()));
+        .unwrap()
+        .expect("the provider receives a WebSocket Close")
+        .expect("the connection stays live until the Close frame");
+    assert!(
+        matches!(close, Message::Close(Some(frame)) if frame.code == CloseCode::Error && frame.reason.is_empty())
+    );
     let error = line.app_next("error").await;
     assert_eq!(error["code"], "provider_unavailable");
     timeout(LIMIT, line.task).await.unwrap().unwrap();

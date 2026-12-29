@@ -8,6 +8,13 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
 use tokio_tungstenite::{accept_hdr_async, tungstenite::handshake::server, WebSocketStream};
 
+async fn connect(
+    endpoint: &Endpoint,
+    is_live: impl Fn() -> bool,
+) -> Result<Session, ProviderError> {
+    super::connect(endpoint, is_live, Instant::now() + SETUP_TIMEOUT).await
+}
+
 pub(super) struct FixtureUpgrade<'a> {
     authority: &'a str,
     headers: Vec<(header::HeaderName, &'static str)>,

@@ -9,18 +9,17 @@ use std::{
 };
 
 use futures_util::StreamExt;
-use tokio::time::{sleep_until, timeout, Instant};
+use tokio::time::{sleep_until, timeout_at, Instant};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::api::v1::voice_services::ServiceState;
 
-use super::{connect, Event, Session};
+use super::{connect, Event, Session, SETUP_TIMEOUT};
 use crate::voice::{
     at, page_clock, setup_failure, Abilities, Arrival, ClientFrame, Failure, Flow, Peer,
     ProviderError, Registry, ServerFrame, VoiceSelection, VoiceSocket, BLOCK_SAMPLES,
 };
 
-const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CUTS_WAITING: usize = 24;
 const MAX_RETIRED: usize = 8192;
 
@@ -30,18 +29,19 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
     selection: &VoiceSelection,
 ) -> Result<(), Failure> {
     let started = WallInstant::now();
+    let deadline = Instant::now() + SETUP_TIMEOUT;
     let current = || (peer.is_live)() && selection.ensure_current().is_ok();
     let setup = async {
-        registry
-            .probe_selected(selection, current)
-            .await?
-            .require_ready()?;
-        connect(&selection.endpoint, current).await
+        let readiness = timeout_at(deadline, registry.probe_selected(selection, current))
+            .await
+            .map_err(|_| ProviderError::Unavailable)??;
+        readiness.require_ready()?;
+        connect(&selection.endpoint, current, deadline).await
     };
     let result = tokio::select! {
         biased;
         _ = peer.socket.next() => return Err(Failure::Closed),
-        result = timeout(SETUP_TIMEOUT, setup) => result.unwrap_or(Err(ProviderError::Unavailable)),
+        result = setup => result,
     };
     peer.check()?;
     let mut session = match result {

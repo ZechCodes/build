@@ -1946,6 +1946,8 @@ directly and withholds replacement bindings until it can verify the history.
 It requires a bounded readiness document with major 1, the exact
 `build.voice.service.v1` subprotocol and the exact `session.updated` echo before
 the app sees `session.created`. Speech-only setup selects zero optional features.
+One five-second deadline covers readiness, upgrade and negotiation. A stalled
+offer or echo after upgrade receives a bounded WebSocket Close with code 1011.
 The app gates options per service. Older apps see a Build service as incompatible,
 including when reading a cached list. Ticket, peer and desktop frames retain the
 same Build voice protocol.

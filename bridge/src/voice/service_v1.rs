@@ -36,6 +36,7 @@ const VERSION: u64 = 1;
 const FORMAT: &str = "pcm_s16le_24000_mono";
 const MAX_COUNTER: u64 = (1 << 53) - 1;
 const MAX_MESSAGE_BYTES: usize = 32 * 1024;
+const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_DEADLINE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -60,9 +61,12 @@ pub(super) struct Session {
 pub(super) async fn connect(
     endpoint: &Endpoint,
     is_live: impl Fn() -> bool,
+    deadline: Instant,
 ) -> Result<Session, ProviderError> {
     require_live(&is_live)?;
-    let socket = upgrade(endpoint, &is_live).await?;
+    let socket = timeout_at(deadline, upgrade(endpoint, &is_live))
+        .await
+        .map_err(|_| ProviderError::Unavailable)??;
     let now = Instant::now();
     let mut session = Session {
         socket,
@@ -73,7 +77,12 @@ pub(super) async fn connect(
         closing: Closing::Open,
         pong_deadline: None,
     };
-    if let Err(fault) = session.negotiate(is_live).await {
+    // Keep ownership of the upgraded socket through failure cleanup. A
+    // timeout during the offer or echo needs a WebSocket Close too.
+    let negotiated = timeout_at(deadline, session.negotiate(is_live))
+        .await
+        .unwrap_or(Err(Fault::Provider(ProviderError::Unavailable)));
+    if let Err(fault) = negotiated {
         let error = session.fail(fault);
         session.close().await;
         return Err(error);

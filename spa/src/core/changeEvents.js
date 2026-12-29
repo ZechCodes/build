@@ -135,7 +135,7 @@ const NO_CAPABILITIES = Object.freeze({
   environments: Object.freeze({ list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false }),
   workspaces: Object.freeze({ measureSizes: false, setLocked: false }),
   webhooks: Object.freeze({ v1: false }),
-  alerts: Object.freeze({ v1: false }),
+  alerts: Object.freeze({ v1: false, snooze: false }),
   rift: Object.freeze({ install: false }),
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import rules from "../../fixtures/api/alerts/rules.json";
 import answerFixture from "../../fixtures/api/v1/alerts.answer.json";
 import clearFixture from "../../fixtures/api/v1/alerts.clear.json";
 import * as v1 from "../src/core/bridgeApi/v1/index.js";
@@ -9,10 +10,16 @@ const ids = (alerts) => alerts.map(({ id }) => id);
 
 describe("alerts.v1", () => {
   const greeting = (capabilities, events = ["alerts.changed"]) => ({ api_version: "3.64.0", capabilities, events });
+  it("requires both snooze verbs and the alert event before offering snooze", () => {
+    const names = ["alerts.v1", "alerts.snooze", "alerts.unsnooze"];
+    expect(v1.capabilitiesOf(greeting(names)).alerts.snooze).toBe(true);
+    expect(v1.capabilitiesOf(greeting(names, [])).alerts.snooze).toBe(false);
+    expect(v1.capabilitiesOf(greeting(names.slice(0, 2))).alerts.snooze).toBe(false);
+  });
   it("needs the name and the event that keeps the cache current", () => {
-    expect(v1.capabilitiesOf(greeting(["alerts.v1"])).alerts).toEqual({ v1: true });
-    expect(v1.capabilitiesOf(greeting([])).alerts).toEqual({ v1: false });
-    expect(v1.capabilitiesOf(greeting(["alerts.v1"], [])).alerts).toEqual({ v1: false });
+    expect(v1.capabilitiesOf(greeting(["alerts.v1"])).alerts).toEqual({ v1: true, snooze: false });
+    expect(v1.capabilitiesOf(greeting([])).alerts).toEqual({ v1: false, snooze: false });
+    expect(v1.capabilitiesOf(greeting(["alerts.v1"], [])).alerts).toEqual({ v1: false, snooze: false });
   });
 });
 
@@ -62,6 +69,12 @@ describe("where an alert shows", () => {
     const [, parent] = ask.place.task_ids;
     expect(model.showsInPanel(ask, { kind: "task", taskId: ask.source.task_id })).toBe(true);
     expect(model.showsInPanel(ask, { kind: "task", taskId: parent })).toBe(false);
+  });
+
+  it.each(rules.snoozes)("$case", ({ kind, until, now, attention }) => {
+    const alert = alertOf({ kind, snooze: { until } });
+    const next = alertOf();
+    expect(model.attentionAlerts([alert, next], new Set(), Date.parse(now))).toEqual(attention ? [alert, next] : [next]);
   });
 
   it("asks for attention only when the user holds it and its source is awake", () => {

@@ -12,6 +12,7 @@ It describes the code as it is on main. Per area:
 | --- | --- |
 | anything in `bridge/` | [The bridge](ARCHITECTURE.md#the-bridge), then the subsection for the area |
 | an RPC verb or push event | [RPC and push events](ARCHITECTURE.md#rpc-and-push-events), [Wire versioning and capabilities](ARCHITECTURE.md#wire-versioning-and-capabilities) |
+| alert delivery, panels, inbox counts or snoozes | [Alerts and levels](ARCHITECTURE.md#alerts-and-levels), [Snoozes](ARCHITECTURE.md#snoozes-344), [Alerts and levels in the app](ARCHITECTURE.md#alerts-and-levels-in-the-app), [contract](<planning/v2/Alerts and Levels Contract.md>) and [clock and routing cases](fixtures/api/alerts/rules.json) |
 | harnesses, agents, MCP tools | [Harnesses and the agents' slice](ARCHITECTURE.md#harnesses-and-the-agents-slice), [Messages to agents](ARCHITECTURE.md#messages-to-agents), [MCP tools](ARCHITECTURE.md#mcp-tools) |
 | transport, relay, WebRTC | [System topology](ARCHITECTURE.md#system-topology), [Relay and direct connection](ARCHITECTURE.md#relay-and-direct-connection) |
 | anything in `spa/` | [The SPA](ARCHITECTURE.md#the-spa), and always [Render from cache](ARCHITECTURE.md#render-from-cache) |

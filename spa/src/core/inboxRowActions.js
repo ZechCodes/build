@@ -90,6 +90,9 @@ const AGENT_VERBS = Object.freeze({
   unsnooze: agentVerb(UNSNOOZE_WORDS, "conversation.unsnooze", snoozeOf),
 });
 
+/** The same source action from the alert panel, without an Inbox row mounted. */
+export const unsnoozeRow = (row) => (row.taskId ? TASK_VERBS : AGENT_VERBS).unsnooze.run(row);
+
 const isChat = (row) => row.kind === CHAT_ROW;
 
 /**

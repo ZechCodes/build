@@ -1,5 +1,35 @@
 {
   "notes": "Who holds a new alert, how an ask climbs, what removing an agent does, and when the agent holding an alert is told it lost it (held). surfacing is who gets an alert the agent holding it passes up: above lists the agents over that agent that can be told, and passed the raiser and everyone who passed it up before. surfaced_later is what a change does to an alert agent-2 passed up for agent-3. bridge/src/alert.rs runs the cases that need no store, bridge/src/store/tests/alerts/rules.rs all of them. owner is already resolved: the creator or filer, else the project agent (project-1), else null. above_owner is the owner's owner and so on, ending with the project agent.",
+  "snoozes": [
+    {
+      "case": "an indefinite snooze keeps an open question quiet",
+      "kind": "ask",
+      "until": null,
+      "now": "2026-12-28T12:00:00Z",
+      "attention": false
+    },
+    {
+      "case": "a snoozed update stays quiet just before its deadline",
+      "kind": "update",
+      "until": "2026-12-28T13:00:00Z",
+      "now": "2026-12-28T12:59:59Z",
+      "attention": false
+    },
+    {
+      "case": "a question returns at its deadline",
+      "kind": "ask",
+      "until": "2026-12-28T13:00:00Z",
+      "now": "2026-12-28T13:00:00Z",
+      "attention": true
+    },
+    {
+      "case": "an old deadline no longer silences an update",
+      "kind": "update",
+      "until": "2026-12-28T13:00:00Z",
+      "now": "2026-12-29T13:00:00Z",
+      "attention": true
+    }
+  ],
   "routing": [
     {
       "case": "a thread at messages",

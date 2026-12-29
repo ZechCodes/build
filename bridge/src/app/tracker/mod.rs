@@ -212,8 +212,8 @@ impl AppState {
             .tasks_get(self.tracker_store()?, params)
     }
 
-    /// Mutation replies need the task's facts, but never the app's per-comment
-    /// reader lists. An agent assignment can return the entire timeline.
+    /// Task mutation replies share the timeline with agent callers. Keep the
+    /// device user's reader metadata in app detail reads.
     pub(crate) fn task_write_detail(&self, task_id: &str) -> Result<Value, String> {
         self.task_read_context().whole_task(
             self.tracker_store()?,

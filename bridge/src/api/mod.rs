@@ -122,7 +122,8 @@ use std::collections::BTreeSet;
 /// 3.80.0 adds a page’s file location and published source files (#721).
 /// 3.81.0 adds scoped voice service discovery and bound selection (#2042).
 /// 3.82.0 defines the opt-in dynamic model catalog (#2059).
-pub const API_VERSION: &str = "3.82.0";
+/// 3.84.0 adds snoozing a single alert (#748).
+pub const API_VERSION: &str = "3.84.0";
 
 /// Reserved until an end-to-end dynamic harness is available. This slice
 /// deliberately leaves it out of the greeting and HTTP Opening.
@@ -323,6 +324,8 @@ pub const UNADVERTISED_CAPABILITIES: &[&str] = if v1::alerts::ALERTS_ENABLED {
         v1::alerts::ALERT_METHODS[2],
         v1::alerts::ALERT_METHODS[3],
         v1::alerts::ALERT_METHODS[4],
+        "alerts.snooze",
+        "alerts.unsnooze",
     ]
 };
 

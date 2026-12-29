@@ -351,3 +351,45 @@ fn an_agent_cannot_pass_up_what_it_does_not_hold() {
     assert!(unknown.is_err());
     assert_eq!(owned.scene.open()[0]["holder"]["kind"], "agent");
 }
+
+#[test]
+fn the_user_snooze_stays_private_when_an_alert_moves_to_its_owner() {
+    let owned = Owned::at("messages");
+    owned.posts("Preview ready.", false, Some(AlertDraft::update()));
+    let alert = owned.scene.only();
+    owned
+        .scene
+        .call("alerts.snooze", json!({"alert_id": alert, "until": null}));
+    owned.scene.agent_level("muted");
+
+    let listed = owned
+        .scene
+        .asks_as(
+            &owned.owner,
+            BridgeAction::ListAlerts {
+                held: true,
+                agent_id: None,
+                task_id: None,
+                all: false,
+                cursor: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(listed["alerts"][0]["id"], alert);
+    assert!(listed["alerts"][0].get("snooze").is_none());
+    assert_eq!(
+        owned
+            .scene
+            .refused("alerts.unsnooze", json!({"alert_id": alert})),
+        "invalid_params"
+    );
+    assert_eq!(
+        owned
+            .scene
+            .refused("alerts.snooze", json!({"alert_id": alert, "until": null})),
+        "invalid_params"
+    );
+
+    owned.scene.agent_level("messages");
+    assert_eq!(owned.scene.open()[0]["snooze"], json!({"until": null}));
+}

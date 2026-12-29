@@ -127,7 +127,7 @@ describe("what the alerts' standing reads", () => {
   it("ends a snooze without reading anything", async () => {
     await tasksAt("proj-1", { snooze: { until: new Date(Date.now() + HOUR).toISOString() } });
     await follow(...PROJECTS.map(taskAlert));
-    expect([...held().snoozed]).toEqual(["task:task-proj-1"]);
+    expect([...held().snoozed.keys()]).toEqual(["task:task-proj-1"]);
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * HOUR);
     window.dispatchEvent(new Event("pageshow"));
     await vi.waitFor(() => expect(held().snoozed.size).toBe(0));

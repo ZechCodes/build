@@ -704,6 +704,7 @@ fn the_conversation_reads_seek_instead_of_walking() {
         THREAD_TOOL_CALL_COUNT_SQL,
         THREAD_ACTIVITY_COUNT_SQL,
         THREAD_LAST_SENT_MESSAGE_SQL,
+        &crate::store::schema::latest_chat_turn_sql(),
     ] {
         let plan = query_plan(&connection, statement);
         assert!(

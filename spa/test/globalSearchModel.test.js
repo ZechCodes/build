@@ -48,6 +48,20 @@ describe("global search", () => {
     expect(rows.at(-1)).toMatchObject({ name: "Old worker", status: "Ended" });
   });
 
+  it("breaks equal matches by message or comment, ignoring later status changes", () => {
+    const ended_at = "2026-01-02T00:00:00Z";
+    const message = "2025-12-31T00:00:00Z";
+    const owner = project("one", "p", "Build", roster(
+      agent("a1", "Worker A", { ended_at }), agent("a2", "Worker B", { ended_at, last_message_at: message }),
+    ));
+    const held = sourcesOf({ projects: [owner] }, [cachedList(owner, [
+      task("t1", 1, "Worker C", { updated_at: ended_at }), task("t2", 2, "Worker D", { last_comment_at: message }),
+    ])]);
+    const found = search({ query: "worker" }, held);
+    expect(names(found, "agents")).toEqual(["Worker B", "Worker A"]);
+    expect(names(found, "tasks")).toEqual(["Worker D", "Worker C"]);
+  });
+
   it("finds snoozed work by its text and counts it, though project groups in the Inbox leave it out (#420)", () => {
     const snooze = { until: null };
     const owner = project("one", "p", "Build", roster(agent("a1", "Panel worker", { snooze }), agent("a2", "Panel helper")));

@@ -31,11 +31,11 @@ describe("the agents menu's groups", () => {
     expect(shape(model)).toEqual([["w1", ["Elsewhere"]]]);
   });
 
-  it("hoists the current workspace, sorts the others by activity and puts finished ones apart", () => {
+  it("hoists the current workspace, sorts the others by message and puts finished ones apart", () => {
     const model = menu({ currentKey: `${DEVICE}/here`, workspaces: [
-      workspace("old", { last_activity_ms: 1 }), workspace("done", { status: "finished", last_activity_ms: 90 }),
+      workspace("old", { last_activity_ms: 100 }), workspace("done", { status: "finished", last_activity_ms: 90 }),
       workspace("new", { last_activity_ms: 50 }), workspace("here", { last_activity_ms: 0 }),
-    ] });
+    ], agents: [agent("Earlier", "old", { lastMessageMs: 1 }), agent("Later", "new", { lastMessageMs: 50 })] });
     expect(names(model.active)).toEqual(["here", "new", "old"]);
     expect(model.active.map((group) => group.current)).toEqual([true, false, false]);
     expect(names(model.finished)).toEqual(["done"]);
@@ -47,20 +47,21 @@ describe("the agents menu's groups", () => {
     expect(model.finished).toEqual([]);
   });
 
-  it("counts an agent's last message as its workspace's activity", () => {
+  it("orders workspaces and their chats by the latest message, ignoring workspace activity", () => {
     const model = menu({
-      workspaces: [workspace("a", { last_activity_ms: 10 }), workspace("b", { last_activity_ms: 5 })],
-      agents: [agent("Late", "b", { lastMessageMs: 20 })],
+      workspaces: [workspace("a", { last_activity_ms: 100 }), workspace("b", { last_activity_ms: 5 })],
+      agents: [agent("Early", "b", { lastMessageMs: 1 }), agent("Late", "b", { lastMessageMs: 20 }),
+        agent("Quiet", "b", { lastMessageMs: null }), agent("Other", "a", { lastMessageMs: 10 })],
     });
-    expect(names(model.active)).toEqual(["b", "a"]);
+    expect(shape(model)).toEqual([["b", ["Late", "Early", "Quiet"]], ["a", ["Other"]]]);
   });
 
-  it("breaks ties by visit, then creation, then key, whatever order the cache holds", () => {
+  it("keeps undated groups in key order across visits, creation dates and cache order", () => {
     const workspaces = [
       workspace("b"), workspace("a"), workspace("created", { created_at: "2026-01-02" }), workspace("visited"),
     ];
     const visits = [{ kind: "workspace", key: `${DEVICE}/visited`, at: 5 }];
-    const expected = ["visited", "created", "a", "b"];
+    const expected = ["a", "b", "created", "visited"];
     expect(names(menu({ workspaces, visits }).active)).toEqual(expected);
     expect(names(menu({ workspaces: [...workspaces].reverse(), visits }).active)).toEqual(expected);
   });

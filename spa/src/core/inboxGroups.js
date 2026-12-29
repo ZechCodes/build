@@ -123,29 +123,30 @@ export function createInboxGroups() {
    *  is collapsed and would hide the buttons the reader has open. */
   const promotes = (row, natural, options) => natural === "unread" && (row.key !== options.engagedKey || wasRead(row.key, options));
 
-  function leavesExpandedView(row, natural, options) {
-    const previous = shownIn.get(row.key);
+  function leavesExpandedView(row, natural, options, previous) {
     if (!previous || previous === natural || promotes(row, natural, options) || !mayHold(row.key, options)) return false;
     return options.expanded.has(previous) && (natural === null || !options.expanded.has(natural));
   }
 
   function place(row, natural, options) {
-    if (endsHold(row, natural, shownIn.get(row.key))) {
+    const previous = shownIn.get(row.key);
+    if (endsHold(row, natural, previous)) {
       heldIn.delete(row.key);
       return natural;
     }
     const held = placeByExistingHold(row, natural, options);
     if (held !== undefined) return held;
-    if (!leavesExpandedView(row, natural, options)) return natural;
-    heldIn.set(row.key, shownIn.get(row.key));
-    return shownIn.get(row.key);
+    if (!leavesExpandedView(row, natural, options, previous?.group)) return natural;
+    heldIn.set(row.key, previous.group);
+    return previous.group;
   }
 
   /** Snoozing and unsnoozing move a row at once: both are the user's own press,
-   *  or the end they chose. A navigation hold also cannot retain a finished row
-   *  in Unread or a discarded row in Done. */
-  const endsHold = (row, natural, previous) => natural === "snoozed" || previous === "snoozed"
-    || finished(row) && previous === "unread" || row.closed && previous === "done";
+   *  or the end they chose. A quiet alert that was already there should
+   *  not interfere with reading a later message in the same chat. */
+  const endsHold = (row, natural, { group, alerted } = {}) => natural === "snoozed" || group === "snoozed"
+    || group === "unread" && (finished(row) || alerted && row.hasSnoozedAlert)
+    || group === "done" && row.closed;
 
   function project(rows, options) {
     trackNavigation(options);
@@ -164,7 +165,7 @@ export function createInboxGroups() {
       const group = place(row, natural, options);
       if (group === null) continue;
       groups[group].push(row);
-      placed.set(row.key, group);
+      placed.set(row.key, { group, alerted: hasAlerts(row.alerts) });
       matchedRows.push(row);
     }
     for (const key of heldIn.keys()) if (!placed.has(key)) heldIn.delete(key);

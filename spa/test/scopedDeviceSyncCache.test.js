@@ -540,6 +540,22 @@ it("scoped inbox dates clear when a project chat resumes and when its last messa
   expect(await readChat()).toMatchObject({ working: false, done: false, lastMessageMs: null });
 });
 
+it("a board read clears a legacy handoff date on the project pin without touching unlisted workers", async () => {
+  const { enrichDeviceRuntimeBoard } = await import("../src/core/scopedDeviceRuntime.js");
+  const owner = "project-owner", last_message_at = "2026-12-14T15:30:00Z";
+  const pin = { id: "pin", thread_id: "pin-thread", working: false };
+  const worker = { id: "worker", thread_id: "worker-thread", working: true, last_message_at };
+  const row = { kind: "project", entity_id: owner, pinned_agent_id: pin.id, agents: [{ ...pin, last_message_at }, worker] };
+  await cache.writeCached(address("row", owner), row);
+  await cache.writeCached(address("project-agents", owner), row);
+  await cache.writeCached(address("feed"), { items: [row] });
+  await enrichDeviceRuntimeBoard(deviceId, { items: [{ ...row, agents: [pin] }] }, () => true);
+  for (const held of [await raw("row", owner), await raw("project-agents", owner), (await raw("feed")).items[0]]) {
+    expect(held.agents[0]).not.toHaveProperty("last_message_at");
+    expect(held.agents[1]).toEqual(worker);
+  }
+});
+
 it("scoped inbox dates follow the latest digest across board reads, pushes and durable catch-up", async () => {
   const writer = create();
   await publish(writer, deviceRecords(), { snapshot: true });

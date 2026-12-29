@@ -28,7 +28,7 @@ const legacyOptionalOperations = [
 // an authorized voice Opening.
 const bridgeWithheldOperations = [
   "webhooks_calls", "webhooks_delete", "webhooks_list", "webhooks_rotate",
-  "alerts_answer", "alerts_clear", "alerts_list", "conversation_set_level", "tasks_set_level",
+  "alerts_answer", "alerts_clear", "alerts_list", "alerts_snooze", "alerts_unsnooze", "conversation_set_level", "tasks_set_level",
   "voice_services_list",
 ];
 // An opening may omit these; a call to one then refuses locally as unsupported.

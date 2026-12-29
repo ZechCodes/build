@@ -73,6 +73,8 @@ pub(in crate::app) const USER_ACTIVITY_VERBS: &[&str] = &[
     "agent.start",
     "alerts.answer",
     "alerts.clear",
+    "alerts.snooze",
+    "alerts.unsnooze",
     "branch.dispatch",
     "branch.finish",
     "bridge.install_update",

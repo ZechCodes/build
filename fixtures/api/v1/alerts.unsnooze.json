@@ -1,0 +1,61 @@
+{
+  "method": "alerts.unsnooze",
+  "since": "3.84.0",
+  "params": {
+    "alert_id": "al-41"
+  },
+  "result": {
+    "alert": {
+      "id": "al-41",
+      "revision": 420,
+      "kind": "ask",
+      "state": "open",
+      "source": {
+        "kind": "task",
+        "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+        "number": 12,
+        "comment_id": "tc-41"
+      },
+      "place": {
+        "project_id": "proj-1",
+        "workspace_id": "ws-3f2a91c4",
+        "task_ids": [
+          "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+          "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+        ]
+      },
+      "title": "Kanban drag does not persist",
+      "raised_by": {
+        "kind": "agent",
+        "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+      },
+      "text": "Which boards should keep the new order?",
+      "options": [
+        {
+          "id": "option-1",
+          "label": "Project board"
+        },
+        {
+          "id": "option-2",
+          "label": "Workspace board"
+        },
+        {
+          "id": "option-3",
+          "label": "Archive"
+        }
+      ],
+      "selection": "multi",
+      "holder": {
+        "kind": "user"
+      },
+      "created_at": "2026-12-23T09:40:00Z"
+    }
+  },
+  "errors": [
+    "not_found",
+    "invalid_params",
+    "unavailable",
+    "internal",
+    "unsupported_feature"
+  ]
+}

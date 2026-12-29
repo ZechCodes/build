@@ -19,10 +19,14 @@ export const endedUnseen = ({ drafts, held, resolving }) => Object.entries(draft
   .map(([id, draft]) => ({ alert: held(id), draft, resolving: resolving(id) }))
   .filter(({ alert, draft, resolving: own }) => alert && endedUnderTheReader(alert, draft, own)).map(({ alert }) => alert);
 
-/** The alerts a place's panel holds, asks first, newest first within each.
+const neverSnoozed = () => false;
+
+/** The alerts a place's panel holds, active before snoozed, asks before
+ *  updates and newest first within each group.
  *  `held(id)` is an alert as last heard, open or not; the rest is `endedUnseen`'s. */
-export function panelAlerts({ open, place, ...known }) {
-  return inAlertOrder([...open, ...endedUnseen(known)].filter((alert) => showsInPanel(alert, place)));
+export function panelAlerts({ open, place, snoozed = neverSnoozed, ...known }) {
+  return inAlertOrder([...open, ...endedUnseen(known)].filter((alert) => showsInPanel(alert, place)))
+    .sort((left, right) => Number(snoozed(left)) - Number(snoozed(right)));
 }
 
 /** Where the panel stands after its alerts changed. The reader stays on the
@@ -62,11 +66,19 @@ export function stepFrom(alerts, standing, step) {
 const plural = (count, noun) => (count ? [`${count} ${noun}${count === 1 ? "" : "s"}`] : []);
 
 /** What a folded panel says it holds. */
-export function panelSummary(alerts) {
+export function panelSummary(alerts, snoozed = neverSnoozed) {
   const open = alerts.filter(isOpen);
-  const asks = open.filter(isAsk).length;
-  const updates = open.length - asks;
+  const active = open.filter((alert) => !snoozed(alert));
+  const snoozedCount = open.length - active.length;
+  if (snoozedCount && !active.length) {
+    const asks = open.filter(isAsk).length;
+    const label = [...plural(asks, "snoozed question"), ...plural(open.length - asks, "snoozed update")].join(", ");
+    return { ask: Boolean(asks), count: open.length, label, snoozed: true };
+  }
+  const asks = active.filter(isAsk).length;
+  const updates = active.length - asks;
   const label = [...plural(asks, "question"), ...plural(updates, "update")].join(", ");
+  if (snoozedCount) return { ask: Boolean(asks), count: asks || updates, label: `${label}, ${snoozedCount} snoozed`, snoozedCount };
   return { ask: asks > 0 || !updates, count: asks || updates, label: label || "Answered elsewhere" };
 }
 

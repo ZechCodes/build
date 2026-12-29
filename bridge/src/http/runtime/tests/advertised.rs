@@ -31,6 +31,6 @@ pub(crate) fn assert_advertised_operations(operation_ids: &Value) {
         "{omitted:?}"
     );
     assert_eq!(omitted, [crate::api::v1::voice_services::OPERATION_ID]);
-    assert_eq!(operation_ids.as_array().unwrap().len(), 219);
-    assert_eq!(manifest.operations.len(), 220);
+    assert_eq!(operation_ids.as_array().unwrap().len(), 221);
+    assert_eq!(manifest.operations.len(), 222);
 }

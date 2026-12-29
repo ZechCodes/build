@@ -54,31 +54,33 @@ function reconcileInboxDates(runtime, incoming, complete) {
   return runtime;
 }
 
-function runtimeAgents(held, incoming, complete) {
+// A project board row has a full digest for the pin, but no workers.
+// Missing dates on that digest clear old dates. Missing workers stay put.
+function runtimeAgents(held, incoming, { completeRoster, completeDigests }) {
   const byId = new Map(incoming.map((agent) => [agent.id, agent]));
   return held.map((agent) => {
     const observation = byId.get(agent.id);
-    const next = runtimeAgent(agent, observation, complete);
+    const next = runtimeAgent(agent, observation, completeRoster);
     if (!observation || next === agent) return next;
-    return reconcileInboxDates(next, observation, complete);
+    return reconcileInboxDates(next, observation, completeDigests);
   });
 }
 
-function runtimeRow(held, incoming, complete = false) {
+function runtimeRow(held, incoming, coverage) {
   if (!held) return null;
   const next = pick(held, incoming, rowFields);
   if (Array.isArray(held.agents) && Array.isArray(incoming.agents)) {
-    next.agents = runtimeAgents(held.agents, incoming.agents, complete);
+    next.agents = runtimeAgents(held.agents, incoming.agents, coverage);
   }
   return changed(held, next);
 }
 
-function runtimeFeed(held, entityId, incoming, complete) {
+function runtimeFeed(held, entityId, incoming, coverage) {
   if (!held) return null;
   const next = { ...held };
   for (const field of FEED_COLLECTIONS) {
     if (Array.isArray(held[field])) next[field] = held[field].map((row) =>
-      entityIdOf(row) === entityId ? runtimeRow(row, incoming, complete) || row : row);
+      entityIdOf(row) === entityId ? runtimeRow(row, incoming, coverage) || row : row);
   }
   return changed(held, next);
 }
@@ -93,9 +95,9 @@ export function enrichDeviceRuntimeState(deviceId, entityId, incoming, active, {
     if (pushed) notePush(rowAddress);
     const current = row?.value, projectRoster = roster?.value;
     // The wire calls project state pushes "branch" and carries only the pin.
-    const full = complete && !(pushed && isProjectOwner(current, projectRoster));
-    return [runtimeRow(current, incoming, full), runtimeFeed(feed?.value, entityId, incoming, full),
-      runtimeRow(projectRoster, incoming, full)];
+    const coverage = { completeDigests: complete, completeRoster: complete && !(pushed && isProjectOwner(current, projectRoster)) };
+    return [runtimeRow(current, incoming, coverage), runtimeFeed(feed?.value, entityId, incoming, coverage),
+      runtimeRow(projectRoster, incoming, coverage)];
   });
 }
 
@@ -136,7 +138,7 @@ function runtimeBoardItems(feed, observed) {
   if (!Array.isArray(feed?.items) || !observed.size) return feed;
   return { ...feed, items: feed.items.map((held) => {
     const next = observed.get(entityIdOf(held));
-    return next ? runtimeRow(held, next.row, next.complete) || held : held;
+    return next ? runtimeRow(held, next.row, next.coverage) || held : held;
   }) };
 }
 
@@ -145,9 +147,9 @@ function boardRuntimeWrites(held, observations, fence) {
   const writes = observations.flatMap(({ row, owner, rowAddress }, index) => {
     if (fence !== undefined && pushedSince(rowAddress, fence)) return [null, null];
     const current = held[index * 2]?.value, roster = held[index * 2 + 1]?.value;
-    const complete = row.kind !== "project" && !isProjectOwner(current, roster);
-    observed.set(owner, { row, complete });
-    return [runtimeRow(current, row, complete), runtimeRow(roster, row)];
+    const coverage = { completeDigests: true, completeRoster: row.kind !== "project" && !isProjectOwner(current, roster) };
+    observed.set(owner, { row, coverage });
+    return [runtimeRow(current, row, coverage), runtimeRow(roster, row, coverage)];
   });
   return { observed, writes };
 }

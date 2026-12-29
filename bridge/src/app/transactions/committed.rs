@@ -209,8 +209,7 @@ fn committed_agent(agent: &crate::agent::Agent) -> crate::agent::Agent {
     }
     // Only a truncated history needs a new summary. A short rollback
     // snapshot must match the original thread field for field.
-    copy.thread
-        .adopt_latest_sent_message(thread.latest_sent_message());
+    copy.thread.stored_message_summary = thread.message_summary();
     copy.thread.adopt_stored_tail(
         thread.items[thread.items.len() - RESIDENT_CONVERSATION_TAIL..].to_vec(),
         thread.total_item_count() - RESIDENT_CONVERSATION_TAIL as u64,
@@ -225,7 +224,7 @@ fn bound_histories(agents: &mut [crate::agent::Agent]) {
         if thread.items.len() <= RESIDENT_CONVERSATION_TAIL {
             continue;
         }
-        thread.remember_latest_sent_message();
+        thread.remember_message_summary();
         let count = thread.total_item_count();
         let sequence = thread.last_sequence();
         let tail = thread
@@ -247,6 +246,7 @@ mod tests {
         agent
             .thread
             .post_outcome(MessageOutcome::Completed, "finished", None, at);
+        agent.thread.wear_thread_post(crate::thread::NewPost::Said);
         for _ in 0..RESIDENT_CONVERSATION_TAIL {
             agent
                 .thread
@@ -256,6 +256,7 @@ mod tests {
         bound_histories(std::slice::from_mut(&mut agent));
         for bounded in [copy, agent] {
             assert_eq!(bounded.thread.items.len(), RESIDENT_CONVERSATION_TAIL);
+            assert_eq!(bounded.thread.last_message_at().as_deref(), Some(at));
             assert_eq!(bounded.thread.completed_at().as_deref(), Some(at));
         }
     }

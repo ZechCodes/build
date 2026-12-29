@@ -2517,7 +2517,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.82.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.84.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
+  and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
+  3.83 is reserved for #746 on this branch.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
   The bridge withholds `models.dynamicCatalog` until a dynamic harness ships.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
@@ -2621,7 +2624,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `rift.install` capability (#179); the opening lists all 184 operations.
   Clients gate on `rift.install` and keep both operations optional, because
   older bridges have neither.
-  3.56.0 adds `inbox.messageFacts` for optional sent-message timestamps,
+  3.56.0 adds `inbox.messageFacts` for optional chat-turn timestamps,
   chat completion and task comment timestamps (#1611).
   3.55.0 advertises `webhooks.v1` and the four settings verbs, now that
   verified calls reach agents (#1520); the opening lists all 182 operations.
@@ -3282,11 +3285,12 @@ and its controls are
 
 ### Snoozes (#344)
 
-A snooze stops one task or one agent from alerting the user. It changes nothing
-else: messages, unread records, read marks, Watch and the agent's work go on.
+A snooze quiets a task, a chat or one alert (#748). Messages, unread records,
+read marks, levels and the agent's work continue. A single-alert snooze applies
+only to that alert ID, even when another question arrives in the same chat.
 
 - **The fact.** `snooze: {"until": <RFC3339 UTC> | null}` is stored on the task
-  or agent record, so it survives restarts and reaches every paired client
+  or agent record or on the alert itself, so it survives restarts and reaches every paired client
   through the usual rows and pushes. `null` lasts until the user ends it.
   Absent means not snoozed. It is present whether or not the item is watched,
   so a client can list every snoozed item. An agent's snooze sits on the same
@@ -3308,6 +3312,13 @@ else: messages, unread records, read marks, Watch and the agent's work go on.
   prepared stops when the user snoozes its item. A withheld push is dropped and
   never queued, so nothing is replayed when the snooze ends. Alerts a client
   raises itself are the client's to withhold.
+- **One alert.** Only the user holding an open alert can set or end its snooze.
+  `Store::set_alert_snooze` changes the saved alert and drops a pending push.
+  `AlertService` publishes its revision with `alerts.changed`. No notice goes to
+  an agent. The phone checks both the source and individual alert IDs at
+  departure. A snoozed alert stays open and may be answered or cleared. Ending
+  it in any way clears its snooze. Losing the conversation removes an indefinite
+  snooze if the alert becomes detached, since Needs you is then its only home.
 - **Counts.** `watched_unread_total` in `tasks.counts` stays raw.
   `snoozed_unread` beside it (project level only, always present) says how much
   of that total is snoozed: `[{"until", "unread"}]`, one entry per distinct end.
@@ -3350,6 +3361,9 @@ store tests both run.
   the alert rows. A thread message or comment never stores its alert; reads add
   it. The alert is raised in the transaction that stores the message or comment,
   under an id derived from it, so a retry raises nothing twice.
+- **Snoozing.** The user's optional snooze travels with the app's copy of
+  the alert. Agent tools omit it. It has no role in routing, pending asks or
+  resolution. See [Snoozes](#snoozes-344).
 - **Settling.** `StoreWriter` runs `alerts::settle` before every commit. It
   works out from the rows the write touched who holds each alert, what its place
   is now, and whether a removed thread withdraws it or leaves it detached. A
@@ -4307,6 +4321,18 @@ of an agent message leaves its own mark, which a test on the callers enforces.
 both predicates, so planning never reads the notices between turns, and startup
 rebuilds an index when its definition changes. Paging has its own message index
 and never uses these rules.
+
+The Inbox uses that same chat-turn rule for `last_message_at` (#768).
+`thread/sent_messages.rs` checks resident messages. On load and before
+pruning, `latest_chat_turn_sql` seeks the existing `thread_items_chat_turns`
+index by agent and creation sequence. The last sent sequence in each batch
+bounds the seek, so the summary covers only rows being deleted. Retention
+keeps the chat turn's sequence and timestamp in an optional `chat_turn`
+inside `conversation_retention.latest_sent_message`. Older summaries lack
+authorship evidence. Only surviving rows can supply their missing date.
+The original sent sequence, timestamp and completion flag still determine
+whether the chat has ended. A handoff after Complete reopens the chat
+without changing its inbox date.
 
 Invalid explicit config refuses startup rather than enabling a guessed policy.
 Changes to this config take effect after restart.
@@ -8808,13 +8834,14 @@ and the task heading supplies the Tasks parent from the URL. The project breadcr
 restores the saved project face, and the workspace name links to the workspace.
 **Agents** follows them on every project route. Its menu lists the project's own
 agents, then under **Workspaces**, whose + creates one, every workspace with the
-agents working in it branched below it and a chevron that opens it: the
-current workspace first, the rest by latest activity (the newer of the
-workspace's own activity and its agents' last messages, then visit, creation and
-key). `agentMenuModel.js` holds that order for as long as the menu is open, so a
-live update changes rows in place and new ones are appended. Agents nobody
+agents working in it branched below it and a chevron that opens it.
+The current workspace comes first. The others sort by their agents' newest
+chat turn, then by key. Within each roster pinned agents come first, then
+agents sort by the same message date and key. `agentMenuModel.js` holds the
+order while the menu is open. Live updates change rows in place and new rows
+are appended. Agents nobody
 follows (`watched` is false) are listed only under Show background agents, which
-is unchecked each time the menu opens; they still count towards activity, and
+is unchecked each time the menu opens. Their messages still count, and
 hiding them never hides their workspace. Choosing an agent opens both its chat
 and the workspace or project that owns it. Finished workspaces stay folded, and creation and
 management stay with that project. A new agent starts from the agent icon with a
@@ -8842,7 +8869,9 @@ alone. Escape puts focus and the caret back.
 catalog and ignores the Inbox filters. Agents don't have to be watched. Tasks
 come from the lists this browser has cached, matched by title or `#number`, and
 the results say when some projects have no cached list. `globalSearchModel.js`
-ranks and tabs the rows, `globalSearchRows.js` and `globalSearchView.js` draw
+ranks and tabs the rows. After match quality and finished status, agents
+sort by chat turn and tasks by comment. Projects and workspaces keep their
+navigation recency. `globalSearchRows.js` and `globalSearchView.js` draw
 them, and `toolbar.js` opens the chosen row on its own device.
 
 A workspace the bridge reports as `recovery_blocked` reads "Needs manual
@@ -8989,6 +9018,10 @@ support and roster together; a valid roster must name that exact owner and a
 pin present in its agents. Without cached support it paints only the legacy
 pin. Current greetings additionally gate worker creation and new-worker task
 assignment, including a retained picker caller after a capability downgrade.
+A board read can supply a full digest for the pin alone. In that case
+`scopedDeviceRuntime.js` clears any obsolete message date omitted from
+the pin's digest and preserves workers absent from the board row. Partial
+activity updates leave missing message dates alone.
 
 An agent conversation uses the topic as its title, with the agent icon and
 name below it. The rail shows “Starting” while an agent sets its topic.
@@ -9199,6 +9232,12 @@ In practice:
   redraw.
 - No view waits on the wire to show what is already known.
 - No view branches on whether a device is connected, connecting or away.
+
+The cached alert record also says whether the device supports snoozing a
+single alert. `alertStore.js` previews the choice on its current revision in
+memory. The reply updates the cache, a refusal removes the preview and a
+newer push wins either way. `snoozeClock.js` redraws at the earliest deadline
+and checks the clock on resume, including when the device is offline.
 
 File-change hints mark matching cached file bodies stale, including inactive
 tabs. The selected reader refreshes through the cache. An open preview keeps
@@ -11209,8 +11248,9 @@ The Inbox (#1610) shows one conversation row per agent chat or task at
 Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the agent name, with the project-based
 default for an unnamed coordinator and the usual ordinal for other unnamed agents. Topic changes leave the heading stable.
-`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest sent message
-(`last_message_at`) or task comment (`last_comment_at`) sorts first. Rows
+`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest
+message from the user or the chat's own agent (`last_message_at`) or task
+comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
 
@@ -11295,8 +11335,8 @@ Both groupings start from the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
 Project groups then leave out snoozed rows and finished tasks.
 Project groups sort those conversations by descending message time, retaining
-input order on ties and placing undated rows last. An activity update can
-reorder rows without moving their project. A workspace with multiple watched
+input order on ties and placing undated rows last. A new chat turn or task comment
+can reorder rows without moving their project. A workspace with multiple watched
 agents contributes each agent's conversation. Workspaces, pending workspace
 operations and captures are excluded from the Inbox rows and counts. A project
 heading's buttons add an agent to the project or open the project's page as the
@@ -11425,8 +11465,9 @@ as plain text. It appears when the holder changes. `alertStanding.js` finds the
 snoozed sources and the muted places from the cached rows, rosters, task lists
 and task details. It keeps what it read of each, so a change re-reads only the
 record that changed, and changes heard during a read share the one read after it.
-A snoozed source's alerts leave the bubbles and Needs you; a
-muted place's leave the bubbles only. Both stay in the panel. `countsInBubbles`
+An alert snoozed on its own or through its source leaves the Inbox counts,
+Needs you, app badge, document title and spoken alerts. A muted place's
+alerts leave the bubbles only. Both stay in the panel. `countsInBubbles`
 in `alertModel.js` is the one check of whether an alert counts, and every bubble
 and the app icon go through `bubbleAlertsOn`. It asks the level of the alert's own
 place (its agent, else its first task), never the source's, and drops a `detached`
@@ -11452,7 +11493,10 @@ greeting, trying a failed read again with the next read of the alerts.
   accessible name includes both counts when both are present. Only a press
   animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and blue
-  for an update.
+  for an update. Snoozed alerts follow active ones. The panel, folded pill,
+  count and message mark turn grey and name the snooze. The quiet text action
+  beside Clear opens the same presets as a row. Unsnooze acts on the source
+  when only the row is snoozed. Overlapping snoozes have separate actions.
 - **To its message.** The card has a button to the message or comment the alert
   was raised with (`alertTarget.js`), when that is in the chat or task on
   screen. Each surface passes its own jump as `goTo`: the markers' in a chat, the

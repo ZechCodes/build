@@ -412,6 +412,7 @@ mod inbox_message_facts_tests {
             None,
             "2026-12-14T11:00:00Z",
         );
+        thread.wear_thread_post(crate::thread::NewPost::Said);
         let mut idle = json!({});
         InboxMessageFacts::capture(&thread, false).insert(&mut idle);
         assert_eq!(idle["ended_at"], "2026-12-14T11:00:00Z");

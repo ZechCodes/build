@@ -1,6 +1,6 @@
 use super::{
     load_legacy_owner_context, read_thread_page, remove_dir_if_present,
-    stored_conversation_summary, stored_latest_sent_message, Store, StoreError,
+    stored_conversation_summary, stored_message_summary, Store, StoreError,
     RESIDENT_CONVERSATION_TAIL, THREAD_ACTIVITY_COUNT_SQL, THREAD_FIRST_ATTENTION_AFTER_SQL,
     THREAD_ITEM_COUNT_SQL, THREAD_LAST_ATTENTION_SQL, THREAD_LAST_MESSAGE_SQL,
     THREAD_LAST_OWN_MESSAGE_SQL, THREAD_LAST_SENT_MESSAGE_SQL, THREAD_LAST_SEQUENCE_SQL,
@@ -715,6 +715,7 @@ impl Store {
         let mut last_message = conn.prepare(THREAD_LAST_MESSAGE_SQL)?;
         let mut last_own_message = conn.prepare(THREAD_LAST_OWN_MESSAGE_SQL)?;
         let mut last_sent_message = conn.prepare(THREAD_LAST_SENT_MESSAGE_SQL)?;
+        let mut chat_turn = conn.prepare(&super::schema::latest_chat_turn_sql())?;
         let mut pruned_sent_message = conn.prepare(THREAD_PRUNED_SENT_MESSAGE_SQL)?;
         let mut first_attention_after = conn.prepare(THREAD_FIRST_ATTENTION_AFTER_SQL)?;
         let mut last_attention = conn.prepare(THREAD_LAST_ATTENTION_SQL)?;
@@ -742,13 +743,12 @@ impl Store {
                 summary.activity_at,
                 summary.working,
             );
-            agent
-                .thread
-                .adopt_latest_sent_message(stored_latest_sent_message(
-                    &mut last_sent_message,
-                    &mut pruned_sent_message,
-                    &id,
-                )?);
+            agent.thread.stored_message_summary = stored_message_summary(
+                &mut chat_turn,
+                &mut last_sent_message,
+                &mut pruned_sent_message,
+                &id,
+            )?;
         }
         Ok(agents)
     }

@@ -391,6 +391,15 @@ impl Settling<'_> {
 }
 
 fn detach(row: &mut AlertRow) {
+    // Needs You is its only remaining entry point. Keep it reachable.
+    if row
+        .alert
+        .snooze
+        .as_ref()
+        .is_some_and(|it| it.until.is_none())
+    {
+        row.alert.snooze = None;
+    }
     let body = &row.context.body;
     row.alert
         .detached

@@ -72,6 +72,7 @@ by Build with no message.
 | `title`, `text` | The agent's name or task's title, and one line of at most 200 characters |
 | `options`, `selection` | At most six options, `single` or `multi`. Both absent on an update or a free-text ask. |
 | `raised_by`, `holder` | Who raised it, and who has it now: `user`, or one `agent` |
+| `snooze` | Optional on the user's copy. `{until}` holds a UTC RFC3339 timestamp or explicit null for indefinite. Absent or expired means active. |
 | `surfaced` | Optional. The agents that [passed it up](#climbing-the-chain), in order: `agent_id`, `name`, `note` when one was given, and `at`. Left out when nobody did. |
 | `detached` | Only when `source` can no longer be opened. Its `body` is the whole message, if there was one. |
 | `created_at`, `resolution` | `resolution` holds who, when, option ids, `text`, and a fixed `reason` when withdrawn. `text` is the custom answer, or why an agent cleared it or took it back. |
@@ -443,9 +444,28 @@ opens `source` at that message or comment, with the alert focused in the panel. 
 `detached` alert is read and answered in the row instead.
 Opening it does not remove it. Nothing else puts a row in Needs you.
 
-**Snooze** hides the source's alerts from bubbles, Needs you and the phone until it
-ends, then they return. The panel still shows them. A snoozed task hides its own
-alerts from its parents, not its sub-tasks'. Snooze reroutes nothing.
+### Snoozing an alert (#748)
+
+- Only the user holding an open ask or update can snooze it. The change belongs
+  to that alert ID and survives a restart. It changes no holder, level, unread
+  message or pending ask. An agent gets no notice, sees no snooze and can still
+  withdraw the alert. Answering, clearing or withdrawing ends the snooze.
+- The panel keeps the message readable and all its actions available. Active
+  alerts come first. The card, folded pill and message mark use grey and say
+  “Snoozed”. The time is in the reader's local time. Beside Clear, Snooze opens
+  the row presets for 1, 6 or 12 hours, tomorrow at 9 am or until unsnoozed.
+  Unsnooze replaces it in place. If a whole chat or task is snoozed, the
+  panel names that source and Unsnooze acts on it. When both apply the user
+  can lift each independently.
+- While either snooze applies, the alert contributes nothing to Inbox placement,
+  counts, bubbles, Needs you, the Tasks dashboard, title, app icon or voice
+  announcements. Other reasons to list the row still apply. A snoozed task
+  hides its own alerts from its parents. Its sub-tasks keep their own settings.
+- Every device compares its clock with the end and repaints at the deadline
+  and on resume. Nothing is queued for replay. A detached alert has no panel
+  where an indefinite snooze could be lifted. Detaching clears an indefinite
+  snooze so the alert stays reachable through Needs you. Timed snoozes expire
+  as usual.
 
 ## Phone notifications
 
@@ -473,7 +493,9 @@ alerts from its parents, not its sub-tasks'. Snooze reroutes nothing.
 
 ## Wire
 
-All of this is new in 3.69.0 and gated on `alerts.v1`.
+The original verbs require `alerts.v1` (3.69.0). Single-alert snooze also
+requires both new verbs in the greeting (3.84.0). An older bridge keeps its
+existing panel without this picker.
 
 **3.69.0 follows #410's 3.68.0 on hosted `dev`.** #462 may number it again when the
 release is put together.
@@ -482,6 +504,8 @@ release is put together.
 | --- | --- |
 | `alerts.list` | One bounded page, newest first. Filters by project, agent, task and state; open ones by default. |
 | `alerts.answer`, `alerts.clear` | Resolve one. Returns `{alert, applied}`. |
+| `alerts.snooze` | `{alert_id, until}` requires an explicit null or a future RFC3339 time. Replaces any existing end. Returns `{alert}`. |
+| `alerts.unsnooze` | `{alert_id}` removes a snooze if present and returns `{alert}`. |
 | `conversation.set_level`, `tasks.set_level` | Set a level and move its open alerts |
 
 - `level` is also an optional parameter on `agent.add`, `tasks.create` and
@@ -494,7 +518,8 @@ release is put together.
   `revision`.
 - **Optimistic writes.** The app marks an alert resolved at once and keeps the draft.
   On failure it reopens it with the draft. On `applied: false` it shows the standing
-  resolution.
+  resolution. Snooze changes preview immediately against the cached revision.
+  A refusal removes the preview. Later revisions from another device win.
 - A page of `alerts.list` can stop short of `limit` to stay within the reply bound.
 - `alerts.list` is classed as an app-lock read. #424 should move it to a SQL read.
 

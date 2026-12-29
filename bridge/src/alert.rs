@@ -464,6 +464,9 @@ pub struct Alert {
     /// Present exactly when the alert is no longer open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<AlertResolution>,
+    /// The user's own attention setting for this open alert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
 }
 
 impl Alert {
@@ -696,6 +699,7 @@ mod tests {
             surfaced: Vec::new(),
             detached: None,
             resolution: None,
+            snooze: None,
         }
     }
 

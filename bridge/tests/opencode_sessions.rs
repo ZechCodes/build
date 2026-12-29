@@ -2,6 +2,8 @@
 
 #![cfg(target_os = "linux")]
 
+#[path = "opencode_sessions/mcp_creation.rs"]
+mod mcp_creation;
 mod project_bridge;
 #[path = "opencode_sessions/subagents.rs"]
 mod subagents;
@@ -401,6 +403,7 @@ fn opencode_sessions_child() {
             picker_fixture(root, binary);
         }
         "dev-offer" => dev_offer_fixture(root, binary),
+        "mcp-creation" => mcp_creation::fixture(root, binary),
         "session-only" => session_fixture(root, binary),
         "subagents" => subagents::fixture(root, binary),
         "subagent-lifecycle" => subagents::lifecycle_fixture(root, binary),
@@ -471,7 +474,7 @@ fn run_in_clean_home(scenario: &str) {
             .env("BUILD_TEST_ENABLE_OPENCODE", "1")
             .env("BUILD_TEST_OPENCODE", native);
     }
-    if scenario == "picker" {
+    if matches!(scenario, "picker" | "mcp-creation") {
         command.env("BUILD_TEST_ENABLE_OPENCODE_PICKER", "1");
     }
     if let Some(binary) = std::env::var_os("BUILD_TEST_BRIDGE_BIN") {
@@ -614,6 +617,7 @@ struct Provider {
     requests: Arc<AtomicUsize>,
     models: ModelRequests,
     slow: Arc<Semaphore>,
+    creation_script: Arc<Mutex<Option<String>>>,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -624,6 +628,7 @@ struct ProviderState {
     calls: Arc<AtomicUsize>,
     models: ModelRequests,
     slow: Arc<Semaphore>,
+    creation_script: Arc<Mutex<Option<String>>>,
 }
 
 impl Provider {
@@ -641,6 +646,7 @@ impl Provider {
         let requests = Arc::new(AtomicUsize::new(0));
         let models = Arc::new(Mutex::new(Vec::new()));
         let slow = Arc::new(Semaphore::new(0));
+        let creation_script = Arc::new(Mutex::new(None));
         let server = Router::new()
             .route("/v1/chat/completions", post(chat))
             .route("/api/tags", get(slow_tags))
@@ -653,6 +659,7 @@ impl Provider {
                 calls: calls.clone(),
                 models: models.clone(),
                 slow: slow.clone(),
+                creation_script: creation_script.clone(),
             });
         runtime.spawn(async move { axum::serve(socket, server).await.unwrap() });
         Self {
@@ -661,6 +668,7 @@ impl Provider {
             requests,
             models,
             slow,
+            creation_script,
             _runtime: runtime,
         }
     }
@@ -705,11 +713,19 @@ async fn chat(State(state): State<ProviderState>, Json(input): Json<Value>) -> R
             .iter()
             .any(|tool| tool["function"]["name"] == "execute")
     });
-    let call_build = can_execute
-        && last.is_some_and(|message| {
-            message["role"] == "user" && message["content"].to_string().contains(REVIEWER_PROMPT)
+    let script = last
+        .filter(|message| can_execute && message["role"] == "user")
+        .and_then(|message| {
+            let content = message["content"].to_string();
+            if content.contains(REVIEWER_PROMPT) {
+                Some(EXECUTE.to_owned())
+            } else if content.contains(mcp_creation::CREATE_PROMPT) {
+                state.creation_script.lock().unwrap().clone()
+            } else {
+                None
+            }
         });
-    let (delta, finish) = if call_build {
+    let (delta, finish) = if let Some(script) = script {
         let index = state.calls.fetch_add(1, Ordering::SeqCst);
         state.models.lock().unwrap().push((
             input["model"].as_str().unwrap().into(),
@@ -717,7 +733,7 @@ async fn chat(State(state): State<ProviderState>, Json(input): Json<Value>) -> R
         ));
         (
             json!({"tool_calls":[{"index":0,"id":format!("call_fixture_{index}"),"type":"function",
-            "function":{"name":"execute","arguments":json!({"code":EXECUTE}).to_string()}}]}),
+            "function":{"name":"execute","arguments":json!({"code":script}).to_string()}}]}),
             "tool_calls",
         )
     } else {

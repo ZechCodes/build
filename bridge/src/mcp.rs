@@ -82,6 +82,7 @@ const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 
 pub(crate) const TASK_SECRET_ATTACHMENTS: &str = "tasks.secretAttachments";
 pub(crate) const TASK_APPROVAL_EDGES: &str = "tasks.waitingOnReviewApproval";
+pub(crate) const OPENCODE_AGENT_CREATION: &str = "agents.create.opencode";
 const TASK_APPROVAL_EDGES_UNAVAILABLE: &str =
     "Update the Build daemon to use conditional prerequisites.";
 pub(crate) const TASK_SECRET_MCP_UNAVAILABLE: &str = "MCP task secret attachments are unavailable";
@@ -1128,7 +1129,7 @@ impl DoneServer {
 
     /// The coding agent's tools: its conversation, and the workspaces of the
     /// project its checkout belongs to.
-    fn coding_tools(&self) -> Value {
+    fn coding_tools(&self, offer_opencode: bool) -> Value {
         let mut tools = vec![
             json!({
                 "name": "post_thread_message",
@@ -1177,7 +1178,7 @@ impl DoneServer {
                 }
             }),
         ];
-        tools.extend(self.workspace_tools());
+        tools.extend(self.workspace_tools(offer_opencode));
         tools.extend(Self::task_tools());
         Value::Array(tools)
     }
@@ -1248,7 +1249,7 @@ impl DoneServer {
     ///
     /// Built here rather than written down, so a harness added to the registry
     /// shows up in the schema without anybody remembering to copy it across.
-    fn harness_enum(&self) -> Value {
+    fn harness_enum(&self, offer_opencode: bool) -> Value {
         let catalogs = crate::models::provider_catalogs();
         let mut ids = catalogs
             .iter()
@@ -1272,6 +1273,11 @@ impl DoneServer {
             let id = crate::models::AgentProvider::PiRpc.wire_id();
             ids.push(id);
             described.push(format!("{id} — Pi"));
+        }
+        if offer_opencode {
+            let id = crate::models::AgentProvider::OpenCode.wire_id();
+            ids.push(id);
+            described.push(format!("{id} — OpenCode"));
         }
         let described = described.join("; ");
         json!({
@@ -1310,10 +1316,21 @@ impl DoneServer {
         })
     }
 
-    /// Every effort any harness accepts. Not per harness: one schema is shown
-    /// before the harness is chosen, and a value the chosen one does not take
-    /// is refused by name when the call is made.
-    fn effort_enum() -> Value {
+    fn creation_model_schema(offer_opencode: bool) -> Value {
+        let mut description = "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role.".to_owned();
+        if offer_opencode {
+            description.push_str(" For OpenCode, use an exact provider/model ID from the dynamic offer, or omit the model to use OpenCode's default when no role supplies one.");
+        }
+        json!({"type": "string", "description": description})
+    }
+
+    fn creation_effort_schema(offer_opencode: bool) -> Value {
+        if offer_opencode {
+            return json!({
+                "type": "string",
+                "description": "The reasoning effort. For OpenCode, use a variant listed for the exact model in list_harnesses. For other harnesses, use an effort listed for the chosen harness and model. Omit to use the harness's default.",
+            });
+        }
         let mut efforts: Vec<&'static str> = crate::models::provider_catalogs()
             .iter()
             .flat_map(|catalog| catalog.efforts.iter().copied())
@@ -1754,14 +1771,19 @@ impl DoneServer {
     }
 
     fn tools_for_session(&self, task_secret_attachments: bool) -> Value {
-        self.tools_offering(task_secret_attachments, webhook_tools::offered())
+        self.tools_offering(task_secret_attachments, webhook_tools::offered(), false)
     }
 
-    fn tools_offering(&self, task_secret_attachments: bool, webhooks: bool) -> Value {
+    fn tools_offering(
+        &self,
+        task_secret_attachments: bool,
+        webhooks: bool,
+        offer_opencode: bool,
+    ) -> Value {
         let mut tools = match self.surface {
-            McpSurface::Coding => self.coding_tools(),
+            McpSurface::Coding => self.coding_tools(offer_opencode),
             McpSurface::Router => Self::router_tools(),
-            McpSurface::Project => self.project_tools(),
+            McpSurface::Project => self.project_tools(offer_opencode),
         };
         if task_secret_attachments && self.surface.supports_task_secret_attachments() {
             task_secret::extend_tools(&mut tools);
@@ -1811,7 +1833,7 @@ impl DoneServer {
     /// workspace outside that project is refused before anything runs. That is
     /// why none of these descriptions names a project — there is nothing for
     /// the caller to name.
-    fn workspace_tools(&self) -> Vec<Value> {
+    fn workspace_tools(&self, offer_opencode: bool) -> Vec<Value> {
         vec![
             json!({
                 "name": "list_workspaces",
@@ -1850,9 +1872,9 @@ impl DoneServer {
                         "workspace_id": { "type": "string", "description": "From list_workspaces. A workspace outside your project is refused." },
                         "role": Self::role_enum(),
                         "capability": Self::capability_enum(),
-                        "harness": self.harness_enum(),
-                        "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
-                        "effort": Self::effort_enum(),
+                        "harness": self.harness_enum(offer_opencode),
+                        "model": Self::creation_model_schema(offer_opencode),
+                        "effort": Self::creation_effort_schema(offer_opencode),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\". It is what you and the user will see instead of \"Agent 2\"." },
                         "level": alert_tools::agent_level_schema()
                     },
@@ -1940,9 +1962,9 @@ impl DoneServer {
                     "properties": {
                         "role": Self::role_enum(),
                         "capability": Self::capability_enum(),
-                        "harness": self.harness_enum(),
-                        "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
-                        "effort": Self::effort_enum(),
+                        "harness": self.harness_enum(offer_opencode),
+                        "model": Self::creation_model_schema(offer_opencode),
+                        "effort": Self::creation_effort_schema(offer_opencode),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Docs writer\". It is what you and the user will see instead of \"Agent 2\"." },
                         "level": alert_tools::agent_level_schema()
                     },
@@ -1957,8 +1979,8 @@ impl DoneServer {
     /// alone: Coding agents can change their existing workspace's directories.
     /// Neither project nor environment selectors come from tool arguments;
     /// the daemon resolves both from the caller's owner binding.
-    fn project_tools(&self) -> Value {
-        let mut tools = self.workspace_tools();
+    fn project_tools(&self, offer_opencode: bool) -> Value {
+        let mut tools = self.workspace_tools(offer_opencode);
         tools.extend([json!({
             "name": "list_project_sources",
             "description": "Read this project's current sources from configuration, including sources added since any workspace was cut. Returns project_id, environment_id and sources with id, path and scope (environment or project). Use an environment-scoped id with remove_environment_source and a project-scoped id with remove_project_source. Works when the project has no workspaces. No files are changed and no filesystem discovery runs.",
@@ -2069,9 +2091,16 @@ impl DoneServer {
     }
 
     fn negotiated_tools(&self, mut discover: impl FnMut(&str) -> bool) -> Value {
-        let mut tools =
-            self.tools_for_session(self.task_secret_attachments_available(&mut discover));
-        if self.task_approval_edges_available(discover) {
+        let task_secret_attachments = self.task_secret_attachments_available(&mut discover);
+        let approval_edges = self.task_approval_edges_available(&mut discover);
+        let offer_opencode =
+            self.surface != McpSurface::Router && discover(OPENCODE_AGENT_CREATION);
+        let mut tools = self.tools_offering(
+            task_secret_attachments,
+            webhook_tools::offered(),
+            offer_opencode,
+        );
+        if approval_edges {
             waiting_on::extend_approval_tools(&mut tools);
         }
         tools
@@ -2774,9 +2803,9 @@ fn workspace_tool_action(
                 Ok(BridgeAction::AddWorkspaceAgent {
                     workspace_id,
                     level: optional_json_argument(params, "level")?,
-                    harness: optional_argument(params, "harness"),
-                    model: optional_argument(params, "model"),
-                    effort: optional_argument(params, "effort"),
+                    harness: optional_json_argument(params, "harness")?,
+                    model: optional_json_argument(params, "model")?,
+                    effort: optional_json_argument(params, "effort")?,
                     name: Some(name),
                     role: optional_argument(params, "role"),
                     capability: optional_argument(params, "capability"),
@@ -2804,9 +2833,9 @@ fn workspace_tool_action(
         "add_project_agent" => required_created_agent_name(params, "name").and_then(|name| {
             Ok(BridgeAction::AddProjectAgent {
                 level: optional_json_argument(params, "level")?,
-                harness: optional_argument(params, "harness"),
-                model: optional_argument(params, "model"),
-                effort: optional_argument(params, "effort"),
+                harness: optional_json_argument(params, "harness")?,
+                model: optional_json_argument(params, "model")?,
+                effort: optional_json_argument(params, "effort")?,
                 name: Some(name),
                 role: optional_argument(params, "role"),
                 capability: optional_argument(params, "capability"),

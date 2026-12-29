@@ -87,3 +87,15 @@ or `/var/tmp`, with Build state and any XDG overrides under that directory.
 Its environment sets `OPENCODE_DISABLE_MODELS_FETCH=1`,
 `BUILD_TEST_ENABLE_OPENCODE=1`, `BUILD_TEST_OPENCODE` and, only in `picker`
 mode, `BUILD_TEST_ENABLE_OPENCODE_PICKER=1`.
+
+## Agent creation through MCP (#2114)
+
+| Control | Score | Evidence |
+|---|---:|---|
+| Discovery uses the existing session token, project binding and surface checks. Disabled devices and older peers get the ordinary inventory. The schema is stable across catalog startup, and private Pi RPC discovery stays on its existing route. | 20/20 | `open_code_creation_schema_survives_late_discovery_and_rollback`, `private_pi_rpc_changes_only_the_agent_creation_harness_choices`, and the MCP discovery compatibility tests. |
+| The daemon checks the exact model and its variant using the OpenCode catalog. A ready partial catalog admits listed models and treats an absent model as unconfirmed. Legacy harnesses enforce their own efforts. | 20/20 | `open_code_creation_admits_both_scopes_before_writing` and the dynamic catalog tests. |
+| Rejected choices leave the saved runs, agent roster, settings and delivery queue intact. The current device configuration governs a call sent from a stale schema after rollback. | 20/20 | Both creation tools in the authenticated daemon socket tests, plus the existing dispatch guards. |
+| A role keeps the user's model when the caller names a variant. The project coordinator uses its separately configured choice even when the worker is the first reason to create the conversation. | 20/20 | `open_code_creation_keeps_the_role_model_when_only_a_variant_is_named` and `open_code_creation_preserves_the_cold_project_coordinator_default`. |
+| The native OpenCode coordinator can create both kinds of worker and each worker replies in its own Build conversation. The fixture uses a temporary home and loopback providers. | 20/20 | `project_coordinator_creates_open_code_workers_and_the_workers_reply_in_scope`. |
+
+**Total 100/100 for MCP agent creation.**

@@ -15,6 +15,7 @@
 use crate::alert::AttentionLevel;
 use crate::app::workspaces::path_within;
 use crate::app::{AppState, VerbReply};
+use crate::models::ModelChoice;
 use crate::tracker::Actor;
 use crate::workspace::Workspace;
 use serde_json::{json, Value};
@@ -63,15 +64,6 @@ impl AgentChoiceArgs<'_> {
         }
         params
     }
-}
-
-/// One worker to put on a project's own conversation: what it runs on, what
-/// it is called, the level it starts at, and the agent that asked.
-pub(in crate::app) struct NewProjectWorker<'a> {
-    pub(in crate::app) choice: AgentChoiceArgs<'a>,
-    pub(in crate::app) name: Option<&'a str>,
-    pub(in crate::app) level: Option<AttentionLevel>,
-    pub(in crate::app) created_by: Option<&'a str>,
 }
 
 /// What a project agent asked one added folder to be made from. Every field is
@@ -282,28 +274,38 @@ impl AppState {
         name: Option<&str>,
         level: Option<AttentionLevel>,
     ) -> Result<Value, String> {
-        self.project_agent_workspace(caller.entity_id, workspace_id)?;
-        let mut params = choice.params();
-        params["workspace_id"] = json!(workspace_id);
-        let conversation = self.workspace_ensure_conversation(&params)?;
+        let workspace = self.project_agent_workspace(caller.entity_id, workspace_id)?;
+        let selection = self.admit_mcp_agent_selection(&choice.params(), || {
+            match self.workspace_conversation_owner(&workspace) {
+                Some(owner) => self.mint_model_choice(&owner),
+                None => Ok(ModelChoice {
+                    provider: self.default_harness,
+                    ..ModelChoice::default()
+                }),
+            }
+        })?;
+        let conversation = self.workspace_ensure_conversation(&json!({
+            "workspace_id": workspace_id,
+            "provider": selection.choice.provider,
+            "model": selection.choice.model,
+            "effort": selection.choice.effort,
+        }))?;
         let entity_id = conversation["run_id"]
             .as_str()
             .ok_or("the workspace conversation has no owner")?
             .to_string();
-        params["entity_id"] = json!(entity_id);
-        // Set after the conversation is ensured, not before: `name` means the
-        // WORKSPACE's name to the verbs above, and the agent's to `agent.add`.
+        let mut params = json!({
+            "entity_id": entity_id,
+            "made_by_agent": true,
+            "created_by": caller.agent_id,
+        });
         if let Some(name) = name {
             params["name"] = json!(name);
         }
-        // An agent asked for this one, so it starts muted unless a level was
-        // named.
-        params["made_by_agent"] = json!(true);
-        params["created_by"] = json!(caller.agent_id);
         if let Some(level) = level {
             params["level"] = json!(level);
         }
-        let mut added = self.agent_add(&params)?;
+        let mut added = self.agent_add_with_selection(&params, Some(selection))?;
         added["workspace_id"] = json!(workspace_id);
         Ok(added)
     }
@@ -319,55 +321,30 @@ impl AppState {
         level: Option<AttentionLevel>,
     ) -> Result<Value, String> {
         let project_id = self.project_agent_project(caller.entity_id)?;
-        let (_, _, added) = self.add_project_worker(
-            &project_id,
-            NewProjectWorker {
-                choice,
-                name,
-                level,
-                created_by: Some(caller.agent_id),
-            },
-        )?;
-        Ok(added)
-    }
-
-    /// Put a worker on `project_id`'s own conversation through the same
-    /// `agent.add` a client calls, minting the owner — born with its pin —
-    /// when nobody has talked to the project yet. Answers `(agent_id,
-    /// entity_id, agent.add's answer with the project named)`.
-    pub(in crate::app) fn add_project_worker(
-        &mut self,
-        project_id: &str,
-        worker: NewProjectWorker<'_>,
-    ) -> Result<(String, String, Value), String> {
+        let selection =
+            self.admit_mcp_agent_selection(&choice.params(), || Ok(self.project_agent_choice()))?;
+        // A new project pin gets the coordinator's configured choice.
         let conversation =
             self.project_ensure_conversation(&json!({ "project_id": project_id }))?;
         let entity_id = conversation["run_id"]
             .as_str()
             .ok_or("the project conversation has no owner")?
             .to_string();
-        let mut params = worker.choice.params();
-        params["entity_id"] = json!(entity_id);
-        params["project_role"] = json!("worker");
-        if let Some(name) = worker.name {
+        let mut params = json!({
+            "entity_id": entity_id,
+            "project_role": "worker",
+            "made_by_agent": true,
+            "created_by": caller.agent_id,
+        });
+        if let Some(name) = name {
             params["name"] = json!(name);
         }
-        // Made for a piece of work rather than by the user at the rail, so it
-        // starts muted unless a level was named.
-        params["made_by_agent"] = json!(true);
-        if let Some(level) = worker.level {
+        if let Some(level) = level {
             params["level"] = json!(level);
         }
-        if let Some(created_by) = worker.created_by {
-            params["created_by"] = json!(created_by);
-        }
-        let mut added = self.agent_add(&params)?;
-        let agent_id = added["agent"]["id"]
-            .as_str()
-            .ok_or("the added agent has no id")?
-            .to_string();
+        let mut added = self.agent_add_with_selection(&params, Some(selection))?;
         added["project_id"] = json!(project_id);
-        Ok((agent_id, entity_id, added))
+        Ok(added)
     }
 
     /// `remove_workspace_agent` — take an agent off one of this project's

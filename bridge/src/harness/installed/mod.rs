@@ -468,6 +468,14 @@ impl Readings {
         self.dynamic_catalog.load_full()
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn with_fixture_opencode(home: &std::path::Path) -> Arc<Self> {
+        let mut readings = Self::inert();
+        Arc::get_mut(&mut readings).unwrap().opencode =
+            Some(super::opencode_harness::OpenCodeHarness::fixture(home));
+        readings
+    }
+
     pub(crate) fn dynamic_picker_enabled(&self) -> bool {
         self.pi_rpc.is_some()
             || self
@@ -488,6 +496,11 @@ impl Readings {
 
     pub(crate) fn admit_choice(&self, choice: &ModelChoice) -> Result<(), String> {
         self.session_harness(choice.provider).admit_choice(choice)
+    }
+
+    pub(crate) fn validate_catalog_choice(&self, choice: &ModelChoice) -> Result<(), String> {
+        self.session_harness(choice.provider)
+            .validate_catalog_choice(choice, &self.dynamic_catalog_snapshot())
     }
 
     /// Publish a complete observation for one harness. Reads and validations

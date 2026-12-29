@@ -442,6 +442,11 @@ pub(in crate::app) fn has_agent_choice(params: &Value) -> bool {
         .any(|key| params.get(key).is_some())
 }
 
+pub(in crate::app) struct AgentAddSelection {
+    pub(in crate::app) choice: ModelChoice,
+    direction: Option<crate::models::AgentCapability>,
+}
+
 /// Parse and validate the optional provider/model/effort params of a request,
 /// falling back to `default` — the account's default harness — when the caller
 /// names no provider.
@@ -1102,7 +1107,61 @@ impl AppState {
         )
     }
 
+    /// Resolve role overrides and defaults before creating the owner of the
+    /// conversation. The prepared choice is also the one the agent will save.
+    pub(in crate::app) fn admit_mcp_agent_selection(
+        &self,
+        params: &Value,
+        inherited: impl FnOnce() -> Result<ModelChoice, String>,
+    ) -> Result<AgentAddSelection, String> {
+        let selection = self.agent_add_selection(params, inherited)?;
+        selection.choice.validate()?;
+        if let Some(why) = held_refusal(&self.cli_readings, &selection.choice) {
+            return Err(why);
+        }
+        self.cli_readings
+            .validate_catalog_choice(&selection.choice)?;
+        Ok(selection)
+    }
+
+    fn agent_add_selection(
+        &self,
+        params: &Value,
+        inherited: impl FnOnce() -> Result<ModelChoice, String>,
+    ) -> Result<AgentAddSelection, String> {
+        // An explicit effort can override the role's choice without replacing
+        // the model the user chose for it.
+        let (role, direction) = match self.role_choice_for(params)? {
+            Some((choice, capability)) => (Some(choice), Some(capability)),
+            None => (None, None),
+        };
+        let choice = if has_agent_choice(params) {
+            model_choice_over(
+                params,
+                role.unwrap_or(ModelChoice {
+                    provider: self.default_harness,
+                    model: None,
+                    effort: None,
+                }),
+            )?
+        } else {
+            match role {
+                Some(choice) => choice,
+                None => inherited()?,
+            }
+        };
+        Ok(AgentAddSelection { choice, direction })
+    }
+
     pub(crate) fn agent_add(&mut self, params: &Value) -> Result<Value, String> {
+        self.agent_add_with_selection(params, None)
+    }
+
+    pub(in crate::app) fn agent_add_with_selection(
+        &mut self,
+        params: &Value,
+        admitted: Option<AgentAddSelection>,
+    ) -> Result<Value, String> {
         let entity_id = require_str(params, "entity_id")?;
         self.refuse_run_recovery(&entity_id)?;
         // Named at creation when the caller knows what it is making, which is
@@ -1139,31 +1198,18 @@ impl AppState {
                 .find(|agent| agent.creation_id.as_deref() == Some(creation_id))
                 .cloned()
         });
-        let retried_choice = existing_creation
-            .as_ref()
-            .and_then(|agent| agent.creation_choice.clone());
-        // What the device says this ROLE runs on, when the caller asked for
-        // one. It is the floor an explicit provider/model/effort is laid over,
-        // so naming an effort does not discard the model the user chose.
-        let (asked_for, direction) = match self.role_choice_for(params)? {
-            Some((choice, capability)) => (Some(choice), Some(capability)),
-            None => (None, None),
-        };
-        let choice = if has_agent_choice(params) {
-            let beneath = match asked_for {
-                Some(resolved) => resolved,
-                None => ModelChoice {
-                    provider: self.default_harness,
-                    model: None,
-                    effort: None,
-                },
-            };
-            model_choice_over(params, beneath)?
-        } else {
-            match asked_for {
-                Some(resolved) => resolved,
-                None => retried_choice.unwrap_or(self.mint_model_choice(&entity_id)?),
-            }
+        let prevalidated = admitted.is_some();
+        let AgentAddSelection { choice, direction } = match admitted {
+            Some(selection) => selection,
+            None => self.agent_add_selection(params, || {
+                let retried = existing_creation
+                    .as_ref()
+                    .and_then(|agent| agent.creation_choice.clone());
+                match retried {
+                    Some(choice) => Ok(choice),
+                    None => self.mint_model_choice(&entity_id),
+                }
+            })?,
         };
         if let Some(existing) = existing_creation {
             if existing.creation_choice.as_ref() != Some(&choice) {
@@ -1189,7 +1235,10 @@ impl AppState {
         // An agent nothing can start is refused before it is made. Only on a
         // fresh answer: this verb cannot wait on a CLI, and a stale one is
         // left to the spawn, which asks again before it refuses.
-        if let Some(why) = held_refusal(&self.cli_readings, &choice) {
+        if let Some(why) = (!prevalidated)
+            .then(|| held_refusal(&self.cli_readings, &choice))
+            .flatten()
+        {
             return Err(why);
         }
         if let Some(name) = &name {

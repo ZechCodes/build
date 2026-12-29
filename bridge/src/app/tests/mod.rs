@@ -265,6 +265,8 @@ mod installed_models;
 mod lifecycle_compat;
 mod mcp_generation;
 mod mcp_invalid_actions;
+#[cfg(target_os = "linux")]
+mod mcp_opencode_creation;
 mod mcp_task_reads;
 mod merge_regressions;
 mod observation_mixed;

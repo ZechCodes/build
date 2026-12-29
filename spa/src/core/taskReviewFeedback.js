@@ -151,6 +151,7 @@ export function mountTaskReviewFeedback(host, options) {
     confirming = true; paint();
     const count = state.drafts.filter((draft) => draft.body.trim()).length;
     const answer = await confirmReviewVerdict({ verdict, revision: snapshot.number, count, summary: state.summary, handoff: canReject,
+      signal: options.confirmationSignal?.(), scrollable: false,
       author: support.author && options.authorLabel ? options.authorLabel : "The author" });
     confirming = false; paint();
     if (!answer.confirmed || disposed) return;

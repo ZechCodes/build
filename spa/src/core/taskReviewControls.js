@@ -19,7 +19,8 @@ export function mountTaskReviewControls(host, options) {
     busy = true;
     button.disabled = true;
     try {
-      const confirmed = await confirmAction({ title: "Close legacy review?", intro: "The saved review stays readable. Request a review from its workspace to continue reviewing.", confirmLabel: "Close legacy review" });
+      const confirmed = await confirmAction({ title: "Close legacy review?", intro: "The saved review stays readable. Request a review from its workspace to continue reviewing.", confirmLabel: "Close legacy review" },
+        { signal: options.confirmationSignal?.() });
       if (!confirmed || disposed) return;
       error.hidden = true;
       await options.repository.mutate("complete", { expected_version: review.version, description: "Closed legacy review" });

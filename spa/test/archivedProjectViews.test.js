@@ -239,6 +239,8 @@ it.each([
   await vi.waitFor(() => expect(document.querySelector(dialog)).toBeNull());
   expect(action.disabled).toBe(true);
   expect(callRpc.mock.calls.some(([method]) => ["tasks.assign", "tasks.comment", "tasks.review.complete"].includes(method))).toBe(false);
+  await cacheProject({ ...project, archived_at: null });
+  await vi.waitFor(() => expect(action.disabled).toBe(false));
 });
 
 // #1661: the conversation host stands apart from the page and may hold another

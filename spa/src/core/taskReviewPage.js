@@ -80,6 +80,8 @@ export function mountTaskReviewPage(host, options) {
   let gitActions = null;
   let gitActionsKey = "";
   let picker = null;
+  let confirmations = new AbortController();
+  const confirmationSignal = () => confirmations.signal;
   let retryPending = false;
   let reviewRead = null;
   host.classList.add("task-review");
@@ -151,7 +153,7 @@ export function mountTaskReviewPage(host, options) {
   }
   async function requestLegacyReplacement(workspaceId) {
     picker = await openWorkspaceReview({ deviceId, projectId, workspaceId, forTaskId: taskId, callRpc, navigate: options.navigate });
-    if (disposed) picker?.close();
+    if (disposed || options.readOnly?.()) picker?.close();
   }
 
   function paintHead(saved) {
@@ -203,6 +205,7 @@ export function mountTaskReviewPage(host, options) {
     controlsKey = key;
     controls?.dispose();
     controls = mountTaskReviewControls(node("controls"), {
+      confirmationSignal,
       ...scope, snapshot: saved, review: review(), record, repository, support, callRpc, workspaces: workspaces(), keepReadingPlace: options.keepReadingPlace,
       onReclaimed: () => refreshFeed(deviceId),
       onTaskChanged: options.onTaskChanged,
@@ -240,6 +243,7 @@ export function mountTaskReviewPage(host, options) {
     const target = feedbackHost;
     target.innerHTML = "";
     if (key) feedback = mountTaskReviewFeedback(target, {
+      confirmationSignal,
       ...scope, ...feedbackOptions, snapshot: saved, callRpc, allowOpinion, reviewMode: review()?.mode, support, task: currentTask(), authorLabel: reviewAuthorLabel(review(), currentTask(), support), writeOperations: options.writeOperations, taskNumber: taskNumber(), verdictHost, feed: options.feed, projectKey: options.projectKey,
       keepReadingPlace: options.keepReadingPlace, allowComments: () => !isTerminal() && !options.readOnly?.(), onTerminal: options.onTaskChanged,
       onSent: async () => { await repository.refresh(); await options.onTaskChanged?.(); },
@@ -559,10 +563,11 @@ export function mountTaskReviewPage(host, options) {
     feedMoved: paint,
     archiveChanged() {
       // The dialog moves the actual verdict buttons outside the locked page.
-      if (options.readOnly()) {
+      if (options.readOnly?.()) {
+        confirmations.abort();
         decision?.closeDialog();
         picker?.close();
-      }
+      } else if (confirmations.signal.aborted) confirmations = new AbortController();
       // Reapply current submission rules after the page restores disabled states.
       queueMicrotask(() => feedback?.update());
     },
@@ -596,6 +601,7 @@ export function mountTaskReviewPage(host, options) {
     },
     dispose() {
       disposed = true;
+      confirmations.abort();
       selectionGeneration++;
       reviewRead?.dispose();
       feedback?.dispose();

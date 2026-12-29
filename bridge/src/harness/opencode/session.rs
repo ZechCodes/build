@@ -24,8 +24,9 @@ use super::{Error, OpenCode};
 const START_LIMIT: Duration = Duration::from_secs(70);
 const QUEUE_LIMIT: usize = 32;
 
-pub(super) enum Command {
-    Turn(Turn),
+pub(super) struct QueuedTurn {
+    pub turn: Turn,
+    pub stop_generation: u64,
 }
 
 pub(super) struct Shared {
@@ -93,13 +94,37 @@ impl Shared {
 pub(super) struct OpenCodeSession {
     id: String,
     shared: Arc<Shared>,
-    commands: mpsc::Sender<Command>,
+    commands: mpsc::Sender<QueuedTurn>,
     interrupt: watch::Sender<u64>,
     close: watch::Sender<bool>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl OpenCodeSession {
+    #[cfg(test)]
+    pub(super) fn fixture(
+        id: String,
+        shared: Arc<Shared>,
+    ) -> (
+        Self,
+        mpsc::Receiver<QueuedTurn>,
+        watch::Receiver<u64>,
+        watch::Receiver<bool>,
+    ) {
+        let (commands, inbox) = mpsc::channel(QUEUE_LIMIT);
+        let (interrupt, stop) = watch::channel(0);
+        let (close, closing) = watch::channel(false);
+        let handle = Self {
+            id,
+            shared,
+            commands,
+            interrupt,
+            close,
+            worker: Mutex::new(None),
+        };
+        (handle, inbox, stop, closing)
+    }
+
     pub(crate) fn open(mut request: SessionOpenRequest) -> Result<OpenedSession, HarnessError> {
         let mut launch = request
             .spec
@@ -234,8 +259,14 @@ impl Drop for OpenCodeSession {
 
 impl AgentSession for OpenCodeSession {
     fn send_turn(&self, turn: &Turn) -> Result<(), HarnessError> {
+        // Hold the watch read guard through queue admission so a concurrent
+        // Stop is ordered entirely before or after this turn.
+        let stop_generation = self.interrupt.borrow();
         self.commands
-            .try_send(Command::Turn(turn.clone()))
+            .try_send(QueuedTurn {
+                turn: turn.clone(),
+                stop_generation: *stop_generation,
+            })
             .map_err(|_| {
                 HarnessError::Session("OpenCode cannot accept another turn right now.".into())
             })

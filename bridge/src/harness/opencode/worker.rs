@@ -13,11 +13,12 @@ use crate::harness::{ActivityReport, AgentActivity, Turn};
 use super::chat::{prompt_id, Model};
 use super::events::{Event, Events};
 use super::observations::{self, Observations};
-use super::session::{Command, Shared};
+use super::session::{QueuedTurn, Shared};
 use super::{Error, OpenCode};
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
 const INPUT_DEADLINE: Duration = Duration::from_secs(20);
+const INACTIVE_HISTORY_GRACE: Duration = Duration::from_secs(8);
 const FAILURE_BUDGET: u32 = 4;
 
 pub(super) async fn validate_model(server: &OpenCode, model: &Model) -> Result<(), Error> {
@@ -38,6 +39,9 @@ struct Input {
     id: String,
     turn: Turn,
     started: Instant,
+    inactive_since: Option<Instant>,
+    stop_generation: u64,
+    recovered: bool,
     seen: bool,
     retried: bool,
     accepted: bool,
@@ -56,6 +60,9 @@ impl Input {
             id,
             turn,
             started: Instant::now(),
+            inactive_since: None,
+            stop_generation: 0,
+            recovered: false,
             seen: false,
             retried: false,
             accepted: false,
@@ -150,7 +157,7 @@ pub(super) async fn run(
     id: String,
     events: Events,
     shared: &Shared,
-    mut inbox: mpsc::Receiver<Command>,
+    mut inbox: mpsc::Receiver<QueuedTurn>,
     mut stop: watch::Receiver<u64>,
     mut closing: watch::Receiver<bool>,
 ) -> Result<(), Error> {
@@ -175,16 +182,16 @@ pub(super) async fn run(
     result.and(shutdown)
 }
 
-fn drain(inbox: &mut mpsc::Receiver<Command>, shared: &Shared) {
-    while let Ok(Command::Turn(turn)) = inbox.try_recv() {
-        uncertain(shared, turn.operation_id.as_deref());
+fn drain(inbox: &mut mpsc::Receiver<QueuedTurn>, shared: &Shared) {
+    while let Ok(queued) = inbox.try_recv() {
+        uncertain(shared, queued.turn.operation_id.as_deref());
     }
 }
 
 impl Worker<'_> {
     async fn drive(
         &mut self,
-        inbox: &mut mpsc::Receiver<Command>,
+        inbox: &mut mpsc::Receiver<QueuedTurn>,
         stop: &mut watch::Receiver<u64>,
         closing: &mut watch::Receiver<bool>,
     ) -> Result<(), Error> {
@@ -195,15 +202,22 @@ impl Worker<'_> {
                 biased;
                 _ = closing.changed() => return Ok(()),
                 _ = stop.changed() => {
-                    drain(inbox, self.shared);
-                    self.stop_input(None).await?;
+                    let generation = *stop.borrow_and_update();
+                    if self.input.as_ref().is_some_and(|input| input.stop_generation != generation) {
+                        self.stop_input(None).await?;
+                    }
                 }
                 error = permission_failure(&mut self.permissions) => {
                     self.stop_input(Some(error)).await?;
                 }
                 command = inbox.recv(), if self.input.is_none() && self.events.is_some() => {
-                    let Some(Command::Turn(turn)) = command else { return Ok(()) };
-                    self.begin(turn).await;
+                    let Some(queued) = command else { return Ok(()) };
+                    let generation = *stop.borrow();
+                    if queued.stop_generation == generation {
+                        self.begin(queued.turn, generation).await;
+                    } else {
+                        uncertain(self.shared, queued.turn.operation_id.as_deref());
+                    }
                 }
                 _ = tick.tick() => self.reconcile().await?,
                 event = next_event(&mut self.events) => self.on_event(event).await?,
@@ -211,12 +225,21 @@ impl Worker<'_> {
         }
     }
 
-    async fn begin(&mut self, turn: Turn) {
+    async fn begin(&mut self, turn: Turn, stop_generation: u64) {
+        if turn.operation_id.as_ref().is_some_and(|operation| {
+            self.shared
+                .receipts
+                .borrow()
+                .seen_operation_ids
+                .contains(operation)
+        }) {
+            return;
+        }
         self.shared.active(true);
         let mut input = Input::new(&self.id, turn);
+        input.stop_generation = stop_generation;
         match self.submit(&mut input).await {
-            Ok(true) => self.input = Some(input),
-            Ok(false) => self.finished(false),
+            Ok(()) => self.input = Some(input),
             Err(error) => {
                 input.fail(self.shared, &error.to_string());
                 self.finished(false);
@@ -224,16 +247,16 @@ impl Worker<'_> {
         }
     }
 
-    async fn submit(&mut self, input: &mut Input) -> Result<bool, Error> {
+    async fn submit(&mut self, input: &mut Input) -> Result<(), Error> {
         if let Some(existing) = self.server.client.message(&self.id, &input.id).await? {
             if !input.matches(&existing) {
                 return Err(Error::Request);
             }
+            // Reconcile an already consumed operation without submitting it
+            // or replaying its model output and tools.
+            input.recovered = true;
             input.mark_seen(self.shared);
-            // The old process already consumed the prompt. A replay must
-            // never make the provider execute or emit the same tool twice.
-            self.report_recovered_outcome(input).await?;
-            return Ok(false);
+            return Ok(());
         }
         let model = match input.turn.choice.as_ref() {
             Some(frozen) => Model::from_choice(&frozen.model_choice)?,
@@ -250,18 +273,18 @@ impl Worker<'_> {
                 // process. Start that entry without posting a new prompt.
                 client.wake_input(&self.id, &input.id).await?;
             }
-            return Ok(true);
+            return Ok(());
         }
         input.submitted = true;
         let admitted = send_input(&self.server, &self.id, input).await;
         match admitted {
             Ok(()) => {
                 input.accepted = true;
-                Ok(true)
+                Ok(())
             }
             // A lost response is ambiguous. Reconcile the exact message
             // rather than assuming it was refused or allocating another ID.
-            Err(Error::Request | Error::TimedOut) => Ok(true),
+            Err(Error::Request | Error::TimedOut) => Ok(()),
             Err(error) => {
                 input.submitted = false;
                 Err(error)
@@ -281,26 +304,6 @@ impl Worker<'_> {
         self.server.client.set_model(&self.id, &model).await?;
         *self.shared.model.lock().unwrap() = model;
         self.model_confirmed = true;
-        Ok(())
-    }
-
-    async fn report_recovered_outcome(&self, input: &Input) -> Result<(), Error> {
-        let messages = self
-            .server
-            .client
-            .messages_through(&self.id, &input.id)
-            .await?;
-        let outcome = turn_tail(&messages, &input.id)
-            .and_then(|(message, tail)| idle_marker(tail).map(|end| (message, end)));
-        if let Some((message, end)) = outcome {
-            if self.report_outcome(input, message, end) && input.is_compaction() {
-                input.publish_receipt(self.shared);
-            }
-        } else if !self.server.client.active(&self.id).await? {
-            self.shared.observe(ActivityReport::bounded_task_update(
-                "OpenCode consumed this message before restart. Send a follow-up to continue its session.",
-            ));
-        }
         Ok(())
     }
 
@@ -337,6 +340,10 @@ impl Worker<'_> {
     }
 
     async fn reconcile_input(&mut self) -> Result<(), Error> {
+        self.reconcile_input_at(Instant::now).await
+    }
+
+    async fn reconcile_input_at(&mut self, now: impl Fn() -> Instant) -> Result<(), Error> {
         let Some(input) = self.input.as_mut() else {
             return Ok(());
         };
@@ -347,7 +354,7 @@ impl Worker<'_> {
                     return Err(Error::Request);
                 }
                 input.mark_seen(self.shared);
-            } else if input.started.elapsed() >= INPUT_DEADLINE {
+            } else if now().saturating_duration_since(input.started) >= INPUT_DEADLINE {
                 return self.stop_input(Some(Error::InputUnconfirmed)).await;
             } else if !input.accepted && !input.retried {
                 if client.input_in_inbox(&self.id, &input.id).await? {
@@ -364,41 +371,64 @@ impl Worker<'_> {
                 return Ok(());
             }
         }
+        self.reconcile_seen_input(now).await
+    }
+
+    async fn reconcile_seen_input(&mut self, now: impl Fn() -> Instant) -> Result<(), Error> {
+        let input = self.input.as_mut().expect("seen input");
+        let client = &self.server.client;
         if client.active(&self.id).await? {
+            input.inactive_since = None;
             return Ok(());
         }
+        let inactive_since = *input.inactive_since.get_or_insert_with(&now);
         let messages = client.messages_through(&self.id, &input.id).await?;
-        let Some((message, tail)) = turn_tail(&messages, &input.id) else {
-            return Ok(());
-        };
-        let Some((index, end)) = tail
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, row)| row["type"] == "idle")
-        else {
-            return Ok(());
-        };
-        let cache = client
-            .session(&self.id)
-            .await?
-            .ok_or(Error::Session)?
-            .tokens
-            .cache
-            .read;
+        if let Some(settlement) = settlement_for(input, &messages) {
+            self.finish_observed_input(settlement).await;
+        } else if now().saturating_duration_since(inactive_since) >= INACTIVE_HISTORY_GRACE {
+            let mut input = self.input.take().expect("inactive input");
+            input.view.finish(self.shared);
+            self.shared.observe(ActivityReport::bounded_task_update(
+                "OpenCode consumed this message. Its final outcome is unresolved. Check the conversation before retrying.",
+            ));
+            self.finished(false);
+        }
+        Ok(())
+    }
+
+    async fn finish_observed_input(&mut self, settlement: Settlement<'_>) {
         let mut input = self.input.take().expect("reconciled input");
-        let succeeded = self.report_outcome(&input, message, end);
-        if !input.is_compaction() || succeeded {
-            // Keep the old context through a refused manual compaction.
-            input
-                .view
-                .messages(self.shared, &messages[index..=tail.len()], cache);
+        let succeeded = self.report_outcome(&input, settlement.message, settlement.idle);
+        if input.is_compaction() {
+            if succeeded {
+                input.view.confirm_compaction(self.shared);
+                input.publish_receipt(self.shared);
+            }
+        } else if !input.recovered {
+            self.reconcile_transcript(&mut input, settlement.transcript, succeeded)
+                .await;
         }
         input.view.finish(self.shared);
-        if succeeded && input.is_compaction() {
-            input.publish_receipt(self.shared);
-        }
-        if succeeded && !input.is_compaction() {
+        self.finished(succeeded && (!input.recovered || input.is_compaction()));
+    }
+
+    async fn reconcile_transcript(&self, input: &mut Input, transcript: &[Value], succeeded: bool) {
+        let client = &self.server.client;
+        let cache = client
+            .session(&self.id)
+            .await
+            .ok()
+            .flatten()
+            .map(|session| session.tokens.cache.read)
+            .unwrap_or_else(|| {
+                self.shared
+                    .status
+                    .borrow()
+                    .context
+                    .map_or(0, |context| context.cache_read_tokens)
+            });
+        input.view.messages(self.shared, transcript, cache);
+        if succeeded {
             if let Ok(changed) = client.changed_files(&self.id, &input.id).await {
                 if changed > 0 {
                     self.shared
@@ -408,8 +438,6 @@ impl Worker<'_> {
                 }
             }
         }
-        self.finished(succeeded);
-        Ok(())
     }
 
     async fn on_event(&mut self, event: Result<Event, Error>) -> Result<(), Error> {
@@ -429,6 +457,9 @@ impl Worker<'_> {
         let Some(input) = self.input.as_mut() else {
             return Ok(());
         };
+        if event.kind == "session.execution.started" {
+            input.inactive_since = None;
+        }
         if event.kind == "session.retry.scheduled" && input.seen {
             let now = time::OffsetDateTime::now_utc();
             if let Some(limit) = observations::limit(&event.data["error"], now) {
@@ -519,7 +550,7 @@ impl Worker<'_> {
         });
     }
 
-    fn report_outcome(&self, input: &Input, message: &Value, end: &Value) -> bool {
+    fn report_outcome(&self, input: &Input, message: &Value, end: Option<&Value>) -> bool {
         if input.is_compaction() {
             let completed = message["status"] == "completed" && message["error"].is_null();
             if !completed {
@@ -527,6 +558,7 @@ impl Worker<'_> {
             }
             return completed;
         }
+        let end = end.expect("ordinary turns have an idle marker");
         match end["outcome"].as_str() {
             Some("succeeded") => true,
             Some("interrupted") => false,
@@ -609,13 +641,33 @@ async fn send_input(server: &OpenCode, session: &str, input: &Input) -> Result<(
         .await
 }
 
-fn turn_tail<'a>(messages: &'a [Value], id: &str) -> Option<(&'a Value, &'a [Value])> {
-    let position = messages.iter().position(|row| row["id"] == id)?;
-    Some((&messages[position], &messages[..position]))
+struct Settlement<'a> {
+    message: &'a Value,
+    idle: Option<&'a Value>,
+    transcript: &'a [Value],
 }
 
-fn idle_marker(tail: &[Value]) -> Option<&Value> {
-    tail.iter().rev().find(|row| row["type"] == "idle")
+fn settlement_for<'a>(input: &Input, messages: &'a [Value]) -> Option<Settlement<'a>> {
+    let position = messages.iter().position(|row| row["id"] == input.id)?;
+    let message = &messages[position];
+    if input.is_compaction() {
+        // A completed compaction can survive a restart that interrupted
+        // the outer execution before it recorded an idle marker.
+        return matches!(message["status"].as_str(), Some("completed" | "failed")).then_some(
+            Settlement {
+                message,
+                idle: None,
+                transcript: &[],
+            },
+        );
+    }
+    let tail = &messages[..position];
+    let end = tail.iter().rposition(|row| row["type"] == "idle")?;
+    Some(Settlement {
+        message,
+        idle: Some(&messages[end]),
+        transcript: &messages[end..=position],
+    })
 }
 
 async fn permission_failure(watch: &mut Option<watch::Receiver<Option<Error>>>) -> Error {

@@ -26,7 +26,10 @@ async fn history(http: &MockServer, input: &str, operation: &str) {
 
 async fn pending_turn(worker: &mut Worker<'_>, operation: &str) -> String {
     worker
-        .begin(Turn::new("identical reviewer text").with_operation_id(operation))
+        .begin(
+            Turn::new("identical reviewer text").with_operation_id(operation),
+            0,
+        )
         .await;
     worker.input.as_ref().unwrap().id.clone()
 }
@@ -170,7 +173,10 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         ["operation-first"]
     );
 
-    worker.input.take();
+    let first_end = ordinary_outcome(&http, &first, "operation-first").await;
+    worker.reconcile_input().await.unwrap();
+    assert!(worker.input.is_none());
+    drop(first_end);
     let second = prompt_id(SESSION, "operation-second");
     mock_inbox(&http, &second).await;
     assert_ne!(first, second);
@@ -189,12 +195,30 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         ["operation-first", "operation-second"]
     );
 
-    worker.input.take();
+    let second_end = ordinary_outcome(&http, &second, "operation-second").await;
+    worker.reconcile_input().await.unwrap();
+    assert!(worker.input.is_none());
+    drop(second_end);
     let third = prompt_id(SESSION, "operation-third");
     mock_inbox(&http, &third).await;
     assert_eq!(pending_turn(&mut worker, "operation-third").await, third);
-    let unresolved = worker.input.take().unwrap();
-    unresolved.fail(&shared, "fixture shutdown before consumption");
+    Mock::given(method("POST"))
+        .and(path(format!("/api/session/{SESSION}/interrupt")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(1)
+        .mount(&http)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/api/session/{SESSION}/inbox/{third}")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&http)
+        .await;
+    worker
+        .stop_input(Some(Error::InputUnconfirmed))
+        .await
+        .unwrap();
+    assert!(worker.input.is_none());
     assert_eq!(
         shared.receipts.borrow().uncertain_operation_ids,
         ["operation-third"]
@@ -343,7 +367,10 @@ async fn default_readback_refuses_an_explicit_high_before_prompting() {
         effort: Some("high".into()),
     };
     worker
-        .begin(Turn::with_choice("must not send", choice, 1).with_operation_id("op-high"))
+        .begin(
+            Turn::with_choice("must not send", choice, 1).with_operation_id("op-high"),
+            0,
+        )
         .await;
     assert!(worker.input.is_none());
     assert!(!worker.model_confirmed);
@@ -354,6 +381,360 @@ async fn default_readback_refuses_an_explicit_high_before_prompting() {
     );
     assert!(shared.receipts.borrow().seen_operation_ids.is_empty());
     assert!(shared.receipts.borrow().uncertain_operation_ids.is_empty());
+    worker.server.shutdown().await.unwrap();
+    http.verify().await;
+}
+
+async fn ordinary_outcome(http: &MockServer, input: &str, operation: &str) -> wiremock::MockGuard {
+    Mock::given(method("GET"))
+        .and(path(format!("/api/session/{SESSION}/message")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": [idle_row(), user_row(input, operation)]
+        })))
+        .with_priority(1)
+        .mount_as_scoped(http)
+        .await
+}
+
+async fn installed_history(
+    http: &MockServer,
+    history: impl Fn() -> Vec<Value> + Send + Sync + 'static,
+) {
+    let route = format!("/api/session/{SESSION}/message");
+    Mock::given(method("GET"))
+        .and(path(route))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(json!({"data":history()}))
+        })
+        .mount(http)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/api/session/{SESSION}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":{
+            "id":SESSION,"location":{"directory":"/fixture"}
+        }})))
+        .mount(http)
+        .await;
+}
+
+fn user_row(input: &str, operation: &str) -> Value {
+    json!({"id":input,"type":"user","metadata":{"buildOperation":operation}})
+}
+
+fn idle_row() -> Value {
+    json!({"id":"msg_idle","type":"idle","outcome":"succeeded"})
+}
+
+async fn mount_pending_endpoints(http: &MockServer) {
+    for suffix in ["inbox", "permission", "form"] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/session/{SESSION}/{suffix}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[]})))
+            .mount(http)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn steering_delivers_only_the_replacement_queued_after_stop() {
+    use crate::harness::{opencode::session::OpenCodeSession, AgentSession};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let http = MockServer::start().await;
+    mount_pending_endpoints(&http).await;
+    Mock::given(method("GET"))
+        .and(path("/api/event"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(EVENTS, "text/event-stream"))
+        .mount(&http)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/session/{SESSION}/interrupt")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"interrupted":true})))
+        .expect(1)
+        .mount(&http)
+        .await;
+    let read_started = Arc::new(tokio::sync::Notify::new());
+    let first_read = AtomicBool::new(true);
+    let signal = read_started.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/session/active"))
+        .respond_with(move |_: &wiremock::Request| {
+            if first_read.swap(false, Ordering::SeqCst) {
+                signal.notify_one();
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(120))
+                    .set_body_json(json!({"data":{(SESSION): "busy"}}))
+            } else {
+                ResponseTemplate::new(200).set_body_json(json!({"data":{}}))
+            }
+        })
+        .mount(&http)
+        .await;
+
+    let replacement = prompt_id(SESSION, "op-steering-replacement");
+    let user = user_row(&replacement, "op-steering-replacement");
+    let posted = Arc::new(AtomicBool::new(false));
+    let provider = posted.clone();
+    Mock::given(method("POST"))
+        .and(path(format!("/api/session/{SESSION}/prompt")))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"id":replacement}),
+        ))
+        .respond_with({
+            let id = replacement.clone();
+            move |_: &wiremock::Request| {
+                provider.store(true, Ordering::SeqCst);
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"data":{"id":id,"sessionID":SESSION}}))
+            }
+        })
+        .expect(1)
+        .mount(&http)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/api/session/{SESSION}/message/{replacement}"
+        )))
+        .respond_with({
+            let row = user.clone();
+            move |_: &wiremock::Request| {
+                if posted.load(Ordering::SeqCst) {
+                    ResponseTemplate::new(200).set_body_json(json!({"data":row}))
+                } else {
+                    ResponseTemplate::new(404)
+                }
+            }
+        })
+        .mount(&http)
+        .await;
+    installed_history(&http, move || vec![idle_row(), user.clone()]).await;
+
+    let shared = Arc::new(Shared::new(fixture_model(), broadcast::channel(8).0));
+    let mut worker = fake_worker(&http, &shared, true).await;
+    let mut active = Input::new(
+        SESSION,
+        Turn::new("old input").with_operation_id("op-active"),
+    );
+    active.mark_seen(&shared);
+    worker.input = Some(active);
+    let (session, mut inbox, mut stop, mut closing) =
+        OpenCodeSession::fixture(SESSION.into(), Arc::clone(&shared));
+    session
+        .send_turn(&Turn::new("old queue").with_operation_id("op-stale-queue"))
+        .unwrap();
+    let control = async {
+        let mut receipts = session.turn_receipts().unwrap();
+        tokio::time::timeout(Duration::from_secs(5), read_started.notified())
+            .await
+            .unwrap();
+        session.interrupt().unwrap();
+        session
+            .send_turn(&Turn::new("replacement").with_operation_id("op-steering-replacement"))
+            .unwrap();
+        let delivered = tokio::time::timeout(
+            Duration::from_secs(5),
+            receipts.wait_for(|snapshot| {
+                snapshot
+                    .seen_operation_ids
+                    .iter()
+                    .any(|id| id == "op-steering-replacement")
+            }),
+        )
+        .await
+        .is_ok();
+        session.end();
+        delivered
+    };
+    let (result, delivered) =
+        tokio::join!(worker.drive(&mut inbox, &mut stop, &mut closing), control);
+    worker.server.shutdown().await.unwrap();
+    result.unwrap();
+    assert!(
+        delivered,
+        "the replacement must survive the pending Stop and become seen"
+    );
+    assert_eq!(
+        shared.receipts.borrow().uncertain_operation_ids,
+        ["op-stale-queue"]
+    );
+    http.verify().await;
+}
+
+#[tokio::test]
+async fn seen_input_gets_fresh_grace_after_execution_resumes() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let http = MockServer::start().await;
+    mount_pending_endpoints(&http).await;
+    let operation = "op-missing-idle";
+    let first = prompt_id(SESSION, operation);
+    let next = prompt_id(SESSION, "op-delayed-idle");
+    let active = Arc::new(AtomicBool::new(false));
+    let reported_active = Arc::clone(&active);
+    Mock::given(method("GET"))
+        .and(path("/api/session/active"))
+        .respond_with(move |_: &wiremock::Request| {
+            let data = if reported_active.load(Ordering::SeqCst) {
+                json!({(SESSION):"busy"})
+            } else {
+                json!({})
+            };
+            ResponseTemplate::new(200).set_body_json(json!({"data":data}))
+        })
+        .mount(&http)
+        .await;
+    mock_inbox(&http, &first).await;
+    mock_inbox(&http, &next).await;
+    let delayed = Arc::new(AtomicBool::new(false));
+    let history_mode = Arc::clone(&delayed);
+    let second_posted = Arc::new(AtomicBool::new(false));
+    let second_in_history = Arc::clone(&second_posted);
+    let first_row = user_row(&first, operation);
+    let next_row = user_row(&next, "op-delayed-idle");
+    installed_history(&http, move || {
+        if history_mode.load(Ordering::SeqCst) {
+            vec![idle_row(), next_row.clone(), first_row.clone()]
+        } else if second_in_history.load(Ordering::SeqCst) {
+            vec![next_row.clone(), first_row.clone()]
+        } else {
+            vec![first_row.clone()]
+        }
+    })
+    .await;
+    let (events, mut activity) = broadcast::channel(8);
+    let shared = Shared::new(fixture_model(), events);
+    let mut worker = fake_worker(&http, &shared, false).await;
+
+    pending_turn(&mut worker, operation).await;
+    history(&http, &first, operation).await;
+    let start = Instant::now();
+    worker.reconcile_input_at(|| start).await.unwrap();
+    assert!(worker.input.is_some());
+    active.store(true, Ordering::SeqCst);
+    worker
+        .reconcile_input_at(|| start + Duration::from_secs(100))
+        .await
+        .unwrap();
+    assert!(
+        worker.input.is_some(),
+        "time spent executing cannot expire the idle grace"
+    );
+    active.store(false, Ordering::SeqCst);
+    let again = start + Duration::from_secs(200);
+    worker.reconcile_input_at(|| again).await.unwrap();
+    worker
+        .reconcile_input_at(|| again + Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(
+        worker.input.is_some(),
+        "inactivity starts a fresh grace period"
+    );
+    worker
+        .reconcile_input_at(|| again + Duration::from_secs(60))
+        .await
+        .unwrap();
+    assert!(
+        worker.input.is_none(),
+        "missing history must release the next prompt"
+    );
+    assert_eq!(shared.receipts.borrow().seen_operation_ids, [operation]);
+    assert!(shared.receipts.borrow().uncertain_operation_ids.is_empty());
+    assert!(activity
+        .try_recv()
+        .unwrap()
+        .activity
+        .summary()
+        .contains("outcome"));
+
+    pending_turn(&mut worker, "op-delayed-idle").await;
+    history(&http, &next, "op-delayed-idle").await;
+    second_posted.store(true, Ordering::SeqCst);
+    let second = Instant::now();
+    worker.reconcile_input_at(|| second).await.unwrap();
+    assert!(
+        worker.input.is_some(),
+        "history has not written the idle marker yet"
+    );
+    delayed.store(true, Ordering::SeqCst);
+    worker
+        .reconcile_input_at(|| second + Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(
+        worker.input.is_none(),
+        "a late idle marker settles normally"
+    );
+    assert_eq!(
+        shared.receipts.borrow().seen_operation_ids,
+        [operation, "op-delayed-idle"]
+    );
+    assert_eq!(shared.status.borrow().successful_turn_count, 1);
+    worker.server.shutdown().await.unwrap();
+    http.verify().await;
+}
+
+#[tokio::test]
+async fn restart_recovers_completed_compaction_once_without_replaying_tools() {
+    let http = MockServer::start().await;
+    let operation = "op-recovered-compact";
+    let compact_id = prompt_id(SESSION, operation);
+    let compact = json!({"id":compact_id,"type":"compaction","status":"completed"});
+    for (suffix, data) in [
+        ("active".to_owned(), json!({})),
+        (format!("{SESSION}/message/{compact_id}"), compact.clone()),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/session/{suffix}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":data})))
+            .mount(&http)
+            .await;
+    }
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&http)
+        .await;
+    installed_history(&http, move || {
+        vec![
+            json!({"id":"msg_later_tool","type":"assistant","content":[{
+                "type":"tool","id":"avoid-replay","name":"write","state":{"status":"completed"}
+            }]}),
+            compact.clone(),
+        ]
+    })
+    .await;
+    let (events, mut activity) = broadcast::channel(8);
+    let shared = Shared::new(fixture_model(), events);
+    crate::harness::publish_context(
+        &shared.status,
+        crate::harness::TurnContext {
+            context_tokens: 88_000,
+            cache_read_tokens: 44_000,
+        },
+    );
+    let mut worker = fake_worker(&http, &shared, false).await;
+    let turn = Turn::new("/compact").with_operation_id(operation);
+    for _ in 0..2 {
+        worker.begin(turn.clone(), 0).await;
+        worker.reconcile_input().await.unwrap();
+    }
+    assert!(worker.input.is_none());
+    assert_eq!(shared.status.borrow().context, None);
+    assert_eq!(shared.status.borrow().context_reset_count, 1);
+    assert_eq!(shared.status.borrow().successful_turn_count, 1);
+    assert_eq!(shared.status.borrow().ended_turn_count, 1);
+    assert_eq!(shared.receipts.borrow().seen_operation_ids, [operation]);
+    let reports: Vec<_> = std::iter::from_fn(|| activity.try_recv().ok())
+        .map(|row| row.activity)
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            AgentActivity::Compaction { completed: false },
+            AgentActivity::Compaction { completed: true }
+        ]
+    );
     worker.server.shutdown().await.unwrap();
     http.verify().await;
 }

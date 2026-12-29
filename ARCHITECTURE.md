@@ -7159,7 +7159,16 @@ separate. Build records consumption only after reading the matching message
 from history. The inbox can hold a prompt through a lost SSE connection. A
 reconnect starts with an authenticated subscription and rechecks durable
 history. Pending reconciliation is bounded and an unconfirmed exit is
-reported through Build's uncertain receipt state.
+reported through Build's uncertain receipt state. A consumed message keeps
+its seen receipt if OpenCode becomes inactive and history never supplies a
+terminal outcome. The eight-second grace period starts when an inactive
+session has a consumed input and resets when execution resumes.
+
+A Stop generation travels with each queued turn. Stop cancels older
+generations, so the next prompt in a warm steering request is admitted
+after the interruption. A recovered compaction uses the exact completed
+native record to reset context and settle its boundary. Recovery projects
+that completion without replaying tool output.
 
 SSE carries live text, tool lifecycle, compaction and retry activity.
 Execution notifications wake reconciliation. The session log supplies the

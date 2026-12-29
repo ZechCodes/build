@@ -146,6 +146,13 @@ impl Observations {
         }
     }
 
+    pub(super) fn confirm_compaction(&mut self, shared: &Shared) {
+        if !self.compaction_observed {
+            self.compaction(shared, false);
+            self.compaction(shared, true);
+        }
+    }
+
     pub(super) fn messages(&mut self, shared: &Shared, messages: &[Value], cache_total: u64) {
         let mut context = None;
         for message in messages.iter().rev() {
@@ -158,10 +165,7 @@ impl Observations {
                         .or(context);
                 }
                 Some("compaction") if message["status"] == "completed" => {
-                    if !self.compaction_observed {
-                        self.compaction(shared, false);
-                        self.compaction(shared, true);
-                    }
+                    self.confirm_compaction(shared);
                     context = None;
                 }
                 _ => {}

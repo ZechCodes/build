@@ -42,6 +42,7 @@ uuid = { version = "1", features = ["v4"] }
 httpdate = "1"
 time = { version = "0.3", features = ["formatting", "parsing"] }
 semver = "1"
+tempfile = "3"
 # Codex's config.toml, for its credential store setting (#434).
 toml = { version = "0.8", default-features = false, features = ["parse", "display"] }
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
@@ -123,7 +124,6 @@ release-portable = ["git2/vendored-libgit2", "git2/vendored-openssl"]
 rusqlite = { version = "0.40.2", features = ["trace"] }
 bytes = "1"
 build-bridge = { path = ".", features = ["testing"] }
-tempfile = "3"
 # `test-util` only here: it brings tokio's controllable clock, which lets the
 # timing tests assert which side of a window something falls on instead of
 # racing a real one. Never compiled into the daemon.

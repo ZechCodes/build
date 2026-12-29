@@ -1,0 +1,439 @@
+//! Private Linux transport for Pi's native RPC and MCP. No entry in the
+//! agent provider registry or in the public catalog.
+
+mod catalog;
+mod mcp;
+#[doc(hidden)]
+pub mod supervisor;
+mod wire;
+
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::time::Duration;
+
+use futures_util::{stream, StreamExt};
+use serde_json::{json, Value};
+use tokio::io::AsyncReadExt;
+use tokio::net::UnixListener;
+use tokio::process::{Child, Command};
+
+use super::dynamic_catalog::{Auth, DynamicModelId};
+use super::{HarnessContext, SpawnOptions};
+
+pub use catalog::Catalog;
+#[doc(hidden)]
+pub use mcp::{proxy as run_mcp_proxy, server as run_mcp_server, PROXY_COMMAND, SERVER_COMMAND};
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
+const PROBE_OUTPUT: u64 = 64 * 1024;
+const AUTH_PARALLELISM: usize = 4;
+const LAUNCH_EXTENSION: &str = include_str!("launch.ts");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Error {
+    #[error("An absolute native Pi executable is required.")]
+    Unavailable,
+    #[error("Pi 1.4.0 or a compatible newer 1.x release is required.")]
+    Unsupported,
+    #[error("Pi RPC could not start.")]
+    Startup,
+    #[error("Pi RPC exited.")]
+    Exited,
+    #[error("Pi RPC timed out.")]
+    TimedOut,
+    #[error("Pi RPC sent an invalid record.")]
+    Protocol,
+    #[error("A Pi RPC record exceeded the size limit.")]
+    TooLarge,
+    #[error("Pi RPC event processing fell behind.")]
+    EventBacklog,
+    #[error("Too many Pi RPC requests are outstanding.")]
+    Busy,
+    #[error("Pi RPC rejected the request.")]
+    Rejected,
+    #[error("Pi's native MCP command is disabled or replaced.")]
+    McpDisabled,
+    #[error("Pi configuration overrides the Build MCP server.")]
+    McpOverride,
+    #[error("Pi did not connect to the scoped Build MCP server with direct exposure.")]
+    Mcp,
+    #[error("Pi did not confirm the requested model or thinking level.")]
+    Selection,
+}
+
+pub struct PiBinary {
+    path: PathBuf,
+    version: semver::Version,
+}
+
+impl PiBinary {
+    pub async fn probe(path: &Path) -> Result<Self, Error> {
+        let path = native_executable(path)?;
+        let home = tempfile::tempdir().map_err(|_| Error::Startup)?;
+        let mut command = Command::from(crate::core_dump::command(&path));
+        command
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PI_OFFLINE", "1")
+            .current_dir(home.path())
+            .arg("--version")
+            .kill_on_drop(true);
+        let (text, status) = probe_output(command, false).await?;
+        let version = std::str::from_utf8(&text)
+            .ok()
+            .and_then(|value| semver::Version::parse(value.trim()).ok())
+            .filter(|version| version.major == 1 && version.minor >= 4 && version.pre.is_empty())
+            .filter(|_| status.success())
+            .ok_or(Error::Unsupported)?;
+        Ok(Self { path, version })
+    }
+
+    pub fn version(&self) -> &semver::Version {
+        &self.version
+    }
+
+    /// Open a private, ephemeral RPC carrier. Persisted sessions and resume
+    /// admission are owned by the session adapter.
+    pub async fn start(
+        &self,
+        context: &HarnessContext,
+        options: &SpawnOptions,
+    ) -> Result<PiRpc, Error> {
+        let binding = mcp::Binding::for_spawn(context, options)?;
+        let root = tempfile::Builder::new()
+            .prefix("build-pi-rpc-")
+            .tempdir()
+            .map_err(|_| Error::Startup)?;
+        let listener = UnixListener::bind(root.path().join("mcp")).map_err(|_| Error::Mcp)?;
+        let extension = root.path().join("launch.ts");
+        std::fs::write(&extension, LAUNCH_EXTENSION).map_err(|_| Error::Startup)?;
+
+        let notice = format!("Build MCP ready {}", uuid::Uuid::new_v4());
+        let (notices, mut signals) = mcp::StartupNotices::new(notice.clone());
+        let bridge = context.bridge_exe.clone();
+        let cwd = options.cwd.clone();
+        let binary = self.path.clone();
+        let launch_root = root.path().to_owned();
+        let mut rpc = tokio::task::spawn_blocking(move || {
+            spawn_placed(&bridge, &binary, &cwd, &launch_root, &notice, notices)
+        })
+        .await
+        .map_err(|_| Error::Startup)??;
+        let pid = rpc.child.id().ok_or(Error::Startup)?;
+        rpc.link = Some(mcp::Link::start(
+            listener,
+            binding,
+            pid,
+            context.bridge_exe.clone(),
+        ));
+        rpc.root = Some(root);
+        let probe = tokio::time::timeout(STARTUP_TIMEOUT, rpc.probe(&mut signals))
+            .await
+            .unwrap_or(Err(Error::TimedOut));
+        if let Err(error) = probe {
+            let cleanup = rpc.shutdown().await;
+            return Err(if cleanup == Err(Error::TimedOut) {
+                Error::TimedOut
+            } else {
+                error
+            });
+        }
+        Ok(rpc)
+    }
+
+    /// Read a private snapshot. Discovery cannot see any Build MCP authority
+    /// and auth probes neither refresh credentials nor return them.
+    pub async fn discover(&self, bridge: &Path, cwd: &Path) -> Result<Catalog, Error> {
+        let mut command = self.rpc_command(bridge, cwd)?;
+        command.arg("--no-mcp");
+        let rpc = PiRpc::spawn(command, None)?;
+        let observed = rpc.request("get_available_models", json!({})).await;
+        let shutdown = rpc.shutdown().await;
+        let models = observed?;
+        shutdown?;
+        let auth = stream::iter(catalog::providers(&models)?)
+            .map(|provider| async move {
+                let auth = self.auth(bridge, cwd, &provider).await;
+                (provider, auth)
+            })
+            .buffer_unordered(AUTH_PARALLELISM)
+            .collect::<Vec<_>>()
+            .await;
+        Catalog::from_native(models, auth)
+    }
+
+    async fn auth(&self, bridge: &Path, cwd: &Path, provider: &str) -> Auth {
+        let Ok(mut command) = self.supervised(bridge, cwd) else {
+            return Auth::Unknown;
+        };
+        command.args([
+            "auth",
+            "check",
+            "--provider",
+            provider,
+            "--json",
+            "--no-refresh",
+        ]);
+        match probe_output(command, true).await {
+            Ok((data, status)) => catalog::auth(&data, status.success(), provider),
+            Err(_) => Auth::Unknown,
+        }
+    }
+
+    fn rpc_command(&self, bridge: &Path, cwd: &Path) -> Result<Command, Error> {
+        let mut command = self.supervised(bridge, cwd)?;
+        command.args(["--mode", "rpc", "--no-session"]);
+        Ok(command)
+    }
+
+    fn supervised(&self, bridge: &Path, cwd: &Path) -> Result<Command, Error> {
+        super::child_process::check_native_elf(&self.path).map_err(|_| Error::Unavailable)?;
+        if !bridge.is_absolute() || !cwd.is_absolute() {
+            return Err(Error::Startup);
+        }
+        let mut command = crate::core_dump::command(bridge);
+        configure_supervisor(&mut command, cwd);
+        command.arg(supervisor::COMMAND).arg(&self.path);
+        Ok(Command::from(command))
+    }
+}
+
+fn spawn_placed(
+    bridge: &Path,
+    binary: &Path,
+    cwd: &Path,
+    root: &Path,
+    notice: &str,
+    notices: mcp::StartupNotices,
+) -> Result<PiRpc, Error> {
+    use crate::priority::{ChildKind, ChildPlacement, Launch};
+
+    super::child_process::check_native_elf(binary).map_err(|_| Error::Unavailable)?;
+    let command_path = |path: &Path| path.to_str().map(str::to_owned).ok_or(Error::Startup);
+    let arguments = vec![
+        supervisor::COMMAND.to_owned(),
+        command_path(binary)?,
+        "--mode".to_owned(),
+        "rpc".to_owned(),
+        "--no-session".to_owned(),
+        "--extension".to_owned(),
+        command_path(&root.join("launch.ts"))?,
+    ];
+    let launch = Launch::gated(bridge, &arguments).map_err(|_| Error::Startup)?;
+    let mut command = crate::core_dump::command(&launch.program);
+    configure_supervisor(&mut command, cwd);
+    command
+        .args(launch.args)
+        .env("BUILD_PI_RPC_PROXY", bridge)
+        .env("BUILD_PI_RPC_SOCKET", root.join("mcp"))
+        .env("BUILD_PI_RPC_READY", notice)
+        .env(supervisor::LAUNCH_DIR_ENV, root);
+    let mut rpc = PiRpc::spawn(Command::from(command), Some(notices))?;
+    let pid = rpc.child.id().ok_or(Error::Startup)?;
+    let placed = ChildPlacement::current().place(launch.gate, ChildKind::Agent, pid, &mut || {
+        matches!(rpc.child.try_wait(), Ok(None))
+    });
+    if placed.released.is_err() {
+        // The gate never released, so the supervisor has no Pi child.
+        let _ = rpc.child.start_kill();
+        return Err(Error::Startup);
+    }
+    Ok(rpc)
+}
+
+fn configure_supervisor(command: &mut std::process::Command, cwd: &Path) {
+    super::child_process::strip_bridge_authority(command);
+    command
+        .current_dir(cwd)
+        .env_remove(supervisor::LAUNCH_DIR_ENV)
+        .env_remove("BUILD_PI_RPC_PROXY")
+        .env_remove("BUILD_PI_RPC_SOCKET")
+        .env_remove("BUILD_PI_RPC_READY");
+}
+
+fn native_executable(path: &Path) -> Result<PathBuf, Error> {
+    if !path.is_absolute() {
+        return Err(Error::Unavailable);
+    }
+    let path = path.canonicalize().map_err(|_| Error::Unavailable)?;
+    super::child_process::check_native_elf(&path).map_err(|_| Error::Unavailable)?;
+    Ok(path)
+}
+
+async fn probe_output(
+    mut command: Command,
+    supervised: bool,
+) -> Result<(Vec<u8>, ExitStatus), Error> {
+    command
+        .stdin(if supervised {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|_| Error::Startup)?;
+    let output = child.stdout.take().ok_or(Error::Startup)?;
+    let read = tokio::time::timeout(PROBE_TIMEOUT, async {
+        let mut bytes = Vec::new();
+        output
+            .take(PROBE_OUTPUT + 1)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| Error::Exited)?;
+        if bytes.len() as u64 > PROBE_OUTPUT {
+            return Err(Error::TooLarge);
+        }
+        let status = child.wait().await.map_err(|_| Error::Exited)?;
+        Ok((bytes, status))
+    })
+    .await;
+    if supervised && !matches!(read, Ok(Ok(_))) {
+        drop(child.stdin.take());
+        let _ = finish(&mut child).await;
+    }
+    read.map_err(|_| Error::TimedOut)?
+}
+
+/// The carrier owns Pi's stdin lease and its supervisor. Raw native records
+/// stay within the harness and may contain private provider metadata.
+pub struct PiRpc {
+    wire: wire::Wire,
+    child: Child,
+    link: Option<mcp::Link>,
+    root: Option<tempfile::TempDir>,
+}
+
+impl PiRpc {
+    fn spawn(mut command: Command, notices: Option<mcp::StartupNotices>) -> Result<Self, Error> {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| Error::Startup)?;
+        let stdin = child.stdin.take().ok_or(Error::Startup)?;
+        let stdout = child.stdout.take().ok_or(Error::Startup)?;
+        Ok(Self {
+            wire: wire::Wire::new(stdin, stdout, notices),
+            child,
+            link: None,
+            root: None,
+        })
+    }
+
+    async fn probe(
+        &self,
+        signals: &mut tokio::sync::watch::Receiver<mcp::StartupSignals>,
+    ) -> Result<(), Error> {
+        let state = self.request("get_state", json!({})).await?;
+        if state["sessionId"].as_str().is_none() {
+            return Err(Error::Unsupported);
+        }
+        let models = self.request("get_available_models", json!({})).await?;
+        catalog::model_rows(&models)?;
+        let levels = self
+            .request("get_available_thinking_levels", json!({}))
+            .await?;
+        if levels["levels"].as_array().is_none() {
+            return Err(Error::Unsupported);
+        }
+        mcp::verify(self, signals).await
+    }
+
+    pub async fn request(&self, command: &str, fields: Value) -> Result<Value, Error> {
+        self.wire.request(command, fields).await
+    }
+
+    pub async fn next_event(&mut self) -> Result<Value, Error> {
+        self.wire.event().await
+    }
+
+    /// Apply an exact selection at an idle session boundary. Pi's RPC
+    /// setters append session selections without updating global defaults.
+    pub async fn select_model(&mut self, model: &str, thinking: Option<&str>) -> Result<(), Error> {
+        let id = DynamicModelId::parse(model).ok_or(Error::Selection)?;
+        self.check_idle().await?;
+        if let Some(level) = thinking {
+            let models = self.request("get_available_models", json!({})).await?;
+            if !catalog::allows_thinking(&models, &id, level)? {
+                return Err(Error::Selection);
+            }
+        }
+        let selected = self
+            .request(
+                "set_model",
+                json!({
+                    "provider": id.provider, "modelId": id.model
+                }),
+            )
+            .await?;
+        if selected["provider"] != id.provider || selected["id"] != id.model {
+            return Err(Error::Selection);
+        }
+        if let Some(thinking) = thinking {
+            self.select_thinking(thinking).await?;
+        }
+        Ok(())
+    }
+
+    async fn check_idle(&self) -> Result<(), Error> {
+        let state = self.request("get_state", json!({})).await?;
+        if state["isStreaming"] != false
+            || state["isCompacting"] != false
+            || state["pendingMessageCount"].as_u64() != Some(0)
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    async fn select_thinking(&mut self, level: &str) -> Result<(), Error> {
+        let data = self
+            .request("get_available_thinking_levels", json!({}))
+            .await?;
+        if !data["levels"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row == level))
+        {
+            return Err(Error::Selection);
+        }
+        self.request("set_thinking_level", json!({"level": level}))
+            .await?;
+        let state = self.request("get_state", json!({})).await?;
+        if state["thinkingLevel"] != level {
+            return Err(Error::Selection);
+        }
+        Ok(())
+    }
+
+    pub async fn shutdown(self) -> Result<(), Error> {
+        let Self {
+            wire,
+            mut child,
+            link,
+            root,
+        } = self;
+        drop(wire);
+        let result = finish(&mut child).await;
+        if let Some(link) = link {
+            link.shutdown().await;
+        }
+        drop(root);
+        result
+    }
+}
+
+async fn finish(child: &mut Child) -> Result<(), Error> {
+    let status = tokio::time::timeout(EXIT_TIMEOUT, child.wait())
+        .await
+        .map_err(|_| Error::TimedOut)?
+        .map_err(|_| Error::Exited)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::Exited)
+    }
+}

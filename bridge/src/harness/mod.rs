@@ -36,6 +36,8 @@ use crate::orchestrator::SpawnOptions;
 use crate::pty::{HarnessSpec, PtySession};
 
 pub(crate) mod adk;
+#[cfg(target_os = "linux")]
+mod child_process;
 pub(crate) mod claude;
 #[cfg(test)]
 mod claude_artifact_env_tests;
@@ -61,6 +63,8 @@ pub mod opencode;
 pub(crate) mod opencode_harness;
 pub(crate) mod pi;
 pub mod pi_compaction;
+#[cfg(target_os = "linux")]
+pub mod pi_rpc;
 pub mod pi_telemetry;
 #[cfg(test)]
 mod secret_child_env_tests;

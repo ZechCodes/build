@@ -468,7 +468,7 @@ const fromTask = (number) => alertOf({
   text: "Should the preview keep its own database?",
 });
 
-it.each([true, false])("fits a snoozed task link after both steps at 320px with touch %s", async (hasTouch) => {
+it.each([[320, true], [320, false], [375, true], [390, true]])("fits a snoozed task link after both steps at %ipx with touch %s", async (width, hasTouch) => {
   await session.withPage(async ({ page, basePath }) => {
     const snooze = { until: new Date(Date.now() + 3_600_000).toISOString() };
     const alerts = [8612, 8613, 8614].map((number, i) => ({ ...fromTask(number), created_at: at(30 - i), snooze }));
@@ -484,7 +484,7 @@ it.each([true, false])("fits a snoozed task link after both steps at 320px with 
     expect(Math.abs(source.middle - title.middle)).toBeLessThan(2);
     expect(next.right).toBeLessThanOrEqual(source.left);
     expect(source.right).toBeCloseTo(text.right, 0);
-  }, { width: 320, height: 700, hasTouch });
+  }, { width, height: 700, hasTouch });
 }, 60_000);
 
 it("shows neither control without a message or comment to visit", async () => {

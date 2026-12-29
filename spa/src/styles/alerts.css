@@ -190,10 +190,12 @@
 }
 /* In the narrow floating chat, keep the full label and both step targets.
    The question or update is already named in the fold button. */
-@media (max-width:360px) {
+@media (max-width:400px) {
   .alert-panel-head:has(.alert-panel-steps:not([hidden]) + .alert-panel-source:not([hidden])) {
-    & .alert-mark, & .alert-panel-chevron { display:none; }
-    & .alert-panel-fold { padding-inline-end:0; font-size:12px; }
+    & .alert-panel-fold { gap:4px; padding-inline-end:0; font-size:12px; }
+    @media (max-width:350px) {
+      & .alert-mark, & .alert-panel-chevron { display:none; }
+    }
     & .alert-panel-position { min-width:0; }
     & .alert-panel-source { padding:0; font-size:12px; }
   }

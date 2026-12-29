@@ -168,10 +168,43 @@ it.each([PLACES[0], PLACES[3]])("stands the eye where the bell would be on an ol
   }, { width, height });
 }, 60_000);
 
+// Opening lands at different unread markers. Compare both at the start, then
+// scroll a message under each header and back to check the divider handoff.
+async function compareDivider(page, head, parts, scroll, author) {
+  const scroller = page.locator(`${HOST} ${scroll}`);
+  await scroller.dispatchEvent("wheel");
+  const rewind = async () => {
+    await scroller.evaluate(el => { el.scrollTop = 0; });
+    await settle(page);
+  };
+  await rewind();
+  const rest = await look(head, parts);
+  expect(rest.line[2]).toMatch(/^rgb\(/);
+  const row = scroller.locator(author).nth(10);
+  const edge = await head.evaluate(el => el.getBoundingClientRect().bottom);
+  await row.evaluate((el, edge) => {
+    const scroll = el.closest(".rail-body, .task-chat-scroll");
+    scroll.scrollTop += el.getBoundingClientRect().top - edge + 8;
+  }, edge);
+  await settle(page);
+  const pinned = await look(head, parts);
+  expect(pinned.head).toEqual(rest.head);
+  expect(pinned.line).toEqual(["1px", "solid", "rgba(0, 0, 0, 0)"]);
+  expect((await row.boundingBox()).y).toBeCloseTo(edge, 0);
+  expect(await row.evaluate(el => {
+    const paint = getComputedStyle(el, "::before");
+    return [paint.backgroundColor, paint.borderBottomWidth, paint.borderBottomColor];
+  })).toEqual([rest.background, "1px", rest.line[2]]);
+  await rewind();
+  expect((await look(head, parts)).line).toEqual(rest.line);
+  return rest;
+}
+
 it.each(PLACES)("stands an agent's head where a task's stood, $preferred at $width px", async ({ preferred, width, height }) => {
   await session.withPage(async ({ page, basePath }) => {
     const { agent, task } = await openBoth(page, basePath, { preferred,
-      onAgent: (head) => look(head, PARTS.agent), onTask: (head) => look(head, PARTS.task) });
+      onAgent: head => compareDivider(page, head, PARTS.agent, ".rail-body", ".chat-msg .thread-speaker"),
+      onTask: head => compareDivider(page, head, PARTS.task, ".task-chat-scroll", ".task-chat-message .task-entry-head") });
     expectSameMenus(agent, task);
     expect([agent.watch, task.watch]).toEqual([null, null]);
     expect({ ...agent, bell: null, more: null }).toEqual({ ...task, bell: null, more: null });

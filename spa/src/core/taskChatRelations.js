@@ -23,19 +23,24 @@ const rowHtml = (row, { deviceId, projectId }, columns) => {
   return `<li class="task-relation"><a class="task-relation-link" href="${esc(subtaskHref({ deviceId, projectId }, row.id))}">${numberHtml(row)} <span class="task-relation-title">${esc(row.title)}</span></a>${status ? statusChipHtml(columns, status) : ""}</li>`;
 };
 
-// Only the overlay moves. Look through it once at the transcript edge,
-// even with the panel open, instead of measuring each card on scroll.
+// The divider follows the author even without a relations pill. Look through
+// the overlay once at the transcript edge instead of measuring every card.
 function followPinnedAuthor(host) {
   const scroller = host.parentElement.querySelector("[data-task-chat-scroll]");
   if (!scroller || typeof ResizeObserver !== "function") return () => {};
   const layer = host.querySelector(".floating-panels-layer");
+  let pinned;
   function sync() {
-    if (host.hidden) return;
     const { left, top, width } = scroller.getBoundingClientRect();
     if (!width) return;
     const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, top + 1);
     const head = stack.find(el => el.matches(".task-entry-head") && scroller.contains(el));
-    layer.style.top = head ? `${head.getBoundingClientRect().bottom - top}px` : "";
+    if (head !== pinned) {
+      pinned?.removeAttribute("data-pinned");
+      pinned = head;
+    }
+    pinned?.toggleAttribute("data-pinned", true);
+    if (!host.hidden) layer.style.top = head ? `${head.getBoundingClientRect().bottom - top}px` : "";
   }
   const observer = new ResizeObserver(sync);
   observer.observe(layer);
@@ -45,6 +50,7 @@ function followPinnedAuthor(host) {
   return () => {
     observer.disconnect();
     scroller.removeEventListener("scroll", sync);
+    pinned?.removeAttribute("data-pinned");
   };
 }
 

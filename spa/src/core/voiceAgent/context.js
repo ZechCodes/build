@@ -1,7 +1,6 @@
 import { App } from "../../appState.js";
 import { selectedConversationKey, subscribeConversation } from "../conversationHost.js";
 import { shownDeviceName } from "../devicePolicy.js";
-import { deviceKey } from "../deviceKey.js";
 import { projectIsArchived } from "../archivedProjectModel.js";
 import { environmentsAddress } from "../environmentCache.js";
 import { globalSearchSources } from "../globalSearchSources.js";
@@ -12,26 +11,14 @@ import { subscribeFeed } from "../taskFeed.js";
 import { readTasksRecord } from "../trackerCache.js";
 import { alertsFor } from "./alertRequests.js";
 import { ANSWER_BYTES, bytesAsRead, mostThatFit } from "./listAnswers.js";
-import { createOpenHistory } from "./openHistory.js";
 import { readScreen } from "./screen.js";
 import { questionsOnScreen } from "./screenQuestions.js";
-import { livesIn, placedRows } from "./voiceRows.js";
+import { placedRows } from "./voiceRows.js";
+import { openHistories, openedContext, projectKeyOf } from "./whileSpeaking.js";
 
 const PROJECT_LIMIT = 120;
-
-/** What "this agent" and "this project" point at. What the user meant is the one
- * that was open while they spoke. */
-const POINTED_AT = Object.freeze({
-  agents: { openKey: () => selectedConversationKey() ?? null, keyOf: ({ key }) => key, field: "agents_open_while_user_spoke",
-    note: "The open chat changed after the user began speaking. If they said \"this agent\", ask which one they mean." },
-  projects: { openKey: () => projectKeyOf(App.route ?? {}), keyOf: ({ target }) => projectKeyOf(target), field: "projects_open_while_user_spoke",
-    note: "The open project changed after the user began speaking. If they meant the project on screen, ask which one." },
-});
-const pointedAt = Object.entries(POINTED_AT);
-const projectKeyOf = ({ deviceId, projectId }) => projectId ? deviceKey(deviceId, projectId) : null;
-
-/** "This task" is told apart only for a change. Reading another task is harmless. */
-const openTaskKey = ({ deviceId, projectId, taskId } = App.route ?? {}) => taskId ? JSON.stringify([deviceId, projectId, taskId]) : null;
+/** How many of each kind that was open while the user spoke are told, by the room there is. */
+const OPENED_TOLD = [4, 2, 0];
 
 const deviceOf = (row) => row.deviceId ?? row.target?.deviceId;
 
@@ -116,9 +103,8 @@ export function createVoiceContext() {
   let feed = {};
   let revision = 1;
   let route = App.route;
-  const histories = [...pointedAt.map(([kind, { openKey }]) => [kind, createOpenHistory(openKey)]),
-    ["tasks", createOpenHistory(() => openTaskKey())]];
-  const moved = () => { revision += 1; route = App.route; histories.forEach(([, history]) => history.note()); };
+  const histories = openHistories();
+  const moved = () => { revision += 1; route = App.route; histories.note(); };
   const stopFeed = subscribeFeed((value) => { feed = value; });
   const stopView = App.viewingContext.subscribe(moved);
   const stopChat = subscribeConversation(moved);
@@ -159,73 +145,20 @@ export function createVoiceContext() {
     window.removeEventListener("hashchange", moved);
   }
 
-  /** For each kind "this one" can point at, what was open since `time`. */
-  const openSince = (time) => Object.fromEntries(histories.map(([kind, history]) => [kind, history.since(time)]));
-
-  return { revision: currentRevision, directory, dispose, openSince };
+  return { revision: currentRevision, directory, dispose, openSince: histories.since };
 }
 
-/** What is open on screen, by kind. A place voice cannot see has no row here. */
-function openVoiceRows(sources) {
-  const route = App.route;
-  const sameProject = ({ target }) => route?.deviceId === target.deviceId && route?.projectId === target.projectId;
-  const selected = selectedConversationKey();
-  const project = sources.projects.find(sameProject);
-  return {
-    devices: sources.devices.find(({ place }) => place.deviceId === route?.deviceId),
-    environments: project && sources.environments.find((row) => livesIn(project, row)),
-    projects: project,
-    workspaces: sources.workspaces.find((row) => sameProject(row) && route.workspaceId === row.target.workspaceId),
-    tasks: sources.tasks.find((row) => sameProject(row) && route.taskId === row.target.taskId),
-    agents: sources.agents.find((row) => row.key === selected),
-  };
-}
-
-/** What is open, where "this agent" and "this project" are those open while the
- * user spoke. Once one changed there is no such row, only those it could be. */
-export function openWhileSpeaking(sources, openSince) {
-  const open = openVoiceRows(sources);
-  const unsure = {};
-  for (const [kind, { keyOf }] of pointedAt) {
-    const { changed, keys } = openSince[kind];
-    if (!changed) continue;
-    open[kind] = undefined;
-    unsure[kind] = sources[kind].filter((row) => keys.includes(keyOf(row)));
-  }
-  return { open, unsure };
-}
-
-/** The user's only project, which is the one they mean without naming it. There
- * is none when Build knows, or may not know, of another one. */
-export function onlyProject({ sources, hidden, unloaded }, { projects: { keys } }) {
-  const [project, ...others] = sources.projects.filter(({ target }) => !target.archived);
-  const mayBeOther = others.length > 0 || hidden || unloaded.projects.length > 0;
-  return project && !mayBeOther && keys.every((key) => key === projectKeyOf(project.target)) ? project : null;
-}
-
-/** The tasks "this task" could mean once another was opened while the user
- * spoke, and otherwise nothing. */
-export const tasksOpenWhileSpeaking = (sources, { tasks: { changed, keys } }) =>
-  changed ? sources.tasks.filter(({ target }) => keys.includes(openTaskKey(target))) : null;
-
-/** What the model hears when it cannot be told which one is meant. */
-function unsureContext(unsure, describe) {
-  const changed = pointedAt.filter(([kind]) => unsure[kind]);
-  if (!changed.length) return null;
-  return { ...Object.fromEntries(changed.map(([kind, { field }]) => [field, unsure[kind].slice(-4).map(describe)])),
-    note: changed.map(([, { note }]) => note).join(" ") };
-}
-
-function pointedContext({ sources, alerts, onScreen, unsure, describe, sharedSelection }) {
+function pointedContext({ sources, alerts, onScreen, opened, describe, sharedSelection }, most) {
   const { projects: project, workspaces: workspace, tasks, agents: agent } = onScreen;
   const task = tasks ?? sources.tasks.find((row) => row.key === selectedConversationKey());
   const selection = project && App.viewingContext.snapshot()?.items.find((item) => item.kind === "selection");
+  const text = sharedSelection();
   const describeCurrent = (row) => row ? describe(row) : null;
   return {
     project: describeCurrent(project), workspace: describeCurrent(workspace),
     task: describeCurrent(task), agent: describeCurrent(agent),
-    ...unsureContext(unsure, describe),
-    selection: selection ? { start: selection.line_start, end: selection.line_end, ...(sharedSelection && { text: sharedSelection }) } : null,
+    ...openedContext(opened, describe, most),
+    selection: selection ? { start: selection.line_start, end: selection.line_end, ...(text && { text }) } : null,
     ...(alerts.everywhere && { requests_waiting_on_user: alerts.asks.length }),
   };
 }
@@ -241,12 +174,14 @@ const waitingContext = (tasks, agents, shown) => ({
 export async function currentBuildContext(directory) {
   const screen = await readScreen(directory);
   const questions = await questionsOnScreen(directory) ?? (() => ({ rows: [], answer: {} }));
-  const context = { status: "looked_up", ...pointedContext(directory), ...screen };
+  const contextWith = (most) => ({ status: "looked_up", ...pointedContext(directory, most), ...screen });
   const [tasks, agents] = [directory.sources.tasks, directory.sources.agents].map((rows) => rows.filter((row) => row.waiting));
   const waiting = [...tasks, ...agents].map(directory.describe);
-  const answerWith = (asked, shown) => ({ ...context, ...asked, ...waitingContext(tasks, agents, shown) });
 
   return (limit = ANSWER_BYTES) => {
+    const contexts = OPENED_TOLD.map(contextWith);
+    const context = contexts.find((some) => bytesAsRead({ ...some, ...waitingContext(tasks, agents, []) }) <= limit) ?? contexts.at(-1);
+    const answerWith = (asked, shown) => ({ ...context, ...asked, ...waitingContext(tasks, agents, shown) });
     const { rows, answer: asked } = questions((some) => bytesAsRead(answerWith(some, [])) <= limit);
     return { ...mostThatFit(waiting, (shown) => answerWith(asked, shown), limit),
       onShared: () => directory.giveRequests(rows, asked.questions_on_screen ?? []) };

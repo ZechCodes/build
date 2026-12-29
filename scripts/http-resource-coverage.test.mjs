@@ -996,7 +996,8 @@ const sourceFingerprintParts = {
   // #1978: requests come from the alert cache where a device keeps one; RPC call sites are unchanged.
   // #2023: a lookup names the exact thing it is about, and its answer is made anew when given; RPC call sites are unchanged.
   // #2040: finds tasks by agent from the whole list that wholeTaskList.js reads; its own RPC call sites are unchanged.
-  "core/voiceAgent/readTools.js": ["279e2fcd", "6d9b58d2", "8c0af6b9", "a1035386", "facd4012", "e152e777", "1dfe076d", "680cde46"],
+  // #2118: get_context looks at the screen again when the page changed under it; RPC call sites are unchanged.
+  "core/voiceAgent/readTools.js": ["1ac7f307", "650b0457", "7cbca2a4", "a7b342d3", "a593949f", "960bc148", "9e507a2e", "4007315b"],
   // #1934: names a call the bridge cancelled because the user spoke; no method.
   // #1968: says which turn a call belongs to; no method.
   // #1976: hears that the results of a reply were too long; no method.

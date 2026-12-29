@@ -522,7 +522,8 @@ asks for it with every spoken request, so it uses only what the app already hold
 other calls of the same reply, like any lookup. If a very short request ever has to wait for that, the
 bridge could send a "no more calls in this reply" frame at the provider's `response.done`. Register permitted read tools with the other
 allowed schemas before the first mic frame, including synthetic zeros. An open-task change increments the
-revision. Reply with current facts in `function_call_output`, discarding stale results. If an adapter
+revision. Reply with current facts in `function_call_output`, discarding stale results. `get_context`
+itself looks again instead, and says what was open while the user spoke (#2118). If an adapter
 supports tested idle text injection, it may instead send the new bounded facts as data on a requested
 turn. Never depend on a `session.update` after the first audio. The starting map is a second one before it.
 

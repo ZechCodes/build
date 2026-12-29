@@ -535,11 +535,12 @@ fn stop_turn(bridge: &Bridge, provider: &Provider, root: &Path, owner: &str, age
         }),
     );
     assert_eq!(stopped["interrupted"], true);
-    wait_until(
-        "Pi did not receive clear_queue before abort",
-        || std::fs::read_to_string(root.join("stop-command-order")).ok(),
-        |result| result.as_deref() == Some("cleared first"),
+    let removed = wait_until(
+        "Pi did not receive abort",
+        || std::fs::read_to_string(root.join("stop-cleared-follow-up-count")).ok(),
+        Option::is_some,
     );
+    assert_eq!(removed.as_deref(), Some("1"));
     wait_idle(bridge, owner, agent, MODEL, "low");
     assert_eq!(provider.count(CANCELLED), 0);
 }

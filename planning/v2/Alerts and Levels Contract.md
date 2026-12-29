@@ -144,6 +144,12 @@ expands in place, with the full message, options, custom answer and Clear.
 | Update cleared | Nothing |
 | Its own withdrawal | Nothing |
 
+**Task answers in chat (#806).** When the user answers, the raising agent's
+chat shows the chosen labels and custom text as a reply. The question links
+to the task comment. The reply moves the chat in Inbox just like a user's
+answer to a thread ask. The agent still receives one Build notice. Other
+agents' answers, forwarded endings and dismissals remain activity.
+
 **Finished tasks.** Done and Closed refuse comments, so an answer on a task is
 never a comment. It lives in `resolution` and appears in `get_task`. The app draws
 an answer row at the time it was given, with a quote linking to the question.

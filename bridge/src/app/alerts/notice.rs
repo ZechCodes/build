@@ -15,7 +15,7 @@ use crate::templates::{
     NOTE_ALERT_BUILDS_OWN, NOTE_ALERT_COMMENTED_SINCE, NOTE_ALERT_RAISER_GONE,
     NOTE_ALERT_TASK_FINISHED,
 };
-use crate::thread::Thread;
+use crate::thread::{TaskAskAnswer, Thread, ThreadItem};
 use crate::tracker::{Actor, Task};
 
 /// How one ask ended, for one agent.
@@ -179,10 +179,50 @@ impl Words<'_> {
     fn post(&self, thread: &mut Thread, task: Option<&Task>, now: &str) {
         let (body, bytes) = self.body();
         thread.post_user_from_build(body, now);
+        if let Some(ThreadItem::Message(notice)) = thread.items.last_mut() {
+            notice.task_ask_answer = self.task_ask_answer().map(Box::new);
+        }
         thread.quoted_alert(self.alert, bytes);
         if let Some(task) = task {
             thread.wear_task(notice_envelope(task));
         }
+    }
+
+    // An option can have a longer instruction for the agent. Keep the
+    // labels the user saw, as a chat ask does, and only their custom text.
+    fn task_ask_answer(&self) -> Option<TaskAskAnswer> {
+        let AlertSource::Task {
+            task_id,
+            number,
+            comment_id,
+        } = &self.alert.source
+        else {
+            return None;
+        };
+        let resolution = self.alert.resolution.as_ref()?;
+        if !self.is_own()
+            || self.alert.state != AlertState::Answered
+            || resolution.by != Actor::User
+        {
+            return None;
+        }
+        let labels = self
+            .alert
+            .options
+            .iter()
+            .filter(|option| resolution.option_ids.contains(&option.id))
+            .map(|option| option.label.clone())
+            .collect();
+        Some(TaskAskAnswer {
+            id: self.alert.id.clone(),
+            task_id: task_id.clone(),
+            number: *number,
+            comment_id: comment_id.clone(),
+            question: self.alert.text.clone(),
+            labels,
+            text: resolution.text.clone(),
+            at: resolution.at.clone(),
+        })
     }
 
     fn is_own(&self) -> bool {
@@ -314,6 +354,57 @@ mod tests {
 
     fn said(alert: &Alert, recipient: &str, finished: bool) -> String {
         words(alert, recipient, finished).body().0
+    }
+
+    fn saved_notice(alert: &Alert, recipient: &str) -> Value {
+        let mut thread = Thread::for_agent(recipient);
+        words(alert, recipient, true).post(&mut thread, None, "2026-12-23T09:00:01Z");
+        thread.wire_value()["items"][0]["data"].take()
+    }
+
+    #[test]
+    fn task_ask_answer_separates_the_users_choices_and_text_from_the_notice() {
+        let mut alert = ended(AlertState::Answered, Some("After lunch.\n\nAnswer: yes"));
+        alert.options.push(crate::thread::MessageOption {
+            id: "eu".into(),
+            label: "Europe".into(),
+            message: Some("Use the European region.".into()),
+        });
+        alert
+            .resolution
+            .as_mut()
+            .unwrap()
+            .option_ids
+            .push("eu".into());
+        let message = saved_notice(&alert, "agent-1");
+        assert_eq!(message["from_build"], true);
+        assert_eq!(message["body"], said(&alert, "agent-1", true));
+        assert_eq!(
+            message["task_ask_answer"],
+            json!({
+                "id": alert.id, "task_id": "task-1", "number": 7, "comment_id": "tc-1",
+                "question": "Which region?", "at": "2026-12-23T09:00:00Z",
+                "labels": ["Europe"], "text": "After lunch.\n\nAnswer: yes"
+            })
+        );
+    }
+
+    #[test]
+    fn task_ask_answer_is_only_for_the_user_answering_the_recipients_own_task_ask() {
+        let mut alert = ended(AlertState::Answered, Some("Europe"));
+        assert!(saved_notice(&alert, "agent-9")
+            .get("task_ask_answer")
+            .is_none());
+        alert.resolution.as_mut().unwrap().by = Actor::Agent {
+            agent_id: "other".into(),
+        };
+        assert!(saved_notice(&alert, "agent-1")
+            .get("task_ask_answer")
+            .is_none());
+        let dismissed = ended(AlertState::Cleared, Some("Later"));
+        assert!(saved_notice(&dismissed, "agent-1")
+            .get("task_ask_answer")
+            .is_none());
     }
 
     #[test]

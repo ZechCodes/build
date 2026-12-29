@@ -674,6 +674,10 @@ pub struct ThreadMessage {
     /// task notice has none. Retain them across restart for late delivery.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub comment_sources: Vec<CommentSource>,
+    /// The user's reply for display in the raising agent's chat. The body
+    /// remains the full Build notice the agent needs, including any notes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_ask_answer: Option<Box<TaskAskAnswer>>,
     /// Client mutation whose durable delivery owns this reviewer message.
     /// Managed messages are read through that exact operation and never by
     /// the legacy catch-all unread mailbox.
@@ -795,6 +799,19 @@ pub struct ThreadMessage {
     /// Neither the record nor the wire carries it.
     #[serde(skip)]
     pub wake: Option<NoticeWake>,
+}
+
+/// A task answer outlives the app's bounded history of resolved alerts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskAskAnswer {
+    pub id: String,
+    pub task_id: String,
+    pub number: u64,
+    pub comment_id: Option<String>,
+    pub question: String,
+    pub labels: Vec<String>,
+    pub text: Option<String>,
+    pub at: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

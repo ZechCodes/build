@@ -40,9 +40,9 @@ pub use items::{
     ArtifactKind, CommentSource, CompactionDetail, DiffViewingMode, DocAnchor, DocComment,
     DocCommentState, EventClass, MessageAnchor, MessageAttachment, MessageDeliveryStatus,
     MessageOption, MessageOptionDraft, MessageOutcome, MessageRole, MessageSource, NewPost,
-    NoticeActor, NoticeWake, OptionChoice, SelectionSide, SessionLoss, TaskAction, TaskEnvelope,
-    TaskNotice, ThreadDetail, ThreadEvent, ThreadEventDraft, ThreadEventKind, ThreadItem,
-    ThreadLink, ThreadMessage, ToolCallOutcome, ViewingContext, ViewingContextItem,
+    NoticeActor, NoticeWake, OptionChoice, SelectionSide, SessionLoss, TaskAction, TaskAskAnswer,
+    TaskEnvelope, TaskNotice, ThreadDetail, ThreadEvent, ThreadEventDraft, ThreadEventKind,
+    ThreadItem, ThreadLink, ThreadMessage, ToolCallOutcome, ViewingContext, ViewingContextItem,
     WebhookProvenance, AGENT_MESSAGE_REASON, EVENT_ROLE, MAX_MESSAGE_OPTIONS,
     MAX_OPTION_LABEL_CHARS, MAX_OPTION_MESSAGE_BYTES,
 };

@@ -323,6 +323,17 @@ fn an_ask_on_a_task_is_answered_with_one_notice_wearing_the_task() {
     let notice = &told[0];
     assert!(notice.from_build);
     assert_eq!(notice.from_task.as_ref().unwrap().task_id, task);
+    let saved = serde_json::to_value(notice).unwrap();
+    assert_eq!(saved["task_ask_answer"]["id"], alert);
+    assert_eq!(saved["task_ask_answer"]["task_id"], task);
+    assert_eq!(
+        saved["task_ask_answer"]["comment_id"],
+        notice.comment_sources[0].comment_id
+    );
+    let turns = scene.log.turns();
+    assert_eq!(turns.len(), 1);
+    assert!(turns[0].contains("Answer: Europe"));
+    assert!(!turns[0].contains("task_ask_answer"));
     for text in ["Which region?", "Europe"] {
         assert!(notice.body.contains(text), "{}", notice.body);
     }

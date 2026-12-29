@@ -1043,6 +1043,7 @@ impl Thread {
             alert: None,
             settles_alert_notices: Vec::new(),
             comment_sources: Vec::new(),
+            task_ask_answer: None,
             raises: None,
             new_post: None,
             wake: None,

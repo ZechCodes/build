@@ -8,9 +8,9 @@
 .reply-quote > :first-child { color:var(--accent); }
 .reply-quote > strong { flex:none; max-width:40%; color:var(--text); overflow:hidden; text-overflow:ellipsis; }
 .reply-excerpt { overflow:hidden; text-overflow:ellipsis; }
-button.reply-quote { cursor:pointer; width:100%; }
-button.reply-quote:hover { background:var(--hover); color:var(--text); }
-button.reply-quote:focus-visible { outline:2px solid var(--accent); }
+:is(button, a).reply-quote { cursor:pointer; width:100%; }
+:is(button, a).reply-quote:hover { background:var(--hover); color:var(--text); }
+:is(button, a).reply-quote:focus-visible { outline:2px solid var(--accent); }
 @media (any-pointer:coarse) {
   /* Keep the same line on touch. Extend upward only, stopping at the
      bottom of the quote so the reply below keeps all its taps. */

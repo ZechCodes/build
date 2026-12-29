@@ -11,7 +11,8 @@ pub(super) const RETENTION_MESSAGE_TIME_SQL: &str = "CASE WHEN json_valid(item) 
 /// plan stage Build announced. Every index and query repeats this predicate verbatim.
 pub(super) const CHAT_TURN_SQL: &str = "message = 1 AND CASE \
     WHEN NOT json_valid(item) THEN 0 \
-    WHEN COALESCE(json_extract(item, '$.data.from_build'), 0) != 0 THEN 0 \
+    WHEN COALESCE(json_extract(item, '$.data.from_build'), 0) != 0 THEN \
+        json_type(item, '$.data.task_ask_answer') = 'object' \
     WHEN json_extract(item, '$.data.role') = 'user' THEN \
         json_extract(item, '$.data.from_agent') IS NULL \
         AND json_extract(item, '$.data.from_task') IS NULL \
@@ -802,12 +803,12 @@ pub(super) const THREAD_LAST_SEQUENCE_SQL: &str =
 pub(super) const THREAD_LAST_MESSAGE_SQL: &str = "SELECT sequence, item FROM thread_items \
      WHERE agent_id = ?1 AND message = 1 ORDER BY sequence DESC LIMIT 1";
 
-/// The inbox's newest sent message: Build's own notices are not sent words.
-/// Walks the message index back past every notice above it; SQLite checks the
-/// from_build field of each candidate, and a project agent can sit under many.
+/// Build notices only count when they carry the user's answer to this
+/// agent's task ask. Match SentMessageFacts::of here and when pruning.
 pub(super) const THREAD_LAST_SENT_MESSAGE_SQL: &str = "SELECT sequence, item FROM thread_items \
      WHERE agent_id = ?1 AND message = 1 \
-     AND COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+     AND (COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+          OR json_type(item, '$.data.task_ask_answer') = 'object') \
      ORDER BY sequence DESC LIMIT 1";
 
 /// Newest chat turn through the last sent message in a store read or a
@@ -840,7 +841,8 @@ pub(super) const RETENTION_BATCH_SENT_MESSAGE_SQL: &str = "SELECT sequence, crea
              AND COALESCE(json_extract(item, '$.data.outcome'), \
                  CASE WHEN json_extract(item, '$.data.done') THEN 'completed' END) = 'completed' \
              ELSE 0 END AS completed, \
-         CASE WHEN json_valid(item) THEN COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+         CASE WHEN json_valid(item) THEN (COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
+             OR json_type(item, '$.data.task_ask_answer') = 'object') \
              AND json_type(item, '$.data.created_at') = 'text' ELSE 0 END AS sent \
      FROM thread_items WHERE agent_id = ?1 AND message = 1 \
      AND sequence IN (SELECT sequence FROM thread_items WHERE agent_id = ?1 AND sequence < ?2 \

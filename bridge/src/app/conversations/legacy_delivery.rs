@@ -18,8 +18,13 @@ impl FrozenLegacyDelivery {
     fn capture(
         address: ConversationAddress,
         thread: &Thread,
-        messages: Vec<ThreadMessage>,
+        mut messages: Vec<ThreadMessage>,
     ) -> Option<Self> {
+        // Task answer details are for chat display only. The agent gets
+        // the same complete notice from either the resident or stored row.
+        for message in &mut messages {
+            message.task_ask_answer = None;
+        }
         Some(Self {
             address,
             thread_id: thread.id.clone(),

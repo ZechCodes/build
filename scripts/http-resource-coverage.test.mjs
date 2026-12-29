@@ -628,7 +628,7 @@ const sourceFingerprintParts = {
   // #410: tabs the project's own pages add, and the keyboard's place when one leaves; no RPC edge.
   // #425: tab counts can show alerts; no RPC edge changed.
   // #724: The Tasks tab and its menu trigger paint the same cached counts. No RPC or producer changes.
-  "core/directoryRail.js": ["bb21a373", "bd93b3a6", "1c6aa6ef", "2cb9d5e6", "1ddb84a6", "cfab000b", "f8b6c21d", "7b8556af"],
+  "core/directoryRail.js": ["61b81607", "f5c859b8", "429a82f3", "2363cf52", "ba14b5fe", "0a865d66", "87e860fd", "b1e6adb5"],
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.

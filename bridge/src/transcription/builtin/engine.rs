@@ -46,6 +46,7 @@ impl EngineTranscriber {
     async fn words(
         &self,
         pieces: &[&[i16]],
+        ear: &Ear,
         split: fn(&[i16]) -> Vec<&[i16]>,
     ) -> Result<Vec<String>, TranscribeError> {
         let parts: Vec<Vec<&[i16]>> = pieces.iter().map(|piece| split(piece)).collect();
@@ -58,9 +59,14 @@ impl EngineTranscriber {
         {
             return Err(TranscribeError::LostTrack);
         }
-        let mut texts = heard.iter().map(|part| part.text.as_str());
-        let words = |parts: &Vec<&[i16]>| joined(texts.by_ref().take(parts.len()));
-        Ok(parts.iter().map(words).collect())
+        let mut remaining = heard.as_slice();
+        let mut words = Vec::with_capacity(pieces.len());
+        for piece in parts {
+            let (answers, rest) = remaining.split_at(piece.len());
+            words.push(piece_words(&piece, answers, ear)?);
+            remaining = rest;
+        }
+        Ok(words)
     }
 
     /// One process for all the pieces, so the model loads once.
@@ -116,9 +122,9 @@ impl Transcriber for EngineTranscriber {
     async fn transcribe(&self, audio: &WavAudio) -> Result<String, TranscribeError> {
         let samples = audio.samples();
         let pieces = pieces(&samples);
-        let mut said = self.words(&pieces, after_clear_quiet).await?;
-
         let ear = Ear::tuned_to(&samples);
+        let mut said = self.words(&pieces, &ear, after_clear_quiet).await?;
+
         let nothing_heard = said.iter().all(String::is_empty);
         let missed = |piece: &[i16], said: &str| said.is_empty() && ear.hears_speech(piece);
         let again: Vec<usize> = (0..pieces.len())
@@ -127,7 +133,7 @@ impl Transcriber for EngineTranscriber {
             .collect();
         if !again.is_empty() {
             let retried: Vec<&[i16]> = again.iter().map(|at| pieces[*at]).collect();
-            let words = self.words(&retried, at_likely_starts).await?;
+            let words = self.words(&retried, &ear, at_likely_starts).await?;
             for (at, words) in again.into_iter().zip(words) {
                 said[at] = words;
             }
@@ -144,6 +150,23 @@ impl Transcriber for EngineTranscriber {
         }
         text::words(joined(said.iter().map(String::as_str)).as_bytes())
     }
+}
+
+/// A wholly empty answer can still be retried and checked as a whole piece.
+/// Once any part has words, joining would hide a gap in another part.
+fn piece_words(parts: &[&[i16]], answers: &[Heard], ear: &Ear) -> Result<String, TranscribeError> {
+    let texts = answers.iter().map(|answer| answer.text.trim());
+    if texts.clone().all(str::is_empty) {
+        return Ok(String::new());
+    }
+    if parts
+        .iter()
+        .zip(texts.clone())
+        .any(|(part, text)| text.is_empty() && ear.hears_speech(part))
+    {
+        return Err(TranscribeError::SpeechMissed);
+    }
+    Ok(joined(texts))
 }
 
 /// The texts that hold words, in order.

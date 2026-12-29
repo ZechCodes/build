@@ -7667,10 +7667,13 @@ of quiet, though quiet later on does no harm. An opening that is plainly quiet i
 therefore transcribed as a part of its own, so no sound is dropped. When the
 opening is unclear (a click, a noisy room), the piece is sent whole, and only if
 nothing is heard is it cut where speech most likely starts and sent once more.
-That second try can lose a short first word, where the first would have lost all.
+On both passes, before joining a piece's answers, Build checks empty parts
+against the same speech threshold as the whole recording. If one part has
+words and another has detected speech but no words, the recording fails.
+An entirely empty piece with detected speech still fails after any retry,
+as does excessive repetition. A short or quiet word can escape detection.
 The other two transcribers get the recording untouched, as each engine has its
-own weak spots. A piece that holds speech but still gives no text, or that
-repeats itself, fails the whole recording.
+own weak spots.
 
 **Live dictation (#689).** Only the enabled built-in transcriber accepts
 `transcription.live_start`. All four calls in `api/v1/transcription_live.rs`

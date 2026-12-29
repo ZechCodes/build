@@ -72,7 +72,7 @@ of sherpa-onnx, ONNX Runtime or the Moonshine model.
 | An engine that does not work on the machine is removed, with the reason. | `an_engine_that_fails_or_mishears_the_clip_is_removed_with_the_reason`. |
 | The engine is a separate low-priority process with a short environment and no port. It is started for one recording and killed with its process group at the end, at the limit and on cancel. | `the_engine_gets_its_model_and_a_low_priority`; it runs through `transcription/process.rs`, whose own tests cover limits and cancelling. |
 | Audio is written only to a private temporary folder that is deleted on every path. Neither audio nor text is logged. | `a_recording_is_the_owners_alone_and_goes_with_its_folder`, `opening_removes_what_a_killed_bridge_left`. |
-| No piece is skipped or dropped in Build: a piece with speech and no text, or one that repeats itself, fails the whole recording. | `one_silent_answer_to_speech_fails_the_whole_recording`, `a_piece_that_repeats_itself_fails_the_whole_recording`, `speech_without_a_pause_is_cut_and_loses_nothing`. |
+| On both passes, words from one part cannot mask an empty or whitespace-only answer to detected speech in another. A wholly empty piece can still be retried. Unresolved detected speech or excessive repetition fails the recording. | `words_in_the_quiet_opening_cannot_hide_missed_speech`, `words_on_retry_cannot_hide_an_empty_answer_to_earlier_speech`, `speech_after_a_quiet_opening_is_heard`, `speech_the_engine_missed_is_tried_again_from_its_likely_start`, `one_silent_answer_to_speech_fails_the_whole_recording`, `a_piece_that_repeats_itself_fails_the_whole_recording`, `speech_without_a_pause_is_cut_and_loses_nothing`. |
 | Installing, cancelling and removing need the `bridge:write` scope, and no MCP tool reaches them. | They are in `WRITE_METHODS`; `read_only_grant_can_read_but_cannot_dispatch_a_mutation` covers every write route. |
 | Addresses and names from the bridge are escaped in Settings, and nothing is downloaded before its size, memory use and language are shown. | `spa/test/transcriptionEngine.test.js`. |
 
@@ -82,7 +82,7 @@ digest, so it is refused until Build pins the new one.
 ### Validation record
 
 - Full bridge suite on Linux at `67ce7aeb2`: 10,862 passed, 0 failed, 80
-  ignored. This work's bridge code has not changed since.
+  ignored. This run predates the per-part check in #621.
 - Clippy on all targets at `813020357`, formatting, eslint and the app build:
   passed. The transcription tests passed again at `58026c55a`.
 - Full app suite on Linux at `58026c55a`: 20,754 passed, 12 failed, 7 skipped.
@@ -108,8 +108,10 @@ digest, so it is refused until Build pins the new one.
 - The Intel Mac engine was run only under Rosetta.
 - The full bridge suite has not finished on a Mac; the transcription tests pass
   there.
-- A piece that ends early but still returns text would not be noticed. It did
-  not happen in the recordings above.
+- An empty part the speech detector misses can still go unnoticed, as can
+  missing words within a part that returns text. The detector needs five
+  100 ms slices above its recording-wide threshold. Repeated clicks or a
+  loud hum can also reach that threshold and cause a false failure.
 
 ## #689 Live composer dictation
 

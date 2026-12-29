@@ -313,7 +313,6 @@ class Conversation:
             if generation != self.hold_generation:
                 return
             self.model.request(text, unclear)
-            self.release_old_history()
             self.runs = 0
             self.start(defer=self.has_pending(self.latest))
         elif not self.job and self.ready_to_continue():
@@ -401,6 +400,7 @@ class Conversation:
 
     async def generate(self, defer, missing_audio, loss):
         messages = self.model.memory.to_send()
+        self.release_old_history()
         if missing_audio:
             # A superseded notice should not become part of the next request's history.
             messages.append({"role": "user", "content": MISSING_AUDIO})

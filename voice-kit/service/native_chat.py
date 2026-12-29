@@ -3,7 +3,7 @@ import asyncio
 
 import aiohttp
 
-from chat_protocol import PATH, InvalidReply, Response, request
+from chat_protocol import LIMIT, MODELS, PATH, InvalidReply, Response, has_model, request
 from chat_socket import check_peer, private_socket
 
 
@@ -45,9 +45,16 @@ class Client:
     async def available(self):
         self.connect()
         try:
-            async with self.http.get("/v1/models", allow_redirects=False, timeout=aiohttp.ClientTimeout(total=5)) as reply:
-                return reply.status == 200
-        except (OSError, aiohttp.ClientError, asyncio.TimeoutError):
+            async with self.http.get(MODELS, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=5)) as reply:
+                if reply.status != 200:
+                    return False
+                data = bytearray()
+                async for chunk in reply.content.iter_chunked(8192):
+                    data.extend(chunk)
+                    if len(data) > LIMIT:
+                        return False
+                return has_model(data, self.model)
+        except (OSError, InvalidReply, aiohttp.ClientError, TimeoutError):
             return False
 
     async def complete(self, messages, tools):
@@ -59,4 +66,6 @@ class Client:
             response = Response(reply.headers.get("Content-Type", ""), tools)
             async for chunk in reply.content.iter_chunked(8192):
                 response.feed(chunk)
+                if response.done:
+                    break
             return response.finish()

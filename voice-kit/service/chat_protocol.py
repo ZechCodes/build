@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 PATH = "/v1/chat/completions"
+MODELS = "/v1/models"
 LIMIT = 256 * 1024
 TEXT = 16 * 1024
 ARGUMENTS = 4096
@@ -57,6 +58,11 @@ def string(value, limit):
     return value
 
 
+def has_model(data, model):
+    models = array(fields(decode(data)).get("data"))
+    return any(fields(entry).get("id") == model for entry in models)
+
+
 def request(model, messages, tools, longest=700):
     body = {"model": model, "messages": messages, "stream": True, "max_tokens": longest}
     if tools:
@@ -80,8 +86,10 @@ class Call:
                 need(not prior or incoming == prior)
                 setattr(self, key, incoming)
         function = fields(part.get("function", {}))
-        self.name = string(self.name + string(function.get("name") or "", 48), 48)
-        self.raw = string(self.raw + string(function.get("arguments") or "", ARGUMENTS), ARGUMENTS)
+        if (name := function.get("name")) is not None:
+            self.name = string(self.name + string(name, 48), 48)
+        if (arguments := function.get("arguments")) is not None:
+            self.raw = string(self.raw + string(arguments, ARGUMENTS), ARGUMENTS)
 
     def ready(self, offered):
         need(self.type == "function" and self.name in offered and CALL_ID.fullmatch(self.id))
@@ -115,7 +123,8 @@ class Reply:
         need(message.get("function_call") is None)
         if (text := message.get("content")) is not None:
             self.text = string(self.text + string(text, TEXT), TEXT)
-        for position, raw in enumerate(array(message.get("tool_calls", []))):
+        calls = message.get("tool_calls")
+        for position, raw in enumerate([] if calls is None else array(calls)):
             part = fields(raw)
             index = part.get("index") if streamed else position
             need(type(index) is int and 0 <= index < MAX_CALLS)

@@ -2,10 +2,9 @@
 
 That server may come later than the service, and go away and come back. The two others stay loaded meanwhile.
 """
-import asyncio, struct
+import asyncio
 
 import dory_helpers
-from ears import NAMES
 from one_profile import OneProfile
 
 EVERY, MISSES = 1.0, 2   # Seconds between two looks at the chat server, and how many go wrong before it counts as gone.
@@ -38,19 +37,9 @@ class Helpers(dory_helpers.Helpers):
             await asyncio.sleep(EVERY)
             missed = 0 if await self.answers() else missed + 1
 
-    async def gone(self):
-        """Which programs have ended, each with its exit code. What a program has to say ends a moment before the program does."""
-        for _ in range(20):
-            programs = {name: getattr(self, name, None) for name in ("ears", "speech")}
-            if ended := {name: p.returncode for name, p in programs.items() if p and p.returncode is not None}: return ended
-            await asyncio.sleep(.1)
-        return {}
-
     # Nothing of a conversation is kept for the next one.
     async def remember(self, devices): pass
 
     def leave(self):
         super().leave()
-        if not self.names: return
-        self.names = []
-        self.ears.stdin.write(struct.pack("<I", NAMES | 2) + b"[]")
+        self.clear_names()

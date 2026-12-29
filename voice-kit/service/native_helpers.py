@@ -1,8 +1,6 @@
 """The kit's recognizer and synthesizer with a replaceable Chat Completions model."""
 import asyncio
-import struct
 
-from ears import NAMES
 from helpers import SpeechHelpers
 from native_chat import Client
 from native_profile import Profiles
@@ -42,15 +40,9 @@ class NativeHelpers(SpeechHelpers):
             await asyncio.sleep(EVERY)
             missed = 0 if await self.answers() else missed + 1
 
-    async def gone(self):
-        return {name: helper.returncode for name in ("ears", "speech")
-                if (helper := getattr(self, name, None)) and helper.returncode is not None}
-
     def leave(self):
         super().leave()
-        if self.names:
-            self.names = []
-            self.ears.stdin.write(struct.pack("<I", NAMES | 2) + b"[]")
+        self.clear_names()
 
     async def stop(self):
         await self.chat.close()

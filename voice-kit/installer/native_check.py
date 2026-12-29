@@ -3,7 +3,7 @@ import http.client
 import json
 from contextlib import closing
 
-from chat_protocol import PATH, InvalidReply, Response, request
+from chat_protocol import LIMIT, MODELS, PATH, InvalidReply, Response, has_model, request
 from chat_socket import UnsafeSocket, check_peer, private_socket
 
 from .http import OnSocket, Refused
@@ -31,7 +31,20 @@ def complete(settings, messages, tools):
         response = Response(reply.getheader("Content-Type", ""), tools)
         while data := reply.read1(8192):
             response.feed(data)
+            if response.done:
+                break
         return response.finish()
+
+
+def check_model(settings):
+    with closing(connection(settings.chat)) as http:
+        http.request("GET", MODELS)
+        reply = http.getresponse()
+        if reply.status != 200:
+            raise Refused(reply.status)
+        data = reply.read(LIMIT + 1)
+        if len(data) > LIMIT or not has_model(data, settings.model):
+            raise Trouble("The chat server does not list the configured model.", CHAT)
 
 
 def probe(settings):
@@ -41,7 +54,7 @@ def probe(settings):
         text, calls = complete(settings, messages, [TOOL])
         if len(calls) != 1 or calls[0][1] != {}:
             raise Trouble('The model did not return a native tool call. Check the server template or use tools = false.', CHAT)
-        name, _, call = calls[0]
+        _, _, call = calls[0]
         messages += [{"role": "assistant", "content": text or None, "tool_calls": [call.message()]},
                      {"role": "tool", "tool_call_id": call.id, "content": '{"color":"blue"}'}]
     else:
@@ -53,6 +66,7 @@ def probe(settings):
 
 def check(settings):
     try:
+        check_model(settings)
         probe(settings)
     except UnsafeSocket as error:
         raise Trouble(str(error), CHAT) from None

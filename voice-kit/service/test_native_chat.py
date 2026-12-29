@@ -172,3 +172,147 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         self.assertGreater((await audible(ws))[0], 0)
         self.assertEqual(helper.spoken, ["Fresh answer."])
         self.assertFalse(any("tool_calls" in msg for msg in backend.requests[-1]["messages"]))
+
+
+class ChatProtocol(unittest.TestCase):
+    def complete(self, payload, tools=(TOOL,)):
+        from chat_protocol import Response
+        response = Response("application/json", tools)
+        response.feed(json.dumps(payload).encode())
+        return response.finish()
+
+    def test_malformed_complete_batches_are_rejected(self):
+        from chat_protocol import InvalidReply
+
+        valid = {"id": "first", "type": "function", "function": {"name": "create_task", "arguments": "{}"}}
+        cases = [
+            completed({"tool_calls": [valid, valid]}, "tool_calls"),
+            completed({"tool_calls": [valid]}, "length"),
+            completed({"tool_calls": [valid]}, "stop"),
+            completed({"role": "user", "tool_calls": [valid]}, "tool_calls"),
+            *(completed({"tool_calls": [{**valid, "function": {**valid["function"], **overrides}}]}, "tool_calls")
+              for overrides in ({"arguments": "[]"}, {"name": "not_offered"},
+                                {"arguments": '{"a":1,"a":2}'}, {"arguments": '{"a":1e999}'},
+                                {"arguments": " " * 4097}, {"name": False})),
+        ]
+        for payload in cases:
+            with self.subTest(payload=str(payload)[:140]), self.assertRaises(InvalidReply):
+                self.complete(payload)
+        with self.assertRaises(InvalidReply):
+            self.complete(completed({"tool_calls": [valid]}, "tool_calls"), tools=())
+
+    def test_stream_requires_explicit_completion_and_bounded_body(self):
+        from chat_protocol import LIMIT, InvalidReply, Response
+
+        stream = Response("text/event-stream", [TOOL])
+        stream.feed(b'data: {"choices":[{"index":0,"delta":{"content":"Partial"}}]}\n\n')
+        with self.assertRaises(InvalidReply):
+            stream.finish()
+        with self.assertRaises(InvalidReply):
+            stream.feed(b" " * LIMIT)
+
+    def test_false_argument_fragment_cannot_hide_after_complete_arguments(self):
+        from chat_protocol import InvalidReply, Reply
+        reply = Reply.for_tools([TOOL])
+        reply.add(json.dumps(event({"tool_calls": [fragment(0, id="one", name="create_task", arguments="{}")]})),
+                  streamed=True)
+        with self.assertRaises(InvalidReply):
+            reply.add(json.dumps(event({"tool_calls": [fragment(0, arguments=False)]})), streamed=True)
+
+
+class NativeHistory(unittest.TestCase):
+    def test_trimming_keeps_complete_exchanges_and_omits_pending_calls(self):
+        from chat_protocol import encode
+        from v1_native import CONTEXT, History
+
+        history = History("Rules")
+        call = {"id": "id", "type": "function", "function": {"name": "create_task", "arguments": "{}"}}
+        for turn in range(30):
+            history.add("user", f"{turn} " + "a" * 2000)
+            history.add("assistant", "")["tool_calls"] = [call]
+            if turn != 28:
+                history.add("tool", '{"error":"declined"}')["tool_call_id"] = "id"
+        messages = history.to_send()
+        self.assertLessEqual(len(encode(messages)), CONTEXT)
+        self.assertTrue(messages[-3]["content"].startswith("29 "))
+        self.assertLess(len(messages), 90)
+        for at, message in enumerate(messages):
+            if "tool_calls" in message:
+                self.assertEqual(messages[at + 1]["tool_call_id"], "id")
+            if message["role"] == "tool":
+                self.assertIn("tool_calls", messages[at - 1])
+
+
+class NativeProfiles(unittest.IsolatedAsyncioTestCase):
+    async def test_none_and_private_file_last_good_and_unsafe_replacements(self):
+        from native_profile import STANDARD
+
+        notes = []
+        self.assertEqual(await Profiles(None, notes.append).current(), STANDARD)
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "rules.json"
+            file.write_text('{"format":1,"instructions":"Brief, please."}')
+            file.chmod(0o600)
+            profiles = Profiles(file, notes.append)
+            self.assertEqual(await profiles.current(), "Brief, please.")
+            self.assertTrue(profiles.own)
+            file.chmod(0o644)
+            self.assertEqual(await profiles.current(), "Brief, please.")
+            self.assertFalse(profiles.own)
+            link = file.with_name("link")
+            link.symlink_to(file)
+            self.assertEqual(await Profiles(link, notes.append).current(), STANDARD)
+            file.chmod(0o600)
+            file.write_text('{"format":1,"instructions":"a","instructions":"b"}')
+            self.assertEqual(await profiles.current(), "Brief, please.")
+            self.assertEqual(notes, ["profile_refused"] * 3)
+
+
+class NativeIsolation(unittest.IsolatedAsyncioTestCase):
+    async def test_native_start_and_profiles_do_not_import_dory(self):
+        import sys
+
+        # Execute in a clean interpreter so the legacy tests cannot hide an import.
+        source = """
+import asyncio
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+class BlockDory:
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.startswith("dory_") or fullname in ("plain_mode", "v1_plain", "prompts", "prompt_folder"):
+            raise AssertionError("unexpected Dory import: " + fullname)
+
+sys.meta_path.insert(0, BlockDory())
+from serve import helpers_for
+from v1_session import Conversation
+
+async def main():
+    settings = {"chat_adapter": "openai", "chat": {"port": 18742}, "model": "fixture",
+                "voice": "alba", "profile": None, "chat_tools": False}
+    helpers = helpers_for(settings, lambda *a, **k: None)
+    model = await Conversation(None, helpers, lambda *a, **k: None).choose_model([])
+    assert model.memory.to_send()[0]["role"] == "system"
+    assert helpers.session_features == ("announcements",)
+
+asyncio.run(main())
+"""
+        process = await asyncio.create_subprocess_exec(sys.executable, "-I", "-B", "-c", source,
+                                                       str(Path(__file__).resolve().parent),
+                                                       stderr=asyncio.subprocess.PIPE)
+        _, stderr = await process.communicate()
+        self.assertEqual(process.returncode, 0, stderr.decode())
+
+    async def test_unsafe_socket_cannot_receive_conversation_body(self):
+        from chat_socket import UnsafeSocket
+
+        backend = Backend([completed({"content": "Reply."})])
+        address = await backend.start(self)
+        client = Client(address, "fixture")
+        self.addAsyncCleanup(client.close)
+        Path(address["socket"]).parent.chmod(0o755)
+        self.assertFalse(await client.available())
+        with self.assertRaises(UnsafeSocket):
+            await client.complete([{"role": "user", "content": "Sample request."}], [])
+        self.assertEqual(backend.requests, [])

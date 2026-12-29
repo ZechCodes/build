@@ -20,11 +20,14 @@ def read_profile(file):
         about = os.fstat(folder)
         need(about.st_uid == os.geteuid() and not about.st_mode & 0o022)
         fd = os.open(file.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=folder)
-        with os.fdopen(fd, "rb") as opened:
-            about = os.fstat(opened.fileno())
+        try:
+            about = os.fstat(fd)
             need(stat.S_ISREG(about.st_mode) and about.st_nlink == 1 and about.st_uid == os.geteuid()
                  and not about.st_mode & 0o077)
-            data = opened.read(FILE_LIMIT + 1)
+            with open(fd, "rb", closefd=False) as opened:
+                data = opened.read(FILE_LIMIT + 1)
+        finally:
+            os.close(fd)
     finally:
         os.close(folder)
     need(len(data) <= FILE_LIMIT)

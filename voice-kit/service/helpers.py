@@ -118,6 +118,11 @@ class Helpers:
         self.ears.stdin.write(struct.pack("<I", NAMES | len(piece)) + piece)
         self.note("names_favoured", names=len(names))
 
+    def clear_names(self):
+        if self.names:
+            self.names = []
+            self.ears.stdin.write(struct.pack("<I", NAMES | 2) + b"[]")
+
     def leave(self):
         self.listener = None
 
@@ -189,3 +194,11 @@ class SpeechHelpers(Helpers):
         self.sounds[number] = Sound(stop)
         self.tell_speech(id=number, text=text)
         return self.sounds[number]
+
+    async def gone(self):
+        """Which programs have ended, each with its exit code. What a program has to say ends a moment before the program does."""
+        for _ in range(20):
+            programs = {name: getattr(self, name, None) for name in ("ears", "speech")}
+            if ended := {name: p.returncode for name, p in programs.items() if p and p.returncode is not None}: return ended
+            await asyncio.sleep(.1)
+        return {}

@@ -399,4 +399,60 @@ class InAnotherFolder(OneComputer):
         self.assertEqual(self.files(self.base / "mine", self.other, self.config, self.bridge), before)
 
 
+class ChangingChat(OneComputer):
+    def native_server(self, path, body):
+        if path == "/v1/models":
+            return 200, {"data": [{"id": model} for model in ("first", "second", "fixture")]}
+        if path != "/v1/chat/completions" or not body["stream"]:
+            return 400, {"error": "unexpected request"}
+        self.chat.asked.append(body)
+        if "tools" in body:
+            call = {"id": "lookup", "type": "function", "function": {"name": "test_lookup", "arguments": "{}"}}
+            message, reason = {"content": None, "tool_calls": [call]}, "tool_calls"
+        else:
+            if "tool_call_id" in body["messages"][-1]:
+                self.assertEqual(body["messages"][-1], {"role": "tool", "tool_call_id": "lookup", "content": '{"color":"blue"}'})
+            message, reason = {"content": "Blue."}, "stop"
+        return 200, {"choices": [{"index": 0, "message": message, "finish_reason": reason}]}
+
+    def read_installed(self):
+        return json.loads((self.folder / "current/settings.json").read_text())
+
+    def test_new_install_selects_v1_and_explicit_model_swap_can_roll_back(self):
+        initial = self.settings.read_text().replace('adapter = "dory"\n', '').replace('model = "dory"', 'model = "first"')
+        self.settings.write_text(initial)
+        self.chat.answer = self.native_server
+        self.works("install", "desk")
+        self.assertEqual(json.loads(self.entry.read_text())["adapter"], "build")
+        self.assertEqual(self.read_installed()["model"], "first")
+        self.settings.write_text(initial.replace('model = "first"', 'model = "second"'))
+        self.fails("--migrate-chat", "update", "desk")
+        self.assertEqual(self.read_installed()["model"], "first")
+        self.works("update", "desk", "--migrate-chat")
+        self.assertEqual(self.read_installed()["model"], "second")
+        self.works("back", "desk")
+        self.assertEqual(self.read_installed()["model"], "first")
+        self.assertEqual(json.loads(self.entry.read_text())["adapter"], "build")
+        self.assertEqual([request["model"] for request in self.chat.asked], ["first", "first", "second", "second"])
+
+    def test_rollback_to_old_dory_endpoint_does_not_invent_a_model(self):
+        self.works("install", "desk")
+        installed = self.folder / "current/settings.json"
+        previous = self.read_installed()
+        for key in ("model", "chat_adapter", "chat_tools"):
+            del previous[key]
+        installed.write_text(json.dumps(previous))
+        initial = self.settings.read_text()
+        native = initial.replace('adapter = "dory"\n', '').replace('model = "dory"', 'model = "fixture"')
+        self.settings.write_text(native)
+        self.chat.answer = self.native_server
+        self.fails("--migrate-adapter", "update", "desk")
+        self.settings.write_text(native + '\n[service]\nadapter = "build"\n')
+        self.works("update", "desk", "--migrate-adapter")
+        self.assertEqual(self.read_installed()["model"], "fixture")
+        self.works("back", "desk")
+        self.assertEqual(self.read_installed(), previous)
+        self.assertEqual(json.loads(self.entry.read_text())["adapter"], "edgeinstant")
+
+
 if __name__ == "__main__": unittest.main()

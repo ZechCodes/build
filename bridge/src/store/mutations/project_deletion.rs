@@ -257,7 +257,7 @@ impl StoreWriter {
             Ok(deletion)
         })?;
         if !creations.is_empty() {
-            self.wakeup.notify_waiters();
+            self.mutations.wakeup.notify_waiters();
         }
         Ok(deletion)
     }

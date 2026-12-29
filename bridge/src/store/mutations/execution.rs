@@ -132,7 +132,7 @@ impl StoreWriter {
             if pending || owner_blocked(transaction,&record)? || super::creation::project_blocked(transaction,&record)? {return Ok(false);}
             record.state="executing".into();record.revision+=1;save(transaction,&record)?;Ok(true)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(claimed)
     }
     /// Canonical SQL changes and the applied marker commit together. The closure
@@ -196,7 +196,7 @@ impl StoreWriter {
             terminal(transaction, &mut record, "succeeded", outcome)?;
             Ok(record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
     }
     pub fn fail_mutation(
@@ -224,7 +224,7 @@ impl StoreWriter {
             )?;
             Ok(record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
     }
     /// Recovery only classifies durable records. It never repeats an effect.
@@ -239,7 +239,7 @@ impl StoreWriter {
             transaction.execute("INSERT OR IGNORE INTO mutation_outbox(principal,command_id,revision) SELECT principal,command_id,CAST(json_extract(record,'$.revision') AS INTEGER) FROM mutation_commands WHERE state IN ('succeeded','failed')",[])?;
             Ok(recovery)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(recovery)
     }
     /// Capture the active creation journal for fence publication at startup.
@@ -252,7 +252,7 @@ impl StoreWriter {
             }
             Ok(recovery)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(recovery)
     }
     /// Record a verb-specific reconciliation after evidence proves the effect.
@@ -283,7 +283,7 @@ impl StoreWriter {
             terminal(transaction, &mut record, state, outcome.clone())?;
             Ok(record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
     }
 }

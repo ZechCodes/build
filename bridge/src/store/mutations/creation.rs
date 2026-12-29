@@ -113,7 +113,7 @@ impl StoreWriter {
             record.revision += 1;
             save(tx, &record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(())
     }
 
@@ -184,7 +184,7 @@ impl StoreWriter {
             save(tx, &record)?;
             Ok(record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
     }
     pub fn finish_creation(
@@ -202,7 +202,7 @@ impl StoreWriter {
         }
         let record =
             self.transaction(|tx| finish(tx, require(tx, principal, id)?, &state, outcome))?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
     }
 }

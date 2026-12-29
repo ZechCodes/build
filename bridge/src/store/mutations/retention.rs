@@ -207,6 +207,7 @@ impl StoreWriter {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let (start, prior) = self
+            .mutations
             .retention_clock
             .get_or_init(|| (Instant::now(), progress.elapsed));
         progress.observe(prior.saturating_add(start.elapsed().as_secs()), high);

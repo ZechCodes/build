@@ -10,18 +10,23 @@ type SecretChangeObserver = Arc<dyn Fn(&[SecretChange]) + Send + Sync>;
 type TaskSecretObserver = Arc<dyn Fn(&str, &str, i64) + Send + Sync>;
 type TaskSecretCleanup = Arc<dyn Fn(&TaskSecretRecord) + Send + Sync>;
 
+#[derive(Default)]
+pub(super) struct MutationRuntime {
+    pub(super) wakeup: Arc<tokio::sync::Notify>,
+    /// All handles on this connection measure uptime from the same observation.
+    pub(super) retention_clock: std::sync::OnceLock<(std::time::Instant, u64)>,
+}
+
 #[derive(Clone)]
 pub struct StoreWriter {
     pub(super) connection: Arc<Mutex<Connection>>,
-    pub(super) wakeup: Arc<tokio::sync::Notify>,
+    pub(super) mutations: Arc<MutationRuntime>,
     pub(super) custody_wakeup: Arc<tokio::sync::Notify>,
     /// Counts committed transactions that touched a task, so work screened
     /// on a reader can tell, without SQL, whether tasks changed since.
     pub(super) task_commits: Arc<std::sync::atomic::AtomicU64>,
     pub(super) alerts: Arc<super::alerts::CommitSignals>,
     pub(crate) secret_read_retries: Arc<super::secrets::SecretReadRetries>,
-    /// All handles on this connection measure uptime from the same observation.
-    pub(super) retention_clock: Arc<std::sync::OnceLock<(std::time::Instant, u64)>>,
     pub(super) secret_clock: Arc<SecretReadClock>,
     secret_change_observer: Arc<Mutex<Option<SecretChangeObserver>>>,
     task_secret_observer: Arc<Mutex<Option<TaskSecretObserver>>>,
@@ -34,12 +39,11 @@ impl StoreWriter {
     pub(super) fn new(connection: Connection) -> Self {
         Self {
             connection: Arc::new(Mutex::new(connection)),
-            wakeup: Arc::new(tokio::sync::Notify::new()),
+            mutations: Arc::default(),
             custody_wakeup: Arc::new(tokio::sync::Notify::new()),
             task_commits: Arc::default(),
             alerts: Arc::default(),
             secret_read_retries: Arc::new(super::secrets::SecretReadRetries::default()),
-            retention_clock: Arc::default(),
             secret_clock: Arc::new(SecretReadClock::default()),
             secret_change_observer: Arc::new(Mutex::new(None)),
             task_secret_observer: Arc::new(Mutex::new(None)),

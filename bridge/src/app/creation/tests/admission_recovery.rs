@@ -219,6 +219,8 @@ fn durable_retention_committed_creation_cannot_reprovision() {
         .commit_mutation(PRINCIPAL, &id, |_| Ok(json!({})))
         .unwrap();
     drop(writer);
+    let reserved: crate::workspace::Workspace =
+        serde_json::from_value(committed.execution["workspace"].clone()).unwrap();
 
     let mut f = f;
     for _ in 0..2 {
@@ -227,13 +229,13 @@ fn durable_retention_committed_creation_cannot_reprovision() {
         assert_safe_workspace_creation(&f);
         assert_eq!(f.record(&id).state, "committed");
         assert_eq!(f.record(&id).outcome, committed.outcome);
-        assert!(f
-            .state
-            .lock()
-            .unwrap()
-            .workspaces
-            .list(Some("proj-1"))
-            .is_empty());
+        // The handler can adopt an existing project root as an unmanaged
+        // workspace. No new managed workspace may appear for this project.
+        let app = f.state.lock().unwrap();
+        let rows = app.workspaces.list(Some("proj-1"));
+        assert!(rows.iter().all(|row| !row.managed), "{rows:?}");
+        assert!(app.workspaces.get(&reserved.id).is_none());
+        assert!(!reserved.root.exists());
     }
 }
 

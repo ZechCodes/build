@@ -14,17 +14,17 @@ class Model:
     """Hears a word in every piece of sound."""
     kind = ears.Parakeet
 
-    def __init__(self): self.starts, self.pieces, self.sentences, self.new = 0, 0, 0, True
+    def __init__(self): self.starts, self.pieces, self.said, self.sentences, self.new = 0, 0, 0, 0, True
 
     def start(self, _): self.starts += 1
 
-    def next_sentence(self): self.sentences += 1
+    def next_sentence(self): self.sentences, self.said = self.sentences + 1, self.pieces
 
     def scores(self): return [.5, 1.0] if self.kind.SCORES else []
 
     def hear(self, _):
         self.pieces += self.new
-        yield f"word {self.pieces}", False
+        yield f"word {self.pieces}" if self.pieces > self.said else "", False
 
 
 class ListeningTest(unittest.TestCase):
@@ -71,6 +71,17 @@ class ListeningTest(unittest.TestCase):
         self.listening.take(LOUD)
         self.assertEqual(self.ends_in_noise(), (["word 1"], 1))
         self.assertEqual(self.model.starts, 1)  # The sound goes on: a word that has just begun isn't lost.
+
+    def test_after_a_long_time_without_words_in_noise_the_next_ones_began_after_the_last(self):
+        """Or everything the user says there would seem to have begun with the noise, and to be half lost if anything was lost then."""
+        self.model.kind = ears.Nemotron
+        for _ in range(20): self.listening.take(LOUD)
+        last = self.listening.taken
+        self.ends_in_noise()
+        self.assertEqual({m["since"] for m in self.told if "words" in m}, {0})
+        self.model.new = True
+        self.listening.take(LOUD)
+        self.assertEqual(self.told[-1]["since"], last)
 
     def test_every_word_comes_with_how_sure_nemotron_is_of_it(self):
         self.model.kind = ears.Nemotron

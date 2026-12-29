@@ -281,7 +281,7 @@ class Listening:
         self.taken, self.told, self.still, self.resting = 0, 0, REST, True  # Samples, samples, seconds.
         self.last, self.recent, self.shrink = "", [], None
         self.new_at = 0  # When the last word came.
-        self.since = 0   # Where there was last sound after a silence.
+        self.since = 0   # Where there was last sound after a silence, or a word before a long time without any.
 
     def take(self, x):
         import numpy as np
@@ -323,6 +323,7 @@ class Listening:
             self.resting = True
         elif self.last and not self.ears.kind.MARKS and self.taken - self.new_at >= REST * RATE_IN:  # It is never still where there is noise.
             self.end()
+            self.since = self.new_at  # A word is written well within REST, so the next one began after the last.
             self.ears.next_sentence()
 
     def end(self):

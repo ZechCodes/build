@@ -32,6 +32,26 @@ machine's: the **Creation device** ("New projects and captures go to"), plus
 agent defaults, appearance, notifications, downloads, and your devices and keys.
 An amber dot on the ring means a device has a bridge update waiting.
 
+## Custom transcription commands
+
+Open **App settings → Transcription**, select the device, then choose
+**Command** and enter the full path to a program you trust. Put one argument
+on each line. Build replaces `{audio}` with the temporary WAV path or appends
+it as the last argument.
+The program runs as the bridge user and should print only the transcript to
+standard output. Have it wait for its helpers and run in the foreground.
+
+On Linux x86-64 and arm64, Build prevents the program and its children from
+changing process groups or sessions. They cannot gain privileges by running
+`sudo` or a setuid helper. Use a transcriber that works with the bridge
+user’s existing permissions. If the kernel refuses these restrictions, Build
+reports an error before the program starts.
+
+On macOS and other Linux architectures, Build stops only the original process
+group. A helper that changes its group or starts a new session can keep running
+after the command ends, times out or is cancelled. On any platform, work
+started by a separate service is outside that group.
+
 ## Connection paths
 
 The app connects to your bridge over WebRTC or verified HTTPS. Open **App settings** and

@@ -127,8 +127,18 @@
   margin-bottom: 0; padding-bottom: 4px;
 }
 .task-chat-transcript .task-entry-head + :is(.task-chat-body, .alert-answer-body) { margin-top: 0; }
-.task-chat-scroll .alert-answer .task-entry-head {
+.task-chat-scroll .alert-answer .task-entry-head,
+.task-chat-scroll .task-entry-head[data-pinned] {
   background: var(--chat, var(--panel)); -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+/* Move the header's line under the author without changing either height.
+   Inside a card the solid fill spans its border as well as the gutters. */
+.task-chat-header:has(~ .task-chat-scroll .task-entry-head[data-pinned]) { border-bottom-color: transparent; }
+.task-chat-scroll .task-comment-card > .task-entry-head { --card-edge: 1px; }
+.task-chat-scroll .task-entry-head[data-pinned]::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  inset: 0 calc(0px - var(--task-chat-side) - var(--card-edge, 0px));
+  background: var(--chat, var(--panel)); border-bottom: 1px solid var(--line);
 }
 .task-chat-message .task-entry-head + .task-chat-question { margin-top: 2px; }
 .task-chat-scroll .task-comment-card .chat-time { font-size: 11px; }

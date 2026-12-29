@@ -238,6 +238,11 @@ class Hearing:
         self.no, self.since = None, (self.since[1], self.place)
         return self.take()
 
+    def deal_with(self):
+        """A request is done, refused or not meant for voice. Words of the next one would be here by now if it had begun clearly before this."""
+        self.use()
+        self.began.over(self.milliseconds - 1000 * self.ears.behind)
+
     def keep(self, words):
         """A request was made of these words, a "don't", and more of the same sentence may still come."""
         since = max((place for place in self.since if place < self.written[1]), default=0)

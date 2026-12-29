@@ -115,6 +115,7 @@ class Began:
         self.asked = None                    # Milliseconds, seconds of sound that Parakeet had been given, and the time, when voice asked again.
         self.pause = PAUSE                   # Seconds after that in which there was no voice, so that nobody was in the middle of a sentence.
         self.is_over = False                 # Has all that was begun before been dropped already?
+        self.over_at = -math.inf             # Milliseconds: up to where all that was said belongs to requests that are dealt with.
 
     @property
     def at(self): return max(1, int(self.earliest or 0))
@@ -124,7 +125,7 @@ class Began:
         still is."""
         if self.earliest is not None: return
         self.halved = bool(self.asked) and not self.is_over and not self.is_new(place, since)
-        self.earliest = max(earliest, self.asked[0]) if self.asked and not self.halved else earliest
+        self.earliest = max(earliest, self.over_at, self.asked[0] if self.asked and not self.halved else -math.inf)
 
     def is_new(self, place, since):
         """Did the user begin after voice asked? Words that come too soon after the voice aren't its first."""
@@ -136,6 +137,10 @@ class Began:
         if self.before is not None: self.earliest = min(self.earliest, self.before)
 
     def take(self): self.before, self.earliest, self.halved = self.earliest, None, False
+
+    def over(self, milliseconds):
+        """All that was said until then is dealt with, so what comes next is new, however long it hasn't been quiet."""
+        self.over_at = milliseconds
 
     def ask_again(self, milliseconds, place, pause):
         """`pause`: for how many more seconds the user may go on with what they were saying."""

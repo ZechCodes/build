@@ -126,7 +126,7 @@ fn compact_one(
     let mut record = decode(raw)?;
     // Old outbox entries can reference a newer, freshly reconciled result.
     if record.command_id != row.get::<_, i64>(1)?
-        || record.revision != row.get::<_, u64>(2)?
+        || Some(record.revision) != u64::try_from(row.get::<_, i64>(2)?).ok()
         || record.state != row.get::<_, String>(4)?
         || record.expired != row.get::<_, bool>(5)?
         || !record.execution["residue"].is_null()

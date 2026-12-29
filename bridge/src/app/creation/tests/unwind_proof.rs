@@ -319,7 +319,7 @@ fn durable_retention_redacts_workspace_cleanup_evidence() {
     let observer = workspace_checkout_test::observe(move |boundary, _, branch| {
         if boundary == CutBoundary::Materialize {
             return Err(WorktreeError::Command(
-                "Checkout failed: Authorization: Bearer synthetic-header".into(),
+                "Checkout failed: Authorization\u{1}: Bearer synthetic-header".into(),
             ));
         }
         inject_ref_failure(

@@ -347,3 +347,56 @@ fn unicode_intents_exhaust_the_store_byte_quota_before_the_command_count_quota()
 }
 
 mod durable_retention;
+
+#[test]
+fn durable_retention_redacts_shared_creation_failure_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let writer = store.writer();
+    let mut command = command();
+    command.method = "workspace.create".into();
+    writer.admit_mutation(&command).unwrap();
+    let failed = writer
+        .fail_mutation(
+            "test",
+            &command.operation_id,
+            "unknown",
+            json!({
+                "code":"outcome_unknown",
+                "message":"Checkout outcome unknown: gho_syntheticOAuthHeader",
+                "retryable":false
+            }),
+        )
+        .unwrap();
+    let reconciled = writer
+        .reconcile_mutation(
+            "test",
+            &command.operation_id,
+            json!({
+                "state":"failed",
+                "effect":"unapplied",
+                "error":{
+                    "code":"creation_failed",
+                    "message":"Checkout safely unwound at https://example.com/ghs_syntheticInstallToken/repo.git",
+                    "retryable":false,
+                    "details":{
+                        "creation":{"step":"workspace","debug":"synthetic-detail"},
+                        "debug":"synthetic-detail"
+                    }
+                }
+            }),
+        )
+        .unwrap();
+    let failed = failed.outcome.unwrap();
+    let reconciled = reconciled.outcome.unwrap();
+    assert_eq!(failed["effect"], "unknown");
+    assert_eq!(reconciled["effect"], "unapplied");
+    assert_eq!(
+        reconciled["error"]["details"]["creation"]["step"],
+        "workspace"
+    );
+    assert!(!failed.to_string().contains("syntheticOAuthHeader"));
+    assert!(!reconciled.to_string().contains("syntheticInstallToken"));
+    assert!(!reconciled.to_string().contains("https://"));
+    assert!(!reconciled.to_string().contains("synthetic-detail"));
+}

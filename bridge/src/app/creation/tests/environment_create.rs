@@ -822,6 +822,7 @@ fn durable_retention_rejects_credential_bearing_clone_sources() {
         "https://synthetic-token@example.com/org/repo.git",
         "https://example.com/org/repo.git?access_token=synthetic-token",
         "ssh://git:synthetic-password@example.com/org/repo.git",
+        "https://example.com/ghs_synthetic-install-token/org/repo.git",
     ]
     .into_iter()
     .enumerate()

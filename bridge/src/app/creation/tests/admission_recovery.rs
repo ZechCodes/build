@@ -78,42 +78,139 @@ fn concurrent_workspace_same_operation_reuses_winning_ack() {
     );
 }
 
-#[test]
-fn durable_retention_creation_readiness_requires_recovered_source_fences() {
-    let f = Fixture::new();
-    let id = operation(113);
-    let record = admit(
-        &f.state,
-        "environment.create",
-        json!({
-            "name":"Recovered environment",
-            "sources":[{"remote":"https://127.0.0.1:1/source.git"}],
-            "project":{"name":"First project"}
-        }),
-        WriteMetadata {
-            operation_id: id.clone(),
-            after: None,
+fn recovery_request(
+    handler: &crate::carrier::FrameHandler,
+    method: &str,
+    params: Value,
+    operation_id: Option<&str>,
+) -> Value {
+    let (sender, _wire, _key) = crate::carrier::SessionSender::observable("recovery");
+    let mut payload = json!({"id":"recovery","method":method,"params":params});
+    if let Some(operation_id) = operation_id {
+        payload["write"] = json!({"operation_id":operation_id});
+    }
+    handler.call(
+        sender,
+        crate::transport::Frame {
+            session_id: "recovery".into(),
+            message_id: "recovery".into(),
+            frame_type: "data".into(),
+            sender: "client".into(),
+            created_at: "test".into(),
+            payload,
         },
     )
-    .unwrap();
-    let f = f.reopen();
-    let mut competing_claim = record.execution.clone();
-    competing_claim["source_owner"] = json!("competing-owner");
-    {
-        let mut app = f.state.lock().unwrap();
-        app.hold_creation_sources(&competing_claim).unwrap();
-        assert!(app.hold_creation_sources(&record.execution).is_err());
+}
+
+fn assert_unsafe_creation_refused(f: &Fixture, id: &str, project: &str) {
+    let handler =
+        AppState::try_handler(f.state.clone()).expect("recovery keeps the bridge available");
+    let projects = recovery_request(&handler, "project.list", json!({}), None);
+    assert_eq!(projects["ok"], true, "{projects}");
+    assert!(projects["result"]["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["project_id"] == project));
+    let next_id = operation(115);
+    for (operation_id, name) in [
+        (Some(id), "settlement"),
+        (Some(next_id.as_str()), "new creation"),
+        (None, "new creation"),
+    ] {
+        let params = json!({"project_id":project,"name":name});
+        let reply = recovery_request(&handler, "workspace.create", params, operation_id);
+        assert_eq!(reply["ok"], false, "{reply}");
+        assert!(
+            reply["error"].as_str().unwrap().contains("recovery"),
+            "{reply}"
+        );
     }
+}
 
-    let _ = crate::app::creation::start(&f.state);
+fn assert_safe_workspace_creation(f: &Fixture) {
+    let handler = AppState::try_handler(f.state.clone()).unwrap();
+    let reply = recovery_request(
+        &handler,
+        "workspace.create",
+        json!({"project_id":"proj-2","name":"safe creation"}),
+        Some(&operation(117)),
+    );
+    assert_eq!(reply["ok"], true, "{reply}");
+}
 
-    assert!(f.state.lock().unwrap().creation_wakeup.is_none());
-    assert_eq!(f.record(&id).state, "accepted");
+fn interrupted_workspace_destination(id: &str) -> (Fixture, std::path::PathBuf) {
+    let f = Fixture::new();
+    super::settlement::workspace_attempt(&f, id, "proj-1");
+    let observer = observe_boundary(|boundary| {
+        if boundary == Boundary::WorkspaceProvisioned {
+            std::panic::panic_any(SimulatedCrash);
+        }
+    });
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f.run(id)));
+    assert!(result.unwrap_err().is::<SimulatedCrash>());
+    drop(observer);
+    let workspace: crate::workspace::Workspace =
+        serde_json::from_value(f.record(id).execution["workspace"].clone()).unwrap();
+    assert!(workspace.root.is_dir());
+    (f, workspace.root)
+}
+
+fn refuses_disrupted_workspace_destination(unreadable: bool) {
+    let id = operation(113);
+    let (f, root) = interrupted_workspace_destination(&id);
+    register_legacy(&f.state, f._root.path());
+    std::fs::remove_dir_all(&root).unwrap();
+    if unreadable {
+        std::fs::write(&root, b"a file cannot be opened as a workspace directory").unwrap();
+    }
+    let f = f.reopen();
+    assert_unsafe_creation_refused(&f, &id, "proj-1");
+    assert_safe_workspace_creation(&f);
+    assert_eq!(f.record(&id).state, "unknown");
+    if unreadable {
+        std::fs::remove_file(&root).unwrap();
+    }
+    std::fs::create_dir(&root).unwrap();
+    let f = f.reopen();
+    assert_unsafe_creation_refused(&f, &id, "proj-1");
+    assert_eq!(f.record(&id).state, "unknown");
+    assert!(std::fs::read_dir(&root).unwrap().next().is_none());
+}
+
+#[test]
+fn durable_retention_missing_recovered_destination_stays_blocked() {
+    refuses_disrupted_workspace_destination(false);
+}
+
+#[test]
+fn durable_retention_unreadable_recovered_destination_stays_blocked() {
+    refuses_disrupted_workspace_destination(true);
+}
+
+#[test]
+fn durable_retention_indeterminate_recovered_destination_blocks_new_creations() {
+    let id = operation(116);
+    let (f, _) = interrupted_workspace_destination(&id);
+    let mut evidence = f.record(&id).execution;
+    evidence["workspace"] = Value::Null;
+    evidence["project_key"] = Value::Null;
+    f.store
+        .writer()
+        .checkpoint_creation(PRINCIPAL, &id, evidence)
+        .unwrap();
+    register_legacy(&f.state, f._root.path());
+    let f = f.reopen();
+    assert_unsafe_creation_refused(&f, &id, "proj-2");
+    let f = f.reopen();
+    assert_unsafe_creation_refused(&f, &id, "proj-2");
+    assert_eq!(f.record(&id).state, "unknown");
 }
 
 #[test]
 fn durable_retention_committed_creation_cannot_reprovision() {
     let f = Fixture::new();
+    register_legacy(&f.state, f._root.path());
     let id = operation(114);
     super::settlement::workspace_attempt(&f, &id, "proj-1");
     let writer = f.store.writer();
@@ -121,10 +218,76 @@ fn durable_retention_committed_creation_cannot_reprovision() {
     let committed = writer
         .commit_mutation(PRINCIPAL, &id, |_| Ok(json!({})))
         .unwrap();
+    drop(writer);
 
-    assert!(execute(&f.state, committed.clone()).is_err());
-    assert_eq!(f.record(&id), committed);
-    assert!(f.state.lock().unwrap().workspaces.list(None).is_empty());
+    let mut f = f;
+    for _ in 0..2 {
+        f = f.reopen();
+        assert_unsafe_creation_refused(&f, &id, "proj-1");
+        assert_safe_workspace_creation(&f);
+        assert_eq!(f.record(&id).state, "committed");
+        assert_eq!(f.record(&id).outcome, committed.outcome);
+        assert!(f
+            .state
+            .lock()
+            .unwrap()
+            .workspaces
+            .list(Some("proj-1"))
+            .is_empty());
+    }
+}
+
+#[test]
+fn durable_retention_conflicting_recovered_clone_fence_stays_blocked() {
+    let f = Fixture::new();
+    let id = operation(118);
+    let params = json!({
+        "name":"Recovered environment",
+        "sources":[{"remote":"https://127.0.0.1:1/source.git"}],
+        "project":{"name":"First project"}
+    });
+    let record = admit(
+        &f.state,
+        "environment.create",
+        params.clone(),
+        WriteMetadata {
+            operation_id: id.clone(),
+            after: None,
+        },
+    )
+    .unwrap();
+    let mut f = f.reopen();
+    let mut competing_claim = record.execution.clone();
+    competing_claim["source_owner"] = json!("competing-owner");
+    f.state
+        .lock()
+        .unwrap()
+        .hold_creation_sources(&competing_claim)
+        .unwrap();
+    for attempt in 0..2 {
+        let handler = AppState::try_handler(f.state.clone()).expect("the device stays available");
+        let replay = recovery_request(&handler, "environment.create", params.clone(), Some(&id));
+        assert_eq!(replay["ok"], false, "{replay}");
+        assert!(
+            replay["error"].as_str().unwrap().contains("recovery"),
+            "{replay}"
+        );
+        let mut new_params = params.clone();
+        new_params["parent"] = record.execution["source_root"].clone();
+        let new = recovery_request(
+            &handler,
+            "environment.create",
+            new_params,
+            Some(&operation(119)),
+        );
+        assert_eq!(new["ok"], false, "{new}");
+        assert!(new["error"].as_str().unwrap().contains("recovery"), "{new}");
+        assert!(f.record(&id).outcome.is_none());
+        drop(handler);
+        if attempt == 0 {
+            f = f.reopen();
+        }
+    }
 }
 
 pub(super) fn register_legacy(state: &Arc<AppMutex>, home: &std::path::Path) {

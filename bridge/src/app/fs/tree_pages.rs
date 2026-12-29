@@ -427,7 +427,7 @@ fn select(target: &Path, after: Option<&SortKey>, capacity: usize) -> Result<Vec
 fn read_entry(entry: DirEntry) -> Result<Option<Entry>, String> {
     let filename = entry.file_name();
     let name = filename.to_string_lossy();
-    if name == ".git" {
+    if crate::fs_scope::is_git_metadata_name(&name) {
         return Ok(None);
     }
     let kind = match entry.file_type() {
@@ -465,7 +465,9 @@ fn select_lease(
     for item in reader {
         let item = item.map_err(|error| format!("cannot read directory entry: {error}"))?;
         let bytes = item.file_name().to_bytes();
-        if matches!(bytes, b"." | b".." | b".git") {
+        if matches!(bytes, b"." | b"..")
+            || std::str::from_utf8(bytes).is_ok_and(crate::fs_scope::is_git_metadata_name)
+        {
             continue;
         }
         let stat = match statat(handle, item.file_name(), AtFlags::SYMLINK_NOFOLLOW) {

@@ -60,7 +60,12 @@ pub fn find(repository: &Path, budget: &Budget) -> Result<Vec<PathBuf>, Unfinish
         for entry in entries.flatten() {
             budget.spend()?;
             // Never a symlink: what it points at is not this workspace's.
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || entry.file_name() == ".git" {
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                || entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(crate::fs_scope::is_git_metadata_name)
+            {
                 continue;
             }
             let path = entry.path();

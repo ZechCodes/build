@@ -171,7 +171,8 @@ fn a_checkout_linked_out_of_the_workspace_loses_nothing() {
 fn build_output_search_skips_reserved_git_directories() {
     let (_tmp, root, checkout) = pushed_workspace();
     fill(&checkout.join(".GIT/target"), 1024);
-    assert!(found(&subject(&root, &checkout)).is_empty());
+    fill(&checkout.join("target"), 1024);
+    assert_eq!(found(&subject(&root, &checkout)), [checkout.join("target")]);
 }
 
 /// A repository nested inside a checkout, ignored by it, keeps what it

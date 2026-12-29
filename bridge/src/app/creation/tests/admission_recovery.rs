@@ -208,7 +208,10 @@ fn durable_retention_restored_original_workspace_lifts_recovery_refusal() {
         Some(&id),
     );
     assert_eq!(retry["ok"], true, "{retry}");
-    assert!(f.record(&id).creation_recovery_refusal.is_none());
+    let restored = f.record(&id);
+    assert_eq!(restored.state, "succeeded");
+    assert!(restored.creation_recovery_refusal.is_none());
+    assert_eq!(restored.outcome.unwrap()["state"], "succeeded");
     assert_eq!(
         std::fs::read_to_string(root.join("original-data")).unwrap(),
         "keep this workspace"

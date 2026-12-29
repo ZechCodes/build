@@ -1,5 +1,5 @@
 """What the user is saying: the words Parakeet hears, and whether it is quiet."""
-import dataclasses, time
+import dataclasses, itertools, time
 
 from began import Began, Talk
 from cut_off import Before
@@ -20,6 +20,7 @@ QUIET_WORDS = 2.2   # ...or without new words, where it is never quiet.
 SETTLED = .6        # A word can still come this long after the last one.
 SECOND = 48_000     # Bytes.
 MUCH = SECOND // 2   # More than this at once came late.
+UNSURE = .5         # A word with a lower score may be misheard.
 MUTED = 19_200      # Bytes of exact silence (.4 s) that mean muted, or a phone that filters the sound. A microphone can give a little of it between words.
 
 
@@ -61,6 +62,13 @@ class Hearing:
         words = self.said + self.partial
         theirs = users(words)
         return in_line(words[:theirs.start] + words[theirs.stop:]) if words[theirs] != words else ""
+
+    @property
+    def unclear(self):
+        """Those of the user's words that the recogniser isn't sure of. Neighbours are together."""
+        words = self.said + self.partial
+        runs = itertools.groupby(words[users(words)], key=lambda word: word.score < UNSURE)
+        return [in_line(run) for unsure, run in runs if unsure]
 
     @property
     def only_far(self):
@@ -144,13 +152,13 @@ class Hearing:
         seconds, self.was_closed = self.was_closed, None
         return seconds
 
-    def on_words(self, words, ended, users=str):
+    def on_words(self, words, ended, scores=(), users=str):
         """The words since Parakeet's last end mark, each time they change. Those around what Parakeet missed aren't used. `users`: which of
-        them aren't what voice is saying."""
+        them aren't what voice is saying. `scores`: how sure Nemotron is of each."""
         now, before = time.monotonic(), self.fresh
         if words and words != in_line(self.heard): self.talk.words()
         self.count_again(words.split())
-        self.heard = marked(words.split(), self.far.is_it(self.late()), now, self.heard)
+        self.heard = marked(words.split(), self.far.is_it(self.late()), now, self.heard, scores)
         if self.lost: self.drop(now, users(words))
         self.partial = self.heard[self.spent:]
         if self.partial and self.fresh != before: self.new_words(now)

@@ -65,11 +65,11 @@ class Helpers:
         finally:
             if not ready.done(): ready.set_exception(RuntimeError("Parakeet ended"))
 
-    def on_line(self, n, until, words=None, end=False, took=0, since=None):
+    def on_line(self, n, until, words=None, end=False, took=0, since=None, scores=()):
         self.heard = until
         if since is not None: self.since = since
         if self.behind <= CAUGHT_UP: self.came_late = 0.0
-        if words is not None and self.listener: self.listener(words, end)
+        if words is not None and self.listener: self.listener(words, end, scores)
 
     @property
     def behind(self):

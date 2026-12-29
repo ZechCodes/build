@@ -195,13 +195,13 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         await self.mode.from_app({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": call_id, "output": json.dumps(answer)}})
 
     # The user
-    async def hear(self, words, ended=False):
+    async def hear(self, words, ended=False, scores=()):
         await self.mode.from_app(LOUD)
-        self.helpers.listener(words, ended)
+        self.helpers.listener(words, ended, scores)
 
-    async def ask(self, words, most=20.0):
+    async def ask(self, words, most=20.0, scores=()):
         """The user says something, and all that comes of it is waited for."""
-        await self.hear(words, True)
+        await self.hear(words, True, scores)
         await self.until(lambda: self.count("answered") > self.asked, most)
         self.asked += 1
 

@@ -6,6 +6,38 @@ import hearing as H
 BLOCK = 1920  # Bytes.
 
 
+LOW, SURE = H.UNSURE - .01, H.UNSURE
+
+
+class Unclear(unittest.TestCase):
+    def setUp(self): self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+
+    def hear(self, words, *scores, ended=False): self.hearing.on_words(words, ended, scores)
+
+    def test_words_below_the_threshold_are_unclear_and_those_next_to_each_other_are_told_together(self):
+        self.hear("open task two hundred and two for mira", SURE, 1, LOW, LOW, LOW, .1, 1, 0)
+        self.assertEqual(self.hearing.unclear, ["two hundred and two", "mira"])
+
+    def test_nothing_is_unclear_when_all_words_are_sure_or_have_no_scores(self):
+        self.hear("open task two", 1, 1, SURE)
+        self.assertEqual(self.hearing.unclear, [])
+        self.hear("open task two now")
+        self.assertEqual(self.hearing.unclear, [])
+
+    def test_the_last_score_of_a_word_counts(self):
+        self.hear("open tax", 1, LOW)
+        self.hear("open task two", 1, 1, LOW)
+        self.assertEqual(self.hearing.unclear, ["two"])
+        self.hear("open task two one", 1, 1, 1, 1, ended=True)
+        self.assertEqual(self.hearing.unclear, [])
+
+    def test_only_the_words_of_this_request_count(self):
+        self.hear("open task two", 1, 1, LOW)
+        self.hearing.take()
+        self.hear("open task two who is mira", 1, 1, LOW, 1, 1, LOW)
+        self.assertEqual(self.hearing.unclear, ["mira"])
+
+
 class Mutes(unittest.TestCase):
     def setUp(self):
         self.now = 100.0

@@ -49,6 +49,7 @@ MOST_CHOICES = 4    # That it is given for a name that Build doesn't know.
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'   # What it says while something is still running can't be a call.
 MISSED = "[The computer was busy, so some of what the user said was not heard.]\n"
 FAR = "[This came from further away than the user usually is, so it may be somebody else talking.]\n"
+NOT_SURE = "[Not sure about: {}]\n"
 UNREADABLE = "[Your last reply could not be read, and the user heard nothing. Write it again: plain words for the user, or a call on a line of its own.]"
 WENT_ON = "Not done, because the user began to talk first. Call it again if they still want it."
 NOT_KNOWN = "Build didn't say whether this was done. It may have been."
@@ -506,9 +507,10 @@ class PlainMode(CarryOn):
         r.prefix, r.missed = (old.prefix, old.missed) if old else (self.prefix, None)
         if self.missed is not None: r.missed, self.missed = self.missed, None
         far = self.hearing.only_far
+        unclear = [words for words in self.hearing.unclear if f" {words} " in f" {r.text} "]
         self.note("request", words=len(r.text.split()), ours=len(raw.split()) - len(r.text.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old),
-                  resumed=self.hearing.goes_on, loudness=round(self.hearing.near.peak, 3), far=far, missed=r.missed is not None)
-        self.words("heard", heard=raw, text=r.text, others=self.hearing.others or None)
+                  resumed=self.hearing.goes_on, loudness=round(self.hearing.near.peak, 3), far=far, unclear=len(unclear), missed=r.missed is not None)
+        self.words("heard", heard=raw, text=r.text, others=self.hearing.others or None, unclear=unclear or None)
         self.stop_work()
         self.give_up_changes()
         if old: self.forget(old)
@@ -517,7 +519,8 @@ class PlainMode(CarryOn):
         self.memory.trim()
         self.memory.news(speaking=True)
         words = r.text if r.missed is None else f"{MISSED}{r.missed} … {r.text}"
-        r.message = self.memory.request(f"{FAR if far else ''}{r.prefix}{words}")
+        doubt = NOT_SURE.format(", ".join(f'"{words}"' for words in unclear)) if unclear else ""
+        r.message = self.memory.request(f"{FAR if far else ''}{r.prefix}{doubt}{words}")
         self.prefix, self.held, self.current, self.left_off = "", "", r, None
         r.task = self.start(self.work(r))
 

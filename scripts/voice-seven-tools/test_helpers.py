@@ -90,5 +90,12 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
         it.hear(bytes(48_000))
         self.assertEqual(it.span, 1)
 
+    def test_the_scores_of_the_words_are_passed_on(self):
+        it, told = self.made(), []
+        it.listen(lambda *words: told.append(words))
+        it.on_line(1, 10, "tell mira", scores=[1, .4])
+        it.on_line(1, 20, "tell mira", end=True)
+        self.assertEqual(told, [("tell mira", False, [1, .4]), ("tell mira", True, ())])
+
 
 if __name__ == "__main__": unittest.main()

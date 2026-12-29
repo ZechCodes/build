@@ -48,6 +48,27 @@ class Turns(Talk):
         self.assertTrue(first.endswith("\nAsk paper mail."), first)
         self.assertNotIn("agents:", second)
 
+    async def test_dory_is_told_which_words_were_unclear(self):
+        self.replies |= {"Not sure": "Task 202?", "Yes": "Fine."}
+        await self.ask("Open task two hundred and two.", scores=[1, 1, .3, .3, .3, .3])
+        self.assertTrue(self.last_read().endswith('\n[Not sure about: "two hundred and two."]\nOpen task two hundred and two.'), self.last_read())
+        await self.ask("Yes open it.", scores=[1, 1, 1])
+        self.assertTrue(self.last_read().endswith("Yes open it."))
+        self.assertNotIn("Not sure", self.last_read())
+
+    async def test_the_transcript_keeps_them_and_the_log_only_their_number(self):
+        self.replies |= {"Mira": "Fine.", "Thanks": "Any time."}
+        await self.ask("Open Mira and Pip.", scores=[1, .2, 1, .1])
+        await self.ask("Thanks a lot.", scores=[1, 1, 1])
+        self.assertEqual([facts["unclear"] for event, facts in self.kept if event == "heard"], [["Mira", "Pip."], None])
+        self.assertEqual([facts["unclear"] for event, facts in self.notes if event == "request"], [2, 0])
+
+    async def test_unclear_words_that_were_our_own_voice_are_not_told(self):
+        self.replies |= {"Mira": "Fine."}
+        with unittest.mock.patch.object(self.mode.echo, "without", return_value="open Mira now"):
+            await self.ask("here are your tasks open Mira now", scores=[.1] * 4 + [1] * 3)
+        self.assertNotIn("Not sure", self.last_read())
+
     async def test_more_words_replace_the_request(self):
         self.replies |= {"in review on Attic": "None.", "in review": "Two tasks."}
         await self.hear("Which tasks are in review")

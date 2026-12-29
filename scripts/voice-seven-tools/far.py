@@ -47,14 +47,15 @@ class Far:
         return self.goes_on and self.loudest(SAID + int(late * SECOND)) < self.below
 
 
-Word = collections.namedtuple("Word", "text far came")   # `far`: it is from further off. `came`: when.
+Word = collections.namedtuple("Word", "text far came score", defaults=(1.0,))   # `far`: it is from further off. `came`: when. `score`: how sure the recogniser is of it, from 0 to 1.
 
 
-def marked(words, far, now, before):
+def marked(words, far, now, before, scores=()):
     """The words with their marks. One that was there `before` keeps its mark, and one that is only written differently now stays the user's if
-    it was."""
+    it was. The newest score counts. Without scores, all are sure."""
     old = [*before[:len(words)], *[None] * (len(words) - len(before))]
-    return [was._replace(text=word, far=was.far and (far or was.text == word)) if was else Word(word, far, now) for word, was in zip(words, old)]
+    new = [was._replace(text=word, far=was.far and (far or was.text == word)) if was else Word(word, far, now) for word, was in zip(words, old)]
+    return [word._replace(score=score) for word, score in zip(new, scores or [1.0] * len(new))]
 
 
 def users(words):

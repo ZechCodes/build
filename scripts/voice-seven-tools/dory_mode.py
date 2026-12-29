@@ -317,7 +317,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         if talking or self.voice.busy: self.note("ready", notes=False, **facts)
         else: self.play_notes(chime.RISING, "ready", notes=True, **facts)
 
-    def on_words(self, words, ended): self.hearing.on_words(words, ended, self.not_the_question)
+    def on_words(self, words, ended, scores=()): self.hearing.on_words(words, ended, scores, self.not_the_question)
 
     def stopped_by_app(self, item):
         """The user stopped the reply on screen, or the app doesn't let this request go on. A loud sound does it as well."""

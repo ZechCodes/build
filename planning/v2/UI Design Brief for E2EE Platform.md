@@ -16,6 +16,11 @@ the destination again when sending, including when answering an option.
 | One column | A docked panel swaps the list for the conversation. | Back restores the list and keyboard position. |
 | Two columns | The conversation opens between the list and the workspace. | The list remains available for the next selection. |
 
+When the floating panel is closed, the tray shows what will reopen. Keep it
+plain for the list. Add a small robot for an agent chat or a checkbox for a
+task in the lower right. Name the agent or task number in the tooltip and
+accessible label. The badge at the top right still covers the whole Inbox.
+
 The layout icon and the inbox header's context menu offer the same three
 choices. Remember the preference across sessions. When space runs out,
 use One column below 1280 px and Workspace below 901 px. Restore the chosen

@@ -44,9 +44,9 @@ class Turns(Talk):
         await self.ask("Ask paper mail.")
         await self.ask("And again.")
         first, second = (read[-1]["content"] for read in self.helpers.read)
-        self.assertIn("[The user's agents: Paper Mill, Mossy Lane, Pip.]\n", first)
+        self.assertIn("[The user's 3 agents: Paper Mill, Mossy Lane, Pip.]\n", first)
         self.assertTrue(first.endswith("\nAsk paper mail."), first)
-        self.assertNotIn("The user's agents", second)
+        self.assertNotIn("agents:", second)
 
     async def test_more_words_replace_the_request(self):
         self.replies |= {"in review on Attic": "None.", "in review": "Two tasks."}

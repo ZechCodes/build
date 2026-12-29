@@ -474,7 +474,8 @@ class PlainMode(CarryOn):
             if self.screen.last[0] is r.message: self.side.see(screen.rows.values())   # Not again while it is unchanged.
         if not self.known.agents and self.naming: await asyncio.wait([self.naming], timeout=AGENTS_COME)
         names = [name for row in self.known.agents if (name := on_one_line(row["name"])) and name != "Project agent"][:MOST_NAMES]
-        line = f"[The user's agents: {', '.join(dict.fromkeys(names))}.]"
+        count = f"{self.known.total} " if self.known.total else ""
+        line = f"[The user's {count}agents: {', '.join(dict.fromkeys(names))}.]"
         if not names or self.agents_told and self.agents_told[1] == line and self.memory.index(self.agents_told[0]) is not None: return
         self.agents_told = r.message, line
         r.message["content"] = f"{line}\n{r.message['content']}"

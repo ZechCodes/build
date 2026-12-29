@@ -147,6 +147,7 @@ class Known:
 
     def __init__(self, call, note):
         self.call, self.note, self.places, self.agents, self.fetch_at = call, note, [], [], 0.0
+        self.total = None   # How many agents there are, if Build said so.
 
     @property
     def names(self): return [row["name"] for row in [*self.places, *self.agents]]
@@ -188,5 +189,6 @@ class Known:
             if not answer or answer.get("error") == "dropped": return rows, False   # The user talked over a reply, or Build is busy.
             if "error" in answer: return None, False
             rows += [row for row in answer.get("rows") or [] if row.get("id") and row.get("name")]
+            self.total = answer.get("total")
             if not (offset := answer.get("next_offset")): break
         return rows, True

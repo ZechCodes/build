@@ -29,6 +29,7 @@ const facade = {
   terminalDetach: (terminal, attachId) => invoke("terminalDetach", [terminal, attachId]),
   terminalClose: (terminal) => invoke("terminalClose", [terminal]),
   voiceServiceSelection: 1,
+  voiceDebug: 1,
   voiceOpen: (handle, requestId, body) => invoke("voiceOpen", [handle, requestId, body]),
   voiceSend: (requestId, bytes) => invoke("voiceSend", [requestId, bytes]),
   voiceConsume: (requestId, sequence) => invoke("voiceConsume", [requestId, sequence]),

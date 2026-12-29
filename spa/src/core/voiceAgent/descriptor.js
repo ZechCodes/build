@@ -10,6 +10,7 @@ export const VOICE_CLOCK_CAPABILITY = "voice.clock.v1";
 export const VOICE_SERVICE_OPTIONS_CAPABILITY = "voice.service_options.v1";
 export const VOICE_SERVICES_LIST = "voice.services.list";
 export const VOICE_SERVICES_CAPABILITY = "voice.services.v1";
+export const VOICE_DEBUG_CAPABILITY = "voice.debug.v1";
 export const VOICE_SERVICES_OPERATION = "voice_services_list";
 export const VOICE_PROTOCOL = "build.voice.v1";
 
@@ -25,7 +26,7 @@ export const isVoiceModelName = (model) =>
   typeof model === "string" && displayModel.test(model) && model.trim() === model;
 
 /** Everything a renewed Opening must still offer for voice to go on. */
-const OFFERED = ["controls", "services", ...Object.keys(OPTIONAL_CAPABILITIES)];
+const OFFERED = ["controls", "services", "localDebug", ...Object.keys(OPTIONAL_CAPABILITIES)];
 
 export const sameVoiceSupport = (one, other, bound = false) => OFFERED.every((name) => one?.[name] === other?.[name])
   && (bound || one?.model === other?.model);
@@ -44,6 +45,7 @@ function voiceGreetingSupport(greeting, registryAllowed) {
   if (!legacy && !services) return null;
   const offered = Object.entries(OPTIONAL_CAPABILITIES).filter(([, capability]) => names.includes(capability));
   return { ...legacy, ...(services && { services, controls: 2 }),
+    ...(services && names.includes(VOICE_DEBUG_CAPABILITY) && { localDebug: true }),
     ...Object.fromEntries(offered.map(([option]) => [option, true])) };
 }
 

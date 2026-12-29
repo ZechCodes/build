@@ -30,12 +30,14 @@ function serviceRow(row) {
     checked_at: checkedTimestamp(checked_at) ? checked_at : null, ...serviceFeatures(adapter, row.features) };
 }
 
-const optionNames = new Set(["tools", "context", "announcements"]);
+const optionNames = new Set(["tools", "context", "announcements", "local_debug"]);
+const logPath = (path) => typeof path === "string" && path.length <= 4096 && path.startsWith("/")
+  && !/[\p{Cc}\p{Cf}]/u.test(path) ? path : null;
+
 function serviceFeatures(adapter, options) {
-  if (adapter === BUILD_VOICE_ADAPTER && Array.isArray(options) && options.length <= optionNames.size) {
-    return { features: [...new Set(options.filter((feature) => optionNames.has(feature)))] };
-  }
-  return {};
+  if (adapter !== BUILD_VOICE_ADAPTER || !Array.isArray(options) || options.length > optionNames.size) return {};
+  const features = [...new Set(options.filter((feature) => optionNames.has(feature)))];
+  return { features };
 }
 
 function validIdentity(id, name, binding) {
@@ -46,13 +48,18 @@ const checkedTimestamp = (value) => typeof value === "string" && checkedAt.test(
 
 const revisionOf = (revision) => Number.isSafeInteger(revision) && revision >= 0;
 
-export function voiceServicesSnapshot(value, epoch) {
-  const { bridge_epoch, revision, services, registration_error } = value ?? {};
-  if (!epoch || bridge_epoch !== epoch || !revisionOf(revision) || !Array.isArray(services)
-    || services.length > 33 || typeof registration_error !== "boolean") return null;
+function validSnapshot({ bridge_epoch, revision, services, registration_error }, epoch) {
+  return Boolean(epoch) && bridge_epoch === epoch && revisionOf(revision) && Array.isArray(services)
+    && services.length <= 33 && typeof registration_error === "boolean";
+}
+
+export function voiceServicesSnapshot(value, epoch, localDebug = true) {
+  if (!validSnapshot(value ?? {}, epoch)) return null;
+  const { bridge_epoch, revision, services, registration_error } = value;
   const rows = services.map(serviceRow);
   if (rows.some((row, index) => !row || index > 0 && rows[index - 1].id >= row.id)) return null;
-  return { bridge_epoch, revision, registration_error, services: rows };
+  const path = localDebug && logPath(value.debug_log_path);
+  return { bridge_epoch, revision, registration_error, services: rows, ...(path && { debug_log_path: path }) };
 }
 
 export async function readVoiceServices(account, deviceId) {
@@ -148,6 +155,13 @@ function currentInventory(inventory, epoch) {
   return inventory?.registry && inventory.selectable && inventory.bridge_epoch === epoch && Array.isArray(inventory.services);
 }
 
+const serviceEpoch = (session) => session.bridgeEpoch?.current()?.bridge_epoch;
+
+function inventoryFeatures(support, localDebug) {
+  return { tools: support.tools === true, announcements: support.announcements === true,
+    buildOptions: support.buildOptions === true, ...(localDebug && { localDebug }) };
+}
+
 async function pullVoiceServices({ account, deviceId, session, support, current }, check) {
   const order = orderAddress(account.id, deviceId);
   const inventory = voiceServicesAddress(account.id, deviceId);
@@ -160,23 +174,24 @@ async function pullVoiceServices({ account, deviceId, session, support, current 
     return;
   }
   const selectable = support.boundSelection !== false;
-  await rememberRegistrySupport(addresses, token, current, selectable);
+  const localDebug = selectable && support.localDebug === true;
+  const epoch = serviceEpoch(session);
+  await rememberRegistrySupport(addresses, token, current, { selectable, localDebug, epoch });
   if (!selectable || !current()) return;
-  const snapshot = await queryServices(session, check, current);
+  const snapshot = await queryServices(session, check, current, epoch, localDebug);
   if (!snapshot) return;
   const accepted = await writeInventory(addresses, token, {
     ...snapshot, services: snapshot.services.map(cacheService), registry: true, selectable: true,
-    tools: support.tools === true, announcements: support.announcements === true, buildOptions: support.buildOptions === true,
+    ...inventoryFeatures(support, localDebug),
   }, current);
   if (accepted) await migrateListedLegacy(account, deviceId, snapshot.services, current);
   return accepted;
 }
 
-async function queryServices(session, check, current) {
-  const epoch = session.bridgeEpoch?.current()?.bridge_epoch;
+async function queryServices(session, check, current, epoch, localDebug) {
   const value = await session.call("voice.services.list", { check }, { timeoutMs: LIST_TIMEOUT_MS,
     assertCurrent: () => { if (!current()) throw new Error("scope_ended"); } });
-  return voiceServicesSnapshot(value, epoch);
+  return voiceServicesSnapshot(value, epoch, localDebug);
 }
 
 async function migrateListedLegacy(account, deviceId, rows, current) {
@@ -200,10 +215,21 @@ function isOlderInventory(next, held) {
   return next.registry && held?.registry && held.bridge_epoch === next.bridge_epoch && held.revision > next.revision;
 }
 
-function rememberRegistrySupport(addresses, token, current, selectable) {
+function rememberRegistrySupport(addresses, token, current, support) {
   return mergeCachedRecordsTogether(addresses, ([order, inventory]) => {
-    const held = inventory?.value;
-    if (!current() || order?.value?.token !== token || held?.selectable === selectable) return null;
-    return [null, { services: null, ...held, registry: true, selectable }];
+    if (!current() || order?.value?.token !== token) return null;
+    const updated = rememberedVoiceInventory(inventory?.value, support);
+    return updated && [null, updated];
   });
+}
+
+function rememberedVoiceInventory(held, { selectable, localDebug, epoch }) {
+  const dropPaths = held?.localDebug && (!localDebug || held.bridge_epoch !== epoch);
+  if (held?.selectable === selectable && !dropPaths) return null;
+  return { services: null, ...(dropPaths ? withoutDebugLocations(held) : held), registry: true, selectable };
+}
+
+function withoutDebugLocations(inventory) {
+  const { localDebug, debug_log_path, ...held } = inventory;
+  return held;
 }

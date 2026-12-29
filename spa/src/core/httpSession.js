@@ -110,8 +110,8 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
       sole.retire();
       const support = voiceOpeningSupport(opening, greeting);
-      accepted = support?.services && endpoint.voiceBoundSelection === false
-        ? { ...support, boundSelection: false } : support;
+      accepted = support?.services && endpoint.voiceBoundSelection === false ? { ...support, boundSelection: false } : support;
+      if (support?.localDebug && endpoint.voiceLocalDebug === false) accepted = { ...accepted, localDebug: false };
       return true;
     },
   };

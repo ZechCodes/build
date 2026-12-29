@@ -93,7 +93,7 @@ export async function openPeerVoice({ line, deviceId, sessionId, bridgeEpoch, si
     if (!isCurrent() || bridge_epoch !== bridgeEpoch) throw new Error("scope_ended");
     socket.prove({ role: "voice", device_id: deviceId, session_id: sessionId, bridge_epoch, challenge, peer, ...selection,
       ...(tools && { tools }) });
-    return await attachVoiceSocket(socket, { signal, isCurrent, tools, selection, ...session });
+    return await attachVoiceSocket(socket, { signal, isCurrent, tools, selection, ...session, localDebug: selection?.local_debug === true });
   } catch (error) {
     socket.close();
     throw socket.refusal ? new Error(socket.refusal) : error;

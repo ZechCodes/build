@@ -132,7 +132,7 @@ export function paintVoicePicker(controls, { devices, deviceId, provider, invent
   controls.registration.hidden = !inventory?.registration_error || !row;
   controls.access.textContent = localAccess(row);
   controls.features.textContent = serviceFeatures(row, inventory);
-  return { rows, note, canEnable: Boolean(row && row.state !== "incompatible") };
+  return { rows, note, row, inventory, canEnable: Boolean(row && row.state !== "incompatible") };
 }
 
 export function copyOptions(devices, configured, provider, inventories) {

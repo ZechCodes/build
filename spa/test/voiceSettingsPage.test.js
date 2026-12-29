@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 // What the Voice agent page tells someone before they turn voice on.
 import "fake-indexeddb/auto";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../src/appState.js";
+import { writeCached } from "../src/core/localCache.js";
+import { captureSettingsAccount } from "../src/core/settingsAccount.js";
+import { voiceServicesAddress } from "../src/core/voiceAgent/serviceList.js";
+import { readVoiceSettings, saveVoiceSettings } from "../src/core/voiceAgent/settings.js";
 import { mountVoiceSettings } from "../src/views/appSettings/voice.js";
 
 let root;
@@ -19,8 +23,32 @@ beforeEach(() => {
 
 afterEach(() => {
   disposers.forEach((dispose) => dispose());
+  App.devices = [];
   document.head.replaceChildren();
   document.body.replaceChildren();
+});
+
+it("offers an explicit off-by-default opt-in with the bridge location and unavailable provider fields", async () => {
+  const account = captureSettingsAccount();
+  const provider = { deviceId: "fixture-device", serviceId: "fixture", model: "Fixture Voice", binding: crypto.randomUUID() };
+  App.devices = [{ id: provider.deviceId, name: "Fixture" }];
+  await saveVoiceSettings(account, { provider });
+  await writeCached(voiceServicesAddress(account.id, provider.deviceId), { registry: true, selectable: true,
+    debug_log_path: "/state/voice-logs", localDebug: true, services: [
+      { id: provider.serviceId, name: provider.model, binding: provider.binding, adapter: "edgeinstant", state: "unchecked" },
+    ] });
+  const toggle = root.querySelector("#voice-agent-local-debug");
+  await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+  expect(toggle.checked).toBe(false);
+  expect(root.querySelector("#voice-agent-debug-bridge-path").textContent).toBe("/state/voice-logs");
+  expect(root.querySelector("#voice-agent-debug-service-path").textContent).toMatch(/unavailable/i);
+  expect(root.querySelector("#voice-agent-debug-service").textContent).toMatch(/spoken replies.*unavailable/i);
+  expect(root.querySelector("#voice-agent-debug-warning").textContent).toMatch(/include words you dictated/i);
+  toggle.click();
+  await vi.waitFor(async () => expect((await readVoiceSettings(account)).debugGrant).toEqual(expect.any(String)));
+  await vi.waitFor(() => expect(toggle.checked).toBe(true));
+  toggle.click();
+  await vi.waitFor(async () => expect((await readVoiceSettings(account)).debugGrant).toBeNull());
 });
 
 const enableSwitch = () => root.querySelector("#voice-agent-enabled");

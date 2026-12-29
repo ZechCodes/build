@@ -34,7 +34,8 @@ export function legacySettings(value) {
 function currentService(provider, policies) {
   const saved = policies?.[voiceProviderKey(provider)];
   return { permissions: saved ? copyVoicePermissions(saved.permissions) : { ...initialPermissions },
-    shareAcrossDevices: saved?.shareAcrossDevices === true };
+    shareAcrossDevices: saved?.shareAcrossDevices === true,
+    debugGrant: provider?.binding && isVoiceServiceBinding(saved?.debugGrant) ? saved.debugGrant : null };
 }
 
 export function serviceSettings(saved) {
@@ -72,7 +73,20 @@ function servicePolicy(policies, provider, edit) {
   if (edit.copyFrom && !source) return null;
   const permissions = source ? copyVoicePermissions(source.permissions)
     : { ...held.permissions, ...validVoicePermissions(edit.permissions) };
-  return { provider, permissions, shareAcrossDevices: edit.shareAcrossDevices ?? held.shareAcrossDevices };
+  const debugGrant = editedDebugGrant(held, edit.localDebug);
+  return { provider, permissions, shareAcrossDevices: edit.shareAcrossDevices ?? held.shareAcrossDevices,
+    ...(debugGrant && { debugGrant }) };
+}
+
+function editedDebugGrant({ debugGrant }, edit) {
+  if (edit === false) return null;
+  return edit === true ? debugGrant ?? crypto.randomUUID() : debugGrant;
+}
+
+function validDebugEdit(held, edit) {
+  if (!Object.hasOwn(edit, "localDebug")) return true;
+  return typeof edit.localDebug === "boolean" && held.provider?.binding && sameVoiceProvider(held.provider, edit.target)
+    && !Object.hasOwn(edit, "provider") && !edit.copyFrom;
 }
 
 function editService(saved, held, provider, edit) {
@@ -89,7 +103,7 @@ function editService(saved, held, provider, edit) {
 export function editVoiceRecord([old, saved], edit, useInitialPermissions) {
   const legacy = legacySettings(old);
   const held = saved ? serviceSettings(saved) : legacy;
-  if (policyChanged(held, edit)) return null;
+  if (policyChanged(held, edit) || !validDebugEdit(held, edit)) return null;
   const provider = Object.hasOwn(edit, "provider") ? providerChoice(edit.provider) : held.provider;
   if (!saved && !provider?.serviceId && !edit.selectService) return [editLegacy(held, edit, useInitialPermissions)];
   return editBoundRecords(saved, legacy, held, provider, edit);

@@ -69,6 +69,24 @@ beforeEach(() => vi.stubGlobal("window", undefined));
 afterEach(() => vi.unstubAllGlobals());
 
 describe("voice in the desktop app", () => {
+  it.each([true, false])("uses the opt-in field only with updated preload support (supported %s)", async (nativeDebug) => {
+    const offered = services.greetings.opening_with_legacy;
+    const f = await setup({ session_id: "session", ...offered, opening_generation: "generation",
+      greeting: { ...offered.greeting, capabilities: [...offered.greeting.capabilities, "voice.debug.v1"] } });
+    f.api.voiceServiceSelection = 1;
+    if (nativeDebug) f.api.voiceDebug = 1;
+    const { service_id: serviceId, binding } = services.start.ticket;
+    try {
+      void f.start({ selection: { serviceId, binding, adapter: "edgeinstant" }, localDebug: true });
+      await vi.waitFor(() => expect(f.api.voiceOpen).toHaveBeenCalledWith(handle, f.id(), {
+        opening_generation: "generation", service_id: serviceId, binding, ...(nativeDebug && { local_debug: true }),
+      }));
+    } finally {
+      f.stop.abort();
+      if (f.api.voiceOpen.mock.calls.length) f.answer(refused("scope_ended"));
+    }
+  });
+
   it("starts Build speech by binding only and waits for app readiness", async () => {
     const offered = services.greetings.opening_with_legacy;
     const f = await setup({ session_id: "session", ...offered, opening_generation: "generation",

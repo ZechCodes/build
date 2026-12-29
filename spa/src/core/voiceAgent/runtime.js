@@ -21,6 +21,10 @@ import { readVoiceControls, rememberVoiceControls, voiceControlsAddress } from "
 
 let disposeRuntime;
 
+function stopRevokedLogging(previous, current) {
+  if (previous?.debugGrant && previous.debugGrant !== current?.debugGrant) voiceController.stop();
+}
+
 export function resetVoiceRuntime() {
   disposeRuntime?.();
   disposeRuntime = null;
@@ -39,7 +43,9 @@ export function mountVoiceRuntime() {
   const unsubscribe = watchVoiceSettings(account, (settings) => {
     if (!current()) return;
     const enabled = settings?.enabled === true;
+    const previous = latest;
     latest = settings;
+    stopRevokedLogging(previous, settings);
     if (!enabled || !mounted?.keep(settings)) {
       mounted?.dispose();
       mounted = null;

@@ -120,7 +120,8 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
     const { attachVoiceSocket } = await import("./voiceAgent/wss.js");
     if (!isCurrent()) throw httpFailure("scope_ended");
     const support = voiceOpeningSupport(held);
-    const selected = voiceSelectionFields(options.selection, api.voiceServiceSelection === 1 ? support : { model: support?.model });
+    const selected = voiceSelectionFields(options.selection, api.voiceServiceSelection === 1 ? support : { model: support?.model },
+      api.voiceDebug === 1 && options.localDebug);
     const supported = supportedVoice(support, options);
     const request = voiceRequest(held, supported, options, selected);
     const socket = new NativeVoiceSocket(api);
@@ -133,6 +134,7 @@ export function createDesktopVoiceAccess({ api, identity, current: endpointCurre
       const { onAudio, onCut, onEnd, onVoiceTurn, onInputLoss, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed } = options;
       const ready = attachVoiceSocket(socket, {
         signal, isCurrent, onAudio, onCut, onVoiceTurn, onInputLoss, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, ...supported,
+        localDebug: selected.local_debug === true,
         onEnd: (code) => { release(); onEnd?.(reason(code)); },
       });
       socket.start();

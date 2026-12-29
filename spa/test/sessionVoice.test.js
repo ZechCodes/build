@@ -71,6 +71,27 @@ function start(session, options = {}) {
   return { ready, stop, ...events };
 }
 
+it.each([true, false])("includes opt-in only in a capable sealed, bound Start (capability %s)", async (capable) => {
+  const offered = serviceContract.greetings.peer_only;
+  const { session, peer } = await greeted({ ...greeting, ...offered, voice: undefined,
+    capabilities: ["bridge.epoch", ...offered.capabilities, ...(capable ? ["voice.debug.v1"] : [])] });
+  const { binding, service_id: serviceId } = serviceContract.start.proof;
+  const voice = start(session, { selection: { serviceId, binding }, localDebug: true });
+  try {
+    await vi.waitFor(() => expect(peer.channels).toHaveLength(1));
+    peer.channel().open();
+    const { attempt } = await peer.waitFor("voice_begin_v1");
+    await peer.say({ domain: "voice_challenge_v1", attempt, ...CHALLENGE });
+    const proof = await peer.waitFor("voice_proof_v1");
+    expect(proof).toMatchObject({ service_id: serviceId, binding });
+    if (capable) expect(proof.local_debug).toBe(true);
+    else expect(proof).not.toHaveProperty("local_debug");
+  } finally {
+    voice.stop.abort();
+    session.close();
+  }
+});
+
 /** The bridge admits the session it is asked for. */
 async function admit(peer, from = 0) {
   const { attempt } = await peer.waitFor("voice_begin_v1", from);

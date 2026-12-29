@@ -596,6 +596,23 @@ function registryOnlyOpening() {
   });
 }
 
+test("native voice requests require a bound registration and capability for a literal logging opt-in", async (t) => {
+  const remote = await peer(t, { respond: refuseVoice(409, { error_code: "busy" }) });
+  const { service_id, binding } = serviceContract.start.ticket;
+  const older = await desktop(t, remote, { opening: registryOnlyOpening });
+  assert.equal((await older.open(attempt, { service_id, binding, local_debug: true })).error?.code, "voice_unavailable");
+  const current = await desktop(t, remote, { opening: () => {
+    const value = registryOnlyOpening();
+    value.greeting.capabilities.push("voice.debug.v1");
+    return value;
+  } });
+  assert.equal((await current.open(attempt, { local_debug: true })).error?.code, "invalid_params");
+  assert.equal((await current.open(attempt, { service_id, binding, local_debug: false })).error?.code, "invalid_params");
+  assert.equal(remote.requests.length, 0);
+  assert.equal((await current.open(attempt, { service_id, binding, local_debug: true })).error?.code, "busy");
+  assert.deepEqual(JSON.parse(remote.requests[0].body), { opening_generation: generation, service_id, binding, local_debug: true });
+});
+
 for (const { status, body, client_code } of serviceContract.start.conflicts) {
   test(`a bound native Start preserves the selected identity and reports ${client_code}`, async (t) => {
     const remote = await peer(t, { respond: refuseVoice(status, body) });

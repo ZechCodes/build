@@ -6,6 +6,7 @@ import { VOICE_PERMISSION_CHOICES, VOICE_PERMISSION_ROWS } from "../../core/voic
 import { readVoiceProvider, voiceProviderAddress } from "../../core/voiceAgent/providerCache.js";
 import { readVoiceServices, refreshVoiceServices, voiceServicesAddress } from "../../core/voiceAgent/serviceList.js";
 import { voiceProviderKey } from "../../core/voiceAgent/serviceIdentity.js";
+import { paintVoiceDebug, voiceDebugFields, voiceDebugPanel } from "./voiceDebug.js";
 import { copyOptions, paintVoicePicker, selectOptions } from "./voiceProvider.js";
 import { SPOKEN_UPDATE_CHOICES, SPOKEN_UPDATE_ROWS } from "../../core/voiceAgent/updateRows.js";
 import { captureSettingsAccount } from "../../core/settingsAccount.js";
@@ -64,6 +65,7 @@ const form = `
         ${writeStatus("voice-agent-share")}
         <p id="voice-agent-share-note" class="settings-intro">The inference device can receive task and conversation details from your other paired devices when the voice agent looks them up.</p>
       </section>
+      ${voiceDebugPanel(writeStatus)}
       <section class="panel">
         <h2 id="voice-agent-permissions" tabindex="-1">Permissions</h2>
         <p class="settings-intro">Always runs without a tap and shows the result. Ask shows a preview for you to confirm. Never blocks the action.</p>
@@ -85,6 +87,7 @@ const form = `
 
 function readForm(root) {
   return {
+    ...voiceDebugFields(root),
     fieldset: root.querySelector("fieldset"),
     enabled: root.querySelector("#voice-agent-enabled"),
     enableReason: root.querySelector("#voice-agent-enable-reason"),
@@ -111,6 +114,7 @@ function settingsForm(root, { active, read, save, refresh }) {
   const pending = new Map();
   const statusIds = new Map([
     ["enabled", controls.enabled.id], ["shareAcrossDevices", controls.share.id],
+    ["localDebug", controls.localDebug.id],
     ["provider", controls.model.id], ["copy", controls.copy.id],
     ...controls.rows.map(({ key, select }) => [key, select.id]),
     ...controls.updates.map(({ select }) => [select.id, select.id]),
@@ -123,14 +127,16 @@ function settingsForm(root, { active, read, save, refresh }) {
   let sources = [];
   const valueFor = (key, fallback) => pending.get(key)?.value ?? fallback;
   const permissionOf = ({ key, initial }) => valueFor(key, saved?.permissions[key] ?? (saved?.revision ? "ask" : initial));
+  const debugEnabled = () => Boolean(valueFor("localDebug", saved?.debugGrant));
 
   function paint() {
     const provider = valueFor("provider", saved?.provider);
     const deviceId = browsing ?? provider?.deviceId ?? "";
-    const { rows, canEnable, note } = paintVoicePicker(controls, { devices: App.devices, deviceId, provider, inventories });
+    const { rows, canEnable, note, row, inventory } = paintVoicePicker(controls, { devices: App.devices, deviceId, provider, inventories });
     choices = rows;
     const editingService = Boolean(provider && deviceId === provider.deviceId && !pending.has("provider"));
     paintChoices({ controls, saved, editingService, canEnable, permissionOf, valueFor });
+    paintVoiceDebug(controls, { row, inventory, editingService, debugEnabled: debugEnabled() });
     controls.enableReason.textContent = enableReason(controls, { saved, editingService, canEnable, note });
     paintAnnouncements(controls.updates, saved?.announcements, valueFor);
     sources = saved?.configuredServices ?? [];
@@ -157,6 +163,7 @@ function settingsForm(root, { active, read, save, refresh }) {
 
   const editService = (key, value, edit = { [key]: value }) => write(key, value, { target: saved?.provider, ...edit });
   controls.enabled.onchange = () => { editService("enabled", controls.enabled.checked); };
+  controls.localDebug.onchange = () => { editService("localDebug", controls.localDebug.checked); };
   controls.share.onchange = () => { editService("shareAcrossDevices", controls.share.checked); };
   controls.device.onchange = () => { browsing = controls.device.value; paint(); };
   controls.model.onchange = () => {

@@ -31,7 +31,7 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
       if (voiceNeedsReconnect()) throw new Error("voice_reconnect");
       const support = voiceSupport();
       if (!support) throw httpFailure("voice_unavailable");
-      const selection = voiceSelectionFields(options.selection, support);
+      const selection = voiceSelectionFields(options.selection, support, options.localDebug);
       return sole.open(options, (session) => {
         line ??= createPeerVoiceLine({ channel: link.voiceChannel(), codec });
         return openPeerVoice({

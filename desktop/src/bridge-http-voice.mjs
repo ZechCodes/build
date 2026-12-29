@@ -9,6 +9,7 @@ const PROTOCOL = "build.voice.v1";
 const VOICE = "voice.duplex.v1";
 const SERVICE_LIST = "voice.services.list";
 const SERVICES = "voice.services.v1";
+const DEBUG = "voice.debug.v1";
 const SERVICE_LIST_OPERATION = "voice_services_list";
 const TOOLS = "voice.tools.v1";
 const ANNOUNCEMENTS = "voice.announcements.v1";
@@ -58,9 +59,10 @@ function voiceBinding({ transport, greeting }, bound = false) {
     && transport.operation_ids?.includes(SERVICE_LIST_OPERATION);
   return {
     offered: version === 1 && protocol === PROTOCOL && (bound ? services : legacy),
+    debug: bound && services && capabilities.includes(DEBUG),
     identity: JSON.stringify([
       greeting.bridge_epoch, version, protocol, Boolean(services), ...(bound ? [] : [legacy, adapter, model, controls]),
-      ...[TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES, CLOCK, SERVICE_OPTIONS].map((capability) => capabilities.includes(capability)),
+      ...[TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES, CLOCK, SERVICE_OPTIONS, DEBUG].map((capability) => capabilities.includes(capability)),
     ]),
   };
 }
@@ -227,7 +229,9 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
     const handle = handleFor(owner, handleId);
     if (voices.has(id)) fail("duplicate_request");
     const bound = Boolean(body.service_id);
-    if (!handle.opening || handle.voiceRetired?.has(bound) || !voiceBinding(handle.opening, bound).offered) fail("voice_unavailable");
+    const offer = handle.opening && voiceBinding(handle.opening, bound);
+    if (handle.voiceRetired?.has(bound) || !offer?.offered) fail("voice_unavailable");
+    if (body.local_debug && !offer.debug) fail("voice_unavailable");
     if (body.opening_generation !== handle.opening.opening_generation) fail("scope_ended");
     if (handle.mint.scope !== "bridge:read bridge:write") fail("voice_forbidden");
     if (handle.voice) fail("busy");
@@ -328,8 +332,9 @@ export function createBridgeVoice({ handleFor, check, device, hostedOrigin }) {
 }
 
 function voiceBody(value) {
-  const body = exact(plainObject(value), ["opening_generation", "tools", "takeover", "service_id", "binding"]);
+  const body = exact(plainObject(value), ["opening_generation", "tools", "takeover", "service_id", "binding", "local_debug"]);
   if (Object.hasOwn(body, "service_id") || Object.hasOwn(body, "binding")) validateVoiceSelection(body);
+  if (Object.hasOwn(body, "local_debug") && (body.local_debug !== true || !body.binding)) fail("invalid_params");
   identifier(body.opening_generation);
   if (body.tools !== undefined && !Array.isArray(body.tools)) fail("invalid_params");
   if (body.takeover !== undefined) nativeHandle(body.takeover);

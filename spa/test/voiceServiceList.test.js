@@ -35,6 +35,27 @@ it("requires both registry capabilities and the appropriate transport", () => {
   expect(voiceOpeningSupport({ ...opening, transport: { ...opening.transport, operation_ids: [] } })).not.toHaveProperty("services");
 });
 
+it("caches the authorized bridge log location and skips unknown service paths", async () => {
+  const owner = account();
+  const [desk, ...other] = result.services;
+  const response = { ...result, debug_log_path: "/state/voice-logs", services: [
+    { ...desk, adapter: "build", features: ["tools", "context", "announcements", "local_debug"],
+      debug_service_log_path: "/state/service-logs" }, ...other,
+  ] };
+  const call = vi.fn().mockResolvedValue(response);
+  greet(call, { services: true, controls: 2, localDebug: true });
+  await refreshVoiceServices(owner, device);
+  const inventory = await readVoiceServices(owner, device);
+  expect(inventory).toMatchObject({ debug_log_path: "/state/voice-logs", localDebug: true });
+  expect(inventory.services[0]).toMatchObject({ features: ["tools", "context", "announcements", "local_debug"] });
+  expect(inventory.services[0]).not.toHaveProperty("debug_service_log_path");
+  expect(voiceServicesSnapshot({ ...response, debug_log_path: "/private\naddress" }, result.bridge_epoch)).not.toHaveProperty("debug_log_path");
+  greet(call, { services: true, controls: 2 });
+  await refreshVoiceServices(owner, device);
+  expect(await readVoiceServices(owner, device)).not.toHaveProperty("debug_log_path");
+  expect((await readVoiceServices(owner, device)).services[0]).not.toHaveProperty("debug_service_log_path");
+});
+
 it("preserves cache when offline, rejects obsolete and failed pulls, and accepts a complete empty result", async () => {
   const owner = account();
   const late = Promise.withResolvers();

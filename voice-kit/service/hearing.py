@@ -1,5 +1,5 @@
 """What the user is saying: the words the recogniser hears, when they began, and whether it is quiet."""
-import collections, itertools, time
+import collections, itertools, math, time
 
 from cut_off import Before
 from lag import USUAL
@@ -32,20 +32,26 @@ class Began:
     After sound was lost on the way, the bridge lets a request change something only if it began clearly after that. The first word is written a
     while after the sound of it, and where it is never quiet nothing shows how long. So this is the earliest that it can have been."""
 
-    def __init__(self): self.earliest = self.before = None   # Milliseconds: for the words since the last request was taken, and for those that were taken then.
+    def __init__(self):
+        self.earliest = self.before = None   # Milliseconds: for the words since the last request was taken, and for those that were taken then.
+        self.over_at = -math.inf             # Milliseconds: up to where all that was said belongs to requests that are dealt with.
 
     @property
     def at(self): return max(1, int(self.earliest or 0))
 
     def words(self, earliest):
         """There are words. Only the first count."""
-        if self.earliest is None: self.earliest = earliest
+        if self.earliest is None: self.earliest = max(earliest, self.over_at)
 
     def go_on(self):
         """They are the rest of what was taken last."""
         if self.before is not None: self.earliest = min(self.earliest, self.before)
 
     def take(self): self.before, self.earliest = self.earliest, None
+
+    def over(self, milliseconds):
+        """All that was said until then is dealt with, so what comes next is new, however long it hasn't been quiet."""
+        self.over_at = milliseconds
 
 
 class Hearing:
@@ -183,6 +189,11 @@ class Hearing:
         self.loudest.begin_again()
         self.began.take()
         return text
+
+    def deal_with(self):
+        """A request is done, refused or not meant for voice. Words of the next one would be here by now if it had begun clearly before this."""
+        self.take()
+        self.began.over(self.milliseconds - 1000 * self.ears.behind)
 
     def missed(self, seconds):
         """The recogniser begins again after the last seconds of sound. True when there was any that it would have taken in, however soft: then what

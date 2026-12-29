@@ -564,8 +564,9 @@ class PlainMode(CarryOn):
         if not r.open: return
         r.open, self.came_of = False, "dealt_with"
         more = " ".join(filter(None, (r.kept, new_in(self.hearing.text, r.raw))))   # What came just now isn't in the request.
+        if not more: return self.hearing.deal_with()
         self.hearing.take()
-        if more: self.hearing.skip(more)
+        self.hearing.skip(more)
 
     async def work(self, r):
         try:

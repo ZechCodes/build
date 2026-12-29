@@ -372,6 +372,70 @@ class Calls(Talk):
         self.assertEqual(self.helpers.spoken, ["Sorry."])
 
 
+class LostSound(Talk):
+    """It is never quiet, and a little sound is lost on the way. The bridge then refuses changes until the user begins to speak a second after that."""
+    lost_at = None
+
+    async def noise(self, seconds):
+        for _ in range(round(seconds * 25)): await self.mode.from_app(stand_ins.LOUD)
+
+    def lose(self): self.lost_at = self.mode.hearing.milliseconds
+
+    def starts(self): return [m["audio_start_ms"] for m in self.app if m["type"] == "input_audio_buffer.speech_started"]
+
+    def answer_send(self, _):
+        if self.lost_at is not None and self.starts()[-1] >= self.lost_at + 1000: self.lost_at = None
+        self.done.append(self.lost_at is None)
+        return SENT if self.done[-1] else {"error": "part_not_heard"}
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.done, self.answers["send_instruction"] = [], self.answer_send
+        self.replies |= {"Tell Pip to": 'send("Pip", "Stop.")', "Result of send": "Fine.", "Dinner": "-"}
+
+    async def test_one_loss_costs_only_the_request_that_it_was_in(self):
+        await self.noise(4)
+        for _ in range(3):
+            await self.noise(1)
+            if not self.done: self.lose()
+            await self.noise(1)
+            await self.ask("Tell Pip to stop.")
+        self.assertEqual(self.done, [False, True, True])
+
+    async def test_nor_does_one_in_what_dory_was_not_meant_to_hear(self):
+        await self.noise(4)
+        self.lose()
+        await self.noise(1.2)
+        await self.ask("Dinner is ready, love.")
+        await self.noise(1)
+        await self.ask("Tell Pip to stop.")
+        self.assertEqual(self.done, [True])
+
+    async def test_a_request_that_goes_on_after_a_pause_began_where_it_did(self):
+        self.helpers.thinks, self.replies["Tell Pip"] = .3, "What?"
+        await self.noise(4)
+        self.lose()
+        await self.noise(1.2)
+        await self.hear("Tell Pip")
+        await self.until(lambda: self.count("request"))
+        await self.noise(1)
+        await self.hear("Tell Pip to stop.", True)
+        await self.until(lambda: self.done)
+        self.assertEqual(self.done, [False])
+
+    async def test_so_did_one_that_was_cut_off(self):
+        await self.noise(4)
+        self.lose()
+        await self.noise(1.2)
+        await self.hear("Tell Pip to")
+        await self.mode.from_app({"type": "edgeinstant.input.gate", "open": False})
+        await self.until(lambda: self.count("cut_off"))
+        await self.noise(1)
+        await self.hear("stop the tests.", True)
+        await self.until(lambda: self.done)
+        self.assertEqual(self.done, [False])
+
+
 class Late(Talk):
     async def test_after_two_seconds_dory_says_what_it_is_doing(self):
         self.takes = 1.5

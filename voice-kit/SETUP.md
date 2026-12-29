@@ -424,7 +424,7 @@ Run the commands on the bridge machine as the user who runs the bridge and kit. 
 
 ```sh
 ./voice-kit logs show desk
-./voice-kit logs export desk --output /absolute/path/to/private-folder/voice.jsonl
+./voice-kit logs export desk --output "$HOME/private-voice/voice.jsonl"
 ./voice-kit logs delete desk
 ```
 
@@ -435,8 +435,8 @@ installation root when needed.
 
 The bridge writes `voice-logs/voice.jsonl` under its state root. A supported kit writes `state/logs/voice.jsonl` under its install
 folder. The records share a `session_id`. Each writer keeps at most three files of 20 MB each. The output is JSON Lines, with each
-writer's files read oldest first. A new export file must have an absolute path in an existing owner-only (0700) directory. The file
-is mode 0600. The commands keep the data local.
+writer's files read oldest first. A new export file must have an absolute path in an existing owner-only (0700) directory, such as
+`$HOME/private-voice` in the example. The file is mode 0600. The commands keep the data local.
 
 Before erasing, switch off debugging and wait until the conversation ends and the bridge records its session end. Erasing removes
 the active files and rotations for the selected scope. Exports are separate copies. Debug files can contain dictated words and

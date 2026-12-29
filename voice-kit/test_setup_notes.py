@@ -1,5 +1,5 @@
 """The commands in SETUP.md, run as they stand there for a made-up user. Nothing is downloaded or built."""
-import os, re, signal, subprocess, tempfile, time, unittest
+import json, os, re, signal, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 NOTES = (Path(__file__).parent / "SETUP.md").read_text()
@@ -30,7 +30,8 @@ def block(words):
 
 FETCH, BUILD, MODEL, START = block("english/alba.safetensors\nsha256sum"), block("git clone"), block("llama-quantize BF16"), block("mkdir \"$here\"")
 EMPTY, PROMPT, CLEAN, OLDER = block("desk.toml\"\n)"), block("mine.json\"\n)"), block("rm -rf llama.cpp"), block("<<JSON")
-ALL = (FETCH, BUILD, MODEL, START, EMPTY, PROMPT, OLDER, CLEAN)
+LOGS = block("./voice-kit logs show desk")
+ALL = (FETCH, BUILD, MODEL, START, EMPTY, PROMPT, OLDER, CLEAN, LOGS)
 
 
 class TheCommands(unittest.TestCase):
@@ -58,6 +59,30 @@ class TheCommands(unittest.TestCase):
             (self.home / name).write_text("mine")
 
     def test_every_block_is_tried_here(self): self.assertEqual(sorted(BLOCKS), sorted(ALL))
+
+    def test_read_export_and_erase_private_voice_logs(self):
+        (Path(self.has["PATH"].split(os.pathsep)[0]) / "python3").symlink_to(sys.executable)
+        bridge = self.home / ".build"
+        desk = self.home / ".local/share/build-voice/desk"
+        bridge_logs, kit_logs = bridge / "voice-logs", desk / "state/logs"
+        destination = self.home / "private-voice"
+        for directory in (bridge_logs, kit_logs, destination):
+            directory.mkdir(mode=0o700, parents=True)
+        marker = desk / "voice-kit.json"
+        marker.write_text(json.dumps({"bridge": str(bridge)}))
+        marker.chmod(0o600)
+        expected = ""
+        for directory, event in ((bridge_logs, "session_start"), (kit_logs, "heard")):
+            row = json.dumps({"event": event, "session_id": "synthetic_debug_session"}) + "\n"
+            file = directory / "voice.jsonl"
+            file.write_text(row)
+            file.chmod(0o600)
+            expected += row
+        result = self.run_in("bash", "set -e\n" + LOGS)
+        self.assertEqual((result.returncode, result.stdout), (0, expected), result.stderr)
+        self.assertEqual((destination / "voice.jsonl").read_text(), expected)
+        self.assertEqual(list(bridge_logs.iterdir()), [])
+        self.assertEqual(list(kit_logs.iterdir()), [])
 
     def test_a_new_user_gets_everything_and_can_take_it_away(self):
         for one in (FETCH, BUILD, MODEL, START, EMPTY, PROMPT, OLDER): self.works(one)

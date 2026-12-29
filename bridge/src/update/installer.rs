@@ -28,6 +28,10 @@ pub struct Job {
     pub backup_protocol: u8,
     pub nonce: String,
     pub running_pid: u32,
+    /// The launching Mac daemon's image, bound with running_pid at launch.
+    /// Older jobs must remain readable for probation and rollback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub startup_digest: Option<String>,
     pub staged_digest: String,
     pub version: String,
     pub installed_binary: PathBuf,
@@ -163,6 +167,7 @@ pub fn create_job(
         backup_protocol: 1,
         nonce,
         running_pid: std::process::id(),
+        startup_digest: None,
         staged_digest: String::new(),
         version: version.to_string(),
         installed_binary: installed_binary.to_path_buf(),
@@ -280,18 +285,12 @@ pub fn heartbeat(home: &Path, running_version: &str) -> Result<(), String> {
 
 /// Start a separate service-manager job from a copy of this binary. It is not
 /// part of the bridge unit, so stopping that unit cannot stop the helper.
-pub fn launch(dir: &Path) -> Result<(), String> {
+pub fn launch(dir: &Path, startup_digest: Option<&str>) -> Result<(), String> {
     let mut job = load_job(dir)?;
     verify_staged_digest(&job)?;
     installable_binary(&job)?;
-    job.running_pid = std::process::id();
-    write_json(&job_file(dir), &job)?;
-    let helper = dir.join("update-helper");
-    fs::copy(std::env::current_exe().map_err(|e| e.to_string())?, &helper)
-        .map_err(|e| e.to_string())?;
-    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    sync_file(&helper)?;
-    sync_parent(&helper)?;
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let helper = prepare_helper(dir, &mut job, &executable, startup_digest)?;
     // The helper and every directory entry leading to it must survive a
     // restart before active.json promises that recovery can launch it.
     sync_ancestors_through(dir, &job.home)?;
@@ -305,6 +304,42 @@ pub fn launch(dir: &Path) -> Result<(), String> {
     // helper. Keep ownership and probation until its terminal result clears
     // the active marker.
     started
+}
+
+/// A staged job may outlive the daemon that downloaded it. Only the
+/// process launching the helper can supply the current PID and digest.
+fn prepare_helper(
+    dir: &Path,
+    job: &mut Job,
+    executable: &Path,
+    startup_digest: Option<&str>,
+) -> Result<PathBuf, String> {
+    job.running_pid = std::process::id();
+    job.startup_digest = startup_digest.map(str::to_owned);
+    let helper = dir.join("update-helper");
+    fs::copy(executable, &helper).map_err(|e| e.to_string())?;
+    // current_exe() is a pathname on macOS. Never launch a replacement
+    // copied from that path after the daemon started.
+    verify_startup_image(job, &helper)?;
+    fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    sync_file(&helper)?;
+    sync_parent(&helper)?;
+    write_json(&job_file(dir), job)?;
+    Ok(helper)
+}
+
+fn verify_startup_image(job: &Job, image: &Path) -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    let expected = job
+        .startup_digest
+        .as_deref()
+        .ok_or("missing bridge startup digest; restart the bridge before updating")?;
+    if super::provenance::binary_digest(image)? != expected {
+        return Err("running bridge differs from the managed install".into());
+    }
+    Ok(())
 }
 
 /// The provenance check the job was created under: a managed install's
@@ -507,6 +542,11 @@ pub fn ensure_recovery(home: &Path) -> Result<(), String> {
         return Ok(());
     }
     let helper = dir.join("update-helper");
+    // A restarted candidate has a different image. Use the original
+    // attempt's digest. Retain recovery for already-started legacy jobs.
+    if job.startup_digest.is_some() || !dir.join("started").exists() {
+        verify_startup_image(&job, &helper)?;
+    }
     vault_admission::helper(home, &helper)?;
     // Set the retry grace before launch: a fast recovery may remove active
     // before the launcher returns, and writing afterwards would resurrect it.
@@ -567,7 +607,9 @@ fn install(job: &Job, dir: &Path) -> Result<(), TransactionFailure> {
     let live_path = if std::env::consts::OS == "linux" {
         PathBuf::from(format!("/proc/{}/exe", job.running_pid))
     } else {
-        job.installed_binary.clone()
+        // On macOS this copy was checked against the daemon's startup
+        // digest before dispatch. Check its snapshot again below.
+        dir.join("update-helper")
     };
     install_with(
         job,
@@ -590,15 +632,18 @@ fn install_with(
         .map_err(TransactionFailure::Recovered)?;
     let verified_binary =
         verified_staged_snapshot(job, dir).map_err(TransactionFailure::Recovered)?;
-    vault_admission::install(job, &verified_binary, &job.installed_binary, &old_store)
-        .map_err(TransactionFailure::Recovered)?;
     let old_binary = dir.join("previous-build-bridge");
     let running_binary = dir.join("running-build-bridge");
     let old_marker = dir.join("previous-install-marker");
-    publish_backup(&job.installed_binary, &old_binary).map_err(TransactionFailure::Recovered)?;
     publish_backup(live_path, &running_binary).map_err(|e| {
         TransactionFailure::Recovered(format!("could not save running bridge: {e}"))
     })?;
+    verify_startup_image(job, &running_binary).map_err(TransactionFailure::Recovered)?;
+    // The vault-format probe executes the previous binary. Probe the
+    // verified copy, never a possibly replaced installed pathname.
+    vault_admission::install(job, &verified_binary, &running_binary, &old_store)
+        .map_err(TransactionFailure::Recovered)?;
+    publish_backup(&job.installed_binary, &old_binary).map_err(TransactionFailure::Recovered)?;
     if super::provenance::binary_digest(&running_binary).map_err(TransactionFailure::Recovered)?
         != super::provenance::binary_digest(&old_binary).map_err(TransactionFailure::Recovered)?
     {
@@ -722,6 +767,10 @@ fn validate_backups(
         || actual.running_digest != ready.running_digest
         || actual.marker_digest != ready.marker_digest
         || actual.running_digest != actual.binary_digest
+        || job
+            .startup_digest
+            .as_ref()
+            .is_some_and(|digest| digest != &actual.binary_digest)
     {
         return Err("rollback backup changed after checkpoint".into());
     }

@@ -132,7 +132,7 @@ async function offByDefault(page) {
   assert.equal(await page.locator(debug).isChecked(), false);
   await ensureLocation(page);
   await page.locator("#voice-agent-debug-warning").filter({ hasText: "words you dictated" })
-    .filter({ hasText: "Secrets in unusual formats may be saved too." }).waitFor();
+    .filter({ hasText: "Secrets in unusual formats may be saved" }).waitFor();
   await start(page);
   assert.equal((await providerEvent("debuggable", 1, "negotiated")).debug_id, null);
   await providerEvent("debuggable", 1, "heard_speech");

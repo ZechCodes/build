@@ -26,6 +26,8 @@ fn fixture(dir: &Path) -> Job {
         backup_protocol: 1,
         nonce: "attempt".into(),
         running_pid: std::process::id(),
+        startup_digest: cfg!(target_os = "macos")
+            .then(|| super::super::provenance::binary_digest(&installed_binary).unwrap()),
         staged_digest,
         version: "9.9.9".into(),
         installed_binary,
@@ -368,6 +370,7 @@ fn stale_or_wrong_version_heartbeat_cannot_pass() {
         backup_protocol: 1,
         nonce: "expected".into(),
         running_pid: std::process::id(),
+        startup_digest: None,
         staged_digest: String::new(),
         version: "1.2.3".into(),
         installed_binary: binary.clone(),
@@ -516,10 +519,9 @@ fn legacy_job_without_checkpoint_keeps_valid_candidate_in_probation() {
     fs::write(&service, manager.render_unit(&config)).unwrap();
     assert!(super::super::provenance::managed_binary(&job.home, &job.installed_binary).is_ok());
     let mut serialized = serde_json::to_value(&job).unwrap();
-    serialized
-        .as_object_mut()
-        .unwrap()
-        .remove("backup_protocol");
+    let legacy = serialized.as_object_mut().unwrap();
+    legacy.remove("backup_protocol");
+    legacy.remove("startup_digest");
     fs::create_dir_all(updates_dir(&job.home)).unwrap();
     write_json(&job_file(dir.path()), &serialized).unwrap();
     write_json(&active_path(&job.home), &serialized).unwrap();
@@ -548,7 +550,7 @@ fn uncertain_launcher_keeps_active_attempt_while_real_helper_process_runs() {
         .unwrap();
         write_json(&job_file(dir.path()), &job).unwrap();
         fs::create_dir_all(updates_dir(&job.home)).unwrap();
-        assert!(launch(dir.path()).is_err());
+        assert!(launch(dir.path(), None).is_err());
         assert!(probation_active(&job.home));
         assert_eq!(active_attempt(&job.home).unwrap(), Some(job.nonce));
         return;
@@ -665,7 +667,7 @@ fn real_file_syncs_precede_launch_stop_and_both_service_starts() {
         .unwrap();
         write_json(&job_file(&home), &job).unwrap();
         fs::create_dir_all(updates_dir(&job.home)).unwrap();
-        launch(&home).unwrap();
+        launch(&home, None).unwrap();
         let mut starts = 0;
         let outcome = install_with(
             &job,
@@ -1005,3 +1007,124 @@ fn a_replacement_refuses_a_development_build_rebuilt_since_it_started() {
 }
 
 mod vault_paths;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_install_refuses_a_rebuilt_binary_or_missing_startup_digest_before_stop() {
+    for recorded in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let job = development_fixture(dir.path(), None);
+        let mut wire = serde_json::to_value(&job).unwrap();
+        if recorded {
+            let digest = super::super::provenance::binary_digest(&job.installed_binary).unwrap();
+            wire["startup_digest"] = digest.into();
+            let rebuilt = dir.path().join("rebuilt");
+            fs::write(&rebuilt, b"replacement").unwrap();
+            fs::rename(rebuilt, &job.installed_binary).unwrap();
+        } else {
+            wire.as_object_mut().unwrap().remove("startup_digest");
+        }
+        let job: Job = serde_json::from_value(wire).unwrap();
+        let before = fs::read(&job.installed_binary).unwrap();
+        let mut actions = Vec::new();
+        let result = install_with(
+            &job,
+            dir.path(),
+            &job.installed_binary,
+            &mut |action| {
+                actions.push(action.to_string());
+                Ok(())
+            },
+            &mut healthy,
+        );
+        assert!(
+            actions.is_empty(),
+            "recorded={recorded}, actions={actions:?}"
+        );
+        assert!(!result.unwrap_err().pending());
+        assert!(!dir.path().join("backup-ready.json").exists());
+        assert_eq!(fs::read(&job.installed_binary).unwrap(), before);
+        assert_eq!(
+            fs::read(job.tasks_dir.join("build.db")).unwrap(),
+            b"old store"
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_launch_binds_each_daemons_image_and_rechecks_the_install_before_stop() {
+    use crate::update::provenance::binary_digest;
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = development_fixture(dir.path(), None);
+    let installed = job.installed_binary.clone();
+    let original = binary_digest(&installed).unwrap();
+    let helper = prepare_helper(dir.path(), &mut job, &installed, Some(&original)).unwrap();
+    let mut job = load_job(dir.path()).unwrap();
+    install_with(&job, dir.path(), &helper, &mut |_| Ok(()), &mut healthy).unwrap();
+
+    // After the swap, even an old staged job must be bound to the new
+    // process. Neither a missing measurement nor the old one may launch.
+    let next = dir.path().join("next");
+    fs::create_dir(&next).unwrap();
+    job.nonce = "next".into();
+    job.running_pid = u32::MAX;
+    job.replaces_development_build = false;
+    assert!(prepare_helper(&next, &mut job, &installed, None)
+        .unwrap_err()
+        .contains("restart"));
+    assert!(prepare_helper(&next, &mut job, &installed, Some(&original)).is_err());
+    assert!(!job_file(&next).exists());
+    let current = binary_digest(&installed).unwrap();
+    assert_ne!(current, original);
+    let helper = prepare_helper(&next, &mut job, &installed, Some(&current)).unwrap();
+    let job = load_job(&next).unwrap();
+    assert_eq!(job.running_pid, std::process::id());
+    assert_eq!(job.startup_digest.as_ref(), Some(&current));
+
+    // A manual change after dispatch must still be refused by the helper,
+    // even if the release marker now matches the new file.
+    fs::write(&installed, b"rebuilt").unwrap();
+    crate::update::provenance::write_marker(&job.home, &installed).unwrap();
+    let refusal = install_with(
+        &job,
+        &next,
+        &helper,
+        &mut |_| panic!("service touched"),
+        &mut healthy,
+    )
+    .unwrap_err();
+    assert!(refusal.message().contains("running bridge differs"));
+    assert!(!next.join("backup-ready.json").exists());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_unstarted_legacy_attempt_leaves_probation_without_launching() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = development_fixture(dir.path(), None);
+    job.startup_digest = None;
+    let original = fs::read(&job.installed_binary).unwrap();
+    fs::create_dir_all(updates_dir(&job.home)).unwrap();
+    write_json(&job_file(dir.path()), &job).unwrap();
+    let active = active_path(&job.home);
+    write_json(&active, &job).unwrap();
+    fs::File::open(&active)
+        .unwrap()
+        .set_modified(UNIX_EPOCH)
+        .unwrap();
+    let lock = try_helper_lock(dir.path()).unwrap().unwrap();
+    ensure_recovery(&job.home).unwrap();
+    assert!(probation_active(&job.home));
+    drop(lock);
+    ensure_recovery(&job.home).unwrap();
+    assert!(!probation_active(&job.home));
+    assert!(dir.path().join("completed").exists());
+    let result: HelperResult =
+        serde_json::from_slice(&fs::read(result_path(&job.home)).unwrap()).unwrap();
+    assert!(!result.success && !result.rollback_pending);
+    assert_eq!(result.attempt_id, job.nonce);
+    run_helper(dir.path()).unwrap();
+    assert!(!dir.path().join("started").exists());
+    assert_eq!(fs::read(&job.installed_binary).unwrap(), original);
+}

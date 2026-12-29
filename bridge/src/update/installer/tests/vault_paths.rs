@@ -102,6 +102,9 @@ fn paired_job(root: &Path) -> Job {
         )).unwrap();
     }
     provenance::write_marker(&job.home, &job.installed_binary).unwrap();
+    if cfg!(target_os = "macos") {
+        job.startup_digest = Some(provenance::binary_digest(&job.installed_binary).unwrap());
+    }
     job.staged_digest = provenance::binary_digest(&job.staged_binary).unwrap();
     job
 }

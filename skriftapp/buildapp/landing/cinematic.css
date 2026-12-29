@@ -250,3 +250,24 @@ body.is-menu-open{overflow:hidden}
   .download-chooser{grid-template-columns:1fr}.host-builds{border-left:0;border-top:1px solid var(--cinematic-line)}.faq-list summary{padding-left:18px}.faq-list details p{padding-left:18px}.faq-list details a{margin-left:18px}
   .activity-list li{grid-template-columns:1fr 1fr}.activity-list a,.merge-status{grid-column:1/-1}.landing-footer-inner{align-items:flex-start;flex-direction:column;gap:26px}.landing-footer nav{flex-wrap:wrap;gap:18px}
 }
+
+/* How-to index and Markdown guides */
+.public-doc .install-command{white-space:normal;overflow-wrap:anywhere;font-size:13px}
+.guide-list{list-style:none;border-block:1px solid var(--cinematic-line)}
+.guide-list li+li{border-top:1px solid var(--cinematic-line-soft)}
+.guide-list a{display:grid;grid-template-columns:1fr auto;gap:6px 20px;padding:18px 0;line-height:1.5}
+.guide-list a::after{content:"→";grid-area:1/2/3;align-self:center;font-size:20px;color:var(--cinematic-mint)}
+.guide-list strong,.guide a{color:var(--cinematic-mint)}
+.guide-list a:hover strong,.guide a:hover{text-decoration:underline;text-underline-offset:4px}
+.guide-list span{font-size:15px;color:var(--cinematic-muted)}
+.guide{overflow-wrap:anywhere}
+.guide h1{margin-bottom:16px;font-size:clamp(32px,5vw,48px);letter-spacing:-.045em;line-height:1.1}
+.guide h1+p{font-size:19px;line-height:1.55;color:var(--cinematic-white)}
+.guide h2{margin-top:40px}
+.guide ol,.guide ul{margin-bottom:18px;padding-left:1.5em;color:var(--cinematic-muted);line-height:1.75}
+.guide li{padding-left:6px;margin-top:12px}
+.guide li::marker{color:var(--cinematic-mint);font-weight:600}
+.guide strong{color:var(--cinematic-white);font-weight:600}
+.guide code{font:.9em var(--font-mono);color:var(--cinematic-white);background:var(--cinematic-surface-raised);padding:2px 5px;border-radius:4px}
+.guide pre{margin-bottom:18px;padding:16px;background:var(--cinematic-surface-raised);border-radius:8px;white-space:pre-wrap;line-height:1.65}
+.guide pre code{padding:0;background:none}

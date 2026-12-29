@@ -117,6 +117,20 @@ fn service_unit(home: &Path) -> Result<PathBuf, String> {
     }
 }
 
+/// macOS has no `/proc/<pid>/exe`. Measure once per daemon, before any
+/// update work. A failed measurement leaves the bridge usable but cannot
+/// be filled in later from a pathname that may have been replaced.
+pub fn startup_digest(channel: crate::config::Channel) -> Option<String> {
+    if !cfg!(target_os = "macos") || channel != crate::config::Channel::Prod {
+        return None;
+    }
+    std::env::current_exe()
+        .map_err(|error| error.to_string())
+        .and_then(|path| binary_digest(&path))
+        .inspect_err(|error| eprintln!("cannot record bridge startup digest: {error}"))
+        .ok()
+}
+
 pub fn binary_digest(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| e.to_string())?;
     Ok(format!("{:x}", Sha256::digest(bytes)))

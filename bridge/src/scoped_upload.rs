@@ -95,16 +95,29 @@ impl Destination {
     }
 
     fn check_target(&self, replace: bool) -> Result<(), ApiError> {
-        let Some(metadata) = stat_at(&self.directory, &self.name)? else {
-            return Ok(());
+        use rustix::fs::{statat, AtFlags, FileType};
+        let metadata = match statat(
+            &self.directory,
+            self.name.as_c_str(),
+            AtFlags::SYMLINK_NOFOLLOW,
+        ) {
+            Ok(stat) => stat,
+            Err(rustix::io::Errno::NOENT) => return Ok(()),
+            Err(error) => {
+                return Err(ApiError::internal(format!(
+                    "cannot inspect destination: {error}"
+                )))
+            }
         };
+        crate::fs_scope::refuse_git_alias(&self.directory, &metadata)
+            .map_err(ApiError::invalid_params)?;
         if !replace {
             return Err(ApiError::already_exists(format!(
                 "{} already exists",
                 self.path
             )));
         }
-        if metadata.st_mode & libc::S_IFMT != libc::S_IFREG {
+        if FileType::from_raw_mode(metadata.st_mode) != FileType::RegularFile {
             return Err(ApiError::invalid_params(
                 "replacement must name a regular file, without symlinks",
             ));
@@ -486,7 +499,7 @@ fn staging_id(name: &CStr) -> Option<uuid::Uuid> {
 fn plain_component(component: &str) -> Result<CString, ApiError> {
     if component.is_empty()
         || matches!(component, "." | "..")
-        || component.eq_ignore_ascii_case(".git")
+        || crate::fs_scope::is_git_metadata_name(component)
         || component.contains(['/', '\\'])
     {
         return Err(ApiError::invalid_params(
@@ -529,7 +542,10 @@ fn open_parent(root: &Path, parent: &str) -> Result<File, ApiError> {
         }
         // SAFETY: openat returned a new owned descriptor.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        directory = unsafe { File::from_raw_fd(fd) };
+        let child = unsafe { File::from_raw_fd(fd) };
+        crate::fs_scope::check_opened_entry(&directory, &child)
+            .map_err(ApiError::invalid_params)?;
+        directory = child;
     }
     Ok(directory)
 }

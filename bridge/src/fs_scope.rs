@@ -41,3 +41,53 @@ pub(crate) fn fenced_scope_path(root: &Path, path: &str) -> Result<PathBuf, Stri
     }
     Ok(joined)
 }
+
+/// Reserve the whole component even on a case-sensitive volume and before
+/// creation. Skip the HFS+ ignorables from Git's utf8.c (next_hfs_char).
+/// Include dotted and dotless I and the decomposed dotted spelling.
+pub(crate) fn is_git_metadata_name(name: &str) -> bool {
+    if name.is_ascii() {
+        return name.eq_ignore_ascii_case(".git");
+    }
+    let folded: String = name
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{200c}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{206a}'..='\u{206f}' | '\u{feff}'
+            )
+        })
+        .map(|c| match c {
+            '\u{130}' | '\u{131}' => 'i',
+            _ => c.to_ascii_lowercase(),
+        })
+        .collect();
+    matches!(folded.as_str(), ".git" | ".gi\u{307}t")
+}
+
+/// Ask the mounted filesystem as well. A name the volume equates with
+/// .git resolves to the same object, even if our spelling rules miss it.
+/// Compare in the held parent, without following a .git symlink.
+#[cfg(unix)]
+pub(crate) fn refuse_git_alias(
+    parent: &std::fs::File,
+    entry: &rustix::fs::Stat,
+) -> Result<(), String> {
+    use rustix::fs::{statat, AtFlags};
+    match statat(parent, ".git", AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(git) if (git.st_dev, git.st_ino) == (entry.st_dev, entry.st_ino) => {
+            Err("refusing to edit git metadata".into())
+        }
+        Ok(_) | Err(rustix::io::Errno::NOENT) => Ok(()),
+        Err(error) => Err(format!("cannot check git metadata: {error}")),
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn check_opened_entry(
+    parent: &std::fs::File,
+    file: &std::fs::File,
+) -> Result<(), String> {
+    let stat = rustix::fs::fstat(file).map_err(|e| format!("cannot inspect opened entry: {e}"))?;
+    refuse_git_alias(parent, &stat)
+}

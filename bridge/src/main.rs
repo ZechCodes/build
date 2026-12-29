@@ -277,6 +277,9 @@ fn provision() {
 }
 
 async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
+    // Capture this daemon's image before recovery, pairing or a queued update.
+    // Each new process (including a candidate or rollback) starts afresh.
+    let startup_digest = build_bridge::update::provenance::startup_digest(config.channel);
     build_bridge::core_dump::report_fork_timing();
     // Before anything opens TLS: pairing (https), the relay socket (wss) and
     // the peer transport (DTLS) all run on the one provider this installs.
@@ -308,7 +311,7 @@ async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
         Err(error) => exit_startup(error),
     };
     let app = match construct_app(&runtime, &loaded.identity)
-        .and_then(|app| configure_updates(app, &runtime))
+        .and_then(|app| configure_updates(app, &runtime, startup_digest))
     {
         Ok(app) => app,
         Err(error) => exit_startup(error),
@@ -321,7 +324,11 @@ async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
     run_daemon(runtime, loaded, app.with_device_name(name)).await;
 }
 
-fn configure_updates(app: AppState, runtime: &RuntimePaths) -> Result<AppState, String> {
+fn configure_updates(
+    app: AppState,
+    runtime: &RuntimePaths,
+    startup_digest: Option<String>,
+) -> Result<AppState, String> {
     if runtime.config.channel == config::Channel::Dev {
         return Ok(app.with_update_service(Arc::new(UpdateService::disabled(
             env!("CARGO_PKG_VERSION").to_string(),
@@ -372,6 +379,7 @@ fn configure_updates(app: AppState, runtime: &RuntimePaths) -> Result<AppState, 
         home,
         runtime.update_task_store().to_path_buf(),
         managed_binary.unwrap_or(running_binary),
+        startup_digest,
         replaceable_development_build,
     );
     let service = UpdateService::new(config, Arc::new(backend))

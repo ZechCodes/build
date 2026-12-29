@@ -3,11 +3,12 @@
 The homepage is not rendered here. `landing/` at the repo root is an Astro project
 whose `npm run build` emits a complete document into ``landing/generated/``; this
 module serves that document and fills the only two values that cannot be static.
-`/docs` and `/privacy` are still Python-rendered bodies in the shared shell.
+The docs and privacy pages are Python-rendered bodies in the shared shell.
 """
 
 import asyncio
 import re
+from html import escape
 from pathlib import Path
 from typing import Annotated
 
@@ -15,7 +16,7 @@ from litestar import Controller, get
 from litestar.di import Provide
 from litestar.enums import MediaType
 from litestar.exceptions import NotFoundException
-from litestar.params import HeaderParameter
+from litestar.params import FromPath, HeaderParameter
 from litestar.response import Response
 from litestar.status_codes import (
     HTTP_206_PARTIAL_CONTENT,
@@ -35,6 +36,7 @@ from buildapp.landing_page import (
 from buildapp.landing_content import (
     DOCS_PATH,
     PRIVACY_PATH,
+    published_guides,
     render_docs_body,
     render_homepage_slots,
     render_privacy_body,
@@ -46,8 +48,7 @@ GENERATED_PAGE = LANDING_DIR / "generated" / "index.html"
 #: What `/` says when the build never ran. One sentence, no verb prefix — it is read
 #: by a person in a browser, not by a log.
 UNBUILT_LANDING_MESSAGE = "The landing page has not been built yet."
-#: Only /docs and /privacy still render through the shell, and cinematic.css is their
-#: stylesheet. The homepage carries its own.
+#: Docs and privacy share a stylesheet. The homepage carries its own.
 LANDING_HEAD = '<link rel="stylesheet" href="/landing/cinematic.css">'
 
 #: Email images sit at stable URLs in mail already sent, so a mail client may keep them a
@@ -165,6 +166,21 @@ class RootController(Controller):
     @get(DOCS_PATH)
     async def docs(self, public_base_url: str, build_channel: BuildChannel) -> Response:
         html = await asyncio.to_thread(render_docs_page, public_base_url, build_channel=build_channel)
+        return Response(html, media_type=MediaType.HTML)
+
+    @get(DOCS_PATH + "/{slug:str}", sync_to_thread=True)
+    def guide(self, slug: FromPath[str]) -> Response:
+        guide = published_guides().get(slug)
+        if guide is None:
+            raise NotFoundException()
+        html = render_shell(
+            title=f"{escape(guide.title)} — Build",
+            description=escape(guide.summary),
+            body=guide.render(),
+            scripts="",
+            head=LANDING_HEAD,
+            body_class="cinematic-page public-doc-page",
+        )
         return Response(html, media_type=MediaType.HTML)
 
     @get(PRIVACY_PATH)

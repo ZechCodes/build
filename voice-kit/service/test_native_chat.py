@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aiohttp import web
+from aiohttp import ClientOSError, web
 
 from test_v1 import BLOCK, TOOL, Listener, Script, audible, receive, send
 from native_chat import Client
@@ -276,6 +276,7 @@ class NativeIsolation(unittest.IsolatedAsyncioTestCase):
         source = """
 import asyncio
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, sys.argv[1])
 
@@ -292,7 +293,8 @@ async def main():
     settings = {"chat_adapter": "openai", "chat": {"port": 18742}, "model": "fixture",
                 "voice": "alba", "profile": None, "chat_tools": False}
     helpers = helpers_for(settings, lambda *a, **k: None)
-    model = await Conversation(None, helpers, lambda *a, **k: None).choose_model([])
+    wire = SimpleNamespace(send=None)
+    model = await Conversation(wire, helpers, lambda *a, **k: None).choose_model([])
     assert model.memory.to_send()[0]["role"] == "system"
     assert helpers.session_features == ("announcements",)
 
@@ -313,6 +315,25 @@ asyncio.run(main())
         self.addAsyncCleanup(client.close)
         Path(address["socket"]).parent.chmod(0o755)
         self.assertFalse(await client.available())
-        with self.assertRaises(UnsafeSocket):
+        with self.assertRaises(ClientOSError) as error:
             await client.complete([{"role": "user", "content": "Sample request."}], [])
+        self.assertIsInstance(error.exception.__cause__, UnsafeSocket)
         self.assertEqual(backend.requests, [])
+
+
+    async def test_redirect_does_not_forward_conversation_body(self):
+        from chat_protocol import InvalidReply
+
+        class Redirect(Backend):
+            async def send(self, request):
+                self.requests.append(request.path)
+                if len(self.requests) == 1:
+                    raise web.HTTPTemporaryRedirect("/v1/chat/completions")
+                return web.json_response(completed({"content": "Unexpected reply."}))
+
+        backend = Redirect([])
+        client = Client(await backend.start(self, socket=False), "fixture")
+        self.addAsyncCleanup(client.close)
+        with self.assertRaises(InvalidReply):
+            await client.complete([{"role": "user", "content": "Sample request."}], [])
+        self.assertEqual(backend.requests, ["/v1/chat/completions"])

@@ -1,7 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { connectVoiceSession } from "../src/core/voiceAgent/session.js";
+import contract from "../../voice-service/vectors.json";
 
-function fixture({ prepare, schema = async () => [], startingMap = async () => undefined, current = () => true, openStream, onHeard } = {}) {
+function fixture({ prepare, speechOnly, schema = async () => [], startingMap = async () => undefined, current = () => true, openStream, onHeard } = {}) {
   const calls = [];
   const audioReady = Promise.withResolvers();
   const audio = {
@@ -17,12 +18,55 @@ function fixture({ prepare, schema = async () => [], startingMap = async () => u
   const abort = new AbortController();
   let send = false;
   const session = connectVoiceSession({
-    authority: { current, open, prepare },
+    authority: { current, open, prepare, speechOnly },
     startAudio: audioStart, canSend: () => send, signal: abort.signal,
     schema, startingMap, onHeard, onFailure: vi.fn(), canPlay: () => true, onToolCall: vi.fn(), onToolRetired: vi.fn(),
   });
   return { audio, audioStart, audioReady, open, stream, session, calls, abort, sending: (value) => { send = value; } };
 }
+
+const vector = (name) => contract.vectors.find((item) => item.name === name);
+
+it.each(["setup_before_media", "bad_echo"])("keeps app capture closed during %s", async (name) => {
+  const trace = vector(name);
+  const setup = Promise.withResolvers();
+  const schema = vi.fn(async () => [{ name: "lookup" }]);
+  const startingMap = vi.fn(async () => ({ devices: [{ name: "Private" }], complete: true }));
+  const { audioStart, audioReady, audio, session, stream, sending, open } = fixture({
+    schema, startingMap, speechOnly: true, openStream: () => setup.promise,
+  });
+  let ready = false;
+  const appReady = session.ready.then(() => { ready = true; });
+  appReady.catch(() => {});
+  audioReady.resolve();
+  await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+  const update = trace.steps[1].event;
+  expect(update).toMatchObject({ type: "session.update", features: [], tools: [] });
+  expect(open.mock.calls[0][0]).toMatchObject({ tools: undefined, startingMap: undefined });
+  expect(schema).not.toHaveBeenCalled();
+  expect(startingMap).not.toHaveBeenCalled();
+  session.capture(true);
+  expect(audioStart.mock.calls[0][0].onCapture(new Uint8Array(1920), () => true)).toBeNull();
+  expect(ready).toBe(false);
+  expect(audio.setCapture).not.toHaveBeenCalled();
+  expect(stream.setInputGate).not.toHaveBeenCalled();
+  expect(stream.sendAudio).not.toHaveBeenCalled();
+
+  if (trace.steps[2].event.type === "session.updated") {
+    setup.reject(new Error("service_incompatible"));
+    await expect(appReady).rejects.toThrow("service_incompatible");
+    expect(audio.stop).toHaveBeenCalledOnce();
+    expect(stream.setInputGate).not.toHaveBeenCalled();
+    return;
+  }
+  setup.resolve(stream);
+  await appReady;
+  sending(true);
+  session.capture(true);
+  expect(stream.setInputGate).toHaveBeenCalledExactlyOnceWith(trace.steps[2].event.open, 0.4);
+  expect(audioStart.mock.calls[0][0].onCapture(new Uint8Array(1920), () => true)).toBe(true);
+  session.close();
+});
 
 it("requests audio in the gesture and loads tool definitions before the provider opens", async () => {
   const schema = vi.fn(async () => [{ name: "read" }]);

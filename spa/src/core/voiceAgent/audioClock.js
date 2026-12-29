@@ -18,7 +18,7 @@ function hardwareFrame(context) {
 /** Converts worklet render spans into a conservative contiguous PCM prefix. */
 export function createPlaybackClock(context) {
   const blocks = new Map();
-  let boundary = { turn: 0, samples: 0 };
+  const rendered = new Map();
 
   function count(block, frame) {
     if (!block.span || block.frozen) return block.played;
@@ -30,18 +30,25 @@ export function createPlaybackClock(context) {
   }
 
   function prefix(turn, frame = hardwareFrame(context)) {
-    if (boundary.turn !== turn) boundary = { turn, samples: 0 };
+    let samples = rendered.get(turn) ?? 0;
     for (const block of blocks.values()) {
-      if (block.turn !== turn || block.start > boundary.samples) continue;
-      boundary.samples = Math.max(boundary.samples, block.start + count(block, frame));
+      if (block.turn !== turn || block.start > samples) continue;
+      samples = Math.max(samples, block.start + count(block, frame));
     }
-    return boundary.samples;
+    if (samples > 0) keepPrefix(turn, samples);
+    return samples;
+  }
+
+  function keepPrefix(turn, samples) {
+    rendered.delete(turn);
+    rendered.set(turn, samples);
+    if (rendered.size > RETAINED_BLOCKS) rendered.delete(rendered.keys().next().value);
   }
 
   function add(id, count, { turn = 0, start = 0 } = {}) {
     if (blocks.size >= RETAINED_BLOCKS) {
       const [oldId, old] = blocks.entries().next().value;
-      if (old.turn === turn) prefix(turn);
+      prefix(old.turn);
       blocks.delete(oldId);
     }
     blocks.set(id, { count, turn, start, played: 0, frozen: false, span: null });
@@ -55,9 +62,10 @@ export function createPlaybackClock(context) {
     }
   }
 
-  function freeze() {
+  function freeze(turn) {
     const frame = hardwareFrame(context);
     for (const block of blocks.values()) {
+      if (turn !== undefined && block.turn !== turn) continue;
       count(block, frame);
       block.frozen = true;
     }

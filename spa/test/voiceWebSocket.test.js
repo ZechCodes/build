@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 import tools from "../../fixtures/api/voice/tools.json";
 import map from "../../fixtures/api/voice/starting-map.json";
+import contract from "../../voice-service/vectors.json";
 import { voiceWebSocketUrl } from "../src/core/voiceAgent/descriptor.js";
 import { createBuildVoiceDispatch } from "../src/core/voiceAgent/buildDispatch.js";
 import { voiceErrorMessage } from "../src/core/voiceAgent/status.js";
@@ -14,6 +15,120 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const silenceDelta = btoa(String.fromCharCode(...new Uint8Array(1920)));
 const outputFrame = (block) => frame(block + 1, {
   kind: "response.output_audio.delta", block, turn: 1, start: block * 960, delta: silenceDelta,
+});
+const vector = (name) => contract.vectors.find((trace) => trace.name === name);
+
+it("acknowledges a completed Build turn's cut while preserving the next reply", async () => {
+  const f = fixture({ controls: true, targetedCuts: true, onCut: () => 960 });
+  const stream = await handshake(f);
+  const audio = vector("cut_during_and_after").steps.filter(({ pcm, from }) => pcm && from === "service");
+  const send = ({ event }, block, seq = block + 1) => f.socket.receive(frame(seq, {
+    kind: "response.output_audio.delta", block, turn: event.turn, start: event.start, delta: silenceDelta,
+  }));
+  // The second reply has reached the app while the previous turn is audible.
+  for (const [block, step] of audio.slice(0, 3).entries()) send(step, block);
+  f.socket.receive(frame(4, { kind: "output_audio_buffer.cleared", turn: 1 }));
+  expect(f.socket.sent).toMatchObject([{ seq: 0, kind: "playback.cut_ack", turn: 1, samples: 960 }]);
+  f.socket.receive(frame(5, { kind: "output_audio_buffer.cleared", turn: 1 }));
+  send(audio[3], 3, 6);
+  expect(f.socket.sent).toHaveLength(1);
+  expect(f.onAudio.mock.calls.map(([, , span]) => span.turn)).toEqual([1, 1, 2, 3]);
+  expect(f.onEnd).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it("accepts discarded newer Build blocks while the preceding response is still rendering", async () => {
+  const f = fixture({ controls: true, targetedCuts: true });
+  const stream = await handshake(f);
+  f.onCut.mockImplementation((turn) => {
+    expect(turn).toBe(2);
+    expect(stream.consumed(1, false, 0)).toBe(true);
+    return 0;
+  });
+  f.socket.receive(outputFrame(0));
+  f.socket.receive(frame(2, { kind: "response.output_audio.delta", block: 1, turn: 2, start: 0, delta: silenceDelta }));
+  f.socket.receive(frame(3, { kind: "output_audio_buffer.cleared", turn: 2 }));
+  expect(stream.consumed(0, true, 960)).toBe(true);
+  expect(f.socket.sent).toMatchObject([{ seq: 0, kind: "playback.cut_ack", turn: 2, samples: 0 }]);
+  expect(f.onEnd).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it("keeps space for the exact Build cut receipt behind buffered microphone frames", async () => {
+  const f = fixture({ controls: true, targetedCuts: true });
+  const stream = await handshake(f);
+  f.onCut.mockImplementation(() => {
+    expect(stream.consumed(0, false, 25)).toBe(true);
+    return 25;
+  });
+  f.socket.receive(outputFrame(0));
+  stream.setInputGate(true);
+  f.socket.bufferedAmount = 10 * 1024 - 2;
+  expect(stream.sendAudio(new Uint8Array(1920))).toBe(null);
+  f.socket.receive(frame(2, { kind: "output_audio_buffer.cleared", turn: 1 }));
+  expect(f.socket.sent).toMatchObject([
+    { seq: 0, kind: "build.input_gate", open: true },
+    { seq: 1, kind: "playback.cut_ack", turn: 1, samples: 25 },
+  ]);
+  expect(f.onEnd).not.toHaveBeenCalled();
+  stream.close();
+});
+
+it("cuts a still-queued earlier Build turn once even after its receipt was evicted", async () => {
+  const f = fixture({ controls: true, targetedCuts: true });
+  const stream = await handshake(f);
+  for (let block = 0; block < 30; block += 1) {
+    f.socket.receive(frame(block + 1, { kind: "response.output_audio.delta", block,
+      turn: block + 1, start: 0, delta: silenceDelta }));
+  }
+  expect(f.onAudio).toHaveBeenCalledTimes(11);
+  f.onCut.mockImplementation((turn) => {
+    expect(turn).toBe(1);
+    expect(stream.consumed(0, false, 48)).toBe(true);
+    return 48;
+  });
+  f.socket.receive(frame(31, { kind: "output_audio_buffer.cleared", turn: 1 }));
+  f.socket.receive(frame(32, { kind: "output_audio_buffer.cleared", turn: 1 }));
+  expect(f.onCut).toHaveBeenCalledOnce();
+  expect(f.socket.sent).toMatchObject([{ seq: 0, kind: "playback.cut_ack", turn: 1, samples: 0 }]);
+  expect(stream.consumed(1, true, 960)).toBe(true);
+  stream.close();
+});
+
+it("reports the audible turn when Build Hold flushes both the current and queued replies", async () => {
+  const f = fixture({ controls: true, targetedCuts: true });
+  f.onCut.mockReturnValue(80);
+  const stream = await handshake(f);
+  f.socket.receive(outputFrame(0));
+  f.socket.receive(frame(2, { kind: "response.output_audio.delta", block: 1, turn: 2, start: 0, delta: silenceDelta }));
+  expect(stream.setHold(true, 1)).toBe(true);
+  expect(f.onCut).toHaveBeenCalledExactlyOnceWith(1, true);
+  expect(f.socket.sent).toMatchObject([{ seq: 0, kind: "build.hold", held: true, turn: 1, samples: 80, generation: 1 }]);
+  expect(stream.setHold(false)).toBe(true);
+  f.socket.receive(frame(3, { kind: "build.resumed", generation: 2, turn: 2 }));
+  f.socket.receive(frame(4, { kind: "response.output_audio.delta", block: 2, turn: 3, start: 0, delta: silenceDelta }));
+  expect(f.onAudio.mock.lastCall[2]).toEqual({ turn: 3, start: 0 });
+  stream.close();
+});
+
+it.each([1, 2, 3, 4])("drops later Build audio when a local cut crosses block %i", async (afterBlocks) => {
+  const f = fixture({ controls: true, targetedCuts: true, onCut: () => 960 });
+  const stream = await handshake(f);
+  const blocks = vector("cut_race").steps.filter(({ pcm, from }) => pcm && from === "service");
+  for (const [block, { event }] of blocks.entries()) {
+    f.socket.receive(frame(block + 1, { kind: "response.output_audio.delta", block,
+      turn: event.turn, start: event.start, delta: silenceDelta }));
+    if (block + 1 === afterBlocks) expect(stream.interrupt(event.turn)).toBe(true);
+  }
+  f.socket.receive(frame(5, { kind: "output_audio_buffer.cleared", turn: 1 }));
+  f.socket.receive(frame(6, { kind: "response.output_audio.delta", block: 4, turn: 2, start: 0, delta: silenceDelta }));
+  expect(f.socket.sent).toMatchObject([
+    { seq: 0, kind: "playback.interrupt", turn: 1, samples: 960 },
+    { seq: 1, kind: "playback.cut_ack", turn: 1, samples: 960 },
+  ]);
+  expect(f.onAudio.mock.calls.map(([, , span]) => span.turn)).toEqual([...Array(afterBlocks).fill(1), 2]);
+  expect(f.onEnd).not.toHaveBeenCalled();
+  stream.close();
 });
 
 class Socket extends EventTarget {

@@ -106,6 +106,27 @@ it("puts the selected service in the sealed peer proof and reports binding refus
   } finally { session.close(); }
 });
 
+it("selects Build speech by binding on a peer with app-wide tool support", async () => {
+  const registry = serviceContract.greetings.peer_only;
+  const { session, peer } = await greeted({ ...greeting,
+    capabilities: [...new Set([...greeting.capabilities, ...registry.capabilities])] });
+  const { binding, service_id: serviceId } = serviceContract.start.proof;
+  const voice = start(session, { selection: { serviceId, binding, adapter: "build" }, startingMap: map });
+  try {
+    peer.channel().open();
+    const { proof } = await admit(peer);
+    expect(proof).toMatchObject({ service_id: serviceId, binding });
+    expect(proof).not.toHaveProperty("tools");
+    expect(proof).not.toHaveProperty("adapter");
+    const stream = await voice.ready;
+    expect(stream.announce("Task 7 is finished.")).toBe(false);
+    expect(stream.endTurn("call_0")).toBe(false);
+    stream.setInputGate(true);
+    await vi.waitFor(async () => expect((await spokenFrames(peer)).map(({ kind }) => kind))
+      .toEqual(["build.clock", "build.input_gate"]));
+  } finally { session.close(); }
+});
+
 describe("what a peer session offers", () => {
   it("takes the bridge's own greeting for voice, and makes no channel for it", async () => {
     const { session, peer } = await greeted();

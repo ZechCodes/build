@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrowserHttpEndpoint } from "../src/core/httpBrowserEndpoint.js";
 import services from "../../fixtures/api/voice/services.json";
 import voiceTools from "../../fixtures/api/voice/tools.json";
+import startingMap from "../../fixtures/api/voice/starting-map.json";
 import { openVoiceWebSocket } from "../src/core/voiceAgent/wss.js";
 
 vi.mock("../src/core/voiceAgent/wss.js", () => ({
@@ -39,6 +40,22 @@ function setup({ held = enabled, response = {} } = {}) {
 const voiceOptions = () => ({ deviceId: "beast", signal: new AbortController().signal });
 
 describe("HTTPS voice endpoint", () => {
+  it("admits a Build service by binding and leaves its optional app traffic disabled", async () => {
+    const offered = services.greetings.opening_with_legacy;
+    const held = { session_id: "session", ...offered, opening_generation: "generation",
+      greeting: { ...offered.greeting, capabilities: [...offered.greeting.capabilities, "voice.clock.v1"] } };
+    const { endpoint, fetchImpl } = setup({ held });
+    const opening = await endpoint.open("range");
+    const { service_id: serviceId, binding } = services.start.ticket;
+    await endpoint.openVoice(opening, { ...voiceOptions(), selection: { serviceId, binding, adapter: "build" },
+      tools: voiceTools.definitions, startingMap });
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({ opening_generation: "generation", service_id: serviceId, binding });
+    expect(vi.mocked(openVoiceWebSocket).mock.lastCall[0]).toMatchObject({
+      controls: true, clock: true, announcements: false, notices: false, tools: undefined, startingMap: undefined,
+    });
+    await endpoint.close();
+  });
+
   it("uses a separate ticket on the held Opening and closes voice when it ends", async () => {
     const { endpoint, fetchImpl, createWebSocket } = setup();
     const held = await endpoint.open("range");

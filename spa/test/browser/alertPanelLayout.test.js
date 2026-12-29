@@ -461,21 +461,23 @@ const look = (page) => page.evaluate(() => {
   };
 });
 
+// Mount the agent rail itself. Task chat enforces [hidden] on every descendant.
+const agentPlace = { project_id: "mark-project", agent_id: "mark-agent" };
 const fromTask = (number) => alertOf({
-  source: { ...source, number }, place: { project_id: "mark-project", agent_id: "mark-agent", task_ids: [TASK] },
+  source: { ...source, number }, place: { ...agentPlace, task_ids: [TASK] },
   text: "Should the preview keep its own database?",
 });
 
 it("fits a snoozed task link after both steps at 320px in the agent chat", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    const snooze = { until: new Date(Date.now() + 36e5).toISOString() };
+    const snooze = { until: new Date(Date.now() + 3_600_000).toISOString() };
     const alerts = [8612, 8613, 8614].map((number, i) => ({ ...fromTask(number), created_at: at(30 - i), snooze }));
     await mountLongChat(page, basePath, { total: 31, every: 5, alerts });
     await page.getByText("On #8612", { exact: true }).waitFor();
     const { go, source, title, next, text } = await look(page);
     expect(go).toBeNull();
     expect(await page.locator("[data-alert-position]").innerText()).toBe("1 of 3");
-    expect(await page.locator("[data-alert-snooze-status]").innerText()).toMatch(/^Snoozed until /);
+    expect(await page.locator("[data-alert-snooze-status]").filter({ hasText: /^Snoozed until / }).isVisible()).toBe(true);
     expect(await page.locator("[data-alert-title]").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(Math.abs(source.middle - title.middle)).toBeLessThan(2);
     expect(next.right).toBeLessThanOrEqual(source.left);
@@ -485,7 +487,9 @@ it("fits a snoozed task link after both steps at 320px in the agent chat", async
 
 it("shows neither control without a message or comment to visit", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await open(page, basePath, { alerts: [{ ...update, source: { kind: "task", task_id: TASK, number: 425 } }] });
+    const alert = alertOf({ kind: "update", place: agentPlace, source: { kind: "agent", agent_id: agentPlace.agent_id } });
+    await mountLongChat(page, basePath, { total: 31, every: 5, alerts: [alert] });
+    await page.locator("[data-alert-title]").waitFor();
     expect(await look(page)).toMatchObject({ source: null, go: null });
   }, PHONE);
 }, 60_000);

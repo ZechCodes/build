@@ -1931,6 +1931,12 @@ is part of the binding identity even when both programs use the same address.
 live in a separate private document. The bridge retires an association before
 publishing its replacement under the other adapter.
 
+Before saving Build v1 associations, the bridge marks the EdgeInstant document
+with trailing JSON whitespace. An older bridge reads the document normally and
+omits the marker when it replaces the file. A missing marker leaves downgrade
+history uncertain even if the rows match. The bridge durably clears the prior
+v1 bindings before publishing a new marker or issuing replacement bindings.
+
 `voice/service_v1.rs` speaks the [local voice service contract](voice-service/README.md).
 It requires a bounded readiness document with major 1, the exact
 `build.voice.service.v1` subprotocol and the exact `session.updated` echo before

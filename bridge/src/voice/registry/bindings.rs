@@ -19,6 +19,9 @@ use crate::voice::{
 
 const FILE_NAME: &str = "voice-bindings.json";
 const V1_FILE_NAME: &str = "voice-bindings-v1.json";
+// The older reader accepts JSON whitespace and its compact writer always
+// drops it, even when an observed registration change restores identical JSON.
+const EDGE_HISTORY: &[u8] = b"\n\t \t\n";
 const MAX_BYTES: u64 = 32 * 1024;
 const MAX_ENTRIES: usize = 33;
 const READ_FLAGS: OFlags = OFlags::RDONLY
@@ -35,6 +38,7 @@ struct Refused;
 pub(super) struct Bindings {
     edgeinstant: Option<Store>,
     build: Option<Store>,
+    verified_edge_history: bool,
 }
 
 impl Bindings {
@@ -46,6 +50,11 @@ impl Bindings {
     ) -> (BTreeMap<String, Uuid>, bool) {
         load(&mut self.edgeinstant, root, Adapter::Edgeinstant);
         load(&mut self.build, root, Adapter::Build);
+        let history = edge_history(root);
+        let forget_build = !history
+            .as_ref()
+            .copied()
+            .unwrap_or(self.verified_edge_history);
         let edge = self.edgeinstant.as_ref();
         // Only a downgraded bridge can install an EdgeInstant association
         // while a v1 association for the same ID is still on disk. Its
@@ -54,7 +63,7 @@ impl Bindings {
             store
                 .retire_replacements(
                     entries,
-                    |id| edge.is_some_and(|edge| edge.persisted.contains_key(id)),
+                    |id| forget_build || edge.is_some_and(|edge| edge.persisted.contains_key(id)),
                     true,
                 )
                 .is_err()
@@ -72,18 +81,36 @@ impl Bindings {
             entries,
             &may_exist,
             write_edge,
+            true,
         );
+        let needs_build_history = entries
+            .values()
+            .any(|config| config.adapter == Adapter::Build);
+        let may_record_history =
+            needs_build_history && self.build.is_some() && !build_retirement_failed;
+        let edge_ready = !edge_refused
+            && match history {
+                Ok(true) => true,
+                Ok(false) if may_record_history => record_edge_history(root).is_ok(),
+                _ => false,
+            };
+        self.verified_edge_history = edge_ready || (history.is_err() && self.verified_edge_history);
         let (build, build_refused) = reconcile_store(
             self.build.as_mut(),
             self.edgeinstant.as_ref(),
             entries,
             &may_exist,
             true,
+            edge_ready,
         );
         bindings.extend(build);
         (
             bindings,
-            edge_retirement_failed || build_retirement_failed || edge_refused || build_refused,
+            edge_retirement_failed
+                || build_retirement_failed
+                || edge_refused
+                || build_refused
+                || (needs_build_history && !edge_ready),
         )
     }
 }
@@ -110,6 +137,7 @@ fn reconcile_store(
     entries: &BTreeMap<String, VoiceConfig>,
     may_exist: impl Fn(&str) -> bool,
     write_allowed: bool,
+    allow_new: bool,
 ) -> (BTreeMap<String, Uuid>, bool) {
     let Some(store) = store else {
         return (BTreeMap::new(), true);
@@ -117,7 +145,9 @@ fn reconcile_store(
     let withheld = entries
         .iter()
         .filter(|(id, config)| {
-            config.adapter == store.adapter && !store.can_bind(id, config, counterpart)
+            config.adapter == store.adapter
+                && !(store.can_bind(id, config, counterpart)
+                    && (allow_new || store.matches_persisted(id, config)))
         })
         .map(|(id, _)| id.as_str())
         .collect();
@@ -142,7 +172,7 @@ impl Store {
     fn load(state_root: &Path, adapter: Adapter) -> Result<Self, Refused> {
         let associations = open_root(state_root)?
             .as_ref()
-            .map(|directory| read_document(directory, adapter))
+            .map(|directory| read_document(directory, adapter).map(|document| document.entries))
             .transpose()?
             .unwrap_or_default();
         Ok(Self {
@@ -186,12 +216,12 @@ impl Store {
             Some(other) => !other.retiring.contains(id),
             // Unknown EdgeInstant history can hide a downgrade. Previously
             // verified EdgeInstant identities may still serve their own adapter.
-            None => {
-                self.adapter == Adapter::Edgeinstant
-                    && self.is_persisted(id)
-                    && self.associations[id].identity == Identity::for_config(config)
-            }
+            None => self.adapter == Adapter::Edgeinstant && self.matches_persisted(id, config),
         }
+    }
+
+    fn matches_persisted(&self, id: &str, config: &VoiceConfig) -> bool {
+        self.is_persisted(id) && self.associations[id].identity == Identity::for_config(config)
     }
 
     fn is_persisted(&self, id: &str) -> bool {
@@ -252,7 +282,8 @@ impl Store {
         // EdgeInstant ID as evidence, but invalidate its former grant now
         // so an intervening restart cannot restore it.
         let directory = open_root(&self.state_root)?.ok_or(Refused)?;
-        let mut document = read_document(&directory, self.adapter)?;
+        let stored = read_document(&directory, self.adapter)?;
+        let mut document = stored.entries;
         document.remove(LEGACY);
         for (id, saved) in &mut document {
             if self.persisted.get(id) == Some(saved) && self.associations.get(id) != Some(saved) {
@@ -262,7 +293,12 @@ impl Store {
         if let Some(legacy) = self.associations.get(LEGACY) {
             document.insert(LEGACY.into(), legacy.clone());
         }
-        write_document(&directory, file_name(self.adapter), &document)?;
+        write_document(
+            &directory,
+            file_name(self.adapter),
+            &document,
+            stored.marked,
+        )?;
         self.persisted = document;
         self.dirty = false;
         Ok(())
@@ -276,9 +312,14 @@ impl Store {
                 .ok_or(Refused);
         };
         let disk = read_document(&directory, self.adapter)?;
-        if self.dirty || disk != self.associations {
+        if self.dirty || disk.entries != self.associations {
             self.dirty = true;
-            write_document(&directory, file_name(self.adapter), &self.associations)?;
+            write_document(
+                &directory,
+                file_name(self.adapter),
+                &self.associations,
+                disk.marked,
+            )?;
             self.dirty = false;
         }
         self.persisted.clone_from(&self.associations);
@@ -387,12 +428,28 @@ struct Document<T> {
     entries: T,
 }
 
-fn read_document(
-    directory: &File,
-    adapter: Adapter,
-) -> Result<BTreeMap<String, Association>, Refused> {
+#[derive(Default)]
+struct StoredDocument {
+    entries: BTreeMap<String, Association>,
+    marked: bool,
+}
+
+fn edge_history(root: &Path) -> Result<bool, Refused> {
+    let Some(directory) = open_root(root)? else {
+        return Ok(false);
+    };
+    Ok(read_document(&directory, Adapter::Edgeinstant)?.marked)
+}
+
+fn record_edge_history(root: &Path) -> Result<(), Refused> {
+    let directory = open_root(root)?.ok_or(Refused)?;
+    let document = read_document(&directory, Adapter::Edgeinstant)?;
+    write_document(&directory, FILE_NAME, &document.entries, true)
+}
+
+fn read_document(directory: &File, adapter: Adapter) -> Result<StoredDocument, Refused> {
     let Some(file) = open_document(directory, file_name(adapter))? else {
-        return Ok(BTreeMap::new());
+        return Ok(StoredDocument::default());
     };
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1)
@@ -403,7 +460,10 @@ fn read_document(
     }
     let document: Document<BTreeMap<String, Association>> =
         serde_json::from_slice(&bytes).map_err(|_| Refused)?;
-    document.validate(adapter)
+    Ok(StoredDocument {
+        entries: document.validate(adapter)?,
+        marked: adapter == Adapter::Edgeinstant && bytes.ends_with(EDGE_HISTORY),
+    })
 }
 
 impl Document<BTreeMap<String, Association>> {
@@ -458,12 +518,19 @@ fn write_document(
     directory: &File,
     file_name: &str,
     entries: &BTreeMap<String, Association>,
+    mark_edge_history: bool,
 ) -> Result<(), Refused> {
-    let bytes = serde_json::to_vec(&Document {
+    let mut bytes = serde_json::to_vec(&Document {
         version: 1,
         entries,
     })
     .map_err(|_| Refused)?;
+    if mark_edge_history {
+        bytes.extend_from_slice(EDGE_HISTORY);
+    }
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(Refused);
+    }
     let temporary = format!(".voice-bindings-{}.tmp", Uuid::new_v4());
     let permissions = Mode::RUSR | Mode::WUSR;
     let file = File::from(
@@ -493,6 +560,10 @@ fn publish(
     fs::fchmod(&file, permissions).map_err(|_| Refused)?;
     file.write_all(bytes).map_err(|_| Refused)?;
     file.sync_all().map_err(|_| Refused)?;
+    #[cfg(test)]
+    if tests::publication_refused(file_name) {
+        return Err(Refused);
+    }
     fs::renameat(directory, temporary, directory, file_name).map_err(|_| Refused)?;
     directory.sync_all().map_err(|_| Refused)
 }

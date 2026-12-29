@@ -1,7 +1,23 @@
 use super::*;
+use std::cell::Cell;
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use tempfile::tempdir;
+
+thread_local! {
+    static REFUSE_PUBLICATION: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+pub(super) fn publication_refused(file_name: &str) -> bool {
+    REFUSE_PUBLICATION.get() == Some(file_name)
+}
+
+fn without_publication<T>(file_name: &'static str, run: impl FnOnce() -> T) -> T {
+    REFUSE_PUBLICATION.set(Some(file_name));
+    let result = run();
+    REFUSE_PUBLICATION.set(None);
+    result
+}
 
 fn voice(name: &str, endpoint: Endpoint) -> VoiceConfig {
     VoiceConfig {
@@ -219,6 +235,9 @@ fn a_switch_observed_by_a_downgraded_bridge_retires_the_old_v1_binding() {
             .unwrap()
             .reconcile(&entries, |_| false, &BTreeSet::new(), true)
             .unwrap();
+        let directory = open_root(path).unwrap().unwrap();
+        let old = read_document(&directory, Adapter::Edgeinstant).unwrap();
+        write_document(&directory, FILE_NAME, &old.entries, false).unwrap();
         let edge_document = fs::read(path.join(FILE_NAME)).unwrap();
         entries.get_mut("desk").unwrap().adapter = current;
 
@@ -267,4 +286,107 @@ fn unreadable_v1_evidence_does_not_reuse_an_edgeinstant_grant_after_restart() {
     let (returned, refused) = Bindings::default().reconcile(path, &entries, |_| false);
     assert!(refused);
     assert_ne!(returned["desk"], original["desk"]);
+}
+
+#[test]
+fn a_downgraded_bridge_can_erase_the_edgeinstant_transition_from_its_document() {
+    for (keep_edge, remove_document) in [(false, false), (false, true), (true, false)] {
+        let root = tempdir().unwrap();
+        let path = root.path();
+        let mut config = voice("Desk", Endpoint::Port(18741));
+        config.adapter = Adapter::Build;
+        let mut entries = BTreeMap::from([("desk".into(), config)]);
+        if keep_edge {
+            entries.insert("lab".into(), voice("Lab", Endpoint::Port(18742)));
+        }
+        let (original, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+        assert!(!refused);
+        assert!(edge_history(path).unwrap());
+        assert_eq!(
+            Bindings::default().reconcile(path, &entries, |_| false).0,
+            original
+        );
+        let edge = Store::load(path, Adapter::Edgeinstant).unwrap();
+        assert_eq!(edge.associations.len(), usize::from(keep_edge));
+        let mut during = edge.associations.clone();
+        let desk = voice("Desk", Endpoint::Port(18741));
+        during.insert("desk".into(), Association::for_config(&desk, None));
+        let directory = open_root(path).unwrap().unwrap();
+        write_document(&directory, FILE_NAME, &during, false).unwrap();
+        write_document(&directory, FILE_NAME, &edge.associations, false).unwrap();
+        if remove_document {
+            fs::remove_file(path.join(FILE_NAME)).unwrap();
+        }
+        assert!(!edge_history(path).unwrap());
+        let (upgraded, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+        assert!(!refused);
+        assert_ne!(upgraded["desk"], original["desk"]);
+        assert_eq!(upgraded.get("lab"), original.get("lab"));
+        assert_eq!(
+            Bindings::default().reconcile(path, &entries, |_| false).0,
+            upgraded
+        );
+    }
+}
+
+#[test]
+fn retirement_failure_cannot_mark_unverified_edgeinstant_history() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let mut config = voice("Desk", Endpoint::Port(18741));
+    config.adapter = Adapter::Build;
+    let entries = BTreeMap::from([
+        ("desk".into(), config),
+        ("lab".into(), voice("Lab", Endpoint::Port(18742))),
+    ]);
+    let (original, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    let edge = Store::load(path, Adapter::Edgeinstant).unwrap();
+    let directory = open_root(path).unwrap().unwrap();
+    write_document(&directory, FILE_NAME, &edge.associations, false).unwrap();
+    let edge_document = fs::read(path.join(FILE_NAME)).unwrap();
+    let (unavailable, refused) = without_publication(V1_FILE_NAME, || {
+        Bindings::default().reconcile(path, &entries, |_| false)
+    });
+    assert!(refused);
+    assert_eq!(unavailable.get("lab"), original.get("lab"));
+    assert!(unavailable.get("desk").is_none());
+    assert_eq!(fs::read(path.join(FILE_NAME)).unwrap(), edge_document);
+    assert!(!edge_history(path).unwrap());
+    let old = read_document(&directory, Adapter::Build).unwrap();
+    assert_eq!(old.entries["desk"].binding, original["desk"]);
+
+    let (upgraded, refused) = Bindings::default().reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert_ne!(upgraded["desk"], original["desk"]);
+    assert_eq!(upgraded.get("lab"), original.get("lab"));
+    assert!(edge_history(path).unwrap());
+}
+
+#[test]
+fn an_unwritable_edge_history_leaves_a_legacy_association_usable() {
+    let root = tempdir().unwrap();
+    let path = root.path();
+    let mut entries = BTreeMap::from([("legacy".into(), voice("Legacy", Endpoint::Port(18741)))]);
+    let mut bindings = Bindings::default();
+    let (original, refused) = bindings.reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    let edge_document = fs::read(path.join(FILE_NAME)).unwrap();
+    assert!(!edge_history(path).unwrap());
+
+    let mut config = voice("Desk", Endpoint::Port(18742));
+    config.adapter = Adapter::Build;
+    entries.insert("desk".into(), config);
+    let (during, refused) =
+        without_publication(FILE_NAME, || bindings.reconcile(path, &entries, |_| false));
+    assert!(refused);
+    assert_eq!(during, original);
+    assert_eq!(fs::read(path.join(FILE_NAME)).unwrap(), edge_document);
+    assert!(!path.join(V1_FILE_NAME).exists());
+
+    let (after, refused) = bindings.reconcile(path, &entries, |_| false);
+    assert!(!refused);
+    assert_eq!(after.get("legacy"), original.get("legacy"));
+    assert!(after.contains_key("desk"));
+    assert!(edge_history(path).unwrap());
 }

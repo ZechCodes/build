@@ -120,10 +120,11 @@ async fn mixed_registry_preserves_the_deployed_store_and_bindings_across_restart
     assert_eq!(expected.services[2].adapter, "build");
     assert_ne!(expected.services[2].binding, expected.services[0].binding);
     assert!(!expected.registration_error);
-    assert_eq!(
-        fs::read(&legacy_store).unwrap(),
-        deployed_document.as_bytes()
-    );
+    let marked = fs::read(&legacy_store).unwrap();
+    assert!(marked.starts_with(deployed_document.as_bytes()));
+    assert!(marked[deployed_document.len()..]
+        .iter()
+        .all(u8::is_ascii_whitespace));
     assert_eq!(
         fs::metadata(root.path().join("voice-bindings-v1.json"))
             .unwrap()
@@ -140,6 +141,7 @@ async fn mixed_registry_preserves_the_deployed_store_and_bindings_across_restart
         ),
         bindings(&expected),
     );
+    assert_eq!(fs::read(&legacy_store).unwrap(), marked);
 }
 
 #[tokio::test]

@@ -9,18 +9,14 @@ use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinHandle,
 };
-use tokio_tungstenite::{
-    accept_hdr_async,
-    tungstenite::{handshake::server, protocol::Role},
-    WebSocketStream,
-};
+use tokio_tungstenite::{accept_hdr_async, tungstenite::protocol::Role, WebSocketStream};
 
+use super::super::tests::FixtureUpgrade;
 use super::*;
 use crate::voice::{ToolDefinitions, VoiceDestination, VoiceService};
 
 const SHORT: Duration = Duration::from_millis(90);
 const LIMIT: Duration = Duration::from_secs(2);
-const SUBPROTOCOL: &str = "build.voice.service.v1";
 
 fn tool_fixture() -> Value {
     serde_json::from_str(include_str!("../../../../../fixtures/api/voice/tools.json")).unwrap()
@@ -228,24 +224,9 @@ async fn admit(listener: TcpListener, authority: &str) -> WebSocketStream<TcpStr
     let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
     probe.write_all(response.as_bytes()).await.unwrap();
     let (stream, _) = listener.accept().await.unwrap();
-    accept_hdr_async(
-        stream,
-        |request: &server::Request, mut response: server::Response| {
-            assert_eq!(
-                request.uri().path_and_query().unwrap().as_str(),
-                "/v1/realtime"
-            );
-            assert_eq!(request.headers()["Host"], authority);
-            assert_eq!(request.headers()["Sec-WebSocket-Protocol"], SUBPROTOCOL);
-            assert!(request.headers().get("Origin").is_none());
-            response
-                .headers_mut()
-                .insert("Sec-WebSocket-Protocol", SUBPROTOCOL.parse().unwrap());
-            Ok(response)
-        },
-    )
-    .await
-    .unwrap()
+    accept_hdr_async(stream, FixtureUpgrade::accepting(authority))
+        .await
+        .unwrap()
 }
 
 #[tokio::test]

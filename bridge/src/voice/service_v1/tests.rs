@@ -6,9 +6,41 @@ use std::os::unix::fs::PermissionsExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
-use tokio_tungstenite::{
-    accept_hdr_async, tungstenite::handshake::server::Request as UpgradeRequest, WebSocketStream,
-};
+use tokio_tungstenite::{accept_hdr_async, tungstenite::handshake::server, WebSocketStream};
+
+pub(super) struct FixtureUpgrade<'a> {
+    authority: &'a str,
+    headers: Vec<(header::HeaderName, &'static str)>,
+}
+
+impl<'a> FixtureUpgrade<'a> {
+    pub(super) fn accepting(authority: &'a str) -> Self {
+        Self {
+            authority,
+            headers: vec![(header::SEC_WEBSOCKET_PROTOCOL, SUBPROTOCOL)],
+        }
+    }
+}
+
+impl server::Callback for FixtureUpgrade<'_> {
+    fn on_request(
+        self,
+        request: &server::Request,
+        mut response: server::Response,
+    ) -> Result<server::Response, server::ErrorResponse> {
+        let headers = request.headers();
+        assert_eq!(headers["host"], self.authority);
+        assert_eq!(headers[header::SEC_WEBSOCKET_PROTOCOL], SUBPROTOCOL);
+        assert_eq!(request.uri().path_and_query().unwrap(), "/v1/realtime");
+        for name in ["origin", "cookie", "authorization"] {
+            assert!(!headers.contains_key(name));
+        }
+        for (name, value) in self.headers {
+            response.headers_mut().append(name, value.parse().unwrap());
+        }
+        Ok(response)
+    }
+}
 
 fn fixtures() -> Value {
     serde_json::from_str(include_str!("../../../../voice-service/vectors.json")).unwrap()
@@ -52,25 +84,9 @@ fn private_listener() -> (tempfile::TempDir, UnixListener, Endpoint) {
 
 async fn accept(listener: UnixListener) -> WebSocketStream<UnixStream> {
     let (stream, _) = listener.accept().await.unwrap();
-    accept_hdr_async(
-        stream,
-        |request: &UpgradeRequest,
-         mut response: tokio_tungstenite::tungstenite::handshake::server::Response| {
-            let headers = request.headers();
-            assert_eq!(headers["host"], "127.0.0.1");
-            assert_eq!(headers[header::SEC_WEBSOCKET_PROTOCOL], SUBPROTOCOL);
-            assert_eq!(request.uri().path_and_query().unwrap(), "/v1/realtime");
-            for name in ["origin", "cookie", "authorization"] {
-                assert!(!headers.contains_key(name));
-            }
-            response
-                .headers_mut()
-                .insert(header::SEC_WEBSOCKET_PROTOCOL, SUBPROTOCOL.parse().unwrap());
-            Ok(response)
-        },
-    )
-    .await
-    .unwrap()
+    accept_hdr_async(stream, FixtureUpgrade::accepting("127.0.0.1"))
+        .await
+        .unwrap()
 }
 
 async fn send(socket: &mut WebSocketStream<UnixStream>, value: &Value) {
@@ -472,12 +488,11 @@ async fn upgrade_requires_one_exact_protocol_and_no_extensions() {
         let (_root, listener, endpoint) = private_listener();
         let server = async {
             let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = accept_hdr_async(stream, |_: &UpgradeRequest, mut response: tokio_tungstenite::tungstenite::handshake::server::Response| {
-                for (name, value) in headers {
-                    response.headers_mut().append(name, value.parse().unwrap());
-                }
-                Ok(response)
-            }).await.unwrap();
+            let upgrade = FixtureUpgrade {
+                authority: "127.0.0.1",
+                headers,
+            };
+            let mut socket = accept_hdr_async(stream, upgrade).await.unwrap();
             // A rejected upgrade gets no v1 traffic at all.
             assert!(socket.next().await.is_none_or(|message| message.is_err()));
         };

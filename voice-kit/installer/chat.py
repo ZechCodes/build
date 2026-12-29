@@ -2,9 +2,6 @@
 import os, stat
 from pathlib import Path
 
-import dory_calls
-from prompts import CONTEXT, PLAIN
-
 from .http import Refused, ask
 from .trouble import CHAT, Trouble
 
@@ -15,6 +12,9 @@ RESULT = "[Result of search: 1 task. #7 Paint the fence, in review, project Gard
 
 
 def check(settings):
+    if settings.chat_adapter == "openai":
+        from .native_check import check as check_native
+        return check_native(settings)
     where = settings.chat
     if "socket" in where: check_socket(Path(where["socket"]))
     try:
@@ -49,6 +49,7 @@ def check_model(where, model):
 
 
 def check_places(where):
+    from prompts import CONTEXT
     try: about = ask(where, "/props")
     except Refused: raise Trouble("The chat server doesn't say how much it can hold.", CHAT) from None
     if about["total_slots"] < PLACES: raise Trouble(f"The chat server needs {PLACES} places. Start it with --parallel {PLACES}.", CHAT)
@@ -58,6 +59,9 @@ def check_places(where):
 
 def check_calls(where):
     """A made-up request, in the way that the service asks: does it call a tool, and does it answer from the result?"""
+    import dory_calls
+    from prompts import PLAIN
+
     said = [{"role": "system", "content": PLAIN.rules}, *PLAIN.shown, {"role": "user", "content": QUESTION}]
     try:
         call = write(where, said)
@@ -73,6 +77,8 @@ def write(where, messages):
 
 
 def is_search(line):
+    import dory_calls
+
     line = line.split("\n")[0]
     if not dory_calls.BEGINS.match(line): return False
     _, tool, arguments = dory_calls.parse(line)

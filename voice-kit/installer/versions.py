@@ -28,7 +28,8 @@ def make(place, packages, wanted):
     (version / "speech-model").symlink_to(wanted.voice_folder.resolve())
     (version / "settings.json").write_text(json.dumps(
         {"service": place.id, "at": at(place, wanted), "chat": wanted.chat, "voice": wanted.voice,
-         "profile": wanted.profile and str(wanted.profile), "adapter": wanted.adapter or "edgeinstant"}))
+         "profile": wanted.profile and str(wanted.profile), "adapter": wanted.default_service_adapter,
+         "chat_adapter": wanted.chat_adapter, "model": wanted.model, "chat_tools": wanted.chat_tools}))
     (version / "about.json").write_text(json.dumps({"kit": (SOURCE / "VERSION").read_text().strip(), "name": wanted.name}))
     # The last: a version without it was cut off.
     (version / "unit").write_text(unit.text(place, version, wanted))

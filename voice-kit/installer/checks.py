@@ -3,8 +3,8 @@ import hashlib, json, os, platform, shutil, stat, subprocess, tarfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from prompts import Broken, read
-from one_profile import text_of
+from chat_protocol import InvalidReply
+from native_profile import read_profile
 
 from . import chat, registration, running, unit, versions
 from .packages import PARTS
@@ -78,6 +78,14 @@ def speech(settings):
 
 def profile(settings):
     if not settings.profile: return
+    if settings.chat_adapter == "openai":
+        try:
+            read_profile(settings.profile)
+        except (InvalidReply, OSError):
+            raise Trouble("The native prompt needs a private format 1 JSON file with instructions.", PROFILE) from None
+        return
+    from one_profile import text_of
+    from prompts import Broken, read
     try: read("own", text_of(settings.profile)).counted(None)
     except Broken as e: raise Trouble(str(e), PROFILE) from None
 

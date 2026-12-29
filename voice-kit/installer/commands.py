@@ -14,9 +14,9 @@ def config_of(o): return Path(os.path.abspath(o.config)) if o.config else config
 def bridge_of(o): return Path(os.path.abspath(o.bridge_folder)) if o.bridge_folder else BRIDGES[o.channel]
 
 
-def check_all(place, config):
+def check_all(place, config, wanted=None):
     """What a version needs before it is made. The settings, if everything is right."""
-    wanted = settings.read(config, place.id)
+    wanted = wanted or settings.read(config, place.id)
     checks.apart(place, config, wanted)
     if not checks.run((*checks.BEFORE, *checks.FILES, checks.CHAT), wanted): raise Trouble("Nothing was changed.", INSTALL)
     return wanted
@@ -65,10 +65,10 @@ def install(place, o):
     at = versions.at(place, wanted)
     if begun:
         registered = registration.managed_adapter(place)
-        if registered not in (None, wanted.adapter or "edgeinstant"):
+        if registered not in (None, wanted.default_service_adapter):
             raise Trouble(f"Use adapter {registered} to finish the interrupted install before migrating it.", INSTALL)
     registration.check_new(place, bridge, at)
-    if wanted.adapter == "build": registration.check_legacy(bridge, at)
+    if wanted.default_service_adapter == "build": registration.check_legacy(bridge, at)
     running.check_address(place, at)
     # Everything is right, so now what was begun can go.
     if begun: start_over(place)
@@ -114,8 +114,10 @@ def start_over(place):
 def update(place, o):
     check_can_change(place)
     config = config_of(o) if o.config else place.config
-    wanted = check_all(place, config)
+    wanted = settings.read(config, place.id)
     wanted = update_adapter(place, wanted, o.migrate_adapter)
+    check_chat_change(place, wanted, o.migrate_chat or o.migrate_adapter)
+    check_all(place, config, wanted)
     try: new = make_version(place, wanted)
     except BaseException:
         after_failure(tidy, place)
@@ -138,7 +140,17 @@ def update_adapter(place, wanted, migrate):
             raise Trouble("The registration is managed separately. Install a service under a separate ID and address.", INSTALL)
         if wanted.adapter == "build":
             registration.check_legacy(place.bridge, versions.where(current), versions.at(place, wanted))
+    if wanted.chat_adapter == "openai" and selected != "build":
+        raise Trouble('Set adapter = "build" in [service] and use --migrate-adapter to switch from EdgeInstant.', INSTALL)
     return replace(wanted, adapter=selected)
+
+
+def check_chat_change(place, wanted, migrate):
+    current = versions.settings(place.installed())
+    before = current.get("chat_adapter", "dory")
+    changed_model = "model" in current and current["model"] != wanted.model
+    if not migrate and (before != wanted.chat_adapter or changed_model):
+        raise Trouble(f"To change the chat adapter or model, run: voice-kit update {place.id} --migrate-chat", INSTALL)
 
 
 def back(place, _):
@@ -269,7 +281,7 @@ def doctor(place, o):
         else: good &= checks.run([checks.CHAT], wanted)
     if here: good &= checks.run(checks.AFTER, place)
     elif begun: print(f"    The last install was cut off. To start over: voice-kit install {place.id}")
-    else: good &= checks.run(checks.NEW, checks.New(place, bridge_of(o), wanted and versions.at(place, wanted), wanted and wanted.adapter))
+    else: good &= checks.run(checks.NEW, checks.New(place, bridge_of(o), wanted and versions.at(place, wanted), wanted and wanted.default_service_adapter))
     print("Everything is right." if good else "Something has to be put right first.")
     return 0 if good else 1
 
@@ -291,7 +303,9 @@ def arguments():
         one.add_argument("id", type=service_id, help='the name of the service, such as "desk"')
         one.add_argument("--folder", help="where services are installed, if not in ~/.local/share/build-voice")
         if name in ("install", "doctor", "update"): one.add_argument("--config", help="the settings file, if not ~/.config/build-voice/NAME.toml")
-        if name == "update": one.add_argument("--migrate-adapter", action="store_true", help="allow the adapter in the settings to replace the installed adapter")
+        if name == "update":
+            one.add_argument("--migrate-adapter", action="store_true", help="allow the adapter in the settings to replace the installed adapter")
+            one.add_argument("--migrate-chat", action="store_true", help="allow the chat adapter or named model in the settings to replace the installed one")
         if name in ("install", "doctor"):
             one.add_argument("--channel", choices=BRIDGES, default="production", help="which of Build's bridges on this computer it is for")
             one.add_argument("--bridge-folder", help="the folder of the bridge, if it is another one")

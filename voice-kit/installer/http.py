@@ -11,14 +11,15 @@ class Refused(Exception):
 
 
 class OnSocket(http.client.HTTPConnection):
-    def __init__(self, path, timeout):
+    def __init__(self, path, timeout, peer_check=None):
         super().__init__("127.0.0.1", timeout=timeout)
-        self.path = path
+        self.path, self.peer_check = path, peer_check
 
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.path)
+        if self.peer_check: self.peer_check(self.sock)
 
 
 def ask(where, path, body=None, method=None, timeout=5):

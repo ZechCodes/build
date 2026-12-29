@@ -511,6 +511,7 @@ pub struct AppState {
     rpc_post_attention_owners: Option<std::collections::BTreeSet<String>>,
     mutation_service: Option<mutations::MutationService>,
     creation_source_claims: std::collections::HashMap<String, Vec<projects::SourceDirectoryLease>>,
+    creation_recovery_blocks: std::collections::HashMap<i64, creation::RecoveryDestination>,
     creation_wakeup: Option<std::sync::mpsc::SyncSender<()>>,
     /// Signals each creation sweep that queues for admission or finishes.
     #[cfg(test)]
@@ -1020,6 +1021,7 @@ impl AppState {
             rpc_post_attention_owners: None,
             mutation_service: None,
             creation_source_claims: Default::default(),
+            creation_recovery_blocks: Default::default(),
             creation_wakeup: None,
             #[cfg(test)]
             creation_sweep_witness: None,

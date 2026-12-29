@@ -699,7 +699,7 @@ impl Store {
     }
 
     pub fn mutation_wakeup(&self) -> Arc<tokio::sync::Notify> {
-        self.writer.wakeup.clone()
+        self.writer.mutations.wakeup.clone()
     }
 
     /// Independent read-only connections opened after startup migrations.

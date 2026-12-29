@@ -1,4 +1,6 @@
+use super::creation_error::{sanitize_execution, sanitize_write_error};
 use super::*;
+use crate::api::writes::ConfirmationOutcome;
 
 pub(super) fn require(
     transaction: &Transaction<'_>,
@@ -27,8 +29,15 @@ fn validate_outcome(
     if state == "succeeded" && outcome.get("result").is_none() {
         return Err(invalid("successful outcome requires a result"));
     }
-    let typed: crate::api::writes::ConfirmationOutcome<Value> = serde_json::from_value(outcome)
+    let creation = super::creation::is_creation(&record.method);
+    if let Some(evidence) = outcome.get_mut("creation").filter(|_| creation) {
+        sanitize_execution(evidence);
+    }
+    let mut typed: ConfirmationOutcome<Value> = serde_json::from_value(outcome)
         .map_err(|error| invalid(&format!("invalid terminal outcome: {error}")))?;
+    if let (true, ConfirmationOutcome::Failed { error, .. }) = (creation, &mut typed) {
+        sanitize_write_error(error);
+    }
     let outcome = json!(typed);
     if outcome.to_string().len() > 256 * 1024 {
         return Err(invalid("result byte limit exceeded"));
@@ -42,6 +51,9 @@ pub(super) fn terminal(
     outcome: Value,
 ) -> Result<(), StoreError> {
     let outcome = validate_outcome(record, state, outcome)?;
+    if super::creation::is_creation(&record.method) {
+        sanitize_execution(&mut record.execution);
+    }
     record.state = state.into();
     record.revision += 1;
     record.outcome = Some(outcome);
@@ -109,7 +121,9 @@ impl StoreWriter {
     pub fn claim_mutation(&self, principal: &str, id: &str) -> Result<bool, StoreError> {
         let claimed=self.transaction(|transaction| {
             let mut record=require(transaction,principal,id)?;
-            if record.state!="accepted" {return Ok(false);}
+            if record.state != "accepted" || record.creation_recovery_refusal.is_some() {
+                return Ok(false);
+            }
             let (pending,failed)=predecessor_state(transaction,&record)?;
             if failed {
                 terminal(transaction,&mut record,"failed",json!({"effect":"unapplied","error":{"code":"dependency_failed","message":"A predecessor failed","retryable":false}}))?;
@@ -118,7 +132,7 @@ impl StoreWriter {
             if pending || owner_blocked(transaction,&record)? || super::creation::project_blocked(transaction,&record)? {return Ok(false);}
             record.state="executing".into();record.revision+=1;save(transaction,&record)?;Ok(true)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(claimed)
     }
     /// Canonical SQL changes and the applied marker commit together. The closure
@@ -182,7 +196,7 @@ impl StoreWriter {
             terminal(transaction, &mut record, "succeeded", outcome)?;
             Ok(record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
     }
     pub fn fail_mutation(
@@ -210,7 +224,7 @@ impl StoreWriter {
             )?;
             Ok(record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
     }
     /// Recovery only classifies durable records. It never repeats an effect.
@@ -225,7 +239,20 @@ impl StoreWriter {
             transaction.execute("INSERT OR IGNORE INTO mutation_outbox(principal,command_id,revision) SELECT principal,command_id,CAST(json_extract(record,'$.revision') AS INTEGER) FROM mutation_commands WHERE state IN ('succeeded','failed')",[])?;
             Ok(recovery)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
+        Ok(recovery)
+    }
+    /// Capture the active creation journal for fence publication at startup.
+    /// Store open already repaired the terminal outbox for every method.
+    pub(crate) fn recover_creation_mutations(&self) -> Result<MutationRecovery, StoreError> {
+        let recovery = self.transaction(|transaction| {
+            let mut recovery = MutationRecovery::default();
+            for record in super::creation::pending_creations(transaction)? {
+                recover_one(transaction, record, &mut recovery)?;
+            }
+            Ok(recovery)
+        })?;
+        self.mutations.wakeup.notify_waiters();
         Ok(recovery)
     }
     /// Record a verb-specific reconciliation after evidence proves the effect.
@@ -256,27 +283,8 @@ impl StoreWriter {
             terminal(transaction, &mut record, state, outcome.clone())?;
             Ok(record)
         })?;
-        self.wakeup.notify_waiters();
+        self.mutations.wakeup.notify_waiters();
         Ok(record)
-    }
-    /// Full results expire after thirty days. Identity, hash, original bindings,
-    /// outcome and owner fences survive for the lifetime of this database.
-    pub fn compact_mutations(&self, now_unix: i64) -> Result<usize, StoreError> {
-        self.transaction(|transaction| {
-            let mut statement=transaction.prepare("SELECT record FROM mutation_commands WHERE terminal_at<?1 AND (state='succeeded' OR (state='failed' AND json_extract(record,'$.outcome.effect')='unapplied')) AND intent<>'' LIMIT 256")?;
-            let records=statement.query_map([now_unix-30*86400],|row|row.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
-            drop(statement);let count=records.len();
-            for raw in records {
-                let mut record=decode(raw)?;record.expired=true;record.params=Value::Null;record.acceptance=Value::Null;
-                if let Some(value)=record.outcome.as_mut().and_then(Value::as_object_mut) {
-                    value.remove("result");
-                    value.remove("published");
-                    value.remove("refresh");
-                }
-                save(transaction,&record)?;
-                transaction.execute("UPDATE mutation_commands SET intent='' WHERE command_id=?1",[record.command_id])?;
-            } Ok(count)
-        })
     }
 }
 fn recover_one(
@@ -289,7 +297,7 @@ fn recover_one(
             record.state = "unknown".into();
             record.revision += 1;
             save(transaction, &record)?;
-            recovery.accepted.push(record);
+            recovery.unresolved.push(record);
         }
         "executing" if record.recovery_policy == "sql_only" => {
             record.state = "accepted".into();
@@ -307,6 +315,7 @@ fn recover_one(
             recovery.terminal.push(record);
         }
         "accepted" => recovery.accepted.push(record),
+        "unknown" | "reconciling" => recovery.unresolved.push(record),
         "committed" => recovery.committed.push(record),
         _ => {}
     }

@@ -807,9 +807,132 @@ fn source_refusal_scope_survives_terminal_clone_failure() {
         f.run(&id);
         let record = f.record(&id);
         assert_eq!(record.state, "failed", "{record:?}");
+        let outcome = record.outcome.unwrap();
+        let message = outcome["error"]["message"].as_str().unwrap();
+        assert!(!message.contains("Cloning into"), "{message}");
+        assert!(!message.contains("https://"), "{message}");
+        assert_eq!(record.execution["steps"][0]["detail"], message);
         assert_eq!(
-            record.outcome.unwrap()["error"]["details"]["creation"],
+            outcome["error"]["details"]["creation"],
             json!({"step":"sources","source_scope":scope})
         );
+    }
+}
+
+#[test]
+fn durable_retention_rejects_credential_bearing_clone_sources() {
+    let f = Fixture::new();
+    for (index, remote) in [
+        "https://account:synthetic-password@example.com/org/repo.git",
+        "https://synthetic-token@example.com/org/repo.git",
+        "https://example.com/org/repo.git?access_token=synthetic-token",
+        "ssh://git:synthetic-password@example.com/org/repo.git",
+        "https://example.com/ghs_synthetic-install-token/org/repo.git",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (offset, method, value) in [
+            (
+                0,
+                "environment.create",
+                json!({
+                    "sources":[{"remote":remote}],
+                    "project":{"name":"workspace project"}
+                }),
+            ),
+            (
+                1,
+                "environment.create_project",
+                json!({
+                    "environment_id":"env-1",
+                    "name":"workspace project",
+                    "added_sources":[{"remote":remote}]
+                }),
+            ),
+            (
+                2,
+                "environment.create",
+                json!({
+                    "sources":[{"path":f._root.path().join("home")}],
+                    "project":{"name":"workspace project","added_sources":[{"remote":remote}]}
+                }),
+            ),
+        ] {
+            let id = operation(901 + (index as u128 * 3) + offset);
+            let error = admit(
+                &f.state,
+                method,
+                value,
+                WriteMetadata {
+                    operation_id: id.clone(),
+                    after: None,
+                },
+            )
+            .expect_err("credential-bearing source was admitted");
+            assert!(!error.message().contains("synthetic-"));
+            assert!(f
+                .store
+                .writer()
+                .creation_record(PRINCIPAL, &id)
+                .unwrap()
+                .is_none());
+        }
+    }
+
+    for (index, remote) in [
+        "https://example.com/org/repo.git",
+        "ssh://git@example.net/org/repo.git",
+        "git@example.org:org/repo.git",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut value = params(&f);
+        value["sources"] = json!([{"remote":remote}]);
+        submit(&f, 920 + index as u128, value);
+    }
+}
+
+#[test]
+fn durable_retention_explains_which_part_of_clone_url_to_remove() {
+    let f = Fixture::new();
+    for (index, (remote, expected)) in [
+        (
+            "https://name@example.invalid/org/repo.git",
+            "name or password before @",
+        ),
+        (
+            "https://name:synthetic-secret@example.invalid/org/repo.git",
+            "name or password before @",
+        ),
+        (
+            "https://example.invalid/org/repo.git?access_token=synthetic-secret",
+            "query or fragment",
+        ),
+        (
+            "https://example.invalid/org/repo.git#synthetic-secret",
+            "query or fragment",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut value = params(&f);
+        value["sources"] = json!([{"remote":remote}]);
+        let error = admit(
+            &f.state,
+            "environment.create",
+            value,
+            WriteMetadata {
+                operation_id: operation(924 + index as u128),
+                after: None,
+            },
+        )
+        .unwrap_err();
+        let message = error.message();
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("synthetic-secret"), "{message}");
+        assert!(!message.contains("example.invalid"), "{message}");
     }
 }

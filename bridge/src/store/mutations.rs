@@ -8,9 +8,11 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 mod creation;
+pub(crate) mod creation_error;
 mod execution;
 pub mod project_deletion;
 mod reads;
+mod retention;
 pub use project_deletion::{ProjectDeletion, ProjectDeletionCheckout, ProjectDeletionPlan};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,6 +73,8 @@ pub struct MutationRecord {
     pub expired: bool,
     #[serde(default)]
     pub execution: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) creation_recovery_refusal: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MutationOutboxEntry {
@@ -80,6 +84,7 @@ pub struct MutationOutboxEntry {
 #[derive(Default, Debug)]
 pub struct MutationRecovery {
     pub accepted: Vec<MutationRecord>,
+    pub unresolved: Vec<MutationRecord>,
     pub committed: Vec<MutationRecord>,
     pub terminal: Vec<MutationRecord>,
 }
@@ -370,6 +375,7 @@ impl StoreWriter {
                 intent_hash: format!("{:x}", Sha256::digest(normalized.as_bytes())),
                 expired: false,
                 execution: admission.acceptance.get("creation").cloned().unwrap_or(Value::Null),
+                creation_recovery_refusal: None,
             };
             persist_links(transaction, &record)?;
             save(transaction, &record)?;

@@ -40,7 +40,10 @@ pub(in crate::app) fn dispatch(
     params: Value,
     metadata: Value,
 ) -> Value {
-    start(state);
+    if let Err(error) = start(state) {
+        eprintln!("start creation executor: {error}");
+        return ApiError::unavailable("creation executor could not start").into_reply(id);
+    }
     if !sender.execution_is_live() {
         return ApiError::unavailable("request authorization has ended").into_reply(id);
     }
@@ -74,8 +77,17 @@ pub(in crate::app) fn dispatch(
             if let Some(wakeup) = wakeup {
                 let _ = wakeup.try_send(());
             }
-            let reply = json!({"id":id,"ok":true,"bridge_epoch":crate::bridge_epoch::current(),"write":{"phase":"ack","state":"accepted","operation_id":record.operation_id,"revision":1,"accepted_epoch":record.accepted_epoch,"owners":record.owners},"result":record.acceptance,"outcome":record.outcome});
-            reply
+            let outcome = if record.expired {
+                Some(crate::app::mutations::expired_outcome(&record))
+            } else {
+                record.outcome
+            };
+            json!({
+                "id":id, "ok":true, "bridge_epoch":crate::bridge_epoch::current(),
+                "write":{"phase":"ack","state":"accepted","operation_id":record.operation_id,
+                    "revision":1,"accepted_epoch":record.accepted_epoch,"owners":record.owners},
+                "result":record.acceptance, "outcome":outcome
+            })
         }
     }
 }
@@ -86,42 +98,41 @@ fn worker_running(state: &AppMutex) -> bool {
         .creation_wakeup
         .is_some()
 }
-pub(in crate::app) fn start(state: &Arc<AppMutex>) {
+pub(in crate::app) fn start(state: &Arc<AppMutex>) -> Result<(), String> {
     if worker_running(state) {
-        return;
+        return Ok(());
     }
-    let mut app = state.lock().unwrap();
-    if app.creation_wakeup.is_some() || app.store.is_none() {
-        return;
-    }
-    let writer = app.store.as_ref().expect("store checked").writer();
-    let (sender, receiver) = mpsc::sync_channel(1);
-    app.creation_wakeup = Some(sender);
-    let witness = SweepWitness::take(&mut app);
-    drop(app);
-    if let Err(error) = writer.recover_mutations() {
-        eprintln!("classify interrupted writes: {error}");
-    }
-    match writer.pending_creations() {
-        Ok(records) => {
-            let mut app = state.lock().unwrap();
-            for record in records {
-                app.track_creation_workspace(&record.execution);
-                if let Err(error) = app.hold_creation_sources(&record.execution) {
-                    eprintln!("restore creation sources: {error}");
-                }
-            }
+    let _startup = state.creation_startup.lock().unwrap();
+    let writer = {
+        let app = state.lock().unwrap();
+        if app.creation_wakeup.is_some() {
+            return Ok(());
         }
-        Err(error) => eprintln!("restore creation reservations: {error}"),
+        let Some(store) = app.store.as_ref() else {
+            return Ok(());
+        };
+        store.writer()
+    };
+    let recovery = writer
+        .recover_creation_mutations()
+        .map_err(|error| format!("classify interrupted creations: {error}"))?;
+    for record in recovery
+        .unresolved
+        .into_iter()
+        .chain(recovery.accepted)
+        .chain(recovery.committed)
+    {
+        recovery::restore(state, &writer, record)?;
     }
+    let witness = SweepWitness::take(&mut state.lock().unwrap());
+    let (sender, receiver) = mpsc::sync_channel(1);
     let weak = Arc::downgrade(state);
-    if let Err(error) = std::thread::Builder::new()
+    std::thread::Builder::new()
         .name("bridge-creation".into())
         .spawn(move || worker(weak, writer, receiver, witness))
-    {
-        eprintln!("start creation executor: {error}");
-        state.lock().unwrap().creation_wakeup = None;
-    }
+        .map_err(|error| format!("start creation executor: {error}"))?;
+    state.lock().unwrap().creation_wakeup = Some(sender);
+    Ok(())
 }
 /// Sweeps through the writer handle taken at startup, so an empty sweep or one
 /// whose retries are all backing off never queues for the device.
@@ -202,14 +213,18 @@ pub(super) fn reconcile_pending(
     let pending: HashSet<_> = records.iter().map(|record| record.command_id).collect();
     retries.records.retain(|id, _| pending.contains(id));
     for record in records {
+        if record.creation_recovery_refusal.is_some() {
+            continue;
+        }
+        if record.state == "committed" {
+            eprintln!(
+                "creation reconciliation: {}",
+                execution::committed_creation_error(&record)
+            );
+            continue;
+        }
         // Backoff first: only eligible work pays for the archive check's lock.
-        if !retries.ready(&record, now)
-            || guard_archived_creation_record(
-                &super::claims::lock(app, "creation.sweep", &record.execution),
-                &record,
-            )
-            .is_err()
-        {
+        if !retries.ready(&record, now) || !sweep_permitted(app, &record) {
             continue;
         }
         let id = record.operation_id.clone();
@@ -224,6 +239,12 @@ pub(super) fn reconcile_pending(
         }
     }
     Ok(())
+}
+
+fn sweep_permitted(app: &AppMutex, record: &MutationRecord) -> bool {
+    let app = super::claims::lock(app, "creation.sweep", &record.execution);
+    !app.creation_recovery_blocks_record(record)
+        && guard_archived_creation_record(&app, record).is_ok()
 }
 
 /// Tests learn when a sweep queues for admission or finishes, whichever

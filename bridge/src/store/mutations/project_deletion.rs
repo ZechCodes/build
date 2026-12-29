@@ -251,12 +251,13 @@ impl StoreWriter {
                 accepted_epoch:crate::bridge_epoch::current().into(), accepted_at:super::super::now_rfc3339(),
                 revision:1, state:PENDING.into(), acceptance:Value::Null, outcome:None,
                 intent_hash:String::new(), expired:false, execution:json!(deletion),
+                creation_recovery_refusal:None,
             };
             save(tx, &record)?;
             Ok(deletion)
         })?;
         if !creations.is_empty() {
-            self.wakeup.notify_waiters();
+            self.mutations.wakeup.notify_waiters();
         }
         Ok(deletion)
     }

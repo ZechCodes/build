@@ -2,11 +2,10 @@ use super::claims;
 use super::*;
 use crate::app::workspaces::journal_creation::{WorkspaceCreationEvent, WorkspaceCreationObserver};
 use crate::app::AppMutex;
+pub(super) use crate::store::mutations::creation_error::STALE_PROJECT_IDENTITY;
+use crate::store::mutations::creation_error::{error_text, CreationFailure, RecoveryError};
 use crate::timing::LoggedAppLock;
 use crate::workspace::Workspace;
-
-pub(super) const STALE_PROJECT_IDENTITY: &str =
-    "saved creation project identity is no longer available";
 
 pub(in crate::app) fn execute(state: &Arc<AppMutex>, record: MutationRecord) -> Result<(), String> {
     if matches!(record.state.as_str(), "succeeded" | "failed") {
@@ -47,6 +46,12 @@ fn execute_claimed(
     // cancelled it. Its project (and therefore its fence) may already be gone.
     if matches!(record.state.as_str(), "succeeded" | "failed") {
         return Ok(());
+    }
+    if record.creation_recovery_refusal.is_some() {
+        return Err(recovery::DESTINATION_REFUSAL.into());
+    }
+    if record.state == "committed" {
+        return Err(committed_creation_error(&record));
     }
     let service = {
         let mut app = claims::lock(state, "creation.track", &record.execution);
@@ -96,6 +101,14 @@ fn execute_claimed(
     }
     Ok(())
 }
+
+pub(super) fn committed_creation_error(record: &MutationRecord) -> String {
+    format!(
+        "{} operation {} has a committed journal result without a publication adapter",
+        record.method, record.operation_id
+    )
+}
+
 /// Keep deletion and reclaim fenced through publication and terminal recording.
 struct CreationActivity {
     _filesystem: FilesystemLease,
@@ -223,10 +236,52 @@ fn creation_result(
 ) -> Result<Value, String> {
     let app = claims::lock(state, "creation.result", &record.execution);
     let project = app.project_for(id)?;
+    checked_creation_result(&app, record, project, workspace, conversation)
+}
+
+pub(super) fn restored_creation_result(
+    app: &AppState,
+    record: &MutationRecord,
+    workspace: &Workspace,
+) -> Result<Value, String> {
+    let id = &workspace.project_id;
+    let project = app.project_for(id)?;
+    if record.execution["project_id"] != id.as_str()
+        || record.execution["project_key"] != project.project_key
+    {
+        return Err(STALE_PROJECT_IDENTITY.into());
+    }
+    app.refuse_archived_project(id)
+        .map_err(|error| error.message().to_owned())?;
+    if record.method != "workspace.create"
+        && record.execution["environment_id"] != project.environment_id
+    {
+        return Err(STALE_PROJECT_IDENTITY.into());
+    }
+    let conversation = record.execution.get("conversation").cloned();
+    if project_agent_params(record).is_some() && conversation.as_ref().is_none_or(Value::is_null) {
+        return Err("created conversation was not checkpointed".into());
+    }
+    checked_creation_result(
+        app,
+        record,
+        project,
+        Some(crate::app::workspaces::workspace_json(workspace)),
+        conversation,
+    )
+}
+
+fn checked_creation_result(
+    app: &AppState,
+    record: &MutationRecord,
+    project: &crate::app::projects::Project,
+    workspace: Option<Value>,
+    conversation: Option<Value>,
+) -> Result<Value, String> {
     let result = if record.method == "workspace.create" {
         workspace.ok_or("created workspace missing")?
     } else {
-        project_creation_result(&app, record, project, workspace, conversation)?
+        project_creation_result(app, record, project, workspace, conversation)?
     };
     crate::api::v1::check_read_result(&record.method, result).map_err(|e| e.message().to_string())
 }
@@ -391,7 +446,7 @@ fn observer(
                 tests::at_boundary(tests::Boundary::WorkspaceStarted);
             }
             WorkspaceCreationEvent::RolledBack { error } => {
-                checkpoint_settlement(&writer, &id, &mut saved, &error)?;
+                checkpoint_settlement(&writer, &id, &mut saved, &CreationFailure::new(&error))?;
             }
             WorkspaceCreationEvent::Step {
                 step,
@@ -488,11 +543,9 @@ fn finish_failure(
         .creation_record(PRINCIPAL, id)
         .map_err(string)?
         .ok_or("creation disappeared")?;
-    let recorded_error = record.execution["failure_intent"]["error"]
-        .as_str()
-        .unwrap_or(error)
-        .to_owned();
-    let error = recorded_error.as_str();
+    let failure = CreationFailure::from_checkpoint(&record.execution["failure_intent"])
+        .unwrap_or_else(|| CreationFailure::new(error));
+    let error = failure.error.as_str();
     // A workspace command captures its existing project's key for authority.
     let created_key = record.execution["project_key"]
         .as_str()
@@ -508,7 +561,8 @@ fn finish_failure(
     }
     let landed = project_landed || environment_landed;
     if !landed
-        && (!error.contains("outcome unknown") || record.execution["source_failure"].is_string())
+        && (failure.recovery != RecoveryError::OutcomeUnknown
+            || record.execution["source_failure"].is_string())
         && source_rollback_is_proven_safe(&record.execution)
         && record.execution["source_plan"]
             .as_array()
@@ -516,19 +570,26 @@ fn finish_failure(
         && record.execution["effect_state"] != "settled"
     {
         let mut evidence = record.execution.clone();
-        if let Err(cleanup) = super::sources::rollback(state, writer, &record, &mut evidence, error)
+        if let Err(cleanup) =
+            super::sources::rollback(state, writer, &record, &mut evidence, &failure)
         {
-            return retain_nonterminal(state, writer, &record, &cleanup);
+            return retain_nonterminal(state, writer, &record, &CreationFailure::new(&cleanup));
         }
         record = writer
             .creation_record(PRINCIPAL, id)
             .map_err(string)?
             .ok_or("creation disappeared")?;
     }
-    // This is the sole failure-finalization gate. Neither an error's spelling
-    // nor a checkpoint resetting state to executing proves that effects vanished.
-    if retain_failure(prior, &record, project_landed, environment_landed, error) {
-        return retain_nonterminal(state, writer, &record, error);
+    // This is the sole failure-finalization gate. Recovery classification and
+    // durable effect proof must both permit settlement.
+    if retain_failure(
+        prior,
+        &record,
+        project_landed,
+        environment_landed,
+        failure.recovery,
+    ) {
+        return retain_nonterminal(state, writer, &record, &failure);
     }
     let after_project = after_project(&record);
     let mut evidence = record.execution;
@@ -553,7 +614,7 @@ fn finish_failure(
     set_step(&mut evidence, step, "failed", Some(error));
     // The failed step and its terminal intent must survive the same checkpoint.
     // Restart completes this failure; it must never provision this attempt again.
-    evidence["failure_intent"] = json!({"error":error});
+    evidence["failure_intent"] = json!(failure);
     let failed = writer
         .park_creation(PRINCIPAL, id, "reconciling", evidence)
         .map_err(string)?;
@@ -571,7 +632,7 @@ fn retain_failure(
     current: &MutationRecord,
     landed: bool,
     environment_landed: bool,
-    error: &str,
+    recovery: RecoveryError,
 ) -> bool {
     let evidence = &current.execution;
     if !evidence["residue"].is_null() {
@@ -580,7 +641,7 @@ fn retain_failure(
     if evidence["source_failure"].is_string() && evidence["effect_state"] == "settled" {
         return !evidence["failure_intent"]["error"].is_string();
     }
-    if error == STALE_PROJECT_IDENTITY || ambiguous_workspace(evidence, error) {
+    if recovery == RecoveryError::StaleProject || ambiguous_workspace(evidence, recovery) {
         return true;
     }
     if evidence["effect_state"] == "settled" {
@@ -618,25 +679,26 @@ fn retain_nonterminal(
     state: &Arc<AppMutex>,
     writer: &StoreWriter,
     record: &MutationRecord,
-    error: &str,
+    failure: &CreationFailure,
 ) -> Result<(), String> {
     let id = &record.operation_id;
-    let retained_state = if record.state == "reconciling" && error != STALE_PROJECT_IDENTITY {
-        progress(
-            state,
-            id,
-            &record.execution,
-            "workspace",
-            "failed",
-            Some(&format!("Needs cleanup: {error}")),
-        );
-        "reconciling"
-    } else {
-        claims::lock(state, "creation.retain", &record.execution)
-            .mutation_service()
-            .clear_progress(id);
-        "unknown"
-    };
+    let retained_state =
+        if record.state == "reconciling" && failure.recovery != RecoveryError::StaleProject {
+            progress(
+                state,
+                id,
+                &record.execution,
+                "workspace",
+                "failed",
+                Some(&format!("Needs cleanup: {}", failure.error)),
+            );
+            "reconciling"
+        } else {
+            claims::lock(state, "creation.retain", &record.execution)
+                .mutation_service()
+                .clear_progress(id);
+            "unknown"
+        };
     writer
         .park_creation(PRINCIPAL, id, retained_state, record.execution.clone())
         .map_err(string)?;
@@ -658,11 +720,11 @@ fn checkpoint_settlement(
     writer: &StoreWriter,
     id: &str,
     evidence: &mut Value,
-    error: &str,
+    failure: &CreationFailure,
 ) -> Result<(), String> {
     evidence["effect_state"] = json!("settled");
     evidence["effect_step"] = json!("workspace");
-    evidence["failure_intent"] = json!({"error":error});
+    evidence["failure_intent"] = json!(failure);
     writer
         .park_creation(PRINCIPAL, id, "reconciling", evidence.clone())
         .map_err(string)?;
@@ -670,14 +732,11 @@ fn checkpoint_settlement(
     tests::at_boundary(tests::Boundary::SettlementCheckpointed);
     Ok(())
 }
-fn ambiguous_workspace(evidence: &Value, error: &str) -> bool {
-    if error.contains("outcome unknown") {
+fn ambiguous_workspace(evidence: &Value, recovery: RecoveryError) -> bool {
+    if recovery == RecoveryError::OutcomeUnknown {
         return true;
     }
-    let unproven = error.contains("ownership proof")
-        || error.contains("another owner")
-        || error.contains("symlink");
-    unproven
+    recovery == RecoveryError::WorkspaceOwnershipUnproven
         && evidence["workspace"]["root"]
             .as_str()
             .is_some_and(|root| std::fs::symlink_metadata(root).is_ok())
@@ -764,11 +823,10 @@ fn cleanup(
         .as_object_mut()
         .ok_or("creation evidence missing")?
         .remove("residue");
-    let error = record.execution["residue"]["error"]
-        .as_str()
-        .unwrap_or("workspace creation failed; residue cleaned");
-    checkpoint_settlement(writer, &record.operation_id, &mut evidence, error)?;
-    Err(error.into())
+    let failure = CreationFailure::from_checkpoint(&record.execution["residue"])
+        .unwrap_or_else(|| CreationFailure::new("workspace creation failed; residue cleaned"));
+    checkpoint_settlement(writer, &record.operation_id, &mut evidence, &failure)?;
+    Err(failure.error)
 }
 pub(super) fn set_step(evidence: &mut Value, step: &str, status: &str, detail: Option<&str>) {
     if !evidence["steps"].is_array() {
@@ -810,7 +868,7 @@ pub(super) fn progress(
             "failed" => ProgressState::Failed,
             _ => ProgressState::Running,
         },
-        detail: detail.map(|d| json!(d)),
+        detail: detail.map(|text| json!(error_text(text))),
     });
     service.set_progress(id, list);
 }

@@ -267,6 +267,26 @@ impl WorkspaceRegistry {
         verify_reserved_identity(reserved, existing)?;
         Ok((existing.status == WorkspaceStatus::Ready).then(|| existing.clone()))
     }
+    /// A published workspace needs both durable ownership records. This check
+    /// does not create a reservation, container or checkout.
+    pub(crate) fn prove_published_creation(
+        registry_root: &Path,
+        reserved: &Workspace,
+    ) -> Result<(), String> {
+        verify_creation_journal(registry_root, reserved)?;
+        refuse_symlink(reserved.root.parent().ok_or("workspace parent missing")?)?;
+        refuse_symlink(&reserved.root)?;
+        let manifest = reserved.root.join(MANIFEST_FILE);
+        refuse_symlink(&manifest)?;
+        let published: Workspace =
+            serde_json::from_slice(&fs::read(manifest).map_err(|error| error.to_string())?)
+                .map_err(|error| error.to_string())?;
+        verify_reserved_identity(reserved, &published)?;
+        if published.status != WorkspaceStatus::Ready {
+            return Err("workspace manifest is not ready".into());
+        }
+        Ok(())
+    }
     pub(crate) fn retain_creation_residue(&mut self, workspace: Workspace) -> Result<(), String> {
         self.validate_creation_cleanup(&workspace)?;
         persist(&workspace)?;
@@ -275,18 +295,25 @@ impl WorkspaceRegistry {
     }
     pub(crate) fn validate_creation_cleanup(&self, reserved: &Workspace) -> Result<(), String> {
         self.validate_delivery_reservation(reserved)?;
-        let journal = self.root.join(".creation-reservations").join(&reserved.id);
-        refuse_symlink(journal.parent().expect("journal parent"))?;
-        refuse_symlink(&journal)?;
-        let saved: Workspace =
-            serde_json::from_slice(&fs::read(&journal).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
-        verify_reserved_identity(&saved, reserved)?;
+        verify_creation_journal(&self.root, reserved)?;
         for directory in &reserved.directories {
             refuse_symlink(&directory.path)?;
         }
         Ok(())
     }
+}
+
+fn verify_creation_journal(registry_root: &Path, reserved: &Workspace) -> Result<(), String> {
+    validate_segment("workspace id", &reserved.id)?;
+    let journal = registry_root
+        .join(".creation-reservations")
+        .join(&reserved.id);
+    refuse_symlink(journal.parent().expect("journal parent"))?;
+    refuse_symlink(&journal)?;
+    let saved: Workspace =
+        serde_json::from_slice(&fs::read(journal).map_err(|error| error.to_string())?)
+            .map_err(|error| error.to_string())?;
+    verify_reserved_identity(&saved, reserved)
 }
 
 #[cfg(test)]

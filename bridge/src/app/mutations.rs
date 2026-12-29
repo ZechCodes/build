@@ -399,9 +399,19 @@ fn page_offset(cursor: Option<&str>, binding: &str, len: usize) -> Result<usize,
     Ok(offset)
 }
 
+/// Both retry and status must distinguish an expired result from a new ack
+/// or a successful confirmation with no payload.
+pub(super) fn expired_outcome(record: &MutationRecord) -> Value {
+    json!({
+        "state":"result_expired", "outcome":record.state,
+        "effect":record.outcome.as_ref().and_then(|outcome| outcome.get("effect")),
+        "operation_id":record.operation_id, "revision":record.revision
+    })
+}
+
 fn summary(record: &MutationRecord) -> Result<OperationSummary, ApiError> {
     let mut value = if record.expired {
-        json!({"state":"result_expired","outcome":record.state,"effect":record.outcome.as_ref().and_then(|outcome| outcome.get("effect"))})
+        expired_outcome(record)
     } else if matches!(
         record.state.as_str(),
         "accepted" | "executing" | "committed" | "unknown" | "reconciling"

@@ -4338,13 +4338,62 @@ execution until reconciliation. Committed work is returned for the enabled
 verb’s publication recovery and is never applied twice. The original foundation
 enabled no verb executor. Creation now enables `environment.create`, `environment.create_project`
 and requests for `workspace.create` carrying frame `write.operation_id`; legacy
-workspace requests retain their existing synchronous reply. The journal exposes 30-day terminal-result compaction for the future enabled
-command service; identity/outcome tombstones remain, and unresolved partial/unknown
-evidence is retained until reconciliation. Active owner fences and the
+workspace requests retain their existing synchronous reply.
+Active owner fences and the
 principal/cursor outbox index keep settled lifetime history out of claim and
 caught-up subscription queries. Admission limits are 128 nonterminal commands
 per principal, 4,096 per store and 64 KiB per admission payload; terminal outcomes
 are limited to 256 KiB, checked before committing canonical SQL.
+
+The storage housekeeping worker runs journal compaction on the blocking
+pool without an app guard. It samples the terminal outbox high-water mark on
+each tick and saves monotonic uptime in `meta.mutation_retention`. A full
+answer survives until both the terminal wall timestamp and the observation
+of that revision's cursor are more than 30 days old. Six-hour observation
+groups use their newest sample. Restart resumes from the last persisted
+uptime, excluding downtime. Existing stores start with no age proof, so even
+an apparently old full answer gets a complete observed window. Clock jumps
+can delay cleanup. They cannot shorten that window. Reconciliation creates a
+new revision and cursor, even when an earlier outbox entry points to the
+same command.
+
+A pass starts on first maintenance and every six hours of observed uptime
+after the previous pass finishes. It freezes the high-water mark and seeks
+by cursor, visiting at most 64 entries per transaction and stopping after
+the record that reaches 1 MiB of decoded input. The worker releases the
+writer between pages and schedules another page after 250 ms. The cursor
+and payload changes commit together. A crash loses only uncommitted work.
+
+Only successes and proven unapplied failures without cleanup residue can
+expire. Active, partial and unknown outcomes keep recovery evidence. Old
+already-expired tombstones can be scrubbed on the first pass. Expiry clears
+the normalized intent, request body, acceptance, result, publication data,
+diagnostics and creation checkpoints. It preserves operation and principal,
+method, intent hash, scope, owner order, resource reservations, dependencies,
+continuation and checked-discard identities, terminal state and effect,
+revision and outbox. Retry and status return `result_expired` and changed
+intent still conflicts. This is logical database cleanup. It does not delete
+project files, wipe SQLite pages or remove backup copies.
+
+New creation failures classify the complete diagnostic for recovery before
+saving up to 1,024 UTF-8 bytes of one diagnostic line. Git and SSH
+reasons take precedence over clone progress. URL removal preserves the
+words after the URL. Recognized credentials and structured payloads end
+the diagnostic, including in cleanup checkpoints. Existing full replies are
+preserved for retry. Legacy unresolved evidence may retain older text until
+the creation adapter rewrites it.
+
+Before opening transports, the handler classifies active creations and
+restores workspace and managed source claims. These adapters normally finish
+through `finish_creation`. An unexpected committed creation or a failure to
+restore its destination persists a refusal on the record and blocks conflicting
+creations across restarts. When a missing or unreadable workspace returns,
+startup checks its saved reservation, on-disk manifest, ready registry entry
+and current project authority. It can then publish the proven result and
+lift the refusal in one transaction without running provisioning. A folder
+alone cannot prove completion. Incomplete and committed records remain
+blocked. An indeterminate destination closes new creation admission. Other requests remain available. A failed journal read propagates
+as a startup error. External reconciliation runs on the worker.
 
 `app/mutations.rs` reads journal status using the existing independent SQL lane
 and read-only pool. Status accepts at most 128 operation IDs and returns at most

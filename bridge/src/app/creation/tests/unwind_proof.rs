@@ -307,3 +307,37 @@ fn already_missing_ref_proves_complete_unwind_on_both_routes() {
         );
     }
 }
+
+#[test]
+fn durable_retention_redacts_workspace_cleanup_evidence() {
+    let (f, repo, project) = git_fixture(false);
+    let id = operation(905);
+    let record = workspace_attempt(&f, &id, &project);
+    let workspace: Workspace =
+        serde_json::from_value(record.execution["workspace"].clone()).unwrap();
+    let source = repo.clone();
+    let observer = workspace_checkout_test::observe(move |boundary, _, branch| {
+        if boundary == CutBoundary::Materialize {
+            return Err(WorktreeError::Command(
+                "Checkout failed: Authorization\u{1}: Bearer synthetic-header".into(),
+            ));
+        }
+        inject_ref_failure(
+            boundary,
+            &source,
+            branch,
+            Fault::Delete,
+            &Mutex::new(LookupFault::default()),
+        )
+    });
+    f.run(&id);
+    drop(observer);
+
+    let saved = f.record(&id);
+    let retained = saved.execution["residue"]["error"].as_str().unwrap();
+    assert!(retained.contains("Checkout failed"));
+    assert!(!retained.contains("synthetic-header"));
+    assert!(!saved.execution.to_string().contains("synthetic-header"));
+    assert!(saved.outcome.is_none());
+    assert!(f.state.lock().unwrap().workspace_reserved(&workspace.id));
+}

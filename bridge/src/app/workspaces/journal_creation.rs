@@ -62,6 +62,9 @@ impl AppState {
         if sources.is_empty() {
             return Err("workspace.create: project has no sources".into());
         }
+        for source in &sources {
+            self.refuse_creation_recovery_path(&source.path)?;
+        }
         self.workspace_secret_source_policy().sources(&sources)?;
         let isolation = params
             .get("isolation")
@@ -77,6 +80,7 @@ impl AppState {
             &sources,
             isolation,
         )?;
+        self.refuse_creation_recovery_path(&workspace.root)?;
         workspace.created_by_agent = params["made_by_agent"].as_bool().unwrap_or(false);
         workspace.remember_creation_name(params["name"].as_str().unwrap_or_default());
         Ok(workspace)

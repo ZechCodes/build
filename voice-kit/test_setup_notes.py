@@ -8,10 +8,10 @@ MODELS, SETTINGS = "models/build-voice", ".config/build-voice"
 SPEECH = ("nemotron-speech-streaming-en-0.6b.nemo", "english/model.safetensors", "english/tokenizer.json", "english/alba.safetensors")
 SERVER = """#!/usr/bin/bash
 if [[ " $* " == *" --host 127.0.0.1 "* ]]; then
-    printf '%s\n' "$@" > "$HOME/qwen-arguments"
+    printf '%s\n' "$@" > "$HOME/qwen-arguments.log"
     exit 0
 fi
-printf '%s\n' "$@" > "$HOME/dory-arguments"
+printf '%s\n' "$@" > "$HOME/dory-arguments.log"
 while (( $# )); do [[ $1 == --host ]] && socket=$2; shift; done
 : > "$socket"; echo "up" >> "$HOME/server.log"
 exec sleep "${SERVES:-0}\""""
@@ -78,7 +78,7 @@ class TheCommands(unittest.TestCase):
         self.works(verify)
         self.assertEqual(len((self.home / "curl.log").read_text().splitlines()), len(SPEECH))
         self.works(launch)
-        args = (self.home / "qwen-arguments").read_text().splitlines()
+        args = (self.home / "qwen-arguments.log").read_text().splitlines()
         expected = {"--model": str(self.home / weights), "--alias": "qwen3-4b",
                     "--host": "127.0.0.1", "--port": "18742", "--ctx-size": "8192",
                     "--parallel": "1", "--gpu-layers": "0",
@@ -193,7 +193,7 @@ class TheCommands(unittest.TestCase):
         try:
             until = time.monotonic() + 10
             while not (self.runtime / "dory-for-build/server.sock").exists() and time.monotonic() < until: time.sleep(.01)
-            args = (self.home / "dory-arguments").read_text().splitlines()
+            args = (self.home / "dory-arguments.log").read_text().splitlines()
             self.assertEqual(args[args.index("--override-kv") + 1],
                              "dory2.num_loops=int:3,dory2.recurrent_kv_cache_mode=str:last_loop")
             self.assertNotEqual(self.run_in("bash", START).returncode, 0)

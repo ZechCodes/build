@@ -15,7 +15,7 @@ use crate::templates::{
     NOTE_ALERT_BUILDS_OWN, NOTE_ALERT_COMMENTED_SINCE, NOTE_ALERT_RAISER_GONE,
     NOTE_ALERT_TASK_FINISHED,
 };
-use crate::thread::Thread;
+use crate::thread::{TaskAskAnswer, Thread, ThreadItem};
 use crate::tracker::{Actor, Task};
 
 /// How one ask ended, for one agent.
@@ -179,10 +179,50 @@ impl Words<'_> {
     fn post(&self, thread: &mut Thread, task: Option<&Task>, now: &str) {
         let (body, bytes) = self.body();
         thread.post_user_from_build(body, now);
+        if let Some(ThreadItem::Message(notice)) = thread.items.last_mut() {
+            notice.task_ask_answer = self.task_ask_answer().map(Box::new);
+        }
         thread.quoted_alert(self.alert, bytes);
         if let Some(task) = task {
             thread.wear_task(notice_envelope(task));
         }
+    }
+
+    // An option can have a longer instruction for the agent. Keep the
+    // labels the user saw, as a chat ask does, and only their custom text.
+    fn task_ask_answer(&self) -> Option<TaskAskAnswer> {
+        let AlertSource::Task {
+            task_id,
+            number,
+            comment_id,
+        } = &self.alert.source
+        else {
+            return None;
+        };
+        let resolution = self.alert.resolution.as_ref()?;
+        if !self.is_own()
+            || self.alert.state != AlertState::Answered
+            || resolution.by != Actor::User
+        {
+            return None;
+        }
+        let labels = self
+            .alert
+            .options
+            .iter()
+            .filter(|option| resolution.option_ids.contains(&option.id))
+            .map(|option| option.label.clone())
+            .collect();
+        Some(TaskAskAnswer {
+            id: self.alert.id.clone(),
+            task_id: task_id.clone(),
+            number: *number,
+            comment_id: comment_id.clone(),
+            question: self.alert.text.clone(),
+            labels,
+            text: resolution.text.clone(),
+            at: resolution.at.clone(),
+        })
     }
 
     fn is_own(&self) -> bool {

@@ -4,7 +4,7 @@
 
 use super::{MessageOutcome, MessageRole, MessageSource, Thread, ThreadItem, ThreadMessage};
 
-/// The newest non-Build message determines whether the chat is still over.
+/// The newest sent message determines whether the chat is still over.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SentMessageFacts {
     pub sequence: u64,
@@ -16,7 +16,7 @@ pub struct SentMessageFacts {
 
 impl SentMessageFacts {
     pub fn of(message: &ThreadMessage) -> Option<Self> {
-        (!message.from_build).then(|| SentMessageFacts {
+        (!message.from_build || message.task_ask_answer.is_some()).then(|| SentMessageFacts {
             sequence: message.sequence,
             created_at: message.created_at.clone(),
             completed: message.role == MessageRole::Agent
@@ -37,7 +37,9 @@ impl ThreadMessage {
     /// only plain replies are distinguishable from automatic agent-side rows.
     pub(crate) fn is_chat_turn(&self) -> bool {
         if self.from_build {
-            return false;
+            // Build delivers a task answer as a notice, but only the user
+            // answering this agent's own ask leaves this marker.
+            return self.task_ask_answer.is_some();
         }
         match self.role {
             MessageRole::User => {

@@ -3535,8 +3535,12 @@ store tests both run.
   what the store saved: `alerts.changed` to the apps, one phone notification per
   alert, and the ending to the agent that raised it. An answer to an ask in a
   thread is posted there as the user's reply; anything else is one notice from
-  Build (`bridge/templates/messages/alerts/`). The message and the queue row it
-  settles are stored together.
+  Build (`bridge/templates/messages/alerts/`). When the user answers a task ask,
+  the raising agent's notice also stores `task_ask_answer` for chat display
+  (#806). It keeps the alert ID, task and comment, question, chosen labels,
+  custom text and resolution time. The delivery copy omits this field so the
+  agent receives the same notice. The message and the queue row it settles
+  are stored together.
 - **Unread.** At `messages` an item counts as before. At `alerts` it counts the
   open alerts the user holds. At `muted` it counts nothing. Needs you and the
   panel still show an ask on a muted task when the user holds it.
@@ -4443,7 +4447,8 @@ agent rarely posts to can grow past any message count.
 Tasks, task comments and reviews are independent and never pruned.
 
 A chat turn is a message the user wrote, or one an agent posted to its thread
-with `post_thread_message`. Build's notices, task assignments and task notices,
+with `post_thread_message`. A notice carrying `task_ask_answer` counts as the
+user's reply, like an answer to a chat ask. Other Build notices, task assignments,
 messages between agents, task-action lines, plan-stage announcements and failure
 reports Build writes on an agent's side count toward neither the window nor N.
 `post_thread_message` records `thread_post: true` on the message. Agent messages
@@ -11841,8 +11846,14 @@ greeting, trying a failed read again with the next read of the alerts.
   Pending answers appear at the end until the reply supplies a timestamp.
   The quote can land on an older page through the same history loader as the
   panel. The summary on the original message jumps back to the answer.
-  These rows have no message sequence or comment id and do not contribute to
-  unread counts, search or copied conversations.
+  Projected rows have no message sequence or comment id and do not contribute
+  to unread counts, search or copied conversations.
+  In the raising agent's chat, a user's task answer appears from the alert
+  cache while sending. Once the notice arrives, its row shows the same answer
+  with a link to the original task comment and separates activity runs. The
+  alert ID suppresses the extra projection. For older notices, the quoted
+  comment identifies a matching cached resolution. Without one, the original
+  activity line remains. Chat never extracts the user's words from notice prose.
 - **Unsent answers.** When an answer or a clear fails or loses, its draft holds
   `unsent` and the panel returns to that alert. A reader who has begun another
   answer, has focus in its field, or came to that alert from Needs you is left

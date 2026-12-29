@@ -508,17 +508,19 @@ async fn upgrade_requires_one_exact_protocol_and_no_extensions() {
     }
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn service_data_spends_a_fixed_burst_budget() {
     let (_root, listener, endpoint) = private_listener();
     let fixtures = fixtures();
+    let (send_burst, bucket_ready) = oneshot::channel();
     let server = async {
         let mut socket = accept(listener).await;
         let setup = &fixtures["setups"]["minimal"];
         send(&mut socket, &setup[0]["event"]).await;
         assert_eq!(read(&mut socket).await, setup[1]["event"]);
         send(&mut socket, &setup[2]["event"]).await;
-        for turn in 1..=511 {
+        bucket_ready.await.unwrap();
+        for turn in 1..=512 {
             send(
                 &mut socket,
                 &json!({"type": "response.created", "turn": turn}),
@@ -532,7 +534,7 @@ async fn service_data_spends_a_fixed_burst_budget() {
         }
         send(
             &mut socket,
-            &json!({"type": "response.created", "turn": 512}),
+            &json!({"type": "response.created", "turn": 513}),
         )
         .await;
         assert!(
@@ -541,7 +543,12 @@ async fn service_data_spends_a_fixed_burst_budget() {
     };
     let application = async {
         let mut socket = connect(&endpoint, || true).await.unwrap();
-        for turn in 1..=511 {
+        // Let the real socket finish setup before pausing. Refill the
+        // bucket consumed by the setup frames before testing its full burst.
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(8)).await;
+        send_burst.send(()).unwrap();
+        for turn in 1..=512 {
             assert_eq!(socket.recv().await.unwrap(), Event::Created { turn });
             assert_eq!(
                 socket.recv().await.unwrap(),
@@ -557,7 +564,7 @@ async fn service_data_spends_a_fixed_burst_budget() {
     tokio::join!(server, application);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_blocked_service_writer_ends_at_one_second() {
     let (_root, listener, endpoint) = private_listener();
     let fixtures = fixtures();
@@ -574,6 +581,7 @@ async fn a_blocked_service_writer_ends_at_one_second() {
     let application = async {
         let mut session = connect(&endpoint, || true).await.unwrap();
         session.gate(true).await.unwrap();
+        tokio::time::pause();
         let start = Instant::now();
         let mut stalled = false;
         for _ in 0..1024 {

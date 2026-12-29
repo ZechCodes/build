@@ -17,6 +17,33 @@ class Unclear(unittest.TestCase):
         self.hear("open task two hundred and two for mira", SURE, 1, LOW, LOW, LOW, .1, 1, 0)
         self.assertEqual(self.hearing.unclear, ["two hundred and two", "mira"])
 
+    def test_adjacent_unclear_words_are_written_as_one_number(self):
+        self.hear("open task two hundred and two for mira", SURE, 1, LOW, LOW, LOW, .1, 1, 0)
+        self.assertEqual(self.hearing.unclear_as_typed, ["202", "mira"])
+
+    def test_a_number_is_as_unclear_as_the_word_that_was_heard_worst(self):
+        self.hear("open task three sixteen please", 1, 1, 1, LOW, 1)
+        self.assertEqual((self.hearing.unclear_as_typed, self.hearing.as_typed(self.hearing.text)), (["316"], "open task 316 please"))
+        self.hear("open index dot rs please", 1, 1, LOW, 1, 1)
+        self.assertEqual((self.hearing.unclear_as_typed, self.hearing.as_typed(self.hearing.text)), (["index.rs"], "open index.rs please"))
+
+    def test_a_number_after_a_pause_is_marked_with_its_beginning(self):
+        self.hear("open task three", 1, 1, 1, ended=True)
+        self.hearing.give_up()
+        self.hear("sixteen", LOW)
+        self.assertEqual((self.hearing.text, self.hearing.unclear_as_typed), ("open task three sixteen", ["316"]))
+
+    def test_the_words_themselves_stay_as_they_were_said(self):
+        """What was heard before, and voice's own words, are compared with them."""
+        self.hear("open task three sixteen", 1, 1, 1, 1)
+        self.assertEqual((self.hearing.text, self.hearing.fresh), ("open task three sixteen",) * 2)
+
+    def test_a_name_with_a_number_stays_as_it_is(self):
+        self.hearing.names = ["Studio Nineteen"]
+        self.hear("ask studio nineteen", 1, 1, LOW)
+        self.assertEqual((self.hearing.unclear_as_typed, self.hearing.as_typed(self.hearing.text)), (["nineteen"], "ask studio nineteen"))
+
+
     def test_nothing_is_unclear_when_all_words_are_sure_or_have_no_scores(self):
         self.hear("open task two", 1, 1, SURE)
         self.assertEqual(self.hearing.unclear, [])

@@ -1,6 +1,7 @@
 """What the user is saying: the words the recogniser hears, when they began, and whether it is quiet."""
 import collections, itertools, math, time
 
+from as_written import as_written
 from cut_off import Before
 from lag import USUAL
 from loudness import SOUND, Loudest, loudest, loudness
@@ -24,6 +25,19 @@ Word = collections.namedtuple("Word", "text score")   # `score`: how sure the re
 
 
 def in_line(words): return " ".join(word.text for word in words)
+
+
+def typed(words, names):
+    """Each written number or filename has the confidence of its least certain word."""
+    words = list(words)
+    for start, end, text in reversed(as_written([word.text for word in words], names)):
+        words[start:end] = [Word(text, min(word.score for word in words[start:end]))]
+    return words
+
+
+def uncertain(words):
+    runs = itertools.groupby(words, key=lambda word: word.score < UNSURE)
+    return [in_line(run) for unsure, run in runs if unsure]
 
 
 class Began:
@@ -67,6 +81,7 @@ class Hearing:
         self.loud_at = self.noise_at = self.words_at = self.said_at = 0.0   # `said_at`: when the last words were said, which is before they came.
         self.bytes = self.words = 0
         self.audible = 0          # Up to which byte there was sound that the recogniser takes in.
+        self.names = ()           # Known names that keep their numbers in words.
 
     @property
     def text(self): return f"{self.resumed.words} {self.fresh}" if self.goes_on else self.fresh
@@ -77,8 +92,17 @@ class Hearing:
     @property
     def unclear(self):
         """Those of the user's words that the recogniser isn't sure of. Neighbours are together."""
-        runs = itertools.groupby(self.said + self.partial, key=lambda word: word.score < UNSURE)
-        return [in_line(run) for unsure, run in runs if unsure]
+        return uncertain(self.said + self.partial)
+
+    @property
+    def unclear_as_typed(self):
+        # A number can straddle a pause. The earlier words have no retained scores.
+        earlier = [Word(word, 1.0) for word in self.resumed.words.split()] if self.goes_on else []
+        return uncertain(typed(earlier + self.said + self.partial, self.names))
+
+    def as_typed(self, text):
+        """Write the model's text after recognition and echo handling."""
+        return in_line(typed((Word(word, 1.0) for word in text.split()), self.names))
 
     @property
     def goes_on(self):

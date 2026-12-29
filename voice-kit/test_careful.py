@@ -64,6 +64,11 @@ class InstalledScreen(Careful):
         service = self.service.version() / "service"
         self.assertEqual((service / "what_changed.py").read_bytes(), (versions.SOURCE / "service/what_changed.py").read_bytes())
 
+    def test_install_copies_the_dictation_helper(self):
+        self.works("install", "desk")
+        service = self.service.version() / "service"
+        self.assertEqual((service / "as_written.py").read_bytes(), (versions.SOURCE / "service/as_written.py").read_bytes())
+
 
 class AFullDisk(Careful):
     """A failure at any step of an update, which goes on while the old version is brought back."""

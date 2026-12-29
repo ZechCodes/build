@@ -47,10 +47,34 @@ class Turns(Talk):
     async def test_dory_is_told_which_words_were_unclear(self):
         self.replies |= {"Not sure": "Task 202?", "Yes": "Fine."}
         await self.ask("Open task two hundred and two.", scores=[1, 1, .3, .3, .3, .3])
-        self.assertTrue(self.last_read().endswith('\n[Not sure about: "two hundred and two."]\nOpen task two hundred and two.'), self.last_read())
+        self.assertTrue(self.last_read().endswith('\n[Not sure about: "202."]\nOpen task 202.'), self.last_read())
         await self.ask("Yes open it.", scores=[1, 1, 1])
         self.assertTrue(self.last_read().endswith("Yes open it."))
         self.assertNotIn("Not sure", self.last_read())
+
+    async def test_dory_gets_numbers_and_file_names_as_people_write_them(self):
+        self.replies |= {"316": "Fine.", "index.rs": "Fine."}
+        await self.ask("Open task three sixteen.")
+        self.assertTrue(self.last_read().endswith("Open task 316."), self.last_read())
+        await self.ask("Now look at index dot rs in it.")
+        self.assertTrue(self.last_read().endswith("Now look at index.rs in it."), self.last_read())
+        self.assertEqual([(facts["heard"], facts["text"]) for event, facts in self.kept if event == "heard"][0], ("Open task three sixteen.", "Open task 316."))
+        self.assertEqual([(facts["words"], facts["ours"]) for event, facts in self.notes if event == "request"], [(4, 0), (8, 0)])
+
+    async def test_a_number_that_goes_on_is_one_number(self):
+        self.replies |= {"300": "Three hundred?", "316": "Fine."}
+        await self.hear("Open task three hundred", True)
+        await self.until(lambda: self.count("request") == 1)
+        await self.hear("Open task three hundred sixteen", True)
+        await self.until(lambda: self.count("request") == 2)
+        await self.until(lambda: self.helpers.read and self.last_read().endswith("Open task 316"))
+
+    async def test_an_agents_name_keeps_its_number_in_words(self):
+        self.answers["list_agents"] = {"rows": [{**CREW[0], "name": "Studio Nineteen"}], "total": 1}
+        self.replies |= {"hello": "Hello.", "nineteen": "Fine."}
+        await self.ask("hello")
+        await self.ask("Ask studio nineteen about task nineteen.")
+        self.assertTrue(self.last_read().endswith("Ask studio nineteen about task 19."), self.last_read())
 
     async def test_the_transcript_keeps_them_and_the_log_only_their_number(self):
         self.replies |= {"Mira": "Fine.", "Thanks": "Any time."}

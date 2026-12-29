@@ -66,8 +66,9 @@ NAMED = {"read": "name", "open": "name", "send_message": "agent"}   # Where a ca
 class Request:
     """What the user said, or what an app update said (`by_app`), and how it is being dealt with."""
 
-    def __init__(self, raw="", text="", by_app=False):
-        self.raw, self.text, self.by_app = raw, text, by_app   # `raw`: with what was heard of our own voice.
+    def __init__(self, raw="", said="", text="", by_app=False):
+        # Raw includes echo, said excludes it, and text is what Plain reads.
+        self.raw, self.said, self.text, self.by_app = raw, said, text, by_app
         self.open = not by_app       # More words still belong to it.
         self.stale = False           # More words have come.
         self.kept = ""               # What the user said right before or after our own voice since then.
@@ -234,7 +235,7 @@ class PlainMode(CarryOn):
         if "instructions" in session:
             self.side.learn(session["instructions"])
             self.known.places = places(session["instructions"])
-            self.helpers.favour(self.known.names)
+            self.use_names()
             devices = D.tree(session["instructions"])
             if not self.instructed: await self.choose_profile()
             described = D.described(devices) if devices is not None else ""
@@ -300,11 +301,11 @@ class PlainMode(CarryOn):
 
     def is_cut_off(self, r):
         """Did the user mute in the middle of a phrase?"""
-        return r.open and self.hearing.closed and cut_off(r.text, self.side.names.values())
+        return r.open and self.hearing.closed and cut_off(r.said, self.side.names.values())
 
     def drop_cut_off(self, r):
-        self.note("cut_off", words=len(r.text.split()))
-        self.throw_away(r.text, "cut_off")
+        self.note("cut_off", words=len(r.said.split()))
+        self.throw_away(r.said, "cut_off")
         self.came_of = "cut_off"
         self.drop(r)
         self.hearing.give_up()
@@ -380,7 +381,7 @@ class PlainMode(CarryOn):
         """The user's words in this, if some of it is our own voice."""
         more = goes_on(raw, old.raw) if old and old.open else ""
         own = self.echo.without(more or raw, self.voice.maybe_said(), self.since_voice())
-        return " ".join(filter(None, (old.text, old.kept, own))) if more else own
+        return " ".join(filter(None, (old.said, old.kept, own))) if more else own
 
     def ignore_echo(self, heard, r=None):
         """`r`: the request that it came after. Words of the user's around it are kept for what they say next."""
@@ -445,7 +446,7 @@ class PlainMode(CarryOn):
             self.not_taken("aside", held)
         if self.missed is not None and self.hearing.no_words() > WORDS_COME:
             missed, self.missed = self.missed, None
-            return self.begin_for_app(MISSED + (f"They said: {missed}" if missed else "[Nothing else was heard.]"))
+            return self.begin_for_app(MISSED + (f"They said: {self.hearing.as_typed(missed)}" if missed else "[Nothing else was heard.]"))
         if self.current and self.current.working: return
         if self.updates: self.begin_for_app(self.memory.profile.note("update", update=self.updates.pop(0)))
         elif self.has_news(): self.begin_for_app(None)
@@ -490,7 +491,11 @@ class PlainMode(CarryOn):
 
     async def learn_names(self):
         await self.known.fetch()
-        self.helpers.favour(self.known.names)
+        self.use_names()
+
+    def use_names(self):
+        self.hearing.names = self.known.names
+        self.helpers.favour(self.hearing.names)
 
     async def show(self, r):
         """Puts what is on screen before the user's words, and the names of their agents."""
@@ -512,15 +517,16 @@ class PlainMode(CarryOn):
     # Requests
     def begin(self, raw):
         old = self.current if self.current and self.current.open else None
-        r = Request(raw, self.without_echo(raw, old))
-        if not r.text: return self.ignore_echo(self.hearing.fresh)
+        said = self.without_echo(raw, old)
+        if not said: return self.ignore_echo(self.hearing.fresh)
+        r = Request(raw, said, self.hearing.as_typed(said))
         r.spoken_at = self.hearing.last_sound()
         r.prefix, r.missed = (old.prefix, old.missed) if old else (self.prefix, None)
-        if self.missed is not None: r.missed, self.missed = self.missed, None
+        if self.missed is not None: r.missed, self.missed = self.hearing.as_typed(self.missed), None
         r.loudness = self.hearing.loudest.peak
         far = self.distance.is_further(r.loudness)
-        unclear = [words for words in self.hearing.unclear if f" {words} " in f" {r.text} "]
-        self.note("request", words=len(r.text.split()), ours=len(raw.split()) - len(r.text.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old),
+        unclear = [words for words in self.hearing.unclear_as_typed if f" {words} " in f" {r.text} "]
+        self.note("request", words=len(said.split()), ours=len(raw.split()) - len(said.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old),
                   resumed=self.hearing.goes_on, loudness=round(r.loudness, 3), far=far, unclear=len(unclear), missed=r.missed is not None)
         self.words("heard", heard=raw, text=r.text, unclear=unclear or None)
         self.stop_work()

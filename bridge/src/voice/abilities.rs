@@ -14,6 +14,9 @@ pub(super) struct Abilities {
     /// It wants to hear when the user opens and closes the microphone.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub(super) input_gate: bool,
+    /// It wants to hear which of its calls wait for the user on the screen.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub(super) approvals: bool,
 }
 
 impl Abilities {

@@ -21,9 +21,9 @@ const vector = (name) => contract.vectors.find((trace) => trace.name === name);
 it.each([false, true])("sends fixed debug events only after an opted-in Start (%s)", async (localDebug) => {
   const f = fixture({ localDebug, voiceMode: "ptt", tools: tools.definitions,
     onToolCall: (call) => {
-      call.debugPermission?.("asked");
-      call.debugPermission?.("private prompt text");
-      call.debugPermission?.("declined");
+      call.onPermission("asked");
+      call.onPermission("private prompt text");
+      call.onPermission("declined");
       return { error: "declined" };
     },
   });
@@ -40,6 +40,72 @@ it.each([false, true])("sends fixed debug events only after an opted-in Start (%
     ]);
   } else expect(debug).toEqual([]);
   stream.close();
+});
+
+const waitingLists = (f) => f.socket.sent.filter(({ kind }) => kind === "build.approvals").map(({ waiting }) => waiting);
+
+describe("which calls wait for the user on the screen", () => {
+  /** Two calls, each of which the test asks about and answers when it likes. */
+  async function twoCalls(options) {
+    const calls = {};
+    const f = fixture({ tools: tools.definitions, ...options,
+      onToolCall: (call) => new Promise((answer) => { calls[call.id] = { ask: call.onPermission, answer }; }) });
+    const stream = await handshake(f);
+    ["call-a", "call-b"].forEach((id, index) => f.socket.receive(frame(index + 1, { kind: "response.function_call_arguments.done",
+      response_id: "response-a", call_id: id, name: "find_tasks", arguments: {}, remaining_ms: 12000 })));
+    return { f, stream, a: calls["call-a"], b: calls["call-b"] };
+  }
+
+  it("tells a bridge that takes it at the start and at every change, without how it was answered", async () => {
+    const { f, stream, a, b } = await twoCalls({ approvals: true });
+    expect(waitingLists(f)).toEqual([[]]);
+    a.ask("asked");
+    b.ask("asked");
+    a.ask("approved");
+    b.ask("declined");
+    expect(waitingLists(f)).toEqual([[], ["call-a"], ["call-a", "call-b"], ["call-b"], []]);
+    for (const { kind, ...told } of f.socket.sent) {
+      if (kind === "build.approvals") expect(Object.keys(told).sort()).toEqual(["seq", "stream", "v", "waiting"]);
+    }
+    stream.close();
+  });
+
+  it("says that a call has stopped waiting before the call is answered", async () => {
+    const { f, stream, a } = await twoCalls({ approvals: true });
+    a.ask("asked");
+    a.ask("approved");
+    a.answer({ status: "sent" });
+    await vi.waitFor(() => expect(f.socket.sent.slice(-3)).toMatchObject([
+      { kind: "build.approvals", waiting: ["call-a"] }, { kind: "build.approvals", waiting: [] },
+      { kind: "conversation.item.create", item: { call_id: "call-a" } }]));
+    stream.close();
+  });
+
+  it("no longer names a call that was withdrawn, once its question has closed", async () => {
+    const { f, stream, a, b } = await twoCalls({ approvals: true });
+    a.ask("asked");
+    f.socket.receive(frame(3, { kind: "build.call_retired", call_id: "call-a", reason: "cancelled" }));
+    f.socket.receive(frame(4, { kind: "build.call_retired", call_id: "call-b", reason: "cancelled" }));
+    a.ask("withdrawn");
+    b.ask("asked");
+    b.ask("withdrawn");
+    expect(waitingLists(f)).toEqual([[], ["call-a"], []]);
+    stream.close();
+  });
+
+  it("sends nothing to an earlier bridge, or after voice has ended", async () => {
+    const earlier = await twoCalls();
+    expect(earlier.a.ask).toBeUndefined();
+    earlier.a.answer({ status: "sent" });
+    await vi.waitFor(() => expect(earlier.f.socket.sent.at(-1).kind).toBe("conversation.item.create"));
+    expect(waitingLists(earlier.f)).toEqual([]);
+    earlier.stream.close();
+    const ended = await twoCalls({ approvals: true });
+    ended.a.ask("asked");
+    ended.stream.close();
+    ended.a.ask("withdrawn");
+    expect(waitingLists(ended.f)).toEqual([[], ["call-a"]]);
+  });
 });
 
 it.each([

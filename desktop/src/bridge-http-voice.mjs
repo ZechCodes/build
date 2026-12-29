@@ -16,6 +16,7 @@ const ANNOUNCEMENTS = "voice.announcements.v1";
 const CONTEXT = "voice.context.v1";
 const NOTICES = "voice.notices.v1";
 const CLOCK = "voice.clock.v1";
+const APPROVALS = "voice.approvals.v1";
 const SERVICE_OPTIONS = "voice.service_options.v1";
 // The bridge's close code when another device takes the session over.
 const TAKEN_OVER_CLOSE = 4001;
@@ -62,7 +63,7 @@ function voiceBinding({ transport, greeting }, bound = false) {
     debug: bound && services && capabilities.includes(DEBUG),
     identity: JSON.stringify([
       greeting.bridge_epoch, version, protocol, Boolean(services), ...(bound ? [] : [legacy, adapter, model, controls]),
-      ...[TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES, CLOCK, SERVICE_OPTIONS, DEBUG].map((capability) => capabilities.includes(capability)),
+      ...[TOOLS, ANNOUNCEMENTS, CONTEXT, NOTICES, CLOCK, APPROVALS, SERVICE_OPTIONS, DEBUG].map((capability) => capabilities.includes(capability)),
     ]),
   };
 }

@@ -376,7 +376,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, targetedCuts, buildOptions, announcements = false, notices = false, clock, tools, startingMap, readStartingMap, onVoiceTurn, onInputLoss, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {}, onSpeechMissed, localDebug, voiceMode }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, targetedCuts, buildOptions, announcements = false, notices = false, approvals, clock, tools, startingMap, readStartingMap, onVoiceTurn, onInputLoss, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {}, onSpeechMissed, localDebug, voiceMode }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -424,7 +424,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, tooSlow, controls, targetedCuts, announcements: canAnnounce, clock, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
   const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live,
-    settleStopped: buildOptions, localDebug, debug: sendDebug });
+    settleStopped: buildOptions, approvals, localDebug, debug: sendDebug, send: (body) => send(body) });
   const abort = () => finish("scope_ended");
   const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : event?.detail || "connection_lost", {
     limit: event ? socket.closeCode ?? event.code ?? event.detail : "silence",
@@ -535,6 +535,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   async function completeSetup() {
     sendDebug({ kind: "build.debug.client", version: import.meta.env.VITE_BUILD_VERSION || "dev", mode: voiceMode });
     if (notices) send({ kind: "build.notices" });
+    toolState.tellApprovals();
     const map = buildOptions
       ? features.has("context") && await readStartingMap?.()
       : startingMap;
@@ -562,7 +563,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     if (!toolFrame(frame)) return state.receive(frame, send);
     if (buildOptions && (!features.has("tools") || (frame.kind === "response.function_call_arguments.done"
       && (!lastTurn || frame.response_id !== `v1-${lastTurn}`)))) badFrame();
-    toolState.receive(frame, only, send);
+    toolState.receive(frame, only);
   }
 
   signal?.addEventListener("abort", abort, { once: true });

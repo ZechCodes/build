@@ -7,6 +7,7 @@ export const VOICE_ANNOUNCEMENTS_CAPABILITY = "voice.announcements.v1";
 export const VOICE_CONTEXT_CAPABILITY = "voice.context.v1";
 export const VOICE_NOTICES_CAPABILITY = "voice.notices.v1";
 export const VOICE_CLOCK_CAPABILITY = "voice.clock.v1";
+export const VOICE_APPROVALS_CAPABILITY = "voice.approvals.v1";
 export const VOICE_SERVICE_OPTIONS_CAPABILITY = "voice.service_options.v1";
 export const VOICE_SERVICES_LIST = "voice.services.list";
 export const VOICE_SERVICES_CAPABILITY = "voice.services.v1";
@@ -17,7 +18,8 @@ export const VOICE_PROTOCOL = "build.voice.v1";
 /** The options a bridge may offer beside voice itself, by the name each has here. */
 const OPTIONAL_CAPABILITIES = {
   tools: VOICE_TOOLS_CAPABILITY, announcements: VOICE_ANNOUNCEMENTS_CAPABILITY, context: VOICE_CONTEXT_CAPABILITY,
-  notices: VOICE_NOTICES_CAPABILITY, clock: VOICE_CLOCK_CAPABILITY, buildOptions: VOICE_SERVICE_OPTIONS_CAPABILITY,
+  notices: VOICE_NOTICES_CAPABILITY, clock: VOICE_CLOCK_CAPABILITY, approvals: VOICE_APPROVALS_CAPABILITY,
+  buildOptions: VOICE_SERVICE_OPTIONS_CAPABILITY,
 };
 
 const displayModel = /^[A-Za-z0-9 ._-]{1,64}$/u;
@@ -59,7 +61,7 @@ export function supportedVoice(support, { tools, startingMap, readStartingMap, s
   }
   const offered = support?.tools && tools?.length ? tools : undefined;
   return {
-    ...audio, announcements: has("announcements"), notices: has("notices"), tools: offered,
+    ...audio, announcements: has("announcements"), notices: has("notices"), approvals: has("approvals"), tools: offered,
     startingMap: offered && support.context ? startingMap : undefined,
   };
 }

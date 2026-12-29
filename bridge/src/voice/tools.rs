@@ -221,6 +221,11 @@ impl ToolResult {
     }
 }
 
+/// Whether these can be calls that are open together.
+pub(super) fn open_calls(ids: &[String]) -> bool {
+    ids.len() <= MAX_OPEN_CALLS && ids.iter().all(|id| call_id(id))
+}
+
 pub(super) fn call_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id

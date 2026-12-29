@@ -280,6 +280,16 @@ impl ProviderInput {
             .await
     }
 
+    /// Tells a program that wants to know which calls wait for the user on the
+    /// screen. It changes nothing: the app still answers every call.
+    pub(super) async fn approvals(&mut self, waiting: &[String]) -> Result<(), ProviderError> {
+        if !self.abilities.approvals {
+            return Ok(());
+        }
+        self.send(json!({"type":"edgeinstant.approvals", "waiting":waiting}))
+            .await
+    }
+
     async fn append(&mut self, pcm: &[u8]) -> Result<(), ProviderError> {
         require(!pcm.is_empty() && pcm.len().is_multiple_of(2) && pcm.len() <= MAX_INPUT_BYTES)?;
         self.takes_map = false;

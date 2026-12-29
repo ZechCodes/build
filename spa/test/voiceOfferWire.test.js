@@ -36,7 +36,7 @@ it("discovers and binds a legacy service when the bridge Opening offers the regi
   }));
   expect(answer).toHaveBeenCalledWith("voice.services.list", { check: false });
   expect(context.session.voiceSupport()).toEqual({
-    ...offered(), services: true, controls: 2, tools: true, context: true, announcements: true, notices: true, clock: true, buildOptions: true,
+    ...offered(), services: true, controls: 2, tools: true, context: true, announcements: true, notices: true, clock: true, buildOptions: true, approvals: true,
   });
   const destination = { transportKey: selection.key, hostname: new URL(origin).hostname, ...voiceServiceChoice(deviceId, legacy) };
   expect(captureVoiceAuthority(deviceId, destination)?.current()).toBe(true);

@@ -354,3 +354,72 @@ async fn another_program_does_not_hear_when_the_user_mutes() {
     })
     .await;
 }
+
+async fn app_waits_for(session: &mut Session, waiting: Value) {
+    session
+        .send(json!({"kind":"build.approvals", "waiting":waiting}))
+        .await;
+}
+
+/// The whole list each time, so the empty one also says that this app tells.
+#[tokio::test]
+async fn a_program_that_asks_for_it_hears_which_calls_wait_for_the_user() {
+    in_time(async {
+        let mut session = open(json!({"owns_calls":true, "approvals":true})).await;
+        app_waits_for(&mut session, json!([])).await;
+        session.call(1).await;
+        app_waits_for(&mut session, json!(["call_1"])).await;
+        app_waits_for(&mut session, json!([])).await;
+        for waiting in [json!([]), json!(["call_1"]), json!([])] {
+            assert_eq!(
+                session.told().await,
+                json!({"type":"edgeinstant.approvals", "waiting":waiting})
+            );
+        }
+        // The call is as open as it was: only the app answers it.
+        is_quiet(&mut session).await;
+        page_answers(&mut session, 1, r#"{"status":"done"}"#).await;
+        assert_eq!(session.told().await["item"]["call_id"], "call_1");
+        session.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn another_program_does_not_hear_which_calls_wait_for_the_user() {
+    in_time(async {
+        for abilities in [
+            Value::Null,
+            json!({"owns_calls":true}),
+            json!({"input_gate":true}),
+        ] {
+            let mut session = open(abilities).await;
+            session.call(1).await;
+            app_waits_for(&mut session, json!(["call_1"])).await;
+            page_answers(&mut session, 1, r#"{"status":"done"}"#).await;
+            assert_eq!(session.told().await["item"]["call_id"], "call_1");
+            session.close().await;
+        }
+    })
+    .await;
+}
+
+/// Nothing but call IDs gets through, and no more than can be open.
+#[tokio::test]
+async fn what_waits_for_the_user_is_a_short_list_of_call_ids() {
+    in_time(async {
+        for wrong in [
+            json!("call_1"),
+            json!(["two words"]),
+            json!([1]),
+            json!(["call_1", ""]),
+            json!(vec!["call"; 9]),
+        ] {
+            let mut session = open(json!({"approvals":true})).await;
+            app_waits_for(&mut session, wrong).await;
+            assert_eq!(session.heard().await["code"], "protocol");
+            session.close().await;
+        }
+    })
+    .await;
+}

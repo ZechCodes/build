@@ -185,6 +185,7 @@ fn result_summaries_use_fixed_codes() {
         outcome(r#"{"status":"invented by the provider"}"#),
         "returned"
     );
+    assert_eq!(tool_name("assign_task"), Some("assign_task"));
     assert_eq!(tool_name("private tool name"), None);
 }
 

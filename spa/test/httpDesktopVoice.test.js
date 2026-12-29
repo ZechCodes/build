@@ -164,6 +164,7 @@ describe("voice in the desktop app", () => {
     ["one without tools", ["voice.context.v1"], []],
     ["one that sends notices", ["voice.notices.v1"], ["build.notices"]],
     ["one that measures delay", ["voice.clock.v1"], ["build.clock"]],
+    ["one that is told of approvals", ["voice.approvals.v1"], ["build.approvals"]],
     ["one that takes both", ["voice.tools.v1", "voice.context.v1", "voice.notices.v1"], ["build.notices", "build.context"]],
   ])("sends the starting map, and takes notices and tells its time, only when the bridge offers it: %s", async (_name, capabilities, kinds) => {
     const f = await setup(opening({ capabilities, controls: 2 }));

@@ -432,6 +432,16 @@ fn setup_failure(error: ProviderError, explicit: bool) -> (ServiceState, Failure
     }
 }
 
+/// Passes on which calls wait for the user on the screen.
+async fn waiting_calls<S: VoiceSocket, F: Fn() -> bool>(
+    peer: &mut Peer<'_, S, F>,
+    input: &mut ProviderInput,
+    waiting: &[String],
+) -> Result<(), Failure> {
+    peer.check()?;
+    Ok(input.approvals(waiting).await?)
+}
+
 /// The model reads the map before it hears anything, so it is taken once and
 /// only while nothing else has been sent.
 async fn describe<S: VoiceSocket, F: Fn() -> bool>(
@@ -512,9 +522,7 @@ impl Flow {
         }
         match frame {
             ClientFrame::Input { start, pcm, at } => {
-                self.add_input(peer, input, provider, start, at, &pcm)
-                    .await?;
-                self.release_calls(peer, provider).await
+                self.add_input(peer, input, provider, start, at, &pcm).await
             }
             ClientFrame::CutAck { turn, samples } => {
                 let cut = self.cut.take().ok_or(Failure::Protocol)?;
@@ -554,6 +562,7 @@ impl Flow {
                 Ok(())
             }
             ClientFrame::EndTurn(call) => self.end_turn(peer, input, provider, &call).await,
+            ClientFrame::Approvals(waiting) => waiting_calls(peer, input, &waiting).await,
             ClientFrame::Heartbeat => {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
@@ -781,7 +790,7 @@ impl Flow {
             input.send_audio(pcm).await?;
             self.controls.input_sent();
         }
-        Ok(())
+        self.release_calls(peer, provider).await
     }
 
     async fn silence<S: VoiceSocket, F: Fn() -> bool>(

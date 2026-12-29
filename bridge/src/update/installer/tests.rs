@@ -1098,3 +1098,30 @@ fn mac_launch_binds_each_daemons_image_and_rechecks_the_install_before_stop() {
     assert!(refusal.message().contains("running bridge differs"));
     assert!(!next.join("backup-ready.json").exists());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_unstarted_legacy_attempt_leaves_probation_without_launching() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = development_fixture(dir.path(), None);
+    job.startup_digest = None;
+    let original = fs::read(&job.installed_binary).unwrap();
+    fs::create_dir_all(updates_dir(&job.home)).unwrap();
+    write_json(&job_file(dir.path()), &job).unwrap();
+    let active = active_path(&job.home);
+    write_json(&active, &job).unwrap();
+    fs::File::open(&active)
+        .unwrap()
+        .set_modified(UNIX_EPOCH)
+        .unwrap();
+    ensure_recovery(&job.home).unwrap();
+    assert!(!probation_active(&job.home));
+    assert!(dir.path().join("completed").exists());
+    let result: HelperResult =
+        serde_json::from_slice(&fs::read(result_path(&job.home)).unwrap()).unwrap();
+    assert!(!result.success && !result.rollback_pending);
+    assert_eq!(result.attempt_id, job.nonce);
+    run_helper(dir.path()).unwrap();
+    assert!(!dir.path().join("started").exists());
+    assert_eq!(fs::read(&job.installed_binary).unwrap(), original);
+}

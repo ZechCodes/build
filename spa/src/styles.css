@@ -2622,9 +2622,14 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 }
 .rail-body .thread-speaker[data-pinned]::before {
   inset-inline:calc(0px - var(--thread-rail-inset, 0px)) calc(0px - var(--thread-end-inset));
-  bottom:-4px; background:var(--chat); border-bottom:1px solid var(--line); animation:none;
+  bottom:-4px; background:var(--chat); animation:none;
 }
-.rail-head:has(+ .floating-panels + .rail-body .thread-speaker[data-pinned]) {
+/* Hosted chats keep the same divider as task chats. Only a standalone
+   rail moves its divider below the pinned speaker. */
+.rail-head:not([data-hosted-chat-head]) ~ .rail-body .thread-speaker[data-pinned]::before {
+  border-bottom:1px solid var(--line);
+}
+.rail-head:not([data-hosted-chat-head]):has(+ .floating-panels + .rail-body .thread-speaker[data-pinned]) {
   border-bottom-color:transparent; background:var(--chat);
   -webkit-backdrop-filter:none; backdrop-filter:none;
 }

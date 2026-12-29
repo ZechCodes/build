@@ -117,6 +117,9 @@ class DebugSession:
         await self.call("create_task", "muted_fixture", {"project": "Absent board", "title": MUTED})
         await self.socket.send_json({"type": "response.done", "turn": 1, "status": "completed"})
         self.record("muted_proposal_sent")
+        late = json.loads(await self.result("muted_fixture"))
+        assert late.get("status") != "filed"
+        self.record("muted_result_received")
 
     async def speak_after_input(self):
         await asyncio.wait_for(self.quiet.wait(), timeout=15)

@@ -164,9 +164,11 @@ async function optedIn(page, project) {
   }
   await page.locator(controls).getByRole("button", { name: "Mute microphone", exact: true }).click();
   await providerEvent("debuggable", 2, "gate_closed");
+  const closedGate = await logEvent("gate", (entry) => entry.session_id === debugId && entry.open === false);
   await providerEvent("debuggable", 2, "muted_proposal_sent");
-  await logEvent("gate", (entry) => entry.session_id === debugId && entry.open === false);
-  await logEvent("tool_call", (entry) => entry.session_id === debugId && entry.call > words.call + 1);
+  await assertClosedGateCall(page, closedGate, words.call + 2);
+  await providerEvent("debuggable", 2, "muted_result_received");
+  console.log("PASS the late call settled after Chromium Mute with no persisted arguments while logging stayed on");
   await page.locator(debug).uncheck();
   await page.locator(live).waitFor({ state: "detached" });
   await providerEvent("debuggable", 2, "closed");
@@ -174,6 +176,21 @@ async function optedIn(page, project) {
   assert.deepEqual(await project.titles(), [echo, dictated]);
   console.log("PASS the real Ask only filed the clicked task, the log retained its dictated title, and turning off stopped the session");
   return debugId;
+}
+
+async function assertClosedGateCall(page, gate, call) {
+  const sameCall = (entry) => entry.session_id === gate.session_id && entry.call === call;
+  await logEvent("tool_call", (entry) => sameCall(entry) && entry.name === "create_task");
+  // The exact call's result passes through the same writer queue. Check the
+  // persisted argument exclusion before a gate change or Stop can discard it.
+  await logEvent("tool_result", sameCall);
+  const { events } = await jsonLines(logPath);
+  const closedAt = events.findIndex((entry) => entry.event === "gate" && entry.session_id === gate.session_id && entry.at === gate.at);
+  const calledAt = events.findIndex((entry) => entry.event === "tool_call" && sameCall(entry));
+  const settledAt = events.findIndex((entry) => entry.event === "tool_result" && sameCall(entry));
+  assert.ok(closedAt >= 0 && calledAt > closedAt && settledAt > calledAt, "the late call crossed the writer after the closed gate");
+  assert.equal(events.some((entry) => entry.event === "tool_arguments" && sameCall(entry)), false);
+  assert.equal(await page.locator(debug).isChecked(), true, "logging stayed on while the late call settled");
 }
 
 async function unsupported(page, debugId) {

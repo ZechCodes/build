@@ -7,9 +7,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertOf } from "../alertsFixture.js";
 import { comment, event, task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+import { longChatModules, mountLongChat } from "./longChatSeed.mjs";
 
 const modules = {
-  chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", cache: "src/core/alertCache.js", panel: "src/core/alertPanel.js",
+  chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", cache: "src/core/alertCache.js",
   contexts: "src/core/deviceContexts.js",
 };
 const DEVICE = "alert-device", PROJECT = "proj-1", TASK = "task-alerts";
@@ -42,7 +43,7 @@ const task = (over = {}) => wireTask({ id: TASK, project_id: PROJECT, number: 42
   read_through: "tc-023", unread_count: 0, ...over });
 
 let session;
-beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules)] }); }, 60_000);
+beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules), Object.values(longChatModules)] }); }, 60_000);
 afterAll(() => session?.close());
 
 async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "dark", rows = timeline, snooze = false } = {}) {
@@ -454,24 +455,46 @@ const look = (page) => page.evaluate(() => {
   const { left, right, top } = panel.getBoundingClientRect();
   return {
     panel: { left, right, top }, dress: { backgroundColor, borderTopColor, boxShadow },
-    mark: edges("[data-alert-mark]"), title: textEdges("[data-alert-title]"), chevron: edges(".alert-panel-chevron"),
-    source: textEdges("[data-alert-source]"), next: edges('[data-alert-step="1"]'), go: edges("[data-alert-go]"),
+    mark: edges("[data-alert-mark]"), title: textEdges("[data-alert-title]"),
+    source: edges("[data-alert-source]"), next: edges('[data-alert-step="1"]'), go: edges("[data-alert-go]"),
     text: edges("[data-alert-text]"), field: edges("[data-alert-words]"), send: edges("[data-alert-send]"), clear: edges("[data-alert-clear]"),
   };
 });
 
-/** The panel as an agent's chat shows it, where an alert of a task says which. */
-async function openInAgentChat(page, basePath, { alerts, theme }) {
-  await open(page, basePath, { alerts, theme });
-  await page.evaluate(async ({ DEVICE, alerts }) => {
-    const { panel } = window.__layoutModules;
-    const slot = document.querySelector("[data-alert-panel]");
-    const fresh = slot.cloneNode(false);
-    slot.replaceWith(fresh);
-    panel.createAlertPanelSlot({ deviceId: DEVICE }).show(fresh, { kind: "agent", agentId: alerts[0].place.agent_id });
-  }, { DEVICE, alerts });
-  await page.locator("[data-alert-source]:not([hidden])").waitFor();
-}
+// Mount the agent rail itself. Task chat enforces [hidden] on every descendant.
+const agentPlace = { project_id: "mark-project", agent_id: "mark-agent" };
+const fromTask = (number) => alertOf({
+  source: { ...source, number }, place: { ...agentPlace, task_ids: [TASK] },
+  text: "Should the preview keep its own database?",
+});
+
+it.each([[320, true], [320, false], [375, true], [390, true]])("fits a snoozed task link after both steps at %ipx with touch %s", async (width, hasTouch) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const snooze = { until: new Date(Date.now() + 3_600_000).toISOString() };
+    const alerts = [8612, 8613, 8614].map((number, i) => ({ ...fromTask(number), created_at: at(30 - i), snooze }));
+    await mountLongChat(page, basePath, { total: 31, every: 5, alerts });
+    await page.getByText("On #8612", { exact: true }).waitFor();
+    for (const weight of [400, 600]) await page.addStyleTag({ url: `${basePath}node_modules/@fontsource/inter/${weight}.css` });
+    await page.evaluate(() => document.fonts.ready);
+    const { go, source, title, next, text } = await look(page);
+    expect(go).toBeNull();
+    expect(await page.locator("[data-alert-position]").innerText()).toBe("1 of 3");
+    expect(await page.locator("[data-alert-snooze-status]").filter({ hasText: /^Snoozed until / }).isVisible()).toBe(true);
+    expect(await page.locator("[data-alert-title]").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(Math.abs(source.middle - title.middle)).toBeLessThan(2);
+    expect(next.right).toBeLessThanOrEqual(source.left);
+    expect(source.right).toBeCloseTo(text.right, 0);
+  }, { width, height: 700, hasTouch });
+}, 60_000);
+
+it("shows neither control without a message or comment to visit", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const alert = alertOf({ kind: "update", place: agentPlace, source: { kind: "agent", agent_id: agentPlace.agent_id } });
+    await mountLongChat(page, basePath, { total: 31, every: 5, alerts: [alert] });
+    await page.locator("[data-alert-title]").waitFor();
+    expect(await look(page)).toMatchObject({ source: null, go: null });
+  }, PHONE);
+}, 60_000);
 
 describe.each(["light", "dark"])("the card's look in %s", (theme) => {
   it.each(LOOKS)("keeps one left and right edge: %s", async (name, alerts) => {
@@ -488,16 +511,17 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
     }, PHONE);
   }, 60_000);
 
-  it("puts the task's link on the title's line, and the steps clear of the edges", async () => {
+  it("replaces the jump button with the task link at the right edge", async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const alerts = pair.map((alert) => ({ ...alert, place: { ...place, agent_id: "agent-1" } }));
-      await openInAgentChat(page, basePath, { alerts, theme });
+      await mountLongChat(page, basePath, { total: 31, every: 5, alerts: [fromTask(612)] });
+      await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+      await page.getByText("On #612", { exact: true }).waitFor();
       await captureLayout(page, `alert-look-source-phone-${theme}.png`);
-      const seen = await look(page);
-      expect(Math.abs(seen.source.middle - seen.title.middle)).toBeLessThan(1.5);
-      expect(seen.source.left - seen.chevron.right).toBeLessThanOrEqual(12);
-      expect(seen.next.top - seen.panel.top).toBeGreaterThanOrEqual(6);
-      expect(seen.next.right).toBeCloseTo(seen.text.right, 0);
+      const { source, title, go, text, next } = await look(page);
+      expect(go).toBeNull();
+      expect(next).toBeNull();
+      expect(Math.abs(source.middle - title.middle)).toBeLessThan(2);
+      expect(source.right).toBeCloseTo(text.right, 0);
     }, PHONE);
   }, 60_000);
 

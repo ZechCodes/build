@@ -531,11 +531,33 @@ describe("which alerts belong here", () => {
     expect(part("words").value).toBe("Half an answer");
   });
 
-  it("names the task an agent's alert was raised on", async () => {
+  it("places the task link after the alert steps in the agent chat", async () => {
+    const original = listed("al-42");
+    const alert = { ...original, source: { ...original.source, number: 612 } };
+    await open([alert, update()]);
+    const link = part("source");
+    expect(part("steps").hidden).toBe(false);
+    expect(part("go").hidden).toBe(true);
+    expect(link.hidden).toBe(false);
+    expect(link.textContent).toBe("On #612");
+    expect(link.title).toBe(alert.title);
+    expect(link.hash).toContain(`/tasks/${alert.source.task_id}/c/${alert.source.comment_id}`);
+    expect(JSON.parse(link.dataset.landsOn)).toEqual({
+      deviceId,
+      target: { kind: "task", id: alert.source.task_id, commentId: alert.source.comment_id },
+    });
+    expect(part("steps").compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("links to the task when the alert has no comment", async () => {
     const alert = listed("al-42");
-    await open([alert], { place: { kind: "agent", agentId: alert.place.agent_id } });
-    expect(part("source").textContent).toBe(`On #${alert.source.number}`);
-    expect(part("source").getAttribute("href")).toContain(alert.source.task_id);
+    delete alert.source.comment_id;
+    await open([alert]);
+    const link = part("source");
+    expect(link.hidden).toBe(false);
+    expect(link.hash.endsWith(`/tasks/${alert.source.task_id}`)).toBe(true);
+    expect(link.dataset.landsOn || "").toBe("");
+    expect(part("go").hidden).toBe(true);
   });
 
   it("keeps another agent's and another task's alerts out", async () => {

@@ -29,7 +29,7 @@
 .alert-panel-head { flex:none; display:flex; align-items:center; gap:2px; min-height:32px; padding:6px var(--alert-side) 4px; }
 .alert-panel-fold {
   flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:7px; min-height:32px; padding:0 6px;
-  margin-inline-start:-6px; /* its mark, not its hover, stands on the card's edge */
+  margin-inline-start:-6px; margin-inline-end:auto; /* its mark, not its hover, stands on the card's edge */
   border:0; border-radius:10px; background:none; color:var(--ink); font:inherit; font-size:13px; font-weight:600; cursor:pointer;
 }
 .alert-panel-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -37,15 +37,15 @@
 .alert-panel-chevron svg { width:14px; height:14px; }
 
 .alert-panel-source {
-  flex:none; display:inline-flex; align-items:center; min-height:32px; padding:0 4px; border-radius:8px; color:var(--accent);
+  flex:none; display:inline-flex; align-items:center; min-height:32px; padding-inline-start:4px; border-radius:8px; color:var(--accent);
   font-size:13px;
 }
 .alert-panel-fold:hover, .alert-panel-source:hover { background:var(--row-hover); }
-.alert-panel-steps[hidden] + .alert-panel-go { margin-inline-start:auto; }
-.alert-panel-steps { flex:none; display:flex; align-items:center; gap:2px; margin-inline-start:auto; }
+.alert-panel-steps { flex:none; display:flex; align-items:center; gap:2px; }
 /* .mini: a release links styles.css after this sheet, and its .btn.mini padding
    would push the icon off centre (#654). */
-.alert-panel-head .btn.mini { flex:none; display:grid; place-items:center; width:30px; height:30px; padding:0; }
+.alert-panel-head .btn.mini { flex:none; place-items:center; width:30px; height:30px; padding:0; }
+.alert-panel-head .btn:not([hidden]) { display:grid; }
 .alert-panel-head .btn svg { width:16px; height:16px; }
 /* On its way to a message that is still loading: the app's small spinner. */
 .alert-panel-go[aria-busy="true"] { cursor:progress; }
@@ -187,6 +187,18 @@
 @media (max-width:360px) and (any-pointer: coarse) {
   .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-fold { gap:4px; padding-inline-end:0; font-size:12px; }
   .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-chevron { display:none; }
+}
+/* In the narrow floating chat, keep the full label and both step targets.
+   The question or update is already named in the fold button. */
+@media (max-width:400px) {
+  .alert-panel-head:has(.alert-panel-steps:not([hidden]) + .alert-panel-source:not([hidden])) {
+    & .alert-panel-fold { gap:4px; padding-inline-end:0; font-size:12px; }
+    @media (max-width:350px) {
+      & .alert-mark, & .alert-panel-chevron { display:none; }
+    }
+    & .alert-panel-position { min-width:0; }
+    & .alert-panel-source { padding:0; font-size:12px; }
+  }
 }
 /* A keyboard or a phone on its side: the answer keeps its row, the words scroll. */
 @media (max-height: 480px) { .alert-panel { max-height:50dvh; } }

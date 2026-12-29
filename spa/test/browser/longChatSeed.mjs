@@ -99,14 +99,16 @@ async function seedLongChat({ total, every, start = 1, capable = true, projectWo
   };
 }
 
+export const longChatModules = {
+  app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
+  events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", alerts: "src/core/alertCache.js",
+  source: "src/core/alertSource.js", wanted: "src/core/alertWanted.js", ...hostedLayoutModule,
+};
+
 /** `before()` runs with the modules loaded and no chat on the page yet. */
 export async function mountLongChat(page, basePath, seed, { before = async () => {} } = {}) {
   await mountLayout(page, shellHtml(), { basePath, styles: SHELL_STYLES });
-  await loadBrowserModules(page, {
-    app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
-    events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", alerts: "src/core/alertCache.js",
-    source: "src/core/alertSource.js", wanted: "src/core/alertWanted.js", ...hostedLayoutModule,
-  }, basePath);
+  await loadBrowserModules(page, longChatModules, basePath);
   await page.evaluate(standHostedLayout);
   await before();
   await page.evaluate(seedLongChat, seed);

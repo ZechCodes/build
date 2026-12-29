@@ -1991,7 +1991,15 @@ mod tests {
     #[test]
     fn the_ban_list_covers_every_harness_harness_for_constructs() {
         let constructed = harnesses_named_by_harness_for();
-        assert_eq!(constructed.len(), AgentProvider::ALL.len() + 1);
+        let provider_count = shipped_syntax_of(include_str!("../models.rs"))
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                syn::Item::Enum(item) if item.ident == PROVIDER_ENUM => Some(item.variants.len()),
+                _ => None,
+            })
+            .expect("the provider enum is defined in models.rs");
+        assert_eq!(constructed.len(), provider_count);
         let opened = sessions_opened_by_the_harness_modules();
         assert!(
             !opened.is_empty(),

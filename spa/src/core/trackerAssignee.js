@@ -15,7 +15,7 @@
 // No DOM, no app imports.
 
 import { cachedProjectPin } from "./projectRosterFeed.js";
-import { agentDisplayName, normalizedAgentName, projectAgentName } from "./agentName.js";
+import { agentDisplayName, normalizedAgentName, projectAgentName, workspaceAgentLabel } from "./agentName.js";
 import { entityIdOf } from "./entityId.js";
 import { workspaceDisplayName, workspaceRecoveryBlocked } from "./workspaceModel.js";
 import { assigneeKey } from "./trackerModel.js";
@@ -35,12 +35,6 @@ function conversationsByOwner(items) {
   }
   return rows;
 }
-
-/** What an agent is called in this project: its workspace, and its own name.
- *  An agent nobody has named has only an ordinal and a pattern, and then the
- *  workspace and the place on its strip are what tell one from another. */
-const agentLabel = (workspaceName, agent, index) =>
-  `${workspaceName} · ${agentDisplayName(agent, index + 1)}`;
 
 /**
  * Every workspace of one project, with the agents standing in it.
@@ -62,7 +56,7 @@ export function workspaceAgents(feed, projectKey) {
         takesNewAgent: !workspaceRecoveryBlocked(workspace),
         agents: (row?.agents || []).map((agent, index) => ({
           id: agent.id,
-          label: agentLabel(name, agent, index),
+          label: workspaceAgentLabel(name, agent, index + 1),
           name: agent.name || "",
           provider: agent.provider || "",
           model: agent.model || "",

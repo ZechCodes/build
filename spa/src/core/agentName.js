@@ -59,6 +59,12 @@ export function agentDisplayName(agent, fallbackOrdinal = null) {
   return ordinal ? `Agent ${ordinal}` : "Agent";
 }
 
+/** Task labels qualify a workspace agent only when the workspace adds information. */
+export function workspaceAgentLabel(workspaceName, agent, fallbackOrdinal) {
+  const name = agentDisplayName(agent, fallbackOrdinal);
+  return workspaceName === name ? name : `${workspaceName} · ${name}`;
+}
+
 /** A word's characters as a reader counts them, so an accent, a vowel sign or a
  *  joined emoji stays whole. Without Intl.Segmenter, its code points. */
 const readableCharacters = (word) => typeof Intl.Segmenter === "function"

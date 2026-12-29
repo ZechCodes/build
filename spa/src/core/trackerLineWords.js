@@ -18,7 +18,7 @@
 //
 // Pure: no DOM, no app imports.
 
-import { projectAgentName } from "./agentName.js";
+import { agentDisplayName, projectAgentName, workspaceAgentLabel } from "./agentName.js";
 import { FALLBACK_COLUMNS } from "./trackerModel.js";
 import { isProjectActor } from "./projectActor.js";
 
@@ -126,16 +126,11 @@ const shortAgentLabel = (agentId) => {
 
 /** An agent of a workspace: what the rest of the project calls it, or the
  *  four characters it wears where nothing can. */
-const capturedAgentName = (identity) => String(identity.name || "").trim() || `Agent ${identity.ordinal || 1}`;
-
 const agentName = (agentId, agentLabels, identities = {}) => {
   const identity = identities[agentId];
-  if (identity?.workspace_name) {
-    const name = capturedAgentName(identity);
-    return `${identity.workspace_name} · ${name}`;
-  }
+  if (identity?.workspace_name) return workspaceAgentLabel(identity.workspace_name, identity, 1);
   if (identity?.name) return String(identity.name).trim();
-  if (identity?.ordinal) return capturedAgentName(identity);
+  if (identity?.ordinal) return agentDisplayName(identity);
   return agentLabels[agentId] || shortAgentLabel(agentId);
 };
 

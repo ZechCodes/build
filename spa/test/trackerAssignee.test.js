@@ -79,6 +79,14 @@ describe("who this project's agents are", () => {
     });
   });
 
+  it("names a workspace agent once when it shares the workspace's name", () => {
+    const groups = workspaceAgents({
+      workspaces: [workspace("ws-1", "Alert snooze")],
+      items: [conversation("ws-1", [{ id: "agent-1", name: "Alert snooze" }])],
+    }, PROJECT_KEY);
+    expect(agentLabels(groups)["agent-1"]).toBe("Alert snooze");
+  });
+
   // Both machines mint a `proj-1`; a bare id says nothing about which.
   it("takes only the workspaces of the project it was asked about", () => {
     const otherMachine = { ...workspace("ws-9", "elsewhere"), projectKey: "dev-2|proj-1" };

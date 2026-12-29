@@ -75,6 +75,15 @@ describe("who did it", () => {
     expect(actorName({ kind: "agent", agent_id: "agent-01M2A" }, { agentLabels: LABELS })).toBe("tasks-spa · Agent 1");
   });
 
+  it("keeps a captured workspace name only when it differs from the agent name", () => {
+    const actor = { kind: "agent", agent_id: "agent-1" };
+    const label = (name) => actorName(actor, { identities: {
+      "agent-1": { name, workspace_name: "Alert snooze" },
+    } });
+    expect(label("Alert snooze")).toBe("Alert snooze");
+    expect(label("Reviewer")).toBe("Alert snooze · Reviewer");
+  });
+
   // The reported defect. A project agent is not an agent of any workspace, so
   // the feed has no label for it and it fell through to four characters of id.
   it("names the project's own agent after the project", () => {

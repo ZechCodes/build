@@ -118,6 +118,17 @@ class Cuts(Talk):
         await self.until(lambda: self.count("answered"))
         self.assertEqual(self.count("interrupted"), 0)
 
+    async def test_a_hum_just_after_the_request_changes_nothing(self):
+        for hum in ("Mm-hm.", "Okay."):
+            read = len(self.helpers.read)
+            self.replies["yourself"] = "I'm the voice of Build."
+            await self.hear("Tell me about yourself.", True)
+            await self.until(lambda: len(self.helpers.read) > read)
+            await self.hear(hum, True)
+            await self.until(lambda: self.count("answered") > self.asked)
+            self.asked += 1
+            self.assertEqual((self.count("interrupted"), len(self.helpers.read)), (0, read + 1))
+
     async def test_stop_on_screen_ends_it_and_begins_nothing(self):
         self.helpers.lasts = 3
         self.replies["yourself"] = "I'm the voice of Build."

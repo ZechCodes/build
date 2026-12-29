@@ -331,13 +331,16 @@ class PlainMode(CarryOn):
         return "" if self.voice.busy or r and r.working else text
 
     def new_words(self):
-        """What was heard. Our own words after a request that is being dealt with don't count as more of it."""
+        """What was heard. Our own words or a "mm-hm" after a request that is being dealt with don't count as more of it."""
         text, r = self.hearing.text, self.current
         more = goes_on(text, r.raw) if r and r.open and not r.stale else ""
-        if not more or self.may_answer(more) or not self.is_echo(more): return text
+        if not more or self.may_answer(more): return text
+        hum = D.ASIDE.fullmatch(more)
+        if not hum and not self.is_echo(more): return text
         if self.hearing.paused():
             r.raw = text
-            self.ignore_echo(more, r)
+            if hum: self.not_taken("aside", more)
+            else: self.ignore_echo(more, r)
         return r.raw
 
     def asked(self):

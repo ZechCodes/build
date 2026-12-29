@@ -15,9 +15,19 @@ export function connectVoiceSession({
   let closed = false;
   const current = () => !closed && !signal.aborted && authority.current();
   let audio;
+  let audioStopped = false;
+  function stopAudio() {
+    if (!audio || audioStopped) return;
+    audioStopped = true;
+    audio.stop();
+  }
   const openAudio = () => startAudio({
-    signal, onMicLevel, onPlaybackLevel, onHeard, onOpening, onFailure, stopWhenHidden,
-    onBargeIn: () => { if (current() && canPlay()) stream?.interrupt(); },
+    signal, onMicLevel, onPlaybackLevel, onHeard, onOpening, onFailure, stopWhenHidden, targetedCuts: authority.speechOnly,
+    onBargeIn: (turn) => {
+      if (!current() || !canPlay()) return;
+      if (authority.speechOnly) stream?.interrupt(turn);
+      else stream?.interrupt();
+    },
     onCapture: (pcm, generationCurrent, recorded) => {
       const allowed = () => current() && canSend() && generationCurrent();
       if (!allowed()) return null;
@@ -34,16 +44,20 @@ export function connectVoiceSession({
       requireCurrent(signal, current);
     }
     audio = openAudio();
-    const [tools, map] = await Promise.all([schema(), startingMap(), audio.ready]);
+    const optional = authority.speechOnly ? [undefined, undefined] : [schema(), startingMap()];
+    const [tools, map] = await Promise.all([...optional, audio.ready]);
     requireCurrent(signal, current);
     const opened = await authority.open({
       signal, takeover, tools, startingMap: map, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, isCurrent: current,
       onAudio: (pcm, id, span) => current() && canPlay()
         ? audio.play(pcm, id, span) : (stream?.consumed(id, false, 0) ?? false),
-      onCut: (turn) => { audio.cut(); return audio.heardPrefix(turn); },
+      onCut: (turn, all) => {
+        audio.cut(authority.speechOnly && !all ? turn : undefined);
+        return audio.heardPrefix(turn);
+      },
       onEnd: onFailure,
-    }, () => audio.stop());
-    if (!current()) { opened.close(); return; }
+    }, stopAudio);
+    if (!current()) { opened.close(); stopAudio(); return; }
     stream = opened;
   }
 
@@ -59,16 +73,16 @@ export function connectVoiceSession({
   }
 
   return {
-    ready: open(), capture,
+    ready: open().catch((error) => { stopAudio(); throw error; }), capture,
     chime: (enabled) => audio?.chime(enabled),
-    hold: (held) => stream?.setHold(held),
+    hold: (held) => authority.speechOnly ? stream?.setHold(held, audio?.renderedTurn?.()) : stream?.setHold(held),
     announce: (text) => current() && canPlay() && stream?.announce(text) === true,
     answer: (id) => current() && stream?.answer(id) === true,
     endTurn: (callId) => stream?.endTurn(callId),
     setTalking: (talking) => stream?.setTalking(talking),
     close: () => {
       closed = true;
-      audio?.stop();
+      stopAudio();
       stream?.close();
     },
   };

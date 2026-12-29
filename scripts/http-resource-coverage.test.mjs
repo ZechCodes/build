@@ -42,13 +42,14 @@ const metadataUses = {
     ["voice.services.v1","const VOICE_SERVICES_CAPABILITY = [\"voice.services.v1\"] ; export const","f3c2a977d0ef2e29bd350e6f16de8a3bd8bc8cffcb085a9251c2e6af5e24c2b4"],
     ["build.voice.v1","const VOICE_PROTOCOL = [\"build.voice.v1\"] ; const OPTIONAL_CAPABILITIES","817203ce5fb21735e41cf4e3e6a6fff33435e9f218bd55d8cf67fda3410f69fb"],
   ],
-  // #1888, #1891, #1893, #1941, #1968, #1969 and #2002: Media, control, clock, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
+  // #1888, #1891, #1893, #1941, #1968, #1969, #2002 and #2082: Media, control, clock, announcement, starting map, end-of-turn, ignored speech and notices frames are sent only on the verified Voice socket.
   "core/voiceAgent/wss.js": [
     ["input_audio_buffer.append","{ kind : [\"input_audio_buffer.append\"] , start ,","f9a9234c83e7bdcd5799ac959cb57ef98c4d0f791c6289b341c4854829c1e0e0"],
     ["playback.interrupt","{ kind : [\"playback.interrupt\"] , turn ,","bc5f6a48e0d18e3cc9c5d4b2d6cd848527dd239f75e95f7e6ef7d4fed2c21a3b"],
+    ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn ,","4eed38e43d71ac7787650a8322afa0a377d5f50956a4b39c1d9f6a0c5fa4f8c7"],
+    ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn ,","4eed38e43d71ac7787650a8322afa0a377d5f50956a4b39c1d9f6a0c5fa4f8c7"],
     ["response.output_audio.delta","receive = { [\"response.output_audio.delta\"] ( frame ,","177bd6f33127f6fcf0bc386a5a33e56609d3652990d85f3128be51d61146b0cb"],
     ["output_audio_buffer.cleared","; } , [\"output_audio_buffer.cleared\"] ( frame ,","d0389bd3030fdac17e593d9fd894b372f95fa49088998ad2addbd9b2346cfc3b"],
-    ["playback.cut_ack","{ kind : [\"playback.cut_ack\"] , turn ,","4eed38e43d71ac7787650a8322afa0a377d5f50956a4b39c1d9f6a0c5fa4f8c7"],
     ["build.resumed","; } , [\"build.resumed\"] ( frame )","c2cdb1402c11f69f2f91f09905711ab53cdbdb0b1b45af51f840553d55f1f91b"],
     ["build.speech_ignored","; } , [\"build.speech_ignored\"] ( frame )","f4218d89452022760167e39c97d3f4f27c4bef588e0db7b0326fb939900774da"],
     ["build.speech_resumed","; } , [\"build.speech_resumed\"] ( frame )","088a6f6e5b0cd71196f6d32e5faef5c59e1f9853c845cc88eae68178e201fa1d"],
@@ -59,7 +60,7 @@ const metadataUses = {
     ["build.hold","{ kind : [\"build.hold\"] , held ,","1e9287dd955b9a77fd00f61bd31e5b02d3fa5d83b13e525c5a1af74346a4f1b8"],
     ["build.answer","{ kind : [\"build.answer\"] , id }","d9f1b0631b55fd9aec5b10c5c83b673a22cfe1395cf08d7cd8941921fe625a70"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","3d306eb59b26f6881e4914b18e2e4c509eea67951c0f2a897234139fd676125d"],
-    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","3b8e3924174002bcace0ebb2aa349510ec97d9f592391576a9b5a3450ed7fea8"],
+    ["build.end_turn","{ kind : [\"build.end_turn\"] , call_id :","8fb62e533d23c02f99ee03e0f2239d25e509cf8eeeb9e883098827f82db1455d"],
     ["session.created",". kind !== [\"session.created\"] ) badFrame (","82a634dfae39353c04915c3385d13f511aba07e48eb625b12e11bb48489988d4"],
     ["build.clock","{ kind : [\"build.clock\"] , id :","76d20fe96f067b95b5081945d2b09e12171556364d4117b660c8bb236ce0c501"],
     ["build.notices","{ kind : [\"build.notices\"] } ) ;","2dff3c036171b48ad24d5b34221c7293a5cdbd9210c3b02151eb18f9bbe6b400"],
@@ -941,11 +942,11 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
-  "core/voiceAgent/browserAccess.js": ["22f1d454", "5089d35a", "78da5dcb", "9960eb42", "f98d29e1", "ef95022b", "0a008231", "37643d3e"],
+  "core/voiceAgent/browserAccess.js": ["857e6b82", "6bb8cb36", "d5106128", "c094de16", "a772310e", "becb7f80", "6260651b", "0d0b0851"],
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
-  "core/voiceAgent/descriptor.js": ["efcf8918", "385d2d2a", "aa657927", "76de0d0e", "3c6177b5", "3e0b8064", "15cb8a45", "b1feaa54"],
+  "core/voiceAgent/descriptor.js": ["27a7de0d", "3fcdbb58", "80fada4b", "d35f6aca", "f06416c8", "a73cb91b", "60f70e73", "d235b894"],
   // #2038: Always sends one exact-snapshot opinion through the existing tasks.comment resource.
   "core/voiceAgent/directVerdict.js": ["5a96aa98", "f18e5d83", "d640f5e1", "12bdad18", "4a738afc", "62160af6", "33713656", "5d8112e0"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
@@ -983,7 +984,7 @@ const sourceFingerprintParts = {
   // #1976: hears that the results of a reply were too long; no method.
   // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
   // #2043 reads the bound service registry on the current greeted session.
-  "core/voiceAgent/serviceList.js": ["5e0ae9ae", "12241676", "a71e0a68", "622ca3ed", "9708222d", "a6434673", "4f43a282", "55056cb4"],
+  "core/voiceAgent/serviceList.js": ["180afa74", "7bff5032", "835dc5f5", "8955267d", "32c1f1b8", "ae09d824", "3e8dada4", "ab2e6ab6"],
   "core/voiceAgent/toolFrames.js": ["888c5525", "18407414", "ee14f30b", "57d1bb3d", "72d89943", "0b4b2352", "60f1eb94", "93cd3675"],
   // #2040: reads one task again with literal tasks.lookup, or tasks.get on an older bridge, then moves it
   // through taskStatusMove.js: tasks.update, and tasks.close or tasks.reopen with older columns.
@@ -999,7 +1000,8 @@ const sourceFingerprintParts = {
   // #2002: says when sound was recorded; the ticket resource is unchanged.
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
   // #1939: accounts for the microphone opening wait before reporting lost samples.
-  "core/voiceAgent/wss.js": ["79574e32", "14076737", "d663fb9b", "beda6c0c", "d14b47b3", "0bd361a3", "2392a22e", "10fbd730"],
+  // #2092: waits through a stall before ending voice; the frames and the ticket resource are unchanged.
+  "core/voiceAgent/wss.js": ["87d6eb81", "232ecaf5", "d7248841", "7b8c2d17", "a2dea56e", "9962c7a9", "93595796", "a2d1ed47"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
   // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
   "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],

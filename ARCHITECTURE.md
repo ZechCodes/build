@@ -1925,6 +1925,39 @@ observes removal or a valid endpoint change. A binding store fault preserves
 unchanged bindings already known to the running bridge. A new or changed
 service becomes selectable by binding after its association is saved.
 
+Directory registrations choose `edgeinstant` or `build` explicitly. The adapter
+is part of the binding identity even when both programs use the same address.
+`voice-bindings.json` keeps the original EdgeInstant grammar. Build v1 bindings
+live in a separate private document. The bridge retires an association before
+publishing its replacement under the other adapter.
+
+Before saving Build v1 associations, the bridge marks the EdgeInstant document
+with trailing JSON whitespace. An older bridge reads the document normally and
+omits the marker when it replaces the file. A missing marker leaves downgrade
+history uncertain even if the rows match. The bridge durably clears the prior
+v1 bindings before publishing a new marker or issuing replacement bindings.
+For a v1 adapter switch, endpoint change or confirmed removal, the bridge first
+removes the marker. It publishes a fresh marker only after the retirement is
+durable. An interrupted retirement leaves the next process with uncertain history.
+If removing the marker fails, the bridge attempts to persist the retirement
+directly and withholds replacement bindings until it can verify the history.
+
+`voice/service_v1.rs` speaks the [local voice service contract](voice-service/README.md).
+It requires a bounded readiness document with major 1, the exact
+`build.voice.service.v1` subprotocol and the exact `session.updated` echo before
+the app sees `session.created`. Speech-only setup selects zero optional features.
+One five-second deadline covers readiness, upgrade and negotiation. A stalled
+offer or echo after upgrade receives a bounded WebSocket Close with code 1011.
+The app gates options per service. Older apps see a Build service as incompatible,
+including when reading a cached list. Ticket, peer and desktop frames retain the
+same Build voice protocol.
+
+The v1 microphone starts closed. A close finishes delivered input and sends
+no silence. Lost input produces a gap at the current delivered offset. Playback
+cuts name one turn, leave other turns queued, and acknowledge only a contiguous
+rendered prefix. The bridge caps the receipt at its first dropped sample.
+Hold retires all output while input still follows the mic gate.
+
 The Opening advertises Voice WSS and `voice.services.v1` only to an interactive
 owner with read and write scopes. An empty registry still advertises discovery.
 The legacy descriptor and `voice.duplex.v1` require a valid `voice.json`. A
@@ -2331,8 +2364,8 @@ are numbered only when they are sent. A mute, a cut and Hold act in the page at
 once, and the bridge hears of them when the connection goes on. No sound passes a
 waiting frame. When voice ends, the page's connection diagnostics get a
 `voice-ended` event with the reason and which limit was reached: `playback`,
-`playback_queue`, `microphone_send`, `held_time`, `held_size`, `silence` or
-`bridge`.
+`playback_queue`, `microphone_send`, `held_time`, `held_size`, `send`, `silence`,
+`bridge` or the socket's close code.
 
 **Late speech (#2002).** Voice goes on after the connection stalls, and speech
 that was held up is dropped, not heard late. `voice.clock.v1` offers this, and a

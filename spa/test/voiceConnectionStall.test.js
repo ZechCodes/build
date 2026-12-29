@@ -119,6 +119,22 @@ describe("when the speakers report nothing for a while", () => {
     f.stream.close();
   });
 
+  it("plays the next reply after only the current one was cut", async () => {
+    let stream;
+    const onCut = vi.fn(() => { stream.consumed(0, false, 480); return 480; });
+    const f = await talking({ targetedCuts: true, onCut });
+    stream = f.stream;
+    f.say(1);
+    f.say(2);
+    await f.wait(2000);
+    expect(stream.interrupt(1)).toBe(true);
+    expect(f.socket.sent).toMatchObject([{ kind: "playback.interrupt", turn: 1, samples: 480 }]);
+    await f.wait(3000);
+    expect(stream.consumed(1, true)).toBe(true);
+    expect(f.onEnd).not.toHaveBeenCalled();
+    stream.close();
+  });
+
   it("mutes and ends at once", async () => {
     const f = await talking();
     f.say(1);

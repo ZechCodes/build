@@ -2,6 +2,7 @@ import { recordConnectionDiagnostic } from "../connectionDiagnostics.js";
 import { VOICE_PROTOCOL } from "./descriptor.js";
 import { createAnnouncement } from "./announcement.js";
 import { createPageTimer } from "./pageTimer.js";
+import { createPlaybackCuts } from "./playbackCuts.js";
 import { createToolFrames, toolFrame } from "./toolFrames.js";
 
 const FRAME_BYTES = 16 * 1024;
@@ -66,7 +67,7 @@ function nextOutput(frame, cursor) {
   return pcm;
 }
 
-function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, tooSlow, controls, announcements, clock, watchPlayback }) {
+function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, tooSlow, controls, targetedCuts, announcements, clock, watchPlayback }) {
   let inputNext = 0;
   // The end of the last sound sent since the microphone opened, by the audio clock.
   let inputEnd = null;
@@ -87,6 +88,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
   const pending = [];
   const output = { block: 0, turn: 0, end: 0 };
   const announcement = createAnnouncement();
+  const turnCuts = targetedCuts ? createPlaybackCuts() : null;
   function cut(turn) {
     const fallback = rendered.turn === turn ? rendered.end : 0;
     retiredTurn = Math.max(retiredTurn, turn);
@@ -125,21 +127,41 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     return { kind: "input_audio_buffer.append", start, audio, ...time };
   }
 
-  function interrupt(send) {
-    const { turn } = output;
-    if (!controls || suppressOutput || turn <= retiredTurn) return true;
-    const samples = cut(turn);
+  function interrupt(send, turn = output.turn) {
+    if (!controls || suppressOutput || turn <= retiredTurn || turnCuts?.cutLocally(turn)) return true;
+    const samples = turnCuts ? turnCuts.count(turn, () => onCut(turn)) : cut(turn);
     return send({ kind: "playback.interrupt", turn, samples });
+  }
+
+  function acceptClear(turn, send) {
+    if (!Number.isSafeInteger(turn) || turn < 0) badFrame();
+    if (turnCuts) {
+      if (turn === 0 || turn > output.turn) badFrame();
+      if (!turnCuts.clear(turn)) return;
+      const samples = turnCuts.count(turn, () => onCut(turn));
+      send({ kind: "playback.cut_ack", turn, samples });
+      return;
+    }
+    if (turn < output.turn || turn <= serverRetiredTurn) badFrame();
+    serverRetiredTurn = turn;
+    // A local cut may have raced with the provider's request for the same turn.
+    const samples = turn === lastCut.turn ? lastCut.samples : cut(turn);
+    send({ kind: "playback.cut_ack", turn, samples });
+  }
+
+  function shouldPlay(turn, send) {
+    if (turn <= serverRetiredTurn || turnCuts?.cleared(turn)) badFrame();
+    turnCuts?.delivered(turn, output.end);
+    if (suppressOutput) retiredTurn = Math.max(retiredTurn, turn);
+    if (announcement.mustStop(turn)) interrupt(send);
+    return turn > retiredTurn && !turnCuts?.cutLocally(turn);
   }
 
   const receive = {
     "response.output_audio.delta"(frame, send) {
       const pcm = nextOutput(frame, output);
       const { block, turn, start } = frame;
-      if (turn <= serverRetiredTurn) badFrame();
-      if (suppressOutput) retiredTurn = Math.max(retiredTurn, turn);
-      if (announcement.mustStop(turn)) interrupt(send);
-      if (turn <= retiredTurn) return;
+      if (!shouldPlay(turn, send)) return;
       // Sequence the full reply even if the local playback queue is full.
       if (pending.length >= WORKLET_BLOCKS) return;
       pending.push({ block, turn, start, end: output.end });
@@ -149,13 +171,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     },
     "output_audio_buffer.cleared"(frame, send) {
       only(frame, ["turn"]);
-      const { turn } = frame;
-      if (!Number.isSafeInteger(turn) || turn < output.turn || turn <= serverRetiredTurn) badFrame();
-      serverRetiredTurn = turn;
-      // A locally cut turn still needs an acknowledgement if the provider
-      // independently requested the same cut while our control was in flight.
-      const samples = turn === lastCut.turn ? lastCut.samples : cut(turn);
-      send({ kind: "playback.cut_ack", turn, samples });
+      acceptClear(frame.turn, send);
     },
     "build.resumed"(frame) {
       only(frame, ["generation", "turn"]);
@@ -164,6 +180,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       if (!Number.isSafeInteger(turn) || turn < 0) badFrame();
       if (held || generation !== holdGeneration) return;
       retiredTurn = Math.max(retiredTurn, turn);
+      turnCuts?.resumed(retiredTurn);
       suppressOutput = false;
     },
     "build.speech_ignored"(frame) {
@@ -213,13 +230,13 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       inputAt = open ? at : null;
       return send({ kind: "build.input_gate", open, ...(clock && { at }) });
     },
-    setHold(next, send) {
+    setHold(next, send, audibleTurn) {
       if (!controls || held === next) return true;
       held = next;
       suppressOutput = true;
       holdGeneration += 1;
-      const turn = held ? output.turn : 0;
-      const samples = held ? cut(turn) : 0;
+      const turn = held ? holdTurn(audibleTurn) : 0;
+      const samples = held ? holdCut(turn) : 0;
       return send({ kind: "build.hold", held, turn, samples, generation: holdGeneration });
     },
     interrupt,
@@ -236,8 +253,9 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       if (announcement.mustStop(output.turn)) interrupt(send);
     },
     consumed(block, played, samples) {
-      const current = pending.shift();
-      if (!current || block !== current.block || typeof played !== "boolean") return finish("protocol");
+      const index = consumedIndex(block, played);
+      if (index < 0 || typeof played !== "boolean") return finish("protocol");
+      const [current] = pending.splice(index, 1);
       watchPlayback(pending.length > 0);
       const prefix = current.turn === rendered.turn ? rendered.end : 0;
       if (prefix !== current.start) return true;
@@ -246,7 +264,26 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       return true;
     },
   };
+
+  function consumedIndex(block, played) {
+    if (pending[0]?.block === block) return 0;
+    return turnCuts && played === false ? pending.findIndex((entry) => entry.block === block) : -1;
+  }
+
+  function holdTurn(audibleTurn) {
+    return turnCuts ? audibleTurn ?? 0 : output.turn;
+  }
+
+  function holdCut(turn) {
+    if (!turnCuts) return cut(turn);
+    retiredTurn = Math.max(retiredTurn, output.turn);
+    const played = onCut(turn, true);
+    return turnCuts.count(turn, () => played);
+  }
 }
+
+/** How long a socket without room may stay that way. Only a bridge with a clock waits as long. */
+const sendPatience = (clock) => clock ? STALL_MS : UNTIMED_SEND_STALL_MS;
 
 /** Everything but sound waits here, in order, while the socket has no room.
  * `offer` sends a frame, or returns null when it doesn't fit. */
@@ -303,7 +340,7 @@ export async function openVoiceWebSocket({
 
 /** Speak the voice protocol over `socket`: a WebSocket, or anything that behaves
  * as one. Resolves once the bridge has created the session. */
-export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, announcements = false, notices = false, clock, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {}, onSpeechMissed }) {
+export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = () => {}, onEnd = () => {}, controls = false, targetedCuts, announcements = false, notices = false, clock, tools, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored = () => {}, onSpeechResumed = () => {}, onSpeechMissed }) {
   const ready = Promise.withResolvers();
   let closed = false;
   let stream;
@@ -339,13 +376,13 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   }
 
   const tooSlow = (limit) => finish("slow_peer", { limit });
-  const sendPatience = clock ? STALL_MS : UNTIMED_SEND_STALL_MS;
+  const patience = sendPatience(clock);
   const playbackTimer = createPageTimer(STALL_MS, () => tooSlow("playback"));
   const watchPlayback = (pending) => {
     if (pending) playbackTimer.restart();
     else playbackTimer.stop();
   };
-  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, tooSlow, controls, announcements, clock, watchPlayback });
+  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, tooSlow, controls, targetedCuts, announcements, clock, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
   const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live });
   const abort = () => finish("scope_ended");
@@ -370,14 +407,14 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
       const bytes = encode(body);
       return fits(bytes, SEND_BYTES) ? write(bytes) : null;
     },
-    patience: sendPatience,
+    patience,
     tooSlow,
   });
   const dropWhileBlocked = (bytes) => {
     sendWatchdog ??= setTimeout(() => {
       sendWatchdog = undefined;
       if (!fits(bytes, MEDIA_SEND_BYTES)) tooSlow("microphone_send");
-    }, sendPatience);
+    }, patience);
     return DROPPED_MEDIA;
   };
   const sendMedia = (body) => {
@@ -400,8 +437,8 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     sendAudio: (pcm, current = () => true, recorded) => !closed && state.sendAudio(pcm, send, current, recorded),
     consumed: (block, played, samples) => !closed && state.consumed(block, played, samples),
     setInputGate: (open, wait = 0) => !closed && state.setInputGate(open, wait, send),
-    setHold: (held) => !closed && state.setHold(held, send),
-    interrupt: () => !closed && state.interrupt(send),
+    setHold: (held, turn) => !closed && state.setHold(held, send, turn),
+    interrupt: (turn) => !closed && state.interrupt(send, turn),
     announce: (text) => !closed && state.announce(text, send),
     answer: (id) => !closed && state.answer(id, send),
     // A bridge without notices ends voice on this frame.

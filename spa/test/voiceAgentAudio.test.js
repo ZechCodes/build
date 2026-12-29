@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startVoiceAudio } from "../src/core/voiceAgent/audio.js";
+import { createPlaybackClock } from "../src/core/voiceAgent/audioClock.js";
 import { createVoiceRecorder } from "../src/core/voiceRecorder.js";
 
 class FakeContext extends EventTarget {
@@ -51,6 +52,11 @@ function captured({ capturedAt = 1, byte = 9, generation = 1, level = 0.1 } = {}
   new Uint8Array(buffer)[0] = byte;
   captureNode().send({ kind: "capture", buffer, capturedAt, generation, level });
   return buffer;
+}
+
+function gateCrossings() {
+  const positions = ["closed", "reopened", "stopped", "restarted"];
+  return positions.flatMap((muted) => positions.map((oldPress) => ({ muted, oldPress })));
 }
 
 beforeEach(() => {
@@ -117,6 +123,37 @@ it("closes the renderer capture gate synchronously and ignores worklet messages 
   captured({ generation: 3 });
   expect(onCapture).toHaveBeenCalledTimes(2);
 });
+
+it.each(gateCrossings())("drops muted audio at $muted and old-press audio at $oldPress", async ({ muted, oldPress }) => {
+  const sent = [];
+  const onCapture = (pcm, current) => { if (current()) sent.push(pcm[0]); return true; };
+  await start({ onCapture }).ready;
+  audio.setCapture(true);
+  captured({ byte: 11 });
+  const firstNode = captureNode();
+  audio.setCapture(false);
+  function deliver(phase) {
+    if (muted === phase) sendMarker(firstNode, 2, 72);
+    if (oldPress === phase) sendMarker(firstNode, 1, 73);
+  }
+  deliver("closed");
+  audio.setCapture(true);
+  deliver("reopened");
+  captured({ byte: 12, generation: 3 });
+  audio.stop();
+  deliver("stopped");
+  await start({ onCapture }).ready;
+  audio.setCapture(true);
+  deliver("restarted");
+  captured({ byte: 13 });
+  expect(sent).toEqual([11, 12, 13]);
+});
+
+function sendMarker(node, generation, marker) {
+  const bytes = new Uint8Array(1920);
+  bytes.fill(marker);
+  node.send({ kind: "capture", buffer: bytes.buffer, capturedAt: 1, generation, level: 0.1 });
+}
 
 it("keeps one microphone source and silences its track whenever capture is closed", async () => {
   track.enabled = true;
@@ -269,6 +306,59 @@ it("stops the hardware-clock prefix at a missing block even if later audio reach
   audio.cut();
   expect(audio.playedSamples(2)).toBe(960);
   expect(audio.heardPrefix(1)).toBe(960);
+});
+
+it("cuts only the named Build turn and keeps later worklet credits and render spans", async () => {
+  const onConsumed = vi.fn();
+  await start({ targetedCuts: true, onConsumed }).ready;
+  const pcm = new Uint8Array(1920);
+  expect(audio.play(pcm, 0, { turn: 1, start: 0 })).toBe(true);
+  expect(audio.play(pcm, 1, { turn: 2, start: 0 })).toBe(true);
+  audio.cut(1);
+  expect(playbackNode().port.postMessage).toHaveBeenLastCalledWith({ kind: "cut_turn", generation: 0, turn: 1 });
+  expect(onConsumed.mock.calls).toEqual([[0, false, 0]]);
+  FakeContext.instance.getOutputTimestamp = () => ({ contextTime: 1, performanceTime: performance.now() });
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.08, spans: [
+    { id: 0, startFrame: 20_160, endFrame: 21_120, phase: 0, complete: true },
+    { id: 1, startFrame: 21_120, endFrame: 22_080, phase: 0, complete: true },
+  ] });
+  expect(onConsumed.mock.calls).toEqual([[0, false, 0], [1, true, 960]]);
+  expect(audio.heardPrefix(1)).toBe(0);
+  expect(audio.heardPrefix(2)).toBe(960);
+});
+
+it("keeps the newer turn's contiguous prefix after a late older cut and block history eviction", () => {
+  const context = new FakeContext();
+  context.currentTime = 2;
+  context.getOutputTimestamp = () => ({ contextTime: 2, performanceTime: performance.now() });
+  const clock = createPlaybackClock(context);
+  clock.add(0, 960, { turn: 1, start: 0 });
+  clock.render({ id: 0, startFrame: 0, endFrame: 960, phase: 0 });
+  expect(clock.prefix(1)).toBe(960);
+  for (let block = 0; block < 30; block += 1) {
+    const id = block + 1;
+    clock.add(id, 960, { turn: 2, start: block * 960 });
+    clock.render({ id, startFrame: id * 960, endFrame: (id + 1) * 960, phase: 0 });
+  }
+  expect(clock.prefix(2)).toBe(28_800);
+  clock.freeze(1);
+  expect(clock.prefix(1)).toBe(960);
+  expect(clock.prefix(2)).toBe(28_800);
+});
+
+it("remembers the last rendered turn if Hold immediately follows a targeted cut", async () => {
+  await start({ targetedCuts: true }).ready;
+  const pcm = new Uint8Array(1920);
+  audio.play(pcm, 0, { turn: 1, start: 0 });
+  playbackNode().send({ kind: "rendered", generation: 0, level: 0.12, spans: [
+    { id: 0, startFrame: 23_040, endFrame: 23_520, phase: 0, complete: false },
+  ] });
+  expect(audio.renderedTurn()).toBe(1);
+  audio.cut(1);
+  audio.play(pcm, 1, { turn: 2, start: 0 });
+  expect(audio.renderedTurn()).toBe(1);
+  audio.cut();
+  expect(audio.renderedTurn()).toBeNull();
 });
 
 it("stops a track granted after an abandoned request and releases the lease for the next gesture", async () => {

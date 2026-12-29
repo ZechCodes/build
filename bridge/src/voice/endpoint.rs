@@ -1,7 +1,7 @@
 //! Where this machine's voice model listens: a loopback port, or a Unix socket
 //! only the bridge's own account can reach.
 
-use hyper::{client::conn::http1, header, Request, StatusCode};
+use hyper::{body::Incoming, client::conn::http1, header, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use std::fs::Metadata;
 use std::io::ErrorKind;
@@ -17,7 +17,11 @@ use tokio::time::timeout;
 
 use crate::api::v1::voice_services::ServiceState;
 
-use super::edgeinstant::ProviderError;
+use super::{
+    config::Adapter,
+    edgeinstant::ProviderError,
+    service_v1::{bounded_json_body, is_json, offers, v1_unavailable},
+};
 
 const REFUSED: &str =
     "Voice model refused: its socket failed the privacy checks. See the voice guide.";
@@ -73,10 +77,16 @@ impl Endpoint {
     }
 
     pub(super) async fn readiness(&self) -> Probe {
-        match ready_status(self).await {
-            Ok(StatusCode::OK) => Probe::Ready,
-            Ok(StatusCode::SERVICE_UNAVAILABLE) => Probe::Starting,
-            Err(Closed::Refused) => Probe::Unsafe,
+        self.readiness_for(Adapter::Edgeinstant).await
+    }
+
+    pub(super) async fn readiness_for(&self, adapter: Adapter) -> Probe {
+        match probe(self, adapter).await {
+            Ok(()) => Probe::Ready,
+            Err(ProviderError::Unsafe) => Probe::Unsafe,
+            Err(ProviderError::NotReady) => Probe::Starting,
+            Err(ProviderError::Busy) => Probe::Busy,
+            Err(ProviderError::Protocol) => Probe::Incompatible,
             _ => Probe::NotRunning,
         }
     }
@@ -90,6 +100,8 @@ pub(super) enum Probe {
     Starting,
     NotRunning,
     Unsafe,
+    Busy,
+    Incompatible,
 }
 
 impl Default for Readiness {
@@ -105,6 +117,7 @@ impl Readiness {
     pub(super) async fn check(
         &self,
         endpoint: &Endpoint,
+        adapter: Adapter,
         is_live: impl Fn() -> bool,
     ) -> Result<Probe, ProviderError> {
         let _probe = self
@@ -115,9 +128,11 @@ impl Readiness {
         if !is_live() {
             return Err(ProviderError::Closed);
         }
-        Ok(timeout(Duration::from_secs(1), endpoint.readiness())
-            .await
-            .unwrap_or(Probe::NotRunning))
+        Ok(
+            timeout(Duration::from_secs(1), endpoint.readiness_for(adapter))
+                .await
+                .unwrap_or(Probe::NotRunning),
+        )
     }
 }
 
@@ -128,6 +143,8 @@ impl Probe {
             Self::Starting => ServiceState::Starting,
             Self::NotRunning => ServiceState::NotRunning,
             Self::Unsafe => ServiceState::Unsafe,
+            Self::Busy => ServiceState::Busy,
+            Self::Incompatible => ServiceState::Incompatible,
         }
     }
 
@@ -137,38 +154,82 @@ impl Probe {
             Self::Starting => Err(ProviderError::NotReady),
             Self::NotRunning => Err(ProviderError::Unavailable),
             Self::Unsafe => Err(ProviderError::Unsafe),
+            Self::Busy => Err(ProviderError::Busy),
+            Self::Incompatible => Err(ProviderError::Protocol),
         }
     }
 }
 
-async fn ready_status(endpoint: &Endpoint) -> Result<StatusCode, Closed> {
-    let stream: Box<dyn ProviderStream> = match endpoint {
-        Endpoint::Port(port) => Box::new(
-            TcpStream::connect(SocketAddrV4::new(Ipv4Addr::LOCALHOST, *port))
-                .await
-                .map_err(|_| Closed::Unreachable)?,
-        ),
-        Endpoint::Socket(path) => Box::new(open_private(path).await?),
-    };
+async fn probe(endpoint: &Endpoint, adapter: Adapter) -> Result<(), ProviderError> {
+    let stream = endpoint.open().await?;
     let request = Request::get("/readyz")
         .header(header::HOST, endpoint.authority())
         .header(header::CONNECTION, "close")
         .body(String::new())
-        .map_err(|_| Closed::Unreachable)?;
-    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+        .map_err(|_| ProviderError::Unavailable)?;
+    let mut builder = http1::Builder::new();
+    if adapter == Adapter::Build {
+        builder.max_headers(32).max_buf_size(16 * 1024);
+    }
+    let (mut sender, connection) = builder
+        .handshake(TokioIo::new(stream))
         .await
-        .map_err(|_| Closed::Unreachable)?;
-    // Read the status only, then drop this connection and any unread body.
-    let response = sender.send_request(request);
-    tokio::pin!(connection, response);
-    let response = tokio::select! {
-        biased;
-        result = &mut response => result,
-        _ = &mut connection => response.await,
+        .map_err(|_| ProviderError::Unavailable)?;
+    let exchange = async {
+        let reply = sender.send_request(request).await.map_err(|error| {
+            if adapter == Adapter::Build && error.is_parse() {
+                ProviderError::Protocol
+            } else {
+                ProviderError::Unavailable
+            }
+        })?;
+        match adapter {
+            Adapter::Edgeinstant => match reply.status() {
+                StatusCode::OK => Ok(()),
+                StatusCode::SERVICE_UNAVAILABLE => Err(ProviderError::NotReady),
+                _ => Err(ProviderError::Unavailable),
+            },
+            Adapter::Build => build_ready(reply).await,
+        }
     };
-    response
-        .map(|reply| reply.status())
-        .map_err(|_| Closed::Unreachable)
+    tokio::pin!(connection, exchange);
+    tokio::select! {
+        biased;
+        result = &mut exchange => result,
+        _ = &mut connection => exchange.await,
+    }
+}
+
+async fn build_ready(response: Response<Incoming>) -> Result<(), ProviderError> {
+    let status = response.status();
+    if !matches!(status, StatusCode::OK | StatusCode::SERVICE_UNAVAILABLE) || !is_json(&response) {
+        return Err(ProviderError::Protocol);
+    }
+    let value = bounded_json_body(response.into_body()).await?;
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        return Err(v1_unavailable(&value));
+    }
+    let versions = value["versions"]
+        .as_array()
+        .ok_or(ProviderError::Protocol)?;
+    if versions.len() > 64 {
+        return Err(ProviderError::Protocol);
+    }
+    let mut majors = std::collections::BTreeSet::new();
+    for version in versions {
+        let major = version
+            .as_u64()
+            .filter(|major| (1..=(1 << 53) - 1).contains(major))
+            .ok_or(ProviderError::Protocol)?;
+        if !majors.insert(major) {
+            return Err(ProviderError::Protocol);
+        }
+    }
+    if majors.contains(&1) && offers(&value["features"]) {
+        Ok(())
+    } else {
+        Err(ProviderError::Protocol)
+    }
 }
 
 /// Why a socket was not used. Only a refusal is worth a line in the log.

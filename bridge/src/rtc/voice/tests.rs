@@ -702,6 +702,37 @@ async fn two_peer_models_keep_independent_flags_and_share_one_slot() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_peer_proof_cannot_follow_an_adapter_swap_at_the_same_endpoint() {
+    let bridge = Bridge::registry();
+    let (port, mut providers) = synthetic_provider_sequence(Default::default()).await;
+    bridge.register("desk", port);
+    let mut talker = bridge.talker("s-adapter-change").await;
+    let inventory = talker.peer.app.call("voice.services.list", json!({})).await;
+    let earlier = &inventory["result"]["services"][0];
+    let attempt = fresh_token();
+    let challenge = talker.challenged(&attempt).await;
+    let mut proof = talker.proof(&challenge);
+    choose(&mut proof, earlier);
+
+    write_registration(
+        &bridge.state.path().join("voice.d/desk.json"),
+        json!({"version":1,"name":"Test voice","adapter":"build","port":port}),
+    );
+    talker.voice.send_payload(proof).await;
+    assert_eq!(
+        talker.heard().await,
+        json!({
+            "domain":"voice_end_v1","attempt":attempt,"code":"destination_changed"
+        })
+    );
+    assert!(providers.try_recv().is_err());
+    let inventory = talker.peer.app.call("voice.services.list", json!({})).await;
+    let replacement = &inventory["result"]["services"][0];
+    assert_eq!(replacement["adapter"], "build");
+    assert_ne!(replacement["binding"], earlier["binding"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_new_peer_greeting_cannot_retarget_a_pending_legacy_proof() {
     let bridge = Bridge::registry();
     let (port, mut providers) = synthetic_provider_sequence(Default::default()).await;

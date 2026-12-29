@@ -4,7 +4,8 @@ import { beforeEach, expect, it, vi } from "vitest";
 import contract from "../../fixtures/api/voice/services.json";
 import { App } from "../src/appState.js";
 import { voiceOpeningSupport, voicePeerSupport } from "../src/core/voiceAgent/descriptor.js";
-import { readVoiceServices, refreshVoiceServices, voiceServicesSnapshot } from "../src/core/voiceAgent/serviceList.js";
+import { readVoiceServices, refreshVoiceServices, voiceServicesAddress, voiceServicesSnapshot } from "../src/core/voiceAgent/serviceList.js";
+import { mergeCachedRecordsTogether, readCached } from "../src/core/localCache.js";
 
 import { readVoiceSettings, saveVoiceSettings } from "../src/core/voiceAgent/settings.js";
 
@@ -73,7 +74,38 @@ it("never probes a legacy bridge and an unknown service adapter is displayed as 
   const row = voiceServicesSnapshot(unfamiliar, result.bridge_epoch).services[0];
   expect(row.state).toBe("incompatible");
   expect(row).not.toHaveProperty("address");
+  const retiredLegacy = { ...result, services: result.services.filter(({ id }) => id === "legacy")
+    .map((service) => ({ ...service, adapter: "build" })) };
+  expect(voiceServicesSnapshot(retiredLegacy, result.bridge_epoch).services[0].state).toBe("incompatible");
   expect(voiceServicesSnapshot(result, "different-process")).toBeNull();
+});
+
+it("keeps Build unavailable to older tabs and recovers an older tab's refresh at the same revision", async () => {
+  const owner = account();
+  const address = voiceServicesAddress(owner.id, device);
+  const [first, ...legacy] = result.services;
+  const registered = { ...result, services: [{ ...first, adapter: "build" }, ...legacy] };
+  greet(vi.fn().mockResolvedValue(registered));
+
+  expect(voiceServicesSnapshot(registered, registered.bridge_epoch).services[0])
+    .toMatchObject({ adapter: "build", state: first.state });
+  await refreshVoiceServices(owner, device, true);
+  const latest = await readVoiceServices(owner, device);
+  expect(latest.services[0]).toMatchObject({ adapter: "build", state: first.state });
+  // Older Build uses this record verbatim for Start. Its list parser treats
+  // any adapter other than EdgeInstant as incompatible and removes adapter.
+  const oldSnapshot = (await readCached(address)).value;
+  expect(oldSnapshot.services[0]).toMatchObject({ state: "incompatible" });
+  const oldRow = ({ id, name, binding, transport_kind, checked_at }, state) => ({ id, name, binding, transport_kind, checked_at, state });
+  const oldServices = registered.services.map((row) => oldRow(row, row.adapter === "edgeinstant" ? row.state : "incompatible"));
+  await mergeCachedRecordsTogether([address], () => [{ ...oldSnapshot, services: oldServices }]);
+  const overwritten = await readVoiceServices(owner, device);
+  expect(overwritten.services[0].state).toBe("incompatible");
+  expect(overwritten.services.slice(1)).toMatchObject(legacy.map(({ id, state }) => ({ id, state })));
+  expect(overwritten.revision).toBe(latest.revision);
+
+  await refreshVoiceServices(owner, device, true);
+  expect(await readVoiceServices(owner, device)).toEqual(latest);
 });
 
 it("retains the inventory but offers only the legacy path on older desktop IPC", async () => {

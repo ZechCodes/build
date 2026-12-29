@@ -468,12 +468,14 @@ const fromTask = (number) => alertOf({
   text: "Should the preview keep its own database?",
 });
 
-it("fits a snoozed task link after both steps at 320px in the agent chat", async () => {
+it.each([true, false])("fits a snoozed task link after both steps at 320px with touch %s", async (hasTouch) => {
   await session.withPage(async ({ page, basePath }) => {
     const snooze = { until: new Date(Date.now() + 3_600_000).toISOString() };
     const alerts = [8612, 8613, 8614].map((number, i) => ({ ...fromTask(number), created_at: at(30 - i), snooze }));
     await mountLongChat(page, basePath, { total: 31, every: 5, alerts });
     await page.getByText("On #8612", { exact: true }).waitFor();
+    for (const weight of [400, 600]) await page.addStyleTag({ url: `${basePath}node_modules/@fontsource/inter/${weight}.css` });
+    await page.evaluate(() => document.fonts.ready);
     const { go, source, title, next, text } = await look(page);
     expect(go).toBeNull();
     expect(await page.locator("[data-alert-position]").innerText()).toBe("1 of 3");
@@ -482,7 +484,7 @@ it("fits a snoozed task link after both steps at 320px in the agent chat", async
     expect(Math.abs(source.middle - title.middle)).toBeLessThan(2);
     expect(next.right).toBeLessThanOrEqual(source.left);
     expect(source.right).toBeCloseTo(text.right, 0);
-  }, { width: 320, height: 700, hasTouch: true });
+  }, { width: 320, height: 700, hasTouch });
 }, 60_000);
 
 it("shows neither control without a message or comment to visit", async () => {

@@ -187,11 +187,16 @@
 @media (max-width:360px) and (any-pointer: coarse) {
   .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-fold { gap:4px; padding-inline-end:0; font-size:12px; }
   .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-chevron { display:none; }
-  /* Keep both 44px touch targets when the task number shares this row. */
-  .alert-panel:has(.alert-panel-steps:not([hidden]) + .alert-panel-source:not([hidden])) :is(.alert-panel-head, .alert-card) { --alert-side:6px; }
-  .alert-panel-steps:has(+ .alert-panel-source:not([hidden])) { gap:1px; }
-  .alert-panel-steps:has(+ .alert-panel-source:not([hidden])) .alert-panel-position { min-width:0; }
-  .alert-panel-steps:not([hidden]) + .alert-panel-source { padding:0; font-size:12px; }
+}
+/* In the narrow floating chat, keep the full label and both step targets.
+   The question or update is already named in the fold button. */
+@media (max-width:360px) {
+  .alert-panel-head:has(.alert-panel-steps:not([hidden]) + .alert-panel-source:not([hidden])) {
+    & .alert-mark, & .alert-panel-chevron { display:none; }
+    & .alert-panel-fold { padding-inline-end:0; font-size:12px; }
+    & .alert-panel-position { min-width:0; }
+    & .alert-panel-source { padding:0; font-size:12px; }
+  }
 }
 /* A keyboard or a phone on its side: the answer keeps its row, the words scroll. */
 @media (max-height: 480px) { .alert-panel { max-height:50dvh; } }

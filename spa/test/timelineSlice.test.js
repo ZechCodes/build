@@ -310,6 +310,18 @@ describe("the markup a slice builds", () => {
     expect(reads.count).toBe(TIMELINE_SLICE_SIZE);
   });
 
+  it("reads sent and received bodies once each for folding, Copy and markup", () => {
+    const { reads, counting } = counted();
+    const other = { id: "helper", owner: { kind: "project", id: "project", name: "Build" } };
+    const sent = said(1), received = said(2, "user");
+    sent.data.sent_to = other;
+    received.data.from_agent = other;
+    const built = paint([sent, received].map(item => counting(item, "body")), createTimelineSlice());
+    expect(reads.count).toBe(0);
+    built.entries.forEach(entry => entry.html);
+    expect(reads.count).toBe(2);
+  });
+
   it("builds only the newest five rows of a closed tail and all its rows when opened", () => {
     const { reads, counting } = counted();
     const items = [said(1), ...Array.from({ length: 40 }, (_, index) => counting(call(index + 2), "links"))];

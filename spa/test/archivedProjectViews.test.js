@@ -109,8 +109,9 @@ async function mountProject() {
 }
 async function mountTask(review = false) {
   if (review) {
-    const saved = { ...reviewFixture.result.review, task_id: taskId, snapshots: [{ id: "snapshot", number: 1, directories: [] }] };
-    await rememberReviewSupport(deviceId, { reviews: { get: true, comments: true, pullRequests: true, complete: true, close: true, refresh: true } });
+    const saved = { ...reviewFixture.result.review, task_id: taskId };
+    await rememberReviewSupport(deviceId, { reviews: { get: true, comments: true, pullRequests: true, reject: true,
+      diff: true, commits: true, merge: true, close: true, refresh: true } });
     await writeReviewRecord(scope, saved, 1);
   }
   App.route = { name: "trackerTask", ...scope };
@@ -157,7 +158,7 @@ it("archived project settings lock a workspace's Done and Reclaim", async () => 
   expect(document.querySelector(".project-workspaces [data-project-archived]").textContent).toContain("is archived");
 });
 
-it("archived task and review views disable mutations", async () => {
+it("archived tasks disable mutations", async () => {
   await mountTask();
   await vi.waitFor(() => expect(document.querySelector("[data-task-status-chip]")?.disabled).toBe(true));
   const info = openTaskInfo(document.body);
@@ -167,15 +168,52 @@ it("archived task and review views disable mutations", async () => {
   expect(document.querySelector("[data-task-assign]").disabled).toBe(true);
   expect(document.querySelector("#task-comment").disabled).toBe(true);
   expect(callRpc.mock.calls.some(([method]) => method === "tasks.close")).toBe(false);
-  App.viewDispose(); App.viewDispose = null;
+});
+
+it("locks archived review actions while leaving the three reading tabs available", async () => {
   await mountTask(true);
   await vi.waitFor(() => expect(document.querySelector("[data-review-verdict=approve]")?.disabled).toBe(true));
-  expect(document.querySelector("[data-review-summary]").disabled).toBe(true);
-  expect(document.querySelector("[data-review-close] button").disabled).toBe(true);
-  expect(document.querySelector("[data-review-repair]").disabled).toBe(true);
-  expect(document.querySelector("[data-review-comment-batch]").disabled).toBe(true);
-  expect(document.querySelector("[data-review-view=files]").disabled).toBe(false);
+  for (const selector of [
+    "[data-review-reviewer]", "[data-review-verdict=request_changes]", "[data-review-verdict=reject]",
+    "[data-review-summary]", "[data-review-comment-batch]", "[data-review-close-description]", "[data-review-close] button",
+    "[data-review-repair]", "[data-pr-merge-submit]", "[data-review-open-feedback]", "[data-review-open-drafts]",
+  ]) {
+    expect(document.querySelector(selector)?.disabled, selector).toBe(true);
+  }
+  for (const tab of ["comments", "commits", "changes"]) {
+    expect(document.querySelector(`[data-review-view=${tab}]`)?.disabled, tab).toBe(false);
+  }
+  document.querySelector("[data-review-open-feedback]").click();
+  expect(document.querySelector(".task-review-dialog")).toBeNull();
 });
+
+it("locks line comments and replies added after an archived review opens", async () => {
+  await mountTask(true);
+  const content = document.querySelector("[data-review-content]");
+  content.insertAdjacentHTML("beforeend", '<button data-review-comment></button><button data-review-file-comment></button><button data-review-inline-reply></button>');
+  const buttons = [...content.querySelectorAll("[data-review-comment], [data-review-file-comment], [data-review-inline-reply]")];
+  await vi.waitFor(() => expect(buttons.map(button => button.disabled)).toEqual([true, true, true]));
+  await cacheProject({ ...project, archived_at: null });
+  await vi.waitFor(() => expect(buttons.map(button => button.disabled)).toEqual([false, false, false]));
+});
+
+it("returns an open review dialog to the page lock on archive and allows review after restore", async () => {
+  await cacheProject({ ...project, archived_at: null });
+  await mountTask(true);
+  const open = document.querySelector("[data-review-open-feedback]");
+  const approve = document.querySelector("[data-review-verdict=approve]");
+  await vi.waitFor(() => expect(approve.disabled).toBe(false));
+  open.click();
+  expect(approve.closest(".task-review-dialog")).not.toBeNull();
+  await cacheProject(project);
+  await vi.waitFor(() => expect(approve.disabled).toBe(true));
+  expect(approve.closest("[data-review-decision]")).not.toBeNull();
+  expect(open.disabled).toBe(true);
+  await cacheProject({ ...project, archived_at: null });
+  await vi.waitFor(() => expect(approve.disabled).toBe(false));
+  expect(open.disabled).toBe(false);
+});
+
 // #1661: the conversation host stands apart from the page and may hold another
 // project's conversation. Its lock is its own owner's (core/shell.js), so an
 // archived page leaves it alone.

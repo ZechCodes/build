@@ -138,7 +138,10 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
     async def test_unfinalized_release_partial_has_no_diagnostic_text(self):
         await self.check_pre_mute_reply(final_before_release=False, final_in_flush=False)
 
-    async def check_pre_mute_reply(self, *, final_before_release, final_in_flush=True):
+    async def test_pending_input_gap_preserves_the_active_clean_request(self):
+        await self.check_pre_mute_reply(final_before_release=True, gap_after_response=True)
+
+    async def check_pre_mute_reply(self, *, final_before_release, final_in_flush=True, gap_after_response=False):
         released = asyncio.Event()
 
         class AfterMute(Script):
@@ -163,6 +166,8 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
         if final_before_release:
             self.assertEqual((await receive(ws))["type"], "response.created")
+        if gap_after_response:
+            await send(ws, "input.gap", at=960)
         await send(ws, "input.gate", open=False)
         if not final_before_release:
             self.assertEqual((await receive(ws))["type"], "response.created")

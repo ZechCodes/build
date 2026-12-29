@@ -1,3 +1,4 @@
+import { recordConnectionDiagnostic } from "../connectionDiagnostics.js";
 import { VOICE_PROTOCOL } from "./descriptor.js";
 import { createAnnouncement } from "./announcement.js";
 import { createPageTimer } from "./pageTimer.js";
@@ -11,9 +12,13 @@ const SAMPLE_RATE = 24_000;
 const BLOCK_SECONDS = BLOCK_SAMPLES / SAMPLE_RATE;
 // Match the audio graph’s 440 ms playback queue.
 const WORKLET_BLOCKS = 11;
-const PLAYBACK_STALL_MS = 1000;
+// How long the speakers or the connection may stand still on a busy computer.
 // A bridge that measures how late sound comes waits as long for this end (`LONGEST_STALL`).
-const SEND_STALL_MS = { untimed: 1000, timed: 8000 };
+const STALL_MS = 8000;
+const UNTIMED_SEND_STALL_MS = 1000;
+// What the page keeps to send once a stalled connection goes on.
+const HELD_BYTES = 64 * 1024;
+const RETRY_MS = 50;
 // Without a clock the page can't tell the bridge that sound is missing, so the
 // model would take two halves for one sentence.
 const LONGEST_UNTOLD_GAP_MS = 1500;
@@ -61,7 +66,7 @@ function nextOutput(frame, cursor) {
   return pcm;
 }
 
-function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, controls, announcements, clock, watchPlayback }) {
+function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, tooSlow, controls, announcements, clock, watchPlayback }) {
   let inputNext = 0;
   // The end of the last sound sent since the microphone opened, by the audio clock.
   let inputEnd = null;
@@ -140,7 +145,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
       pending.push({ block, turn, start, end: output.end });
       if (pending.length === 1) watchPlayback(true);
       const accepted = controls ? onAudio(pcm, block, { turn, start }) : onAudio(pcm, block);
-      if (accepted !== true) finish("slow_peer");
+      if (accepted !== true) tooSlow("playback_queue");
     },
     "output_audio_buffer.cleared"(frame, send) {
       only(frame, ["turn"]);
@@ -179,7 +184,7 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
     },
     error(frame) {
       only(frame, ["code"]);
-      finish(failures.has(frame.code) ? frame.code : "protocol");
+      finish(failures.has(frame.code) ? frame.code : "protocol", { limit: "bridge" });
     },
   };
   return {
@@ -243,6 +248,47 @@ function wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed,
   };
 }
 
+/** Everything but sound waits here, in order, while the socket has no room.
+ * `offer` sends a frame, or returns null when it doesn't fit. */
+function createHeldFrames({ offer, patience, tooSlow }) {
+  const frames = [];
+  let bytes = 0;
+  let retry;
+  const timer = createPageTimer(patience, () => tooSlow("held_time"));
+
+  function clear() {
+    frames.length = 0;
+    bytes = 0;
+    clearTimeout(retry);
+    timer.stop();
+  }
+
+  function flush() {
+    while (frames.length && offer(frames[0]) === true) frames.shift();
+    if (!frames.length) return clear();
+    clearTimeout(retry);
+    retry = setTimeout(flush, RETRY_MS);
+  }
+
+  function hold(body) {
+    bytes += encoder.encode(JSON.stringify(body)).byteLength;
+    if (bytes > HELD_BYTES) return tooSlow("held_size");
+    if (!frames.length) {
+      timer.restart();
+      retry = setTimeout(flush, RETRY_MS);
+    }
+    frames.push(body);
+    return true;
+  }
+
+  return {
+    clear,
+    flush,
+    waiting: () => frames.length > 0,
+    send: (body) => (frames.length ? null : offer(body)) ?? hold(body),
+  };
+}
+
 export async function openVoiceWebSocket({
   url, issueTicket, createWebSocket, signal, isCurrent, ...session
 }) {
@@ -268,13 +314,15 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
   let sendWatchdog;
   socket.binaryType = "arraybuffer";
 
-  function finish(code, notify = true) {
+  /** `limit` names what ended voice, for the diagnostics. */
+  function finish(code, { notify = true, limit } = {}) {
     if (closed) return false;
     closed = true;
     toolState.close();
     clearInterval(heartbeat);
     clearTimeout(watchdog);
     playbackTimer.stop();
+    held.clear();
     clearTimeout(sendWatchdog);
     signal?.removeEventListener("abort", abort);
     socket.removeEventListener("open", opened);
@@ -283,47 +331,70 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     socket.removeEventListener("error", lost);
     socket.close();
     ready.reject(new Error(code));
-    if (stream && notify) onEnd(code);
+    if (stream && notify) {
+      recordConnectionDiagnostic("voice", "voice-ended", { code, ...(limit && { limit }) });
+      onEnd(code);
+    }
     return false;
   }
 
-  const playbackTimer = createPageTimer(PLAYBACK_STALL_MS, () => finish("slow_peer"));
+  const tooSlow = (limit) => finish("slow_peer", { limit });
+  const sendPatience = clock ? STALL_MS : UNTIMED_SEND_STALL_MS;
+  const playbackTimer = createPageTimer(STALL_MS, () => tooSlow("playback"));
   const watchPlayback = (pending) => {
     if (pending) playbackTimer.restart();
     else playbackTimer.stop();
   };
-  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, controls, announcements, clock, watchPlayback });
+  const state = wireState({ onAudio, onCut, onIgnored, onSpeechResumed, onSpeechMissed, finish, tooSlow, controls, announcements, clock, watchPlayback });
   const live = () => !closed && !signal?.aborted && isCurrent();
   const toolState = createToolFrames({ tools, onToolCall, onToolRetired, onResultsTooLong, live });
   const abort = () => finish("scope_ended");
-  const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : event?.detail || "connection_lost");
+  const lost = (event) => finish(event?.code === TAKEN_OVER_CLOSE ? "taken_over" : event?.detail || "connection_lost", {
+    limit: event ? socket.closeCode ?? event.code ?? event.detail : "silence",
+  });
   const watch = () => {
     clearTimeout(watchdog);
-    watchdog = setTimeout(lost, clock ? LEASE_MS.timed : LEASE_MS.untimed);
+    watchdog = setTimeout(() => lost(), clock ? LEASE_MS.timed : LEASE_MS.untimed);
   };
-  const dropWhileBlocked = (needed) => {
+  const encode = (body) => encoder.encode(JSON.stringify({ v: 1, stream, seq: outgoing, ...body }));
+  const fits = (bytes, limit) => socket.bufferedAmount + bytes.byteLength <= limit;
+  const write = (bytes) => {
+    try { socket.send(bytes); } catch { return finish("connection_lost", { limit: "send" }); }
+    outgoing += 1;
+    return true;
+  };
+  const held = createHeldFrames({
+    offer(body) {
+      if (!live()) return abort();
+      if (socket.readyState !== 1) return null;
+      const bytes = encode(body);
+      return fits(bytes, SEND_BYTES) ? write(bytes) : null;
+    },
+    patience: sendPatience,
+    tooSlow,
+  });
+  const dropWhileBlocked = (bytes) => {
     sendWatchdog ??= setTimeout(() => {
       sendWatchdog = undefined;
-      if (socket.bufferedAmount + needed > MEDIA_SEND_BYTES) finish("slow_peer");
-    }, clock ? SEND_STALL_MS.timed : SEND_STALL_MS.untimed);
+      if (!fits(bytes, MEDIA_SEND_BYTES)) tooSlow("microphone_send");
+    }, sendPatience);
     return DROPPED_MEDIA;
   };
+  const sendMedia = (body) => {
+    const bytes = encode(body);
+    if (held.waiting() || !fits(bytes, MEDIA_SEND_BYTES)) return dropWhileBlocked(bytes);
+    clearTimeout(sendWatchdog);
+    sendWatchdog = undefined;
+    return write(bytes);
+  };
   const send = (body, mediaCurrent) => {
+    held.flush();
     if (!live()) return abort();
     // A closing socket reports its reason next. The lease still bounds the wait.
     if (socket.readyState === 2) return DROPPED_MEDIA;
     if (socket.readyState !== 1) return abort();
-    const bytes = encoder.encode(JSON.stringify({ v: 1, stream, seq: outgoing, ...body }));
-    const buffered = socket.bufferedAmount + bytes.byteLength;
-    if (mediaCurrent) {
-      if (!mediaCurrent()) return DROPPED_MEDIA;
-      if (buffered > MEDIA_SEND_BYTES) return dropWhileBlocked(bytes.byteLength);
-      clearTimeout(sendWatchdog);
-      sendWatchdog = undefined;
-    } else if (buffered > SEND_BYTES) return finish("slow_peer");
-    try { socket.send(bytes); } catch { return lost(); }
-    outgoing += 1;
-    return true;
+    if (!mediaCurrent) return held.send(body);
+    return mediaCurrent() ? sendMedia(body) : DROPPED_MEDIA;
   };
   const handle = {
     sendAudio: (pcm, current = () => true, recorded) => !closed && state.sendAudio(pcm, send, current, recorded),
@@ -336,7 +407,7 @@ export function attachVoiceSocket(socket, { signal, isCurrent, onAudio, onCut = 
     // A bridge without notices ends voice on this frame.
     endTurn: (callId) => !closed && notices && send({ kind: "build.end_turn", call_id: callId }),
     setTalking: (talking) => { if (!closed) state.setTalking(talking, send); },
-    close: () => finish("stopped", false),
+    close: () => finish("stopped", { notify: false }),
   };
 
   function opened() {

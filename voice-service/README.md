@@ -13,7 +13,7 @@ interoperability requirements.
 A minimal service implements readiness, setup, the input gate and gaps, replies and interruptions.
 Return an empty feature list. For a tool-using service, offer `tools`, echo the offered definitions
 selected by B, and implement calls, results and withdrawal. The [synthetic conversations](VECTORS.md)
-show both cases.
+show both cases. Use [voice-check](CHECKER.md) to exercise your adapter over the actual local listener.
 
 ## Local registration and HTTP
 

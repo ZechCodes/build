@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Check a local Build voice service without a Build installation."""
+
+import sys
+
+sys.dont_write_bytecode = True
+
+from check_runner import main
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -131,7 +131,8 @@ async function offByDefault(page) {
   await page.locator(debug).waitFor();
   assert.equal(await page.locator(debug).isChecked(), false);
   await ensureLocation(page);
-  await page.locator("#voice-agent-debug-warning").filter({ hasText: "words you dictated" }).waitFor();
+  await page.locator("#voice-agent-debug-warning").filter({ hasText: "words you dictated" })
+    .filter({ hasText: "Secrets in unusual formats may be saved too." }).waitFor();
   await start(page);
   assert.equal((await providerEvent("debuggable", 1, "negotiated")).debug_id, null);
   await providerEvent("debuggable", 1, "heard_speech");
@@ -177,10 +178,32 @@ async function optedIn(page, project) {
   await page.locator(debug).uncheck();
   await page.locator(live).waitFor({ state: "detached" });
   await providerEvent("debuggable", 2, "closed");
-  await logEvent("session_end", (entry) => entry.session_id === debugId);
+  await logEvent("session_end", (entry) => entry.session_id === debugId && entry.reason === "revoked");
+  await optedOutAgain(page, debugId);
   assert.deepEqual(await project.titles(), [echo, dictated]);
   console.log("PASS the real Ask only filed the clicked task, the log retained its dictated title, and turning off stopped the session");
   return debugId;
+}
+
+function assertRevokedBoundary(events, debugId) {
+  const session = events.filter((entry) => entry.session_id === debugId);
+  const endings = session.filter(({ event }) => event === "session_end");
+  assert.equal(endings.length, 1, "the revocation produced exactly one end record");
+  assert.equal(endings[0].reason, "revoked");
+  assert.equal(session.at(-1), endings[0], "no record crossed the revocation boundary for that session");
+}
+
+async function optedOutAgain(page, debugId) {
+  const before = await readFile(logPath);
+  assertRevokedBoundary((await jsonLines(logPath)).events, debugId);
+  assert.equal(await page.locator(debug).isChecked(), false);
+  await start(page);
+  assert.equal((await providerEvent("debuggable", 3, "negotiated")).debug_id, null);
+  await providerEvent("debuggable", 3, "heard_speech");
+  await stop(page);
+  await providerEvent("debuggable", 3, "closed");
+  assert.ok((await readFile(logPath)).equals(before), "the log stayed byte-for-byte stable through an opted-out Start");
+  console.log("PASS revocation was the session's final record, and the next opted-out Start left the log unchanged");
 }
 
 async function assertClosedGateCall(page, gate, call) {
@@ -213,7 +236,8 @@ async function unsupported(page, debugId) {
   await page.locator(`${live}[data-playing="true"]`).waitFor();
   await stop(page);
   await providerEvent("speech-only", 1, "closed");
-  console.log("PASS microphone and playback worked with bridge logging on and provider logging unavailable");
+  await logEvent("session_end", (entry) => entry.session_id === started.session_id && entry.reason === "stopped");
+  console.log("PASS microphone and playback worked with bridge logging on and provider logging unavailable, and explicit Stop was recorded");
 }
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true, env: await trustFixtureCA(),
@@ -237,7 +261,8 @@ try {
     await unsupported(page, debugId);
     await turnOnVoice(page, deviceId, timeout, "debuggable");
     assert.equal(await page.locator(debug).isChecked(), false, "the original grant remains revoked on returning to the service");
-    const { raw } = await jsonLines(logPath);
+    const { raw, events } = await jsonLines(logPath);
+    assertRevokedBoundary(events, debugId);
     for (const marker of ["echomarker", "authcanaryibis", "mutemarker"]) assert.ok(!raw.includes(marker), "an excluded marker did not reach disk");
     assert.equal((await stat(logDir)).mode & 0o777, 0o700);
     assert.equal((await stat(logPath)).mode & 0o777, 0o600);

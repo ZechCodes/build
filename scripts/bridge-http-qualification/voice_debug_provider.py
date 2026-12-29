@@ -43,14 +43,13 @@ class DebugSession:
         await self.socket.send_json({"type": "session.created", "version": 1, "features": offers,
                                      "format": "pcm_s16le_24000_mono"})
         update = await self.socket.receive_json(timeout=8)
-        opted_in = self.supports_debug and self.number >= 2
+        opted_in = self.supports_debug and self.number == 2
         assert update["type"] == "session.update" and update["version"] == 1
         assert update["features"] == (offers if opted_in else [feature for feature in offers if feature != "local_debug"])
         assert ("debug_id" in update) == opted_in
         debug_id = update.get("debug_id")
         if opted_in:
             assert UUID(debug_id).version == 4
-        if opted_in and self.number == 2:
             assert {"find_tasks", "create_task"} <= {tool["name"] for tool in update["tools"]}
         await self.socket.send_json({**update, "type": "session.updated"})
         self.record("negotiated", debug_id=debug_id)

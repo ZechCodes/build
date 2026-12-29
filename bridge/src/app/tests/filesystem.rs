@@ -794,6 +794,8 @@ fn fs_upload_begin_refuses_traversal_git_symlinks_and_non_files() {
     std::fs::create_dir(repo.join("assets")).unwrap();
     std::os::unix::fs::symlink(repo.join("assets"), repo.join("linked")).unwrap();
     std::os::unix::fs::symlink(repo.join("README.md"), repo.join("leaf-link")).unwrap();
+    std::fs::write(repo.join("assets/.git"), "marker").unwrap();
+    std::fs::hard_link(repo.join("assets/.git"), repo.join("assets/alias")).unwrap();
     for (parent, name) in [
         ("..", "new.bin"),
         ("/tmp", "new.bin"),
@@ -804,6 +806,7 @@ fn fs_upload_begin_refuses_traversal_git_symlinks_and_non_files() {
         (".giT\u{feff}", "new-child"),
         (".GIT", "new-child"),
         (".git", "new.bin"),
+        ("assets", "alias"),
         ("linked", "new.bin"),
         ("", "leaf-link"),
         ("", "assets"),
@@ -821,7 +824,7 @@ fn fs_upload_begin_refuses_traversal_git_symlinks_and_non_files() {
             "{parent}/{name}: {response:?}"
         );
     }
-    assert_eq!(std::fs::read_dir(repo.join("assets")).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(repo.join("assets")).unwrap().count(), 2);
 }
 
 fn begin_upload(

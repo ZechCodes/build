@@ -58,6 +58,7 @@ pub mod opencode;
 #[cfg(not(target_os = "linux"))]
 #[path = "opencode/unsupported.rs"]
 pub mod opencode;
+pub(crate) mod opencode_harness;
 pub(crate) mod pi;
 pub mod pi_compaction;
 pub mod pi_telemetry;
@@ -653,6 +654,10 @@ const PROVIDER_SLASH_COMMANDS: &[(AgentProvider, SlashCommands)] = &[
         SlashCommands::Native(&[COMPACT_COMMAND]),
     ),
     (AgentProvider::Pi, SlashCommands::Passthrough),
+    (
+        AgentProvider::OpenCode,
+        SlashCommands::Native(&[COMPACT_COMMAND]),
+    ),
 ];
 
 pub(crate) fn unsupported_slash_command(provider: AgentProvider, body: &str) -> Option<&str> {
@@ -683,6 +688,7 @@ pub fn harness_for(provider: AgentProvider) -> &'static dyn Harness {
         AgentProvider::ClaudeAdk => &adk::AdkHarness,
         AgentProvider::CodexAppServer => &codex_app_server::CodexAppServerHarness,
         AgentProvider::Pi => &pi::PiHarness,
+        AgentProvider::OpenCode => &opencode_harness::OpenCodeHarness,
     }
 }
 
@@ -1288,7 +1294,7 @@ mod tests {
     /// harnesses `harness_for` constructs, and the sessions they open. Kept
     /// honest against its owner by
     /// [`the_ban_list_covers_every_harness_harness_for_constructs`].
-    const CONCRETE_HARNESS_TYPES: [&str; 8] = [
+    const CONCRETE_HARNESS_TYPES: [&str; 10] = [
         "AdkHarness",
         "AdkSession",
         "ClaudeHarness",
@@ -1296,6 +1302,8 @@ mod tests {
         "CodexAppServerHarness",
         "CodexAppServerSession",
         "PiHarness",
+        "OpenCodeHarness",
+        "OpenCodeSession",
         "PolicySession",
     ];
 
@@ -1918,7 +1926,7 @@ mod tests {
     #[test]
     fn the_ban_list_covers_every_harness_harness_for_constructs() {
         let constructed = harnesses_named_by_harness_for();
-        assert_eq!(constructed.len(), AgentProvider::ALL.len());
+        assert_eq!(constructed.len(), AgentProvider::ALL.len() + 1);
         let opened = sessions_opened_by_the_harness_modules();
         assert!(
             !opened.is_empty(),

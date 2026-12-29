@@ -269,4 +269,5 @@ body.is-menu-open{overflow:hidden}
 .guide li::marker{color:var(--cinematic-mint);font-weight:600}
 .guide strong{color:var(--cinematic-white);font-weight:600}
 .guide code{font:.9em var(--font-mono);color:var(--cinematic-white);background:var(--cinematic-surface-raised);padding:2px 5px;border-radius:4px}
-.guide pre{overflow:auto}
+.guide pre{margin-bottom:18px;padding:16px;background:var(--cinematic-surface-raised);border-radius:8px;white-space:pre-wrap;line-height:1.65}
+.guide pre code{padding:0;background:none}

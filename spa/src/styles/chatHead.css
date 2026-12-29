@@ -48,15 +48,14 @@
 /* It fills the bar, so the names in it share the bar's own free width. */
 :is(.chat-head-crumbs, .task-chat-crumb) { flex:1 1 auto; display:flex; align-items:center; gap:6px; min-width:0;
   color:var(--secondary, var(--ink2)); font-size:13px; white-space:nowrap; }
-.task-chat-crumb-project { overflow:hidden; text-overflow:ellipsis; }
 /* Names that share a line share it fairly: each takes the width of its own
    text while the line has room, and an equal part of it when it has not. A
    short name beside a long one is therefore never the one cut. */
-:is(.chat-head-identity, .chat-head-scope, .chat-head-project, .task-chat-crumb-project) {
+:is(.chat-head-identity, .chat-head-scope, .chat-head-project) {
   flex:1 1 0; min-width:0; max-inline-size:max-content; }
 
 /* Reserve the folders icon and its gap before sharing the remaining text width. */
-.chat-head-project { flex-basis:18px; }
+.chat-head-crumbs > .chat-head-project { flex-basis:18px; }
 
 /* The icon controls: the bell, More, and an agent's menu. */
 :is(.chat-head-actions > .chat-head-menus, .task-chat-bar .task-meta-actions) .iconbtn {

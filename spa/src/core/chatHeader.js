@@ -46,8 +46,8 @@ export function conversationScope(place = {}) {
 export const chatHeaderLayout = (context) => (context?.headerLayout?.() === "single" ? "single" : "two-column");
 
 /** The project a hosted bar names, or null until its name is known. */
-const projectOf = (place) =>
-  (SCOPES[place.kind] && place.projectName ? { name: place.projectName, href: projectPageHref(place) } : null);
+export const chatHeadProject = (place) =>
+  (place.projectName ? { name: place.projectName, href: projectPageHref(place) } : null);
 
 /**
  * Everything a head says about where its conversation is, from what the rail
@@ -61,7 +61,7 @@ export function chatHeadPlace(place) {
     layout: place.layout,
     hosted: Boolean(place.hosted),
     scope: place.hosted && place.kind === "project" ? null : conversationScope(place),
-    project: projectOf(place),
+    project: SCOPES[place.kind] ? chatHeadProject(place) : null,
   };
 }
 
@@ -109,12 +109,18 @@ function whoHtml(head) {
   return `<span class="rail-who" title="${esc(said.tip)}">${said.title}<span class="chat-head-meta"><span class="chat-head-identity">${agentIconHtml(head)}${said.name}</span>${scopeHtml(head.scope)}</span></span>`;
 }
 
+/** Both chat headers link to the project. The agent bar also shows its icon. */
+export function chatProjectLinkHtml(project, { icon = false } = {}) {
+  const label = esc(goToLabel("project", project.name));
+  const prefix = icon ? `<span aria-hidden="true">${ICON_PROJECT}</span>` : "";
+  return `<a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}"
+    title="${label}" aria-label="${label}">${prefix}<span>${esc(project.name)}</span></a>`;
+}
+
 /** The project the conversation lives in, then the machine it runs on. */
 function crumbsHtml(project) {
   if (!project) return "";
-  const label = esc(goToLabel("project", project.name));
-  const link = `<a class="chat-head-crumb chat-head-project" ${CHAT_HEAD_LINK} href="${esc(project.href)}"
-    title="${label}" aria-label="${label}"><span aria-hidden="true">${ICON_PROJECT}</span><span>${esc(project.name)}</span></a>`;
+  const link = chatProjectLinkHtml(project, { icon: true });
   return `<span class="chat-head-rule" data-chat-single aria-hidden="true"></span><nav class="chat-head-crumbs" aria-label="Conversation">${link}${deviceChipHtml()}</nav>`;
 }
 

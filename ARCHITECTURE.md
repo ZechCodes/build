@@ -8869,7 +8869,9 @@ restores the saved project face, and the workspace name links to the workspace.
 agents, then under **Workspaces**, whose + creates one, every workspace with the
 agents working in it branched below it and a chevron that opens it.
 The current workspace comes first. The others sort by their agents' newest
-chat turn, then by key. Within each roster pinned agents come first, then
+chat turn. When those dates tie or both are missing, the most recently
+visited workspace comes first, then the newest workspace, then the key
+breaks any remaining tie. Within each roster pinned agents come first, then
 agents sort by the same message date and key. `agentMenuModel.js` holds the
 order while the menu is open. Live updates change rows in place and new rows
 are appended. Agents nobody
@@ -11225,6 +11227,12 @@ the conversation lookup in the cached rosters or task list. A missing
 conversation returns the reader to the Inbox. A new conversation link or
 notification takes precedence. The tab remembers which chat the page URL
 already named so a reload after Back leaves the list in view.
+
+The floating panel's opener waits for the same restore. `inboxOpener.js`
+keeps the tray plain for the list and adds a small robot or checkbox for
+the detail pane. It reads the name from the cached roster or the number
+from the project's task list, including conversations the reader has muted.
+The badge still counts attention across the whole Inbox.
 
 `conversationHost.js` opens a task or an agent from cached records.
 Back restores focus to the list and keeps the conversation mounted.

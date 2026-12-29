@@ -225,7 +225,7 @@ body[data-phone-panel] :is(#inbox-header, #conversation-host) .layout-menu-butto
    the outgoing face would stay painted for a frame behind it. */
 /* Keep the default face out of the first frame while the side panel reads
    this tab's selection and the browser's cached layout and headings. */
-body:is(.panel-loading, :not([data-layout])) #side-panel { visibility:hidden !important; }
+body:is(.panel-loading, :not([data-layout])) :is(#side-panel, #inbox-open) { visibility:hidden !important; }
 body:is(.layout-still, .panel-loading) :is(#shell, #side-panel, #inbox-rail, #conversation-host, .toolbar) {
   transition:none !important; }
 @media (prefers-reduced-motion: reduce) {

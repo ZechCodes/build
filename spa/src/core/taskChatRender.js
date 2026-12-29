@@ -3,9 +3,8 @@
 //
 // Everything here is a string made from cached data; core/taskChat.js mounts
 // the frame once and patches the transcript by key, so a cache write changes
-// only the items that say something new. Every class is under `.task-chat`:
-// agent chat (#1664) draws the same furniture with its own classes, and the
-// two agree on the metrics rather than on a stylesheet.
+// only the items that say something new. Agent and task chat share the
+// project link and header metrics.
 //
 // Pure: HTML in, no DOM.
 
@@ -13,6 +12,7 @@ import { commentStampHtml } from "./taskReadReceipts.js";
 import { commentReplyHtml } from "./taskCommentReplies.js";
 import { commentReplyButtonHtml, commentCopyButtonHtml } from "./copyButton.js";
 import { deviceChipHtml } from "./deviceChip.js";
+import { chatHeadProject, chatProjectLinkHtml } from "./chatHeader.js";
 import { inboxBackHtml, projectsBackHtml } from "./hostedChatHead.js";
 import { taskAnswerHtml } from "./taskAnswerRows.js";
 import { alertOutcomeHtml } from "./alertOutcome.js";
@@ -104,15 +104,14 @@ export const taskChatFrameHtml = ({ inputId, hosted }) => `${headerHtml(hosted)}
 <div data-alert-panel hidden></div>
 ${composerHtml(inputId)}`;
 
-/** `Build [Studio] / #1639`, for the single-panel header. The device chip is
- *  the chat bar's own. */
-const crumbProjectHtml = ({ projectName, deviceName }) => (projectName
-  ? `<span class="task-chat-crumb-project">${esc(projectName)}</span>${deviceName ? deviceChipHtml(deviceName) : ""}<span aria-hidden="true">/</span>` : "");
-
-export const taskChatCrumbHtml = (task, context) => {
-  const project = crumbProjectHtml(context);
-  return `${project}<span class="task-chat-crumb-number">#${esc(String(task.number ?? ""))}</span>`;
-};
+/** `Build [Studio] / #1639` in the task header. */
+export function taskChatCrumbHtml(task, context) {
+  const number = `<span class="task-chat-crumb-number">#${esc(String(task.number ?? ""))}</span>`;
+  const project = chatHeadProject(context);
+  if (!project) return number;
+  const device = context.deviceName ? deviceChipHtml(context.deviceName) : "";
+  return `${chatProjectLinkHtml(project)}${device}<span aria-hidden="true">/</span>${number}`;
+}
 
 const statusHtml = (task, context) => {
   const status = taskStatus(task);

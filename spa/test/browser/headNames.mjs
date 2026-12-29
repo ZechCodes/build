@@ -5,7 +5,7 @@
 import { expect } from "vitest";
 
 const NAMES = {
-  project: ".chat-head-project > span:last-child, .task-chat-crumb-project",
+  project: ".chat-head-project > span:last-child",
   device: ".chat-head-device",
   agent: ".chat-head-identity .rail-who-name",
   scope: ".chat-head-scope > span",

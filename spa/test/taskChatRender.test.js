@@ -244,16 +244,24 @@ describe("the task chat's crumb", () => {
   };
 
   it("follows the project name with the device it is on, as the chat bar does", () => {
-    const root = crumb({ projectName: "Build", deviceName: "Studio <Mac>" });
+    const root = crumb({ projectId: "p1", deviceId: "dev-2", projectName: "Build <UI>", deviceName: "Studio <Mac>" });
+    const project = root.querySelector("a.chat-head-project[data-chat-head-link]");
+    expect(project.getAttribute("href")).toBe("#/device/dev-2/project/p1");
+    expect(project.getAttribute("aria-label")).toBe("Go to project Build <UI>");
+    expect(project.title).toBe("Go to project Build <UI>");
+    expect(project.textContent).toBe("Build <UI>");
+    expect(project.querySelector("svg")).toBeNull();
     const chip = root.querySelector(".chat-head-device");
-    expect(root.querySelector(".task-chat-crumb-project").nextElementSibling).toBe(chip);
+    expect(project.nextElementSibling).toBe(chip);
     expect(chip.textContent).toBe("Studio <Mac>");
     expect(chip.title).toBe("Device: Studio <Mac>");
     expect(root.textContent).toContain("#42");
   });
 
   it("has no chip for a device with no known name, or before the project is known", () => {
-    expect(crumb({ projectName: "Build", deviceName: "" }).querySelector(".chat-head-device")).toBeNull();
-    expect(crumb({ deviceName: "Studio" }).querySelector(".chat-head-device")).toBeNull();
+    const root = crumb({ projectId: "p1", projectName: "Build", deviceName: "" });
+    expect(root.querySelector("a").getAttribute("href")).toBe("#/project/p1");
+    expect(root.querySelector(".chat-head-device")).toBeNull();
+    expect(crumb({ deviceName: "Studio" }).querySelector("a, .chat-head-device")).toBeNull();
   });
 });

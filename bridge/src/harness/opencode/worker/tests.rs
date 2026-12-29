@@ -106,7 +106,7 @@ fn fixture_model() -> Model {
 #[tokio::test]
 async fn inbox_receipt_survives_lost_events_and_identical_followups() {
     let http = MockServer::start().await;
-    for suffix in ["inbox", "permission", "form"] {
+    for suffix in ["permission", "form"] {
         Mock::given(method("GET"))
             .and(path(format!("/api/session/{SESSION}/{suffix}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[]})))
@@ -132,6 +132,16 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
     let rows = Arc::new(Mutex::new(Vec::new()));
     let reported_rows = Arc::clone(&rows);
     installed_history(&http, move || reported_rows.lock().unwrap().clone()).await;
+    let queued = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let reported_queue = Arc::clone(&queued);
+    Mock::given(method("GET"))
+        .and(path(format!("/api/session/{SESSION}/inbox")))
+        .respond_with(move |_: &wiremock::Request| {
+            let entries = reported_queue.lock().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({"data":&*entries}))
+        })
+        .mount(&http)
+        .await;
 
     let shared = Shared::new(fixture_model(), broadcast::channel(8).0);
     let mut worker = fake_worker(&http, &shared, true).await;
@@ -142,14 +152,7 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
     worker.on_event(Ok(delivered(&first))).await.unwrap();
     assert!(shared.receipts.borrow().seen_operation_ids.is_empty());
 
-    let held_inbox = Mock::given(method("GET"))
-        .and(path(format!("/api/session/{SESSION}/inbox")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[{
-            "id":first,"sessionID":SESSION
-        }]})))
-        .with_priority(1)
-        .mount_as_scoped(&http)
-        .await;
+    *queued.lock().unwrap() = vec![json!({"id":first,"sessionID":SESSION})];
     Mock::given(method("PATCH"))
         .respond_with(ResponseTemplate::new(204))
         .expect(0)
@@ -167,7 +170,7 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
     worker.reconcile().await.unwrap();
     assert!(shared.receipts.borrow().seen_operation_ids.is_empty());
     // The durable history advances with no event to trigger the read.
-    drop(held_inbox);
+    queued.lock().unwrap().clear();
     history(&http, &first, "operation-first").await;
     worker.reconcile().await.unwrap();
     assert_eq!(

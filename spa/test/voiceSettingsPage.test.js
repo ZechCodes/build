@@ -45,7 +45,9 @@ it("offers an explicit off-by-default opt-in with the bridge location and unavai
   expect(root.querySelector("#voice-agent-debug-service").textContent).toMatch(/spoken replies.*unavailable/i);
   const warning = root.querySelector("#voice-agent-debug-warning").textContent;
   expect(warning).toMatch(/include words you dictated/i);
-  expect(warning).toMatch(/text reported by supported voice services/i);
+  expect(warning).toMatch(/mute stops microphone input/i);
+  expect(warning).toMatch(/tool details for a request you finished saying before muting may be saved afterward if Build can tie them to that request/i);
+  expect(warning).toMatch(/text reported by supported voice services.*including a later reply to that request/i);
   expect(warning).toMatch(/secrets in unusual formats may be saved/i);
   expect(warning).toMatch(/bridge’s operating-system account/i);
   toggle.click();

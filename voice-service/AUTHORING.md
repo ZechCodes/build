@@ -157,8 +157,9 @@ For that llama.cpp setup, set `LLAMA_MODEL_FILE` to the GGUF you supplied and
 CHAT_MODEL=qwen3-4b
 CUDA_VISIBLE_DEVICES="" llama-server --model "$LLAMA_MODEL_FILE" \
   --host 127.0.0.1 --port "$CHAT_PORT" --alias "$CHAT_MODEL" \
-  --offline --jinja --reasoning off --gpu-layers 0 --ctx-size 8192 \
-  --parallel 1 --threads 8 --no-ui --no-slots --log-disable
+  --offline --jinja --chat-template-kwargs '{"enable_thinking":false}' \
+  --gpu-layers 0 --ctx-size 8192 --parallel 1 --threads 8 \
+  --no-ui --no-slots --log-disable
 ```
 
 From the service terminal, use the same port and alias. Check the running
@@ -166,8 +167,8 @@ server's model ID with `curl --noproxy '*' -fsS "http://127.0.0.1:$CHAT_PORT/v1/
 
 On a heavily loaded computer, the CPU chat server can answer an HTTP
 probe while recognition, reply generation or synthesis still misses its
-voice deadline. Check CPU load and memory pressure with `uptime` and
-`free -h`. Wait for capacity, rerun the kit's doctor command for your
+voice deadline. Check CPU load with `uptime` and the available memory
+column in `free -h`. Wait for capacity, rerun the kit's doctor command for your
 service (for example, `./voice-kit doctor desk`), then try one short spoken
 request through the app before relying on voice. For an independent service,
 repeat its readiness check and the spoken request.

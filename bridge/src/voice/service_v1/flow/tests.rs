@@ -424,7 +424,11 @@ async fn a_failed_binding_retirement_ends_a_live_preview_and_queued_proposal() {
     propose(&mut line, &events[3]).await;
     line.gate(true, Some(1044)).await;
     line.service_event(&events[4]).await;
-    assert!(timeout(SHORT, line.app.next()).await.is_err());
+    assert!(
+        timeout(SHORT, line.app_next("response.function_call_arguments.done"))
+            .await
+            .is_err()
+    );
 
     let files = ["voice-bindings.json", "voice-bindings-v1.json"];
     for file in files {

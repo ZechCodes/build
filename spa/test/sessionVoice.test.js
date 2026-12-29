@@ -139,10 +139,11 @@ it("carries the shared v1 tool trace and input boundary through the sealed peer 
   } finally { session.close(); }
 });
 
-it("selects Build speech by binding on a peer with app-wide tool support", async () => {
+it("selects Build speech by binding on a peer without service options", async () => {
   const registry = serviceContract.greetings.peer_only;
   const { session, peer } = await greeted({ ...greeting,
-    capabilities: [...new Set([...greeting.capabilities, ...registry.capabilities])] });
+    capabilities: [...new Set([...greeting.capabilities, ...registry.capabilities])]
+      .filter((capability) => capability !== "voice.service_options.v1") });
   const { binding, service_id: serviceId } = serviceContract.start.proof;
   const voice = start(session, { selection: { serviceId, binding, adapter: "build" }, startingMap: map });
   try {
@@ -163,7 +164,7 @@ it("selects Build speech by binding on a peer with app-wide tool support", async
 describe("what a peer session offers", () => {
   it("takes the bridge's own greeting for voice, and makes no channel for it", async () => {
     const { session, peer } = await greeted();
-    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true, notices: true, clock: true });
+    expect(session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true, notices: true, clock: true, buildOptions: true });
     expect(session.voiceSupport()).toBe(session.voiceSupport());
     expect(peer.link.voiceChannel).not.toHaveBeenCalled();
   });
@@ -498,7 +499,7 @@ describe("what ends voice, and nothing else", () => {
     await ended(stood, "scope_ended");
     expect(stood.session.voiceSupport()).toBeNull();
     stood.peer.recover(false);
-    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true, notices: true, clock: true });
+    expect(stood.session.voiceSupport()).toEqual({ ...offered.voice, tools: true, announcements: true, context: true, notices: true, clock: true, buildOptions: true });
     const from = (await stood.peer.heard()).length;
     const next = start(stood.session);
     await admit(stood.peer, from);

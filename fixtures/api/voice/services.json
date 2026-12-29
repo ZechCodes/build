@@ -1,11 +1,11 @@
 {
   "greetings": {
     "peer_only": {
-      "capabilities": ["voice.services.list", "voice.services.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1"],
+      "capabilities": ["voice.services.list", "voice.services.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1", "voice.service_options.v1"],
       "voice_datachannel": { "version": 1, "protocol": "build.voice.v1" }
     },
     "peer_with_legacy": {
-      "capabilities": ["voice.services.list", "voice.services.v1", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1"],
+      "capabilities": ["voice.services.list", "voice.services.v1", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1", "voice.service_options.v1"],
       "voice": { "adapter": "edgeinstant", "model": "Synthetic EdgeIn", "controls": 2 },
       "voice_datachannel": { "version": 1, "protocol": "build.voice.v1" }
     },
@@ -14,7 +14,7 @@
       "greeting": {
         "bridge_epoch": "bridge-epoch-1",
         "voice": { "adapter": "edgeinstant", "model": "Synthetic EdgeIn", "controls": 2 },
-        "capabilities": ["voice.services.list", "voice.services.v1", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1"]
+        "capabilities": ["voice.services.list", "voice.services.v1", "voice.duplex.v1", "voice.tools.v1", "voice.announcements.v1", "voice.context.v1", "voice.notices.v1", "voice.clock.v1", "voice.service_options.v1"]
       },
       "transport": {
         "operation_ids": ["voice_services_list"],

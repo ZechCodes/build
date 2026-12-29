@@ -38,27 +38,6 @@ pub(in crate::app) struct SessionOpening<'a> {
     pub(in crate::app) verified_id: Option<&'a str>,
 }
 
-#[cfg(test)]
-pub(in crate::app) mod before_verified_alias_record {
-    use super::AppState;
-    use std::cell::RefCell;
-
-    type Hook = Box<dyn FnOnce(&AppState)>;
-    thread_local! {
-        static NEXT: RefCell<Option<Hook>> = const { RefCell::new(None) };
-    }
-
-    pub(in crate::app) fn on_next(hook: impl FnOnce(&AppState) + 'static) {
-        NEXT.with(|slot| assert!(slot.replace(Some(Box::new(hook))).is_none()));
-    }
-
-    pub(super) fn run(app: &AppState) {
-        if let Some(hook) = NEXT.with(RefCell::take) {
-            hook(app);
-        }
-    }
-}
-
 impl SelfReport {
     pub(in crate::app) fn read(session: &Arc<dyn AgentSession>) -> SelfReport {
         let (model, effort) = session.active_choice();
@@ -1769,5 +1748,26 @@ impl AppState {
         edit: impl FnOnce(&mut crate::thread::Thread, crate::thread::ArtifactKind) -> Result<T, String>,
     ) -> Result<T, String> {
         AgentWrite::inline(self).edit_agent_conversation(entity_id, agent_id, edit)
+    }
+}
+
+#[cfg(test)]
+pub(in crate::app) mod before_verified_alias_record {
+    use super::AppState;
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnOnce(&AppState)>;
+    thread_local! {
+        static NEXT: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::app) fn on_next(hook: impl FnOnce(&AppState) + 'static) {
+        NEXT.with(|slot| assert!(slot.replace(Some(Box::new(hook))).is_none()));
+    }
+
+    pub(super) fn run(app: &AppState) {
+        if let Some(hook) = NEXT.with(RefCell::take) {
+            hook(app);
+        }
     }
 }

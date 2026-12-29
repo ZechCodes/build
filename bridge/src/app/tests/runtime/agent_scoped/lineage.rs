@@ -131,6 +131,10 @@ fn failed_verified_alias_save_preserves_exact_retry_without_publishing_a_start()
     }
     drop(state);
 
+    assert_alias_retry(&fixture);
+}
+
+fn assert_alias_retry(fixture: &OpeningFixture) {
     let reloaded = fixture.reload();
     {
         let app = reloaded.lock().unwrap();

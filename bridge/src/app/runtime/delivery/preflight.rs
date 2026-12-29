@@ -242,6 +242,9 @@ pub(super) fn current_target(app: &LockedFor<'_, AppState>, turn: &PendingAgentT
 }
 
 fn cold_preflight(app: &LockedFor<'_, AppState>, turn: &PendingAgentTurn) -> DeliveryPreflight {
+    if crate::harness::harness_for(turn.model_choice.provider).resumes_with_choice_change() {
+        return DeliveryPreflight::Proceed { force_fresh: false };
+    }
     let named = app.resumable_session_id_in(
         &turn.owner,
         &turn.agent_id,
@@ -311,7 +314,7 @@ impl SessionChoice {
     ) -> DeliveryPreflight {
         let same = app.session_instance_uses_choice(&self.instance, &turn.model_choice);
         if self.ended {
-            return DeliveryPreflight::Proceed { force_fresh: !same };
+            return reopen_for_choice(&turn.model_choice, same);
         }
         if self.waits {
             return DeliveryPreflight::WaitingForTurnEnd;
@@ -417,9 +420,10 @@ pub(in crate::app) fn preflight_delivery(
             return DeliveryPreflight::Proceed { force_fresh: false };
         };
         if !tab.live {
-            return DeliveryPreflight::Proceed {
-                force_fresh: !app.session_instance_uses_choice(&instance, &turn.model_choice),
-            };
+            return reopen_for_choice(
+                &turn.model_choice,
+                app.session_instance_uses_choice(&instance, &turn.model_choice),
+            );
         }
         if let Some(choice) = observed.as_ref().filter(|choice| {
             Arc::ptr_eq(&tab.session, &choice.session) && choice.instance == instance
@@ -430,6 +434,13 @@ pub(in crate::app) fn preflight_delivery(
         observed = Some(SessionChoice::observe(tab.session, instance, turn));
     }
     DeliveryPreflight::Deferred
+}
+
+fn reopen_for_choice(choice: &crate::models::ModelChoice, same: bool) -> DeliveryPreflight {
+    DeliveryPreflight::Proceed {
+        force_fresh: !same
+            && !crate::harness::harness_for(choice.provider).resumes_with_choice_change(),
+    }
 }
 
 /// Callers have already checked the queued router against its registered

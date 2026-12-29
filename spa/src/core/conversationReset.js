@@ -133,7 +133,7 @@ function resetAliasAgent(agent, answer) {
   if (agent.id === answer.agent.id) return answer.agent;
   return { ...agent, thread_id: answer.agent.thread_id, thread_generation_revision: answer.agent.thread_generation_revision || 0,
     choice_revision: Number(agent.choice_revision || 0) + Number(agent.thread_id !== answer.agent.thread_id),
-    active_model: agent.model || "", active_effort: agent.effort || "", resume_session_id: null, surface_session_generation: null,
+    active_model: agent.model || "", active_effort: agent.effort || "", rejected_model: null, resume_session_id: null, surface_session_generation: null,
     last_message_at: null, ended_at: null,
     unread_count: 0, unread_reason: null, read_through_sequence: 0, working: false, working_time: null, state: "idle",
     can_interrupt: false, start_error: null, topic: null, title: null, last_context_tokens: null, last_context_at: null,

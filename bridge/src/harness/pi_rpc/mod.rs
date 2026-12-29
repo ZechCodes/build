@@ -1,11 +1,16 @@
-//! Private Linux transport for Pi's native RPC and MCP. No entry in the
-//! agent provider registry or in the public catalog.
+//! Private Linux transport for Pi's native RPC and MCP.
 
 mod catalog;
+mod dialogs;
+mod events;
+mod identity;
 mod mcp;
+pub(super) mod picker;
+mod session;
 #[doc(hidden)]
 pub mod supervisor;
 mod wire;
+mod worker;
 
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
@@ -16,6 +21,8 @@ use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixListener;
 use tokio::process::{Child, Command};
+
+use crate::provider_recovery::RecoveryScope;
 
 use super::dynamic_catalog::{Auth, DynamicModelId};
 use super::{HarnessContext, SpawnOptions};
@@ -30,6 +37,12 @@ const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 const PROBE_OUTPUT: u64 = 64 * 1024;
 const AUTH_PARALLELISM: usize = 4;
 const LAUNCH_EXTENSION: &str = include_str!("launch.ts");
+
+pub(super) fn open_session(
+    request: super::SessionOpenRequest,
+) -> Result<super::OpenedSession, super::HarnessError> {
+    session::PiRpcSession::open(request)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
@@ -61,6 +74,12 @@ pub enum Error {
     Mcp,
     #[error("Pi did not confirm the requested model or thinking level.")]
     Selection,
+    #[error("Pi's exact private session could not be verified.")]
+    SessionIdentity,
+    #[error("Pi's exact private session is already running.")]
+    SessionBusy,
+    #[error("Pi delivery state could not be saved. Check the conversation before trying again.")]
+    DeliveryJournal,
 }
 
 pub struct PiBinary {
@@ -101,6 +120,34 @@ impl PiBinary {
         context: &HarnessContext,
         options: &SpawnOptions,
     ) -> Result<PiRpc, Error> {
+        self.start_carrier(context, options, None).await
+    }
+
+    pub(crate) async fn start_session(
+        &self,
+        context: &HarnessContext,
+        options: &SpawnOptions,
+        scope: &RecoveryScope,
+        saved_id: Option<&str>,
+    ) -> Result<(PiRpc, String), Error> {
+        let session = identity::Session::prepare(
+            &context.state_root,
+            &options.cwd,
+            &options.owner_id,
+            scope,
+            saved_id,
+        )?;
+        let id = session.id().to_owned();
+        let rpc = self.start_carrier(context, options, Some(session)).await?;
+        Ok((rpc, id))
+    }
+
+    async fn start_carrier(
+        &self,
+        context: &HarnessContext,
+        options: &SpawnOptions,
+        session: Option<identity::Session>,
+    ) -> Result<PiRpc, Error> {
         let binding = mcp::Binding::for_spawn(context, options)?;
         let root = tempfile::Builder::new()
             .prefix("build-pi-rpc-")
@@ -117,7 +164,15 @@ impl PiBinary {
         let binary = self.path.clone();
         let launch_root = root.path().to_owned();
         let mut rpc = tokio::task::spawn_blocking(move || {
-            spawn_placed(&bridge, &binary, &cwd, &launch_root, &notice, notices)
+            spawn_placed(
+                &bridge,
+                &binary,
+                &cwd,
+                &launch_root,
+                &notice,
+                notices,
+                session,
+            )
         })
         .await
         .map_err(|_| Error::Startup)??;
@@ -207,20 +262,32 @@ fn spawn_placed(
     root: &Path,
     notice: &str,
     notices: mcp::StartupNotices,
+    mut session: Option<identity::Session>,
 ) -> Result<PiRpc, Error> {
     use crate::priority::{ChildKind, ChildPlacement, Launch};
 
     super::child_process::check_native_elf(binary).map_err(|_| Error::Unavailable)?;
     let command_path = |path: &Path| path.to_str().map(str::to_owned).ok_or(Error::Startup);
-    let arguments = vec![
+    let mut arguments = vec![
         supervisor::COMMAND.to_owned(),
         command_path(binary)?,
         "--mode".to_owned(),
         "rpc".to_owned(),
-        "--no-session".to_owned(),
         "--extension".to_owned(),
         command_path(&root.join("launch.ts"))?,
     ];
+    if let Some(session) = &session {
+        let file = session.file();
+        let directory = file.parent().ok_or(Error::SessionIdentity)?;
+        arguments.extend([
+            "--session-dir".to_owned(),
+            command_path(directory)?,
+            "--session".to_owned(),
+            command_path(file)?,
+        ]);
+    } else {
+        arguments.push("--no-session".into());
+    }
     let launch = Launch::gated(bridge, &arguments).map_err(|_| Error::Startup)?;
     let mut command = crate::core_dump::command(&launch.program);
     configure_supervisor(&mut command, cwd);
@@ -230,6 +297,13 @@ fn spawn_placed(
         .env("BUILD_PI_RPC_SOCKET", root.join("mcp"))
         .env("BUILD_PI_RPC_READY", notice)
         .env(supervisor::LAUNCH_DIR_ENV, root);
+    if let Some(session) = &mut session {
+        let directory = session.file().parent().ok_or(Error::SessionIdentity)?;
+        command.env(supervisor::SESSION_DIR_ENV, directory);
+        // The supervisor reacquires the lease before starting Pi and keeps it
+        // through reaping, even if the Bridge process has already exited.
+        session.release_preparation();
+    }
     let mut rpc = PiRpc::spawn(Command::from(command), Some(notices))?;
     let pid = rpc.child.id().ok_or(Error::Startup)?;
     let placed = ChildPlacement::current().place(launch.gate, ChildKind::Agent, pid, &mut || {
@@ -240,6 +314,7 @@ fn spawn_placed(
         let _ = rpc.child.start_kill();
         return Err(Error::Startup);
     }
+    rpc.session = session;
     Ok(rpc)
 }
 
@@ -248,6 +323,7 @@ fn configure_supervisor(command: &mut std::process::Command, cwd: &Path) {
     command
         .current_dir(cwd)
         .env_remove(supervisor::LAUNCH_DIR_ENV)
+        .env_remove(supervisor::SESSION_DIR_ENV)
         .env_remove("BUILD_PI_RPC_PROXY")
         .env_remove("BUILD_PI_RPC_SOCKET")
         .env_remove("BUILD_PI_RPC_READY");
@@ -304,6 +380,7 @@ pub struct PiRpc {
     child: Child,
     link: Option<mcp::Link>,
     root: Option<tempfile::TempDir>,
+    session: Option<identity::Session>,
 }
 
 impl PiRpc {
@@ -321,6 +398,7 @@ impl PiRpc {
             child,
             link: None,
             root: None,
+            session: None,
         })
     }
 
@@ -332,6 +410,9 @@ impl PiRpc {
         if state["sessionId"].as_str().is_none() {
             return Err(Error::Unsupported);
         }
+        if let Some(session) = &self.session {
+            session.verify(&state)?;
+        }
         let models = self.request("get_available_models", json!({})).await?;
         catalog::model_rows(&models)?;
         let levels = self
@@ -340,11 +421,20 @@ impl PiRpc {
         if levels["levels"].as_array().is_none() {
             return Err(Error::Unsupported);
         }
-        mcp::verify(self, signals).await
+        mcp::verify(self, signals).await?;
+        if let Some(session) = &self.session {
+            let state = self.request("get_state", json!({})).await?;
+            session.verify(&state)?;
+        }
+        Ok(())
     }
 
     pub async fn request(&self, command: &str, fields: Value) -> Result<Value, Error> {
-        self.wire.request(command, fields).await
+        self.wire.requests().request(command, fields).await
+    }
+
+    fn requests(&self) -> wire::Requests {
+        self.wire.requests().clone()
     }
 
     pub async fn next_event(&mut self) -> Result<Value, Error> {
@@ -354,6 +444,39 @@ impl PiRpc {
     /// Apply an exact selection at an idle session boundary. Pi's RPC
     /// setters append session selections without updating global defaults.
     pub async fn select_model(&mut self, model: &str, thinking: Option<&str>) -> Result<(), Error> {
+        self.wire.requests().select_model(model, thinking).await
+    }
+
+    fn session_identity(&self) -> Option<(&str, &Path)> {
+        let session = self.session.as_ref()?;
+        Some((session.id(), session.file()))
+    }
+
+    pub async fn shutdown(self) -> Result<(), Error> {
+        let Self {
+            wire,
+            mut child,
+            link,
+            root,
+            session,
+        } = self;
+        drop(wire);
+        let result = finish(&mut child).await;
+        if let Some(link) = link {
+            link.shutdown().await;
+        }
+        drop(root);
+        drop(session);
+        result
+    }
+}
+
+impl wire::Requests {
+    pub(super) async fn select_model(
+        &self,
+        model: &str,
+        thinking: Option<&str>,
+    ) -> Result<(), Error> {
         let id = DynamicModelId::parse(model).ok_or(Error::Selection)?;
         self.check_idle().await?;
         if let Some(level) = thinking {
@@ -376,10 +499,17 @@ impl PiRpc {
         if let Some(thinking) = thinking {
             self.select_thinking(thinking).await?;
         }
+        let state = self.request("get_state", json!({})).await?;
+        if state["model"]["provider"] != id.provider
+            || state["model"]["id"] != id.model
+            || thinking.is_some_and(|level| state["thinkingLevel"] != level)
+        {
+            return Err(Error::Selection);
+        }
         Ok(())
     }
 
-    async fn check_idle(&self) -> Result<(), Error> {
+    pub(super) async fn check_idle(&self) -> Result<(), Error> {
         let state = self.request("get_state", json!({})).await?;
         if state["isStreaming"] != false
             || state["isCompacting"] != false
@@ -390,7 +520,7 @@ impl PiRpc {
         Ok(())
     }
 
-    async fn select_thinking(&mut self, level: &str) -> Result<(), Error> {
+    async fn select_thinking(&self, level: &str) -> Result<(), Error> {
         let data = self
             .request("get_available_thinking_levels", json!({}))
             .await?;
@@ -402,27 +532,7 @@ impl PiRpc {
         }
         self.request("set_thinking_level", json!({"level": level}))
             .await?;
-        let state = self.request("get_state", json!({})).await?;
-        if state["thinkingLevel"] != level {
-            return Err(Error::Selection);
-        }
         Ok(())
-    }
-
-    pub async fn shutdown(self) -> Result<(), Error> {
-        let Self {
-            wire,
-            mut child,
-            link,
-            root,
-        } = self;
-        drop(wire);
-        let result = finish(&mut child).await;
-        if let Some(link) = link {
-            link.shutdown().await;
-        }
-        drop(root);
-        result
     }
 }
 

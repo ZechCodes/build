@@ -603,6 +603,43 @@ it("runtime state enrichment during a capture does not cancel durable catch-up o
   expect((await raw("row", "owner-1")).agents[0]).not.toHaveProperty("turn_open");
 });
 
+const rejectedPiModel = "mock/org/exact:model";
+const livePiAgent = { id: "agent-1", thread_id: "thread-1", thread_generation_revision: 1,
+  state: "live", surface_session_generation: "original" };
+
+it("caches the exact Pi refusal and keeps it through partial and durable updates", async () => {
+  const writer = create(); await publish(writer, deviceRecords(), { snapshot: true });
+  const captured = await writer.capture();
+  const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+  const owner = "owner-1";
+  const update = (agent) => enrichDeviceRuntimeState(deviceId, owner, { agents: [agent] }, () => true);
+  await update({ ...livePiAgent, rejected_model: rejectedPiModel });
+  expect((await raw("row", owner)).agents[0]).toMatchObject({ rejected_model: rejectedPiModel });
+  const conversation = deviceRecords().find((record) => record.kind === "inbox_conversation");
+  expect(await writer.publish({ capture: captured, records: [{ ...conversation, revision: "2" }],
+    expectedCursor: "cursor-1", response: response("model-refusal") })).toBe(true);
+  await update(livePiAgent);
+  expect((await raw("row", owner)).agents[0]).toMatchObject({ rejected_model: rejectedPiModel });
+  expect((await raw("feed")).items.find(({ entity_id }) => entity_id === owner).agents[0])
+    .toMatchObject({ rejected_model: rejectedPiModel });
+});
+
+it.each([
+  ["a complete digest omits it", livePiAgent, true],
+  ["the session stops", { ...livePiAgent, state: "idle" }, false],
+  ["another session replaces it", { ...livePiAgent, surface_session_generation: "replacement" }, false],
+  ["a complete roster omits the agent", null, true],
+])("clears a cached Pi refusal when %s", async (_case, incoming, complete) => {
+  const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+  const owner = "owner-1";
+  const row = { entity_id: owner, agents: [{ ...livePiAgent, rejected_model: rejectedPiModel }] };
+  await cache.writeCached(address("row", owner), row);
+  await cache.writeCached(address("feed"), { items: [row] });
+  await enrichDeviceRuntimeState(deviceId, owner, { agents: incoming ? [incoming] : [] }, () => true, { complete });
+  expect((await raw("row", owner)).agents[0]).not.toHaveProperty("rejected_model");
+  expect((await raw("feed")).items[0].agents[0]).not.toHaveProperty("rejected_model");
+});
+
 it.each(["idle", "absent"])("a reconnect board pull clears the maker's clock when its cached worker is %s", async (state) => {
   const writer = create();
   const records = deviceRecords().map((record) => record.kind === "agent"

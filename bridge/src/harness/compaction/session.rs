@@ -170,6 +170,14 @@ impl AgentSession for PolicySession {
     fn active_choice(&self) -> (Option<String>, Option<String>) {
         self.inner.active_choice()
     }
+
+    fn rejected_model(&self) -> Option<String> {
+        self.inner.rejected_model()
+    }
+
+    fn verified_opening_id(&self) -> Option<&str> {
+        self.inner.verified_opening_id()
+    }
     #[cfg(test)]
     fn backdate_last_output(&self, ago: Duration) {
         self.inner.backdate_last_output(ago)

@@ -16,18 +16,27 @@ const sameGeneration = (left, right) => left.thread_id === right.thread_id
 
 const inactive = { working: false, working_time: null, turn_open: false };
 
-function reconcileSurfaceObservation(runtime, held, incoming) {
+function reconcileSessionObservation(runtime, held, incoming) {
   const replacedSession = Object.hasOwn(incoming, "surface_session_generation")
     && incoming.surface_session_generation !== held.surface_session_generation;
-  if (replacedSession && !Object.hasOwn(incoming, "surfaces")) delete runtime.surfaces;
+  if (replacedSession) {
+    if (!Object.hasOwn(incoming, "surfaces")) delete runtime.surfaces;
+    if (!Object.hasOwn(incoming, "rejected_model")) delete runtime.rejected_model;
+  }
   const replacesActivity = replacedSession || Object.hasOwn(incoming, "surfaces");
   if (replacesActivity && !Object.hasOwn(incoming, "surface_activity")) delete runtime.surface_activity;
   return runtime;
 }
 
+function inactiveAgent(runtime) {
+  const stopped = { ...runtime, ...inactive };
+  delete stopped.rejected_model;
+  return stopped;
+}
+
 function absentRuntimeAgent(held, complete) {
-  if (!complete || (!held.working && held.state !== "live")) return held;
-  const stopped = { ...held, ...inactive, state: "idle" };
+  if (!complete || (!held.working && held.state !== "live" && !Object.hasOwn(held, "rejected_model"))) return held;
+  const stopped = inactiveAgent({ ...held, state: "idle" });
   delete stopped.surface_activity;
   return stopped;
 }
@@ -35,8 +44,8 @@ function absentRuntimeAgent(held, complete) {
 function runtimeAgent(held, incoming, complete) {
   if (!incoming) return absentRuntimeAgent(held, complete);
   if (!sameGeneration(held, incoming)) return held;
-  const runtime = reconcileSurfaceObservation(pick(held, incoming, agentFields), held, incoming);
-  if (incoming.state && incoming.state !== "live") return { ...runtime, ...inactive };
+  const runtime = reconcileSessionObservation(pick(held, incoming, agentFields), held, incoming);
+  if (incoming.state && incoming.state !== "live") return inactiveAgent(runtime);
   if (incoming.working === false) runtime.working_time = null;
   // A complete working observation from an older bridge uses the legacy color.
   if (Object.hasOwn(incoming, "working") && !Object.hasOwn(incoming, "turn_open")) delete runtime.turn_open;
@@ -45,9 +54,10 @@ function runtimeAgent(held, incoming, complete) {
 
 // Optional dates belong to the same digest. A partial activity update can
 // end a completion hold, but only a full digest can report an empty chat.
-function reconcileInboxDates(runtime, incoming, complete) {
+function reconcileDigestObservations(runtime, incoming, complete) {
   const dated = Object.hasOwn(incoming, "last_message_at");
   if (complete && !dated) delete runtime.last_message_at;
+  if (complete && !Object.hasOwn(incoming, "rejected_model")) delete runtime.rejected_model;
   if (incoming.working || ((dated || complete) && !Object.hasOwn(incoming, "ended_at"))) {
     delete runtime.ended_at;
   }
@@ -62,7 +72,7 @@ function runtimeAgents(held, incoming, { completeRoster, completeDigests }) {
     const observation = byId.get(agent.id);
     const next = runtimeAgent(agent, observation, completeRoster);
     if (!observation || next === agent) return next;
-    return reconcileInboxDates(next, observation, completeDigests);
+    return reconcileDigestObservations(next, observation, completeDigests);
   });
 }
 

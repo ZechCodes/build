@@ -7394,9 +7394,46 @@ It retains exact provider/model IDs, applies the selected model's thinking
 map, and reads typed auth status with `auth check --json --no-refresh`.
 The native list can omit models, so an absent ID stays unresolved. Live
 selection checks the model's levels at an idle boundary and confirms the
-native result. The RPC setters keep global defaults intact. This transport
-has no public provider, picker offer or persisted session adapter. Terminal
-Pi continues to use its existing extension and saved sessions.
+native result. The RPC setters keep global defaults intact.
+
+#### Private Pi RPC sessions (#2067)
+
+Build registers `pi_rpc` as Pi alongside `pi` as Pi TUI. Only the Linux
+test bridge can offer Pi RPC. The local fixture opts in with the `testing`
+feature, `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute
+`BUILD_TEST_PI` executable and a temporary home containing the bridge state.
+It uses the Dev channel configuration with isolated state and services. The
+production binaries cannot enable this route with environment variables.
+
+The session adapter seeds Pi's native session header before opening a
+conversation so even an idle restart can resume it. A private identity record
+binds the exact path and native ID to the Build agent, conversation, thread and
+working directory. On resume the adapter checks both files and the state Pi
+returns. Missing or mismatched storage refuses the resume. The supervisor
+owns the session directory lock through process-tree cleanup.
+
+Build saves the verified native ID before it registers the live child. When
+the agent and its conversation have different owners, the canonical thread
+saves a pending opening, then the addressed agent saves the ID. Build adds
+the session and run start events after both writes succeed. A retry uses the
+pending opening's exact ID without adding a start event for the failed attempt.
+Conversation reset removes the pending opening along with the old history.
+
+One event consumer drains Pi during command replies. `started` and `queued`
+are command receipts. Matching user-message events or `handled` confirm
+consumption. The session waits for `agent_settled` across native retries, and
+fences ambiguous prompt delivery with a private operation journal. Stop
+clears Pi's queue before aborting. Selection and thinking changes are applied
+only at idle boundaries and confirmed from native state. Context, compaction,
+tool and narration events feed Build chat, and file modifications appear in
+the Git-backed Changes view.
+
+The RPC reader declines unsupported blocking extension dialogs with Pi's
+original ID, including events emitted before the first state reply. The
+session reports the refusal in chat and leaves project trust to Pi. Provider
+failures carry bounded guidance and usage-limit reset times when available.
+A listed model that the provider rejects stays visible and selected, with a
+warning for that agent and exact model in the composer picker.
 
 ### Messages to agents
 

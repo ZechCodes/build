@@ -3863,7 +3863,10 @@ function mountRailOnContext(host, context, swap) {
     const agent = agentInFocus();
     const settled = composerController?.choice();
     const choice = composerDisplayChoice(agent, settled);
-    composerModelMenu.set(catalog, choice.provider, choice, settled?.activeModel || "", settled?.activeEffort || "");
+    const rejectedModel = resettingConversation ? "" : agent?.rejected_model;
+    composerModelMenu.set(
+      catalog, choice.provider, choice, settled?.activeModel, settled?.activeEffort, rejectedModel,
+    );
   };
 
   const syncChatStartError = () => {

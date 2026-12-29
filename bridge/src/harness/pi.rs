@@ -30,7 +30,15 @@ impl Harness for PiHarness {
     }
 
     fn label(&self) -> &'static str {
+        "Pi TUI"
+    }
+
+    fn cli_name(&self) -> &'static str {
         "Pi"
+    }
+
+    fn lineage_name(&self) -> &'static str {
+        self.cli_name()
     }
 
     fn binary(&self) -> &'static str {

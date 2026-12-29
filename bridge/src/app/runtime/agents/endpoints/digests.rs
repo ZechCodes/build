@@ -66,6 +66,7 @@ struct AgentDigest {
     choice: ModelChoice,
     active_model: Option<String>,
     active_effort: Option<String>,
+    rejected_model: Option<String>,
     state: AgentLifecycle,
     unread: UnreadSummary,
     read_through_sequence: u64,
@@ -269,6 +270,7 @@ impl AppState {
             choice: agent.choice.clone(),
             active_model: agent.active_model.clone(),
             active_effort: agent.active_effort.clone(),
+            rejected_model: tab.as_ref().and_then(|tab| tab.rejected_model.clone()),
             state: if live {
                 AgentLifecycle::Live
             } else {
@@ -360,6 +362,9 @@ impl AgentDigest {
             "title": self.topic.as_ref().or(self.opening_title.as_ref()),
         });
         digest["compaction"] = (self.compaction)();
+        if let Some(model) = self.rejected_model {
+            digest["rejected_model"] = json!(model);
+        }
         self.inbox.insert(&mut digest);
         if let Some(surfaces) = surfaces {
             digest["surfaces"] = surfaces;

@@ -11765,7 +11765,7 @@
                           },
                           {
                             "id": "pi",
-                            "label": "Pi",
+                            "label": "Pi TUI",
                             "cli_name": "Pi",
                             "auth_context": "pi",
                             "installation": {

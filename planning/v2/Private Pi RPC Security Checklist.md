@@ -20,3 +20,25 @@ cargo test --locked --lib harness::pi_rpc
 cargo test --locked --test pi_rpc
 cargo test --locked --test pi_rpc -- --ignored --nocapture --test-threads=1
 ```
+
+## Private sessions and chat (#2067)
+
+| Control | Score | Evidence |
+| --- | --- | --- |
+| Keep Pi RPC confined to isolated testing builds. Preserve the `pi` wire ID, terminal and separate transcript tree. | 20/20 | `native_pi_exercises_build_sessions_in_isolation`, public catalog and saved-provider tests. |
+| Verify the exact private file, native ID, owner, conversation, thread and checkout before prompt admission. Refuse missing, mismatched or linked records. Hold the process lease through teardown. | 20/20 | Identity unit tests and native idle/completed restart and refusal controls. |
+| Fence each Build operation before dispatch. A queued receipt alone never proves consumption. After a crash, a missing receipt leaves an explicit uncertain outcome. Keep Stop and extension declines responsive while normal replies are pending. | 20/20 | Worker operation-journal and queued/handled tests, pending-reply Stop fixture, native held-stream and early-confirmation cases. |
+| Preserve scoped MCP and Pi's project trust rules. Decline unexpected dialogs without persistent grants, expose safe fixed guidance, and keep raw diagnostics and native tool arguments out of projected errors and summaries. | 20/20 | Project, workspace and child scope controls, untrusted extension fixture, and dialog, tool and error projection tests. |
+| Confirm model and thinking at idle, retain the exact choice after a provider refusal, and surface auth, usage reset and model rejection without substituting another model. | 20/20 | Native model switch and synthetic provider responses, provider classification tests and Chromium picker coverage. |
+
+**Total 100/100 for the private Linux test route.**
+
+Run the Rust gates as documented in `AGENTS.md`. For the complete local path
+through Build, set `BUILD_TEST_PI` to an absolute native executable and run
+the following in a loopback-only network namespace, once for each supported
+fixture version. The test sets the private opt-in and creates its own home,
+bridge state, provider, project and workspace.
+
+```text
+cargo test --locked --test pi_rpc_sessions native_pi_exercises_build_sessions_in_isolation -- --ignored --nocapture
+```

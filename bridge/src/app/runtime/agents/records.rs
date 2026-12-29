@@ -9,7 +9,7 @@ use crate::delivery::SessionProbes;
 use crate::harness::{AgentSession, AgentStatus};
 use crate::models::{AgentProvider, ModelChoice};
 use crate::store::now_rfc3339;
-use crate::thread::{SessionInstance, SessionLoss};
+use crate::thread::{PendingSessionOpening, SessionInstance, SessionLoss};
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -30,6 +30,33 @@ pub(in crate::app) struct SelfReport {
     pub(in crate::app) named: Option<String>,
     pub(in crate::app) model: Option<String>,
     pub(in crate::app) effort: Option<String>,
+}
+
+pub(in crate::app) struct SessionOpening<'a> {
+    pub(in crate::app) choice: &'a ModelChoice,
+    pub(in crate::app) phase: &'a str,
+    pub(in crate::app) verified_id: Option<&'a str>,
+}
+
+#[cfg(test)]
+pub(in crate::app) mod before_verified_alias_record {
+    use super::AppState;
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnOnce(&AppState)>;
+    thread_local! {
+        static NEXT: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::app) fn on_next(hook: impl FnOnce(&AppState) + 'static) {
+        NEXT.with(|slot| assert!(slot.replace(Some(Box::new(hook))).is_none()));
+    }
+
+    pub(super) fn run(app: &AppState) {
+        if let Some(hook) = NEXT.with(RefCell::take) {
+            hook(app);
+        }
+    }
 }
 
 impl SelfReport {
@@ -215,8 +242,7 @@ impl AgentWrite<'_> {
         agent_id: &str,
         checkout: &std::path::Path,
         cwd: &std::path::Path,
-        model_choice: &ModelChoice,
-        phase: &str,
+        opening: SessionOpening<'_>,
     ) -> Result<Option<SessionInstance>, String> {
         // A router owns no conversation — it decides which one the capture
         // becomes. What its session start records is that there is now a
@@ -229,21 +255,76 @@ impl AgentWrite<'_> {
         let checkout = checkout.display().to_string();
         let cwd = cwd.display().to_string();
         // Only the successful roster save may give the pumps a new identity.
-        let opened = self.edit_agent_conversation(owner, agent_id, |thread, _artifact| {
-            Ok(open_session_lineage(
+        let start = |thread: &mut crate::thread::Thread| {
+            let instance = open_session_lineage(
                 thread,
                 owner,
                 agent_id,
                 &checkout,
                 &cwd,
-                model_choice,
-                phase,
-            ))
-        })?;
+                opening.choice,
+                opening.phase,
+            );
+            if let Some(id) = opening.verified_id {
+                thread.name_session_instance(&instance, id);
+            }
+            thread.pending_session_openings.remove(agent_id);
+            instance
+        };
+        let opened = match opening.verified_id {
+            Some(id) => self.save_verified_session_opening(
+                agent_id,
+                PendingSessionOpening {
+                    id: id.into(),
+                    owner: owner.into(),
+                    checkout: checkout.clone(),
+                    cwd: cwd.clone(),
+                    provider: crate::harness::harness_for(opening.choice.provider)
+                        .lineage_name()
+                        .into(),
+                },
+                start,
+            )?,
+            None => self.edit_agent_conversation(owner, agent_id, |thread, _| Ok(start(thread)))?,
+        };
         assert_agent(agent_id);
         self.session_registry.forget_stall_nudge(owner, agent_id);
         self.note_owner_board_changed(owner);
         Ok(Some(opened))
+    }
+
+    fn save_verified_session_opening(
+        &mut self,
+        agent_id: &str,
+        opening: PendingSessionOpening,
+        start: impl FnOnce(&mut crate::thread::Thread) -> SessionInstance,
+    ) -> Result<SessionInstance, String> {
+        let owner = opening.owner.as_str();
+        let address = self.resolve_conversation_address(owner, Some(agent_id))?;
+        self.guard_conversation_reservation(&address)?;
+        if address.conversation_entity_id == owner {
+            return self.edit_roster(owner, agent_id, |agents| {
+                let instance =
+                    start(&mut agents.resolve_mut(Some(&address.conversation_id))?.thread);
+                let agent = agents.resolve_mut(Some(agent_id))?;
+                agent.resume_session_id = Some(opening.id);
+                Ok(instance)
+            });
+        }
+        // An alias needs its own roster write. Checkpoint the verified native
+        // ID without publishing any process or run event until both owners save.
+        self.edit_agent_conversation(owner, agent_id, |thread, _| {
+            thread
+                .pending_session_openings
+                .insert(agent_id.into(), opening.clone());
+            Ok(())
+        })?;
+        #[cfg(test)]
+        before_verified_alias_record::run(self);
+        self.edit_agent_record_checked(owner, agent_id, |agent| {
+            agent.resume_session_id = Some(opening.id);
+        })?;
+        self.edit_agent_conversation(owner, agent_id, |thread, _| Ok(start(thread)))
     }
 }
 
@@ -261,7 +342,17 @@ impl AppState {
         // Some tab fixtures intentionally model an unmanaged checkout with
         // no roster. Those tabs have no session lineage.
         AgentWrite::inline(self)
-            .record_agent_session_start_in(owner, agent_id, checkout, cwd, model_choice, phase)
+            .record_agent_session_start_in(
+                owner,
+                agent_id,
+                checkout,
+                cwd,
+                SessionOpening {
+                    choice: model_choice,
+                    phase,
+                    verified_id: None,
+                },
+            )
             .ok()
             .flatten()
     }
@@ -505,11 +596,21 @@ impl AppState {
         provider: AgentProvider,
         cwd: impl FnOnce() -> std::path::PathBuf,
     ) -> Option<String> {
+        let lineage_provider = crate::harness::harness_for(provider).lineage_name();
+        let thread = self.agent_conversation(owner, Some(agent_id)).ok()?;
+        if let Some(opening) = thread
+            .pending_session_openings
+            .get(agent_id)
+            .filter(|opening| opening.owner == owner && opening.provider == lineage_provider)
+        {
+            return (root.to_str() == Some(opening.checkout.as_str())
+                && cwd().to_str() == Some(opening.cwd.as_str()))
+            .then(|| opening.id.clone());
+        }
         let named = self.recorded_resume_id(owner, agent_id)?;
         let checkout = root.display().to_string();
         let cwd = cwd().display().to_string();
-        self.agent_conversation(owner, Some(agent_id))
-            .ok()?
+        thread
             .sessions
             .iter()
             .rev()
@@ -517,7 +618,7 @@ impl AppState {
                 session.agent_id == agent_id
                     && session.checkout.as_deref() == Some(checkout.as_str())
                     && session.stood_in() == Some(cwd.as_str())
-                    && session.provider == provider.label()
+                    && session.provider == lineage_provider
                     && session.resume_session_id.as_deref() == Some(named.as_str())
             })
             .then_some(named)
@@ -589,7 +690,8 @@ impl AppState {
             .is_some_and(|session| {
                 session.conversation_id == instance.conversation_id
                     && session.checkout.as_deref().unwrap_or_default() == instance.checkout
-                    && session.provider == choice.provider.label()
+                    && session.provider
+                        == crate::harness::harness_for(choice.provider).lineage_name()
                     && session.model == choice.model
                     && session.effort == choice.effort
             })

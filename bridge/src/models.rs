@@ -34,6 +34,8 @@ pub enum AgentProvider {
     #[serde(rename = "codex_app_server")]
     CodexAppServer,
     Pi,
+    #[serde(rename = "pi_rpc")]
+    PiRpc,
     #[serde(rename = "opencode")]
     OpenCode,
 }
@@ -59,6 +61,7 @@ impl AgentProvider {
             AgentProvider::ClaudeAdk => "claude_adk",
             AgentProvider::CodexAppServer => "codex_app_server",
             AgentProvider::Pi => "pi",
+            AgentProvider::PiRpc => "pi_rpc",
             AgentProvider::OpenCode => "opencode",
         }
     }
@@ -66,11 +69,9 @@ impl AgentProvider {
     /// The provider a client named, or `None` if this bridge has no such
     /// harness.
     pub fn from_wire(id: &str) -> Option<AgentProvider> {
-        if id == Self::OpenCode.wire_id() {
-            return Some(Self::OpenCode);
-        }
         AgentProvider::ALL
             .into_iter()
+            .chain([Self::OpenCode, Self::PiRpc])
             .find(|provider| provider.wire_id() == id)
     }
 
@@ -603,7 +604,7 @@ mod tests {
             .into_iter()
             .find(|catalog| catalog.id == AgentProvider::Pi)
             .expect("Pi is advertised");
-        assert_eq!(pi.label, "Pi");
+        assert_eq!(pi.label, "Pi TUI");
         assert!(pi.models.is_empty());
         assert_eq!(
             pi.efforts,

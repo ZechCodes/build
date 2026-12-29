@@ -3,6 +3,7 @@
 
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
+use std::path::Path;
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
@@ -11,9 +12,13 @@ use rustix::process::{getpid, set_child_subreaper};
 
 pub const COMMAND: &str = "internal-pi-rpc-supervisor";
 pub(super) const LAUNCH_DIR_ENV: &str = "BUILD_PI_RPC_LAUNCH_DIR";
+pub(super) const SESSION_DIR_ENV: &str = "BUILD_PI_RPC_SESSION_DIR";
 
 pub fn run() -> io::Result<()> {
     let _launch = LaunchFiles::owned();
+    let _session_lease = std::env::var_os(SESSION_DIR_ENV)
+        .map(|path| super::identity::lock(Path::new(&path)).map_err(io::Error::other))
+        .transpose()?;
     let mut args = std::env::args_os().skip(2);
     let program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     set_child_subreaper(Some(getpid()))?;
@@ -27,6 +32,7 @@ pub fn run() -> io::Result<()> {
     let mut child = crate::core_dump::command(program)
         .args(args)
         .env_remove(LAUNCH_DIR_ENV)
+        .env_remove(SESSION_DIR_ENV)
         .stdin(Stdio::from(input))
         .stdout(Stdio::inherit())
         .stderr(Stdio::null())

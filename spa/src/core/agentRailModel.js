@@ -59,10 +59,10 @@ export function railHeaderName(agent, projectPin = false, projectName = "") {
 /** Whether this agent has a terminal to drop into.
  *
  *  A device journal row can name the provider before a runtime digest
- *  arrives. Both headless providers lack a terminal, including in that
+ *  arrives. Headless providers lack a terminal, including in that
  *  first cached roster. Older terminal digests may omit the field too. */
 export function agentHasTerminal(agent) {
-  return agent?.has_terminal ?? (agent?.provider !== "claude_adk" && agent?.provider !== "codex_app_server");
+  return agent?.has_terminal ?? !["claude_adk", "codex_app_server", "pi_rpc"].includes(agent?.provider);
 }
 
 /** The state of an agent this client has asked for a session for and not been

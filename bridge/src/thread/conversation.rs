@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use sha2::Digest;
 use sha2::Sha256;
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionLineage {
@@ -137,6 +137,9 @@ pub struct Thread {
     pub agent: AgentIdentity,
     #[serde(default)]
     pub sessions: Vec<SessionLineage>,
+    /// Exact native sessions awaiting the addressed agent's startup save.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) pending_session_openings: BTreeMap<String, PendingSessionOpening>,
     #[serde(default)]
     pub items: Vec<ThreadItem>,
     /// Inclusive retained creation-sequence floor, scoped to this generation.
@@ -206,6 +209,15 @@ pub struct Thread {
     pub(super) stored_last_sequence: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PendingSessionOpening {
+    pub id: String,
+    pub owner: String,
+    pub checkout: String,
+    pub cwd: String,
+    pub provider: String,
+}
+
 pub(super) fn empty_agent() -> AgentIdentity {
     AgentIdentity::new(String::new())
 }
@@ -225,6 +237,7 @@ impl Thread {
             user_completion,
             agent,
             sessions,
+            pending_session_openings,
             items: _,
             history_start_sequence,
             revisions,
@@ -249,6 +262,7 @@ impl Thread {
             user_completion: user_completion.clone(),
             agent: agent.clone(),
             sessions: sessions.clone(),
+            pending_session_openings: pending_session_openings.clone(),
             items: Vec::new(),
             history_start_sequence: *history_start_sequence,
             revisions: revisions.clone(),
@@ -1641,6 +1655,7 @@ impl Thread {
         session.resume_session_id = Some(resume_session_id.to_string());
         true
     }
+
     pub fn add_revision(
         &mut self,
         artifact: ArtifactKind,

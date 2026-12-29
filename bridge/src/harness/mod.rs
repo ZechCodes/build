@@ -65,6 +65,7 @@ pub(crate) mod pi;
 pub mod pi_compaction;
 #[cfg(target_os = "linux")]
 pub mod pi_rpc;
+pub(crate) mod pi_rpc_harness;
 pub mod pi_telemetry;
 #[cfg(test)]
 mod secret_child_env_tests;
@@ -208,6 +209,12 @@ pub trait Harness: Send + Sync {
 
     /// What a human sees this provider called.
     fn label(&self) -> &'static str;
+
+    /// The identifier recorded in session lineage. Older carriers keep their
+    /// persisted spelling when their visible label changes.
+    fn lineage_name(&self) -> &'static str {
+        self.label()
+    }
 
     /// The program this harness execs, as it is looked up on `PATH`.
     ///
@@ -466,6 +473,11 @@ pub trait Harness: Send + Sync {
         true
     }
 
+    /// An exact resumed session can apply the saved choice at startup.
+    fn resumes_with_choice_change(&self) -> bool {
+        false
+    }
+
     /// The directories [`conversation_artifacts`](Harness::conversation_artifacts)
     /// may stage in (an artifact is staged beside itself), named without
     /// touching the disk. A conversation reset claims these, and its members'
@@ -700,6 +712,10 @@ const PROVIDER_SLASH_COMMANDS: &[(AgentProvider, SlashCommands)] = &[
     ),
     (AgentProvider::Pi, SlashCommands::Passthrough),
     (
+        AgentProvider::PiRpc,
+        SlashCommands::Native(&[COMPACT_COMMAND]),
+    ),
+    (
         AgentProvider::OpenCode,
         SlashCommands::Native(&[COMPACT_COMMAND]),
     ),
@@ -733,6 +749,7 @@ pub fn harness_for(provider: AgentProvider) -> &'static dyn Harness {
         AgentProvider::ClaudeAdk => &adk::AdkHarness,
         AgentProvider::CodexAppServer => &codex_app_server::CodexAppServerHarness,
         AgentProvider::Pi => &pi::PiHarness,
+        AgentProvider::PiRpc => &pi_rpc_harness::PiRpcHarness::DISABLED,
         AgentProvider::OpenCode => &opencode_harness::OpenCodeHarness::DISABLED,
     }
 }
@@ -1339,7 +1356,7 @@ mod tests {
     /// harnesses `harness_for` constructs, and the sessions they open. Kept
     /// honest against its owner by
     /// [`the_ban_list_covers_every_harness_harness_for_constructs`].
-    const CONCRETE_HARNESS_TYPES: [&str; 10] = [
+    const CONCRETE_HARNESS_TYPES: [&str; 12] = [
         "AdkHarness",
         "AdkSession",
         "ClaudeHarness",
@@ -1347,6 +1364,8 @@ mod tests {
         "CodexAppServerHarness",
         "CodexAppServerSession",
         "PiHarness",
+        "PiRpcHarness",
+        "PiRpcSession",
         "OpenCodeHarness",
         "OpenCodeSession",
         "PolicySession",

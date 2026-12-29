@@ -164,23 +164,22 @@ async fn expect_inactive_refusal(result: Result<PiRpc, Error>, home: &Path) {
 
 async fn expect_early_confirmation(mut rpc: PiRpc) {
     let observed =
-        tokio::time::timeout(Duration::from_secs(1), collect_startup_events(&mut rpc)).await;
+        tokio::time::timeout(Duration::from_secs(3), collect_startup_events(&mut rpc)).await;
     rpc.shutdown().await.unwrap();
     assert_eq!(
         observed.expect("startup did not deliver the confirmation sequence"),
         [
             "before confirmation",
             "confirm:Fixture confirmation",
-            "after confirmation"
+            "after confirmation",
+            "confirmation declined"
         ]
     );
 }
 
 async fn collect_startup_events(rpc: &mut PiRpc) -> Vec<String> {
     let mut observed = Vec::new();
-    while let Ok(Ok(event)) =
-        tokio::time::timeout(Duration::from_millis(125), rpc.next_event()).await
-    {
+    while let Ok(event) = rpc.next_event().await {
         match event["method"].as_str() {
             Some("confirm") if event["title"] == "Fixture confirmation" => {
                 assert!(event["id"].as_str().is_some_and(|id| !id.is_empty()));
@@ -191,10 +190,17 @@ async fn collect_startup_events(rpc: &mut PiRpc) -> Vec<String> {
                 assert!(!event["message"]
                     .as_str()
                     .is_some_and(|message| message.starts_with("Build MCP ready ")));
-                if let Some(message @ ("before confirmation" | "after confirmation")) =
-                    event["message"].as_str()
+                if let Some(
+                    message @ ("before confirmation"
+                    | "after confirmation"
+                    | "confirmation declined"
+                    | "confirmation approved"),
+                ) = event["message"].as_str()
                 {
                     observed.push(message.to_owned());
+                    if matches!(message, "confirmation declined" | "confirmation approved") {
+                        break;
+                    }
                 }
             }
             _ => {}
@@ -288,7 +294,8 @@ export default function(pi) {{
     }}
     if (mode === 'early_confirmation') {{
       ctx.ui.notify('before confirmation', 'info');
-      void ctx.ui.confirm('Fixture confirmation', 'Allow the fixture action?');
+      void ctx.ui.confirm('Fixture confirmation', 'Allow the fixture action?')
+        .then(confirmed => ctx.ui.notify(confirmed ? 'confirmation approved' : 'confirmation declined', 'info'));
       ctx.ui.notify('after confirmation', 'info');
     }}
     const input = process.stdin;

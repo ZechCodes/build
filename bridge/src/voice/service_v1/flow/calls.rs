@@ -3,7 +3,8 @@
 use crate::voice::{send_retirements, ToolResult, Withdrawn, TOOL_WORK_BUDGET_MS};
 
 use super::{
-    ClientFrame, Failure, Peer, ResponseInput, ServerFrame, Session, Speech, ToolCall, VoiceSocket,
+    ClientFrame, Failure, Peer, RequestInput, ResponseInput, ServerFrame, Session, Speech,
+    ToolCall, VoiceSocket,
 };
 
 impl Speech {
@@ -27,7 +28,10 @@ impl Speech {
                 if !self.generating && !self.app.controls.held {
                     session.announce(line.text()).await?;
                     self.announcement_due = true;
-                    self.input = Default::default();
+                    self.input = RequestInput {
+                        lost: self.input.lost,
+                        ..Default::default()
+                    };
                 }
             }
             ClientFrame::ToolResult(result) if features.tools => {
@@ -61,16 +65,16 @@ impl Speech {
         let announced = std::mem::take(&mut self.announcement_due) && !input.sound;
         let continued = self.rounds.continued() && !announced && !input.sound;
         self.rounds.begin(turn);
-        if continued {
-            // Loss in later input is outside this continuation's request.
-            self.input.lost = input.lost;
-        } else {
+        // Later input loss belongs to the pending request, outside a
+        // continuation or an announcement-only turn.
+        self.input.lost = input.lost && (continued || announced);
+        if !continued {
             let closed = !self.app.controls.mic_is_open();
             self.response_input = ResponseInput {
                 at: if announced { None } else { input.at },
                 closed,
                 unprompted: announced,
-                lost: input.lost,
+                lost: !announced && input.lost,
                 awaiting_input: !closed && !announced && input.received,
             };
         }

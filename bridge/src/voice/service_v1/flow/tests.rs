@@ -1068,3 +1068,68 @@ async fn a_late_stop_can_cut_an_older_turn_without_cutting_the_current_turn() {
     assert!(timeout(SHORT, line.provider.next()).await.is_err());
     line.stop().await;
 }
+
+#[tokio::test]
+async fn a_dropped_announcement_preserves_a_gap_in_pending_input() {
+    announcement_with_pending_loss(false).await;
+}
+
+#[tokio::test]
+async fn an_announcement_only_turn_is_unprompted_with_loss_in_a_separate_request() {
+    announcement_with_pending_loss(true).await;
+}
+
+async fn announcement_with_pending_loss(speak_update: bool) {
+    let traces = Traces::load();
+    let events = traces.events("reverse_results");
+    let [mut offer, mut update, _echo] =
+        <[Value; 3]>::try_from(traces.setup("tool_session")).unwrap();
+    offer["features"] = json!(["tools", "announcements"]);
+    update["features"] = offer["features"].clone();
+    let mut line = Line::with_options(offer["features"].clone(), app_definitions(&update)).await;
+    line.offer(&offer, &update).await;
+    line.echo(update).await;
+    line.app_event(json!({"kind":"build.clock","id":0,"at":1000}))
+        .await;
+    line.gate(true, Some(1000)).await;
+    let sound = json!({"audio":STANDARD.encode(3000i16.to_le_bytes().repeat(960))});
+    line.input(&sound, 0, Some(1040)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.input(&sound, 1920, Some(1120)).await;
+    assert_eq!(line.app_next("build.input_loss").await["at"], 1120);
+    assert_eq!(line.service_next().await["type"], "input.gap");
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+
+    line.app_event(json!({"kind":"conversation.item.create","item":{
+        "type":"message","role":"user","content":[{"type":"input_text","text":"Task 1 has an update"}]
+    }})).await;
+    assert_eq!(line.service_next().await["type"], "announcement");
+
+    if speak_update {
+        line.gate(false, Some(1121)).await;
+        line.service_event(&json!({"type":"response.created","turn":1}))
+            .await;
+        assert!(line.app_next("build.turn").await["input_at"].is_null());
+        line.service_event(&events[3]).await;
+        let proposal = line.app_next(events[3]["type"].as_str().unwrap()).await;
+        assert_eq!(proposal["unprompted"], true);
+        assert_ne!(proposal["incomplete"], true);
+        line.stop().await;
+        return;
+    }
+
+    line.input(&sound, 2880, Some(1160)).await;
+    assert_eq!(
+        line.service_next().await["type"],
+        "input_audio_buffer.append"
+    );
+    line.gate(false, Some(1161)).await;
+    request_call(&mut line, &events[3], 1, false, true).await;
+    line.stop().await;
+}

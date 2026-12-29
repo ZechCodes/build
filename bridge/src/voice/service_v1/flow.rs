@@ -331,6 +331,8 @@ impl Speech {
             self.app.heartbeat = now;
         }
         if open && !was_open {
+            // Loss from a silent input gate does not belong to the next press.
+            self.input.lost &= self.input.sound;
             self.app.ask_time(peer).await?;
         }
         Ok(())

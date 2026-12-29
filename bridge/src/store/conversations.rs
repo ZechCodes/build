@@ -525,9 +525,9 @@ pub(super) fn message_summary(
     let earlier = pruned_sent_message_facts(pruned, agent_id)?;
     let Some(sent) = sent else { return Ok(earlier) };
     let turn = chat_turn
-        .query_row(rusqlite::params![agent_id, sent.sequence], |row| {
+        .query_row(rusqlite::params![agent_id, sent.sequence as i64], |row| {
             Ok(ChatTurn {
-                sequence: row.get(0)?,
+                sequence: row.get::<_, i64>(0)? as u64,
                 created_at: row.get(1)?,
             })
         })

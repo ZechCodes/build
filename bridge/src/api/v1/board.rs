@@ -1241,6 +1241,9 @@ pub struct ModelsListResult {
     pub providers: Vec<ProviderCatalog>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dynamic_harnesses: Option<Vec<crate::harness::dynamic_catalog::DynamicOffer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dynamic_harnesses_with_completeness:
+        Option<Vec<crate::harness::dynamic_catalog::DynamicOffer>>,
 }
 
 // ----------------------------------------------------------------- codes ---

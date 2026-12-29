@@ -2,6 +2,7 @@
 //! Adapters pass only display metadata and typed status, never provider settings.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{self, Write};
 
@@ -89,6 +90,10 @@ pub struct DynamicOffer {
     pub id: DynamicHarness,
     pub label: String,
     pub discovery: Discovery,
+    /// Whether upstream has settled. Absence marks offers using the legacy
+    /// contract, where a ready list with no dropped rows is complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complete: Option<bool>,
     /// Model rows omitted while preparing this offer for publication.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub dropped_models: usize,
@@ -124,7 +129,7 @@ impl DynamicOffer {
     }
 
     fn absent_model_error(&self) -> SelectionError {
-        if self.dropped_models == 0 {
+        if self.complete != Some(false) && self.dropped_models == 0 {
             SelectionError::MissingModel
         } else {
             SelectionError::IncompleteCatalog
@@ -237,8 +242,15 @@ impl<'a> DynamicModelId<'a> {
 pub struct DynamicCatalog(Vec<DynamicOffer>);
 
 impl DynamicCatalog {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub(crate) fn project(&self, into: &mut Value, include_empty_legacy: bool) {
+        let (aware, legacy): (Vec<_>, Vec<_>) =
+            self.0.iter().partition(|row| row.complete.is_some());
+        if include_empty_legacy || !legacy.is_empty() {
+            into["dynamic_harnesses"] = json!(legacy);
+        }
+        if !aware.is_empty() {
+            into["dynamic_harnesses_with_completeness"] = json!(aware);
+        }
     }
 
     pub(super) fn offer(&self, id: DynamicHarness) -> Option<&DynamicOffer> {
@@ -280,6 +292,9 @@ impl DynamicCatalog {
         if provider.auth == Auth::SignedOut {
             return Err(SelectionError::SignedOut);
         }
+        if provider.availability == Availability::Unknown && offer.complete == Some(false) {
+            return Err(SelectionError::IncompleteCatalog);
+        }
         if provider.availability != Availability::Available {
             return Err(SelectionError::ProviderUnavailable);
         }
@@ -307,7 +322,7 @@ pub enum SelectionError {
     ProviderUnavailable,
     #[error("Sign in to this provider on the device or choose a different model.")]
     SignedOut,
-    #[error("Model discovery omitted some models. Retry discovery or choose a different model.")]
+    #[error("Model discovery could not confirm this model. Retry discovery or choose a different model.")]
     IncompleteCatalog,
     #[error("The selected model is missing. Retry discovery or choose a different model.")]
     MissingModel,

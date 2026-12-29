@@ -253,6 +253,7 @@ pub struct Readings {
     entries: Mutex<HashMap<&'static str, Entry>>,
     catalog: ArcSwap<Vec<crate::models::ProviderCatalog>>,
     dynamic_catalog: ArcSwap<DynamicCatalog>,
+    private_opencode_picker: bool,
     ttl: Duration,
     schedule: Option<Scheduler>,
     now: Clock,
@@ -317,6 +318,7 @@ impl Readings {
             entries: Mutex::new(HashMap::new()),
             catalog: ArcSwap::from_pointee(catalog::initial()),
             dynamic_catalog: ArcSwap::from_pointee(DynamicCatalog::default()),
+            private_opencode_picker: false,
             ttl,
             schedule,
             now,
@@ -462,6 +464,10 @@ impl Readings {
 
     pub fn dynamic_catalog_snapshot(&self) -> Arc<DynamicCatalog> {
         self.dynamic_catalog.load_full()
+    }
+
+    pub(crate) fn private_opencode_picker(&self) -> bool {
+        self.private_opencode_picker
     }
 
     /// Publish a complete observation for one harness. Reads and validations
@@ -722,6 +728,20 @@ pub fn readings() -> &'static Arc<Readings> {
             Readings::background()
         }
     })
+}
+
+pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {
+    #[cfg(target_os = "linux")]
+    if let Some(home) = super::opencode_harness::picker_home(context) {
+        let mut readings = Readings::background();
+        Arc::get_mut(&mut readings)
+            .expect("new catalog")
+            .private_opencode_picker = true;
+        super::opencode::picker::start(&readings, home, context.bridge_exe.clone());
+        return readings;
+    }
+    let _ = context;
+    Arc::clone(readings())
 }
 
 /// What `provider` offers on this machine: its catalog, seen through what its

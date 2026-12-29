@@ -143,7 +143,7 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         .mount(&http)
         .await;
 
-    let shared = Shared::new(fixture_model(), broadcast::channel(8).0);
+    let shared = Shared::new(Some(fixture_model()), broadcast::channel(8).0);
     let mut worker = fake_worker(&http, &shared, true).await;
 
     let first = prompt_id(SESSION, "operation-first");
@@ -239,7 +239,7 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
 async fn failed_current_compaction_preserves_context_despite_prior_success() {
     let http = MockServer::start().await;
     let (events, mut activity) = broadcast::channel(8);
-    let shared = Shared::new(fixture_model(), events);
+    let shared = Shared::new(Some(fixture_model()), events);
     let context = crate::harness::TurnContext {
         context_tokens: 90_000,
         cache_read_tokens: 45_000,
@@ -320,7 +320,7 @@ async fn default_readback_refuses_an_explicit_high_before_prompting() {
 
     let http = MockServer::start().await;
     let (events, mut activity) = broadcast::channel(8);
-    let shared = Shared::new(fixture_model(), events);
+    let shared = Shared::new(Some(fixture_model()), events);
     let mut worker = fake_worker(&http, &shared, false).await;
     for (route, data) in [
         ("/api/session/active".to_owned(), json!({})),
@@ -382,7 +382,7 @@ async fn default_readback_refuses_an_explicit_high_before_prompting() {
         .await;
     assert!(worker.input.is_none());
     assert!(!worker.model_confirmed);
-    assert_eq!(*shared.model.lock().unwrap(), fixture_model());
+    assert_eq!(*shared.model.lock().unwrap(), Some(fixture_model()));
     assert!(
         matches!(activity.try_recv().unwrap().activity, AgentActivity::TurnFailed { ref summary, .. }
         if summary.contains("could not confirm"))
@@ -506,7 +506,7 @@ async fn steering_delivers_only_the_replacement_queued_after_stop() {
         .await;
     installed_history(&http, move || vec![idle_row(), user.clone()]).await;
 
-    let shared = Arc::new(Shared::new(fixture_model(), broadcast::channel(8).0));
+    let shared = Arc::new(Shared::new(Some(fixture_model()), broadcast::channel(8).0));
     let mut worker = fake_worker(&http, &shared, true).await;
     let mut active = Input::new(
         SESSION,
@@ -599,7 +599,7 @@ async fn seen_input_gets_fresh_grace_after_execution_resumes() {
     })
     .await;
     let (events, mut activity) = broadcast::channel(8);
-    let shared = Shared::new(fixture_model(), events);
+    let shared = Shared::new(Some(fixture_model()), events);
     let mut worker = fake_worker(&http, &shared, false).await;
 
     pending_turn(&mut worker, operation).await;
@@ -702,7 +702,7 @@ async fn restart_recovers_completed_compaction_once_without_replaying_tools() {
     })
     .await;
     let (events, mut activity) = broadcast::channel(8);
-    let shared = Shared::new(fixture_model(), events);
+    let shared = Shared::new(Some(fixture_model()), events);
     crate::harness::publish_context(
         &shared.status,
         crate::harness::TurnContext {

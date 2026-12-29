@@ -83,7 +83,9 @@ impl SnapshotService {
         if method == "models.list" {
             overlay_catalog(&self.readings, &mut answer)?;
             if params["include_dynamic"] == true {
-                answer["dynamic_harnesses"] = json!(*self.readings.dynamic_catalog_snapshot());
+                self.readings
+                    .dynamic_catalog_snapshot()
+                    .project(&mut answer, true);
             }
             self.readings.catalog_was_read();
         }
@@ -123,13 +125,7 @@ fn overlay_catalog(
         serde_json::from_value(answer["default_provider"].clone())
             .map_err(|error| ApiError::internal(error.to_string()))?;
     let catalogs = readings.catalog_snapshot();
-    let selected = catalogs
-        .iter()
-        .find(|row| row.id == provider)
-        .ok_or_else(|| ApiError::internal("default provider is missing from catalog"))?;
-    answer["models"] = json!(selected.models);
-    answer["efforts"] = json!(selected.efforts);
-    answer["providers"] = json!(*catalogs);
+    crate::app::model_catalog::project_legacy_catalog(answer, &catalogs, provider);
     Ok(())
 }
 

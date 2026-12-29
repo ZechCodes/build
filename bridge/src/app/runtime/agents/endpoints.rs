@@ -1334,6 +1334,7 @@ impl AppState {
         agent_id: &str,
         choice: ModelChoice,
     ) -> Result<u64, String> {
+        choice.require_available_harness_default(self.cli_readings.private_opencode_picker())?;
         self.entity_agents(entity_id)?.resolve(Some(agent_id))?;
         let revision = if self.plans.contains_key(entity_id) {
             let mut active = self.take_plan(entity_id)?;

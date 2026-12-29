@@ -6,6 +6,7 @@ mod client;
 mod events;
 mod mcp;
 mod observations;
+pub(crate) mod picker;
 mod session;
 #[doc(hidden)]
 pub mod supervisor;
@@ -66,6 +67,8 @@ pub enum Error {
     Session,
     #[error("Choose an exact OpenCode provider/model ID.")]
     ModelRequired,
+    #[error("OpenCode has not confirmed its default model. Check its configuration and retry.")]
+    DefaultModelUnavailable,
     #[error("OpenCode could not confirm that model and variant. Check the model and retry.")]
     ModelRejected,
     #[error(

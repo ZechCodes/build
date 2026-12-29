@@ -25,9 +25,12 @@ export function dynamicModelProviderId(modelId) {
 }
 
 export function dynamicHarnesses(catalog, deviceId) {
-  if (catalog?.dynamic_catalog_supported !== true || !Array.isArray(catalog.dynamic_harnesses)) return [];
+  if (catalog?.dynamic_catalog_supported !== true) return [];
+  const aware = catalog.dynamic_harnesses_with_completeness;
+  const legacy = catalog.dynamic_harnesses;
+  const offers = [...(Array.isArray(aware) ? aware : []), ...(Array.isArray(legacy) ? legacy : [])];
   const seen = new Set();
-  return catalog.dynamic_harnesses.flatMap((offer) => {
+  return offers.flatMap((offer) => {
     if (!isDynamicHarness(offer?.id) || seen.has(offer.id)) return [];
     seen.add(offer.id);
     return [projectHarness(offer, deviceId, catalog.dynamic_catalog_stale === true)];
@@ -38,7 +41,8 @@ function projectHarness(offer, deviceId, stale) {
   const upstream = Array.isArray(offer.providers) ? offer.providers : [];
   return {
     id: offer.id, label: dynamicHarnessLabel(offer.id), installed: true, deviceId,
-    dynamic: { discovery: offer.discovery, upstream, dropped: offer.dropped_models > 0, stale },
+    dynamic: { discovery: offer.discovery, upstream, complete: offer.complete !== false,
+      dropped: offer.dropped_models > 0, stale },
     models: upstream.flatMap((provider) => (provider.models || []).map((model) => ({
       ...model, supports_effort: model.efforts?.length > 0,
     }))),
@@ -55,13 +59,13 @@ const DISCOVERY_MESSAGES = {
 };
 
 export function dynamicDiscoveryNote(offer) {
-  const { discovery, stale, dropped } = offer.dynamic;
+  const { discovery, stale, dropped, complete } = offer.dynamic;
   if (discovery?.state === "error") {
     return Object.hasOwn(DISCOVERY_MESSAGES, discovery.code) ? DISCOVERY_MESSAGES[discovery.code] : DISCOVERY_MESSAGES.failed;
   }
   if (discovery?.state !== "ready") return "Loading models…";
   if (stale) return "Showing cached models. Refresh to check for changes.";
-  if (dropped) return "This model list is incomplete.";
+  if (!complete || dropped) return "This model list is incomplete.";
   if (!offer.models.length) return "No models were found on this device.";
   return "";
 }
@@ -83,6 +87,6 @@ export function dynamicModelIssue(offer, modelId) {
   if (remedy) return remedy;
   if (offer.dynamic.discovery?.state !== "ready") return dynamicDiscoveryNote(offer);
   if (offer.models.some(({ id }) => id === modelId)) return "";
-  if (offer.dynamic.dropped || offer.dynamic.stale) return "Model could not be confirmed in this list.";
+  if (!offer.dynamic.complete || offer.dynamic.dropped || offer.dynamic.stale) return "Model could not be confirmed in this list.";
   return "Model is missing from the device catalog.";
 }

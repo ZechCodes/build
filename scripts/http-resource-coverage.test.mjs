@@ -452,7 +452,7 @@ const sourceFingerprintParts = {
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
   // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.
-  "core/dynamicModelCatalog.js": ["7c7e0fbc", "b9c358df", "c22e2f8c", "e11b5b61", "ee339452", "f09c2271", "6500dc60", "630a6887"],
+  "core/dynamicModelCatalog.js": ["e91bd72c", "fcc1404b", "44757aa7", "c9ba6b1b", "7ea623b8", "1472b8b7", "7c248beb", "c5ca793e"],
   "core/httpRoutes.js": ["6fe03c10", "e3885f12", "64f2d1ef", "dd2af7b2", "c284d617", "87ec0e8a", "942ac8a5", "53022522"],
   // #719: tasks.commentReads gates comment_reads on changes.subscribe. Reconnect
   // and overflow reuse sync.snapshot for open tasks. Timeline pages and write
@@ -717,7 +717,7 @@ const sourceFingerprintParts = {
   "core/isolation.js": ["39c6b693", "f7f89bca", "6885c5da", "eae72e22", "4be5c70a", "65f9bcda", "8f7c4def", "adde7646"],
   "core/markdownFences.js": ["c4fb8548", "aa8a4d7c", "aa46c9a5", "0635ead8", "1e305deb", "9f9fdb70", "f463dcc2", "09793655"],
   // #220: models.list is also asked on a reconnect and a picker open; the method, its params and its dispatch are unchanged.
-  "core/modelCatalog.js": ["9eaca751", "dddfb757", "d7bb1f24", "ffa04320", "d3ce794e", "93582397", "b104b320", "dd75f878"],
+  "core/modelCatalog.js": ["a8b9c3e3", "50f978e0", "e654da56", "a5ca6fcb", "c1afd40f", "f4edd8a3", "ce0f5a36", "c4472171"],
   // #234: byVisitTime and destinationIdentity are imported from navigationVisitModel.js, which the picker model re-exported before; no other line changed.
   "core/navigationVisits.js": ["e822648f", "e5473bed", "0039a13f", "090ddad5", "8e6a878a", "23ca508c", "e5bf3278", "169a455a"],
   "core/optimistic.js": ["664afc7e", "9083408c", "39d1e085", "5a531484", "9d315ad7", "dcbe2655", "b119e508", "6f3ef787"],

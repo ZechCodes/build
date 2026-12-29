@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { createModelCatalog } from "../src/core/modelCatalog.js";
+import { dynamicModelIssue } from "../src/core/dynamicModelCatalog.js";
 import { readCached, wipeCache, writeCached } from "../src/core/localCache.js";
 import { deviceModelsAddress } from "../src/core/settingsRecords.js";
 
@@ -87,4 +88,35 @@ it("marks a failed refresh stale and clears the mark when the device recovers", 
   expect(stale.dynamic.stale).toBe(true);
   const recovered = (await catalog.refreshModelCatalog()).providers.find(({ id }) => id === "pi_rpc");
   expect(recovered.dynamic.stale).toBe(false);
+});
+
+it("preserves a saved ID through partial discovery, refresh and a bridge downgrade", async () => {
+  const saved = "slow/model";
+  const partial = { ...offering("claude_adk"), dynamic_harnesses: [], dynamic_harnesses_with_completeness: [
+    { id: "opencode", complete: false, discovery: { state: "ready" }, providers: [] },
+  ] };
+  const arrived = { ...partial, dynamic_harnesses_with_completeness: [
+    { ...partial.dynamic_harnesses_with_completeness[0], providers: [
+      { id: "slow", models: [{ id: saved, label: "Slow model", efforts: ["low"] }] },
+    ] },
+  ] };
+  const context = {
+    deviceId: "dev-a", active: () => true,
+    adapter: { capabilities: { models: { dynamicCatalog: true } } },
+    rpc: vi.fn().mockResolvedValueOnce(partial).mockResolvedValueOnce(arrived).mockResolvedValue(partial),
+  };
+  const openCode = ({ providers }) => providers.find(({ id }) => id === "opencode");
+  catalog = createModelCatalog(context);
+  const first = openCode(await catalog.modelCatalog());
+  expect(dynamicModelIssue(first, saved)).toBe("Model could not be confirmed in this list.");
+  const refreshed = openCode(await catalog.refreshModelCatalog());
+  expect(dynamicModelIssue(refreshed, saved)).toBe("");
+  expect(refreshed.models[0].id).toBe(saved);
+  expect((await readCached(address)).value.dynamic_harnesses_with_completeness).toBeTruthy();
+
+  context.adapter = { capabilities: { models: { dynamicCatalog: false } } };
+  catalog.answering();
+  await vi.waitFor(() => expect(context.rpc).toHaveBeenLastCalledWith("models.list"));
+  await vi.waitFor(async () => expect(openCode(await catalog.modelCatalog())).toBeUndefined());
+  await vi.waitFor(async () => expect((await readCached(address)).value.dynamic_harnesses_with_completeness).toBeUndefined());
 });

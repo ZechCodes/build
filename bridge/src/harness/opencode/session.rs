@@ -33,7 +33,7 @@ pub(super) struct Shared {
     pub status: watch::Sender<SessionStatusSnapshot>,
     pub receipts: watch::Sender<TurnReceiptSnapshot>,
     pub activity: Mutex<Option<broadcast::Sender<ActivityReport>>>,
-    pub model: Mutex<Model>,
+    pub model: Mutex<Option<Model>>,
     pub epitaph: Mutex<Option<String>>,
     pub last_work: Mutex<Instant>,
     pub surfaces: Mutex<AgentSurfaces>,
@@ -43,7 +43,7 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    pub(super) fn new(model: Model, activity: broadcast::Sender<ActivityReport>) -> Self {
+    pub(super) fn new(model: Option<Model>, activity: broadcast::Sender<ActivityReport>) -> Self {
         Self {
             status: watch::channel(SessionStatusSnapshot::new(AgentStatus::Starting)).0,
             receipts: watch::channel(TurnReceiptSnapshot::default()).0,
@@ -140,7 +140,7 @@ impl OpenCodeSession {
         launch.options.cwd = request.spawn_root.take().unwrap_or(request.root);
         let model = Model::from_choice(&request.choice).map_err(setup)?;
         let (activity, reports) = broadcast::channel(1024);
-        let shared = Arc::new(Shared::new(model.clone(), activity));
+        let shared = Arc::new(Shared::new(None, activity));
         let (commands, inbox) = mpsc::channel(QUEUE_LIMIT);
         let (interrupt, stop) = watch::channel(0);
         let (close, closing) = watch::channel(false);
@@ -158,14 +158,14 @@ impl OpenCodeSession {
                 let terminal = match runtime {
                     Ok(runtime) => crate::timing::driving_runtime(|| {
                         runtime.block_on(async {
-                            match start(binary, *launch, &scope, saved_id.as_deref(), &model).await
-                            {
-                                Ok((server, id, events)) => {
+                            match start(binary, *launch, &scope, saved_id.as_deref(), model).await {
+                                Ok((server, id, events, confirmed)) => {
                                     let _version =
                                         crate::harness::inventory::report_running_version(
                                             crate::models::AgentProvider::OpenCode,
                                             &server.version,
                                         );
+                                    *shared_worker.model.lock().unwrap() = Some(confirmed);
                                     shared_worker.active(false);
                                     if ready.send(Ok(id.clone())).is_err() {
                                         let _ = server.shutdown().await;
@@ -225,25 +225,29 @@ async fn start(
     launch: Launch,
     scope: &RecoveryScope,
     saved_id: Option<&str>,
-    model: &Model,
-) -> Result<(OpenCode, String, super::events::Events), Error> {
+    model: Option<Model>,
+) -> Result<(OpenCode, String, super::events::Events, Model), Error> {
     if launch.options.owner_id != scope.agent_id {
         return Err(Error::Session);
     }
     let mut server = OpenCode::start_owned(&binary, &launch.context, &launch.options).await?;
     let initialized = async {
-        worker::validate_model(&server, model).await?;
-        let id = server.verify_or_create(scope, saved_id, model).await?;
+        let model = match model {
+            Some(model) => model,
+            None => server.client.default_model().await?,
+        };
+        worker::validate_model(&server, &model).await?;
+        let id = server.verify_or_create(scope, saved_id, &model).await?;
         if server.client.active(&id).await? {
             return Err(Error::SessionBusy);
         }
-        server.client.set_model(&id, model).await?;
+        server.client.set_model(&id, &model).await?;
         let events = super::events::Events::subscribe(&server.client).await?;
-        Ok((id, events))
+        Ok((id, events, model))
     }
     .await;
     match initialized {
-        Ok((id, events)) => Ok((server, id, events)),
+        Ok((id, events, model)) => Ok((server, id, events, model)),
         Err(error) => {
             let _ = server.shutdown().await;
             Err(error)
@@ -363,7 +367,9 @@ impl AgentSession for OpenCodeSession {
 
     fn active_choice(&self) -> (Option<String>, Option<String>) {
         let model = self.shared.model.lock().unwrap();
-        (Some(model.exact_id()), model.variant.clone())
+        model.as_ref().map_or((None, None), |model| {
+            (Some(model.exact_id()), model.variant.clone())
+        })
     }
 
     fn active_model(&self) -> Option<String> {

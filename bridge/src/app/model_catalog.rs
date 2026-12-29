@@ -63,6 +63,21 @@ pub(in crate::app) fn runnable_default_from(
     choice
 }
 
+/// Both settings snapshots and live catalog reads keep the legacy model rows
+/// empty for a dynamic device fallback. Its offer travels in the extension.
+pub(in crate::app) fn project_legacy_catalog(
+    answer: &mut Value,
+    catalogs: &[models::ProviderCatalog],
+    default_harness: AgentProvider,
+) {
+    let selected = catalogs.iter().find(|row| row.id == default_harness);
+    answer["models"] = json!(selected
+        .map(|row| row.models.as_slice())
+        .unwrap_or_default());
+    answer["efforts"] = json!(selected.map(|row| row.efforts).unwrap_or_default());
+    answer["providers"] = json!(catalogs);
+}
+
 /// Resolve the existing catalogue from captured, committed settings. This may
 /// inspect executable identity and schedule normal CLI refreshes, so independent
 /// readers call it only after releasing AppState.
@@ -100,10 +115,9 @@ pub(in crate::app) fn harness_table_from(
         // And which model answers each role right now.
         "roles_in_effect": by_role,
     });
-    let dynamic = readings.dynamic_catalog_snapshot();
-    if !dynamic.is_empty() {
-        table["dynamic_harnesses"] = json!(*dynamic);
-    }
+    readings
+        .dynamic_catalog_snapshot()
+        .project(&mut table, false);
     table
 }
 

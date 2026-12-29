@@ -16,13 +16,14 @@ import { readTaskRecord, readTasksRecord, TRACKER_TASK_KIND, TRACKER_TASKS_KIND 
 import { trailingRead } from "./trailingRead.js";
 
 const AGENT_KINDS = new Set(["row", "feed", "projects", "project-agents"]);
-const NOTHING = Object.freeze({ snoozed: Object.freeze(new Set()), muted: Object.freeze(new Set()) });
+const NOTHING = Object.freeze({ snoozed: Object.freeze(new Map()), muted: Object.freeze(new Set()) });
 
 const NO_AGENTS = Object.freeze({ current: Object.freeze([]), listed: Object.freeze([]) });
 
 const agentsOf = (row) => row?.agents || row?.run?.agents || [];
 const onAgent = ({ source, place }) => source?.kind === "agent" || Boolean(place?.agent_id);
 const placeTask = ({ place }) => (place?.agent_id ? null : place?.task_ids?.[0] || null);
+const sourceTask = ({ source }) => source?.kind === "task" ? source.task_id : null;
 const onTask = (alert) => alert.source?.kind === "task" || Boolean(placeTask(alert));
 
 /** The device's cached agents: from their rows and rosters, which a push keeps
@@ -83,8 +84,8 @@ async function readTasks(deviceId, alerts, parts) {
   const current = (await Promise.all(projectsOf(alerts).map((projectId) =>
     parts.read(listKey(projectId), () => readList(deviceId, projectId))))).flat();
   const known = new Set(current.filter(saysLevel).map(({ id }) => id));
-  const missing = new Map(alerts.filter((alert) => placeTask(alert) && !known.has(placeTask(alert)))
-    .map((alert) => [placeTask(alert), alert.place.project_id]));
+  const missing = new Map(alerts.flatMap((alert) => [sourceTask(alert), placeTask(alert)]
+    .filter((id) => id && !known.has(id)).map((id) => [id, alert.place.project_id])));
   const pages = await Promise.all([...missing].map(([taskId, projectId]) =>
     parts.read(pageKey(taskId), () => readPage(deviceId, projectId, taskId))));
   return { current, listed: pages.flat() };
@@ -101,12 +102,14 @@ async function readStanding(deviceId, alerts, parts = createParts()) {
   ]);
   const current = [...keyed("agent", agents.current), ...keyed("task", tasks.current)];
   const levels = new Map();
+  const sources = new Map();
   for (const { key, record } of [...current, ...keyed("agent", agents.listed), ...keyed("task", tasks.listed)]) {
+    if (!sources.has(key)) sources.set(key, record.snooze);
     if (!levels.has(key) && saysLevel(record)) levels.set(key, levelOf(record));
   }
   return {
     levels,
-    snoozed: current.map(({ key, record }) => ({ key, snooze: record.snooze })).filter((item) => snoozeActive(item)),
+    snoozed: [...sources].map(([key, snooze]) => ({ key, snooze })).filter((item) => snoozeActive(item)),
   };
 }
 
@@ -121,7 +124,9 @@ export async function placesWithoutLevel(deviceId) {
 }
 
 const sameKeys = (left, right) => left.size === right.size && [...left].every((key) => right.has(key));
-const sameStanding = (left, right) => sameKeys(left.snoozed, right.snoozed) && sameKeys(left.muted, right.muted);
+const sameStanding = (left, right) => sameKeys(left.muted, right.muted)
+  && left.snoozed.size === right.snoozed.size
+  && [...left.snoozed].every(([key, snooze]) => right.snoozed.get(key)?.until === snooze.until);
 
 /** The part of a standing that a change at `address` is about, null when it is
  *  about none. An address with no kind covers every record under it. */
@@ -136,6 +141,7 @@ const partsOf = (alerts) => new Set([
   ...(alerts.some(onAgent) ? [AGENTS] : []),
   ...projectsOf(alerts).map(listKey),
   ...alerts.map(placeTask).filter(Boolean).map(pageKey),
+  ...alerts.map(sourceTask).filter(Boolean).map(pageKey),
 ]);
 
 function followDevice(deviceId, onChange) {
@@ -152,7 +158,7 @@ function followDevice(deviceId, onChange) {
     const { snoozed, levels } = await readStanding(deviceId, alerts, parts);
     clock.follow(snoozed);
     const next = {
-      snoozed: new Set(snoozed.map(({ key }) => key)),
+      snoozed: new Map(snoozed.map(({ key, snooze }) => [key, snooze])),
       muted: new Set([...levels].filter(([, level]) => level === "muted").map(([key]) => key)),
     };
     if (sameStanding(next, standing)) return;

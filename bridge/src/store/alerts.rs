@@ -401,6 +401,7 @@ pub(super) fn raise(tx: &Transaction<'_>, new: NewAlert) -> Result<(), StoreErro
                 created_at: new.created_at,
                 detached: None,
                 resolution: None,
+                snooze: None,
             },
             context: AlertContext {
                 project_path: new.project_path,
@@ -448,6 +449,7 @@ fn end(
 ) -> Result<(), StoreError> {
     row.alert.state = state;
     row.alert.resolution = Some(resolution);
+    row.alert.snooze = None;
     row.push = None;
     save(tx, row)?;
     tx.prepare_cached("DELETE FROM alert_watches WHERE alert_id=?1")?
@@ -579,6 +581,38 @@ impl Store {
     #[cfg(test)]
     pub(crate) fn raise_alert(&self, new: NewAlert) -> Result<(), StoreError> {
         self.in_transaction(|tx| raise(tx, new))
+    }
+
+    /// Change the user's attention setting while they hold this open alert.
+    pub(crate) fn set_alert_snooze(
+        &self,
+        alert_id: &str,
+        snooze: Option<crate::snooze::Snooze>,
+    ) -> Result<Alert, StoreError> {
+        self.in_transaction(|tx| {
+            let mut row = load(tx, alert_id)?.ok_or(AlertRefusal::Unknown)?;
+            if !row.is_open() || row.alert.holder != AlertHolder::User {
+                return Err(AlertRefusal::Invalid(
+                    "Only open alerts you hold can be snoozed".into(),
+                )
+                .into());
+            }
+            if row.alert.detached.is_some() && snooze.as_ref().is_some_and(|it| it.until.is_none())
+            {
+                return Err(
+                    AlertRefusal::Invalid("This alert can be snoozed until a time".into()).into(),
+                );
+            }
+            if row.alert.snooze != snooze {
+                if snooze.is_some() {
+                    // Discard a notification the phone has not yet claimed.
+                    row.push = None;
+                }
+                row.alert.snooze = snooze;
+                save(tx, &mut row)?;
+            }
+            Ok(row.alert)
+        })
     }
 
     /// End an alert, once. The first resolution stands: a retry of the

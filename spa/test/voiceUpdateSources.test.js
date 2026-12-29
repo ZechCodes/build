@@ -146,6 +146,14 @@ describe("asks, on a device that keeps alerts", () => {
     expect(await heard()).toEqual(["decision Second"]);
   });
 
+  it("drops a pending announcement for one snoozed ask without silencing the next", async () => {
+    const waiting = ask();
+    await writeAlerts(deviceId, [waiting]);
+    await vi.waitFor(() => expect(ledger.waiting()).toBe(true));
+    await writeAlerts(deviceId, [{ ...waiting, revision: waiting.revision + 1, snooze: { until: null } }, ask({ title: "Second" })]);
+    expect(await heard()).toEqual(["decision Second"]);
+  });
+
   it("leaves out updates, what an owner holds and what a snooze holds back", async () => {
     await writeRow({ unread_count: 0, snooze: { until: at(HOUR) } });
     await settled();

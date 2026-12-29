@@ -104,6 +104,7 @@ impl SnoozeGate {
         Departure {
             gate: self.clone(),
             item_id: item_id.to_string(),
+            alert_ids: Vec::new(),
         }
     }
 
@@ -117,15 +118,22 @@ impl SnoozeGate {
 pub struct Departure {
     gate: SnoozeGate,
     item_id: String,
+    alert_ids: Vec<String>,
 }
 
 impl Departure {
+    pub(crate) fn carrying_alerts(mut self, ids: impl IntoIterator<Item = String>) -> Self {
+        self.alert_ids.extend(ids);
+        self
+    }
+
     pub fn is_silenced(&self) -> bool {
         let state = self.gate.state();
-        state
-            .snoozes
-            .get(&self.item_id)
-            .is_some_and(|snooze| snooze.is_active(state.now()))
+        let now = state.now();
+        std::iter::once(&self.item_id)
+            .chain(&self.alert_ids)
+            .filter_map(|id| state.snoozes.get(id))
+            .any(|snooze| snooze.is_active(now))
     }
 }
 
@@ -192,6 +200,21 @@ mod tests {
         gate.record("task-1", Some(snooze));
         gate.freeze_at(datetime!(2026-08-01 13:00 UTC));
         assert!(!task.is_silenced());
+    }
+
+    #[test]
+    fn an_alert_snoozed_in_flight_quiets_only_its_own_push() {
+        let gate = SnoozeGate::default();
+        gate.freeze_at(NOW);
+        let first = gate.departure("task-1").carrying_alerts(["al-1".into()]);
+        let second = gate.departure("task-1").carrying_alerts(["al-2".into()]);
+        let task = gate.departure("task-1");
+        let end = "2026-08-01T13:00:00Z";
+        gate.record("al-1", Some(Snooze::requested(Some(end), NOW).unwrap()));
+        assert!(first.is_silenced());
+        assert!(!second.is_silenced() && !task.is_silenced());
+        gate.freeze_at(datetime!(2026-08-01 13:00 UTC));
+        assert!(!first.is_silenced());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 import "./attentionPillMotion.js";
 import "../styles/attentionPill.css";
-import { bubbleAlertsOn } from "./alertStore.js";
+import { bubbleAlertsOn, snoozedAlertsOn } from "./alertStore.js";
 import { isAsk } from "./alertModel.js";
 import { patchElement } from "./domPatch.js";
 import { esc } from "./text.js";
@@ -29,6 +29,10 @@ export const addAlertCounts = (counts) => counts.reduce((total, one) => ({
 }), NO_ALERTS);
 
 /** What one row counts: `kind` names the row's place, `id` the wire's id for it. */
+export function hasSnoozedAlertAt({ deviceId, kind, id }) {
+  return snoozedAlertsOn(deviceId).some((alert) => PLACES[kind](alert, id));
+}
+
 export function alertsAt(deviceId, kind, id = null) {
   if (kind !== "device" && !id) return NO_ALERTS;
   return countAlerts(bubbleAlertsOn(deviceId).filter((alert) => PLACES[kind](alert, id)));

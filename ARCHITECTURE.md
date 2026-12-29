@@ -2517,7 +2517,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.82.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.84.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
+  and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
+  3.83 is reserved for #746 on this branch.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
   The bridge withholds `models.dynamicCatalog` until a dynamic harness ships.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
@@ -3282,11 +3285,12 @@ and its controls are
 
 ### Snoozes (#344)
 
-A snooze stops one task or one agent from alerting the user. It changes nothing
-else: messages, unread records, read marks, Watch and the agent's work go on.
+A snooze quiets a task, a chat or one alert (#748). Messages, unread records,
+read marks, levels and the agent's work continue. A single-alert snooze applies
+only to that alert ID, even when another question arrives in the same chat.
 
 - **The fact.** `snooze: {"until": <RFC3339 UTC> | null}` is stored on the task
-  or agent record, so it survives restarts and reaches every paired client
+  or agent record or on the alert itself, so it survives restarts and reaches every paired client
   through the usual rows and pushes. `null` lasts until the user ends it.
   Absent means not snoozed. It is present whether or not the item is watched,
   so a client can list every snoozed item. An agent's snooze sits on the same
@@ -3308,6 +3312,13 @@ else: messages, unread records, read marks, Watch and the agent's work go on.
   prepared stops when the user snoozes its item. A withheld push is dropped and
   never queued, so nothing is replayed when the snooze ends. Alerts a client
   raises itself are the client's to withhold.
+- **One alert.** Only the user holding an open alert can set or end its snooze.
+  `Store::set_alert_snooze` changes the saved alert and drops a pending push.
+  `AlertService` publishes its revision with `alerts.changed`. No notice goes to
+  an agent. The phone checks both the source and individual alert IDs at
+  departure. A snoozed alert stays open and may be answered or cleared. Ending
+  it in any way clears its snooze. Losing the conversation removes an indefinite
+  snooze if the alert becomes detached, since Needs you is then its only home.
 - **Counts.** `watched_unread_total` in `tasks.counts` stays raw.
   `snoozed_unread` beside it (project level only, always present) says how much
   of that total is snoozed: `[{"until", "unread"}]`, one entry per distinct end.
@@ -3350,6 +3361,9 @@ store tests both run.
   the alert rows. A thread message or comment never stores its alert; reads add
   it. The alert is raised in the transaction that stores the message or comment,
   under an id derived from it, so a retry raises nothing twice.
+- **Snoozing.** The user's optional snooze travels with the app's copy of
+  the alert. Agent tools omit it. It has no role in routing, pending asks or
+  resolution. See [Snoozes](#snoozes-344).
 - **Settling.** `StoreWriter` runs `alerts::settle` before every commit. It
   works out from the rows the write touched who holds each alert, what its place
   is now, and whether a removed thread withdraws it or leaves it detached. A
@@ -9156,6 +9170,12 @@ In practice:
 - No view waits on the wire to show what is already known.
 - No view branches on whether a device is connected, connecting or away.
 
+The cached alert record also says whether the device supports snoozing a
+single alert. `alertStore.js` previews the choice on its current revision in
+memory. The reply updates the cache, a refusal removes the preview and a
+newer push wins either way. `snoozeClock.js` redraws at the earliest deadline
+and checks the clock on resume, including when the device is offline.
+
 File-change hints mark matching cached file bodies stale, including inactive
 tabs. The selected reader refreshes through the cache. An open preview keeps
 its current paint while the read is pending. Reopening a stale file paints the
@@ -11381,8 +11401,9 @@ as plain text. It appears when the holder changes. `alertStanding.js` finds the
 snoozed sources and the muted places from the cached rows, rosters, task lists
 and task details. It keeps what it read of each, so a change re-reads only the
 record that changed, and changes heard during a read share the one read after it.
-A snoozed source's alerts leave the bubbles and Needs you; a
-muted place's leave the bubbles only. Both stay in the panel. `countsInBubbles`
+An alert snoozed on its own or through its source leaves the Inbox counts,
+Needs you, app badge, document title and spoken alerts. A muted place's
+alerts leave the bubbles only. Both stay in the panel. `countsInBubbles`
 in `alertModel.js` is the one check of whether an alert counts, and every bubble
 and the app icon go through `bubbleAlertsOn`. It asks the level of the alert's own
 place (its agent, else its first task), never the source's, and drops a `detached`
@@ -11408,7 +11429,10 @@ greeting, trying a failed read again with the next read of the alerts.
   accessible name includes both counts when both are present. Only a press
   animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and blue
-  for an update.
+  for an update. Snoozed alerts follow active ones. The panel, folded pill,
+  count and message mark turn grey and name the snooze. The quiet text action
+  beside Clear opens the same presets as a row. Unsnooze acts on the source
+  when only the row is snoozed. Overlapping snoozes have separate actions.
 - **To its message.** The card has a button to the message or comment the alert
   was raised with (`alertTarget.js`), when that is in the chat or task on
   screen. Each surface passes its own jump as `goTo`: the markers' in a chat, the

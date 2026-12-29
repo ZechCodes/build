@@ -520,17 +520,20 @@ impl TaskReadContext {
         &self,
         source: &impl TaskReadSource,
         params: &Value,
-        with_readers: bool,
+        with_reader_metadata: bool,
     ) -> Result<Value, String> {
         let task_id = require_str(params, "task_id")?;
         let (project, task) = self.tracker_task(source, &task_id)?;
         let timeline = source.load_tracker_timeline(&task_id).stored()?;
         let task = self.read_task(source, task, &timeline, &Default::default());
         let ids = views::comment_ids(&timeline);
-        let alerts = source.alerts_carried(&task.id, &ids).stored()?;
-        let readers = if with_readers {
+        let mut alerts = source.alerts_carried(&task.id, &ids).stored()?;
+        let readers = if with_reader_metadata {
             source.comment_readers(&ids).stored()?
         } else {
+            for alert in alerts.values_mut() {
+                alert.snooze = None;
+            }
             Default::default()
         };
         let open_alerts = source.users_alerts_on_task(&task.id).stored()?;

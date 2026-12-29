@@ -128,7 +128,7 @@ impl AppState {
             rows: AGENT_PAGE,
             bytes: PAGE_BYTES,
         };
-        let page = self
+        let mut page = self
             .tracker_store()?
             .read_task_projection(|read| {
                 asked
@@ -137,6 +137,9 @@ impl AppState {
                     .map_err(|error| error.to_string())
             })?
             .ok_or("cursor is not one this list gave out")?;
+        for alert in &mut page.alerts {
+            alert.snooze = None;
+        }
         Ok(json!({ "alerts": page.alerts, "next_cursor": page.next_cursor }))
     }
 
@@ -190,6 +193,7 @@ impl AppState {
     }
 }
 
-fn tool_result(acted: ResolvedAlert) -> Value {
+fn tool_result(mut acted: ResolvedAlert) -> Value {
+    acted.alert.snooze = None;
     json!({ "alert": acted.alert, "applied": acted.applied })
 }

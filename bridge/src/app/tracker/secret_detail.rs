@@ -32,7 +32,7 @@ impl TaskReadContext {
         project: &str,
         params: &Value,
     ) -> Result<Value, String> {
-        // The reader list is app metadata. Keep MCP answers at their original size.
+        // Keep the device user's reader metadata out of MCP answers.
         let mut detail = self.whole_task(source, params, false)?;
         let task_id = detail["task"]["id"].as_str().expect("task ID").to_owned();
         let timeline = detail["timeline"].as_array_mut().expect("task timeline");

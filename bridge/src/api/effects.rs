@@ -157,6 +157,8 @@ const WRITE_METHODS: &[&str] = &[
     "agent.start",
     "alerts.answer",
     "alerts.clear",
+    "alerts.snooze",
+    "alerts.unsnooze",
     "branch.dispatch",
     "branch.finish",
     "bridge.check_update",

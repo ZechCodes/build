@@ -17,6 +17,11 @@
   --alert-tone:var(--update); --alert-tint:7%; --alert-edge:color-mix(in srgb, var(--alert-tone) 65%, var(--line));
 }
 .alert-panel.is-ask { --alert-tone:var(--ask); }
+.alert-panel.is-snoozed { --alert-tone:var(--secondary); }
+.alert-panel.is-snoozed .alert-panel-head .alert-mark,
+.alert-panel .alert-panel-pill.is-snoozed .alert-panel-count,
+.alert-panel .alert-panel-snoozed,
+.alert-message-mark.is-snoozed .alert-mark { background:var(--secondary); color:var(--chat); }
 /* The rail's footer is capped at the pane, so there the box's rows come first. */
 .rail-footer > .alert-panel:not(.is-folded, .is-changing) { flex:0 1 auto; min-height:84px; }
 .alert-panel[hidden], .alert-panel [hidden], .alert-card [hidden] { display:none; }
@@ -68,6 +73,9 @@
   display:none; align-items:stretch; height:var(--alert-pill-height); font-size:12px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums;
 }
 .alert-panel-pill > span { display:grid; place-items:center; box-sizing:border-box; min-width:20px; padding-inline:5px; }
+.alert-panel-pill .alert-panel-snoozed { display:block; line-height:var(--alert-pill-height); white-space:nowrap; }
+.alert-panel-pill .alert-panel-snoozed[hidden] { display:none; }
+.alert-panel-pill:not(.is-snoozed) .alert-panel-snoozed { margin-inline-start:1px; }
 .alert-panel.is-folded {
   width:fit-content; border-radius:11px; align-self:flex-start; overflow:visible;
   margin-bottom:var(--alert-pill-gap); box-shadow:0 1px 3px var(--shadow);
@@ -102,6 +110,22 @@
 }
 .alert-card-body > * { flex:none; }
 .alert-card-text { font-size:14px; line-height:1.45; }
+.alert-snooze-row {
+  display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:13px; color:var(--secondary);
+}
+.alert-snooze-action {
+  flex:none; display:inline-flex; align-items:center; justify-content:center; gap:3px;
+  min-width:44px; min-height:32px; padding:0 6px; border:0; background:none;
+  color:var(--secondary); font:inherit; font-size:12px; white-space:nowrap; cursor:pointer;
+}
+.alert-card .alert-snooze-action:hover { color:var(--ink); box-shadow:none; }
+.alert-snooze-action:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; border-radius:4px; }
+.alert-snooze-chevron { display:inline-flex; }
+.alert-snooze-chevron svg { width:12px; height:12px; }
+.alert-message-mark {
+  display:flex; align-items:center; gap:6px; margin:6px 0 0;
+  font-size:12px; color:var(--secondary);
+}
 .alert-card-text :is(h1, h2, h3, h4, h5, h6) { font-size:1.05em; }
 .alert-card-notes:not([hidden]) { display:grid; gap:4px; }
 .alert-card-notes p { margin:0; font-size:13px; line-height:1.4; overflow-wrap:anywhere; }
@@ -139,6 +163,7 @@
 
 @media (any-pointer: coarse) {
   .alert-panel-fold, .alert-panel-head .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
+  .alert-snooze-action { min-height:44px; }
   .alert-panel-head .btn.mini { width:44px; }
   /* Stop at the composer and at the seam between the two buttons. Borrow
      the rest from the space above, leaving any controls there on top. */

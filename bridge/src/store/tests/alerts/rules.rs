@@ -321,3 +321,64 @@ fn an_alert_passed_up_survives_each_later_change_as_the_contract_says() {
         assert_eq!(push, case["push"], "{name}");
     }
 }
+
+#[test]
+fn stored_alert_snoozes_follow_the_shared_clock_cases() {
+    use crate::snooze::Snooze;
+    use time::format_description::well_known::Rfc3339;
+    use time::{Duration, OffsetDateTime};
+
+    for case in cases("snoozes") {
+        let kind: AlertKind = read(&case["kind"]);
+        let now = OffsetDateTime::parse(case["now"].as_str().unwrap(), &Rfc3339).unwrap();
+        let until = case["until"].as_str();
+        let requested_at = until
+            .map(|until| OffsetDateTime::parse(until, &Rfc3339).unwrap() - Duration::hours(1))
+            .unwrap_or(now);
+        let snooze = Snooze::requested(until, requested_at).unwrap();
+        let mut world = World::new();
+        world.agent("agent-2", None, AttentionLevel::Messages);
+        let draft = match kind {
+            AlertKind::Ask => ask(),
+            AlertKind::Update => update(),
+        };
+        let alert = world.raise(in_thread("agent-2", by("agent-2"), draft));
+        assert_eq!(alert.state, AlertState::Open);
+        assert_eq!(alert.holder, AlertHolder::User);
+        world
+            .store
+            .set_alert_snooze(&alert.id, Some(snooze.clone()))
+            .unwrap();
+
+        let world = world.reopened();
+        let stored = world.alert(&alert.id);
+        assert_eq!(stored.state, AlertState::Open, "{}", case["case"]);
+        assert_eq!(stored.snooze.as_ref(), Some(&snooze), "{}", case["case"]);
+        assert_eq!(
+            !stored.snooze.unwrap().is_active(now),
+            case["attention"].as_bool().unwrap(),
+            "{}",
+            case["case"]
+        );
+    }
+}
+
+#[test]
+fn a_detached_alert_loses_an_indefinite_snooze() {
+    let mut world = World::new();
+    world.agent("agent-2", None, AttentionLevel::Messages);
+    let alert = world.ask("agent-2");
+    let forever = crate::snooze::Snooze { until: None };
+    world
+        .store
+        .set_alert_snooze(&alert.id, Some(forever.clone()))
+        .unwrap();
+    world.remove("agent-2");
+    let detached = world.alert(&alert.id);
+    assert!(detached.detached.is_some());
+    assert!(detached.snooze.is_none());
+    assert!(world
+        .store
+        .set_alert_snooze(&alert.id, Some(forever))
+        .is_err());
+}

@@ -330,3 +330,100 @@ describe("bubbles", () => {
     await vi.waitFor(() => expect(store.attentionAlertsOn(deviceId)).toHaveLength(1));
   });
 });
+
+describe("snoozing one alert", () => {
+  async function withSnooze(alerts, answers = {}) {
+    const greeting = alertsGreeting();
+    const capabilities = [...greeting.capabilities, "alerts.snooze", "alerts.unsnooze"];
+    const call = await connect({ "alerts.list": () => page(alerts, 10), ...answers }, { ...greeting, capabilities });
+    await vi.waitFor(async () => expect(await openIds()).toHaveLength(alerts.length));
+    return call;
+  }
+
+  it("keeps the question open and restores every count at the deadline without a push", async () => {
+    const end = Date.now() + 60_000;
+    const ask = alertOf({ snooze: { until: new Date(end).toISOString() } });
+    const update = alertOf({ kind: "update" });
+    await withSnooze([ask, update]);
+    const counts = () => bubbles.alertsOnDevices([deviceId]);
+    expect(counts()).toEqual({ asks: 0, updates: 1 });
+    expect(store.attentionAlertsOn(deviceId)).toEqual([update]);
+    const { needsYouAlerts } = await import("../src/core/needsYouAlerts.js");
+    const project = { projectId: "proj-1" };
+    expect(needsYouAlerts(deviceId, project)).toEqual([update]);
+    const { appIconCount } = await import("../src/core/appIconBadge.js");
+    const badge = () => appIconCount({ deviceIds: [deviceId], rows: [], totalUnread: 0 });
+    expect(badge()).toBe(1);
+    const now = vi.spyOn(Date, "now").mockReturnValue(end);
+    try {
+      window.dispatchEvent(new Event("pageshow"));
+      await vi.waitFor(() => expect(counts()).toEqual({ asks: 1, updates: 1 }));
+      expect(needsYouAlerts(deviceId, project)).toEqual([ask, update]);
+      expect(badge()).toBe(2);
+    } finally { now.mockRestore(); }
+  });
+
+  it("shows the pick immediately, rolls back a refusal and never rolls back a newer push", async () => {
+    const ask = alertOf();
+    const waits = [deferred(), deferred()];
+    const queue = [...waits];
+    const call = await withSnooze([ask], { "alerts.snooze": () => queue.shift().promise });
+    const { snoozeAlert, canSnoozeAlert } = await import("../src/core/alertSnooze.js");
+    expect(canSnoozeAlert(deviceId)).toBe(true);
+    const send = () => snoozeAlert(deviceId, ask.id, null);
+    const first = send();
+    expect(store.bubbleAlertsOn(deviceId)).toEqual([]);
+    expect(store.currentAlert(deviceId, ask).snooze).toEqual({ until: null });
+    waits[0].reject(new Error("Refused"));
+    await first;
+    expect(call).toHaveBeenCalledWith("alerts.snooze", { alert_id: ask.id, until: null });
+    expect(store.bubbleAlertsOn(deviceId)).toEqual([ask]);
+    const second = send();
+    const ended = { ...ask, state: "cleared", revision: ask.revision + 3 };
+    push({ project_id: "proj-1", alerts: [ended] });
+    await vi.waitFor(async () => expect(await openIds()).toEqual([]));
+    waits[1].reject(new Error("Already cleared"));
+    await second;
+    expect(store.currentAlert(deviceId, ask)).toEqual(ended);
+  });
+
+  it("uses the cached snooze when a message omits it at the same revision", async () => {
+    const message = alertOf();
+    await withSnooze([{ ...message, snooze: { until: null } }]);
+    expect(store.currentAlert(deviceId, message).snooze).toEqual({ until: null });
+  });
+
+  it("immediately unsnoozes the whole chat and restores it if refused", async () => {
+    const row = { kind: "branch", run_id: "run-1", agents: [{ id: "agent-1", level: "messages", snooze: { until: null } }] };
+    await writeCached({ deviceId, entityId: "run-1", kind: "row" }, row);
+    const hold = deferred();
+    const alert = alertOf();
+    const call = await withSnooze([alert], { "conversation.unsnooze": () => hold.promise });
+    const { unsnoozeAlertSource } = await import("../src/core/alertSnooze.js");
+    await vi.waitFor(() => expect(store.alertSnoozes(deviceId, alert)[0]?.kind).toBe("agent"));
+    const sent = unsnoozeAlertSource(deviceId, store.alertSnoozes(deviceId, alert)[0]);
+    expect(store.attentionAlertsOn(deviceId)).toEqual([alert]);
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("conversation.unsnooze", { entity_id: "run-1", agent_id: "agent-1" }));
+    hold.reject(new Error("Refused"));
+    await sent;
+    expect(store.attentionAlertsOn(deviceId)).toEqual([]);
+  });
+
+  it("keeps source and alert snoozes independent and remembers a bridge downgrade", async () => {
+    const task = { id: "t", number: 9, title: "Plan", level: "messages", snooze: { until: null } };
+    await writeCached(tasksAddress(deviceId, "proj-1"), tasksRecord([task], []));
+    const alert = alertOf({ source: { kind: "task", task_id: task.id, number: task.number },
+      place: { project_id: "proj-1", task_ids: [task.id] } });
+    const quiet = { ...alert, revision: alert.revision + 1, snooze: { until: null } };
+    const call = await withSnooze([quiet], { "alerts.unsnooze": () => ({ alert: { ...alert, revision: quiet.revision + 1 } }) });
+    const { unsnoozeAlertSource, canSnoozeAlert } = await import("../src/core/alertSnooze.js");
+    const sources = () => store.alertSnoozes(deviceId, store.openAlertsOn(deviceId)[0]);
+    await vi.waitFor(() => expect(sources().map(({ kind }) => kind)).toEqual(["alert", "task"]));
+    await unsnoozeAlertSource(deviceId, sources()[0]);
+    expect(call).toHaveBeenCalledWith("alerts.unsnooze", { alert_id: alert.id });
+    await vi.waitFor(() => expect(sources().map(({ kind }) => kind)).toEqual(["task"]));
+    expect(store.bubbleAlertsOn(deviceId)).toEqual([]);
+    await cache.rememberAlertSupport(deviceId, { alerts: { v1: true } });
+    await vi.waitFor(() => expect(canSnoozeAlert(deviceId)).toBe(false));
+  });
+});

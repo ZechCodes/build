@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["c145e235", "4d66b912", "53f579b5", "0c9d6984", "f63ab9d7", "e8666b81", "edab446b", "d5dfc97e"].join("");
+const baseCapabilitiesFingerprint = ["948437cc", "efb95b79", "0f4b4c22", "7bf6d8be", "0c6d9041", "db7f2b24", "1f086b35", "08de03d1"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -139,6 +139,9 @@ const metadataUses = {
     ["tasks.waitingOnReviewApproval",". has ( [\"tasks.waitingOnReviewApproval\"] ) ; const","21952369ea546b7b4357bd8f3f10d3600062ef5b566a7c25344382dcad37ed96"],
     // #179: one capability lookup; it offers the Rift install and produces no method.
     ["rift.install",". has ( [\"rift.install\"] ) } ;","ad278a1de6009e32136e2c8d11e82c3e581fc8241a348783371574d793b74f7b"],
+    // #748: the existing alert event gate also checks both single-alert verbs.
+    ["alerts.v1",". has ( [\"alerts.v1\"] ) && eventsOf","bd6512dfda04026eaeb188f478486c5bc3830143bc5e726a00db18e1b20c4011"],
+    ["alerts.changed",". includes ( [\"alerts.changed\"] ) ; return","bd6512dfda04026eaeb188f478486c5bc3830143bc5e726a00db18e1b20c4011"],
     ["changes.subscriptions",". has ( [\"changes.subscriptions\"] ) ; const","44d664fb9679f90836ed574cfbc0fb74fdd4b7f8ef358b0452764b3502b47030"],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) , ackConfirmMethods",baseCapabilitiesFingerprint],
     ["bridge.epoch",". has ( [\"bridge.epoch\"] ) ) }",baseCapabilitiesFingerprint],
@@ -237,8 +240,6 @@ const metadataUses = {
     ["workspace.set_locked",". has ( [\"workspace.set_locked\"] ) } ,",baseCapabilitiesFingerprint],
     ["webhooks.v1",". has ( [\"webhooks.v1\"] ) && eventsOf",baseCapabilitiesFingerprint],
     ["webhooks.changed",". includes ( [\"webhooks.changed\"] ) } ,",baseCapabilitiesFingerprint],
-    ["alerts.v1",". has ( [\"alerts.v1\"] ) && eventsOf",baseCapabilitiesFingerprint],
-    ["alerts.changed",". includes ( [\"alerts.changed\"] ) } ,",baseCapabilitiesFingerprint],
   ],
   "core/bridgeApi/v1/writeMethods.js": [
     ["stream.start",", \"writes.subscribe\" , [\"stream.start\"] , \"term.attach\" ,","33c4ebe0b0f62912e1c6d8df14ccb62831488abd785fa6eaa66337243ef6237a"],
@@ -457,6 +458,8 @@ const sourceFingerprintParts = {
   // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
   "core/alertActions.js": ["410f2fe0", "49fdb65a", "3c2950e2", "f3f87fda", "692450af", "5fcd8633", "7fab0bbf", "8216ccc9"],
+  // #748: literal alerts.snooze and alerts.unsnooze; source snoozes reuse inboxRowActions.
+  "core/alertSnooze.js": ["70f7d897", "9413cace", "0ad12b9d", "9fc90741", "3f0f7d77", "0e03da9b", "ed94aed2", "36021494"],
   // #1099: Environment-selector list/revoke/audit use the existing mapped secrets resources; Add only navigates.
   // #1111: omit unusable audit timestamps; existing secret RPC methods/selectors unchanged.
   "core/environmentSettingsSecrets.js": ["c12b4c93", "12f193c3", "30684f59", "a5c33ab5", "facab38f", "8d6ee9ee", "2db062b0", "e503c68c"],
@@ -557,8 +560,7 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  // #2059: models.dynamicCatalog is a capability flag; adapter dispatch is unchanged.
-  "core/bridgeApi/v1/index.js": ["12b22f49", "2ef4d3e6", "ded37108", "4b19046d", "c99c752b", "1c865807", "f80fc038", "d1ca61b7"],
+  "core/bridgeApi/v1/index.js": ["9deb42c1", "1c42c1eb", "a9b07c49", "5086fd3a", "ff3f0854", "fffc4cc2", "50315093", "c807f99f"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -590,7 +592,7 @@ const sourceFingerprintParts = {
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
-  "core/changeEvents.js": ["5b8db16d", "9375a9d8", "a78eb7b3", "0a9f819c", "a0948924", "9e35dcb2", "a79e3583", "f0d61a05"],
+  "core/changeEvents.js": ["f41a98a4", "11c8759b", "37656e44", "d70dd891", "39746137", "e9cd50cb", "d1c9b89d", "2dd922b2"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -660,7 +662,7 @@ const sourceFingerprintParts = {
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
-  "core/httpSession.js": ["b8993f61", "e6245942", "31048ddd", "d9556c83", "e52e61b7", "ed2f34bc", "ea7e9480", "94a53d71"],
+  "core/httpSession.js": ["f6d25844", "c97d2a19", "f1efa575", "0f08aef8", "11d123ac", "f97cea9b", "b03eb18c", "24741534"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -681,7 +683,7 @@ const sourceFingerprintParts = {
   // dispatchTaskAction and agent writes through verbCall.
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
   // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
-  "core/inboxRowActions.js": ["96bfe441", "2815c77c", "a0cf8e84", "f9850c75", "773d6228", "376a85db", "b88e8fbb", "fc9affcc"],
+  "core/inboxRowActions.js": ["3b28a49c", "a8da623a", "7481153f", "da721dbc", "06013fa9", "ad951b09", "231d8ad8", "101b5dec"],
   "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
   "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
@@ -2059,9 +2061,25 @@ test("voice service discovery is an optional named POST with shared wire example
   assert.deepEqual(post.responses["200"].content["application/json"].examples.empty.value.result, voices.empty.result);
 });
 
+test("single-alert snooze uses optional PUT and DELETE resources", async () => {
+  const read = async (path) => JSON.parse(await readFile(new URL(`fixtures/api/http/${path}`, root), "utf8"));
+  const [manifest, openapi, optional] = await Promise.all([
+    read("resource-manifest.json"), read("openapi.json"), read("optional-operations.json"),
+  ]);
+  const path = "/v1/alerts/{alert_id}/snooze";
+  for (const [method, verb] of [["snooze", "PUT"], ["unsnooze", "DELETE"]]) {
+    const operation = manifest.operations.find(({ operationId }) => operationId === `alerts_${method}`);
+    assert.equal(operation?.verb, verb);
+    assert.equal(operation.path, path);
+    assert.deepEqual(operation.pathParams, ["alert_id"]);
+    assert.ok(optional.bridge_withheld.includes(operation.operationId));
+  }
+  assert.deepEqual(openapi.paths[path].put.requestBody.content["application/json"].example, { until: null });
+});
+
 test("the generator inventories ordinary, required-context and optional-context methods", () => {
   const output = execFileSync(process.execPath, [fileURLToPath(new URL("scripts/http-resource-manifest.mjs", root)), "--check"], { encoding: "utf8" });
-  assert.match(output, /220 explicit resource routes; generated artifacts current/);
+  assert.match(output, /222 explicit resource routes; generated artifacts current/);
 });
 
 
@@ -2088,7 +2106,7 @@ test("released settings deletion has explicit environment and project resources"
   for (const method of ["environment.delete", "project.delete", "project.delete_preview"]) {
     assert.equal(manifest.operations.filter(entry => entry.method === method).length, 1, method);
   }
-  assert.equal(manifest.operations.length, 220);
+  assert.equal(manifest.operations.length, 222);
 });
 
 test("task ask dismissal targets a comment and returns an immediate result", async () => {

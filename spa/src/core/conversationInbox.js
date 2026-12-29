@@ -4,7 +4,7 @@
 // the rows a filter hides.
 import { appIconCount, paintAppIcon } from "./appIconBadge.js";
 import { visibleProjectRows } from "./archivedProjectModel.js";
-import { alertsAt, alertsAtPlaces, alertsOnDevices } from "./attentionBubble.js";
+import { alertsAt, alertsAtPlaces, alertsOnDevices, hasSnoozedAlertAt } from "./attentionBubble.js";
 import { publishInboxAttentionCount, publishUnreadConversations } from "./inboxAttention.js";
 import { inboxConversations, activeConversationKey } from "./inboxConversations.js";
 import { inboxStatusGroups } from "./inboxFolds.js";
@@ -40,6 +40,7 @@ function namedRows(feed, projects) {
   for (const row of rows) {
     row.deviceName = names.get(row.projectKey);
     row.alerts = rowAlerts(row);
+    row.hasSnoozedAlert = hasSnoozedAlertAt(alertPlace(row));
   }
   return rows;
 }

@@ -1493,6 +1493,337 @@
         }
       }
     },
+    "/v1/alerts/{alert_id}/snooze": {
+      "put": {
+        "operationId": "alerts_snooze",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to alerts.snooze. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "alerts.snooze",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/alerts.rs",
+          "params": "AlertSnoozeParams",
+          "result": "AlertSnoozed",
+          "fixture": "fixtures/api/v1/alerts.snooze.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {
+                "until": null
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "alert": {
+                          "id": "al-41",
+                          "revision": 419,
+                          "kind": "ask",
+                          "state": "open",
+                          "source": {
+                            "kind": "task",
+                            "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                            "number": 12,
+                            "comment_id": "tc-41"
+                          },
+                          "place": {
+                            "project_id": "proj-1",
+                            "workspace_id": "ws-3f2a91c4",
+                            "task_ids": [
+                              "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                              "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+                            ]
+                          },
+                          "title": "Kanban drag does not persist",
+                          "raised_by": {
+                            "kind": "agent",
+                            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          },
+                          "text": "Which boards should keep the new order?",
+                          "options": [
+                            {
+                              "id": "option-1",
+                              "label": "Project board"
+                            },
+                            {
+                              "id": "option-2",
+                              "label": "Workspace board"
+                            },
+                            {
+                              "id": "option-3",
+                              "label": "Archive"
+                            }
+                          ],
+                          "selection": "multi",
+                          "holder": {
+                            "kind": "user"
+                          },
+                          "created_at": "2026-12-23T09:40:00Z",
+                          "snooze": {
+                            "until": null
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "alerts_unsnooze",
+        "security": [
+          {
+            "deviceBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "alert_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "Existing opaque selector; encoded as exactly one path segment."
+          },
+          {
+            "$ref": "#/components/parameters/session"
+          },
+          {
+            "$ref": "#/components/parameters/subscription"
+          },
+          {
+            "$ref": "#/components/parameters/requestId"
+          },
+          {
+            "$ref": "#/components/parameters/priority"
+          },
+          {
+            "$ref": "#/components/parameters/operationId"
+          },
+          {
+            "$ref": "#/components/parameters/after"
+          }
+        ],
+        "description": "Maps only to alerts.unsnooze. Remaining JSON fields retain their existing semantics. Registered v1 parameters, including unknown fields, are validated by the existing typed registry. Domain parameter/result JSON Schemas are incomplete: the typed registry has no schema reflection. Rust declaration links are lexically inventoried from v1_method!, v1_context_method! and v1_optional_context_method!, not derived by Rust semantic analysis; verified wire fixtures and the cargo registry witness remain authoritative. Registered v1 methods use existing strict typed normalization. Six legacy methods preserve unknown/default optional fields and retain object-shape plus existing domain checks; their shared execution extraction is owned by #908. No blanket strict legacy parameter validation is claimed.",
+        "x-build-method": "alerts.unsnooze",
+        "x-build-contract": {
+          "source": "bridge/src/api/v1/alerts.rs",
+          "params": "AlertUnsnoozeParams",
+          "result": "AlertSnoozed",
+          "fixture": "fixtures/api/v1/alerts.unsnooze.json"
+        },
+        "x-build-request-max-bytes": 1048576,
+        "x-build-response-max-bytes": 8388608,
+        "x-build-requires-events": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "x-build-schema-complete": false
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Final existing wire reply, including typed success/error outcome. No blanket durable acknowledgement or retry promise.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Reply"
+                },
+                "examples": {
+                  "wire": {
+                    "value": {
+                      "id": "example",
+                      "ok": true,
+                      "result": {
+                        "alert": {
+                          "id": "al-41",
+                          "revision": 420,
+                          "kind": "ask",
+                          "state": "open",
+                          "source": {
+                            "kind": "task",
+                            "task_id": "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                            "number": 12,
+                            "comment_id": "tc-41"
+                          },
+                          "place": {
+                            "project_id": "proj-1",
+                            "workspace_id": "ws-3f2a91c4",
+                            "task_ids": [
+                              "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4D",
+                              "task-01K5ZQ8M4T0J7WQ2R6X3YB9C4A"
+                            ]
+                          },
+                          "title": "Kanban drag does not persist",
+                          "raised_by": {
+                            "kind": "agent",
+                            "agent_id": "agent-01K5ZQ8M4T0J7WQ2R6X3YB9C4E"
+                          },
+                          "text": "Which boards should keep the new order?",
+                          "options": [
+                            {
+                              "id": "option-1",
+                              "label": "Project board"
+                            },
+                            {
+                              "id": "option-2",
+                              "label": "Workspace board"
+                            },
+                            {
+                              "id": "option-3",
+                              "label": "Archive"
+                            }
+                          ],
+                          "selection": "multi",
+                          "holder": {
+                            "kind": "user"
+                          },
+                          "created_at": "2026-12-23T09:40:00Z"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Http400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Http401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Http403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Http404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Http405"
+          },
+          "409": {
+            "$ref": "#/components/responses/Http409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Http413"
+          },
+          "426": {
+            "$ref": "#/components/responses/Http426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Http429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Http500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Http503"
+          }
+        }
+      }
+    },
     "/v1/archives": {
       "get": {
         "operationId": "archived_list",
@@ -19004,7 +19335,7 @@
                       "id": "example",
                       "ok": true,
                       "result": {
-                        "api_version": "3.82.0",
+                        "api_version": "3.84.0",
                         "ack_confirm_methods": [
                           "environment.create",
                           "environment.create_project",
@@ -19025,6 +19356,8 @@
                           "alerts.answer",
                           "alerts.clear",
                           "alerts.list",
+                          "alerts.snooze",
+                          "alerts.unsnooze",
                           "alerts.v1",
                           "archived.list",
                           "board.conversationSessions",

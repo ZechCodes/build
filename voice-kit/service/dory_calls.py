@@ -90,7 +90,7 @@ def written(tool, arguments):
 class Pieces:
     """Takes a reply apart while it is written: ("sentence", words), ("call", line), and ("raw", text) for what is neither."""
 
-    def __init__(self): self.rest = ""
+    def __init__(self, begins=BEGINS): self.rest, self.call_begins = "", begins
 
     def add(self, text):
         self.rest += text
@@ -98,14 +98,14 @@ class Pieces:
 
     def is_sentence(self):
         """Is this the beginning of something to be said?"""
-        return len(self.rest.split()) > 1 and not BEGINS.match(self.rest.lstrip()) and not raw_text.waits(self.rest.lstrip())
+        return len(self.rest.split()) > 1 and not self.call_begins.match(self.rest.lstrip()) and not raw_text.waits(self.rest.lstrip())
 
     def next(self):
         self.rest = self.rest.lstrip()
-        if BEGINS.match(self.rest): return self.taken("call", self.rest.split("\n", 1))
+        if self.call_begins.match(self.rest): return self.taken("call", self.rest.split("\n", 1))
         line, *more = self.rest.split("\n", 1)
         self.rest = "\n".join([raw_text.unmarked(line), *more]).lstrip()
-        if BEGINS.match(self.rest) or not line.startswith(self.rest[:1]): return self.next() if self.rest else None
+        if self.call_begins.match(self.rest) or not line.startswith(self.rest[:1]): return self.next() if self.rest else None
         at = raw_text.begins(self.rest.split("\n", 1)[0])
         if at: return self.taken("sentence", self.first_sentence(self.rest[:at].rstrip() + "\n", self.rest[at:]))
         if at == 0: return self.taken("raw", raw_text.split(self.rest))

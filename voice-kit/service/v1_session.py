@@ -1,0 +1,405 @@
+"""An isolated Build v1 conversation, with Build owning tools and their approvals."""
+import asyncio
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+from echo import Echo
+from line import BLOCK
+from v1_audio import Input, Playback
+from v1_plain import Plain, ResultsTooLong
+from v1_wire import (FEATURES, FORMAT, TERMINAL, Fault, boolean, context, integer,
+                     pcm, require, result, setup, valid_text)
+from voice import Voice
+
+TOOL_WAIT = 295.0
+FINAL_WAIT = 5.0
+MAX_CALLS = 8
+MAX_IDS = 1024
+MAX_TURNS = 8192  # The bridge retains at most this many playback ranges.
+ROUNDS_PER_REQUEST = 8
+
+
+@dataclass
+class Call:
+    name: str
+    turn: int
+    deadline: float
+    output: str | None = None
+    withdrawn: bool = False
+    timed_out: bool = False
+
+    @property
+    def pending(self):
+        return self.output is None and not self.timed_out
+
+
+@dataclass
+class Round:
+    number: int
+    calls: list = field(default_factory=list)
+    sayings: list = field(default_factory=list)
+    lines: list = field(default_factory=list)
+    notices: list = field(default_factory=list)
+    samples: int = 0
+    cut: bool = False
+    cut_receipt: asyncio.Event = field(default_factory=asyncio.Event)
+    stopped: bool = False
+    sealed: bool = False
+    cancelled: bool = False
+    retired: bool = False
+    results_used: bool = False
+    message: dict | None = None
+
+    def remember(self, played=None):
+        if self.message is None:
+            return
+        if played is None:
+            words = [saying.text for saying in self.sayings]
+        else:
+            for saying in self.sayings:
+                saying.out = saying.heard(self, played)
+            words = [saying.out for saying in self.sayings]
+        self.message["content"] = "\n".join(filter(None, (" ".join(filter(None, words)), *self.lines)))
+
+
+class Conversation:
+    def __init__(self, wire, helpers, note):
+        self.wire, self.helpers, self.note = wire, helpers, note
+        self.features, self.model, self.input, self.voice = [], None, None, None
+        self.gate, self.has_context, self.held = None, False, False
+        self.samples = self.turn = self.runs = 0
+        self.audio, self.echo = Playback(wire.send), Echo()
+        self.utterances = deque()
+        self.rounds, self.calls = {}, {}
+        self.latest = self.live = self.job = self.partial = None
+        self.incoming = {
+            "input.gate": self.set_gate, "input.gap": self.gap, "input_audio_buffer.append": self.append,
+            "session.hold": self.hold, "response.cancel": self.cancel, "conversation.item.truncate": self.truncate,
+            "conversation.item.create": self.settle, "session.context": self.context, "announcement": self.announcement,
+            "error": self.peer_error,
+        }
+
+    async def run(self, chat_gone):
+        try:
+            async with asyncio.timeout(5):
+                await self.wire.send("session.created", version=1, features=FEATURES, format=FORMAT)
+                update = await self.wire.receive()
+                if update is None:
+                    return "app_left"
+                self.features, tools = setup(update)
+                profile = await self.helpers.profile()
+                self.model = Plain(self.helpers, profile, tools)
+                self.input = Input(self.helpers, self.heard, self.hearing)
+                self.voice = Voice(self.audio, self.helpers.speak, lead=0, pad=False)
+                await self.wire.send("session.updated", version=1, features=self.features, tools=tools)
+            return await self.connected(chat_gone)
+        finally:
+            if self.job:
+                self.job.cancel()
+                await asyncio.gather(self.job, return_exceptions=True)
+            if self.voice:
+                if self.voice.to_say:
+                    await self.voice.interrupt(by_app=True)
+                await self.voice.close()
+            if self.input:
+                self.input.close(self.note)
+
+    async def connected(self, chat_gone):
+        reader = asyncio.create_task(self.receive())
+        worker = asyncio.create_task(self.work())
+        backend = asyncio.create_task(chat_gone.wait())
+        tasks = (reader, worker, backend)
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in tasks:
+                if task in done:
+                    task.result()
+            if backend in done:
+                raise Fault("backend_unavailable")
+            return "app_left"
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def receive(self):
+        while (message := await self.wire.receive()) is not None:
+            handler = self.incoming.get(message["type"])
+            require(handler is not None)
+            await handler(message)
+
+    async def set_gate(self, message):
+        opened = boolean(message, "open")
+        require(self.gate != opened)
+        self.gate = opened
+        if opened or self.samples:
+            await self.input.gate(opened)
+
+    async def append(self, message):
+        require(self.gate is True and integer(message, "start") == self.samples)
+        sound = pcm(message.get("audio"))
+        self.samples += BLOCK
+        self.input.append(sound)
+
+    async def gap(self, message):
+        require(self.gate is True and integer(message, "at") == self.samples)
+        self.input.gap()
+        self.partial = None
+
+    async def hold(self, message):
+        held = boolean(message, "held")
+        require(held != self.held)
+        self.held = held
+        self.input.hold(held)
+        self.partial = None
+        self.utterances.clear()
+        if held:
+            for turn in self.rounds.values():
+                turn.retired = True
+            await self.stop_job()
+            await self.stop_audio(self.audio.turn)
+            if self.live:
+                await self.seal(self.live, "cancelled")
+
+    async def cancel(self, message):
+        turn = self.find_turn(message)
+        turn.retired = True
+        await self.stop_turn(turn)
+
+    async def truncate(self, message):
+        turn = self.find_turn(message)
+        played = integer(message, "played_samples")
+        require(played <= turn.samples and not turn.cut)
+        turn.cut = True
+        await self.stop_turn(turn)
+        turn.remember(played)
+        turn.cut_receipt.set()
+
+    def find_turn(self, message):
+        turn = self.rounds.get(integer(message, "turn", 1))
+        require(turn is not None)
+        return turn
+
+    async def stop_turn(self, turn):
+        if turn is self.live:
+            await self.stop_job()
+        await self.stop_audio(turn)
+        if not turn.sealed:
+            await self.seal(turn, "cancelled")
+
+    async def stop_audio(self, turn):
+        if turn and (turn is self.audio.turn or turn is self.audio.round and self.voice.to_say):
+            await self.voice.interrupt(by_app=True)
+            turn.remember(0)
+
+    async def stop_job(self):
+        job = self.job
+        if job is None:
+            return
+        job.cancel()
+        outcome, = await asyncio.gather(job, return_exceptions=True)
+        if self.job is job:
+            self.job = None
+        if isinstance(outcome, Exception):
+            raise outcome
+
+    async def settle(self, message):
+        require("tools" in self.features)
+        call_id, output = result(message)
+        call = self.calls.get(call_id)
+        require(call is not None)
+        if call.output is None:
+            call.output = output
+
+    async def context(self, message):
+        require("context" in self.features and self.gate is None and not self.has_context)
+        self.model.context(context(message))
+        self.has_context = True
+
+    async def announcement(self, message):
+        require("announcements" in self.features)
+        text = message.get("text")
+        valid_text(text, 512, nonblank=True)
+        require("\u2028" not in text and "\u2029" not in text)
+        # Announcements remain visual. They do not create a request or change input state.
+
+    async def peer_error(self, message):
+        code = message.get("code")
+        require(isinstance(code, str) and code in TERMINAL and "turn" not in message)
+        raise ConnectionError()
+
+    def heard(self, text, unclear):
+        if len(self.utterances) >= 8:
+            raise Fault("backend_unavailable")
+        self.utterances.append((text, unclear))
+
+    def hearing(self, partial):
+        self.partial = partial
+
+    async def work(self):
+        while True:
+            await asyncio.sleep(.02)
+            if not self.helpers.alive():
+                raise Fault("backend_unavailable")
+            if self.voice.talking.done():
+                self.voice.talking.result()
+            self.input.check_lag()
+            if self.job and self.job.done():
+                self.job.result()
+                self.job, self.live = None, None
+            await self.expire()
+            if not self.held:
+                await self.next_request()
+
+    async def next_request(self):
+        partial, self.partial = self.partial, None
+        if partial and self.voice.playing and not self.echo.is_it(partial, self.voice.maybe_said(), None):
+            await self.interrupt()
+        if self.utterances:
+            text, unclear = self.utterances.popleft()
+            since = None if self.voice.playing else time.monotonic() - self.voice.ended_at
+            if self.echo.is_it(text, self.voice.maybe_said(), since):
+                return
+            await self.interrupt()
+            self.model.request(text, unclear)
+            self.release_old_history()
+            self.runs = 0
+            self.start(defer=self.has_pending(self.latest))
+        elif not self.job and self.ready_to_continue():
+            await self.continue_request(self.latest)
+
+    async def interrupt(self):
+        playing = self.audio.turn
+        live = self.live
+        await self.stop_job()
+        if playing and not (playing.cut or playing.stopped):
+            playing.stopped = True
+            await self.stop_audio(playing)
+            if playing.samples:
+                await self.wire.send("playback.stop", turn=playing.number)
+        if live and not live.sealed:
+            await self.stop_audio(live)
+            await self.seal(live, "cancelled")
+        if playing and playing.samples and playing.stopped and not playing.cut:
+            try:
+                await asyncio.wait_for(playing.cut_receipt.wait(), .5)
+            except TimeoutError:
+                pass
+
+    def has_pending(self, turn):
+        return turn and not turn.retired and any(self.calls[key].pending for key in turn.calls)
+
+    def ready_to_continue(self):
+        turn = self.latest
+        return (turn and turn.sealed and not turn.cancelled and not turn.retired and not turn.results_used
+                and (turn.calls or turn.notices) and not self.has_pending(turn))
+
+    async def continue_request(self, turn):
+        turn.results_used = True
+        outputs = [self.calls[key] for key in turn.calls if self.calls[key].output is not None]
+        size = sum(len(call.output.encode()) for call in outputs) + 32 * max(0, len(outputs) - 1)
+        if outputs and size > min(4096, self.model.memory.profile.room):
+            await self.overflow(turn)
+            return
+        for key in turn.calls:
+            call = self.calls[key]
+            if call.output is None:
+                self.model.memory.add("user", f"[Build did not return an outcome for {call.name} before the deadline.]")
+            else:
+                self.model.result(call.name, call.output)
+        for notice in turn.notices:
+            self.model.memory.add("user", notice)
+        if self.runs < ROUNDS_PER_REQUEST:
+            self.start(defer=True)
+
+    def start(self, *, defer=False):
+        self.runs += 1
+        self.live = None
+        self.job = asyncio.create_task(self.generate(defer))
+
+    def release_old_history(self):
+        retained = {id(message) for message in self.model.memory.messages}
+        for turn in self.rounds.values():
+            if turn.message is not None and id(turn.message) not in retained:
+                turn.message = None
+                turn.sayings.clear()
+                turn.lines.clear()
+
+    async def begin(self):
+        require(self.turn < MAX_TURNS)
+        self.turn += 1
+        self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn = Round(self.turn)
+        turn.message = self.model.memory.add("assistant", "")
+        await self.wire.send("response.created", turn=turn.number)
+        return turn
+
+    async def generate(self, defer):
+        messages = self.model.memory.to_send()
+        turn = None if defer else await self.begin()
+        try:
+            async for kind, value in self.model.write(messages):
+                if not value:
+                    continue
+                turn = turn or await self.begin()
+                await self.take(turn, kind, value)
+            if turn:
+                while self.voice.to_say:
+                    await asyncio.sleep(.01)
+                await self.audio.flush(turn)
+                turn.remember()
+                await self.seal(turn, "completed")
+                if turn.calls and self.model.memory.profile.room <= 0:
+                    await self.overflow(turn)
+        except ResultsTooLong:
+            if not turn or not turn.calls:
+                raise
+            await self.stop_audio(turn)
+            await self.overflow(turn)
+
+    async def take(self, turn, kind, value):
+        if kind == "speech":
+            turn.sayings.append(self.voice.say(value))
+        elif kind == "invalid":
+            turn.notices.append(f"[Call to {value} was not sent. Write one line with named arguments.]")
+        elif kind == "call":
+            await self.propose(turn, *value)
+
+    async def propose(self, turn, name, arguments, source):
+        active = sum(call.pending and not call.withdrawn and not self.rounds[call.turn].retired
+                     for call in self.calls.values())
+        if len(turn.calls) >= MAX_CALLS or active >= MAX_CALLS or len(self.calls) >= MAX_IDS:
+            if not turn.notices:
+                turn.notices.append("[The function call limit was reached.]")
+            return
+        call_id = f"call-{len(self.calls) + 1}"
+        turn.calls.append(call_id)
+        turn.lines.append(source)
+        self.calls[call_id] = Call(name, turn.number, time.monotonic() + TOOL_WAIT)
+        await self.wire.send("response.function_call_arguments.done", turn=turn.number,
+                             call_id=call_id, name=name, arguments=arguments)
+
+    async def seal(self, turn, status):
+        if turn.sealed:
+            return
+        turn.sealed = True
+        turn.cancelled = status == "cancelled"
+        await self.wire.send("response.done", turn=turn.number, status=status)
+
+    async def overflow(self, turn):
+        turn.retired = turn.sealed = True
+        await self.wire.send("error", code="results_too_long", turn=turn.number)
+
+    async def expire(self):
+        now = time.monotonic()
+        withdraw = {}
+        for key, call in self.calls.items():
+            if not call.pending or self.rounds[call.turn].retired or now < call.deadline:
+                continue
+            if not call.withdrawn:
+                call.withdrawn, call.deadline = True, now + FINAL_WAIT
+                withdraw.setdefault(call.turn, []).append(key)
+            else:
+                call.timed_out = True
+        for turn, ids in withdraw.items():
+            await self.wire.send("tools.cancel", turn=turn, call_ids=ids)

@@ -45,6 +45,15 @@ class ListeningTest(unittest.TestCase):
         self.listening.take(LOUD)
         self.assertEqual(self.model.starts, 2)
 
+    def test_flush_finishes_the_captured_words_once_at_the_delivered_position(self):
+        self.listening.take(LOUD)
+        self.model.new = False
+        self.listening.flush()
+        self.listening.flush()
+        ended = [line for line in self.told if line.get("end")]
+        self.assertEqual([(line["words"], line["until"]) for line in ended], [("word 1", len(LOUD))])
+        self.assertEqual(self.told[-1], {"until": len(LOUD), "flushed": True})
+
     def test_words_say_where_the_sound_began_that_they_were_heard_in(self):
         """Only what comes before a long silence is certain not to belong to them."""
         def since(): return [m["since"] for m in self.told if "words" in m][-1]
@@ -307,6 +316,13 @@ class SoundsTest(unittest.TestCase):
         sounds = ears.Sounds(io.BytesIO(self.pieces(b"", b"old") + struct.pack("<I", ears.NAMES | len(names)) + names + self.pieces(b"", b"new")))
         while sounds.n < 2: pass
         self.assertEqual(list(sounds), [(1, ["Relay fixer"]), (2, b""), (2, b"new")])
+
+    def test_flush_is_ordered_with_sound_and_is_discarded_on_reset(self):
+        flush = struct.pack("<I", ears.FLUSH)
+        source = self.pieces(b"", b"old") + flush + self.pieces(b"", b"new") + flush
+        sounds = ears.Sounds(io.BytesIO(source))
+        while sounds.n < 2: pass
+        self.assertEqual(list(sounds), [(2, b""), (2, b"new"), (2, ears.FLUSH)])
 
 
 if __name__ == "__main__": unittest.main()

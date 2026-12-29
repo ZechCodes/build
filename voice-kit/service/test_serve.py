@@ -52,9 +52,9 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
         self.all.append(Helpers(self.chat))
         return self.all[-1]
 
-    async def serve(self, port=None):
+    async def serve(self, port=None, **options):
         self.over = asyncio.Event()
-        self.service = serve.Service(self.open_helpers, self.note, port, "desk")
+        self.service = serve.Service(self.open_helpers, self.note, port, "desk", **options)
         at = {"port": port} if port else {"socket": str(self.folder / "service.sock")}
         self.running = asyncio.create_task(self.service.run(at, self.over))
         async def end():
@@ -93,6 +93,25 @@ class ServeTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(refused.exception.status, 503)
         await self.until(self.free)
         async with self.http.ws_connect("/v1/realtime") as ws: await ws.receive(timeout=5)
+
+    async def test_v1_is_an_explicit_listener_with_exact_upgrade_and_setup(self):
+        await self.serve(adapter="build")
+        await self.until(self.ready)
+        async with self.http.get("/readyz") as reply:
+            self.assertEqual((await reply.json())["versions"], [1])
+        for key, value, status in (("Host", "localhost", 400), ("Origin", "null", 403)):
+            self.assertEqual(await self.status(**{key: value}), status)
+        self.assertEqual(await self.status("/readyz?extra=1"), 400)
+        with self.assertRaises(aiohttp.WSServerHandshakeError) as refused:
+            await self.http.ws_connect("/v1/realtime")
+        self.assertEqual(refused.exception.status, 400)
+        async with self.http.ws_connect("/v1/realtime", protocols=["build.voice.service.v1"]) as ws:
+            offer = await ws.receive_json(timeout=2)
+            self.assertEqual(offer["format"], "pcm_s16le_24000_mono")
+            async with self.http.get("/readyz") as reply:
+                self.assertEqual((reply.status, await reply.json()), (503, {"state": "busy"}))
+            await ws.send_json({"type": "session.update", "version": 1, "features": [], "tools": []})
+            self.assertEqual(await ws.receive_json(timeout=2), {"type": "session.updated", "version": 1, "features": [], "tools": []})
 
     async def test_it_waits_for_the_chat_server_and_takes_it_back_after_it_was_gone(self):
         self.chat.clear()

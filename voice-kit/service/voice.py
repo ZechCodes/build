@@ -30,8 +30,9 @@ class Saying:
 
 
 class Voice:
-    def __init__(self, line, speak, note=lambda event, **facts: None):
+    def __init__(self, line, speak, note=lambda event, **facts: None, *, lead=None, pad=True):
         self.line, self.speak, self.note, self.words = line, speak, note, words_of(note)
+        self.lead, self.pad = lead, pad
         self.gaps = Gaps()     # In this turn's sound.
         self.reserve = Reserve()
         self.waiting, self.now, self.lately = [], None, []   # `lately`: what this turn has said, newest last.
@@ -85,8 +86,11 @@ class Voice:
 
     async def play(self, saying):
         if saying.gate and not self.line.turn: await saying.gate()
-        async for piece, waited in waits(whole(self.reserve.filled(saying.sound, self.line.left) if saying.text else saying.sound)):
-            if saying.text and not self.line.turn: await self.line.play(bytes(LEAD * BLOCK * 2))
+        sound = self.reserve.filled(saying.sound, self.line.left) if saying.text else saying.sound
+        blocks = whole(sound) if self.pad else whole(sound, pad=False)
+        lead = LEAD if self.lead is None else self.lead
+        async for piece, waited in waits(blocks):
+            if lead and saying.text and not self.line.turn: await self.line.play(bytes(lead * BLOCK * 2))
             self.chiming = not saying.text and (self.chiming or not self.line.turn)
             begins = saying.text and saying not in self.lately
             if begins:
@@ -95,7 +99,8 @@ class Voice:
             self.gaps.piece(self.line.until - time.monotonic(), waited, not begins)
             await self.line.play(piece)
             if begins:
-                saying.turn, saying.at = self.line.turn, self.line.turn.samples - len(piece) // 2
+                position = getattr(self.line, "position", self.line.turn.samples)
+                saying.turn, saying.at = self.line.turn, position - len(piece) // 2
                 if saying.first: saying.first(self.line.until - len(piece) / 2 / RATE)
         saying.whole = True
 

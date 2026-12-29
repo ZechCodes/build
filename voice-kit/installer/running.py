@@ -93,6 +93,18 @@ def state(place):
     return found if isinstance(found, dict) and found.get("service") == place.id else None
 
 
+def check_protocol(version):
+    """A v1 registration needs v1 readiness from the listener it will use."""
+    if versions.adapter(version) != "build": return
+    try:
+        ready = ask(versions.where(version), "/readyz", timeout=1)
+    except (OSError, Refused):
+        ready = None
+    majors = ready.get("versions") if isinstance(ready, dict) else None
+    if not isinstance(majors, list) or not any(type(major) is int and major == 1 for major in majors):
+        raise Trouble("The listener did not report Build voice service v1 readiness.", WRONG)
+
+
 def busy(): return Trouble("Somebody is talking with it. Try again when the conversation is over.", WRONG)
 
 
@@ -134,7 +146,9 @@ def wait_until_ready(place):
     until, now = time.monotonic() + LONGEST, None
     while time.monotonic() < until:
         now = state(place) or now
-        if now and now["ready"]: return
+        if now and now["ready"]:
+            check_protocol(unit.version_of(place) or place.installed())
+            return
         time.sleep(PAUSE)
     why = STILL.get(now["waits_for"], "nobody knows why") if now else "it doesn't start"
     raise Trouble(f"The service isn't ready after {LONGEST:.0f} seconds: {why}.", WRONG)

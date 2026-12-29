@@ -14,6 +14,7 @@ REST = 3.0         # After this much silence there is nothing left to hear, so i
 BEFORE = .5        # ...and then starts with the last half second.
 TELL = .2          # It says how far it is at least this often.
 NAMES = 1 << 31
+FLUSH = 1 << 30   # Finish the current utterance without consuming any input samples.
 LONGEST, MOST = 60, 400  # Characters of a name, and names.
 PAUSE = 3          # After this many steps of .16 s without a new word, the next one may stand alone, such as "no".
 
@@ -330,6 +331,15 @@ class Listening:
         if self.last: self.tell_words(self.last, end=True)
         self.last = ""
 
+    def flush(self):
+        import numpy as np
+        if not self.resting:
+            # Give the streaming encoder its lookahead without counting padding as captured sound.
+            self.hear(np.zeros(RATE_IN, dtype="float32"))
+            self.end()
+            self.resting, self.recent = True, []
+        self.tell(flushed=True)
+
 
 class Sounds:
     """Reads ahead, so that a new conversation begins at once, however much of the last one is still waiting."""
@@ -342,6 +352,9 @@ class Sounds:
         while len(head := self.file.read(4)) == 4:
             size, = struct.unpack("<I", head)
             self.n += not size
+            if size == FLUSH:
+                self.waiting.put((self.n, FLUSH))
+                continue
             piece = self.file.read(size & ~NAMES)
             self.waiting.put((self.n, json.loads(piece) if size & NAMES else piece))
         self.waiting.put(None)
@@ -365,8 +378,11 @@ def main():
     listening = None
     for n, sound in Sounds(sys.stdin.buffer):
         if isinstance(sound, list): ears.favour(sound)
+        elif sound == FLUSH: listening.flush()
         elif sound: listening.take(np.frombuffer(sound, "<i2").astype("float32") / 32768)
-        else: listening = Listening(ears, functools.partial(say, n=n))
+        else:
+            ears.start(0)
+            listening = Listening(ears, functools.partial(say, n=n))
 
 
 if __name__ == "__main__": main()

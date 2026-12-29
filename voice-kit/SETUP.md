@@ -223,11 +223,16 @@ profile = "standard"
 # file = "/home/you/.config/build-voice/prompt/mine.json"     # instead of the profile, for your own
 
 # [service]
+# adapter = "build"        # Explicitly choose Build voice service v1.
 # name = "Desk voice"     # what Build calls it
 # port = 18741            # Without this it has a private socket, which is safer.
 ```
 
 The service uses the settings as they were when you installed or updated it, so run `./voice-kit update desk` after a change.
+
+Use `[service]` with `adapter = "build"` when the app and bridge support Build voice service v1. Leave the setting out for EdgeInstant on a
+new install, or set `adapter = "edgeinstant"` explicitly. An installed service keeps its current adapter when the setting is omitted.
+The `[chat]` table selects the model server independently of the bridge adapter. Build v1 uses the same Dory server and speech files.
 
 ## Your own prompt
 
@@ -249,6 +254,9 @@ the file is broken, the last good one is used, or Standard; `doctor` says what i
 approval: Build decides that.
 
 If you wrote yours for version 0.1.12 or earlier, begin again with a copy of the new file. The tools and notes that Dory gets have changed.
+For Build v1, the profile supplies the speech and recognition guidance. Build supplies the available functions and their argument definitions
+at each Start. Plain can use the offered `get_context` function for the current screen. Tool results go back to the model in the form Build returned.
+Announcements stay in Build's visual feed.
 
 ## Install
 
@@ -265,7 +273,7 @@ minute. It takes longer while the computer is busy.
 | | |
 |---|---|
 | `./voice-kit update desk` | Installs this copy of voice-kit, with the settings as they are now. If the new version doesn't work, the old one goes on. If the computer went off in the middle, run it again. |
-| `./voice-kit back desk` | Goes back to the version and settings from before the last update. |
+| `./voice-kit back desk` | Restores the previous version, its settings, its listener and its managed registration. |
 | `./voice-kit remove desk` | Takes everything away that `install` made. |
 
 Three options say where things are. Give them once, to `doctor` and `install`:
@@ -281,6 +289,18 @@ somebody is. `./voice-kit remove desk --even-if-talking` removes it without aski
 
 If a new version fails after it was ready, somebody may have begun to talk with it already. Then it goes on, nothing is deleted, and
 voice-kit says what to run later.
+
+### Move a managed registration to Build v1
+
+1. Check that the app and bridge support Build voice service v1. Add `adapter = "build"` to `[service]` in the existing TOML.
+2. Run `./voice-kit doctor desk`. It shows the installed adapter and reports the requested migration. End any conversation on this service.
+3. Run `./voice-kit update desk --migrate-adapter`. Then run `./voice-kit doctor desk` again to verify v1 readiness and the registration.
+4. Select the service in Build, review its permissions, and press **Start**. To reverse the migration, finish the conversation and run
+   `./voice-kit back desk`. The TOML is yours to edit. Set it back to the restored adapter or omit the setting before the next ordinary update.
+
+If an enabled `voice.json` also uses the installed service's listener, keep that service on EdgeInstant. Install v1 using a separate settings file
+and service ID, for example `./voice-kit install desk-v1 --config /path/to/desk-v1.toml`. This gives it its own private socket. If you use a port,
+choose a different one. Build may assign a new permission binding when an adapter or listener changes. Review the permissions before starting.
 
 They don't change what isn't theirs. If you replaced or changed one of the files below, they name it and leave it alone. You can change
 the name in `voice.d/desk.json`: that stays. But keep no files of your own in `~/.local/share/build-voice/desk` or in
@@ -330,9 +350,10 @@ same time, start a second chat server with its own socket.
 
 ## Let Build find it
 
-A bridge that knows `voice.d` finds the service by itself, and offers it in the app by its name.
+A bridge that supports the registered adapter finds the service in `voice.d` and offers it in the app by its name. An older bridge with no
+Build v1 service options may support v1 speech only. Keep an EdgeInstant entry for a bridge that cannot use v1.
 
-An older bridge knows one service only, from `voice.json`. If you have such a file, it belongs to another voice service. Move it aside to
+The older single-service `voice.json` procedure below is for EdgeInstant. If you have such a file, it belongs to another voice service. Move it aside to
 use this service instead:
 
     mv -n ~/.build/voice.json ~/.build/voice.json.before-desk

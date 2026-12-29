@@ -1,5 +1,6 @@
 """The commands. SETUP.md describes them for the user."""
 import argparse, os, signal, sys
+from dataclasses import replace
 from pathlib import Path
 
 from . import checks, registration, running, settings, unit, versions
@@ -62,7 +63,12 @@ def install(place, o):
     bridge, config = bridge_of(o), config_of(o)
     wanted = check_all(place, config)
     at = versions.at(place, wanted)
+    if begun:
+        registered = registration.managed_adapter(place)
+        if registered not in (None, wanted.adapter or "edgeinstant"):
+            raise Trouble(f"Use adapter {registered} to finish the interrupted install before migrating it.", INSTALL)
     registration.check_new(place, bridge, at)
+    if wanted.adapter == "build": registration.check_legacy(bridge, at)
     running.check_address(place, at)
     # Everything is right, so now what was begun can go.
     if begun: start_over(place)
@@ -109,12 +115,30 @@ def update(place, o):
     check_can_change(place)
     config = config_of(o) if o.config else place.config
     wanted = check_all(place, config)
+    wanted = update_adapter(place, wanted, o.migrate_adapter)
     try: new = make_version(place, wanted)
     except BaseException:
         after_failure(tidy, place)
         raise
     change(place, new, {**place.about, "config": str(config)})
     print(f"Updated. To go back: voice-kit back {place.id}")
+
+
+def update_adapter(place, wanted, migrate):
+    current = place.installed()
+    installed = versions.adapter(current)
+    registered = registration.managed_adapter(place)
+    selected = wanted.adapter or installed
+    if migrate and not wanted.adapter:
+        raise Trouble('Set "adapter" in [service] before using --migrate-adapter.', INSTALL)
+    if selected != installed or registered not in (None, selected):
+        if not migrate:
+            raise Trouble(f"Set the intended [service] adapter, then run: voice-kit update {place.id} --migrate-adapter", INSTALL)
+        if not registration.is_free(place):
+            raise Trouble("The registration is managed separately. Install a service under a separate ID and address.", INSTALL)
+        if wanted.adapter == "build":
+            registration.check_legacy(place.bridge, versions.where(current), versions.at(place, wanted))
+    return replace(wanted, adapter=selected)
 
 
 def back(place, _):
@@ -159,6 +183,11 @@ def bring_back(place, was, ours, users):
 def check_change(place, new, users):
     """The last checks, and the service rests from here on. False if Build is led to something that isn't ours: that stays so."""
     ours = registration.is_free(place)
+    current = place.installed()
+    if versions.adapter(new) != versions.adapter(current) and not ours:
+        raise Trouble("The registration is managed separately. Install a service under a separate ID and address.", INSTALL)
+    if versions.adapter(new) == "build":
+        registration.check_legacy(place.bridge, versions.where(current), versions.where(new))
     if ours: registration.check_put(place, new, users.now())
     else:
         print(f"{registration.file(place)} leads to something else, so it stays as it is.")
@@ -228,12 +257,19 @@ def doctor(place, o):
         print(f"--  {e}")
         good = False
     if wanted:
+        installed = versions.adapter(place.installed()) if here else None
+        registered = registration.managed_adapter(place) if here else None
+        print(f"    Adapter: {installed or wanted.adapter or 'edgeinstant'}")
+        if registered not in (None, installed):
+            print(f"    The registration uses {registered}. Set the intended [service] adapter and run: voice-kit update {place.id} --migrate-adapter")
+        if installed and wanted.adapter and wanted.adapter != installed:
+            print(f"    Settings request {wanted.adapter}. To migrate: voice-kit update {place.id} --migrate-adapter")
         good &= checks.run(checks.FILES, wanted)
         if here and (running.state(place) or {}).get("talking"): print("    Chat server: not tried, because somebody is talking.")
         else: good &= checks.run([checks.CHAT], wanted)
     if here: good &= checks.run(checks.AFTER, place)
     elif begun: print(f"    The last install was cut off. To start over: voice-kit install {place.id}")
-    else: good &= checks.run(checks.NEW, checks.New(place, bridge_of(o), wanted and versions.at(place, wanted)))
+    else: good &= checks.run(checks.NEW, checks.New(place, bridge_of(o), wanted and versions.at(place, wanted), wanted and wanted.adapter))
     print("Everything is right." if good else "Something has to be put right first.")
     return 0 if good else 1
 
@@ -255,6 +291,7 @@ def arguments():
         one.add_argument("id", type=service_id, help='the name of the service, such as "desk"')
         one.add_argument("--folder", help="where services are installed, if not in ~/.local/share/build-voice")
         if name in ("install", "doctor", "update"): one.add_argument("--config", help="the settings file, if not ~/.config/build-voice/NAME.toml")
+        if name == "update": one.add_argument("--migrate-adapter", action="store_true", help="allow the adapter in the settings to replace the installed adapter")
         if name in ("install", "doctor"):
             one.add_argument("--channel", choices=BRIDGES, default="production", help="which of Build's bridges on this computer it is for")
             one.add_argument("--bridge-folder", help="the folder of the bridge, if it is another one")

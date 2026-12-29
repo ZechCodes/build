@@ -41,6 +41,7 @@ class Profile:
     shown: list       # The conversation in which Dory sees how calls are written. Nothing in it is about the user.
     notes: dict
     tokens: int | None = None
+    speech_rules: str = ""
 
     def note(self, id, **words):
         """What Dory is told in the middle of a conversation."""
@@ -80,7 +81,9 @@ def _read(id, data, tools, notes):
     check_examples(examples)
     check_notes(notes)
     shown = [{"role": role, "content": one[who]} for one in examples for role, who in (("user", "user"), ("assistant", "agent"))]
-    return Profile(id, hashlib.sha256(data).hexdigest(), rules(prompt, tools), tools, shown, notes)
+    legacy_tools = {"tools", "using-tools", "what-the-user-sees", "examples-of-calls"}
+    speech_rules = rules([one for one in prompt if one["id"] not in legacy_tools], {})
+    return Profile(id, hashlib.sha256(data).hexdigest(), rules(prompt, tools), tools, shown, notes, speech_rules=speech_rules)
 
 
 def as_json(data, what):

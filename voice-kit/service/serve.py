@@ -28,6 +28,8 @@ from plain_mode import PlainMode  # noqa: E402
 from kit_helpers import Helpers  # noqa: E402
 from notes import CappedLog  # noqa: E402
 from talk import LARGEST, hand_over, sender, until_one_leaves  # noqa: E402
+from v1_session import Conversation  # noqa: E402
+from v1_wire import FEATURES, LIMIT, PROTOCOL, Fault, Wire  # noqa: E402
 
 AGAIN = 5.0     # Seconds before what couldn't start is tried again.
 REST = 60.0     # Seconds that the installer has to stop the service.
@@ -56,8 +58,10 @@ class OwnSocket:
 
 
 class Service:
-    def __init__(self, open_helpers, note, port=None, name=None):
+    def __init__(self, open_helpers, note, port=None, name=None, adapter="edgeinstant"):
         self.open_helpers, self.note, self.port, self.name = open_helpers, note, port, name
+        if adapter not in ("edgeinstant", "build"): raise ValueError("unknown service adapter")
+        self.adapter = adapter
         self.helpers, self.waits_for = None, "helpers"   # None when nothing is missing.
         self.chat_gone = asyncio.Event()
         self.talking, self.count, self.rests_until = None, 0, 0.0
@@ -116,10 +120,24 @@ class Service:
     async def only_programs(self, request, handler):
         """A page in a browser always sends where it is from, or, if its address was turned towards this computer, the name of its own host."""
         if "Origin" in request.headers or request.headers.get("Sec-Fetch-Site", "none") != "none": raise web.HTTPForbidden()
+        if self.adapter == "build":
+            host = f"127.0.0.1:{self.port}" if self.port else "127.0.0.1"
+            if request.headers.getall("Host", []) != [host] or request.raw_path != request.path:
+                raise web.HTTPBadRequest()
+            return await handler(request)
         if self.port and request.host not in (f"127.0.0.1:{self.port}", f"localhost:{self.port}"): raise web.HTTPForbidden()
         return await handler(request)
 
-    async def readyz(self, _): return web.Response(text="ready") if self.ready else web.Response(status=503, text="not ready")
+    def busy_or_starting(self):
+        if self.talking is not None: return web.json_response({"state": "busy"}, status=503)
+        if not self.ready: return web.json_response({"state": "starting"}, status=503)
+        return None
+
+    async def readyz(self, _):
+        if self.adapter == "build":
+            blocked = self.busy_or_starting()
+            return blocked if blocked is not None else web.json_response({"versions": [1], "features": FEATURES})
+        return web.Response(text="ready") if self.ready else web.Response(status=503, text="not ready")
 
     async def state(self, _):
         return web.json_response({"service": self.name, "ready": self.ready, "talking": self.talking is not None, "waits_for": self.waits_for,
@@ -131,16 +149,28 @@ class Service:
         return web.Response(text="resting")
 
     async def realtime(self, request):
-        if not self.ready: return web.Response(status=503, text="not ready")
-        if self.talking is not None: return web.Response(status=503, text="busy")
-        self.talking = down = web.WebSocketResponse(max_msg_size=LARGEST, compress=False, timeout=2)
+        if self.adapter == "build":
+            offered = request.headers.get("Sec-WebSocket-Protocol", "").split(",")
+            if request.version != (1, 1) or PROTOCOL not in map(str.strip, offered):
+                raise web.HTTPBadRequest()
+            down = web.WebSocketResponse(protocols=[PROTOCOL], max_msg_size=LIMIT + 1, compress=False, timeout=1)
+            upgrade = down.can_prepare(request)
+            if not upgrade.ok or upgrade.protocol != PROTOCOL:
+                raise web.HTTPBadRequest()
+            blocked = self.busy_or_starting()
+            if blocked is not None: return blocked
+        else:
+            if not self.ready: return web.Response(status=503, text="not ready")
+            if self.talking is not None: return web.Response(status=503, text="busy")
+            down = web.WebSocketResponse(max_msg_size=LARGEST, compress=False, timeout=2)
+        self.talking = down
         self.count += 1
         number, begun, why = self.count, time.monotonic(), "error"
         def note(event, **facts): self.note(event, conversation=number, **facts)
         try:
             note("began")
             await down.prepare(request)
-            why = await self.converse(note, down)
+            why = await (self.converse_v1(note, down) if self.adapter == "build" else self.converse(note, down))
         finally:
             try: await asyncio.gather(down.close(code=WSCloseCode.INTERNAL_ERROR if why in FAILED else WSCloseCode.OK), return_exceptions=True)
             finally: self.talking = None
@@ -152,10 +182,29 @@ class Service:
         try: return await until_one_leaves({"app": hand_over(down, mode.from_app), "model": mode.run(), "chat": self.chat_gone.wait()}, note)
         finally: await mode.close()
 
+    async def converse_v1(self, note, down):
+        wire = Wire(down)
+        try:
+            return await Conversation(wire, self.helpers, note).run(self.chat_gone)
+        except ConnectionError:
+            return "app_left"
+        except Fault as fault:
+            await wire.end(fault)
+            return fault.code
+        except TimeoutError:
+            await wire.end(Fault("slow_connection"))
+            return "slow_connection"
+        except Exception as error:
+            note("mode_failed", kind=type(error).__name__)
+            await wire.end(Fault("backend_unavailable"))
+            return "mode_failed"
+
     # Running
     def app(self):
         app = web.Application(middlewares=[self.only_programs], client_max_size=4096)
-        app.add_routes([web.get("/readyz", self.readyz), web.get("/state", self.state), web.post("/rest", self.rest), web.get("/v1/realtime", self.realtime)])
+        allow_head = self.adapter != "build"
+        app.add_routes([web.get("/readyz", self.readyz, allow_head=allow_head), web.get("/state", self.state),
+                        web.post("/rest", self.rest), web.get("/v1/realtime", self.realtime, allow_head=allow_head)])
         return app
 
     async def run(self, at, over):
@@ -163,6 +212,7 @@ class Service:
         runner = web.AppRunner(self.app(), access_log=None, shutdown_timeout=3)
         await runner.setup()
         place = None if self.port else OwnSocket(at["socket"])
+        if place and self.adapter == "build": place.path.chmod(0o600)
         await (web.SockSite(runner, place.socket) if place else web.TCPSite(runner, "127.0.0.1", at["port"])).start()
         keeping = asyncio.create_task(self.keep_ready())
         try: await over.wait()
@@ -189,7 +239,9 @@ async def main(o):
     over = asyncio.Event()
     for s in (signal.SIGTERM, signal.SIGINT): asyncio.get_running_loop().add_signal_handler(s, over.set)
     open_helpers = lambda note: Helpers(note, Server(**settings["chat"]), settings["voice"], settings["profile"])
-    try: await Service(open_helpers, note, settings["at"].get("port"), settings.get("service")).run(settings["at"], over)
+    try:
+        service = Service(open_helpers, note, settings["at"].get("port"), settings.get("service"), settings.get("adapter", "edgeinstant"))
+        await service.run(settings["at"], over)
     finally: note.close()
 
 

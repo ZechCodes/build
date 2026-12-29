@@ -13,8 +13,9 @@ ADDRESS = re.compile(r"http://(?:127\.0\.0\.1|localhost):(\d{1,5})(?:/v1)?/?")
 PATH = re.compile(r"/[\w ./+@,=~-]*")   # Others mean something to systemd.
 PORTS = range(1024, 65536)
 # What each table can have. The words after "/" can be left out.
-KNOWN = {"stt": "adapter file", "chat": "adapter model / socket url", "tts": "adapter folder voice", "prompts": "/ profile file", "service": "/ name port"}
+KNOWN = {"stt": "adapter file", "chat": "adapter model / socket url", "tts": "adapter folder voice", "prompts": "/ profile file", "service": "/ name port adapter"}
 ADAPTERS = {"stt": "nemotron", "chat": "dory", "tts": "pocket"}
+SERVICE_ADAPTERS = ("edgeinstant", "build")
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class Settings:
     profile: Path | None    # The user's own; None is the one that comes with the service.
     port: int | None        # Of the service; None is a private socket.
     name: str               # What Build calls the service.
+    adapter: str | None = None  # Omitted settings inherit the installed adapter on update.
 
 
 def wrong(what): return Trouble(f"Settings: {what}", SETTINGS)
@@ -39,7 +41,8 @@ def read(file, id):
     if not NAME.fullmatch(name): raise wrong("the service's name can have 64 letters, digits, spaces, dots, dashes and underscores.")
     if not VOICE.fullmatch(tables["tts"]["voice"]): raise wrong('"voice" in [tts] is the name of a file without ".safetensors", such as "alba".')
     return Settings(path(tables["stt"]["file"], '"file" in [stt]'), path(tables["tts"]["folder"], '"folder" in [tts]'), tables["tts"]["voice"],
-                    place_of(chat), chat["model"], own_profile(prompts), port(service["port"], '"port" in [service]') if "port" in service else None, name)
+                    place_of(chat), chat["model"], own_profile(prompts), port(service["port"], '"port" in [service]') if "port" in service else None,
+                    name, service.get("adapter"))
 
 
 def parsed(file):
@@ -70,7 +73,10 @@ def checked_table(name, table):
     for key, value in table.items():
         kind, called = (int, "number") if key == "port" else (str, "text")
         if type(value) is not kind: raise wrong(f'"{key}" in [{name}] has to be a {called}.')
-    if table.get("adapter") != ADAPTERS.get(name): raise wrong(f'"adapter" in [{name}] has to be "{ADAPTERS[name]}": it is the only one yet.')
+    if name == "service":
+        if "adapter" in table and table["adapter"] not in SERVICE_ADAPTERS:
+            raise wrong('"adapter" in [service] has to be "edgeinstant" or "build".')
+    elif table.get("adapter") != ADAPTERS.get(name): raise wrong(f'"adapter" in [{name}] has to be "{ADAPTERS[name]}": it is the only one yet.')
     return table
 
 

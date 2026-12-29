@@ -8,8 +8,8 @@ our own code and a list of the packages that it needs.
 
 ## What it does and doesn't do
 
-- It takes one conversation at a time from Build's bridge on the same computer, over a private socket (or a port of `127.0.0.1`), as
-  EdgeInstant does: a WebSocket on `/v1/realtime`, and `/readyz`.
+- It takes one conversation at a time from Build's bridge on the same computer, over a private socket or a port of `127.0.0.1`.
+  Choose EdgeInstant or Build voice service v1 in [the settings](SETUP.md#the-settings-file).
 - It uses no network. The parts that hear and speak run in a sandbox with no network, no home folder and no graphics card. The program in front of
   them sees its own files, yours that you named, and the chat server.
 - It keeps no sound and no words. Its log has times, tool names and outcomes.
@@ -24,7 +24,7 @@ our own code and a list of the packages that it needs.
 | | |
 |---|---|
 | `voice-kit` | the command, and `installer/`, its parts. It needs only Python, `uv`, `bwrap` and systemd. |
-| `service/` | the program that is installed. `serve.py` begins it, and `plain_mode.py` holds a conversation. Where the code says Parakeet, it means whichever model hears: here Nemotron. |
+| `service/` | the installed program. `serve.py` listens locally, `plain_mode.py` handles EdgeInstant, and `v1_session.py` handles Build v1. Both use the kit's Plain profile and speech helpers. |
 | `service/profiles/plain.json` | what Dory is told. A user's own file can take its place. |
 | `locks/` | every Python package with its exact version and checksum. `sizes.json` says how large they are. |
 | `VERSION` | goes up with each change that users should get. |
@@ -35,7 +35,7 @@ The voice program that Build's own trial runs (`scripts/voice-seven-tools`) uses
 
 - From the sources, the trial's `shared.py` puts `service/` on Python's path. Its `setup.sh` copies the files it needs from both folders into one.
 - voice-kit installs `service/` without the tests.
-- `serve.py`, `kit_helpers.py` and `one_profile.py` are for the service on its own, and the trial doesn't use them. The trial has its own front, its page to choose a
+- `serve.py`, `kit_helpers.py`, `one_profile.py` and the `v1_*.py` files are for the service on its own. The trial has its own front, its page to choose a
   mode, its way to start Dory, and its record of conversations. The service has none of these.
 
 So a fix in `service/` reaches both: run the tests of both, then `setup.sh` for the trial and `voice-kit update` for the service. If the trial
@@ -52,6 +52,11 @@ commands in SETUP.md for a made-up user.
 
 The service's tests need the packages in `locks/front.txt`. A few also need an environment of `locks/ears.txt` or `locks/speech.txt`, and are
 skipped without it. `test_plain_mode.py` holds whole conversations, and `test_talking.py` tries when a turn begins and ends.
+
+For the v1 connection check, use the shared contract and checker from Build at
+`4b7238f94ba694c02c2b6a8649ee9104e2700fca`. Export its `voice-service/` directory to a scratch folder, then run
+`VOICE_CHECK_PACKAGE=/path/to/voice-service python -B -m unittest -v test_v1_checker` from `service/`.
+The test verifies the pinned manifest and connects the checker to the kit's actual listener with scripted recognition, Dory replies and synthesis.
 
 ## Changing a package
 

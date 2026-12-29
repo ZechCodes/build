@@ -2,7 +2,7 @@
 import asyncio, json, os, struct
 from pathlib import Path
 
-from ears import KINDS, NAMES
+from ears import FLUSH, KINDS, NAMES
 
 HERE = Path(__file__).resolve().parent
 SANDBOX, JAIL = HERE / "sandbox.sh", HERE / "jail.sh"
@@ -27,6 +27,7 @@ class Helpers:
         """`state`: the folder where the program keeps its settings."""
         self.note, self.programs, self.reading = note, [], []
         self.conversation, self.listener = 0, None
+        self.flushed = None
         self.sent = self.heard = 0  # Samples of this conversation: given to Parakeet, and listened to by it.
         self.kind, self.names = chosen_ears(state), []
 
@@ -64,10 +65,11 @@ class Helpers:
         finally:
             if not ready.done(): ready.set_exception(RuntimeError("Parakeet ended"))
 
-    def on_line(self, n, until, words=None, end=False, took=0, since=None, scores=()):
+    def on_line(self, n, until, words=None, end=False, took=0, since=None, scores=(), flushed=False):
         self.heard = until
         if since is not None: self.since = since
         if words is not None and self.listener: self.listener(words, end, scores)
+        if flushed and self.flushed and not self.flushed.done(): self.flushed.set_result(None)
 
     @property
     def behind(self):
@@ -91,12 +93,21 @@ class Helpers:
     def start_again(self):
         """Parakeet drops the sound that it hasn't listened to."""
         self.conversation += 1
+        if self.flushed and not self.flushed.done(): self.flushed.cancel()
         self.sent = self.heard = self.since = 0
         self.ears.stdin.write(struct.pack("<I", 0))
 
     def hear(self, sound):
         self.sent += len(sound) // 2
         self.ears.stdin.write(struct.pack("<I", len(sound)) + sound)
+
+    async def flush(self):
+        self.flushed = asyncio.get_running_loop().create_future()
+        self.ears.stdin.write(struct.pack("<I", FLUSH))
+        try:
+            await asyncio.wait_for(self.flushed, 5)
+        finally:
+            self.flushed = None
 
     def favour(self, names):
         """Names that the user is likely to say. They count until others are given, also in later conversations."""

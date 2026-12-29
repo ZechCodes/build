@@ -9,7 +9,7 @@ MARGIN = .08
 LEAST = .16     # Seconds in hand before a reply begins. On a busy computer the speech model is that late now and then.
 
 
-async def whole(pieces):
+async def whole(pieces, *, pad=True):
     """The same sound in whole blocks, with silence after the last. The bridge plays one block every 40 ms, so a short one leaves a gap."""
     size, most, rest = BLOCK * 2, PIECE * 2, b""
     async for piece in pieces:
@@ -18,7 +18,7 @@ async def whole(pieces):
             some = min(most, len(rest) // size * size)
             yield rest[:some]
             rest = rest[some:]
-    if rest: yield rest.ljust(size, b"\0")
+    if rest: yield rest.ljust(size, b"\0") if pad else rest
 
 
 class Making:

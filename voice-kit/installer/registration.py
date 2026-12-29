@@ -18,7 +18,7 @@ def file(place, bridge=None): return (bridge or place.bridge) / "voice.d" / f"{p
 
 
 def name_of(version): return versions.about(version)["name"]
-def content(version): return {"version": 1, "name": name_of(version), "adapter": "edgeinstant", **versions.where(version)}
+def content(version): return {"version": 1, "name": name_of(version), "adapter": versions.adapter(version), **versions.where(version)}
 
 
 # The folder
@@ -84,6 +84,14 @@ def of_older_bridge(path, at):
 def shared(path): return Trouble(f"The service in {path} has the same address. Choose another one for this service, or delete that file if you don't use it.", REGISTER)
 
 
+def check_legacy(bridge, *addresses):
+    """An enabled voice.json always expects EdgeInstant at its address."""
+    for root in {one.resolve() for one in (bridge, *BRIDGES.values())}:
+        legacy = root / "voice.json"
+        if any(of_older_bridge(legacy, at) for at in addresses):
+            raise Trouble(f"The legacy service in {legacy} uses this listener. Install Build v1 under a separate service ID and address.", REGISTER)
+
+
 # The file
 def parsed(path):
     """What a plain file holds. None if it is anything else, or says something twice."""
@@ -102,11 +110,19 @@ def as_text(about): return json.dumps(about, sort_keys=True)   # For Python alon
 
 def leads_to(place, *made):
     """Is it as we made it for one of these? The user may have changed the name."""
-    found = parsed(file(place))
+    return matches(parsed(file(place)), made)
+
+
+def matches(found, made):
     return bool(found) and "name" in found and any(as_text({**found, "name": ""}) == as_text({**content(one), "name": ""}) for one in made)
 
 
 def is_ours(place): return leads_to(place, *place.whole())
+
+
+def managed_adapter(place):
+    entry = parsed(file(place))
+    return entry["adapter"] if matches(entry, place.whole()) else None
 
 
 def is_free(place):
@@ -171,6 +187,7 @@ def check_put(place, version, name=None):
     check_folder(place.bridge)
     if not is_free(place): raise Trouble(f"{file(place)} isn't as voice-kit made it, so it stays as it is.", REGISTER)
     check_address(place, place.bridge, versions.where(version))
+    if versions.adapter(version) == "build": check_legacy(place.bridge, versions.where(version))
     if not is_right(place, version, name): check_room(place, place.bridge)
 
 

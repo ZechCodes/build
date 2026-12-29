@@ -140,6 +140,9 @@ class Installed(Server):
         if path in self.fails: return self.fails[path], ""
         if path == "/rest": return (409, "") if self.talking else (200, "")
         broken = "broken" in self.kit
+        if path == "/readyz" and versions.adapter(self.version()) == "build":
+            if broken or self.talking: return 503, {"state": "busy" if self.talking else "starting"}
+            return 200, {"versions": [1], "features": ["tools", "context", "announcements"]}
         return 200, {"service": self.name, "ready": not (broken or self.talking), "talking": self.talking, "waits_for": "helpers" if broken else None, "own_profile": False}
 
 

@@ -1,6 +1,6 @@
 # Where each file came from
 
-All of it was written for Build by its owner, with Claude. None of it is anybody else's code, and no model, sound or recording is among it.
+The kit's code and documentation were written for Build. The table credits the shared sources used by the kit.
 The packages in `locks/` are only named there; each has its own licence, and `uv` downloads them from where they are published.
 
 "Moved" means from Build's own `scripts/voice-seven-tools` at commit `78a280619`, where the file has the same name. Its history up to there
@@ -46,7 +46,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/dory_words.py` | moved, then changed |
 | `service/ears.py` | moved, then changed |
 | `service/echo.py` | moved, then changed |
-| `service/gaps.py` | moved, unchanged |
+| `service/gaps.py` | moved, then changed |
 | `service/hearing.py` | moved, then changed |
 | `service/helpers.py` | moved, then changed |
 | `service/jail.sh` | split out of `sandbox.sh` |
@@ -94,7 +94,13 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_serve.py` | written for this folder |
 | `service/test_taken.py` | written for this folder |
 | `service/test_talking.py` | written for this folder |
+| `service/test_v1.py` | written for this folder |
+| `service/test_v1_checker.py` | written for this folder, using the pinned Build checker and its shared vectors |
 | `service/test_voice.py` | moved, then changed |
+| `service/v1_audio.py` | written for this folder using the kit's recognition and playback code |
+| `service/v1_plain.py` | written for this folder using the kit's Plain profile and streamed Dory calls |
+| `service/v1_session.py` | written for this folder from the shared Build voice service v1 contract |
+| `service/v1_wire.py` | written for this folder from the shared Build voice service v1 contract |
 | `service/voice.py` | moved, then changed |
 | `service/wording.py` | split out of `needle_words.py` |
 | `test_careful.py` | written for this folder |

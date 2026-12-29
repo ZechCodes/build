@@ -99,7 +99,8 @@ def runs(place):
     if not now: raise Trouble(f"The service doesn't run. Start it with: systemctl --user start {place.unit_name}", WRONG)
     if now["waits_for"]: raise Trouble(f"The service isn't ready: {running.STILL[now['waits_for']]}.", WRONG)
     if versions.settings(version)["profile"] and not now["own_profile"]: raise Trouble("Your own prompt can't be used, so the last good one is, or the one that comes with the service.", PROFILE)
-    return "somebody is talking with it" if now["talking"] else None
+    if now["talking"]: return "somebody is talking with it"
+    running.check_protocol(version)
 
 
 def hearing(place):
@@ -128,6 +129,7 @@ class New:
     place: Place
     bridge: Path
     at: dict | None   # Its address, if the settings can be read.
+    adapter: str | None = None
 
 
 def free(place):
@@ -139,6 +141,11 @@ def free(place):
 
 def address(new):
     if new.at: running.check_address(new.place, new.at)
+
+
+def registration_for(new):
+    registration.check_new(new.place, new.bridge, new.at)
+    if new.at and new.adapter == "build": registration.check_legacy(new.bridge, new.at)
 
 
 def apart(place, config, wanted):
@@ -156,7 +163,7 @@ BEFORE = (("Computer", computer), ("Sandbox", sandbox))
 FILES = (("Nemotron's file", nemotron), ("Pocket's files", speech), ("Prompt", profile))
 CHAT = ("Chat server", lambda settings: chat.check(settings))
 MEMORY_CHECK = ("Memory", memory)
-NEW = (("Name", lambda new: free(new.place)), ("Address", address), ("Build", lambda new: registration.check_new(new.place, new.bridge, new.at)))
+NEW = (("Name", lambda new: free(new.place)), ("Address", address), ("Build", registration_for))
 AFTER = (("Installed service", installed), ("Running service", runs), ("Hearing", hearing), ("Build", registration.check))
 
 

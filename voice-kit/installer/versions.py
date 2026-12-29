@@ -27,7 +27,8 @@ def make(place, packages, wanted):
     (version / "nemotron.nemo").symlink_to(wanted.speech.resolve())
     (version / "speech-model").symlink_to(wanted.voice_folder.resolve())
     (version / "settings.json").write_text(json.dumps(
-        {"service": place.id, "at": at(place, wanted), "chat": wanted.chat, "voice": wanted.voice, "profile": wanted.profile and str(wanted.profile)}))
+        {"service": place.id, "at": at(place, wanted), "chat": wanted.chat, "voice": wanted.voice,
+         "profile": wanted.profile and str(wanted.profile), "adapter": wanted.adapter or "edgeinstant"}))
     (version / "about.json").write_text(json.dumps({"kit": (SOURCE / "VERSION").read_text().strip(), "name": wanted.name}))
     # The last: a version without it was cut off.
     (version / "unit").write_text(unit.text(place, version, wanted))
@@ -44,3 +45,6 @@ def settings(version): return json.loads((version / "settings.json").read_text()
 
 
 def where(version): return settings(version)["at"]
+
+
+def adapter(version): return settings(version).get("adapter", "edgeinstant")

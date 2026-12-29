@@ -1,5 +1,5 @@
 """Install, update, go back, remove and doctor, from the command to the files. Only the programs that they call are stand-ins."""
-import fcntl, json, os, shutil, unittest
+import fcntl, json, os, shutil, socket, unittest
 from unittest import mock
 
 from installer_stand_ins import SETTINGS, OneComputer
@@ -63,6 +63,14 @@ class Install(OneComputer):
         self.works("install", "desk")
         self.assertFalse((self.folder / "parts/half").exists())
 
+    def test_resuming_an_install_cannot_change_its_registered_adapter(self):
+        self.works("install", "desk")
+        entry = self.entry.read_bytes()
+        (self.folder / "current").unlink()
+        self.settings.write_text(self.settings.read_text() + '\n[service]\nadapter = "build"\n')
+        self.fails("finish the interrupted install", "install", "desk")
+        self.assertEqual(self.entry.read_bytes(), entry)
+
     def test_what_isnt_ours_stays(self):
         for what, path, why in (("a folder", self.folder / "mine", "didn't make it"), ("a unit", self.unit, "There is another build-voice-desk.service"), ("a service in Build", self.entry, "already has another")):
             with self.subTest(what):
@@ -118,6 +126,66 @@ class Later(OneComputer):
     def numbers(self): return sorted(one.name for one in (self.folder / "versions").iterdir())
 
     # Update and back
+    def test_adapter_changes_only_with_explicit_migration_and_rolls_back(self):
+        original = self.entry.read_bytes()
+        installed = self.folder / "current/settings.json"
+        old_settings = json.loads(installed.read_text())
+        old_settings.pop("adapter", None)
+        installed.write_text(json.dumps(old_settings))
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        self.settings.write_text(self.settings.read_text() + f'\n[service]\nadapter = "build"\nport = {port}\n')
+        self.fails("--migrate-adapter", "update", "desk")
+        self.assertEqual(self.entry.read_bytes(), original)
+        self.works("update", "desk", "--migrate-adapter")
+        new = json.loads(self.entry.read_text())
+        self.assertEqual((new["adapter"], new["port"], self.service.at), ("build", port, {"port": port}))
+        self.works("doctor", "desk")
+        self.service.fails["/readyz"] = 404
+        self.fails("did not report Build voice service v1", "doctor", "desk")
+        self.service.fails.clear()
+        self.works("back", "desk")
+        self.assertEqual(self.entry.read_bytes(), original)
+        self.assertEqual(self.service.at, {"socket": json.loads(original)["socket"]})
+
+    def test_adapter_migration_leaves_legacy_listener_intact(self):
+        original = self.entry.read_bytes()
+        legacy = self.bridge / "voice.json"
+        legacy.write_text(json.dumps({"enabled": True, "socket": json.loads(original)["socket"]}))
+        before = legacy.read_bytes()
+        self.works("update", "desk")
+        self.assertEqual(self.entry.read_bytes(), original)
+        self.assertEqual(legacy.read_bytes(), before)
+        self.settings.write_text(self.settings.read_text() + '\n[service]\nadapter = "build"\n')
+        with mock.patch.object(running, "rest", side_effect=AssertionError("legacy listener was put to rest")):
+            self.fails("voice.json", "update", "desk", "--migrate-adapter")
+        self.assertEqual(self.entry.read_bytes(), original)
+        self.assertEqual(legacy.read_bytes(), before)
+
+    def test_ordinary_update_preserves_the_registered_adapter_after_a_cut_off_migration(self):
+        settings = self.settings.read_text()
+        self.settings.write_text(settings + '\n[service]\nadapter = "build"\n')
+        self.works("update", "desk", "--migrate-adapter")
+        entry = self.entry.read_bytes()
+        earlier = (self.folder / "previous").resolve()
+        current = self.folder / "current"
+        current.unlink()
+        current.symlink_to(earlier)
+        self.settings.write_text(settings)
+        self.fails("--migrate-adapter", "update", "desk")
+        self.assertEqual(self.entry.read_bytes(), entry)
+
+    def test_ordinary_update_inherits_build_on_an_installed_v1_service(self):
+        settings = self.settings.read_text()
+        self.settings.write_text(settings + '\n[service]\nadapter = "build"\n')
+        self.works("update", "desk", "--migrate-adapter")
+        original = self.entry.read_bytes()
+        self.settings.write_text(settings)
+        self.works("update", "desk")
+        self.assertEqual(self.entry.read_bytes(), original)
+        self.works("doctor", "desk")
+
     def test_update_back_and_back_again(self):
         self.kit("1.1")
         self.works("update", "desk")

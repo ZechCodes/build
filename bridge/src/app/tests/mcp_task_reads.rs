@@ -40,8 +40,13 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::configured(std::convert::identity)
+    }
+
+    fn configured(configure: impl FnOnce(AppState) -> AppState) -> Self {
         let root = tempfile::tempdir().unwrap();
-        let (repo, mut app, project) = super::tracker::tracked(root.path());
+        let (repo, app, project) = super::tracker::tracked(root.path());
+        let mut app = configure(app);
         let (owner, agent) = super::project_agent::project_agent(&mut app, &project);
         let workspace = super::project_agent::workspace(&mut app, &project, "read-lane");
         let task = super::tracker::filed(&mut app, &project, &format!("Read @agent:{agent}"));

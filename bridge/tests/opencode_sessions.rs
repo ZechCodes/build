@@ -5,8 +5,9 @@
 mod project_bridge;
 
 use axum::{
-    extract::State,
+    extract::{Request, State},
     http::{header, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -25,6 +26,8 @@ const REVIEWER_PROMPT: &str = "Answer the fixture using the supplied Build conve
 const EXECUTE: &str = r#"return await tools.build.post_thread_message({status:"Working",body:"OpenCode fixture replied through MCP."})"#;
 const CHILD: &str = "BUILD_TEST_OPENCODE_SESSIONS_CHILD";
 const ROOT_PREFIX: &str = "oc-sessions-";
+const UNAVAILABLE: &str =
+    "OpenCode is unavailable on this device. Check the dev bridge's native OpenCode configuration.";
 
 #[test]
 #[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
@@ -108,18 +111,95 @@ fn isolated_picker_discovers_the_native_catalog() {
     run_in_clean_home("picker");
 }
 
-fn picker_fixture(root: std::path::PathBuf, binary: std::path::PathBuf) {
+#[test]
+#[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
+fn dev_offer_launches_without_private_route_flags() {
+    run_in_clean_home("dev-offer");
+}
+
+fn dev_offer_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
+    let bin = root.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let wrapper = bin.join("opencode");
+    let marker = root.join("wrapper-ran");
+    std::fs::write(&wrapper, "#!/bin/sh\ntouch \"$HOME/wrapper-ran\"\nexit 1\n").unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::env::set_var(
+        "PATH",
+        std::env::join_paths([bin.as_path(), "/usr/bin".as_ref(), "/bin".as_ref()]).unwrap(),
+    );
+
+    // First prove that the dev opt-in can discover, create and run the real
+    // carrier, including a restart with a saved OpenCode default.
+    let (owner, agent, provider) = picker_fixture(root.clone(), bridge_exe.clone());
+    assert!(!marker.exists());
+    let prior_requests = provider.requests.load(Ordering::SeqCst);
+
+    for rejected in [
+        Some(wrapper.as_path()),
+        Some(std::path::Path::new("/usr/bin/true")),
+        None,
+    ] {
+        match rejected {
+            Some(path) => std::env::set_var("BRIDGE_OPENCODE_BIN", path),
+            None => std::env::remove_var("BRIDGE_OPENCODE_BIN"),
+        }
+        let bridge = Bridge::boot_native(&root, bridge_exe.clone());
+        assert!(!advertises_picker(&bridge));
+        let reply = bridge.ok("models.list", json!({"include_dynamic":true}));
+        assert_eq!(reply["dynamic_harnesses"], json!([]));
+        assert!(reply.get("dynamic_harnesses_with_completeness").is_none());
+        assert_eq!(
+            bridge.ok("settings.get", json!({}))["default_harness"],
+            "opencode"
+        );
+        let saved = bridge.ok("settings.set", json!({"watch_agent_filed_tasks":false}));
+        assert_eq!(saved["default_harness"], "opencode");
+        if rejected.is_none() {
+            assert_disabled_default_can_change(&bridge, &owner, &agent);
+        }
+        bridge.shutdown();
+        assert!(!marker.exists());
+        assert_eq!(provider.requests.load(Ordering::SeqCst), prior_requests);
+    }
+    eprintln!("dev offer disabled: {UNAVAILABLE} (0 provider requests)");
+}
+
+fn assert_disabled_default_can_change(bridge: &Bridge, owner: &str, agent: &str) {
+    let settings = bridge.ok("settings.set", json!({"default_harness":"claude_adk"}));
+    assert_eq!(settings["default_harness"], "claude_adk");
+    let roster = bridge.roster(owner, true);
+    assert_eq!(roster["agents"][0]["id"], agent);
+    assert_eq!(roster["agents"][0]["provider"], "opencode");
+    assert_eq!(roster["agents"][0]["model"], "");
+    bridge.ok("thread.post", json!({
+        "entity_id":owner,"agent_id":agent,"operation_id":"op-opencode-disabled","body":"Fixture after disablement"
+    }));
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let roster = bridge.roster(owner, true);
+        let saved = &roster["agents"][0];
+        if !saved["start_error"].is_null() {
+            assert_eq!(saved["start_error"], UNAVAILABLE);
+            assert_eq!(saved["provider"], "opencode");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "disabled OpenCode did not report a start refusal"
+        );
+        std::thread::sleep(Duration::from_millis(75));
+    }
+}
+
+fn picker_fixture(
+    root: std::path::PathBuf,
+    binary: std::path::PathBuf,
+) -> (String, String, Provider) {
     let provider = Provider::start();
     let repo = init_repo(&root);
     configure(&root, &provider.address, true);
-    let prod =
-        Bridge::boot_native_for_channel(&root, binary.clone(), build_bridge::config::Channel::Prod);
-    assert!(!advertises_picker(&prod));
-    assert_eq!(
-        prod.ok("models.list", json!({"include_dynamic":true}))["dynamic_harnesses"],
-        json!([])
-    );
-    prod.shutdown();
+    assert_prod_offer_withheld(&root, binary.clone());
 
     let bridge = Bridge::boot_native(&root, binary.clone());
     assert!(advertises_picker(&bridge));
@@ -132,8 +212,6 @@ fn picker_fixture(root: std::path::PathBuf, binary: std::path::PathBuf) {
     let fast = offered_model(&offer, "fixture/fast").unwrap();
     assert!(fast["efforts"].as_array().unwrap().contains(&json!("low")));
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
-    provider.slow.add_permits(8);
-    wait_for_offer(&bridge, "ollama/slow:fixture");
     test_project_default_and_variant(&bridge, &repo, &provider);
     eprintln!("picker: save OpenCode as the device fallback");
     let settings = bridge.ok("settings.set", json!({"default_harness":"opencode"}));
@@ -147,6 +225,7 @@ fn picker_fixture(root: std::path::PathBuf, binary: std::path::PathBuf) {
         bridge.ok("settings.get", json!({}))["default_harness"],
         "opencode"
     );
+    wait_for_offer(&bridge, "fixture/fast");
     assert_default_catalog(&bridge);
     let other = root.join("other");
     std::fs::create_dir(&other).unwrap();
@@ -160,15 +239,25 @@ fn picker_fixture(root: std::path::PathBuf, binary: std::path::PathBuf) {
     let agent = &roster["agents"][0];
     assert_eq!(agent["provider"], "opencode");
     assert_eq!(agent["model"], "");
-    let id = agent["id"].as_str().unwrap();
-    begin_chat(&bridge, &owner, id, "op-opencode-device-fallback");
-    let digest = wait_for_idle(&bridge, &owner, id, "");
+    let id = agent["id"].as_str().unwrap().to_string();
+    begin_chat(&bridge, &owner, &id, "op-opencode-device-fallback");
+    let digest = wait_for_idle(&bridge, &owner, &id, "");
     assert_eq!(digest["active_model"], "fixture/z-default");
     assert_eq!(
         provider.models.lock().unwrap().last(),
         Some(&("z-default".to_owned(), None))
     );
     bridge.shutdown();
+    (owner, id, provider)
+}
+
+fn assert_prod_offer_withheld(root: &std::path::Path, binary: std::path::PathBuf) {
+    let prod = Bridge::boot_native_for_channel(root, binary, build_bridge::config::Channel::Prod);
+    assert!(!advertises_picker(&prod));
+    let catalog = prod.ok("models.list", json!({"include_dynamic":true}));
+    assert_eq!(catalog["dynamic_harnesses"], json!([]));
+    assert!(catalog.get("dynamic_harnesses_with_completeness").is_none());
+    prod.shutdown();
 }
 
 fn assert_default_catalog(bridge: &Bridge) {
@@ -199,6 +288,13 @@ fn wait_for_offer(bridge: &Bridge, model: &str) -> Value {
         assert_eq!(reply["dynamic_harnesses"], json!([]));
         let offer = &reply["dynamic_harnesses_with_completeness"][0];
         if offered_model(offer, model).is_some() {
+            assert_eq!(
+                reply["dynamic_harnesses_with_completeness"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                1
+            );
             assert_eq!(offer["id"], "opencode");
             assert_eq!(offer["discovery"]["state"], "ready");
             assert_eq!(offer["complete"], false);
@@ -262,13 +358,23 @@ fn test_project_default_and_variant(bridge: &Bridge, repo: &std::path::Path, pro
         let digest = wait_for_idle(bridge, owner, id, variant.unwrap_or_default());
         assert_eq!(digest["model"], saved.unwrap_or_default());
         assert_eq!(digest["active_model"], format!("fixture/{active}"));
-        let observed = provider.models.lock().unwrap();
-        assert_eq!(observed.len(), turn + 1, "{observed:?}");
-        assert_eq!(
-            observed[turn],
-            (active.to_owned(), variant.map(str::to_owned))
-        );
+        assert_provider_choice(provider, turn, active, variant);
+        if turn == 1 {
+            let offer = wait_for_offer(bridge, "fixture/fast");
+            assert!(offered_model(&offer, "ollama/slow:fixture").is_none());
+            provider.slow.add_permits(8);
+            wait_for_offer(bridge, "ollama/slow:fixture");
+        }
     }
+}
+
+fn assert_provider_choice(provider: &Provider, turn: usize, active: &str, variant: Option<&str>) {
+    let observed = provider.models.lock().unwrap();
+    assert_eq!(observed.len(), turn + 1, "{observed:?}");
+    assert_eq!(
+        observed[turn],
+        (active.to_owned(), variant.map(str::to_owned))
+    );
 }
 
 fn advertises_picker(bridge: &Bridge) -> bool {
@@ -289,7 +395,10 @@ fn opencode_sessions_child() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| env!("CARGO_BIN_EXE_build-bridge").into());
     match scenario.as_str() {
-        "picker" => picker_fixture(root, binary),
+        "picker" => {
+            picker_fixture(root, binary);
+        }
+        "dev-offer" => dev_offer_fixture(root, binary),
         "session-only" => session_fixture(root, binary),
         _ => panic!("unknown isolated OpenCode fixture scenario"),
     }
@@ -346,9 +455,14 @@ fn run_in_clean_home(scenario: &str) {
         .env("OPENCODE_TEST_HOME", &home)
         .env(CHILD, scenario)
         .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
-        .env("OPENCODE_DISABLE_FILEWATCHER", "1")
-        .env("BUILD_TEST_ENABLE_OPENCODE", "1")
-        .env("BUILD_TEST_OPENCODE", native);
+        .env("OPENCODE_DISABLE_FILEWATCHER", "1");
+    if scenario == "dev-offer" {
+        command.env("BRIDGE_OPENCODE_BIN", native);
+    } else {
+        command
+            .env("BUILD_TEST_ENABLE_OPENCODE", "1")
+            .env("BUILD_TEST_OPENCODE", native);
+    }
     if scenario == "picker" {
         command.env("BUILD_TEST_ENABLE_OPENCODE_PICKER", "1");
     }
@@ -489,6 +603,7 @@ fn wait_for(bridge: &Bridge, owner: &str, agent: &str, done: impl Fn(&Value) -> 
 struct Provider {
     address: String,
     calls: Arc<AtomicUsize>,
+    requests: Arc<AtomicUsize>,
     models: ModelRequests,
     slow: Arc<Semaphore>,
     _runtime: tokio::runtime::Runtime,
@@ -515,12 +630,17 @@ impl Provider {
             .unwrap();
         let address = format!("http://{}", socket.local_addr().unwrap());
         let calls = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(AtomicUsize::new(0));
         let models = Arc::new(Mutex::new(Vec::new()));
         let slow = Arc::new(Semaphore::new(0));
         let server = Router::new()
             .route("/v1/chat/completions", post(chat))
             .route("/api/tags", get(slow_tags))
             .route("/api/show", post(slow_show))
+            .layer(middleware::from_fn_with_state(
+                requests.clone(),
+                count_request,
+            ))
             .with_state(ProviderState {
                 calls: calls.clone(),
                 models: models.clone(),
@@ -530,11 +650,21 @@ impl Provider {
         Self {
             address,
             calls,
+            requests,
             models,
             slow,
             _runtime: runtime,
         }
     }
+}
+
+async fn count_request(
+    State(requests): State<Arc<AtomicUsize>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    requests.fetch_add(1, Ordering::SeqCst);
+    next.run(request).await
 }
 
 async fn slow_tags(State(state): State<ProviderState>) -> Json<Value> {

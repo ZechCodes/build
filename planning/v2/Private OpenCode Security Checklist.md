@@ -53,6 +53,24 @@ cargo test --test opencode_sessions -- --ignored --nocapture
 
 **Total 100/100 for the isolated picker.**
 
+## Linux dev enablement (#2065)
+
+| Control | Score | Evidence |
+|---|---:|---|
+| The dev bridge opts in with `BRIDGE_OPENCODE_BIN` pointing to an absolute native executable. Discovery and sessions use the same resolved file. The isolated version probe inherits no Build or provider environment. The stable minimum version is 2.6.7, and native servers verify their reported version and required API. | 25/25 | `dev_offer_launches_without_private_route_flags` and `stable_version_gate_starts_at_the_verified_release`. |
+| A wrapper on PATH is never invoked. Script paths, missing configuration, unsupported versions and the production channel withhold the offer. | 25/25 | The marker and negative-startup cases in `dev_offer_launches_without_private_route_flags`. |
+| The opted-in RPC, HTTPS and MCP projections preserve completeness. Opted-in clients that only read the legacy array cannot see the partial OpenCode offer. Legacy requests keep their usual response. A ready partial listing keeps saved choices unresolved until they appear. Roles use confirmed models. | 25/25 | `mounted_models_resource_honors_only_the_explicit_dynamic_catalog_accept_value`, `mcp_roles_follow_confirmed_open_code_models_on_refresh`, `modelCatalogAuthority.test.js` and the native dev fixture. |
+| `buildctl` validates the dev device setting before stopping the bridge. Deploying the same SHA after removing the file rewrites the service environment. After restart, the app withdraws the capability and picker choices. Existing OpenCode agents keep their identity and refuse delivery while unavailable. | 25/25 | The buildctl same-SHA deploy fixture, `dev_offer_launches_without_private_route_flags`, `adapterGreeting.test.js` and `browser/dynamicHarnessSurfaces.test.js`. |
+
+**Total 100/100 for dev enablement.**
+
+Build Bot owns the dev rollout. Set `binary` in the dev environment's
+`opencode.toml` to the absolute native executable path, then verify the greeting, the
+completeness-aware offer and a short prompt with the harness lead. Use the
+existing dev sign-in. Stop the turn and verify resume. If the offer needs to
+be disabled, move `opencode.toml` aside and redeploy the same dev SHA with
+`buildctl`.
+
 For the Rust fixture, set `BUILD_TEST_OPENCODE` to the native OpenCode 2.6.7
 ELF executable. The fixture re-execs itself with a temporary home, scratch
 configuration and the explicit test flags. Build with the documented Cargo

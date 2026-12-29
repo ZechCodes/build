@@ -253,7 +253,7 @@ pub struct Readings {
     entries: Mutex<HashMap<&'static str, Entry>>,
     catalog: ArcSwap<Vec<crate::models::ProviderCatalog>>,
     dynamic_catalog: ArcSwap<DynamicCatalog>,
-    private_opencode_picker: bool,
+    opencode: Option<super::opencode_harness::OpenCodeHarness>,
     ttl: Duration,
     schedule: Option<Scheduler>,
     now: Clock,
@@ -318,7 +318,7 @@ impl Readings {
             entries: Mutex::new(HashMap::new()),
             catalog: ArcSwap::from_pointee(catalog::initial()),
             dynamic_catalog: ArcSwap::from_pointee(DynamicCatalog::default()),
-            private_opencode_picker: false,
+            opencode: None,
             ttl,
             schedule,
             now,
@@ -466,8 +466,29 @@ impl Readings {
         self.dynamic_catalog.load_full()
     }
 
-    pub(crate) fn private_opencode_picker(&self) -> bool {
-        self.private_opencode_picker
+    pub(crate) fn opencode_picker(&self) -> bool {
+        self.opencode
+            .as_ref()
+            .is_some_and(|harness| harness.picker_enabled())
+    }
+
+    pub(crate) fn session_harness(&self, provider: AgentProvider) -> &dyn Harness {
+        if provider == AgentProvider::OpenCode {
+            if let Some(harness) = &self.opencode {
+                return harness;
+            }
+        }
+        harness_for(provider)
+    }
+
+    pub(crate) fn admit_choice(&self, choice: &ModelChoice) -> Result<(), String> {
+        if choice.provider == AgentProvider::OpenCode {
+            self.opencode
+                .as_ref()
+                .unwrap_or(&super::opencode_harness::OpenCodeHarness::DISABLED)
+                .admit(choice)?;
+        }
+        Ok(())
     }
 
     /// Publish a complete observation for one harness. Reads and validations
@@ -732,12 +753,15 @@ pub fn readings() -> &'static Arc<Readings> {
 
 pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {
     #[cfg(target_os = "linux")]
-    if let Some(home) = super::opencode_harness::picker_home(context) {
+    if let Some(harness) = super::opencode_harness::OpenCodeHarness::configured(context) {
+        let discovery = harness
+            .discovery()
+            .map(|(binary, home)| (binary.to_owned(), home.to_owned()));
         let mut readings = Readings::background();
-        Arc::get_mut(&mut readings)
-            .expect("new catalog")
-            .private_opencode_picker = true;
-        super::opencode::picker::start(&readings, home, context.bridge_exe.clone());
+        Arc::get_mut(&mut readings).expect("new catalog").opencode = Some(harness);
+        if let Some((binary, home)) = discovery {
+            super::opencode::picker::start(&readings, binary, home, context.bridge_exe.clone());
+        }
         return readings;
     }
     let _ = context;
@@ -769,6 +793,7 @@ pub fn model_offer_from(readings: &Arc<Readings>, provider: AgentProvider) -> Mo
 /// asked again before it is: this waits on the CLI, so it is for the spawn
 /// path alone, which runs off every RPC.
 pub fn refuse_unrunnable(readings: &Arc<Readings>, choice: &ModelChoice) -> Result<(), String> {
+    readings.admit_choice(choice)?;
     let harness = harness_for(choice.provider);
     let held = readings.reading(harness.binary(), harness.cli_probe());
     if refusal(harness, choice, held.as_deref()).is_none() {
@@ -783,6 +808,9 @@ pub fn refuse_unrunnable(readings: &Arc<Readings>, choice: &ModelChoice) -> Resu
 /// [`REFUSAL_FRESHNESS`] refuses; an older one leaves the verdict to the
 /// spawn, which asks again first.
 pub fn held_refusal(readings: &Arc<Readings>, choice: &ModelChoice) -> Option<String> {
+    if let Err(reason) = readings.admit_choice(choice) {
+        return Some(reason);
+    }
     let harness = harness_for(choice.provider);
     let (reading, read_at) = readings.held_with_age(harness.binary(), harness.cli_probe());
     if read_at.is_none_or(|age| age >= REFUSAL_FRESHNESS) {

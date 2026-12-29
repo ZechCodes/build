@@ -1,5 +1,20 @@
 use super::{catalog, startup_address, Error};
 use crate::harness::dynamic_catalog::{Auth, Discovery, SelectionError};
+
+#[test]
+fn stable_version_gate_starts_at_the_verified_release() {
+    for (version, supported) in [
+        ("0.0.0-dev.1628", false),
+        ("2.6.6", false),
+        ("2.6.7", true),
+        ("2.7.0-rc.1", false),
+        ("2.7.0", true),
+        ("3.0.0", false),
+    ] {
+        let version = semver::Version::parse(version).unwrap();
+        assert_eq!(super::supports_version(&version), supported, "{version}");
+    }
+}
 use serde_json::json;
 use std::net::SocketAddrV4;
 

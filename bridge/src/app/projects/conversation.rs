@@ -224,17 +224,21 @@ impl AppState {
     /// Saying nothing is no longer "the default harness": it is this device's
     /// project-agent choice, which is where the question belongs now.
     fn asked_project_agent_choice(&self, params: &Value) -> Result<ModelChoice, String> {
-        if has_agent_choice(params) {
-            return model_choice_from(params, self.project_agent_harness());
-        }
-        Ok(self.project_agent_choice())
+        let choice = if has_agent_choice(params) {
+            model_choice_from(params, self.project_agent_harness())?
+        } else {
+            self.project_agent_choice()
+        };
+        self.cli_readings.admit_choice(&choice)?;
+        Ok(choice)
     }
 
     pub(in crate::app) fn validate_creation_project_agent(
         &self,
         params: &Value,
     ) -> Result<(), String> {
-        model_choice_from(params, self.project_agent_harness()).map(|_| ())
+        let choice = model_choice_from(params, self.project_agent_harness())?;
+        self.cli_readings.admit_choice(&choice)
     }
 
     /// The choice a NEW agent on `entity_id` is minted on.

@@ -26,9 +26,10 @@ impl SettingsValues {
     pub(super) fn accepted(app: &AppState, patch: &SettingsPatch) -> Result<Self, String> {
         let default_harness = patch.default_harness.unwrap_or(app.default_harness);
         if patch.default_harness == Some(AgentProvider::OpenCode)
-            && !app.cli_readings.private_opencode_picker()
+            && default_harness != app.default_harness
+            && !app.cli_readings.opencode_picker()
         {
-            return Err("The OpenCode device default requires the private model picker.".into());
+            return Err("OpenCode is unavailable as a device default.".into());
         }
         let agent_modes = patch
             .agent_modes

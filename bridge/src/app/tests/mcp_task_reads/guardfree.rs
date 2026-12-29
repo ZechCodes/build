@@ -372,7 +372,9 @@ async fn mcp_guardfree_update_refusal_precedes_auth_and_app_wait() {
 
 #[tokio::test]
 async fn mcp_harness_catalogue_reports_the_partial_offer() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::configured(|app| {
+        app.with_cli_readings(crate::harness::installed::Readings::inert())
+    });
     let action = BridgeAction::ListHarnesses;
     let before = fixture.reply(fixture.frame(action.clone())).await;
     assert_eq!(before["ok"], true);
@@ -410,6 +412,55 @@ async fn mcp_harness_catalogue_reports_the_partial_offer() {
         answer["result"]["dynamic_harnesses_with_completeness"],
         json!([aware])
     );
+}
+
+#[tokio::test]
+async fn mcp_roles_follow_confirmed_open_code_models_on_refresh() {
+    let fixture = Fixture::configured(|app| {
+        app.with_cli_readings(crate::harness::installed::Readings::inert())
+    });
+    let settings = json!({"role_models":[
+        {"provider":"opencode","model":"slow/model","roles":["reviewer"],"capability":"generalist"},
+        {"provider":"opencode","model":"mock/plain","roles":["reviewer"],"capability":"generalist"}
+    ]});
+    let wire: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/api/v1/models.list.json"
+    ))
+    .unwrap();
+    let mut offer = wire["dynamic_catalog"]["dynamic_harnesses"][0].clone();
+    offer["complete"] = json!(false);
+    let readings = {
+        let mut state = fixture.state.lock().unwrap();
+        state.settings_set(&settings).unwrap();
+        state.cli_readings.clone()
+    };
+    readings.publish_dynamic_offer(serde_json::from_value(offer.clone()).unwrap());
+    let before = fixture
+        .reply(fixture.frame(BridgeAction::ListHarnesses))
+        .await;
+    assert_eq!(
+        before["result"]["roles_in_effect"]["reviewer"]["model"],
+        "mock/plain"
+    );
+    assert!(before["result"].get("dynamic_harnesses").is_none());
+    assert_eq!(
+        before["result"]["dynamic_harnesses_with_completeness"],
+        json!([offer])
+    );
+
+    offer["providers"].as_array_mut().unwrap().push(json!({
+        "id":"slow", "label":"Slow", "availability":"available", "auth":"not_required",
+        "models":[{"id":"slow/model","label":"Slow model","efforts":[]}]
+    }));
+    readings.publish_dynamic_offer(serde_json::from_value(offer).unwrap());
+    let after = fixture
+        .reply(fixture.frame(BridgeAction::ListHarnesses))
+        .await;
+    assert_eq!(
+        after["result"]["roles_in_effect"]["reviewer"]["model"],
+        "slow/model"
+    );
+    assert_eq!(after["result"]["role_models"], settings["role_models"]);
 }
 
 #[test]

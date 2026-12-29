@@ -8,6 +8,7 @@
 use std::sync::Arc;
 
 use super::AppState;
+use crate::harness::dynamic_catalog::{DynamicCatalog, DynamicHarness};
 use crate::harness::harness_for;
 use crate::harness::installed::{model_offer_from, Readings};
 use crate::models::{
@@ -37,6 +38,7 @@ impl AppState {
             self.default_harness,
             &self.role_models,
             &self.cli_readings,
+            &self.cli_readings.dynamic_catalog_snapshot(),
             role,
             capability,
         )
@@ -53,6 +55,9 @@ pub(in crate::app) fn runnable_default_from(
     readings: &Arc<Readings>,
     mut choice: ModelChoice,
 ) -> ModelChoice {
+    if choice.provider == AgentProvider::OpenCode {
+        return choice;
+    }
     if choice.model.as_deref().is_some_and(|model| {
         model_offer_from(readings, choice.provider)
             .refusal(model, harness_for(choice.provider).cli_name())
@@ -86,18 +91,21 @@ pub(in crate::app) fn harness_table_from(
     role_models: &RoleModels,
     readings: &Arc<Readings>,
 ) -> Value {
+    let catalog = readings.dynamic_catalog_snapshot();
     let by_role = crate::models::AgentRole::ALL
         .into_iter()
         .map(|role| {
             let filled =
-                role_model_from(default_harness, role_models, readings, role, None).map(|entry| {
-                    json!({
-                        "provider": entry.provider.unwrap_or(default_harness),
-                        "model": entry.model,
-                        "capability": entry.capability,
-                        "direction": entry.capability.describes(),
-                    })
-                });
+                role_model_from(default_harness, role_models, readings, &catalog, role, None).map(
+                    |entry| {
+                        json!({
+                            "provider": entry.provider.unwrap_or(default_harness),
+                            "model": entry.model,
+                            "capability": entry.capability,
+                            "direction": entry.capability.describes(),
+                        })
+                    },
+                );
             (role.wire_id().to_string(), json!(filled))
         })
         .collect::<serde_json::Map<_, _>>();
@@ -115,9 +123,7 @@ pub(in crate::app) fn harness_table_from(
         // And which model answers each role right now.
         "roles_in_effect": by_role,
     });
-    readings
-        .dynamic_catalog_snapshot()
-        .project(&mut table, false);
+    catalog.project(&mut table, false);
     table
 }
 
@@ -125,11 +131,17 @@ fn role_model_from<'a>(
     default_harness: AgentProvider,
     role_models: &'a RoleModels,
     readings: &Arc<Readings>,
+    catalog: &DynamicCatalog,
     role: AgentRole,
     capability: Option<AgentCapability>,
 ) -> Option<&'a RoleModel> {
     role_models.for_role_where(role, capability, |entry| {
         let provider = entry.provider.unwrap_or(default_harness);
+        if provider == AgentProvider::OpenCode {
+            return catalog
+                .validate_selection(DynamicHarness::OpenCode, &entry.model, None)
+                .is_ok();
+        }
         model_offer_from(readings, provider)
             .refusal(&entry.model, harness_for(provider).cli_name())
             .is_none()

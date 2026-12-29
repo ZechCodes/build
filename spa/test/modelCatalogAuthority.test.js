@@ -92,11 +92,13 @@ it("marks a failed refresh stale and clears the mark when the device recovers", 
 
 it("preserves a saved ID through partial discovery, refresh and a bridge downgrade", async () => {
   const saved = "slow/model";
+  const fast = { id: "fast", models: [{ id: "fast/model", label: "Fast model", efforts: [] }] };
   const partial = { ...offering("claude_adk"), dynamic_harnesses: [], dynamic_harnesses_with_completeness: [
-    { id: "opencode", complete: false, discovery: { state: "ready" }, providers: [] },
+    { id: "opencode", complete: false, discovery: { state: "ready" }, providers: [fast] },
   ] };
   const arrived = { ...partial, dynamic_harnesses_with_completeness: [
     { ...partial.dynamic_harnesses_with_completeness[0], providers: [
+      fast,
       { id: "slow", models: [{ id: saved, label: "Slow model", efforts: ["low"] }] },
     ] },
   ] };
@@ -108,10 +110,11 @@ it("preserves a saved ID through partial discovery, refresh and a bridge downgra
   const openCode = ({ providers }) => providers.find(({ id }) => id === "opencode");
   catalog = createModelCatalog(context);
   const first = openCode(await catalog.modelCatalog());
+  expect(dynamicModelIssue(first, "fast/model")).toBe("");
   expect(dynamicModelIssue(first, saved)).toBe("Model could not be confirmed in this list.");
   const refreshed = openCode(await catalog.refreshModelCatalog());
   expect(dynamicModelIssue(refreshed, saved)).toBe("");
-  expect(refreshed.models[0].id).toBe(saved);
+  expect(refreshed.models.map(({ id }) => id)).toEqual(["fast/model", saved]);
   expect((await readCached(address)).value.dynamic_harnesses_with_completeness).toBeTruthy();
 
   context.adapter = { capabilities: { models: { dynamicCatalog: false } } };

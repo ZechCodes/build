@@ -40,8 +40,8 @@ pub enum AgentProvider {
 
 impl AgentProvider {
     /// The providers offered publicly by the bridge. The legacy catalog and
-    /// compatibility settings enumerate this list; private fixture carriers
-    /// have separate admission.
+    /// compatibility settings enumerate this list. Dynamic harnesses have
+    /// separate device admission and catalog rows.
     pub const ALL: [AgentProvider; 5] = [
         AgentProvider::Claude,
         AgentProvider::Codex,
@@ -66,7 +66,7 @@ impl AgentProvider {
     /// The provider a client named, or `None` if this bridge has no such
     /// harness.
     pub fn from_wire(id: &str) -> Option<AgentProvider> {
-        if id == Self::OpenCode.wire_id() && crate::harness::opencode_harness::internal_route() {
+        if id == Self::OpenCode.wire_id() {
             return Some(Self::OpenCode);
         }
         AgentProvider::ALL
@@ -303,9 +303,7 @@ impl ModelChoice {
             if self.effort.is_some() {
                 return Err("Choose an exact OpenCode provider/model ID for this variant.".into());
             }
-            return self.require_available_harness_default(
-                crate::harness::opencode_harness::picker_requested(),
-            );
+            return Ok(());
         };
         if DynamicModelId::parse(model).is_none() {
             return Err("Choose an exact OpenCode provider/model ID.".into());
@@ -316,13 +314,6 @@ impl ModelChoice {
             .is_some_and(|effort| !short_id(effort))
         {
             return Err("Invalid OpenCode model variant.".into());
-        }
-        Ok(())
-    }
-
-    pub(crate) fn require_available_harness_default(&self, allowed: bool) -> Result<(), String> {
-        if self.provider == AgentProvider::OpenCode && self.model.is_none() && !allowed {
-            return Err("Choose an exact OpenCode provider/model ID.".into());
         }
         Ok(())
     }

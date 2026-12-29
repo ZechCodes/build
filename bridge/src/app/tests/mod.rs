@@ -204,6 +204,7 @@ fn test_build_agent(mcp_socket: impl Into<PathBuf>, state_root: &Path) -> Agent 
     build_agent(
         false,
         HarnessContext::resolved(mcp_socket.into(), state_root.to_path_buf()).unwrap(),
+        crate::harness::installed::Readings::inert(),
     )
 }
 

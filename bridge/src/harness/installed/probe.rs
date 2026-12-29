@@ -77,6 +77,21 @@ fn run_version_flag_within(binary: &str, deadline: std::time::Duration) -> std::
     answer.map_err(|why| child.failure(why))
 }
 
+/// An already verified native OpenCode file, with a bounded, silent version
+/// probe that inherits no provider or Build environment.
+#[cfg(target_os = "linux")]
+pub(crate) fn opencode_version(binary: &str, home: &std::path::Path) -> Option<Version> {
+    let mut command = child::command(binary, &["--version"], false);
+    command
+        .env_clear()
+        .env("HOME", home)
+        .env("OPENCODE_DISABLE_AUTOUPDATE", "1")
+        .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
+        .current_dir(home);
+    let mut child = ProbeChild::spawn(command, PROBE_DEADLINE).ok()?;
+    version_in(&read_version_answer(&mut child).ok()?)
+}
+
 fn read_version_answer(child: &mut ProbeChild) -> std::io::Result<String> {
     let mut lines = Vec::new();
     while let Some(line) = child.next_line()? {

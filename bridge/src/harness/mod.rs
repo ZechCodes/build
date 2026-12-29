@@ -688,7 +688,7 @@ pub fn harness_for(provider: AgentProvider) -> &'static dyn Harness {
         AgentProvider::ClaudeAdk => &adk::AdkHarness,
         AgentProvider::CodexAppServer => &codex_app_server::CodexAppServerHarness,
         AgentProvider::Pi => &pi::PiHarness,
-        AgentProvider::OpenCode => &opencode_harness::OpenCodeHarness,
+        AgentProvider::OpenCode => &opencode_harness::OpenCodeHarness::DISABLED,
     }
 }
 

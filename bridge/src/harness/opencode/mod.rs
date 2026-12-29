@@ -15,7 +15,7 @@ mod worker;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -131,7 +131,7 @@ impl OpenCode {
         bridge_exe: &Path,
         environment: impl FnOnce(&mut std::process::Command) + Send + 'static,
     ) -> Result<Self, Error> {
-        if std::env::var_os("OPENCODE_CONFIG_CONTENT").is_some_and(|content| !content.is_empty()) {
+        if inline_configured() {
             return Err(Error::InlineConfig);
         }
         let binary = binary.to_owned();
@@ -350,6 +350,38 @@ fn native_executable(binary: &Path) -> Result<String, Error> {
         return Err(Error::Unsupported);
     }
     binary.to_str().map(str::to_owned).ok_or(Error::Unavailable)
+}
+
+pub(super) fn inline_configured() -> bool {
+    std::env::var_os("OPENCODE_CONFIG_CONTENT").is_some_and(|content| !content.is_empty())
+}
+
+pub(super) fn resolve_native(binary: &Path) -> Result<PathBuf, Error> {
+    if !binary.is_absolute() {
+        return Err(Error::Unavailable);
+    }
+    let binary = binary.canonicalize().map_err(|_| Error::Unavailable)?;
+    native_executable(&binary)?;
+    Ok(binary)
+}
+
+pub(super) fn qualify_native(binary: &Path, state_root: &Path) -> Result<PathBuf, Error> {
+    let binary = resolve_native(binary)?;
+    let executable = binary.to_str().ok_or(Error::Unavailable)?;
+    // OpenCode initializes a log directory even for --version. Keep this
+    // inspection separate from the user's provider and configuration files.
+    let home = state_root.join(format!("opencode-version-{}", uuid::Uuid::new_v4()));
+    crate::private_dir::create_all(&home).map_err(|_| Error::Startup)?;
+    let version = super::installed::probe::opencode_version(executable, &home);
+    let _ = std::fs::remove_dir_all(home);
+    let version = version.ok_or(Error::Unsupported)?;
+    supports_version(&version)
+        .then_some(binary)
+        .ok_or(Error::Unsupported)
+}
+
+fn supports_version(version: &semver::Version) -> bool {
+    version.major == 2 && *version >= semver::Version::new(2, 6, 7) && version.pre.is_empty()
 }
 
 fn strip_bridge_authority(command: &mut std::process::Command) {

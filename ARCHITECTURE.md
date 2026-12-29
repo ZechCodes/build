@@ -4308,6 +4308,18 @@ both predicates, so planning never reads the notices between turns, and startup
 rebuilds an index when its definition changes. Paging has its own message index
 and never uses these rules.
 
+The Inbox uses that same chat-turn rule for `last_message_at` (#768).
+`thread/sent_messages.rs` checks resident messages. On load and before
+pruning, `latest_chat_turn_sql` seeks the existing `thread_items_chat_turns`
+index by agent and creation sequence. The last sent sequence in each batch
+bounds the seek, so the summary covers only rows being deleted. Retention
+keeps the chat turn's sequence and timestamp in an optional `chat_turn`
+inside `conversation_retention.latest_sent_message`. Older summaries lack
+authorship evidence. Only surviving rows can supply their missing date.
+The original sent sequence, timestamp and completion flag still determine
+whether the chat has ended. A handoff after Complete reopens the chat
+without changing its inbox date.
+
 Invalid explicit config refuses startup rather than enabling a guessed policy.
 Changes to this config take effect after restart.
 
@@ -8754,13 +8766,14 @@ and the task heading supplies the Tasks parent from the URL. The project breadcr
 restores the saved project face, and the workspace name links to the workspace.
 **Agents** follows them on every project route. Its menu lists the project's own
 agents, then under **Workspaces**, whose + creates one, every workspace with the
-agents working in it branched below it and a chevron that opens it: the
-current workspace first, the rest by latest activity (the newer of the
-workspace's own activity and its agents' last messages, then visit, creation and
-key). `agentMenuModel.js` holds that order for as long as the menu is open, so a
-live update changes rows in place and new ones are appended. Agents nobody
+agents working in it branched below it and a chevron that opens it.
+The current workspace comes first. The others sort by their agents' newest
+chat turn, then by key. Within each roster pinned agents come first, then
+agents sort by the same message date and key. `agentMenuModel.js` holds the
+order while the menu is open. Live updates change rows in place and new rows
+are appended. Agents nobody
 follows (`watched` is false) are listed only under Show background agents, which
-is unchecked each time the menu opens; they still count towards activity, and
+is unchecked each time the menu opens. Their messages still count, and
 hiding them never hides their workspace. Choosing an agent opens both its chat
 and the workspace or project that owns it. Finished workspaces stay folded, and creation and
 management stay with that project. A new agent starts from the agent icon with a
@@ -8788,7 +8801,9 @@ alone. Escape puts focus and the caret back.
 catalog and ignores the Inbox filters. Agents don't have to be watched. Tasks
 come from the lists this browser has cached, matched by title or `#number`, and
 the results say when some projects have no cached list. `globalSearchModel.js`
-ranks and tabs the rows, `globalSearchRows.js` and `globalSearchView.js` draw
+ranks and tabs the rows. After match quality and finished status, agents
+sort by chat turn and tasks by comment. Projects and workspaces keep their
+navigation recency. `globalSearchRows.js` and `globalSearchView.js` draw
 them, and `toolbar.js` opens the chosen row on its own device.
 
 A workspace the bridge reports as `recovery_blocked` reads "Needs manual
@@ -11155,8 +11170,9 @@ The Inbox (#1610) shows one conversation row per agent chat or task at
 Messages or Alerts (on a device without levels, per watched one). `inboxConversations.js` reads individual agents from cached
 project and workspace rosters. Chat rows use the agent name, with the project-based
 default for an unnamed coordinator and the usual ordinal for other unnamed agents. Topic changes leave the heading stable.
-`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest sent message
-(`last_message_at`) or task comment (`last_comment_at`) sorts first. Rows
+`watchedTaskFollower.js` supplies the task rows, including completed tasks. In each group the latest
+message from the user or the chat's own agent (`last_message_at`) or task
+comment (`last_comment_at`) sorts first. Rows
 without message evidence sort last. A status transition can change the group
 but does not change the sort key. No row fetches history to fill in dates.
 
@@ -11241,8 +11257,8 @@ Both groupings start from the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
 Project groups then leave out snoozed rows and finished tasks.
 Project groups sort those conversations by descending message time, retaining
-input order on ties and placing undated rows last. An activity update can
-reorder rows without moving their project. A workspace with multiple watched
+input order on ties and placing undated rows last. A new chat turn or task comment
+can reorder rows without moving their project. A workspace with multiple watched
 agents contributes each agent's conversation. Workspaces, pending workspace
 operations and captures are excluded from the Inbox rows and counts. A project
 heading's buttons add an agent to the project or open the project's page as the

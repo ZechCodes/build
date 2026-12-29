@@ -1,5 +1,5 @@
 //! Bounded, restartable conversation pruning. Call outside application guards.
-use super::conversations::{newer_sent_message, pruned_sent_message_facts};
+use super::conversations::message_summary;
 use super::schema::{
     CHAT_TURN_SQL, RETENTION_BATCH_SENT_MESSAGE_SQL, RETENTION_MESSAGE_TIME_SQL,
     RETENTION_PENDING_ITEM_SQL, THREAD_PRUNED_SENT_MESSAGE_SQL, UNCLEAR_AGENT_POST_SQL,
@@ -551,10 +551,8 @@ impl Store {
     }
 }
 
-/// The newest sent message retention will have deleted once this batch
-/// commits, as the JSON it records: the batch's own newest sent message or
-/// the one an earlier batch recorded, whichever is newer. Only its sequence,
-/// time and completion, so the inbox keeps dating a chat whose words are gone.
+/// Only the latest sent message's completion facts and the latest chat
+/// turn's date survive pruning. Neither needs a message body.
 fn latest_sent_message_after_batch(
     tx: &rusqlite::Transaction<'_>,
     id: &str,
@@ -574,9 +572,13 @@ fn latest_sent_message_after_batch(
             },
         )
         .optional()?;
-    let earlier = pruned_sent_message_facts(&mut tx.prepare(THREAD_PRUNED_SENT_MESSAGE_SQL)?, id)?;
-    Ok(newer_sent_message(batch, earlier)
-        .map(|facts| serde_json::to_string(&facts).expect("sent message facts serialize")))
+    let summary = message_summary(
+        &mut tx.prepare(&super::schema::latest_chat_turn_sql())?,
+        &mut tx.prepare(THREAD_PRUNED_SENT_MESSAGE_SQL)?,
+        id,
+        batch,
+    )?;
+    Ok(summary.map(|facts| serde_json::to_string(&facts).expect("message summary serializes")))
 }
 
 #[cfg(test)]

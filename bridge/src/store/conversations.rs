@@ -15,6 +15,7 @@ use crate::thread::MessageRole;
 use crate::thread::PageCut;
 use crate::thread::ThreadItem;
 use crate::thread::ThreadMessage;
+use crate::thread::{ChatTurn, MessageSummary, SentMessageFacts};
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
 use std::ops::RangeInclusive;
@@ -459,11 +460,12 @@ thread_local! {
 ///
 /// Retention may have deleted it; its recorded facts then stand in, unless
 /// a newer sent message is still stored.
-pub(super) fn stored_latest_sent_message(
+pub(super) fn stored_message_summary(
+    chat_turn: &mut rusqlite::Statement<'_>,
     last_sent_message: &mut rusqlite::Statement<'_>,
     pruned_sent_message: &mut rusqlite::Statement<'_>,
     agent_id: &str,
-) -> Result<Option<crate::thread::SentMessageFacts>, StoreError> {
+) -> Result<Option<MessageSummary>, StoreError> {
     let row: Option<(i64, String)> = last_sent_message
         .query_row([agent_id], |row| Ok((row.get(0)?, row.get(1)?)))
         .optional()?;
@@ -471,31 +473,30 @@ pub(super) fn stored_latest_sent_message(
         .map(|(sequence, raw)| sent_message_facts(agent_id, sequence, &raw))
         .transpose()?
         .flatten();
-    let pruned = pruned_sent_message_facts(pruned_sent_message, agent_id)?;
-    Ok(newer_sent_message(stored, pruned))
+    message_summary(chat_turn, pruned_sent_message, agent_id, stored)
 }
 
 /// What one stored thread item says as a sent message, if it is one.
-pub(super) fn sent_message_facts(
+fn sent_message_facts(
     agent_id: &str,
     sequence: i64,
     raw: &str,
-) -> Result<Option<crate::thread::SentMessageFacts>, StoreError> {
+) -> Result<Option<SentMessageFacts>, StoreError> {
     let item: ThreadItem = serde_json::from_str(raw).map_err(|source| StoreError::Corrupt {
         path: PathBuf::from(format!("thread_items/{agent_id}/{sequence}")),
         source,
     })?;
     Ok(match item {
-        ThreadItem::Message(message) => crate::thread::SentMessageFacts::of(&message),
+        ThreadItem::Message(message) => SentMessageFacts::of(&message),
         _ => None,
     })
 }
 
 /// The facts retention recorded for the newest sent message it deleted.
-pub(super) fn pruned_sent_message_facts(
+fn pruned_sent_message_facts(
     pruned_sent_message: &mut rusqlite::Statement<'_>,
     agent_id: &str,
-) -> Result<Option<crate::thread::SentMessageFacts>, StoreError> {
+) -> Result<Option<MessageSummary>, StoreError> {
     let raw: Option<String> = pruned_sent_message
         .query_row([agent_id], |row| row.get(0))
         .optional()?
@@ -511,14 +512,44 @@ pub(super) fn pruned_sent_message_facts(
     .transpose()
 }
 
-pub(super) fn newer_sent_message(
-    a: Option<crate::thread::SentMessageFacts>,
-    b: Option<crate::thread::SentMessageFacts>,
-) -> Option<crate::thread::SentMessageFacts> {
-    match (a, b) {
-        (Some(a), Some(b)) => Some(if b.sequence > a.sequence { b } else { a }),
-        (a, b) => a.or(b),
-    }
+/// The stored rows (or the oldest batch being pruned) follow the pruned
+/// prefix. A chat turn is always a sent message, so its sequence cannot
+/// exceed the last sent sequence in this batch. If no turn qualifies, keep
+/// the date from the earlier batch independently of the completion state.
+pub(super) fn message_summary(
+    chat_turn: &mut rusqlite::Statement<'_>,
+    pruned: &mut rusqlite::Statement<'_>,
+    agent_id: &str,
+    sent: Option<SentMessageFacts>,
+) -> Result<Option<MessageSummary>, StoreError> {
+    let earlier = pruned_sent_message_facts(pruned, agent_id)?;
+    let Some(sent) = sent else { return Ok(earlier) };
+    let turn = chat_turn
+        .query_row(rusqlite::params![agent_id, sent.sequence], |row| {
+            Ok(ChatTurn {
+                sequence: row.get(0)?,
+                created_at: row.get(1)?,
+            })
+        })
+        .optional()?;
+    let Some(earlier) = earlier else {
+        return Ok(Some(MessageSummary {
+            sent,
+            chat_turn: turn,
+        }));
+    };
+    Ok(Some(MessageSummary {
+        sent: if earlier.sent.sequence > sent.sequence {
+            earlier.sent
+        } else {
+            sent
+        },
+        chat_turn: earlier
+            .chat_turn
+            .into_iter()
+            .chain(turn)
+            .max_by_key(|turn| turn.sequence),
+    }))
 }
 
 pub(super) fn stored_conversation_summary(

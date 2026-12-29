@@ -61,6 +61,7 @@ fn the_roster_dates_the_last_sent_message_and_the_complete_that_ended_the_chat()
             None,
             "2026-12-14T11:00:00Z",
         );
+        thread.wear_thread_post(crate::thread::NewPost::Said);
         thread.post_user_from_build("Build restarted", "2026-12-14T12:00:00Z");
     });
     let ended = listed(&mut state, &entity_id, &agent_id);

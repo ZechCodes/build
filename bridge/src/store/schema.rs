@@ -1,9 +1,8 @@
 // Lazy CASE excludes SQLite's dynamic date literals and malformed JSON before
 // evaluating date/JSON functions. Queries repeat these indexed expressions.
 pub(super) const RETENTION_MESSAGE_TIME_SQL: &str = "CASE WHEN json_valid(item) THEN CASE WHEN json_extract(item, '$.data.created_at') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' THEN julianday(json_extract(item, '$.data.created_at')) END END";
-/// The messages retention counts: the user's own words and what an agent posted
-/// to its thread with `post_thread_message`. Paging counts every message; this
-/// is a separate rule, and paging must not use it.
+/// Retention counts and the inbox sorts by the user's own words and the
+/// agent's posts to its own thread. Paging still counts every message.
 ///
 /// A row whose writer is unclear is not counted. `thread_post` marks an agent's
 /// post, and every other agent-side writer leaves its own mark on the row.
@@ -204,8 +203,9 @@ CREATE TABLE IF NOT EXISTS conversation_retention (
     -- Julian-day values for pruned messages; capped at the policy maximum.
     -- Counts survive out-of-order timestamp pruning without keeping bodies.
     pruned_message_times TEXT NOT NULL DEFAULT '[]',
-    -- The newest sent message retention deleted, as SentMessageFacts JSON:
-    -- its sequence, time and completion only, never its body.
+    -- The newest sent message retention deleted, as MessageSummary JSON:
+    -- sequence, time and completion, plus the latest chat turn's sequence
+    -- and time. No bodies. Older summaries lack the chat turn.
     latest_sent_message TEXT
 );
 
@@ -809,6 +809,18 @@ pub(super) const THREAD_LAST_SENT_MESSAGE_SQL: &str = "SELECT sequence, item FRO
      WHERE agent_id = ?1 AND message = 1 \
      AND COALESCE(json_extract(item, '$.data.from_build'), 0) = 0 \
      ORDER BY sequence DESC LIMIT 1";
+
+/// Newest chat turn through the last sent message in a store read or a
+/// retention batch. The partial index skips even long runs of handoffs.
+/// Like the retention projection, ignore sparse rows with no date.
+pub(super) fn latest_chat_turn_sql() -> String {
+    format!(
+        "SELECT sequence, json_extract(item, '$.data.created_at') FROM thread_items \
+         INDEXED BY thread_items_chat_turns WHERE agent_id = ?1 AND sequence <= ?2 \
+         AND {CHAT_TURN_SQL} AND json_type(item, '$.data.created_at') = 'text' \
+         ORDER BY sequence DESC LIMIT 1"
+    )
+}
 
 /// The newest sent message retention has already deleted, if any.
 pub(super) const THREAD_PRUNED_SENT_MESSAGE_SQL: &str =

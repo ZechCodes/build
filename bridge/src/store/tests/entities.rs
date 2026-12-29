@@ -89,6 +89,7 @@ fn a_complete_below_the_tail_still_dates_the_chat_after_a_reload() {
         None,
         "2026-12-14T10:00:00Z",
     );
+    thread.wear_thread_post(crate::thread::NewPost::Said);
     for _ in 0..RESIDENT_CONVERSATION_TAIL + 5 {
         thread.post_user_from_build("Build restarted", "2026-12-14T11:00:00Z");
     }
@@ -122,6 +123,7 @@ fn a_pruned_complete_still_dates_the_chat_after_a_restart() {
         None,
         "2026-12-01T10:00:00Z",
     );
+    thread.wear_thread_post(crate::thread::NewPost::Said);
     for _ in 0..120 {
         thread.post_user_from_build("Build restarted", "2026-12-01T11:00:00Z");
     }
@@ -188,6 +190,7 @@ fn inbox_date_survives_buried_handoffs_pruning_and_restart() {
         thread.post_user_from_agent("in", AgentIdentity::new("other"), later);
         thread.post_agent_sent("out", AgentIdentity::new("other"), later);
     }
+    assert_eq!(thread.read_unread(later).len(), 510);
     store.save_run(&record).unwrap();
     let check = |store: &Store| {
         let record = reload_run(store, "run-1");
@@ -196,14 +199,6 @@ fn inbox_date_survives_buried_handoffs_pruning_and_restart() {
         assert_eq!(thread.last_message_at().as_deref(), Some(NOW));
     };
     check(&store);
-    store
-        .connection()
-        .execute(
-            "UPDATE thread_items SET item = json_set(item, '$.data.seen_at', ?2)
-         WHERE agent_id = ?1 AND json_extract(item, '$.data.role') = 'user'",
-            [&agent_id, later],
-        )
-        .unwrap();
     let policy = RetentionPolicy {
         min_messages: 0,
         ..Default::default()

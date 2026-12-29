@@ -89,6 +89,7 @@ export const INPUT_TOGGLE_SOURCES = {
   "sheets/browser.js": "Show hidden checkbox",
   "sheets/sourceSyncControls.js": "sync base checkbox",
   "views/appSettings/voice.js": "experimental voice and cross-device context checkboxes",
+  "views/appSettings/voiceDebug.js": "private voice logs checkbox",
 };
 export const INPUT_RANGE_SOURCES = { "core/menuSlider.js": "native range slider; task #366 owns its styling" };
 export const INPUT_FILE_SOURCES = {

@@ -38,6 +38,73 @@ fn post_operation(state: &mut AppState, owner: &str, agent: &str, operation: &st
     assert_eq!(posted["ok"], true, "{posted:?}");
 }
 
+#[test]
+fn native_refusal_settles_before_or_after_delivery_writeback() {
+    use crate::operation::OperationStatus::{Claimed, Delivered, Queued, Uncertain};
+    const REFUSED: &str = "Pi could not select this model. Choose an available model.";
+    const EARLY: &str = "refusal-before-writeback";
+    const LATE: &str = "refusal-after-writeback";
+    const UNCONFIRMED: &str = "unconfirmed-dispatch";
+    let (dir, repo) = init_repo();
+    let mut app = qa_state(&repo, dir.path());
+    let owner = adopted_run(&mut app, &repo, dir.path(), "native-refusal");
+    let agent = primary_agent_id(&app, &owner);
+    for operation in [EARLY, LATE, UNCONFIRMED] {
+        post_operation(&mut app, &owner, &agent, operation, operation);
+        assert!(app
+            .transition_delivery_operation(operation, Queued, Claimed, None)
+            .unwrap());
+    }
+    assert!(app
+        .transition_delivery_operation(LATE, Claimed, Delivered, None)
+        .unwrap());
+    let instance = crate::thread::SessionInstance {
+        id: "session".into(),
+        entity_id: owner.clone(),
+        agent_id: agent.clone(),
+        conversation_id: app
+            .resolve_conversation_address(&owner, Some(&agent))
+            .unwrap()
+            .conversation_id,
+        checkout: dir.path().display().to_string(),
+    };
+    let state = app.shared();
+    assert!(
+        crate::app::runtime::delivery::receipts::record_receipts_for_test(
+            &state,
+            instance,
+            crate::harness::TurnReceiptSnapshot {
+                refused_operations: vec![(EARLY.into(), REFUSED), (LATE.into(), REFUSED)],
+                uncertain_operation_ids: vec![UNCONFIRMED.into()],
+                ..Default::default()
+            },
+        )
+    );
+    assert!(!state
+        .lock()
+        .unwrap()
+        .transition_delivery_operation(EARLY, Claimed, Delivered, None)
+        .unwrap());
+    drop(state);
+
+    let restarted = qa_state(&repo, dir.path());
+    for operation in [EARLY, LATE] {
+        let receipt = restarted.operation_receipt(operation).unwrap().unwrap();
+        assert_eq!(receipt.status, Delivered);
+        assert_eq!(receipt.execution_error.as_deref(), Some(REFUSED));
+        assert_eq!(
+            operation_message(&restarted, &owner, &agent, operation).delivery_status,
+            Some(MessageDeliveryStatus::Failed)
+        );
+    }
+    let receipt = restarted.operation_receipt(UNCONFIRMED).unwrap().unwrap();
+    assert_eq!(receipt.status, Uncertain);
+    assert_eq!(
+        operation_message(&restarted, &owner, &agent, UNCONFIRMED).delivery_status,
+        Some(MessageDeliveryStatus::Uncertain)
+    );
+}
+
 #[tokio::test]
 async fn dismiss_failed_message_is_scoped_terminal_and_durable() {
     let (dir, repo) = init_repo();
@@ -517,7 +584,7 @@ fn native_receipt_pump_logs_its_store_hold() {
                 instance,
                 crate::harness::TurnReceiptSnapshot {
                     seen_operation_ids: vec!["receipt-hold".into()],
-                    uncertain_operation_ids: Vec::new(),
+                    ..Default::default()
                 },
             )
         );
@@ -557,7 +624,7 @@ async fn buffered_native_receipt_survives_the_session_object_being_dropped() {
     let (_receipt_tx, receipt_rx) =
         tokio::sync::watch::channel(crate::harness::TurnReceiptSnapshot {
             seen_operation_ids: vec!["buffered-operation".into()],
-            uncertain_operation_ids: Vec::new(),
+            ..Default::default()
         });
     let session: Arc<dyn AgentSession> =
         Arc::new(DictatedSession::reporting(AgentStatus::Working).watching_receipts(receipt_rx));
@@ -623,7 +690,7 @@ async fn captured_conversation_mismatch_rejects_a_buffered_legacy_receipt() {
     let (_receipt_tx, receipt_rx) =
         tokio::sync::watch::channel(crate::harness::TurnReceiptSnapshot {
             seen_operation_ids: vec![format!("@legacy/{sequence}")],
-            uncertain_operation_ids: Vec::new(),
+            ..Default::default()
         });
     let session: Arc<dyn AgentSession> =
         Arc::new(DictatedSession::reporting(AgentStatus::Working).watching_receipts(receipt_rx));

@@ -331,51 +331,61 @@ impl Store {
         execution_error: Option<&str>,
     ) -> Result<bool, StoreError> {
         self.in_transaction(|tx| {
-            let changed = tx.execute(
-                // Keep legacy spans before releasing their sole payload copy.
-                // Forwarded plan receipts also retain their execution target:
-                // their receipt identity names the original requesting agent.
-                // The compare-and-set protects queued/uncertain payloads from
-                // stale workers trying to complete a different observed state.
-                "UPDATE operations SET status = ?3, execution_error = ?4, updated_at = ?5, \
-                 message_start_sequence = CASE \
-                     WHEN ?3 = 'delivered' AND message_start_sequence <= 0 THEN \
-                         CASE WHEN json_valid(delivery) THEN \
-                             CASE WHEN json_type(delivery, '$.payload.start_sequence') = 'integer' \
-                                 AND json_extract(delivery, '$.payload.start_sequence') > 0 \
-                                 THEN json_extract(delivery, '$.payload.start_sequence') \
-                                 ELSE posted_sequence END \
-                             ELSE posted_sequence END \
-                     ELSE message_start_sequence END, \
-                 delivery = CASE WHEN ?3 = 'delivered' AND ?4 IS NOT NULL \
-                     AND EXISTS(SELECT 1 FROM review_verdict_deliveries v \
-                                WHERE v.operation_id = operations.operation_id) THEN delivery \
-                     WHEN ?3 = 'delivered' THEN \
-                     CASE WHEN json_valid(delivery) THEN \
-                         CASE WHEN json_extract(delivery, '$.owner_id') != entity_id \
-                             OR json_extract(delivery, '$.agent_id') != agent_id \
-                             THEN json_set(delivery, '$.payload', NULL) END \
-                         END \
-                     ELSE delivery END \
-                 WHERE operation_id = ?1 AND status = ?2",
-                rusqlite::params![
-                    operation_id,
-                    expected.as_str(),
-                    next.as_str(),
-                    execution_error,
-                    now_rfc3339()
-                ],
-            )?;
-            if changed == 1 {
-                let conversation: String = tx.query_row(
-                    "SELECT conversation_id FROM operations WHERE operation_id=?1",
-                    [operation_id],
-                    |row| row.get(0),
-                )?;
-                super::sync::touch_device_conversation(tx, &conversation)?;
-            }
-            Ok(changed == 1)
+            Self::transition_operation_in(tx, operation_id, expected, next, execution_error)
         })
+    }
+
+    fn transition_operation_in(
+        tx: &rusqlite::Transaction<'_>,
+        operation_id: &str,
+        expected: OperationStatus,
+        next: OperationStatus,
+        execution_error: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        let changed = tx.execute(
+            // Keep legacy spans before releasing their sole payload copy.
+            // Forwarded plan receipts also retain their execution target:
+            // their receipt identity names the original requesting agent.
+            // The compare-and-set protects queued/uncertain payloads from
+            // stale workers trying to complete a different observed state.
+            "UPDATE operations SET status = ?3, execution_error = ?4, updated_at = ?5, \
+             message_start_sequence = CASE \
+                 WHEN ?3 = 'delivered' AND message_start_sequence <= 0 THEN \
+                     CASE WHEN json_valid(delivery) THEN \
+                         CASE WHEN json_type(delivery, '$.payload.start_sequence') = 'integer' \
+                             AND json_extract(delivery, '$.payload.start_sequence') > 0 \
+                             THEN json_extract(delivery, '$.payload.start_sequence') \
+                             ELSE posted_sequence END \
+                         ELSE posted_sequence END \
+                 ELSE message_start_sequence END, \
+             delivery = CASE WHEN ?3 = 'delivered' AND ?4 IS NOT NULL \
+                 AND EXISTS(SELECT 1 FROM review_verdict_deliveries v \
+                            WHERE v.operation_id = operations.operation_id) THEN delivery \
+                 WHEN ?3 = 'delivered' THEN \
+                 CASE WHEN json_valid(delivery) THEN \
+                     CASE WHEN json_extract(delivery, '$.owner_id') != entity_id \
+                         OR json_extract(delivery, '$.agent_id') != agent_id \
+                         THEN json_set(delivery, '$.payload', NULL) END \
+                     END \
+                 ELSE delivery END \
+             WHERE operation_id = ?1 AND status = ?2",
+            rusqlite::params![
+                operation_id,
+                expected.as_str(),
+                next.as_str(),
+                execution_error,
+                now_rfc3339()
+            ],
+        )?;
+        if changed == 1 {
+            let conversation: String = tx.query_row(
+                "SELECT conversation_id FROM operations WHERE operation_id=?1",
+                [operation_id],
+                |row| row.get(0),
+            )?;
+            super::sync::touch_device_conversation(tx, &conversation)?;
+        }
+        Ok(changed == 1)
     }
     /// [`save_task_plan`](Self::save_task_plan) plus the operation receipt in
     /// one commit. Used by `thread.post`, where acknowledging the operation

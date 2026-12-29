@@ -21,7 +21,7 @@ pub(in crate::app) use registry::{
 use crate::app::{no_terminal_here, AppState, NO_TERMINAL_LEFT};
 use crate::harness::{
     harness_for, open_session, open_terminal_session, AgentSession, AgentStatus, HarnessContext,
-    SessionOpenRequest, SessionOutput, TerminalOpenOptions,
+    HarnessError, SessionOpenRequest, SessionOutput, TerminalOpenOptions,
 };
 use crate::models::{AgentProvider, ModelChoice};
 use crate::orchestrator::{Agent, ResumeIdProbe, SessionLocatorFactory, SpawnOptions};
@@ -284,7 +284,7 @@ impl Tab {
         request: SessionOpenRequest,
     ) -> Result<(Tab, SessionOutput), String> {
         let root = request.root.clone();
-        Self::spawn_agent_keyed(owner, agent_id, root, request)
+        Self::spawn_agent_keyed(owner, agent_id, root, request).map_err(|error| error.to_string())
     }
 
     /// The same, for a tab kept under `root` whatever directory its child
@@ -295,11 +295,11 @@ impl Tab {
         agent_id: String,
         root: std::path::PathBuf,
         request: SessionOpenRequest,
-    ) -> Result<(Tab, SessionOutput), String> {
+    ) -> Result<(Tab, SessionOutput), HarnessError> {
         let provider = request.choice.provider;
         let tab_id = agent_tab_id(&agent_id);
         let size = request.terminal.size;
-        let opened = open_session(provider, request).map_err(|error| error.to_string())?;
+        let opened = open_session(provider, request)?;
         Ok(Self::from_opened_session(
             TabRole::Agent {
                 owner,

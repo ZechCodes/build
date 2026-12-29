@@ -518,6 +518,13 @@ pub struct OperationReceipt {
 }
 
 impl OperationReceipt {
+    pub(crate) fn accepts_native_refusal(&self) -> bool {
+        matches!(
+            self.status,
+            OperationStatus::Claimed | OperationStatus::Delivered
+        ) && self.execution_error.is_none()
+    }
+
     /// Provider target can differ from the original address for historical
     /// Task posts forwarded to an implementation sharing its conversation.
     pub(crate) fn delivery_target(&self) -> (&str, &str) {

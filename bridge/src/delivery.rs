@@ -260,8 +260,8 @@ pub struct AgentSpawnPlan {
 /// Why an agent did not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartFailure {
-    /// Refused before anything was started or written, in a sentence for the
-    /// person who chose what it was to run on. Certainly not started.
+    /// Refused before the harness could accept a turn, in a sentence for the
+    /// person who chose what it was to run on.
     Refused(String),
     /// A temporary admission hold. The caller retains the turn for later delivery.
     Deferred(String),
@@ -272,6 +272,15 @@ pub enum StartFailure {
 impl From<String> for StartFailure {
     fn from(error: String) -> Self {
         StartFailure::Failed(error)
+    }
+}
+
+impl From<crate::harness::HarnessError> for StartFailure {
+    fn from(error: crate::harness::HarnessError) -> Self {
+        match error {
+            crate::harness::HarnessError::StartRefused(why) => Self::Refused(why.into()),
+            error => Self::Failed(error.to_string()),
+        }
     }
 }
 

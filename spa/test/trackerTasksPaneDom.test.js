@@ -763,7 +763,7 @@ describe("the Dashboard", () => {
     expect(dashboardRows("active")).toEqual(["working"]);
     expect(dashboardRows("needsYou")).toEqual([]);
     expect(host.querySelector('[role="tab"][aria-selected="true"]').dataset.dashboardTab).toBe("active");
-    expect(host.querySelector('[data-dashboard-section="active"] [data-active-group="working"] .task-dashboard-detail').textContent)
+    expect(host.querySelector('[data-dashboard-section="active"] [data-active-group="working"] .task-dashboard-detail').textContent.replace(/\s+/g, " "))
       .toBe("Working · Agent Writer · Writing summary");
     await chooseTab("done");
     expect(dashboardRows("done")).toEqual(["done"]);
@@ -846,7 +846,7 @@ describe("the Dashboard", () => {
     expect(active.classList.contains("is-grouped")).toBe(true);
     expect(host.querySelector('[data-dashboard-tab="active"] .task-dashboard-count').textContent).toBe("1");
     expect(host.querySelector('[data-dashboard-tab="needsYou"] .task-dashboard-count').textContent).toBe("1");
-    const detailOf = (row) => row.querySelector(".task-dashboard-detail").textContent;
+    const detailOf = (row) => row.querySelector(".task-dashboard-detail").textContent.replace(/\s+/g, " ");
     expect([...active.querySelectorAll(".task-dashboard-group")].map((block) => [
       block.dataset.activeGroup, block.children[0].tagName, block.children[0].textContent, block.children[1].className,
       [...block.querySelectorAll(".task-dashboard-group-panel > .task-dashboard-list > li")].map((row) => [row.dataset.task, detailOf(row)]),

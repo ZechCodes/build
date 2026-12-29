@@ -7,6 +7,7 @@ import { laterSectionHtml, paintLaterList } from "./trackerLaterRender.js";
 import { subtaskAskRowsHtml } from "./taskSubtaskAskRender.js";
 import { subtaskProgressHtml } from "./trackerSubtaskProgressRender.js";
 import { taskWaitingHtml } from "./trackerTaskReadinessRender.js";
+import { taskAvatarHtml } from "./taskAvatar.js";
 import { esc } from "./text.js";
 import { taskBubbleHtml, unreadBubbleHtml } from "./taskUnread.js";
 
@@ -27,14 +28,28 @@ const sectionsFor = (context) =>
 export const DEFAULT_DASHBOARD_TAB = SECTIONS[0].id;
 export const dashboardTabIds = SECTIONS.map((section) => section.id);
 
+function holderHtml({ actor, holder, provider }, context) {
+  if (!actor) return esc(holder);
+  const avatar = taskAvatarHtml(actor, { ...context, agentProviders: { [actor.agent_id]: provider } });
+  const role = /^Agent( |$)/.test(holder) ? "" : '<span class="sr-only">Agent </span>';
+  return `${avatar}${role}<span class="task-dashboard-name">${esc(holder)}</span>`;
+}
+
+function activeDetailHtml(entry, context) {
+  const { childNumber, state, workspaceName, activity, columnName } = entry;
+  const child = childNumber == null ? "" : `Sub-task #${esc(childNumber)} · `;
+  const who = holderHtml(entry, context);
+  const tail = [workspaceName && `Workspace ${workspaceName}`, activity || columnName].filter(Boolean).join(" · ");
+  return `<span class="task-dashboard-detail task-dashboard-work"><span>${child}<strong>${esc(state)}</strong>${who ? " · " : ""}</span>${who}${tail ? `<span class="task-dashboard-note"> · ${esc(tail)}</span>` : ""}</span>`;
+}
+
 const secondaryText = {
-  active: (entry) => entry.childWork || (entry.working
-    ? [entry.agentName, "working now", entry.activity].filter(Boolean).join(" · ")
-    : [`With ${entry.holder}`, entry.columnName].filter(Boolean).join(" · ")),
   needsYou: (entry) => (entry.reasonLabels || []).join(" · "),
   backlog: (entry) => entry.columnName,
   done: (entry) => entry.sha ? `Commit ${entry.sha.slice(0, 12)}` : "Moved to Done",
 };
+
+const textDetailHtml = (detail) => detail ? `<span class="task-dashboard-detail">${esc(detail)}</span>` : "";
 
 /** The sections drawn as titled groups, each with the attribute its group
  *  blocks are keyed by. */
@@ -54,12 +69,12 @@ const dashboardRowHtml = (entry, context, section) => {
       key: `${section}:${task.id}`,
       showUnit: section === "needsYou" && entry.childAttention?.length > 0, alerts: context.alertsOf?.(task),
     });
-  const detail = secondaryText[section](entry);
+  const detail = section === "active" ? activeDetailHtml(entry, context) : textDetailHtml(secondaryText[section](entry));
   return `<li class="task-dashboard-row" data-task="${esc(task.id)}">
     <a href="${esc(context.href(task))}" class="task-dashboard-link">
       <span class="task-dashboard-number">#${esc(String(task.number ?? ""))}</span>
       <span class="task-dashboard-title">${esc(task.title)}</span>${unread}
-      ${detail ? `<span class="task-dashboard-detail">${esc(detail)}</span>` : ""}${progressHtml(task, entry.progress)}
+      ${detail}${progressHtml(task, entry.progress)}
     </a>
     ${section === "needsYou" ? subtaskAskRowsHtml(entry.childAttention, context.href) : ""}${taskWaitingHtml(task, context)}
   </li>`;

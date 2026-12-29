@@ -234,6 +234,15 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
 .task-dashboard-number { color:var(--dim); font-size:11px; }
 .task-dashboard-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font-size:12px; }
 .task-dashboard-detail { grid-column:2; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink2); font-size:11px; }
+.task-dashboard-work { display:flex; align-items:center; white-space:pre; }
+.task-dashboard-work > :first-child { flex:none; }
+.task-dashboard-work strong { color:var(--ink); font-weight:600; }
+.task-dashboard-work .task-avatar,
+.task-dashboard-work .task-avatar .rail-harness-icon,
+.task-dashboard-work .task-avatar .rail-harness-icon svg { width:16px; height:16px; }
+.task-dashboard-work .task-avatar { flex:0 0 16px; margin-right:4px; }
+.task-dashboard-name, .task-dashboard-note { overflow:hidden; text-overflow:ellipsis; }
+.task-dashboard-note { flex-shrink:8; }
 .task-dashboard-progress { grid-column:2; margin-top:2px; display:flex; flex-direction:column; gap:5px; min-width:0; }
 .task-dashboard-row > .subtask-ask-list { padding:0 14px 10px 33px; }
 .subtask-ask-list { list-style:none; display:grid; gap:4px; margin:0; padding:0; }

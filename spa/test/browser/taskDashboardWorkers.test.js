@@ -47,8 +47,9 @@ for (const [width, theme] of [[390, "dark"], [1440, "light"], [320, "dark"], [32
       await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
       await captureLayout(page, `workers-${width}-${theme}.png`);
       const row = (number) => page.locator(`[data-task="${number}"] .task-dashboard-link`);
-      expect(await row(748).ariaSnapshot()).toContain("Working · Agent Alert snooze");
-      expect((await row(748).ariaSnapshot()).match(/Alert snooze/g)).toHaveLength(1);
+      expect(await page.getByRole("link", {
+        name: "#748 Snooze a single alert Working · Agent Alert snooze", exact: true,
+      }).count()).toBe(1);
       expect(await row(748).locator('[data-harness-icon="codex"]').count()).toBe(1);
       expect(await row(747).ariaSnapshot()).toContain(`Sub-task #749 · Working · Agent ${longName} · Checking links`);
       expect(await row(747).locator('[data-harness-icon="claude"]').count()).toBe(1);
@@ -56,6 +57,7 @@ for (const [width, theme] of [[390, "dark"], [1440, "light"], [320, "dark"], [32
       expect(await row(745).ariaSnapshot()).toContain("Blocked · Agent Reviewer · Workspace Desktop · Ready");
       expect(await page.locator(".task-dashboard-link").evaluateAll(links =>
         links.every(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth))).toBe(true);
+      expect(await row(746).locator(".task-dashboard-name").evaluate(el => el.clientWidth >= el.scrollWidth)).toBe(true);
       if (width === 320) {
         const name = row(747).locator(".task-dashboard-name");
         expect(await name.evaluate(el => el.clientWidth > 24 && el.scrollWidth > el.clientWidth &&
@@ -63,7 +65,7 @@ for (const [width, theme] of [[390, "dark"], [1440, "light"], [320, "dark"], [32
       }
       await row(748).focus();
       await page.keyboard.press("Enter");
-      await page.waitForURL("**/#748");
+      await page.waitForURL(/#748$/);
     }, { width, height: 580 });
   }, 30_000);
 }

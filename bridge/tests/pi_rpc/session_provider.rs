@@ -10,7 +10,10 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 
-use super::sign_in::{AFTER_CHOICE, AFTER_SIGN_IN, BEFORE_SIGN_OUT};
+use super::sign_in::{
+    AFTER_CHOICE, AFTER_LIVE_RESTART, AFTER_LIVE_SIGN_OUT, AFTER_LIVE_UNKNOWN, AFTER_SIGN_IN,
+    BEFORE_SIGN_OUT,
+};
 use super::{
     AUTH, CANCELLED, CHILD_PROMPT, COMPACTED, COMPACT_SUMMARY, DIAG, DIFF, FIRST, FOLLOWUP,
     INITIAL, LIMIT, MCP_REPLY, MODEL, PROJECT, RECOVERY, REJECT, RESET, RESUMED_CHOICE, SLOW,
@@ -131,6 +134,9 @@ fn user_prompt(messages: &[Value]) -> (usize, &'static str, bool) {
         BEFORE_SIGN_OUT,
         AFTER_CHOICE,
         AFTER_SIGN_IN,
+        AFTER_LIVE_SIGN_OUT,
+        AFTER_LIVE_UNKNOWN,
+        AFTER_LIVE_RESTART,
     ];
     messages
         .iter()

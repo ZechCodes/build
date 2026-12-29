@@ -285,7 +285,7 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
         "conversation_reset.rs::reset_conversation -> operations",
         "maintenance.rs::cleanup_batch -> operations", // Private payload erasure; pending membership is unchanged.
         "operations.rs::recover_operations -> operations", // All transitions remain inside the pending set.
-        "operations.rs::transition_operation -> operations",
+        "operations.rs::transition_operation_in -> operations",
         "operations.rs::insert_operation -> operations",
         "reviews/verdict_delivery.rs::redirect_review_verdict_delivery -> operations",
         "reviews/verdict_delivery.rs::retire_superseded_retry -> operations",
@@ -421,8 +421,16 @@ fn every_canonical_sql_writer_has_an_audited_publication_owner() {
             &["touch_device_conversation"][..],
         ),
         (
-            "operations.rs::transition_operation",
+            "operations.rs::transition_operation_in",
             &["touch_device_conversation"][..],
+        ),
+        (
+            "operations/delivery_status.rs::refuse_native_operation",
+            &[
+                "in_transaction",
+                "transition_operation_in",
+                "set_delivery_status_in",
+            ][..],
         ),
         (
             "reviews/verdict_delivery.rs::redirect_review_verdict_delivery",

@@ -106,7 +106,7 @@ async fn the_receipt_pump_waits_for_the_app_mutex_off_the_workers() {
     let state = unrooted_state(dir.path());
     let (_receipts, watched) = tokio::sync::watch::channel(crate::harness::TurnReceiptSnapshot {
         seen_operation_ids: vec!["op-1".into()],
-        uncertain_operation_ids: Vec::new(),
+        ..Default::default()
     });
     let session: Arc<dyn AgentSession> =
         Arc::new(DictatedSession::reporting(AgentStatus::Working).watching_receipts(watched));

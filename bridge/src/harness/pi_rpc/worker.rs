@@ -135,6 +135,7 @@ enum Step<T> {
 
 enum End {
     Outcome(AssistantOutcome),
+    Refused(&'static str),
     Handled,
     Compacted,
     Unconfirmed,
@@ -378,7 +379,7 @@ impl Worker<'_> {
                 return Ok(Some(if controls.stop.has_changed().unwrap_or(true) {
                     End::Stopped
                 } else {
-                    End::Outcome(AssistantOutcome::Failed(model_error(error)))
+                    End::Refused(model_error(error))
                 }));
             }
             Step::Reply(Err(error)) => return Err(error),
@@ -633,6 +634,10 @@ fn finish(shared: &Shared, input: Input, end: End) {
         shared.record_model_outcome(false);
     }
     match end {
+        End::Refused(summary) => {
+            refused(shared, operation.as_deref(), summary);
+            failed(shared, operation, summary);
+        }
         End::Outcome(AssistantOutcome::Failed(summary)) => {
             failed(shared, operation, summary);
         }
@@ -671,6 +676,21 @@ fn failed(shared: &Shared, operation_id: Option<String>, summary: &str) {
 fn report_unconfirmed(shared: &Shared, operation: Option<&str>) {
     uncertain(shared, operation);
     shared.observe(ActivityReport::bounded_task_update(UNCONFIRMED));
+}
+
+fn refused(shared: &Shared, operation: Option<&str>, reason: &'static str) {
+    let Some(operation) = operation else { return };
+    shared.receipts.send_if_modified(|receipts| {
+        if receipts
+            .refused_operations
+            .iter()
+            .any(|(id, _)| id == operation)
+        {
+            return false;
+        }
+        receipts.refused_operations.push((operation.into(), reason));
+        true
+    });
 }
 
 fn model_error(error: Error) -> &'static str {

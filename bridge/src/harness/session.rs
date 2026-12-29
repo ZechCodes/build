@@ -136,6 +136,8 @@ pub struct TurnReceiptSnapshot {
     /// Turns accepted by the session whose consumption could not be observed
     /// before the session ended.
     pub uncertain_operation_ids: Vec<String>,
+    /// Turns rejected before dispatch, with a fixed user-visible reason.
+    pub refused_operations: Vec<(String, &'static str)>,
 }
 
 /// What an agent is doing right now.

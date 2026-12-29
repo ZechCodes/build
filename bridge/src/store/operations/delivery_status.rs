@@ -1,5 +1,6 @@
-use super::{CommittedThreadItems, Store, StoreError};
+use super::{read_operation, CommittedThreadItems, Store, StoreError};
 use crate::agent::Agent;
+use crate::operation::{OperationReceipt, OperationStatus};
 use crate::thread::{MessageDeliveryStatus, MessageRole, ThreadItem, ThreadMessage};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::BTreeSet;
@@ -35,22 +36,56 @@ impl Store {
         status: MessageDeliveryStatus,
     ) -> Result<CommittedThreadItems, StoreError> {
         self.in_transaction(|tx| {
-            let mut agent = read_agent(tx, conversation_id)?;
-            agent.thread.items = read_range(tx, conversation_id, start_sequence, end_sequence)?;
-            match operation_id {
-                Some(operation_id) => agent.thread.set_operation_delivery_status(
-                    operation_id,
-                    start_sequence,
-                    end_sequence,
-                    status,
-                ),
-                None => {
-                    agent
-                        .thread
-                        .set_legacy_delivery_status(start_sequence, end_sequence, status)
-                }
+            set_delivery_status_in(
+                tx,
+                conversation_id,
+                operation_id,
+                start_sequence,
+                end_sequence,
+                status,
+            )
+        })
+    }
+
+    /// The native worker can refuse before or after the runner records the
+    /// handoff. Commit the terminal receipt and its failed messages together.
+    pub(crate) fn refuse_native_operation(
+        &self,
+        receipt: &OperationReceipt,
+        reason: &str,
+    ) -> Result<Option<CommittedThreadItems>, StoreError> {
+        self.in_transaction(|tx| {
+            let Some(current) = read_operation(tx, &receipt.operation_id)? else {
+                return Ok(None);
+            };
+            if !current.accepts_native_refusal()
+                || current.conversation_id != receipt.conversation_id
+                || current.delivery_target() != receipt.delivery_target()
+                || current.request_hash != receipt.request_hash
+            {
+                return Ok(None);
             }
-            write_status(tx, conversation_id, agent)
+            let Some((start, end)) = current.delivery_message_span() else {
+                return Ok(None);
+            };
+            if !Self::transition_operation_in(
+                tx,
+                &current.operation_id,
+                current.status,
+                OperationStatus::Delivered,
+                Some(reason),
+            )? {
+                return Ok(None);
+            }
+            set_delivery_status_in(
+                tx,
+                &current.conversation_id,
+                Some(&current.operation_id),
+                start,
+                end,
+                MessageDeliveryStatus::Failed,
+            )
+            .map(Some)
         })
     }
 
@@ -91,6 +126,30 @@ impl Store {
             result => result,
         }
     }
+}
+
+fn set_delivery_status_in(
+    tx: &Transaction<'_>,
+    conversation_id: &str,
+    operation_id: Option<&str>,
+    start_sequence: u64,
+    end_sequence: u64,
+    status: MessageDeliveryStatus,
+) -> Result<CommittedThreadItems, StoreError> {
+    let mut agent = read_agent(tx, conversation_id)?;
+    agent.thread.items = read_range(tx, conversation_id, start_sequence, end_sequence)?;
+    match operation_id {
+        Some(operation_id) => agent.thread.set_operation_delivery_status(
+            operation_id,
+            start_sequence,
+            end_sequence,
+            status,
+        ),
+        None => agent
+            .thread
+            .set_legacy_delivery_status(start_sequence, end_sequence, status),
+    }
+    write_status(tx, conversation_id, agent)
 }
 
 fn read_agent(tx: &Transaction<'_>, conversation: &str) -> Result<Agent, StoreError> {

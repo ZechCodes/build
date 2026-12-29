@@ -7463,6 +7463,9 @@ warning for that agent and exact model in the composer picker.
 When Pi cannot activate the exact model before accepting a turn, Build
 keeps the selection and records a definite delivery failure. The guidance
 offers signing in to the provider in Pi or choosing an available model.
+For a live session, the worker sends a refusal receipt before dispatch.
+Build commits that receipt and the failed message together, including when
+the refusal reaches Build before the delivery runner records its handoff.
 
 ### Messages to agents
 

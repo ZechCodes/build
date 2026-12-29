@@ -3,7 +3,7 @@
 use super::AppState;
 use crate::app::scopes::{self, ScopeKey};
 use crate::app::transactions::AgentWrite;
-use crate::operation::OperationReceipt;
+use crate::operation::{OperationReceipt, OperationStatus};
 use crate::thread::MessageDeliveryStatus;
 
 impl AgentWrite<'_> {
@@ -20,6 +20,31 @@ impl AgentWrite<'_> {
         if status == MessageDeliveryStatus::Seen {
             return self.record_native_operation_seen(entity_id, agent_id, token);
         }
+        let receipt = self.native_operation_receipt(entity_id, agent_id, token)?;
+        if status == MessageDeliveryStatus::Uncertain {
+            if receipt.status == OperationStatus::Delivered && receipt.execution_error.is_some() {
+                return Ok(());
+            }
+            self.transition_delivery_operation(
+                token,
+                receipt.status,
+                OperationStatus::Uncertain,
+                Some("agent session ended before confirming message receipt"),
+            )?;
+        }
+        self.update_operation_messages(&receipt, status)?;
+        if status == MessageDeliveryStatus::Sent {
+            self.delivered_verdict(entity_id, agent_id, token);
+        }
+        Ok(())
+    }
+
+    fn native_operation_receipt(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        token: &str,
+    ) -> Result<OperationReceipt, String> {
         let receipt = self
             .operation_receipt(token)?
             .ok_or("unknown native receipt")?;
@@ -34,17 +59,54 @@ impl AgentWrite<'_> {
         receipt
             .delivery_message_span()
             .ok_or("operation has no bounded message span")?;
-        if status == MessageDeliveryStatus::Uncertain {
-            self.transition_delivery_operation(
-                token,
-                receipt.status,
-                crate::operation::OperationStatus::Uncertain,
-                Some("agent session ended before confirming message receipt"),
-            )?;
+        Ok(receipt)
+    }
+
+    fn record_native_delivery_refusal(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        token: &str,
+        reason: &str,
+    ) -> Result<(), String> {
+        if self.record_legacy_native_receipt(
+            entity_id,
+            agent_id,
+            token,
+            MessageDeliveryStatus::Failed,
+        )? {
+            return Ok(());
         }
-        self.update_operation_messages(&receipt, status)?;
-        if status == MessageDeliveryStatus::Sent {
-            self.delivered_verdict(entity_id, agent_id, token);
+        let receipt = self.native_operation_receipt(entity_id, agent_id, token)?;
+        if !receipt.accepts_native_refusal() {
+            return Ok(());
+        }
+        match self
+            .with_store(|store| {
+                store
+                    .refuse_native_operation(&receipt, reason)
+                    .map_err(|error| format!("operation refusal store: {error}"))
+            })
+            .transpose()?
+        {
+            Some(Some(committed)) => {
+                self.operation_ledger.record_transition_if_cached(
+                    token,
+                    OperationStatus::Delivered,
+                    Some(reason),
+                );
+                self.apply_delivery_items(&committed);
+                self.note_entity_changed(&receipt.entity_id);
+            }
+            Some(None) => {}
+            None => {
+                self.transition_delivery_operation(
+                    token,
+                    receipt.status,
+                    OperationStatus::Delivered,
+                    Some(reason),
+                )?;
+            }
         }
         Ok(())
     }
@@ -104,6 +166,16 @@ impl AgentWrite<'_> {
 }
 
 impl AppState {
+    pub(in crate::app) fn record_native_delivery_refusal(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        token: &str,
+        reason: &str,
+    ) -> Result<(), String> {
+        AgentWrite::inline(self).record_native_delivery_refusal(entity_id, agent_id, token, reason)
+    }
+
     pub(in crate::app) fn record_native_delivery_receipt(
         &mut self,
         entity_id: &str,

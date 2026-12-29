@@ -1,6 +1,6 @@
 import { voiceErrorMessage } from "../../core/voiceAgent/status.js";
 import { shownDeviceName } from "../../core/devicePolicy.js";
-import { sameVoiceProvider, voiceProviderKey, voiceServiceChoice } from "../../core/voiceAgent/serviceIdentity.js";
+import { BUILD_VOICE_ADAPTER, sameVoiceProvider, voiceProviderKey, voiceServiceChoice } from "../../core/voiceAgent/serviceIdentity.js";
 
 const stateText = new Map(Object.entries({
   unchecked: "Unchecked", ready: "Ready", not_running: "Not running", starting: "Starting",
@@ -103,6 +103,7 @@ function localAccess(row) {
 
 function serviceFeatures(row, inventory) {
   if (!row?.id) return "";
+  if (row.adapter === BUILD_VOICE_ADAPTER) return "Speech only. Build tools and spoken updates are unavailable for this service.";
   const tools = inventory.tools ? "Build tools follow your permissions." : "Build tools unavailable.";
   const updates = inventory.announcements ? "Spoken updates supported." : "Spoken updates unavailable.";
   return `${tools} ${updates}`;

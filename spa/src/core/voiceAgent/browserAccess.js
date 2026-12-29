@@ -85,7 +85,7 @@ export function createBrowserVoiceAccess({
     }
     const { session_id, opening_generation } = held;
     const support = voiceOpeningSupport(held);
-    const supported = supportedVoice(support, { tools, startingMap });
+    const supported = supportedVoice(support, { tools, startingMap, selection });
     const request = { opening_generation, takeover: takeover ?? undefined, tools: supported.tools,
       ...voiceSelectionFields(selection, support) };
     const issueTicket = (requestSignal) => {

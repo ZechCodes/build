@@ -12,6 +12,9 @@ const QUEUE_BLOCKS: usize = 24;
 const KEPT_BLOCKS: usize = 12;
 /// The page is never this many gaps behind what it was sent.
 const GAPS: usize = 16;
+/// Keep receipts for multiple short turns queued in the app. Once a receipt
+/// is evicted the bridge can still cut the old turn, with an unknown prefix.
+const RECEIPT_TURNS: usize = 24;
 /// How far ahead of playing speed a reply is sent, so that sound which arrives
 /// unevenly leaves no gap. The page can hold more than twice this.
 const HEAD_START_BLOCKS: u32 = 5;
@@ -35,6 +38,13 @@ pub(super) struct Output {
     /// Where sound of that turn was left out: its place in what was sent, and
     /// how much has been left out by then.
     gaps: VecDeque<(u64, u64)>,
+    receipts: VecDeque<Receipt>,
+}
+
+struct Receipt {
+    turn: u64,
+    sent: u64,
+    contiguous: u64,
 }
 
 impl Output {
@@ -45,6 +55,7 @@ impl Output {
             played_at: Instant::now(),
             last_sent: None,
             gaps: VecDeque::new(),
+            receipts: VecDeque::with_capacity(RECEIPT_TURNS),
         }
     }
 
@@ -87,7 +98,31 @@ impl Output {
             }
             self.gaps.push_back((sent, left_out));
         }
-        self.last_sent = Some((block.turn, sent + (block.pcm.len() / 2) as u64));
+        let end = sent + (block.pcm.len() / 2) as u64;
+        self.last_sent = Some((block.turn, end));
+        self.record_receipt(block.turn, block.start, sent, end);
+    }
+
+    fn record_receipt(&mut self, turn: u64, start: u64, sent: u64, end: u64) {
+        if self
+            .receipts
+            .back()
+            .is_none_or(|receipt| receipt.turn != turn)
+        {
+            if self.receipts.len() == RECEIPT_TURNS {
+                self.receipts.pop_front();
+            }
+            self.receipts.push_back(Receipt {
+                turn,
+                sent: 0,
+                contiguous: 0,
+            });
+        }
+        let entry = self.receipts.back_mut().expect("just recorded turn");
+        if entry.contiguous == sent && start == sent {
+            entry.contiguous = end;
+        }
+        entry.sent = end;
     }
 
     /// Where the model was in a turn after this much of what was sent. The page
@@ -104,6 +139,24 @@ impl Output {
         self.last_sent
             .filter(|(sent, _)| *sent == turn)
             .map_or(0, |(_, end)| end)
+    }
+
+    /// V1 acknowledges only a contiguous rendered prefix. A later block that
+    /// survived a queue trim cannot account for audio discarded before it.
+    pub(super) fn contiguous_prefix(&self, turn: u64, rendered: u64) -> u64 {
+        let bound = self.receipt(turn).map_or(0, |receipt| receipt.contiguous);
+        rendered.min(bound)
+    }
+
+    pub(super) fn sent_for_turn(&self, turn: u64) -> Option<u64> {
+        self.receipt(turn).map(|receipt| receipt.sent)
+    }
+
+    fn receipt(&self, turn: u64) -> Option<&Receipt> {
+        self.receipts
+            .iter()
+            .rev()
+            .find(|receipt| receipt.turn == turn)
     }
 
     pub(super) fn sent_turn(&self) -> u64 {
@@ -123,6 +176,18 @@ impl Output {
 
     pub(super) fn discard_through(&mut self, turn: u64) {
         self.pending.retain(|block| block.turn > turn);
+    }
+
+    pub(super) fn discard_turn(&mut self, turn: u64) {
+        self.pending.retain(|block| block.turn != turn);
+    }
+
+    pub(super) fn turns_after(&self, turn: u64) -> impl Iterator<Item = u64> + '_ {
+        self.receipts
+            .iter()
+            .map(|receipt| receipt.turn)
+            .chain(self.pending.iter().map(|block| block.turn))
+            .filter(move |current| *current > turn)
     }
 }
 
@@ -346,6 +411,17 @@ mod tests {
         assert_eq!(send_next(&mut output), (0, 2));
         assert_eq!(output.said(2, BLOCK), BLOCK);
         assert_eq!(output.said(1, 0), 0);
+    }
+
+    #[test]
+    fn the_rendered_prefix_cannot_cross_the_first_dropped_block() {
+        const BLOCK: u64 = BLOCK_SAMPLES as u64;
+        let mut output = Output::new();
+        (0..2).for_each(|place| say(&mut output, place));
+        (0..2).for_each(|_| _ = send_next(&mut output));
+        (2..28).for_each(|place| say(&mut output, place));
+        assert_eq!(send_next(&mut output).0, 2 * BLOCK);
+        assert_eq!(output.contiguous_prefix(1, 3 * BLOCK), 2 * BLOCK);
     }
 
     #[test]

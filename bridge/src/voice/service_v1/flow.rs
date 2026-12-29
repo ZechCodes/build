@@ -1,0 +1,418 @@
+//! Speech-only v1 over the existing Build app carrier.
+
+#[cfg(test)]
+mod tests;
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant as WallInstant,
+};
+
+use futures_util::StreamExt;
+use tokio::time::{sleep_until, timeout_at, Instant};
+use tokio_tungstenite::tungstenite::Message;
+
+use crate::api::v1::voice_services::ServiceState;
+
+use super::{connect, Event, Session, SETUP_TIMEOUT};
+use crate::voice::{
+    at, page_clock, setup_failure, Abilities, Arrival, ClientFrame, Failure, Flow, Peer,
+    ProviderError, Registry, ServerFrame, VoiceSelection, VoiceSocket, BLOCK_SAMPLES,
+};
+
+const MAX_CUTS_WAITING: usize = 24;
+const MAX_RETIRED: usize = 8192;
+
+pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
+    peer: &mut Peer<'_, S, F>,
+    registry: &Registry,
+    selection: &VoiceSelection,
+) -> Result<(), Failure> {
+    let started = WallInstant::now();
+    let deadline = Instant::now() + SETUP_TIMEOUT;
+    let current = || (peer.is_live)() && selection.ensure_current().is_ok();
+    let setup = async {
+        let readiness = timeout_at(deadline, registry.probe_selected(selection, current))
+            .await
+            .map_err(|_| ProviderError::Unavailable)??;
+        readiness.require_ready()?;
+        connect(&selection.endpoint, current, deadline).await
+    };
+    let result = tokio::select! {
+        biased;
+        _ = peer.socket.next() => return Err(Failure::Closed),
+        result = setup => result,
+    };
+    peer.check()?;
+    let mut session = match result {
+        Ok(session) => {
+            registry.record_start(selection, ServiceState::Ready, started);
+            session
+        }
+        Err(error) => {
+            let (state, failure) = setup_failure(error, true);
+            registry.record_start(selection, state, started);
+            return Err(failure);
+        }
+    };
+    let ready = page_clock::now_ms();
+    let result = async {
+        peer.send(ServerFrame::Ready).await?;
+        let mut speech = Speech::new(ready);
+        loop {
+            peer.check()?;
+            speech.step(peer, &mut session).await?;
+        }
+    }
+    .await;
+    session.close().await;
+    result
+}
+
+struct Speech {
+    app: Flow,
+    cuts: BTreeMap<u64, Instant>,
+    retired: BTreeSet<u64>,
+    latest_turn: u64,
+    next_input: u64,
+    opened_at: Option<u64>,
+    loss_reported: bool,
+    heard_input: bool,
+}
+
+impl Speech {
+    fn new(ready: i64) -> Self {
+        Self {
+            app: Flow::new(ready, Abilities::default()),
+            cuts: BTreeMap::new(),
+            retired: BTreeSet::new(),
+            latest_turn: 0,
+            next_input: 0,
+            opened_at: None,
+            loss_reported: false,
+            heard_input: false,
+        }
+    }
+
+    async fn step<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+    ) -> Result<(), Failure> {
+        tokio::select! {
+            biased;
+            () = sleep_until(self.app.heartbeat + self.app.lease()) => return Err(Failure::Closed),
+            () = at(self.cuts.values().copied().min()) => return Err(Failure::SlowPeer),
+            () = at(self.app.gives_up_at()) => return Err(Failure::SlowConnection),
+            incoming = peer.socket.next() => {
+                let message = incoming.ok_or(Failure::Closed)?.map_err(|_| Failure::Closed)?;
+                self.inbound(peer, session, message).await?;
+            }
+            () = at(self.app.controls.ping_at()) => self.app.ping(peer).await?,
+            incoming = session.recv() => self.provider(peer, session, incoming.map_err(service_failure)?).await?,
+            () = at(self.app.output.next_at()), if !self.app.controls.held => self.app.play(peer).await?,
+        }
+        Ok(())
+    }
+
+    async fn inbound<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+        message: Message,
+    ) -> Result<(), Failure> {
+        peer.check()?;
+        match message {
+            Message::Binary(bytes) => self.client(peer, session, &bytes).await,
+            Message::Pong(data) if data.is_empty() && self.app.controls.ping_at().is_some() => {
+                self.app.heartbeat = Instant::now();
+                self.app.control_rate.spend(self.app.heartbeat)
+            }
+            Message::Ping(_) | Message::Pong(_) => self.app.control_rate.spend(Instant::now()),
+            Message::Close(_) => Err(Failure::Closed),
+            _ => Err(Failure::Protocol),
+        }
+    }
+
+    async fn client<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+        bytes: &[u8],
+    ) -> Result<(), Failure> {
+        let frame = peer.wire.receive(bytes)?;
+        if !matches!(frame, ClientFrame::Input { .. }) {
+            self.app.control_rate.spend(Instant::now())?;
+        }
+        match frame {
+            ClientFrame::Input { start, pcm, at } => self.input(session, start, at, &pcm).await,
+            ClientFrame::InputGate { open, at } => self.gate(peer, session, open, at).await,
+            ClientFrame::Clock { id, at } => self.app.page_time(peer, id, at),
+            ClientFrame::Hold {
+                held,
+                turn,
+                samples,
+                generation,
+            } => {
+                self.hold(peer, session, held, (turn, samples), generation)
+                    .await
+            }
+            ClientFrame::Interrupt { turn, samples } => {
+                self.local_cut(session, turn, samples).await
+            }
+            ClientFrame::CutAck { turn, samples } => self.cut_ack(session, turn, samples).await,
+            ClientFrame::Heartbeat => {
+                self.app.heartbeat = Instant::now();
+                peer.send(ServerFrame::Heartbeat).await
+            }
+            // These are app carrier events, not a selection of service features.
+            ClientFrame::ToolResult(_)
+            | ClientFrame::Announcement(_)
+            | ClientFrame::StartingMap(_)
+            | ClientFrame::Notices
+            | ClientFrame::Answer { .. }
+            | ClientFrame::EndTurn(_) => Ok(()),
+        }
+    }
+
+    async fn input(
+        &mut self,
+        session: &mut Session,
+        start: u64,
+        at: Option<u64>,
+        pcm: &[u8],
+    ) -> Result<(), Failure> {
+        if !self.app.controls.mic_is_open() {
+            return Err(Failure::Protocol);
+        }
+        let taken = self.app.uplink.accept(
+            start,
+            Arrival {
+                at,
+                now: Instant::now(),
+                now_ms: page_clock::now_ms(),
+            },
+        )?;
+        let skipped = start != self.next_input;
+        self.next_input = start
+            .checked_add(BLOCK_SAMPLES as u64)
+            .ok_or(Failure::Protocol)?;
+        let before_open = at
+            .zip(self.opened_at)
+            .is_some_and(|(end, open)| end <= open);
+        let passes = taken.passes && !before_open;
+        if skipped || taken.missed_ms != 0 || !passes {
+            self.gap(session).await?;
+        }
+        if passes {
+            session.send_input(pcm).await?;
+            self.loss_reported = false;
+            self.heard_input = !self.app.controls.held;
+        }
+        Ok(())
+    }
+
+    async fn gap(&mut self, session: &mut Session) -> Result<(), Failure> {
+        self.heard_input = false;
+        if !self.loss_reported {
+            session.gap().await?;
+            self.loss_reported = true;
+        }
+        Ok(())
+    }
+
+    async fn gate<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+        open: bool,
+        at: Option<u64>,
+    ) -> Result<(), Failure> {
+        let was_open = self.app.controls.mic_is_open();
+        let now = Instant::now();
+        let missing = self.app.uplink.gate(open, at, now)?;
+        if was_open && missing != 0 {
+            self.gap(session).await?;
+        }
+        let before = self.app.controls.set_input_gate(open);
+        if before != Some(open) {
+            session.gate(open).await?;
+            self.loss_reported = false;
+            self.opened_at = at.filter(|_| open);
+        }
+        if before.is_none() {
+            self.app.heartbeat = now;
+        }
+        if open && !was_open {
+            self.app.ask_time(peer).await?;
+        }
+        Ok(())
+    }
+
+    async fn hold<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+        held: bool,
+        (turn, samples): (u64, u64),
+        generation: u64,
+    ) -> Result<(), Failure> {
+        self.app.controls.next_hold(generation)?;
+        if self.app.controls.held == held || (!held && (turn, samples) != (0, 0)) {
+            return Err(Failure::Protocol);
+        }
+        self.app.controls.held = held;
+        self.heard_input = false;
+        session.hold(held).await?;
+        if held {
+            self.local_cut(session, turn, samples).await?;
+            let newer: BTreeSet<_> = self.app.output.turns_after(turn).collect();
+            for turn in newer {
+                self.truncate_if_unretired(session, turn, 0).await?;
+            }
+            self.app.output.discard_through(self.latest_turn);
+            self.app.output.page_is_empty();
+            self.app.controls.retired_turn = self.latest_turn;
+            self.retired.clear();
+        } else {
+            peer.send(ServerFrame::Resumed {
+                generation,
+                turn: self.app.controls.retired_turn,
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    fn is_retired(&self, turn: u64) -> bool {
+        turn <= self.app.controls.retired_turn || self.retired.contains(&turn)
+    }
+
+    fn retire(&mut self, turn: u64) -> Result<(), Failure> {
+        if self.retired.len() >= MAX_RETIRED {
+            return Err(Failure::SlowPeer);
+        }
+        self.retired.insert(turn);
+        self.app.output.discard_turn(turn);
+        Ok(())
+    }
+
+    fn render_prefix(&self, turn: u64, samples: u64) -> Result<u64, Failure> {
+        if turn > self.app.output.sent_turn()
+            || (turn == 0 && samples != 0)
+            || self
+                .app
+                .output
+                .sent_for_turn(turn)
+                .is_some_and(|sent| samples > sent)
+        {
+            return Err(Failure::Protocol);
+        }
+        Ok(self.app.output.contiguous_prefix(turn, samples))
+    }
+
+    async fn cut_ack(
+        &mut self,
+        session: &mut Session,
+        turn: u64,
+        samples: u64,
+    ) -> Result<(), Failure> {
+        self.cuts.remove(&turn).ok_or(Failure::Protocol)?;
+        let prefix = self.render_prefix(turn, samples)?;
+        session
+            .truncate(turn, prefix)
+            .await
+            .map_err(service_failure)
+    }
+
+    async fn local_cut(
+        &mut self,
+        session: &mut Session,
+        turn: u64,
+        samples: u64,
+    ) -> Result<(), Failure> {
+        let prefix = self.render_prefix(turn, samples)?;
+        if self.cuts.contains_key(&turn) {
+            // The app always answers the bridge's request even when it cut locally.
+            return Ok(());
+        }
+        self.truncate_if_unretired(session, turn, prefix).await
+    }
+
+    async fn truncate_if_unretired(
+        &mut self,
+        session: &mut Session,
+        turn: u64,
+        prefix: u64,
+    ) -> Result<(), Failure> {
+        if !self.is_retired(turn) {
+            self.retire(turn)?;
+            session
+                .truncate(turn, prefix)
+                .await
+                .map_err(service_failure)?;
+        }
+        Ok(())
+    }
+
+    async fn provider<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+        event: Event,
+    ) -> Result<(), Failure> {
+        peer.check()?;
+        match event {
+            Event::Created { turn } => {
+                self.latest_turn = turn;
+                if self.app.controls.held || !self.heard_input {
+                    // A round crossed a gate/gap/Hold with no fresh input to answer.
+                    self.retire(turn)?;
+                    session.cancel(turn).await?;
+                    if self.app.controls.held {
+                        self.app.controls.retired_turn = turn;
+                    }
+                }
+                self.heard_input = false;
+            }
+            Event::Audio { turn, start, pcm } => self.enqueue(turn, start, &pcm),
+            Event::Finished { .. } => {}
+            Event::Interrupt { turn } => self.provider_cut(peer, session, turn).await?,
+        }
+        Ok(())
+    }
+
+    fn enqueue(&mut self, turn: u64, start: u64, pcm: &[u8]) {
+        if !self.is_retired(turn) {
+            self.app.output.enqueue(turn, start, pcm);
+        }
+    }
+
+    async fn provider_cut<S: VoiceSocket, F: Fn() -> bool>(
+        &mut self,
+        peer: &mut Peer<'_, S, F>,
+        session: &mut Session,
+        turn: u64,
+    ) -> Result<(), Failure> {
+        if self.is_retired(turn) {
+            return Ok(());
+        }
+        if turn > self.app.output.sent_turn() {
+            return self.truncate_if_unretired(session, turn, 0).await;
+        }
+        if self.cuts.len() >= MAX_CUTS_WAITING {
+            return Err(Failure::SlowPeer);
+        }
+        self.retire(turn)?;
+        peer.send(ServerFrame::Cut { turn }).await?;
+        self.cuts.insert(turn, Instant::now() + peer.patience);
+        Ok(())
+    }
+}
+
+fn service_failure(error: ProviderError) -> Failure {
+    match error {
+        ProviderError::Protocol => Failure::Protocol,
+        other => other.into(),
+    }
+}

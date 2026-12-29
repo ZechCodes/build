@@ -14,6 +14,7 @@ mod passed_over;
 mod pending_calls;
 mod plain_json;
 mod registry;
+mod service_v1;
 mod slot;
 mod starting_map;
 mod tools;
@@ -254,6 +255,7 @@ impl From<ProviderError> for Failure {
             ProviderError::Busy => Self::Busy,
             ProviderError::NotReady => Self::ModelNotReady,
             ProviderError::Stalled => Self::SlowPeer,
+            ProviderError::SlowConnection => Self::SlowConnection,
             _ => Self::ProviderUnavailable,
         }
     }
@@ -308,6 +310,9 @@ async fn connect_and_run<S: VoiceSocket, F: Fn() -> bool>(
     tools: ToolDefinitions,
 ) -> Result<(), Failure> {
     peer.check()?;
+    if selection.adapter == config::Adapter::Build {
+        return service_v1::flow::run(peer, registry, selection).await;
+    }
     let started = std::time::Instant::now();
     let is_live = &peer.is_live;
     let provider = tokio::select! {

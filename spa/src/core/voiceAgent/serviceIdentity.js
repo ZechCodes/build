@@ -2,12 +2,17 @@ export const isVoiceServiceId = (id) => typeof id === "string" && /^[a-z][a-z0-9
 export const isVoiceServiceBinding = (binding) => typeof binding === "string"
   && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(binding);
 
+export const BUILD_VOICE_ADAPTER = "build";
+export const isVoiceServiceAdapter = (adapter) => adapter === "edgeinstant" || adapter === BUILD_VOICE_ADAPTER;
+
 export const voiceProviderKey = (provider) => provider && JSON.stringify(provider.serviceId
   ? [provider.deviceId, provider.serviceId, provider.binding] : [provider.deviceId, provider.model]);
 
 export const sameVoiceProvider = (first, next) => voiceProviderKey(first ?? null) === voiceProviderKey(next ?? null);
 
-export const voiceServiceChoice = (deviceId, row) => ({ deviceId, serviceId: row.id, binding: row.binding, model: row.name });
+export const voiceServiceChoice = (deviceId, row) => ({
+  deviceId, serviceId: row.id, binding: row.binding, model: row.name, adapter: row.adapter,
+});
 
 export function voiceSelectionFields(selection, support) {
   if (!selection) {

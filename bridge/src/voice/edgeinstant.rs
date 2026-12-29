@@ -56,6 +56,7 @@ pub enum ProviderError {
     Busy,
     Protocol,
     Stalled,
+    SlowConnection,
     Closed,
 }
 

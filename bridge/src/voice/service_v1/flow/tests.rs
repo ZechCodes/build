@@ -1,0 +1,587 @@
+use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use tempfile::TempDir;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
+    net::{TcpListener, TcpStream},
+    task::JoinHandle,
+    time::timeout,
+};
+use tokio_tungstenite::{
+    accept_hdr_async,
+    tungstenite::protocol::{frame::coding::CloseCode, Role},
+    WebSocketStream,
+};
+
+use super::super::tests::FixtureUpgrade;
+use super::*;
+use crate::voice::{ToolDefinitions, VoiceDestination, VoiceService};
+
+const SHORT: Duration = Duration::from_millis(90);
+const LIMIT: Duration = Duration::from_secs(2);
+
+fn tool_fixture() -> Value {
+    serde_json::from_str(include_str!("../../../../../fixtures/api/voice/tools.json")).unwrap()
+}
+
+struct Traces(Value);
+
+impl Traces {
+    fn load() -> Self {
+        Self(
+            serde_json::from_str(include_str!("../../../../../voice-service/vectors.json"))
+                .unwrap(),
+        )
+    }
+
+    fn events(&self, name: &str) -> Vec<Value> {
+        self.0["vectors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["name"] == name)
+            .unwrap()["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|step| self.expand(step))
+            .collect()
+    }
+
+    fn expand(&self, step: &Value) -> Value {
+        let mut event = step["event"].clone();
+        if let Some(pcm) = step["pcm"].as_str() {
+            let block = &self.0["pcm"][pcm];
+            let sample = i16::try_from(block["value"].as_i64().unwrap()).unwrap();
+            let n = usize::try_from(block["samples"].as_u64().unwrap()).unwrap();
+            let key = match event["type"].as_str() {
+                Some("input_audio_buffer.append") => "audio",
+                _ => "delta",
+            };
+            event[key] = json!(STANDARD.encode(sample.to_le_bytes().repeat(n)));
+        }
+        event
+    }
+}
+
+struct Line {
+    app: WebSocketStream<DuplexStream>,
+    provider: WebSocketStream<TcpStream>,
+    task: JoinHandle<()>,
+    root: TempDir,
+    service: std::sync::Arc<VoiceService>,
+    stream: Option<Value>,
+    seq: u64,
+}
+
+impl Line {
+    async fn open() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let directory = root.path().join("voice.d");
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let registration = directory.join("speech.json");
+        let address = listener.local_addr().unwrap();
+        fs::write(&registration, json!({"version": 1, "adapter":"build", "name":"Scripted voice", "port":address.port()}).to_string()).unwrap();
+        fs::set_permissions(registration, fs::Permissions::from_mode(0o600)).unwrap();
+        let service = std::sync::Arc::new(VoiceService::load(root.path()));
+        let list = service.list("test-epoch", false).await;
+        let row = list
+            .services
+            .first()
+            .expect("Build registration is discoverable");
+        let request =
+            VoiceDestination::parse(Some(&json!(row.id)), Some(&json!(row.binding))).unwrap();
+        let selected = service.select(request.as_ref(), None).unwrap();
+        let permit = service.reserve().unwrap();
+        let (bridge, app) = tokio::io::duplex(64 * 1024);
+        let app = WebSocketStream::from_raw_socket(app, Role::Client, None).await;
+        let owner = service.clone();
+        let tools: ToolDefinitions =
+            serde_json::from_value(tool_fixture()["definitions"].clone()).unwrap();
+        let task = tokio::spawn(async move {
+            let mut page = WebSocketStream::from_raw_socket(bridge, Role::Server, None).await;
+            owner
+                .run_selected(&mut page, permit, tools, selected, || true)
+                .await;
+        });
+        let provider = timeout(LIMIT, admit(listener, &address.to_string()))
+            .await
+            .unwrap();
+        Self {
+            app,
+            provider,
+            task,
+            root,
+            service,
+            stream: None,
+            seq: 0,
+        }
+    }
+
+    async fn setup(&mut self) {
+        let trace = Traces::load().events("setup_before_media");
+        self.offer(&trace[0], &trace[1]).await;
+        self.echo(trace[1].clone()).await;
+    }
+
+    async fn offer(&mut self, created: &Value, update: &Value) {
+        self.service_event(created).await;
+        assert_eq!(self.service_next().await, *update);
+    }
+
+    async fn echo(&mut self, mut update: Value) {
+        update["type"] = json!("session.updated");
+        self.service_event(&update).await;
+        let ready = self.app_next("session.created").await;
+        self.stream = Some(ready["stream"].clone());
+    }
+
+    async fn service_event(&mut self, event: &Value) {
+        self.provider
+            .send(Message::Text(event.to_string()))
+            .await
+            .unwrap();
+    }
+
+    async fn service_next(&mut self) -> Value {
+        let message = timeout(LIMIT, self.provider.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        serde_json::from_str(message.to_text().unwrap()).unwrap()
+    }
+
+    async fn app_event(&mut self, mut event: Value) {
+        event["stream"] = self.stream.clone().unwrap();
+        event["seq"] = json!(self.seq);
+        event["v"] = json!(1);
+        self.seq += 1;
+        self.app
+            .send(Message::Binary(serde_json::to_vec(&event).unwrap()))
+            .await
+            .unwrap();
+    }
+
+    async fn app_next(&mut self, kind: &str) -> Value {
+        loop {
+            let message = timeout(LIMIT, self.app.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            if message.is_ping() {
+                continue;
+            }
+            let event: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            if event["kind"] == "heartbeat" || event["kind"] == "build.clock" {
+                continue;
+            }
+            assert_eq!(event["kind"], kind);
+            return event;
+        }
+    }
+
+    async fn input(&mut self, event: &Value, start: u64, at: Option<u64>) {
+        let mut frame =
+            json!({"kind":"input_audio_buffer.append", "start":start, "audio":event["audio"]});
+        if let Some(at) = at {
+            frame["at"] = json!(at);
+        }
+        self.app_event(frame).await;
+    }
+
+    async fn gate(&mut self, open: bool, at: Option<u64>) {
+        let mut frame = json!({"kind":"build.input_gate", "open":open});
+        if let Some(at) = at {
+            frame["at"] = json!(at);
+        }
+        self.app_event(frame).await;
+        assert_eq!(
+            self.service_next().await,
+            json!({"type":"input.gate", "open":open})
+        );
+    }
+
+    async fn stop(mut self) {
+        self.app.close(None).await.unwrap();
+        timeout(LIMIT, self.task).await.unwrap().unwrap();
+        assert!(!self.service.is_busy());
+    }
+}
+
+async fn admit(listener: TcpListener, authority: &str) -> WebSocketStream<TcpStream> {
+    let (mut probe, _) = listener.accept().await.unwrap();
+    let mut request = Vec::new();
+    while !request.ends_with(b"\r\n\r\n") {
+        request.push(probe.read_u8().await.unwrap());
+        assert!(request.len() < 1024);
+    }
+    let head = String::from_utf8(request).unwrap().to_ascii_lowercase();
+    assert!(head.starts_with("get /readyz http/1.1\r\n"));
+    assert!(head.contains(&format!("\r\nhost: {authority}\r\n")));
+    let body = r#"{"versions":[1],"features":["tools","announcements"]}"#;
+    let response = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    probe.write_all(response.as_bytes()).await.unwrap();
+    let (stream, _) = listener.accept().await.unwrap();
+    accept_hdr_async(stream, FixtureUpgrade::accepting(authority))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn an_exact_echo_is_the_barrier_for_app_readiness_and_every_kind_of_input() {
+    let trace = Traces::load().events("setup_before_media");
+    let mut line = Line::open().await;
+    line.offer(&trace[0], &trace[1]).await;
+    let (page, provider) = tokio::join!(
+        timeout(SHORT, line.app.next()),
+        timeout(SHORT, line.provider.next())
+    );
+    assert!(page.is_err(), "no app-ready signal while the echo is held");
+    assert!(
+        provider.is_err(),
+        "no gate, gap, audio or context while the echo is held"
+    );
+    line.echo(trace[1].clone()).await;
+    line.app_event(json!({"kind":"build.context", "devices":[], "complete":true}))
+        .await;
+    line.app_event(tool_fixture()["result"].clone()).await;
+    line.app_event(
+        json!({"kind":"conversation.item.create","item":{"type":"message","role":"user",
+        "content":[{"type":"input_text","text":"Synthetic update"}]}}),
+    )
+    .await;
+    line.gate(true, None).await;
+    let input = Traces::load().events("minimal")[2].clone();
+    line.input(&input, 0, None).await;
+    assert_eq!(line.service_next().await, input);
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn a_stalled_offer_closes_the_provider_without_releasing_media() {
+    check_setup_stall(false).await;
+}
+
+#[tokio::test]
+async fn a_stalled_echo_closes_the_provider_without_releasing_media() {
+    check_setup_stall(true).await;
+}
+
+async fn check_setup_stall(send_offer: bool) {
+    let mut line = Line::open().await;
+    if send_offer {
+        let trace = Traces::load().events("setup_before_media");
+        line.offer(&trace[0], &trace[1]).await;
+    }
+    let close = timeout(SETUP_TIMEOUT + LIMIT, line.provider.next())
+        .await
+        .unwrap()
+        .expect("the provider receives a WebSocket Close")
+        .expect("the connection stays live until the Close frame");
+    assert!(
+        matches!(close, Message::Close(Some(frame)) if frame.code == CloseCode::Error && frame.reason.is_empty())
+    );
+    let error = line.app_next("error").await;
+    assert_eq!(error["code"], "provider_unavailable");
+    timeout(LIMIT, line.task).await.unwrap().unwrap();
+    assert!(!line.service.is_busy());
+}
+
+#[tokio::test]
+async fn a_bad_echo_never_releases_held_input_or_falls_back() {
+    let trace = Traces::load().events("bad_echo");
+    let mut line = Line::open().await;
+    line.offer(&trace[0], &trace[1]).await;
+    line.service_event(&trace[2]).await;
+    let error = line.app_next("error").await;
+    assert_eq!(error["code"], "service_incompatible");
+    let last = timeout(LIMIT, line.provider.next()).await.unwrap();
+    assert!(last.is_none_or(|message| message.is_err() || message.unwrap().is_close()));
+    timeout(LIMIT, line.task).await.unwrap().unwrap();
+    assert!(!line.service.is_busy());
+}
+
+#[tokio::test]
+async fn mute_finishes_only_the_audio_already_delivered() {
+    let trace = Traces::load().events("finish_pre_mute");
+    let mut line = Line::open().await;
+    line.setup().await;
+    line.gate(true, None).await;
+    line.input(&trace[1], 0, None).await;
+    assert_eq!(line.service_next().await, trace[1]);
+    line.service_event(&trace[2]).await;
+    line.input(&trace[3], 960, None).await;
+    assert_eq!(line.service_next().await, trace[3]);
+    line.gate(false, None).await;
+    for event in &trace[5..=8] {
+        line.service_event(event).await;
+    }
+    let audio = line.app_next("response.output_audio.delta").await;
+    assert_eq!(audio["delta"], trace[7]["delta"]);
+    assert!(
+        timeout(SHORT, line.provider.next()).await.is_err(),
+        "no muted samples, including synthetic silence"
+    );
+    line.gate(true, None).await;
+    line.input(&trace[10], 1920, None).await;
+    assert_eq!(line.service_next().await, trace[10]);
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn clocked_loss_reaches_the_service_as_a_gap_before_the_next_audio() {
+    let trace = Traces::load().events("discard_gap");
+    let mut line = Line::open().await;
+    line.setup().await;
+    let at = page_clock::now_ms() as u64;
+    line.app_event(json!({"kind":"build.clock","id":0,"at":at}))
+        .await;
+    line.gate(true, Some(at)).await;
+    line.input(&trace[1], 0, Some(at + 40)).await;
+    assert_eq!(line.service_next().await, trace[1]);
+    line.input(&trace[5], 1920, Some(at + 120)).await;
+    assert_eq!(line.service_next().await, trace[3]);
+    assert_eq!(line.service_next().await, trace[5]);
+    line.gate(false, Some(at + 120)).await;
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn a_generation_change_ends_the_same_running_carrier_before_new_input() {
+    let mut line = Line::open().await;
+    line.setup().await;
+    line.gate(true, None).await;
+    fs::remove_file(line.root.path().join("voice.d/speech.json")).unwrap();
+    line.service.refresh().await;
+    assert_eq!(line.app_next("error").await["code"], "service_gone");
+    timeout(LIMIT, line.task).await.unwrap().unwrap();
+    assert!(!line.service.is_busy());
+}
+
+#[tokio::test]
+async fn exact_prefix_on_provider_stop_then_local_cut_after_done() {
+    let trace = Traces::load().events("cut_during_and_after");
+    let mut line = Line::open().await;
+    line.setup().await;
+    line.gate(true, None).await;
+    line.input(&trace[1], 0, None).await;
+    assert_eq!(line.service_next().await, trace[1]);
+    for event in &trace[2..=4] {
+        line.service_event(event).await;
+    }
+    for _ in 0..2 {
+        line.app_next("response.output_audio.delta").await;
+    }
+    line.service_event(&trace[5]).await;
+    assert_eq!(
+        line.app_next("output_audio_buffer.cleared").await["turn"],
+        1
+    );
+    // A local cut crossing the service's stop must still answer the exact request once.
+    line.app_event(json!({"kind":"playback.interrupt","turn":1,"samples":960}))
+        .await;
+    line.app_event(json!({"kind":"playback.cut_ack","turn":1,"samples":960}))
+        .await;
+    assert_eq!(line.service_next().await, trace[6]);
+    line.service_event(&trace[7]).await;
+    line.input(&trace[8], 960, None).await;
+    assert_eq!(line.service_next().await, trace[8]);
+    for event in &trace[9..=11] {
+        line.service_event(event).await;
+    }
+    assert_eq!(
+        line.app_next("response.output_audio.delta").await["turn"],
+        2
+    );
+    line.app_event(json!({"kind":"playback.interrupt","turn":2,"samples":0}))
+        .await;
+    assert_eq!(line.service_next().await, trace[12]);
+    line.input(&trace[13], 1920, None).await;
+    assert_eq!(line.service_next().await, trace[13]);
+    for event in &trace[14..=16] {
+        line.service_event(event).await;
+    }
+    let third = line.app_next("response.output_audio.delta").await;
+    assert_eq!(
+        (third["turn"].as_u64(), third["start"].as_u64()),
+        (Some(3), Some(0))
+    );
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn cut_drains_late_delta_and_one_terminal_marker() {
+    let trace = Traces::load().events("cut_race");
+    let mut line = Line::open().await;
+    line.setup().await;
+    line.gate(true, None).await;
+    line.input(&trace[1], 0, None).await;
+    assert_eq!(line.service_next().await, trace[1]);
+    for event in &trace[2..=3] {
+        line.service_event(event).await;
+    }
+    line.app_next("response.output_audio.delta").await;
+    line.app_event(json!({"kind":"playback.interrupt","turn":1,"samples":960}))
+        .await;
+    assert_eq!(line.service_next().await, trace[4]);
+    for event in &trace[5..] {
+        line.service_event(event).await;
+    }
+    assert!(
+        timeout(SHORT, line.app.next()).await.is_err(),
+        "retired audio stayed in the provider leg"
+    );
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn hold_keeps_receiving_input_and_release_retires_crossed_rounds() {
+    let trace = Traces::load().events("hold_and_cancel");
+    let mut line = Line::open().await;
+    line.setup().await;
+    line.gate(true, None).await;
+    line.input(&trace[1], 0, None).await;
+    assert_eq!(line.service_next().await, trace[1]);
+    for event in &trace[2..=3] {
+        line.service_event(event).await;
+    }
+    line.app_next("response.output_audio.delta").await;
+    line.app_event(json!({"kind":"build.hold","held":true,"turn":1,"samples":0,"generation":1}))
+        .await;
+    assert_eq!(line.service_next().await, trace[5]);
+    assert_eq!(line.service_next().await, trace[6]);
+    line.service_event(&trace[8]).await;
+    line.input(&trace[9], 960, None).await;
+    assert_eq!(line.service_next().await, trace[9]);
+    line.app_event(json!({"kind":"build.hold","held":false,"turn":0,"samples":0,"generation":2}))
+        .await;
+    assert_eq!(line.service_next().await, trace[10]);
+    assert_eq!(line.app_next("build.resumed").await["turn"], 1);
+    line.service_event(&trace[12]).await;
+    assert_eq!(line.service_next().await, trace[15]);
+    line.service_event(&json!({"type":"response.done","turn":2,"status":"cancelled"}))
+        .await;
+    line.input(&trace[11], 1920, None).await;
+    assert_eq!(line.service_next().await, trace[11]);
+    for event in &trace[18..=20] {
+        line.service_event(event).await;
+    }
+    let audio = line.app_next("response.output_audio.delta").await;
+    assert_eq!(audio["turn"], 3);
+    assert_eq!(audio["start"], 0);
+    line.stop().await;
+}
+
+#[test]
+fn all_orderings_of_cut_and_queued_audio_preserve_the_next_turn() {
+    let trace = Traces::load().events("cut_race");
+    let enqueue = |speech: &mut Speech, event: &Value, turn: u64| {
+        let start = event["start"].as_u64().unwrap();
+        let pcm = STANDARD.decode(event["delta"].as_str().unwrap()).unwrap();
+        speech.enqueue(turn, start, &pcm);
+    };
+    let old_audio = &trace[5..=7];
+    for cut_at in 0..=old_audio.len() {
+        // The cut races with old chunks and with the next turn's first delta.
+        for new_before_cut in [false, true] {
+            let mut queued = Speech::new(0);
+            enqueue(&mut queued, &trace[3], 1);
+            let initial = queued.app.output.take().unwrap().1;
+            queued.app.output.sent(initial);
+            for event in &old_audio[..cut_at] {
+                enqueue(&mut queued, event, 1);
+            }
+            if new_before_cut {
+                enqueue(&mut queued, &trace[3], 2);
+            }
+            queued.retire(1).unwrap();
+            for event in &old_audio[cut_at..] {
+                enqueue(&mut queued, event, 1);
+            }
+            if !new_before_cut {
+                enqueue(&mut queued, &trace[3], 2);
+            }
+            let (_, fresh) = queued.app.output.take().unwrap();
+            assert_eq!((fresh.turn, fresh.start), (2, 0));
+            assert!(queued.app.output.take().is_none());
+            let mut next_session = Speech::new(0);
+            enqueue(&mut next_session, &trace[3], 1);
+            assert_eq!(next_session.app.output.take().unwrap().1.turn, 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn delayed_capture_from_before_reopening_cannot_become_fresh_audio() {
+    let trace = Traces::load().events("finish_pre_mute");
+    let mut line = Line::open().await;
+    line.setup().await;
+    let at = page_clock::now_ms() as u64;
+    line.app_event(json!({"kind":"build.clock","id":0,"at":at}))
+        .await;
+    line.gate(false, Some(at)).await;
+    line.gate(true, Some(at + 120)).await;
+    line.input(&trace[3], 0, Some(at + 80)).await;
+    assert_eq!(
+        line.service_next().await,
+        json!({"type":"input.gap", "at":0})
+    );
+    line.input(&trace[3], 960, Some(at + 120)).await;
+    line.input(&trace[1], 1920, Some(at + 160)).await;
+    assert_eq!(line.service_next().await, trace[1]);
+    line.stop().await;
+}
+
+#[tokio::test]
+async fn a_late_stop_can_cut_an_older_turn_without_cutting_the_current_turn() {
+    let trace = Traces::load().events("cut_during_and_after");
+    let mut line = Line::open().await;
+    line.setup().await;
+    line.gate(true, None).await;
+    line.input(&trace[1], 0, None).await;
+    assert_eq!(line.service_next().await, trace[1]);
+    for event in &trace[2..=4] {
+        line.service_event(event).await;
+    }
+    line.service_event(&json!({"type":"response.done","turn":1,"status":"completed"}))
+        .await;
+    for _ in 0..2 {
+        line.app_next("response.output_audio.delta").await;
+    }
+    line.input(&trace[8], 960, None).await;
+    assert_eq!(line.service_next().await, trace[8]);
+    for event in &trace[9..=10] {
+        line.service_event(event).await;
+    }
+    assert_eq!(
+        line.app_next("response.output_audio.delta").await["turn"],
+        2
+    );
+    line.service_event(&trace[5]).await;
+    line.service_event(&trace[5]).await;
+    assert_eq!(
+        line.app_next("output_audio_buffer.cleared").await["turn"],
+        1
+    );
+    line.app_event(json!({"kind":"playback.cut_ack","turn":1,"samples":960}))
+        .await;
+    assert_eq!(line.service_next().await, trace[6]);
+    let mut next = trace[10].clone();
+    next["start"] = json!(960);
+    line.service_event(&next).await;
+    line.service_event(&trace[11]).await;
+    let delta = line.app_next("response.output_audio.delta").await;
+    assert_eq!(
+        (delta["turn"].as_u64(), delta["start"].as_u64()),
+        (Some(2), Some(960))
+    );
+    assert!(timeout(SHORT, line.provider.next()).await.is_err());
+    line.stop().await;
+}

@@ -13,10 +13,12 @@ const { chromium, _electron: electron } = createRequire(resolve(process.cwd(), "
 const fixture = JSON.parse(await readFile(process.env.BUILD_HTTP_QUALIFICATION_FIXTURE, "utf8"));
 const { hostedOrigin, bridgeOrigin, deviceId, email, runDir, caFile } = fixture;
 const model = process.env.VOICE_MODEL;
+const speechOnly = process.env.VOICE_ADAPTER === "build";
+const nativeHttps = Boolean(process.env.VOICE_ELECTRON && process.env.VOICE_TRANSPORT === "https");
 
 // What each connection has to show beyond the conversation they share.
 const transport = {
-  https: { connect: addDeviceByUrl, staysLive: staysLiveThroughRenewal, carriedVoice: async () => {} },
+  https: { connect: nativeHttps ? connectNativeHttps : addDeviceByUrl, staysLive: staysLiveThroughRenewal, carriedVoice: async () => {} },
   webrtc: { connect: connectsPeerToPeer, staysLive: staysLivePastTheLease, carriedVoice: onlyTheVoiceChannelCarriedAudio },
 }[process.env.VOICE_TRANSPORT];
 
@@ -33,8 +35,12 @@ page.on("response", (response) => requests.push({
 }));
 await context.route("**/*", (route) =>
   [hostedOrigin, bridgeOrigin].includes(new URL(route.request().url()).origin) ? route.continue() : route.abort());
+if (speechOnly && process.env.VOICE_TRANSPORT === "https") {
+  await context.routeWebSocket("ws://localhost:18090/**", (socket) => socket.close());
+}
 await context.addInitScript(measureSpeakers);
 await context.addInitScript(measureChannels);
+if (speechOnly) await context.addInitScript(measureVoiceReadiness);
 page.on("websocket", (socket) => {
   const seen = { origin: new URL(socket.url()).origin, bytes: 0 };
   sockets.push(seen);
@@ -44,13 +50,19 @@ page.on("websocket", (socket) => {
 try {
   await signIn();
   await transport.connect();
-  await offerAppearsByItself();
+  if (speechOnly) await refreshRegisteredService();
+  else await offerAppearsByItself();
   await chooseDevice();
-  await conversation();
-  await transport.staysLive();
-  await stopFreesTheSession(1);
-  await secondConversation();
-  await transport.carriedVoice();
+  if (speechOnly) {
+    const relayBeforeSpeech = socketBytes();
+    await buildSpeech();
+    await transport.carriedVoice(relayBeforeSpeech);
+  } else await edgeInstantSpeech();
+  if (nativeHttps) {
+    assert.ok(requests.every(({ origin }) => origin !== bridgeOrigin));
+    assert.ok(sockets.every(({ origin }) => origin !== bridgeOrigin.replace("https:", "wss:")));
+    console.log("PASS the Electron main process carried HTTPS voice without a renderer connection to the bridge");
+  }
   assert.deepEqual(pageErrors, [], "no uncaught page errors");
 } catch (error) {
   await page.screenshot({ path: resolve(runDir, "voice-failure.png") }).catch(() => {});
@@ -68,7 +80,7 @@ try {
 async function openBrowserTab() {
   const client = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH || "/usr/bin/chromium", headless: true,
-    env: await trustingEnvironment(), args: ["--use-fake-ui-for-media-stream", ...microphone],
+    env: await trustingEnvironment(), args: ["--disable-gpu", "--use-fake-ui-for-media-stream", ...microphone],
   });
   const context = await client.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ["microphone"], serviceWorkers: "block" });
   return { client, context, page: await context.newPage(), appUrl: `${hostedOrigin}/app/`, signIn: signInOnThePage };
@@ -77,8 +89,8 @@ async function openBrowserTab() {
 // Nothing here grants the microphone: the app's own permission policy has to.
 async function openDesktopApp() {
   const client = await electron.launch({
-    executablePath: process.env.VOICE_ELECTRON, env: await trustingEnvironment(),
-    args: ["--ozone-platform=x11", ...microphone, fileURLToPath(new URL("electron-launch.mjs", import.meta.url))],
+    executablePath: process.env.VOICE_ELECTRON, env: { ...await trustingEnvironment(), NODE_EXTRA_CA_CERTS: caFile },
+    args: ["--disable-gpu", "--ozone-platform=x11", ...microphone, fileURLToPath(new URL("electron-launch.mjs", import.meta.url))],
   });
   return { client, context: client.context(), page: await client.firstWindow(), appUrl: `${hostedOrigin}/app/desktop`,
     signIn: loadSignedIn };
@@ -149,6 +161,16 @@ function measureChannels() {
   };
 }
 
+function measureVoiceReadiness() {
+  let ready = false;
+  window.__voiceReady = [];
+  new MutationObserver(() => {
+    const live = Boolean(document.querySelector('#voice-desktop .voice-active[data-connection="live"]'));
+    if (live && !ready) window.__voiceReady.push(Date.now());
+    ready = live;
+  }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-connection"] });
+}
+
 async function signInOnThePage() {
   await page.goto(`${hostedOrigin}/auth/dummy/login`);
   await page.fill("#email", email);
@@ -174,6 +196,16 @@ async function addDeviceByUrl() {
   console.log("PASS the app connected to the bridge over HTTPS");
 }
 
+async function connectNativeHttps() {
+  assert.equal(await page.evaluate(() => typeof globalThis.buildBridgeHttp?.voiceOpen), "function");
+  await page.goto(`${appUrl}#/device/${deviceId}/settings/connection`);
+  await page.reload();
+  await page.fill("#device-bridge-url", bridgeOrigin, { timeout: 20_000 });
+  await page.click("[data-http-address] button[type=submit]");
+  await page.waitForFunction(() => document.body.textContent.includes("Connected to 1 device"), null, { timeout: 20_000 });
+  console.log("PASS the desktop app connected to the bridge over native HTTPS");
+}
+
 async function connectsPeerToPeer() {
   await until("an open peer connection", async () => (await peerConnections()).some(({ state }) => state === "connected"), 30_000);
   assert.equal(requests.some(({ origin }) => origin === bridgeOrigin), false);
@@ -189,6 +221,18 @@ async function offerAppearsByItself() {
   console.log("PASS the saved refusal cleared on the next connection, with nothing clicked");
 }
 
+async function refreshRegisteredService() {
+  await page.goto(`${appUrl}#/account/settings/voice-agent`);
+  await page.selectOption("#voice-agent-device", deviceId, { timeout: 20_000 });
+  await page.locator("#voice-agent-provider-note").filter({ hasText: "This device has no voice model that Build can use." })
+    .waitFor({ timeout: 20_000 });
+  await writeFile(process.env.VOICE_ENABLE_MARKER, "");
+  await until("the disposable Build registration", () => readFile(process.env.VOICE_REGISTERED_MARKER)
+    .then(() => true, () => false), 5_000);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  console.log("PASS the app refreshed discovery on the existing Opening");
+}
+
 function waitForDeviceOption({ offered }) {
   return page.waitForFunction(({ deviceId, offered }) => {
     const option = document.querySelector(`#voice-agent-device option[value="${deviceId}"]`);
@@ -197,18 +241,79 @@ function waitForDeviceOption({ offered }) {
 }
 
 async function chooseDevice() {
-  const service = await turnOnVoice(page, deviceId);
+  const service = await turnOnVoice(page, deviceId, 15_000, speechOnly ? model : undefined);
   assert.ok(service.includes(model), `the service is ${service}, not ${model}`);
+  if (speechOnly) {
+    const selected = JSON.parse(await page.locator("#voice-agent-model").inputValue());
+    assert.equal(selected[1], "speech-fixture", "selected the explicit voice.d registration");
+    assert.match(await page.locator("#voice-agent-features").textContent(), /Speech only/u);
+  }
   await page.screenshot({ path: resolve(runDir, "voice-settings.png") });
   console.log(`PASS the device can be chosen, with ${model}`);
 }
 
-async function startVoice() {
-  await page.click('#voice-desktop [data-voice-action="start"]');
-  const dialog = page.getByRole("dialog", { name: "Start voice" });
+async function pressStart({ retry = false } = {}) {
+  await page.click(`#voice-desktop [data-voice-action="${retry ? "error" : "start"}"]`);
+  const dialog = page.getByRole("dialog", { name: retry ? "Voice session" : "Start voice" });
   assert.equal(await dialog.getByRole("button", { name: "End the other session and start here" }).count(), 0);
-  await dialog.getByRole("button", { name: "Start voice" }).click();
+  await dialog.getByRole("button", { name: retry ? "Retry voice" : "Start voice" }).click();
+}
+
+async function startVoice() {
+  await pressStart();
   await page.locator('#voice-desktop .voice-active[data-connection="live"]').waitFor({ timeout: 15_000 });
+}
+
+async function edgeInstantSpeech() {
+  await conversation();
+  await transport.staysLive();
+  await stopFreesTheSession(1);
+  await secondConversation();
+  await transport.carriedVoice();
+}
+
+async function buildSpeech() {
+  const controls = page.locator("#voice-desktop");
+  const activeVoice = controls.locator('.voice-active[data-connection="live"]');
+  await pressStart();
+  await providerEvent("setup_waiting", { session: 1 });
+  assert.equal(await activeVoice.count(), 0, "app waits for the service echo");
+  await providerEvent("no_early_input", { session: 1 });
+  const echo = await providerEvent("echo_sent", { session: 1 });
+  await activeVoice.waitFor({ timeout: 10_000 });
+  const ready = await page.evaluate(() => window.__voiceReady);
+  assert.equal(ready.length, 1);
+  assert.ok(ready[0] >= Math.floor(echo.at), "app reported readiness after the echo");
+  await providerEvent("input_open", { session: 1 });
+  await providerEvent("heard_speech", { session: 1 });
+  console.log("PASS Build waited for the exact v1 echo and forwarded captured microphone audio");
+
+  await controls.getByRole("button", { name: "Mute microphone" }).click();
+  const { at, samples } = await providerEvent("input_closed", { session: 1 });
+  assert.ok(samples >= 960, "gate closure finished delivered microphone input");
+  const { at: speaking } = await providerEvent("speaking", { session: 1 });
+  await controls.locator('.voice-active[data-playing="true"]').waitFor({ timeout: 10_000 });
+  const { at: audible } = await speakersBecome(true, speaking);
+  const { at: done } = await providerEvent("done", { session: 1 });
+  await speakersBecome(false, Math.max(audible, done - 75));
+  assert.ok(speaking >= at, "reply followed the gate closure");
+  assert.equal(await activeVoice.getAttribute("data-gated"), "true");
+  const closed = (await providerEvents()).filter((event) => event.event === "input_closed");
+  assert.equal(closed.length, 1, "one pre-mute flush");
+  console.log("PASS the listener flushed pre-mute speech through the app's playback graph while muted");
+
+  await controls.getByRole("button", { name: "Unmute microphone" }).click();
+  await providerEvent("input_open", { session: 1, samples });
+  await stopFreesTheSession(1);
+  await pressStart();
+  await providerEvent("bad_echo_closed", { session: 2 });
+  assert.equal(await activeVoice.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.__voiceReady), ready);
+  const failure = controls.getByRole("button", { name: "Voice session ended. Show details" });
+  await failure.click({ timeout: 10_000 });
+  await page.getByRole("dialog", { name: "Voice session" })
+    .getByText(/voice service is incompatible|voice provider returned an invalid response/iu).waitFor();
+  console.log("PASS an invalid setup closed without sending input or falling back");
 }
 
 async function conversation() {
@@ -266,13 +371,18 @@ async function staysLivePastTheLease() {
   console.log("PASS voice stayed live well past the bridge's lease");
 }
 
-async function onlyTheVoiceChannelCarriedAudio() {
+function socketBytes() {
+  return sockets.reduce((sum, { bytes }) => sum + bytes, 0);
+}
+
+async function onlyTheVoiceChannelCarriedAudio(relayBeforeSpeech = 0) {
   const live = (await peerConnections()).filter(({ state }) => state === "connected");
   assert.equal(live.length, 1, "Stop left the app on its own connection");
   const { voice } = live[0].channels;
-  assert.ok(voice.sent > 100_000 && voice.received > 100_000, `voice carried ${JSON.stringify(voice)}`);
+  const floor = speechOnly ? 15_000 : 100_000;
+  assert.ok(voice.sent > floor && voice.received > floor, `voice carried ${JSON.stringify(voice)}`);
   assert.deepEqual([...new Set(sockets.map(({ origin }) => origin))], ["ws://localhost:18090"], "no socket but the relay's");
-  const relayed = sockets.reduce((sum, { bytes }) => sum + bytes, 0);
+  const relayed = socketBytes() - relayBeforeSpeech;
   assert.ok(relayed < voice.received / 4, `the relay carried ${relayed} bytes`);
   assert.equal(requests.some(({ origin }) => origin === bridgeOrigin), false, "nothing used the bridge's HTTPS address");
   console.log(`PASS audio stayed on the voice channel (${voice.sent} bytes up, ${voice.received} down; relay ${relayed})`);

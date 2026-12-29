@@ -15,7 +15,6 @@ use super::{
     config::Adapter,
     tools::{ToolCall, ToolResult, MAX_OPEN_CALLS},
 };
-use filter::Filter;
 use storage::SessionWriter;
 pub(in crate::voice) use storage::{Writer, DIRECTORY};
 
@@ -63,7 +62,6 @@ pub(super) struct DebugLog<'a> {
     metadata: SessionWriter,
     text: Option<SessionWriter>,
     id: Uuid,
-    filter: Filter,
     gate: bool,
     heard: bool,
     turn: Option<u64>,
@@ -86,7 +84,6 @@ impl<'a> DebugLog<'a> {
             current,
             text: None,
             id: Uuid::new_v4(),
-            filter: Filter::default(),
             gate: false,
             heard: false,
             turn: None,
@@ -96,7 +93,7 @@ impl<'a> DebugLog<'a> {
         };
         let mut event = json!({"event":"session_start", "bridge_version":env!("CARGO_PKG_VERSION"),
             "wire_version":crate::api::API_VERSION, "adapter":adapter.as_str()});
-        if let Some(model) = model.filter(|label| label.len() <= 64 && log.filter.accepts(label)) {
+        if let Some(model) = model.filter(|label| label.len() <= 64 && filter::accepts(label)) {
             let label = if adapter == Adapter::Build {
                 "registration"
             } else {
@@ -131,7 +128,9 @@ impl<'a> DebugLog<'a> {
     }
 
     pub(super) fn gate(&mut self, open: bool) {
-        self.boundary();
+        if open {
+            self.boundary();
+        }
         self.gate = open;
         self.record(json!({"event":"gate", "open":open}));
     }
@@ -158,21 +157,18 @@ impl<'a> DebugLog<'a> {
         self.heard |= self.gate;
     }
 
+    pub(super) fn input_loss(&mut self, affects_reply: bool) {
+        if affects_reply {
+            self.boundary();
+        } else {
+            self.heard = false;
+        }
+    }
+
     pub(super) fn begin(&mut self, turn: u64, clean: bool, continued: bool) {
         let fresh = std::mem::take(&mut self.heard);
         let bound = fresh || (continued && self.turn.is_some());
-        self.turn = (self.gate && clean && bound).then_some(turn);
-    }
-
-    pub(super) fn exclude(&mut self, source: &Value) {
-        self.filter.exclude(source);
-    }
-
-    pub(super) fn exclude_json(&mut self, source: &str) {
-        match serde_json::from_str(source) {
-            Ok(value) => self.exclude(&value),
-            Err(_) => self.filter.disable(),
-        }
+        self.turn = (clean && bound).then_some(turn);
     }
 
     pub(super) fn call(&mut self, call: &ToolCall, clean: bool) {
@@ -199,15 +195,14 @@ impl<'a> DebugLog<'a> {
     }
 
     fn call_arguments(&self, call: &ToolCall, clean: bool) -> Map<String, Value> {
-        if !clean || self.turn != Some(call.turn) || !self.gate {
+        if !clean || self.turn != Some(call.turn) {
             return Map::new();
         }
-        self.filter.arguments(&call.name, &call.arguments)
+        filter::arguments(&call.name, &call.arguments)
     }
 
     fn record_call(&mut self, mut event: Value, arguments: Map<String, Value>) {
-        // The tool call itself is useful in the log even if the gate closes
-        // while its optional dictated arguments are queued.
+        // Fixed metadata is independent of any revocable queued arguments.
         if arguments.is_empty() {
             return self.record(event);
         }
@@ -239,9 +234,6 @@ impl<'a> DebugLog<'a> {
     }
 
     pub(super) fn result(&mut self, result: &ToolResult) {
-        // Track what can leak in subsequent arguments even if this result
-        // corresponds to a tool outside the diagnostics name allowlist.
-        self.exclude_json(&result.output);
         self.settle(&result.call_id, outcome(&result.output));
     }
 

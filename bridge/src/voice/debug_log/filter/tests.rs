@@ -3,31 +3,23 @@ use crate::harness::codex_app_server::sanitize_provider_error;
 use serde_json::json;
 
 #[test]
-fn proposed_arguments_keep_only_bounded_dictation_without_tainted_words() {
-    for (field, exposed) in [
-        ("screen", "synthetic_screen_lark"),
-        ("prompt", "synthetic_prompt_wren"),
-        ("result", "synthetic_result_crane"),
-        ("nested", "synthetic_private_tern"),
-    ] {
-        let mut filter = Filter::default();
-        filter.exclude(&json!({field: {"body": [exposed]}}));
-        let echo = format!("Please copy {} into a task", exposed.to_uppercase());
-        let given =
-            json!({"title":"Polish the brass compass", "body":echo, "project":"unlogged-target"});
-        assert_eq!(
-            filter.arguments("create_task", given.as_object().unwrap()),
-            json!({"title":"Polish the brass compass"})
-                .as_object()
-                .unwrap()
-                .clone()
-        );
-    }
+fn proposed_arguments_keep_only_allowlisted_plain_text() {
+    let given = json!({
+        "title":"Polish the brass compass",
+        "body":"Mark the garden as 415927.",
+        "project":"unlogged-target",
+        "screen":"synthetic_screen_lark",
+        "prompt":"synthetic_prompt_wren",
+        "result":{"body":"synthetic_result_crane"},
+    });
+    assert_eq!(
+        Value::Object(arguments("create_task", given.as_object().unwrap())),
+        json!({"title":"Polish the brass compass","body":"Mark the garden as 415927."})
+    );
 }
 
 #[test]
 fn credentials_and_unstructured_or_sensitive_sources_are_dropped() {
-    let filter = Filter::default();
     for example in [
         "password=synthetic-otter",
         "Bearer synthetic value",
@@ -45,23 +37,18 @@ fn credentials_and_unstructured_or_sensitive_sources_are_dropped() {
     ] {
         let given = json!({"text":example,"agent":"unlogged-target"});
         assert!(
-            filter
-                .arguments("send_instruction", given.as_object().unwrap())
-                .is_empty(),
+            arguments("send_instruction", given.as_object().unwrap()).is_empty(),
             "{example}"
         );
     }
     let given = json!({"text":"an ordinary spoken answer", "query":"private context"});
     for name in ["answer_request", "get_context", "read_task", "unknown"] {
-        assert!(filter
-            .arguments(name, given.as_object().unwrap())
-            .is_empty());
+        assert!(arguments(name, given.as_object().unwrap()).is_empty());
     }
 }
 
 #[test]
 fn codex_errors_and_voice_use_the_same_credential_forms() {
-    let filter = Filter::default();
     let title = "Polish the brass compass";
     for (body, credential) in [
         ("glpat-maplefixture", Some("glpat-maplefixture")),
@@ -78,7 +65,7 @@ fn codex_errors_and_voice_use_the_same_credential_forms() {
         ("Revision = draft; read it again, please.", None),
     ] {
         let given = json!({"title":title,"body":body});
-        let kept = Value::Object(filter.arguments("create_task", given.as_object().unwrap()));
+        let kept = Value::Object(arguments("create_task", given.as_object().unwrap()));
         // Codex's formatter independently cuts error payloads at punctuation.
         // Check the shared detector directly before applying that formatter.
         let spans = credential_spans(body);
@@ -99,25 +86,39 @@ fn codex_errors_and_voice_use_the_same_credential_forms() {
 }
 
 #[test]
-fn exclusion_overflow_disables_text_and_truncation_respects_utf8_boundaries() {
-    let mut filter = Filter::default();
-    let note = "é".repeat(2100);
-    let given = json!({"body":note});
-    let result = filter.arguments("create_task", given.as_object().unwrap());
-    assert_eq!(result["body"].as_str().unwrap().len(), 4000);
-    assert_eq!(result["truncated"], json!(["body"]));
-    filter.exclude(&json!((0..5000)
-        .map(|i| format!("quiet{i:04}"))
-        .collect::<Vec<_>>()));
-    assert!(filter
-        .arguments("create_task", given.as_object().unwrap())
-        .is_empty());
+fn opaque_ascii_runs_are_filtered_inside_unicode_text() {
+    let title = "Polish the brass compass";
+    let opaque = "abcdefghijklmnopqrstuvwxyz012345";
+    for body in [
+        format!("Use {opaque} at the gate."),
+        format!("Use “{opaque}” at the gate."),
+    ] {
+        let given = json!({"title":title,"body":body});
+        assert_eq!(
+            Value::Object(arguments("create_task", given.as_object().unwrap())),
+            json!({"title":title})
+        );
+    }
+    for body in [
+        "Mark “the garden tools” as ready.",
+        "Use “abcdefghijklmnopqrstuvwxyz01234” at the gate.",
+        "Keep “abcdefghijklmnopqrstuvwxyz01234—7” on the checklist.",
+        "Note “abcdefghijklmnopqrstuvwxyzabcdef” on the checklist.",
+        "Note “01234567890123456789012345678901” on the checklist.",
+    ] {
+        let given = json!({"title":title,"body":body});
+        assert_eq!(
+            Value::Object(arguments("create_task", given.as_object().unwrap())),
+            given
+        );
+    }
 }
 
 #[test]
-fn a_number_inside_a_result_cannot_be_echoed_as_text() {
-    let mut filter = Filter::default();
-    filter.exclude(&json!({"result":[{"reference":415927}]}));
-    assert!(!filter.accepts("Add 415927 to the note"));
-    assert!(filter.accepts("Polish the brass compass"));
+fn truncation_respects_utf8_boundaries() {
+    let note = format!("a{}", "é".repeat(2100));
+    let given = json!({"body":note});
+    let result = arguments("create_task", given.as_object().unwrap());
+    assert_eq!(result["body"].as_str().unwrap().len(), 3999);
+    assert_eq!(result["truncated"], json!(["body"]));
 }

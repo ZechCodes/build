@@ -21,7 +21,7 @@ export function mountTaskReviewControls(host, options) {
       const confirmed = await confirmAction({
         title: "Close legacy review?", confirmLabel: "Close legacy review",
         intro: "The saved review stays readable. Request a review from its workspace to continue reviewing.",
-      }, { signal: options.confirmationSignal?.() });
+      }, { signal: options.confirmationSignal });
       if (!confirmed || disposed) return;
       // An archive can cancel the dialog. Only the write disables the opener.
       button.disabled = true;

@@ -123,6 +123,12 @@ class Playback:
     async def finish(self):
         self.turn = None
 
+    def discard(self, turn):
+        if turn is self.round:
+            self.tail = b""
+        if turn is self.turn:
+            self.turn, self.until = None, 0.0
+
     async def stop(self, _):
         self.turn, self.until = None, 0.0
         self.tail = b""

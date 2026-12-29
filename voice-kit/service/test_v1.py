@@ -73,6 +73,27 @@ class Script(stand_ins.Helpers):
             yield "text", action
 
 
+class PendingSound:
+    needed = 0
+
+    def __init__(self, samples=960, *, ready=False):
+        self.size, self.samples = samples, 0
+        self.started, self.release = asyncio.Event(), asyncio.Event()
+        self.stopped = False
+        if ready:
+            self.release.set()
+
+    def stop(self):
+        self.stopped = True
+
+    async def __aiter__(self):
+        self.started.set()
+        await self.release.wait()
+        if not self.stopped:
+            self.samples = self.size
+            yield b"\x01\x10" * self.samples
+
+
 class Listener:
     def __init__(self, test, scripts):
         self.test, self.scripts = test, iter(scripts)
@@ -229,6 +250,122 @@ class V1(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
         await audible(ws)
         self.assertEqual(helper.read[-1][-1]["content"], "fresh")
+
+    async def test_hold_stops_synthesis_before_its_first_block(self):
+        sound = PendingSound()
+        helper = Script([("first", True)], ["Old reply."])
+        helper.speak = lambda _: sound
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        await asyncio.wait_for(sound.started.wait(), 2)
+
+        await send(ws, "session.hold", held=True)
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "cancelled"})
+        sound.release.set()
+        await self.quiet(ws)
+        self.assertTrue(sound.stopped)
+
+    async def test_hold_release_does_not_relabel_old_speech_as_a_fresh_reply(self):
+        old, fresh = PendingSound(), PendingSound(ready=True)
+        helper = Script([("first", True), ("second", True), ("third", True)], ["Old reply.", "-", "Fresh reply."])
+        helper.speak = {"Old reply.": old, "Fresh reply.": fresh}.__getitem__
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        await asyncio.wait_for(old.started.wait(), 2)
+        await send(ws, "session.hold", held=True)
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "cancelled"})
+
+        await send(ws, "session.hold", held=False)
+        await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
+        old.release.set()
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 2, "status": "completed"})
+        await self.quiet(ws)
+        await send(ws, "input_audio_buffer.append", start=1920, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 3})
+        samples, done = await audible(ws)
+        self.assertEqual((samples, done["turn"], done["status"]), (960, 3, "completed"))
+        self.assertTrue(old.stopped)
+        self.assertTrue(fresh.started.is_set())
+
+    async def test_hold_drops_sub_block_pcm_before_a_fresh_reply(self):
+        tail, pending, fresh = PendingSound(480, ready=True), PendingSound(), PendingSound(ready=True)
+        helper = Script([("first", True), ("fresh", True)], [("Short reply.\nLonger reply.\n", 8), "Fresh reply."])
+        helper.speak = {"Short reply.": tail, "Longer reply.": pending, "Fresh reply.": fresh}.__getitem__
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        await asyncio.wait_for(pending.started.wait(), 2)
+        self.assertEqual(tail.samples, 480)
+        await send(ws, "session.hold", held=True)
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "cancelled"})
+        pending.release.set()
+        await self.quiet(ws)
+
+        await send(ws, "session.hold", held=False)
+        await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
+        samples, done = await audible(ws)
+        self.assertEqual((samples, done["turn"], done["status"]), (960, 2, "completed"))
+        self.assertTrue(pending.stopped)
+
+    async def test_hold_discards_input_already_waiting_for_a_playback_cut_receipt(self):
+        old = PendingSound(7680, ready=True)
+        fresh = PendingSound(ready=True)
+        helper = Script([("first", True), ("before hold", True), ("fresh", True)], ["Old reply.", "Fresh reply."])
+        helper.speak = {"Old reply.": old, "Fresh reply.": fresh}.__getitem__
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        await audible(ws)
+
+        await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "playback.stop", "turn": 1})
+        await send(ws, "session.hold", held=True)
+        await send(ws, "session.hold", held=False)
+        await send(ws, "conversation.item.truncate", turn=1, played_samples=0)
+        await self.quiet(ws)
+
+        await send(ws, "input_audio_buffer.append", start=1920, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
+        samples, done = await audible(ws)
+        self.assertEqual((samples, done["turn"], done["status"]), (960, 2, "completed"))
+        self.assertEqual([messages[-1]["content"] for messages in helper.read], ["first", "fresh"])
+
+    async def test_cancel_of_a_previous_turn_leaves_the_next_turns_synthesis_live(self):
+        old, pending = PendingSound(7680, ready=True), PendingSound()
+        helper = Script([("first", True)], ['Old reply.\ncreate_task(title="Example")', "New reply."])
+        helper.speak = {"Old reply.": old, "New reply.": pending}.__getitem__
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect([TOOL])
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        call = None
+        while (message := await receive(ws))["type"] != "response.done":
+            if message["type"] == "response.function_call_arguments.done":
+                call = message["call_id"]
+        self.assertIsNotNone(call)
+        await send(ws, "conversation.item.create", item={"type": "function_call_output", "call_id": call, "output": '{"status":"filed"}'})
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
+        await asyncio.wait_for(pending.started.wait(), 2)
+
+        await send(ws, "response.cancel", turn=1)
+        await self.quiet(ws)
+        pending.release.set()
+        samples, done = await audible(ws)
+        self.assertEqual((samples, done["turn"], done["status"]), (960, 2, "completed"))
+        self.assertFalse(pending.stopped)
 
     async def test_muted_audio_is_refused_and_the_slot_is_released(self):
         helper = Script([], [])

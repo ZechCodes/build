@@ -115,16 +115,28 @@ class Voice:
         self.chiming = False
         await self.line.finish()
 
-    def interrupt(self, by_app=False):
-        """Stops at once and drops the rest. Returns a coroutine for [(saying, words heard)] of what was cut short or never begun."""
-        turn, cut = self.line.turn, [s for s in (self.now, *self.waiting) if s]
-        cut = [s for s in self.lately if s.turn is turn and turn and s not in cut] + cut
+    def _queued(self):
+        return [saying for saying in (self.now, *self.waiting) if saying]
+
+    def discard_synthesis(self):
+        """Drop sentences being made while previously emitted audio can still play."""
+        self._discard(self._queued())
+        self.talking = asyncio.create_task(self.talk())
+
+    def _discard(self, sayings, turn=None):
         self.talking.cancel()
-        self.played()
-        for saying in cut:
+        for saying in sayings:
             saying.sound.stop()
             saying.out = saying.heard(turn, self.so_far()) if turn else ""
-        self.waiting, self.now, self.ended_at, self.chiming = [], None, time.monotonic(), False
+        self.waiting, self.now = [], None
+
+    def interrupt(self, by_app=False):
+        """Stops at once and drops the rest. Returns a coroutine for [(saying, words heard)] of what was cut short or never begun."""
+        turn, cut = self.line.turn, self._queued()
+        cut = [s for s in self.lately if s.turn is turn and turn and s not in cut] + cut
+        self.played()
+        self._discard(cut, turn)
+        self.ended_at, self.chiming = time.monotonic(), False
         stopped = self.line.stop(by_app)
         self.talking = asyncio.create_task(self.talk())
         async def told():

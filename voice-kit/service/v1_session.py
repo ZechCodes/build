@@ -68,6 +68,7 @@ class Conversation:
         self.wire, self.helpers, self.note = wire, helpers, note
         self.features, self.model, self.input, self.voice = [], None, None, None
         self.gate, self.has_context, self.held = None, False, False
+        self.hold_generation = 0
         self.samples = self.turn = self.runs = 0
         self.audio, self.echo = Playback(wire.send), Echo()
         self.utterances = deque()
@@ -99,8 +100,7 @@ class Conversation:
                 self.job.cancel()
                 await asyncio.gather(self.job, return_exceptions=True)
             if self.voice:
-                if self.voice.to_say:
-                    await self.voice.interrupt(by_app=True)
+                await self.silence()
                 await self.voice.close()
             if self.input:
                 self.input.close(self.note)
@@ -155,10 +155,11 @@ class Conversation:
         self.partial = None
         self.utterances.clear()
         if held:
+            self.hold_generation += 1
             for turn in self.rounds.values():
                 turn.retired = True
+            await self.silence()
             await self.stop_job()
-            await self.stop_audio(self.audio.turn)
             if self.live:
                 await self.seal(self.live, "cancelled")
 
@@ -182,16 +183,31 @@ class Conversation:
         return turn
 
     async def stop_turn(self, turn):
+        await self.stop_audio(turn)
         if turn is self.live:
             await self.stop_job()
-        await self.stop_audio(turn)
         if not turn.sealed:
             await self.seal(turn, "cancelled")
 
+    async def silence(self):
+        # Synthesis belongs to the generating round. The app may still be
+        # playing an earlier round while the new one is waiting on its first block.
+        await self.stop_audio(self.audio.round)
+        await self.stop_audio(self.audio.turn)
+
     async def stop_audio(self, turn):
-        if turn and (turn is self.audio.turn or turn is self.audio.round and self.voice.to_say):
+        if turn is None:
+            return
+        playing = turn is self.audio.turn
+        queued = turn is self.audio.round and (self.voice.to_say or self.audio.tail)
+        if not (playing or queued):
+            return
+        if playing and turn is self.audio.round:
             await self.voice.interrupt(by_app=True)
-            turn.remember(0)
+        elif queued:
+            self.voice.discard_synthesis()
+        self.audio.discard(turn)
+        turn.remember(0)
 
     async def stop_job(self):
         job = self.job
@@ -261,7 +277,10 @@ class Conversation:
             since = None if self.voice.playing else time.monotonic() - self.voice.ended_at
             if self.echo.is_it(text, self.voice.maybe_said(), since):
                 return
+            generation = self.hold_generation
             await self.interrupt()
+            if generation != self.hold_generation:
+                return
             self.model.request(text, unclear)
             self.release_old_history()
             self.runs = 0
@@ -272,14 +291,13 @@ class Conversation:
     async def interrupt(self):
         playing = self.audio.turn
         live = self.live
+        await self.silence()
         await self.stop_job()
         if playing and not (playing.cut or playing.stopped):
             playing.stopped = True
-            await self.stop_audio(playing)
             if playing.samples:
                 await self.wire.send("playback.stop", turn=playing.number)
         if live and not live.sealed:
-            await self.stop_audio(live)
             await self.seal(live, "cancelled")
         if playing and playing.samples and playing.stopped and not playing.cut:
             try:

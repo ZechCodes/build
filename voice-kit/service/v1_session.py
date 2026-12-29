@@ -60,10 +60,18 @@ class ModelReply:
 
 
 @dataclass
+class DebugRequest:
+    generation: tuple[int, int]
+    awaiting_input: bool
+    started: bool = False
+    damaged: bool = False
+
+
+@dataclass
 class Round:
     number: int
     missing_audio: bool = False
-    debug_generation: int | None = None
+    debug_request: DebugRequest | None = None
     debug_samples: int = 0
     calls: list = field(default_factory=list)
     build_calls: bool = False
@@ -87,7 +95,7 @@ class Conversation:
     def __init__(self, wire, helpers, note, debug=None):
         self.wire, self.helpers, self.note = wire, helpers, note
         self.debug_writer, self.debug = debug, None
-        self.input_generation, self.debug_generation = 0, None
+        self.input_generation, self.debug_request = 0, None
         self.features, self.model, self.input, self.voice = [], None, None, None
         self.gate, self.has_context, self.held = None, False, False
         self.hold_generation = self.gate_generation = 0
@@ -183,6 +191,7 @@ class Conversation:
         opened = boolean(message, "open")
         require(self.gate != opened)
         self.gate = opened
+        self.finish_debug_input()
         self.debug_record("gate", open=opened)
         if opened:
             self.input_generation += 1
@@ -196,11 +205,18 @@ class Conversation:
         require(self.gate is True and integer(message, "start") == self.samples)
         sound = pcm(message.get("audio"))
         self.samples += BLOCK
+        self.finish_debug_input()
         self.input.append(sound)
+
+    def finish_debug_input(self):
+        if self.debug_request is not None and self.debug_request.started:
+            self.debug_request.awaiting_input = False
 
     async def gap(self, message):
         require(self.gate is True and integer(message, "at") == self.samples)
         self.input_generation += 1
+        if self.debug_request is not None and self.debug_request.awaiting_input:
+            self.debug_request.damaged = True
         self.debug_record("input_gap")
         if self.input.gap():
             self.missed_gate = self.gate_generation
@@ -240,7 +256,9 @@ class Conversation:
         if self.debug is not None:
             # A late receipt can refine eligible audio even after Hold. It
             # cannot restore words sent after the request became stale.
-            self.debug.speech(turn, 0 < played <= turn.debug_samples, played=played)
+            request = turn.debug_request
+            eligible = request is not None and not request.damaged and 0 < played <= turn.debug_samples
+            self.debug.speech(turn, eligible, played=played)
         turn.cut_receipt.set()
 
     def find_turn(self, message):
@@ -368,9 +386,11 @@ class Conversation:
             await self.interrupt()
             if generation != self.hold_generation:
                 return
-            self.debug_generation = debug_generation if debug_generation == self.input_generation else None
-            if self.debug is not None and self.debug_generation is not None and open_gate:
-                self.debug.heard(text)
+            self.debug_request = None
+            if self.debug is not None and debug_generation == self.input_generation:
+                self.debug_request = DebugRequest((self.gate_generation, self.hold_generation), self.gate is True)
+                if open_gate:
+                    self.debug.heard(text)
             self.model.request(text, unclear)
             self.runs = 0
             self.start(defer=self.has_pending(self.latest))
@@ -458,7 +478,10 @@ class Conversation:
         require(self.turn < MAX_TURNS)
         self.turn += 1
         turn = Round(self.turn, missing_audio=missing_audio,
-                     debug_generation=None if missing_audio else self.debug_generation)
+                     debug_request=None if missing_audio else self.debug_request)
+        if turn.debug_request is not None and not turn.debug_request.started:
+            turn.debug_request.started = True
+            turn.debug_request.awaiting_input = self.gate is True
         self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn
         self.add_reply(turn)
         await self.wire.send("response.created", turn=turn.number)
@@ -572,7 +595,9 @@ class Conversation:
         await self.wire.send("response.done", turn=turn.number, status=status)
 
     def debug_current(self, turn):
-        return turn.debug_generation == self.input_generation
+        request = turn.debug_request
+        return (request is not None and not request.damaged
+                and request.generation == (self.gate_generation, self.hold_generation))
 
     def sent_audio(self, turn):
         if self.debug is not None and self.debug_current(turn):

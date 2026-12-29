@@ -139,9 +139,12 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         await self.check_pre_mute_reply(final_before_release=False, final_in_flush=False)
 
     async def test_pending_input_gap_preserves_the_active_clean_request(self):
-        await self.check_pre_mute_reply(final_before_release=True, gap_after_response=True)
+        await self.check_pre_mute_reply(final_before_release=True, gap="pending")
 
-    async def check_pre_mute_reply(self, *, final_before_release, final_in_flush=True, gap_after_response=False):
+    async def test_active_request_gap_blocks_diagnostic_output_text(self):
+        await self.check_pre_mute_reply(final_before_release=True, gap="active")
+
+    async def check_pre_mute_reply(self, *, final_before_release, final_in_flush=True, gap=None):
         released = asyncio.Event()
 
         class AfterMute(Script):
@@ -166,7 +169,10 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
         if final_before_release:
             self.assertEqual((await receive(ws))["type"], "response.created")
-        if gap_after_response:
+        if gap == "pending":
+            await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+            await send(ws, "input.gap", at=1920)
+        if gap == "active":
             await send(ws, "input.gap", at=960)
         await send(ws, "input.gate", open=False)
         if not final_before_release:
@@ -193,12 +199,13 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([r["text"] for r in rows if r["event"] == "heard"],
                          [HEARD] if final_before_release else [])
         kept = [{"title": TITLE, "body": BODY}, {"title": "Inspect the garden"}]
+        retain_output = final_in_flush and gap != "active"
         self.assertEqual([r.get("arguments") for r in rows if r["event"] == "tool_call"],
-                         kept if final_in_flush else [None, None])
+                         kept if retain_output else [None, None])
         self.assertEqual([r["outcome"] for r in rows if r["event"] == "tool_result"], ["filed", "declined"])
         sent = next(r for r in rows if r["event"] == "speech_sent")
         self.assertEqual((sent.get("text"), sent["sent_samples"]),
-                         (SPOKEN if final_in_flush else None, samples))
+                         (SPOKEN if retain_output else None, samples))
         cut = next(r for r in rows if r["event"] == "speech_cut")
         self.assertEqual((cut["played_samples"], cut.get("text")), (0, None))
         self.assertNotIn("RAWRESULTMARKER", self.path.read_text())

@@ -315,6 +315,10 @@ fn durable_retention_preserves_actionable_git_stderr() {
 
     for (stderr, expected) in [
         (
+            "Cloning into '/tmp/none-x'...\nfatal: could not read Username for 'https://github.com': No such device or address",
+            "No such device or address",
+        ),
+        (
             "Cloning into '/tmp/example'...\nremote: Repository not found.\nfatal: repository 'https://user:synthetic-secret@example.invalid/team/repo.git' not found",
             "not found",
         ),

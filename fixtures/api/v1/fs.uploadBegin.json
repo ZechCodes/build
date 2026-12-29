@@ -127,7 +127,7 @@
     "refused_with": "conflict"
   },
   "large_uploads": {
-    "since": "3.83.0",
+    "since": "3.85.0",
     "capability": "fs.largeUploads",
     "max_bytes": 1073741824,
     "resume_session_example": "session-2",

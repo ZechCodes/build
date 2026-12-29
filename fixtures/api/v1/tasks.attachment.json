@@ -16,7 +16,7 @@
     "content_b64": "iVBORw0KGgo="
   },
   "streaming": {
-    "since": "3.83.0",
+    "since": "3.85.0",
     "capability": "fs.largeUploads",
     "legacy_max_bytes": 52428800,
     "note": "Send streaming=true for large downloads and compare the nonempty version on every page before writing it."

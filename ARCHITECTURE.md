@@ -629,7 +629,7 @@ binary files in chunks of at most 4 MiB decoded bytes, staged until finish;
 the initiating session owns the upload id. The default refuses an existing
 destination with `already_exists`; `replace: true` explicitly permits file
 replacement. The host-directory browser's `fs.mkdir` remains a separate verb.
-Wire 3.83.0 advertises `fs.largeUploads`. Files and attachments accept up to
+Wire 3.85.0 advertises `fs.largeUploads`. Files and attachments accept up to
 1 GiB per file. A composer sends an `attachment` object in place of a scope,
 parent and replacement flag. It identifies a project for tasks and comments,
 or the entity and thread for chat. The bridge checks the destination again
@@ -2555,10 +2555,10 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.84.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.85.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.85.0 adds `fs.largeUploads`, signed resume and versioned attachment reads (#746).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
-  3.83 is reserved for #746 on this branch.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
   The bridge withholds `models.dynamicCatalog` until a dynamic harness ships.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized

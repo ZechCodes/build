@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["948437cc", "efb95b79", "0f4b4c22", "7bf6d8be", "0c6d9041", "db7f2b24", "1f086b35", "08de03d1"].join("");
+const baseCapabilitiesFingerprint = ["e1cdfffd", "3f7e7073", "53cb5c8a", "e6e1c9ca", "cf7e77bd", "f1dae372", "bc3e64f7", "05f65cd6"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -447,7 +447,7 @@ const stagedConsumerExclusions = {};
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
   "core/streamDownload.js": ["8b436549", "caefcf0f", "585b5c72", "9664e982", "5e3dc8b0", "f00e0463", "9cadc339", "8b68c80d"],
-  "core/fileTransfer.js": ["04adfb96", "aa0dbc99", "1b40cee9", "e5d2fa22", "2c61a844", "8d409f95", "ba61242a", "eb87c8a2"],
+  "core/fileTransfer.js": ["015f5d75", "6abc59c8", "b9b8d636", "f96f20ab", "78ff6a15", "2392f661", "4da5845e", "ba4067f7"],
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
   // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.
@@ -509,7 +509,7 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
-  "connection.js": ["6ebdb083", "4715c914", "368e9a2f", "bcab6c66", "20c1009d", "134cd805", "8c7a5c7c", "1057e928"],
+  "connection.js": ["8d02cc97", "6770fb13", "319b740b", "e5d014ae", "5c68b9de", "72209890", "76125e39", "7821cb1d"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -568,7 +568,7 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  "core/bridgeApi/v1/index.js": ["9deb42c1", "1c42c1eb", "a9b07c49", "5086fd3a", "ff3f0854", "fffc4cc2", "50315093", "c807f99f"],
+  "core/bridgeApi/v1/index.js": ["bf42faf0", "67b5a2fb", "5081cfb3", "29509f70", "15e8c30f", "51129601", "29519e01", "c38a9588"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -600,7 +600,7 @@ const sourceFingerprintParts = {
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
-  "core/changeEvents.js": ["f41a98a4", "11c8759b", "37656e44", "d70dd891", "39746137", "e9cd50cb", "d1c9b89d", "2dd922b2"],
+  "core/changeEvents.js": ["6f7739eb", "2254d38e", "618d5c3c", "efbcb35b", "283281b8", "63401633", "f3170db7", "6c34cdbb"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -645,7 +645,7 @@ const sourceFingerprintParts = {
   "core/fileDownload.js": ["e713e938", "a5c157a3", "50eac5d5", "50af5595", "ff4cb756", "259e68e9", "9120daaa", "a4f63d98"],
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
   "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
-  "core/fileUploadRpc.js": ["d3cf175f", "17c10a52", "bcad5acc", "e690c67a", "362b2f65", "57bec033", "d222dc28", "a1fb8cc9"],
+  "core/fileUploadRpc.js": ["e14eba39", "83553dbf", "cd5e43b0", "108230f9", "0ecbfdf9", "4b2d0127", "27567577", "2fb3305c"],
   "core/fileUploads.js": ["4bec14a2", "a06dcd77", "0a2ad784", "94d94766", "e322607d", "4a20eb45", "87a15ba8", "d009beff"],
   "core/fileUploadsModel.js": ["7da52819", "80d79279", "675bcd7a", "631c8d99", "231cf8cc", "0d97a7c4", "6083ff04", "eee89c4b"],
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
@@ -855,7 +855,7 @@ const sourceFingerprintParts = {
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
-  "core/taskAttachmentBodies.js": ["63e4a49b", "a9cbb14b", "18aeb4d9", "cb93b675", "4e8f10bf", "46f2d3e9", "1f650b6d", "e0ff1603"],
+  "core/taskAttachmentBodies.js": ["44ad2ded", "2abfbaec", "57b91981", "1d7c681f", "1aaa25a0", "065595f8", "db4d7fe3", "44aa5613"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
@@ -895,7 +895,7 @@ const sourceFingerprintParts = {
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
-  "core/threadAttachmentPages.js": ["068a7647", "f257ad18", "1e0e9547", "6675daf6", "2475a167", "ee9d0c88", "14d921f4", "9beed298"],
+  "core/threadAttachmentPages.js": ["2f0b436f", "6a4c1738", "9084c77b", "35ba8fdd", "1e897406", "846b3bf1", "ed5b1ec4", "b2b1aa08"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],
@@ -915,7 +915,7 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["c83506b0", "87b29186", "b57f9f44", "83288463", "d56c8852", "1b7f776c", "7a288fab", "4391aacc"],
+  "core/trackerTaskPage.js": ["747a712f", "50cdb78f", "30b764ff", "f638a78f", "75a9416b", "7b80fdf8", "ac03f1bf", "e650252a"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.

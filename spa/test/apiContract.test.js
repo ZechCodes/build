@@ -62,7 +62,7 @@ describe("the v1 adapter against fixtures/api/v1", () => {
   });
 
   it("retains device roster and pooled directory session facts in the current wire release", () => {
-    expect(versions.current).toBe("3.84.0");
+    expect(versions.current).toBe("3.85.0");
     const snapshot = methodFixtures.find(({ body }) => body.method === "sync.snapshot").body;
     const example = snapshot.examples.find((entry) => entry.since === "3.34.0");
     expect(example.params.scope).toEqual({ kind: "device" });
@@ -515,7 +515,7 @@ const manifest = manifestNames.length === 1 ? readJson(apiDirectory + manifestNa
 
 /** Minors given to a change that has not landed. Take one off once it has its
  *  manifest. `api_contract.rs` has the same list. */
-const HELD_MINORS = ["3.83"]; // File upload limits (#746).
+const HELD_MINORS = [];
 const onlyHeldBetween = (was, now) => Array.from({ length: now.minor - was.minor - 1 }, (_, index) => `${now.major}.${was.minor + 1 + index}`)
   .every((minor) => HELD_MINORS.includes(minor));
 
@@ -630,12 +630,17 @@ describe("when each verb and capability arrived, against the previous minor", ()
     expect(pageFiles.capabilities).toEqual(commentReads.capabilities);
     const scopedVoice = readJson(`${apiDirectory}history/verbs-3.81.json`);
     expect(scopedVoice.api_version).toBe("3.81.0");
-    expect(manifest.api_version).toBe("3.82.0");
-    expect(manifest.verbs).toEqual(scopedVoice.verbs);
-    expect(manifest.capabilities).toEqual(scopedVoice.capabilities);
-    expect(manifest.verbs).toEqual([...pageFiles.verbs, "voice.services.list"].sort());
-    expect(manifest.capabilities).toEqual(pageFiles.capabilities);
-    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "alerts.snooze", "alerts.unsnooze"].sort());
+    const catalog = readJson(`${apiDirectory}history/verbs-3.82.json`);
+    expect(catalog.api_version).toBe("3.82.0");
+    expect(catalog.verbs).toEqual(scopedVoice.verbs);
+    expect(catalog.capabilities).toEqual(scopedVoice.capabilities);
+    expect(catalog.verbs).toEqual([...pageFiles.verbs, "voice.services.list"].sort());
+    expect(catalog.capabilities).toEqual(pageFiles.capabilities);
+    expect(manifest.api_version).toBe("3.84.0");
+    expect(manifest.capabilities).toEqual([...catalog.capabilities, "alerts.snooze", "alerts.unsnooze"].sort());
+    expect(hello.result.capabilities).toEqual([...manifest.capabilities, "fs.largeUploads"].sort());
+    expect(v1.capabilitiesOf(hello.result).fs.largeUploads).toBe(true);
+    expect(v1.capabilitiesOf(manifest).fs.largeUploads).toBe(false);
   });
 
   it("speaks the version versions.json calls current, bridge and greeting both", () => {
@@ -745,7 +750,7 @@ it("advertises environment scope with the settings and composer consumer", () =>
 it("advertises 3.79 comment readers and carries a matching task subscription patch", () => {
   const result = (method) => methodFixtures.find(({ body }) => body.method === method).body.result;
   const greeting = result("session.hello");
-  expect(greeting.api_version).toBe("3.84.0");
+  expect(greeting.api_version).toBe("3.85.0");
   expect(v1.capabilitiesOf(greeting).tasks.commentReads).toBe(true);
   const comment = result("tasks.get").timeline.find(row => row.type === "comment");
   const covered = result("tasks.secretDetail").timeline.find(row => row.id === comment.id);

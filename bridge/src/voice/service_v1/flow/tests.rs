@@ -532,7 +532,8 @@ async fn delayed_capture_from_before_reopening_cannot_become_fresh_audio() {
         line.service_next().await,
         json!({"type":"input.gap", "at":0})
     );
-    line.input(&trace[1], 960, Some(at + 160)).await;
+    line.input(&trace[3], 960, Some(at + 120)).await;
+    line.input(&trace[1], 1920, Some(at + 160)).await;
     assert_eq!(line.service_next().await, trace[1]);
     line.stop().await;
 }

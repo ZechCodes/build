@@ -197,7 +197,7 @@ impl Speech {
         self.next_input = start
             .checked_add(BLOCK_SAMPLES as u64)
             .ok_or(Failure::Protocol)?;
-        let before_open = at.zip(self.opened_at).is_some_and(|(end, open)| end < open);
+        let before_open = at.zip(self.opened_at).is_some_and(|(end, open)| end <= open);
         let passes = taken.passes && !before_open;
         if skipped || taken.missed_ms != 0 || !passes {
             self.gap(session).await?;

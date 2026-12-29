@@ -364,13 +364,14 @@ function openInProject(route) {
  *  opener to bring back. */
 const closePanel = () => setPanelOpen(false, { restoreFocus: true });
 
-/** The head's project and scope names are links to their pages. */
+/** A task alert can name the exact comment already behind the chat. Even
+ *  without a route change, reveal the page once navigation is accepted. */
 const followHeadLink = (link) => openInProject(routeFromHash(link.getAttribute("href")));
 
 const HEADER_ACTIONS = [
   ["[data-chat-back], [data-projects-back]", closeConversation],
   ["[data-panel-close]", closePanel],
-  [`[${CHAT_HEAD_LINK}]`, followHeadLink],
+  [`[${CHAT_HEAD_LINK}], [data-alert-source]`, followHeadLink],
 ];
 // A modified press on a link is the browser's: a new tab, a new window.
 const plainPress = (event) => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);

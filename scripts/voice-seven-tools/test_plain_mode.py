@@ -83,6 +83,14 @@ class Turns(Talk):
         await self.ask("Dinner is ready, love.")
         self.assertEqual((self.helpers.spoken, self.count("answered")), ([], 1))
 
+    async def test_what_got_a_dash_is_no_part_of_the_next_request(self):
+        self.replies |= {"Dinner": "-", "Open": "It's open."}
+        await self.ask("Dinner is ready, love.")
+        await self.ask("Open the first one.")
+        self.assertTrue(self.last_read().endswith("[Screen unchanged]\nOpen the first one."), self.last_read())
+        self.assertIn("Dinner is ready, love.\n-\n", self.remembered())
+        self.assertEqual(self.helpers.spoken, ["It's open."])
+
     async def test_hums_are_not_requests_but_answer_a_question(self):
         await self.hear("Mm-hm.", True)
         await asyncio.sleep(.2)

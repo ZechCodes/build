@@ -87,6 +87,11 @@ class Reply:
 
     def __init__(self, message): self.message, self.sayings, self.lines, self.unreadable = message, [], [], False
 
+    @property
+    def silent(self):
+        """Dory took the words for somebody else's."""
+        return not (self.sayings or self.lines or self.unreadable)
+
     def put(self, words=None):
         """Writes it down: what was said, or only the words of it that were heard."""
         said = " ".join(filter(None, (saying.text for saying in self.sayings))) if words is None else words
@@ -577,6 +582,7 @@ class PlainMode(CarryOn):
                 elif not self.waiting_for(r): break
                 await self.wait_for_news(r)
             r.finished = True
+            if reply.silent: self.close_request(r)
             while self.voice.busy: await asyncio.sleep(TICK)
             await self.line.release()
             self.reading = self.start(self.read_ahead(ASIDE))
@@ -627,7 +633,8 @@ class PlainMode(CarryOn):
         finally: self.words("wrote", text=wrote)
         self.take(r, reply, pieces.last())
         self.writing, r.answering = None, False
-        if not reply.put(): self.memory.remove(reply.message)
+        if reply.silent: reply.message["content"] = "-"
+        elif not reply.put(): self.memory.remove(reply.message)
         return reply
 
     def take(self, r, reply, pieces):

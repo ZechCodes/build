@@ -10,13 +10,15 @@ export const LAYOUTS = [
 ];
 
 /** A conversation of `total` messages the user spoke in every `every`th of,
- *  with agents' and Build's messages between, and only the newest 20 held. */
-async function seedLongChat({ total, every, start = 1, capable = true, projectWorkers = false, failing = 0, slow = 0, alerts = null, messages = {}, replies = null }) {
+ *  with agents' and Build's messages between, and only the newest 20 held.
+ *  `kind` is whose chat it is: the project's agent or a workspace's. */
+async function seedLongChat({ total, every, start = 1, capable = true, projectWorkers = false, failing = 0, slow = 0, alerts = null, messages = {}, replies = null, kind = "project" }) {
   const { app: { App }, rail: { mountAgentRail }, cache: { writeCached, mergeCachedAtomically }, events: { greetBridge }, feed: { startFeed } } = window.__layoutModules;
   // This fixture mounts only the rail. Mirror inboxShell.syncOpener on
   // the docked desktop panel, where the global opener is hidden.
   document.querySelector("#inbox-open").hidden = !window.__layoutModules.layout.layoutFloats();
   const deviceId = "mark-device", entityId = "mark-run", projectId = "mark-project", agentId = "mark-agent";
+  const workspace = kind === "workspace" ? { workspace_id: "mark-workspace" } : null;
   const at = (sequence) => new Date(Date.UTC(2026, 0, 1) + sequence * 60_000).toISOString();
   const words = (sequence) => {
     const alert = alerts?.find((entry) => entry.source.message_id === `message-${sequence}`);
@@ -37,13 +39,18 @@ async function seedLongChat({ total, every, start = 1, capable = true, projectWo
     capabilities: ["threads.leanActivity", ...(projectWorkers ? ["agents.projectWorkers"] : []),
       ...(replies ? ["thread.replies"] : []), ...(capable ? ["thread.user_messages"] : [])], push_events: false }), { deviceId });
   const writeRow = () => writeCached({ deviceId, entityId, kind: "row", sub: "" }, {
-    kind: "project", entity_id: entityId, run_id: entityId, project_id: projectId,
+    kind, entity_id: entityId, run_id: entityId, project_id: projectId, ...workspace,
     agents: [{ id: agentId, ordinal: 1, topic: replies ? "Project search" : "Long history", provider: "claude_adk", state: "idle", working: false,
       unread_count: 0, read_through_sequence: total, ...(threadId && { thread_id: threadId }) }],
   });
   await writeRow();
   if (replies) await writeCached({ deviceId, entityId: "", kind: "thread-reply-support", sub: "" }, true);
   await writeCached({ deviceId, entityId: "", kind: "projects", sub: "" }, [{ id: projectId, project_id: projectId, name: replies ? "Build" : "Build fixture" }]);
+  if (workspace) {
+    await writeCached({ deviceId, entityId: "", kind: "workspaces", sub: "" }, [
+      window.__layoutModules.merge.stampWorkspace({ id: workspace.workspace_id, project_id: projectId, entity_id: entityId, name: "long-history" }, deviceId),
+    ]);
+  }
   await writeCached({ deviceId, entityId, kind: "thread", sub: agentId }, {
     items: history.slice(-20), deliveredSequence: total, olderItemsRemain: total - start >= 20, knownTotalItems: null, activityDigests: [],
     ...(start > 1 && { historyStartSequence: start }),
@@ -69,7 +76,7 @@ async function seedLongChat({ total, every, start = 1, capable = true, projectWo
     await writeRow();
   };
   const mount = () => mountAgentRail(document.querySelector("#agent-rail"), {
-    kind: "project", deviceId, entityId, projectId, openAgentId: agentId, hosted: true,
+    kind, deviceId, entityId, projectId, openAgentId: agentId, hosted: true, workspaceId: workspace?.workspace_id,
     call: async (method, params) => {
       if (method === "models.list") return { providers: [] };
       if (method === "thread.user_messages") {
@@ -102,7 +109,7 @@ async function seedLongChat({ total, every, start = 1, capable = true, projectWo
 export const longChatModules = {
   app: "src/app.js", rail: "src/core/agentRail.js", cache: "src/core/localCache.js",
   events: "src/core/changeEvents.js", feed: "src/core/taskFeed.js", alerts: "src/core/alertCache.js",
-  source: "src/core/alertSource.js", wanted: "src/core/alertWanted.js", ...hostedLayoutModule,
+  merge: "src/core/feedMerge.js", source: "src/core/alertSource.js", wanted: "src/core/alertWanted.js", ...hostedLayoutModule,
 };
 
 /** `before()` runs with the modules loaded and no chat on the page yet. */

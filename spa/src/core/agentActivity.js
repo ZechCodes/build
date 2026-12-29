@@ -61,27 +61,37 @@ function rememberChoice(key, onChange) {
   };
 }
 
-// A single hit test at the panel edge finds the sticky speaker without
-// scanning the transcript. Look through any open menus in the same spot.
-function speakerAtEdge(scroller) {
-  const head = scroller.parentElement.querySelector(".rail-head");
-  const { left, width, top } = scroller.getBoundingClientRect();
-  if (!head || !width) return null;
-  const edge = Math.max(top, head.getBoundingClientRect().bottom);
-  const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 1);
-  const hit = stack.find(el => el.matches(".thread-speaker, .thread-continues") && scroller.contains(el));
-  const row = hit?.closest(".thread-continues");
-  if (!row) return hit ?? null;
-  // A grouped row starts with words. Let its first line scroll past
-  // before revealing the repeated name over the body.
-  if (row.getBoundingClientRect().top > edge - SPEAKER_ROOM) return null;
-  return row.querySelector(":scope > .thread-speaker");
-}
-
 // Leave room for one speaker above the pill. Ease into that space over
 // the first few pixels of history, then leave the overlay still even as
 // one speaker pushes out another. The transcript never changes size.
 const SPEAKER_ROOM = 36;
+
+const speakerOf = (row) => row.querySelector(":scope > .thread-speaker");
+
+// A single hit test finds the row at a height without scanning the
+// transcript. Look through any open menus in the same spot.
+function signedRowAt(scroller, y) {
+  const { left, width } = scroller.getBoundingClientRect();
+  return scroller.ownerDocument.elementsFromPoint(left + width / 2, y)
+    .find(el => scroller.contains(el) && speakerOf(el)) ?? null;
+}
+
+/** The speaker to pin under the head, and whether the activity layer leaves
+ *  room for one. The bare pill always does, so it stands still as rows pass.
+ *  An open panel does through the gap between two messages, but not over a row
+ *  nobody signs, such as a notice, where the room would show as a gap. */
+function speakerAtEdge(scroller, panelOpen) {
+  const head = scroller.parentElement.querySelector(".rail-head");
+  const { width, top } = scroller.getBoundingClientRect();
+  if (!head || !width) return { speaker: null, room: false };
+  const edge = Math.max(top, head.getBoundingClientRect().bottom);
+  const row = signedRowAt(scroller, edge + 1);
+  // A grouped row starts with words. Let its first line scroll past before
+  // revealing the repeated name over the body. An open panel covers those
+  // words anyway, so there the name fills the room at once.
+  const waits = row?.matches(".thread-continues") && !panelOpen && row.getBoundingClientRect().top > edge - SPEAKER_ROOM;
+  return { speaker: row && !waits ? speakerOf(row) : null, room: !panelOpen || !!(row || signedRowAt(scroller, edge + SPEAKER_ROOM)) };
+}
 
 function trackActivity(host) {
   const scroller = host.parentElement.querySelector(".rail-body");
@@ -89,13 +99,13 @@ function trackActivity(host) {
   const layer = host.querySelector(".floating-panels-layer");
   let pinned = null;
   function sync() {
-    const speaker = speakerAtEdge(scroller);
+    const { speaker, room } = speakerAtEdge(scroller, host.hasAttribute("data-open"));
     if (speaker !== pinned) {
       pinned?.removeAttribute("data-pinned");
       pinned = speaker;
       pinned?.setAttribute("data-pinned", "");
     }
-    if (!host.hidden) layer.style.top = `${Math.min(SPEAKER_ROOM, Math.max(0, scroller.scrollTop))}px`;
+    if (!host.hidden) layer.style.top = `${room ? Math.min(SPEAKER_ROOM, Math.max(0, scroller.scrollTop)) : 0}px`;
   }
   const observer = new ResizeObserver(entries => {
     const activity = entries.find(entry => entry.target === layer);

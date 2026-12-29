@@ -135,10 +135,19 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
     async def test_clean_release_flush_keeps_output_without_the_heard_text(self):
         await self.check_pre_mute_reply(final_before_release=False)
 
-    async def check_pre_mute_reply(self, *, final_before_release):
+    async def test_unfinalized_release_partial_has_no_diagnostic_text(self):
+        await self.check_pre_mute_reply(final_before_release=False, final_in_flush=False)
+
+    async def check_pre_mute_reply(self, *, final_before_release, final_in_flush=True):
         released = asyncio.Event()
 
         class AfterMute(Script):
+            async def flush(self):
+                if final_in_flush:
+                    await super().flush()
+                else:
+                    self.listener(self.tail, False)
+
             async def write(self, messages, **kwargs):
                 await released.wait()
                 async for piece in super().write(messages, **kwargs):
@@ -178,12 +187,13 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({r["session_id"] for r in rows}, {SESSION})
         self.assertEqual([r["text"] for r in rows if r["event"] == "heard"],
                          [HEARD] if final_before_release else [])
-        self.assertEqual([r["arguments"] for r in rows if r["event"] == "tool_call"], [
-            {"title": TITLE, "body": BODY}, {"title": "Inspect the garden"},
-        ])
+        kept = [{"title": TITLE, "body": BODY}, {"title": "Inspect the garden"}]
+        self.assertEqual([r.get("arguments") for r in rows if r["event"] == "tool_call"],
+                         kept if final_in_flush else [None, None])
         self.assertEqual([r["outcome"] for r in rows if r["event"] == "tool_result"], ["filed", "declined"])
         sent = next(r for r in rows if r["event"] == "speech_sent")
-        self.assertEqual((sent["text"], sent["sent_samples"]), (SPOKEN, samples))
+        self.assertEqual((sent.get("text"), sent["sent_samples"]),
+                         (SPOKEN if final_in_flush else None, samples))
         cut = next(r for r in rows if r["event"] == "speech_cut")
         self.assertEqual((cut["played_samples"], cut.get("text")), (0, None))
         self.assertNotIn("RAWRESULTMARKER", self.path.read_text())
@@ -273,3 +283,49 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         call = next(r for r in rows if r["event"] == "tool_call")
         self.assertNotIn("arguments", call)
         self.assertNotIn("stalegenerationmarker", self.path.read_text())
+
+    async def test_late_cut_keeps_count_but_not_text_sent_after_reopen(self):
+        release = asyncio.Event()
+
+        class Waiting(Script):
+            async def write(self, messages, **kwargs):
+                await release.wait()
+                yield "text", "Amber finches settle.\n"
+
+        listener = await self.start(Waiting([(HEARD, True)], []))
+        ws = await listener.connect(features=["local_debug"], debug_id=SESSION)
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        response = await receive(ws)
+        await send(ws, "input.gate", open=False)
+        await send(ws, "input.gate", open=True)
+        await read_until(self.path, lambda rows: sum(r.get("open") is True for r in rows) == 2)
+        release.set()
+        samples, done = await audible(ws)
+        self.assertEqual(done["turn"], response["turn"])
+        self.assertGreater(samples, 0)
+        rows = await read_until(self.path, lambda rows: any(r["event"] == "speech_sent" for r in rows))
+        self.assertNotIn("text", next(r for r in rows if r["event"] == "speech_sent"))
+        await send(ws, "conversation.item.truncate", turn=response["turn"], played_samples=samples)
+        rows = await read_until(self.path, lambda rows: any(r["event"] == "speech_cut" for r in rows))
+        cut = next(r for r in rows if r["event"] == "speech_cut")
+        self.assertEqual(cut["played_samples"], samples)
+        self.assertNotIn("text", cut)
+
+    async def test_late_cut_after_hold_keeps_the_eligible_rendered_prefix(self):
+        listener = await self.start(Script([(HEARD, True)], [SPOKEN + "\n"]))
+        ws = await listener.connect(features=["local_debug"], debug_id=SESSION)
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        response = await receive(ws)
+        samples, done = await audible(ws)
+        self.assertEqual(done["turn"], response["turn"])
+        played = samples * 2 // 3
+        self.assertGreater(played, 0)
+        await send(ws, "session.hold", held=True)
+        await send(ws, "conversation.item.truncate", turn=response["turn"], played_samples=played)
+        rows = await read_until(self.path, lambda rows: any(r["event"] == "speech_cut" for r in rows))
+        cut = next(r for r in rows if r["event"] == "speech_cut")
+        self.assertEqual(cut["played_samples"], played)
+        self.assertEqual(cut["text"], "The garden")
+        self.assertEqual(cut["alignment"], "estimated")

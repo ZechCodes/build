@@ -15,7 +15,7 @@ class Input:
         self.hearing.told_of_mutes()
         self.behind = 0.0
         self.loss = None
-        self.held = self.discard_flush = self.delivered = False
+        self.held = self.discard_flush = self.delivered = self.flushing = False
         helpers.listen(self.words)
 
     def append(self, sound):
@@ -27,16 +27,16 @@ class Input:
             return
         self.hearing.on_words(text, ended, scores)
         if ended:
-            self.finish()
+            self.finish(ended=True)
         elif text and not self.held and self.loss is None:
             self.partial(self.hearing.text)
 
-    def finish(self):
+    def finish(self, *, ended=False):
         hearing = self.hearing
         unclear = hearing.unclear
         text = hearing.take()
         if text and self.loss is None and not (self.held or self.discard_flush):
-            self.utterance(text, unclear)
+            self.utterance(text, unclear, ended and self.flushing)
         if text:
             self.loss = None
 
@@ -46,12 +46,15 @@ class Input:
             self.loss = None
             return
         self.discard_flush = self.loss is not None
+        # Only the clean PCM already delivered can participate in this flush.
+        # The wire reader cannot append more until this gate handler returns.
+        self.flushing = self.delivered and not self.discard_flush
         try:
             await self.helpers.flush()
             self.finish()
             self.reset()
         finally:
-            self.discard_flush = False
+            self.discard_flush = self.flushing = False
 
     def reset(self):
         self.delivered = False
@@ -93,8 +96,9 @@ class Input:
 
 class Playback:
     """The timing and sample positions used by the shared Voice player."""
-    def __init__(self, send):
+    def __init__(self, send, sent):
         self.send = send
+        self.sent = sent
         self.round = self.turn = None
         self.until = 0.0
         self.tail = b""
@@ -129,6 +133,7 @@ class Playback:
         turn.samples += len(sound) // 2
         self.until = max(self.until, time.monotonic()) + duration
         await self.send("response.output_audio.delta", turn=turn.number, start=start, delta=base64.b64encode(sound).decode())
+        self.sent(turn)
 
     async def finish(self):
         self.turn = None

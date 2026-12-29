@@ -415,10 +415,11 @@ If doctor says that the bridge's folder isn't there, Build's bridge hasn't run y
 ## Private voice diagnostics
 
 Voice text logging starts off. In **App settings → Voice agent**, select your registration and enable its voice debug log before
-starting a conversation. Turning the setting off ends the active session and drops pending text. A completed recognition from before
-Mute can still lead to tool calls and a spoken answer after Mute. The kit can record the recognition, selected dictated arguments,
-fixed outcomes and text that it sent for speech. Only a later playback cut reports a rendered sample count. The kit estimates any
-corresponding words from its speech timing. Sound is never saved.
+starting a conversation. Turning the setting off ends the active session and drops pending text. A clean request from before Mute
+or push-to-talk release can still lead to tool calls and a spoken answer. The kit can record selected dictated arguments, fixed
+outcomes and text that it sent for speech. It records recognized words only if recognition finished while the microphone gate was
+open. Only a later playback cut reports a rendered sample count. The kit estimates any corresponding words from its speech timing.
+Sound is never saved.
 
 Run the commands on the bridge machine as the user who runs the bridge and kit. They report the resolved locations on stderr.
 

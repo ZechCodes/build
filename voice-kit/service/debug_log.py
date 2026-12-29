@@ -33,14 +33,14 @@ class Writer:
         return Session(self, session_id)
 
     def offer(self, session, data):
-        if self.worker is None or not self.ready.acquire(blocking=False):
+        if self.worker is None:
             return
-        try:
+        # This lock only guards the bounded queue. The worker releases it
+        # before touching storage, so a blocked writer does not stall voice.
+        with self.ready:
             if not session.closed and not self.closed and len(self.pending) < QUEUE_LIMIT:
                 self.pending.append((session, data))
                 self.ready.notify()
-        finally:
-            self.ready.release()
 
     def cancel(self, session):
         with self.ready:

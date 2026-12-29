@@ -64,6 +64,7 @@ class Round:
     number: int
     missing_audio: bool = False
     debug_generation: int | None = None
+    debug_samples: int = 0
     calls: list = field(default_factory=list)
     build_calls: bool = False
     replies: list = field(default_factory=list)
@@ -92,7 +93,7 @@ class Conversation:
         self.hold_generation = self.gate_generation = 0
         self.missed_gate = self.loss_job = None
         self.samples = self.turn = self.runs = 0
-        self.audio, self.echo = Playback(wire.send), Echo()
+        self.audio, self.echo = Playback(wire.send, self.sent_audio), Echo()
         self.utterances = deque()
         self.rounds, self.calls = {}, {}
         self.latest = self.live = self.job = self.partial = None
@@ -237,9 +238,9 @@ class Conversation:
         await self.stop_turn(turn)
         turn.remember(played)
         if self.debug is not None:
-            # Refers to a specific turn's delivered audio, even if Hold has
-            # already invalidated the active request.
-            self.debug.speech(turn, turn.debug_generation is not None, played=played)
+            # A late receipt can refine eligible audio even after Hold. It
+            # cannot restore words sent after the request became stale.
+            self.debug.speech(turn, 0 < played <= turn.debug_samples, played=played)
         turn.cut_receipt.set()
 
     def find_turn(self, message):
@@ -324,13 +325,14 @@ class Conversation:
         require(isinstance(code, str) and code in TERMINAL and "turn" not in message)
         raise ConnectionError()
 
-    def heard(self, text, unclear):
+    def heard(self, text, unclear, released):
         if len(self.utterances) >= 8:
             raise Fault("backend_unavailable")
-        # The normal model may use a recognizer flush after Mute. A diagnostic
-        # request needs a completed recognition in the open gate.
-        generation = self.input_generation if self.gate is True else None
-        self.utterances.append((text, unclear, generation))
+        # A clean release flush can authorize attributing an answer to its
+        # request. The diagnostic heard text still needs an open gate.
+        open_gate = self.gate is True
+        generation = self.input_generation if open_gate or released else None
+        self.utterances.append((text, unclear, generation, open_gate))
 
     def hearing(self, partial):
         self.partial = partial
@@ -357,7 +359,7 @@ class Conversation:
         if partial and self.voice.playing and not self.echo.is_it(partial, self.voice.maybe_said(), None):
             await self.interrupt()
         if self.utterances:
-            text, unclear, debug_generation = self.utterances.popleft()
+            text, unclear, debug_generation, open_gate = self.utterances.popleft()
             since = None if self.voice.playing else time.monotonic() - self.voice.ended_at
             if self.echo.is_it(text, self.voice.maybe_said(), since):
                 return
@@ -367,7 +369,7 @@ class Conversation:
             if generation != self.hold_generation:
                 return
             self.debug_generation = debug_generation if debug_generation == self.input_generation else None
-            if self.debug is not None and self.debug_generation is not None:
+            if self.debug is not None and self.debug_generation is not None and open_gate:
                 self.debug.heard(text)
             self.model.request(text, unclear)
             self.runs = 0
@@ -571,6 +573,10 @@ class Conversation:
 
     def debug_current(self, turn):
         return turn.debug_generation == self.input_generation
+
+    def sent_audio(self, turn):
+        if self.debug is not None and self.debug_current(turn):
+            turn.debug_samples = turn.samples
 
     async def overflow(self, turn):
         turn.retired = turn.sealed = True

@@ -219,6 +219,12 @@ fn project_deletion_admission_is_sql_free_with_and_without_fences() {
     let sibling = app.add_environment_sibling_for_test(&project);
     let other = filed(&mut app, &sibling, "Sibling");
     let store = app.store.as_ref().unwrap().clone();
+    let alert =
+        super::project_archive::alert_on(&app, &app.project(&project).unwrap().project_key, &task);
+    let before = store.alert_row_queries();
+    assert!(store.load_alert(&alert).unwrap().is_some());
+    assert_eq!(store.alert_row_queries(), before + 1);
+    let mut reads = Vec::new();
     for pending in [false, true] {
         if pending {
             app.project_deletion_failure = Some("config");
@@ -234,6 +240,12 @@ fn project_deletion_admission_is_sql_free_with_and_without_fences() {
         let shared = Arc::new(AppMutex::new(app));
         {
             let app = shared.lock().unwrap();
+            for method in ["alerts.answer", "alerts.clear"] {
+                let before = store.alert_row_queries();
+                let result = app.guard_archived_rpc(method, &json!({"alert_id":alert}));
+                reads.push((pending, method, store.alert_row_queries() - before));
+                assert_eq!(result.is_err(), pending, "{method}, pending={pending}");
+            }
             let result = app.guard_archived_rpc("tasks.comment", &json!({"task_id":task["id"]}));
             assert_eq!(result.is_err(), pending);
             assert!(app
@@ -249,6 +261,10 @@ fn project_deletion_admission_is_sql_free_with_and_without_fences() {
         }
         app = Arc::try_unwrap(shared).ok().unwrap().into_state();
     }
+    assert!(
+        reads.iter().all(|(_, _, count)| *count == 0),
+        "SQLite reads under app lock: {reads:?}"
+    );
 }
 
 #[test]

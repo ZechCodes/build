@@ -248,7 +248,21 @@ fn read_row(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    static ALERT_ROW_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl Store {
+    pub(crate) fn alert_row_queries(&self) -> usize {
+        ALERT_ROW_QUERIES.get()
+    }
+}
+
 fn load(conn: &Connection, id: &str) -> Result<Option<AlertRow>, StoreError> {
+    #[cfg(test)]
+    ALERT_ROW_QUERIES.set(ALERT_ROW_QUERIES.get() + 1);
     conn.prepare_cached(&format!("SELECT {COLUMNS} FROM alerts WHERE id=?1"))?
         .query_row([id], AlertRow::decode)
         .optional()?

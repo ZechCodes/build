@@ -236,10 +236,52 @@ fn creation_result(
 ) -> Result<Value, String> {
     let app = claims::lock(state, "creation.result", &record.execution);
     let project = app.project_for(id)?;
+    checked_creation_result(&app, record, project, workspace, conversation)
+}
+
+pub(super) fn restored_creation_result(
+    app: &AppState,
+    record: &MutationRecord,
+    workspace: &Workspace,
+) -> Result<Value, String> {
+    let id = &workspace.project_id;
+    let project = app.project_for(id)?;
+    if record.execution["project_id"] != id.as_str()
+        || record.execution["project_key"] != project.project_key
+    {
+        return Err(STALE_PROJECT_IDENTITY.into());
+    }
+    app.refuse_archived_project(id)
+        .map_err(|error| error.message().to_owned())?;
+    if record.method != "workspace.create"
+        && record.execution["environment_id"] != project.environment_id
+    {
+        return Err(STALE_PROJECT_IDENTITY.into());
+    }
+    let conversation = record.execution.get("conversation").cloned();
+    if project_agent_params(record).is_some() && conversation.as_ref().is_none_or(Value::is_null) {
+        return Err("created conversation was not checkpointed".into());
+    }
+    checked_creation_result(
+        app,
+        record,
+        project,
+        Some(crate::app::workspaces::workspace_json(workspace)),
+        conversation,
+    )
+}
+
+fn checked_creation_result(
+    app: &AppState,
+    record: &MutationRecord,
+    project: &crate::app::projects::Project,
+    workspace: Option<Value>,
+    conversation: Option<Value>,
+) -> Result<Value, String> {
     let result = if record.method == "workspace.create" {
         workspace.ok_or("created workspace missing")?
     } else {
-        project_creation_result(&app, record, project, workspace, conversation)?
+        project_creation_result(app, record, project, workspace, conversation)?
     };
     crate::api::v1::check_read_result(&record.method, result).map_err(|e| e.message().to_string())
 }

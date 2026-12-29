@@ -98,39 +98,39 @@ pub(super) fn reserve(
     Ok(evidence)
 }
 fn validate_clone_remotes(sources: &Value, scope: &str) -> Result<(), ApiError> {
-    let has_credentials = sources
+    let refusal = sources
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|source| source["remote"].as_str())
-        .any(credential_bearing_url);
-    if has_credentials {
+        .find_map(clone_remote_refusal);
+    if let Some(message) = refusal {
         return Err(ApiError::InvalidParams {
-            message: "Use a clone URL without embedded credentials, a query, or a fragment.".into(),
+            message: message.into(),
             details: Some(json!({"creation":source_details(scope)})),
         });
     }
     Ok(())
 }
 
-fn credential_bearing_url(remote: &str) -> bool {
+fn clone_remote_refusal(remote: &str) -> Option<&'static str> {
+    if let Some((scheme, address)) = remote.trim().split_once("://") {
+        let authority = address.split(['/', '?', '#']).next().unwrap_or_default();
+        let has_credentials = authority.rsplit_once('@').is_some_and(|(userinfo, _)| {
+            !matches!(
+                scheme.to_ascii_lowercase().as_str(),
+                "ssh" | "git+ssh" | "ssh+git"
+            ) || userinfo.contains([':', '@'])
+        });
+        if has_credentials {
+            return Some("Remove the name or password before @ in the clone URL.");
+        }
+        if address.contains(['?', '#']) {
+            return Some("Remove the query or fragment from the clone URL.");
+        }
+    }
     let decoded = percent_encoding::percent_decode_str(remote).decode_utf8_lossy();
-    if token_offset(&decoded).is_some() {
-        return true;
-    }
-    let Some((scheme, address)) = remote.trim().split_once("://") else {
-        return false;
-    };
-    if address.contains(['?', '#']) {
-        return true;
-    }
-    let authority = address.split('/').next().unwrap_or_default();
-    authority.rsplit_once('@').is_some_and(|(userinfo, _)| {
-        !matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "ssh" | "git+ssh" | "ssh+git"
-        ) || userinfo.contains([':', '@'])
-    })
+    token_offset(&decoded).map(|_| "Remove the embedded credential from the clone URL.")
 }
 
 fn source_details(scope: &str) -> Value {
@@ -383,6 +383,22 @@ fn clones_have_completion_proof(root: &Path, plan: &[Value]) -> bool {
                 && entry["source"]["path"]
                     .as_str()
                     .is_some_and(|path| Path::new(path).exists())
+        })
+}
+pub(super) fn restored_sources_have_ownership(evidence: &Value) -> bool {
+    let Some(plan) = evidence["source_plan"].as_array() else {
+        return false;
+    };
+    if !has_clones(evidence) {
+        return true;
+    }
+    evidence["source_root"]
+        .as_str()
+        .map(Path::new)
+        .is_some_and(|root| {
+            evidence["sources_prepared"] == true
+                && prove_root(root, evidence).is_ok()
+                && clones_have_completion_proof(root, plan)
         })
 }
 pub(super) fn prepared(evidence: &Value) -> Result<Vec<ProjectSource>, String> {

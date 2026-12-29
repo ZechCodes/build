@@ -117,6 +117,33 @@ impl StoreWriter {
         Ok(())
     }
 
+    /// Publish an already-proven effect without exposing a replayable state.
+    pub(crate) fn finish_restored_creation(
+        &self,
+        recovered: &MutationRecord,
+        result: Value,
+    ) -> Result<(), StoreError> {
+        self.durable_transaction(|tx| {
+            let mut record = require(tx, &recovered.principal, &recovered.operation_id)?;
+            if record.state != "unknown"
+                || record.revision != recovered.revision
+                || record.creation_recovery_refusal.is_none()
+            {
+                return Err(invalid("creation changed during recovery"));
+            }
+            record.creation_recovery_refusal = None;
+            finish(
+                tx,
+                record,
+                "succeeded",
+                json!({"state":"succeeded","result":result}),
+            )?;
+            Ok(())
+        })?;
+        self.mutations.wakeup.notify_waiters();
+        Ok(())
+    }
+
     /// Runs only inside the checked deletion transaction. Any intervening
     /// claim, checkpoint or new reservation invalidates the whole confirmation.
     pub(super) fn cancel_creations_for_deletion(

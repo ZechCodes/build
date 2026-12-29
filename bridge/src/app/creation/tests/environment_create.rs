@@ -807,8 +807,13 @@ fn source_refusal_scope_survives_terminal_clone_failure() {
         f.run(&id);
         let record = f.record(&id);
         assert_eq!(record.state, "failed", "{record:?}");
+        let outcome = record.outcome.unwrap();
+        let message = outcome["error"]["message"].as_str().unwrap();
+        assert!(!message.contains("Cloning into"), "{message}");
+        assert!(!message.contains("https://"), "{message}");
+        assert_eq!(record.execution["steps"][0]["detail"], message);
         assert_eq!(
-            record.outcome.unwrap()["error"]["details"]["creation"],
+            outcome["error"]["details"]["creation"],
             json!({"step":"sources","source_scope":scope})
         );
     }

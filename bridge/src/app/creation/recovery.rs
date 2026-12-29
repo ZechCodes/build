@@ -1,9 +1,13 @@
 use super::*;
+use crate::workspace::{Workspace, WorkspaceRegistry};
 use std::path::{Component, Path, PathBuf};
 
-pub(super) const DESTINATION_REFUSAL: &str = "Creation recovery is blocking this destination.";
+pub(super) const DESTINATION_REFUSAL: &str = "Creation recovery is blocking this destination. If its drive is disconnected, reconnect the drive and restart the bridge.";
 const GLOBAL_REFUSAL: &str =
     "Creation recovery could not determine an earlier destination. New creations are blocked.";
+const MISSING_DESTINATION: &str = "a previously prepared creation destination is missing";
+const UNREADABLE_DESTINATION: &str = "a previously prepared creation destination is unreadable";
+const UNPROVEN_WORKSPACE: &str = "the ready workspace ownership proof could not be restored";
 
 #[derive(Default)]
 pub(in crate::app) struct RecoveryDestination {
@@ -61,16 +65,29 @@ pub(super) fn restore(
 ) -> Result<(), String> {
     let mut destination = RecoveryDestination::from_record(&record);
     let reason = if let Some(reason) = record.creation_recovery_refusal.as_deref() {
+        if matches!(
+            reason,
+            MISSING_DESTINATION | UNREADABLE_DESTINATION | UNPROVEN_WORKSPACE
+        ) && finish_if_restored(state, writer, &record, &destination)?
+        {
+            return Ok(());
+        }
         reason
     } else {
-        let reason = recovery_failure(&record, &destination).or_else(|| {
-            let mut app = state.lock().unwrap();
-            if app.hold_creation_sources(&record.execution).is_err() {
-                return Some("the managed source destination fence could not be restored");
-            }
-            app.track_creation_workspace(&record.execution);
-            None
-        });
+        let reason = recovery_failure(&record, &destination)
+            .or_else(|| {
+                ready_workspace(state, &record)
+                    .err()
+                    .map(|_| UNPROVEN_WORKSPACE)
+            })
+            .or_else(|| {
+                let mut app = state.lock().unwrap();
+                if app.hold_creation_sources(&record.execution).is_err() {
+                    return Some("the managed source destination fence could not be restored");
+                }
+                app.track_creation_workspace(&record.execution);
+                None
+            });
         let Some(reason) = reason else {
             return Ok(());
         };
@@ -101,6 +118,59 @@ pub(super) fn restore(
     Ok(())
 }
 
+fn finish_if_restored(
+    state: &AppMutex,
+    writer: &StoreWriter,
+    record: &MutationRecord,
+    destination: &RecoveryDestination,
+) -> Result<bool, String> {
+    if record.state != "unknown" || recovery_failure(record, destination).is_some() {
+        return Ok(false);
+    }
+    let Ok(Some(workspace)) = ready_workspace(state, record) else {
+        return Ok(false);
+    };
+    if record.method != "workspace.create"
+        && !sources::restored_sources_have_ownership(&record.execution)
+    {
+        return Ok(false);
+    }
+    let result = {
+        let app = state.lock().unwrap();
+        execution::restored_creation_result(&app, record, &workspace)
+    };
+    let Ok(result) = result else {
+        return Ok(false);
+    };
+    writer
+        .finish_restored_creation(record, result)
+        .map_err(|error| format!("publish restored creation: {error}"))?;
+    let mut app = state.lock().unwrap();
+    app.creation_recovery_blocks.remove(&record.command_id);
+    app.release_creation_workspace(&record.execution);
+    eprintln!(
+        "creation recovery confirmed restored {} operation {}",
+        record.method, record.operation_id
+    );
+    Ok(true)
+}
+
+fn ready_workspace(state: &AppMutex, record: &MutationRecord) -> Result<Option<Workspace>, String> {
+    if record.execution["workspace"]["status"] != "ready" || cleanup_pending(record) {
+        return Ok(None);
+    }
+    let reserved: Workspace = serde_json::from_value(record.execution["workspace"].clone())
+        .map_err(|error| error.to_string())?;
+    let registry_root = state.lock().unwrap().workspaces.root().to_path_buf();
+    WorkspaceRegistry::prove_published_creation(&registry_root, &reserved)?;
+    let app = state.lock().unwrap();
+    let workspace = app
+        .workspaces
+        .recovered_creation_workspace(&reserved)?
+        .ok_or("ready workspace is not in the canonical registry")?;
+    Ok(Some(workspace))
+}
+
 fn recovery_failure(
     record: &MutationRecord,
     destination: &RecoveryDestination,
@@ -112,11 +182,7 @@ fn recovery_failure(
     if destination.is_indeterminate() || !has_destination_evidence(record) {
         return Some("the saved creation destination is incomplete");
     }
-    if record.state == "reconciling"
-        || evidence["effect_state"] == "settled"
-        || !evidence["residue"].is_null()
-        || !evidence["failure_intent"].is_null()
-    {
+    if cleanup_pending(record) {
         return None;
     }
     workspace_failure(&evidence["workspace"]).or_else(|| {
@@ -126,6 +192,14 @@ fn recovery_failure(
         }
         None
     })
+}
+
+fn cleanup_pending(record: &MutationRecord) -> bool {
+    let evidence = &record.execution;
+    record.state == "reconciling"
+        || evidence["effect_state"] == "settled"
+        || !evidence["residue"].is_null()
+        || !evidence["failure_intent"].is_null()
 }
 
 fn has_destination_evidence(record: &MutationRecord) -> bool {
@@ -166,10 +240,8 @@ fn directory_failure(path: &Value) -> Option<&'static str> {
     }
     match std::fs::read_dir(path) {
         Ok(_) => None,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Some("a previously prepared creation destination is missing")
-        }
-        Err(_) => Some("a previously prepared creation destination is unreadable"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(MISSING_DESTINATION),
+        Err(_) => Some(UNREADABLE_DESTINATION),
     }
 }
 

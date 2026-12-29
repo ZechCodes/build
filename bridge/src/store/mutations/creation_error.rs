@@ -2,6 +2,7 @@
 use crate::api::writes::WriteError;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::ops::Range;
 
 pub(crate) const STALE_PROJECT_IDENTITY: &str =
     "saved creation project identity is no longer available";
@@ -53,47 +54,150 @@ impl CreationFailure {
     }
 }
 
-/// Keep the first diagnostic line and omit a sensitive or structured tail.
+/// Keep one actionable diagnostic line within the journal's UTF-8 budget.
 pub(crate) fn error_text(text: &str) -> String {
     let line = text
         .lines()
-        .find(|line| !line.trim().is_empty())
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .min_by_key(|line| diagnostic_rank(line))
         .unwrap_or_default()
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>();
-    let credential = crate::credential_redaction::credential_spans(&line)
+    let urls = url_ranges(&line);
+    // Keep byte offsets stable while looking for credentials outside URLs.
+    let mut masked = line.clone();
+    for url in &urls {
+        masked.replace_range(url.clone(), &"~".repeat(url.len()));
+    }
+    let credential = crate::credential_redaction::credential_spans(&masked)
         .into_iter()
         .map(|span| span.start)
+        .filter(|&start| !git_reason_word(&masked, start))
         .min();
-    let url = line.find("://").map(|colon| {
-        line[..colon]
-            .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-            .len()
+    let redact_at = [credential, token_offset(&masked), structured_tail(&masked)]
+        .into_iter()
+        .flatten()
+        .min();
+    let cutoff = redact_at.map_or(line.len(), |offset| {
+        urls.iter()
+            .find(|url| url.contains(&offset))
+            .map_or(offset, |url| url.start)
     });
-    let redact_at = [
-        credential,
-        token_offset(&line),
-        url,
-        line.find(['{', '[', '<']),
-    ]
-    .into_iter()
-    .flatten()
-    .min();
-    let prefix = &line[..redact_at.unwrap_or(line.len())];
+    let mut safe = String::new();
+    let mut start = 0;
+    for url in urls.into_iter().take_while(|url| url.end <= cutoff) {
+        safe.push_str(&line[start..url.start]);
+        safe.push_str(REDACTED);
+        start = url.end;
+    }
+    safe.push_str(&line[start..cutoff]);
     let budget = MAX_ERROR_BYTES - redact_at.map_or(0, |_| REDACTED.len() + 1);
-    let mut end = prefix.len().min(budget);
-    while !prefix.is_char_boundary(end) {
+    let mut end = safe.len().min(budget);
+    while !safe.is_char_boundary(end) {
         end -= 1;
     }
-    let mut text = prefix[..end].trim_end().to_owned();
+    let mut result = safe[..end].trim_end().to_owned();
     if redact_at.is_some() {
-        if !text.is_empty() {
-            text.push(' ');
+        if !result.is_empty() {
+            result.push(' ');
         }
-        text.push_str(REDACTED);
+        result.push_str(REDACTED);
     }
-    text
+    result
+}
+
+fn diagnostic_rank(line: &str) -> u8 {
+    let line = line.strip_prefix("git clone failed: ").unwrap_or(line);
+    if line.starts_with("ssh:")
+        || line.starts_with("Host key verification failed")
+        || line.contains(": Permission denied (")
+    {
+        return 0;
+    }
+    let remote = line.strip_prefix("remote: ").unwrap_or(line);
+    if [
+        "Cloning into ",
+        "Enumerating objects:",
+        "Counting objects:",
+        "Compressing objects:",
+    ]
+    .iter()
+    .any(|prefix| remote.starts_with(prefix))
+    {
+        return 4;
+    }
+    if line.starts_with("fatal: Could not read from remote repository") {
+        return 2;
+    }
+    if ["fatal:", "error:", "remote:"]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+    {
+        return 1;
+    }
+    3
+}
+
+fn url_ranges(line: &str) -> Vec<Range<usize>> {
+    let mut covered = 0;
+    line.match_indices("://")
+        .filter_map(|(colon, _)| {
+            if colon < covered {
+                return None;
+            }
+            let start = line[..colon]
+                .trim_end_matches(|c: char| {
+                    c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')
+                })
+                .len();
+            let rest = &line[colon + 3..];
+            let size = rest
+                .char_indices()
+                .find_map(|(offset, c)| {
+                    let suffix = &rest[offset + c.len_utf8()..];
+                    let suffix = suffix.strip_prefix(':').unwrap_or(suffix);
+                    (c.is_whitespace()
+                        || (matches!(c, '\'' | '"')
+                            && (suffix.is_empty() || suffix.starts_with(char::is_whitespace))))
+                    .then_some(offset)
+                })
+                .unwrap_or(rest.len());
+            covered = colon + 3 + size;
+            Some(start..covered)
+        })
+        .collect()
+}
+
+fn git_reason_word(line: &str, start: usize) -> bool {
+    let (before, after) = line.split_at(start);
+    let before = before.trim_end();
+    if before.ends_with("Host key")
+        && matches!(after, "verification failed" | "verification failed.")
+    {
+        return true;
+    }
+    before.ends_with("could not read Password")
+        && after
+            .strip_prefix("for '")
+            .and_then(|rest| rest.strip_suffix("': terminal prompts disabled"))
+            .is_some_and(|url| url == REDACTED || url.bytes().all(|byte| byte == b'~'))
+}
+
+fn structured_tail(line: &str) -> Option<usize> {
+    let has_closing_tag = line.contains("</");
+    line.match_indices(['{', '[', '<'])
+        .find_map(|(start, marker)| {
+            let rest = line[start + marker.len()..].trim_start();
+            let structured = match marker {
+                "{" => rest.starts_with(['"', '\'', '}']),
+                "[" => rest.starts_with(['{', '[', '"', ']']),
+                "<" => has_closing_tag || rest.starts_with(['!', '?', '/']),
+                _ => false,
+            };
+            structured.then_some(start)
+        })
 }
 
 pub(crate) fn token_offset(text: &str) -> Option<usize> {

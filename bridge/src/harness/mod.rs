@@ -1366,8 +1366,9 @@ mod tests {
             .filter_map(|line| line.trim().strip_suffix(','))
             .filter(|arm| arm.contains("=> &"))
             .map(|arm| {
+                // `Type::CONSTANT` names the type before its constant.
                 arm.rsplit("::")
-                    .next()
+                    .find(|segment| segment.chars().any(char::is_lowercase))
                     .expect("a dispatch arm names a type")
                     .to_string()
             })

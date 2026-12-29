@@ -169,6 +169,7 @@ class DoryMode(AsksAgain, Pointing, Chosen, Doubt, Listing, CarryOn, TakesBack, 
         self.begin_taking_back()
         self.session, self.side, self.names, self.offered = {}, Side(None), [], set()
         self.known = Known(self.line.call, self.note)
+        self.side.agents = lambda: [row["name"] for row in self.known.agents]
         self.current, self.writing, self.cutting, self.reading = None, None, None, None
         self.last_aside = None   # What was said last while the user waited.
         self.prefix, self.held, self.talking, self.hesitated = "", "", False, None   # What `may_go_on` waits with, and the user's part of it.

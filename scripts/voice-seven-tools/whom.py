@@ -60,6 +60,9 @@ PASS_IT_ON = re.compile(rf"{POLITELY}(?:(?:pass|relay|forward)(?: (?:it|this))?(
 JUST_MESSAGE = re.compile(rf"{POLITELY}(?:message|text) (?P<who>{A_NAME})(?P<what>[.!]?)", re.I)
 # Only a name has a capital: "I want the footer to be blue" isn't for anyone.
 I_WANT_THEM = re.compile(rf"{POLITELY}(?:I want|I'd like|I need) (?P<who>(?-i:[A-Z])(?<!I)[\w'-]+(?: (?!to\b)[\w'-]+){{0,3}}?) (?P<what>to \w.*)", re.I | re.S)
+OF_A_NAME = r"(?:(?:on|in) the )?(?!(?:and|to|that|if|whether|about|know|please|the)\b)[\w#'-]+"
+ONE_NAME = rf"{OF_A_NAME}(?: {OF_A_NAME}){{0,5}}"
+A_LIST = re.compile(rf"\b(?:tell|ask|let|(?:message|note)(?: to)?) (?:the )?{ONE_NAME}(?:, {ONE_NAME})+,? and ", re.I)
 
 
 def is_message(words): return bool(MESSAGE.match(in_line(words)))
@@ -106,13 +109,29 @@ def name_in(phrase, side):
 
 def names_in(phrase, side):
     """Everyone in "Mira and Shop builder"; nobody unless each of them is named."""
-    whole = phrase and name_in(phrase, side)
-    names = [name_in(one, side) for one in phrase.split(" and ")] if " and " in phrase else [whole]
+    if phrase.endswith(" and"): return []   # "Mira and the other one"
+    names = in_a_row(phrase, side.agents()) or [name_in(one, side) for part in phrase.split(" and ") for one in in_a_row(part, side.agents()) or [part]]
     return names if all(names) else []
+
+
+def in_a_row(phrase, agents):
+    """The names in "Mira Shop builder and Bob", if there is nothing but names of agents in it."""
+    words, known, rows = phrase.split(), {letters(name) for name in agents}, {0: []}
+    for end in range(1, len(words) + 1):
+        ways = [[*rows[start], " ".join(words[start:end])] for start in range(end) if start in rows and letters("".join(words[start:end])) in known]
+        if words[end - 1] == "and" and rows.get(end - 1): ways.append(rows[end - 1])
+        if ways: rows[end] = min(ways, key=len)
+    return rows.get(len(words))
+
+
+def one_by_one(words):
+    """ "Tell Mira, Bob and Ann to stop" as "Tell Mira and Bob and Ann to stop": without the commas, two names would look like one."""
+    return A_LIST.sub(lambda found: re.sub(r",(?: and)? ", " and ", found[0]), words)
 
 
 def named(words, side):
     """Everyone a message is for that the user named."""
+    words = one_by_one(words)
     line = in_line(words)
     first = MESSAGE.match(line) or NO_MESSAGE.fullmatch(line)
     found = names_in(given(first), side)
@@ -122,7 +141,7 @@ def named(words, side):
 
 def first_named(words, side):
     """Those that the first message in the words is for."""
-    return names_in(given(MESSAGE.match(in_line(words))), side)
+    return names_in(given(MESSAGE.match(in_line(one_by_one(words)))), side)
 
 
 def reconsidered(words, agents=()):
@@ -262,6 +281,7 @@ def with_device(name, theirs, side):
 
 def right_name(name, words, side, sent, text=""):
     """The name a message goes out under. `sent`: how many have gone out for the same words. None if the user named others, and this isn't one of them."""
+    words = one_by_one(words)
     if depending(words): return right_name_if(name, words, side, text)
     meant = named(words, side)
     if not meant: return name

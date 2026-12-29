@@ -221,6 +221,15 @@ class InAConversation(Conversation):
         await self.ask("Tell Paper Mill to stop.")
         self.assertEqual((self.helpers.spoken, len(self.helpers.read)), (["I've sent that to Paper Mill."], 1))
 
+    async def test_each_of_a_list_is_told_once(self):
+        """In "Tell A, B and C to stop", A and B are two names."""
+        names = ["Paper Mill", "Shop sign", "Hourly rain"]
+        self.replies |= {"to stop": "\n".join(send(name) for name in names), "Result of send": "Okay."}
+        for words in ("Paper Mill, Shop sign and Hourly rain", "Paper Mill, Shop sign, and Hourly rain", "Paper Mill, Shop sign, Hourly rain", "Paper Mill Shop sign and Hourly rain"):
+            await self.ask(f"Tell {words} to stop.")
+            self.assertEqual(sorted(self.told()), sorted(names), words)
+            self.app.clear()
+
     async def test_a_send_that_failed_isnt_claimed(self):
         self.fails["Paper Mill"] = {"error": "stale"}
         self.replies |= {"Tell Paper": send("Paper Mill"), "Result of send": "I've told Paper Mill.", "Nothing has been sent": "I couldn't send it."}

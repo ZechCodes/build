@@ -141,6 +141,9 @@ change_case() {
     if assert_tiers "$cc_name" "$cc_repo.out" "$cc_want"; then pass "$cc_name"; fi
 }
 
+change_case "a how-to guide ships in the app image" \
+    docs/how-to/transcription.md "app=true relay=false bridge=false e2e=true desktop=false scripts=false shell=false transport=false" guide
+
 MOVED_BRIDGE="app=false relay=false bridge=true e2e=true desktop=false scripts=false shell=false transport=false"
 MOVED_RELAY="app=false relay=true bridge=true e2e=true desktop=false scripts=false shell=false transport=false"
 

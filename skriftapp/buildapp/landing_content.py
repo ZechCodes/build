@@ -12,8 +12,13 @@ everything else on it is baked into the generated document.
 from __future__ import annotations
 
 import json
+import re
+from dataclasses import dataclass
 from html import escape
+from pathlib import Path
 from typing import Any
+
+from markdown_it import MarkdownIt
 
 from buildapp import releases
 from buildapp.build_channel import BuildChannel
@@ -22,6 +27,7 @@ from buildapp.landing_page import fill_slots, read_landing_file
 CONTENT_FILE_NAME = "content.json"
 ACTIVITY_FRAGMENT_NAME = "activity-section.html"
 DOCS_PATH = "/docs"
+GUIDE_DIR = Path(__file__).resolve().parents[2] / "docs/how-to"
 PRIVACY_PATH = "/privacy"
 
 _CONNECTION_PATHS = """<p>WebRTC encrypts traffic end to end between your app and bridge, including through TURN.</p>
@@ -44,6 +50,48 @@ def render_homepage_slots() -> dict[str, str]:
     }
 
 
+@dataclass(frozen=True)
+class Guide:
+    title: str
+    summary: str
+    source: str
+
+    def render(self) -> str:
+        article = MarkdownIt("commonmark", {"html": False}).render(self.source)
+        return f"""<main class="public-doc content-container guide">
+  <a class="doc-back" href="{DOCS_PATH}#how-to"><span aria-hidden="true">←</span> How-to</a>
+  {article}
+</main>"""
+
+
+def published_guides() -> dict[str, Guide]:
+    """Only docs/how-to/ is public. Start each guide with a plain # title and intro."""
+    guides = {}
+    for path in sorted(GUIDE_DIR.glob("*.md")):
+        if not re.fullmatch(r"[a-z0-9-]+", path.stem) or path.is_symlink() or not path.is_file():
+            continue
+        source = path.read_text(encoding="utf-8")
+        heading, _, body = source.partition("\n")
+        if heading.startswith("# ") and heading[2:].strip() and body.strip():
+            summary = body.strip().partition("\n\n")[0]
+            guides[path.stem] = Guide(heading[2:].strip(), summary, source)
+    return guides
+
+
+def _render_how_to() -> str:
+    links = "".join(
+        f'<li><a href="{DOCS_PATH}/{slug}"><strong>{escape(guide.title)}</strong>'
+        f'<span>{escape(guide.summary)}</span></a></li>'
+        for slug, guide in published_guides().items()
+    )
+    if not links:
+        return ""
+    return f"""<section id="how-to" aria-labelledby="how-to-title">
+    <h2 id="how-to-title">How-to</h2>
+    <ul class="guide-list">{links}</ul>
+  </section>"""
+
+
 def render_docs_body(public_base_url: str, *, build_channel: BuildChannel) -> str:
     if build_channel != "prod":
         return _render_dev_docs_body()
@@ -63,6 +111,7 @@ def render_docs_body(public_base_url: str, *, build_channel: BuildChannel) -> st
     return f"""<main class="public-doc content-container">
   <a class="doc-back" href="/" aria-label="Build home"><img src="/landing/brand-mark.svg" alt="">build</a>
   <h1>Build documentation</h1>
+  {_render_how_to()}
   <section id="setup" aria-labelledby="setup-title">
     <h2 id="setup-title">Set up a host</h2>
     <p>Install the Build bridge on the computer that holds your projects and runs your coding agents. The bridge runs on Apple silicon and Intel Macs and on Linux (x86-64 or ARM64).</p>
@@ -91,6 +140,7 @@ def _render_dev_docs_body() -> str:
     return f"""<main class="public-doc content-container">
   <a class="doc-back" href="/">Build home</a>
   <h1>Dev documentation</h1>
+  {_render_how_to()}
   <section id="setup" aria-labelledby="setup-title">
     <h2 id="setup-title">Dev host setup</h2>
     <p>{escape(releases.DEV_INSTALLATION_NOTICE)}</p>

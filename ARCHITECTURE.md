@@ -156,9 +156,10 @@ same process. Restoration clamps both limits to the current hard limit.
 `core_dump::forked_command` forces a full fork for programs the shim cannot
 preflight, including relative paths, so callers get direct spawn errors.
 The runtime launcher readiness probe uses it for the target's `ETXTBSY`
-errno. The hosted connector, webhook sandbox, and PR hook writer use it
-for their own pre-exec work. Forks through portable-pty and libgit2 also
-use the registered policy hook when they reach `pthread_atfork`. For an
+errno. The hosted connector, webhook sandbox, custom transcription commands and
+PR hook writer use it for their own pre-exec work. Forks through portable-pty
+and libgit2 also use the registered policy hook when they reach
+`pthread_atfork`. For an
 ordinary full fork, the allocation-free child hook opens the proc filter
 before clearing dumpability, then restores the filter and clamps the
 limits to the current hard limit. The child stays non-dumpable while it
@@ -7636,7 +7637,8 @@ wire is `bridge/src/api/v1/transcription.rs`, and `transcription_engine.rs`
 beside it for the engine below.
 
 `Transcriber` in `mod.rs` is the plug-in point: a checked WAV recording in, text
-or a `TranscribeError` out. Dropping its future must end everything it started.
+or a `TranscribeError` out. Dropping its future releases the resources Build
+controls.
 To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
 `TranscriptionService::transcriber`, and its entry in `TRANSCRIBERS` in
 `spa/src/core/transcriptionPanel.js`. There are three:
@@ -7646,14 +7648,22 @@ To add one, give it a `TranscriberKind`, its settings in `config.rs`, its arm in
   so the key and the audio reach the chosen address or nothing.
 - **Command** (`command.rs`) runs a program by its full path, never through a
   shell, with the path of a temporary WAV file in place of `{audio}` or last. It
-  prints the text. `process.rs` runs it in a process group of its own, with a
-  short list of environment variables, and kills the whole group at the end, at
-  a limit and on cancel. Its stderr is discarded, as it may hold a transcript.
+  prints the text. `process.rs` gives it a short environment and a new session.
+  Build discards stderr and signals the original process group on exit, at a
+  limit or on cancellation, before reaping the leader. On Linux x86-64 and
+  arm64, `process_group.rs` installs the same inherited seccomp filter as
+  webhook scripts. It denies `setsid` and `setpgid`, and `no_new_privs`
+  prevents elevation via sudo or setuid executables. Setup failure aborts the
+  launch. On macOS and other Linux architectures there is no filter. A helper
+  that changes group or session can survive. Build never searches for stray
+  PIDs. Work delegated to another service is outside the group on all systems.
 - **Built in** (`builtin/`) runs an engine Build downloads when asked (#557):
   sherpa-onnx with the Moonshine Base model, which understands English only. It
   runs as a separate low-priority program through `process.rs` for each batch
-  recording or live recognition pass and exits afterwards. It opens no port, and nothing of it is linked
-  into the bridge.
+  recording or live recognition pass and exits afterwards. The pinned engine
+  does not need detached helpers. It uses ordinary process-group cleanup and
+  keeps the fast spawn path for live previews. It opens no port, and nothing
+  of it is linked into the bridge.
 
 For whole recordings, `audio.rs` admits exactly one format, 16 kHz mono 16-bit WAV with a plain
 header, up to 5 MiB independently of file transfers. The app makes it, so the bridge has no
@@ -7696,10 +7706,13 @@ of quiet, though quiet later on does no harm. An opening that is plainly quiet i
 therefore transcribed as a part of its own, so no sound is dropped. When the
 opening is unclear (a click, a noisy room), the piece is sent whole, and only if
 nothing is heard is it cut where speech most likely starts and sent once more.
-That second try can lose a short first word, where the first would have lost all.
+On both passes, before joining a piece's answers, Build checks empty parts
+against the same speech threshold as the whole recording. If one part has
+words and another has detected speech but no words, the recording fails.
+An entirely empty piece with detected speech still fails after any retry,
+as does excessive repetition. A short or quiet word can escape detection.
 The other two transcribers get the recording untouched, as each engine has its
-own weak spots. A piece that holds speech but still gives no text, or that
-repeats itself, fails the whole recording.
+own weak spots.
 
 **Live dictation (#689).** Only the enabled built-in transcriber accepts
 `transcription.live_start`. All four calls in `api/v1/transcription_live.rs`
@@ -8846,7 +8859,13 @@ binary, whose explicit release-replacement behavior below is unchanged.
 - `bridge/src/update/`: `UpdateService` (`service.rs`) checks the public releases
   repo (`release.rs`) and verifies the signed `SHA256SUMS`. `installer.rs` runs a
   detached helper (via `systemd-run` on Linux) that swaps the binary, watches the
-  new one on probation, and rolls back if it fails. The helper checks the live
+  new one on probation, and rolls back if it fails. On Linux the helper reads
+  the managed process executable from `/proc`. On macOS each production-channel
+  daemon hashes its executable at startup. It binds that digest and its PID to
+  the job at launch, including for a previously staged download. The helper
+  copy and rollback bytes must match that digest. A missing digest requires a
+  restart before a new install. Recovery retires an unstarted legacy attempt
+  and preserves rollback for one that already started. The helper checks the live
   and backup task trees against the device vault. When a vault format floor is
   present it verifies the selected binaries' support and the database edit
   generation. Rollback verifies the database it will serve, using the retained

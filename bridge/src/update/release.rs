@@ -343,6 +343,7 @@ pub struct ProductionBackend {
     home: PathBuf,
     tasks_dir: PathBuf,
     installed_binary: PathBuf,
+    startup_digest: Option<String>,
     replaces_development_build: bool,
 }
 
@@ -354,6 +355,7 @@ impl ProductionBackend {
         home: PathBuf,
         tasks_dir: PathBuf,
         installed_binary: PathBuf,
+        startup_digest: Option<String>,
         replaces_development_build: bool,
     ) -> Self {
         let client = Client::builder()
@@ -366,6 +368,7 @@ impl ProductionBackend {
             home,
             tasks_dir,
             installed_binary,
+            startup_digest,
             replaces_development_build,
         }
     }
@@ -432,7 +435,7 @@ impl UpdateBackend for ProductionBackend {
         {
             return Err("staged update does not match this attempt".into());
         }
-        super::installer::launch(&dir)
+        super::installer::launch(&dir, self.startup_digest.as_deref())
     }
 
     fn active_attempt(&self) -> Result<Option<String>, String> {

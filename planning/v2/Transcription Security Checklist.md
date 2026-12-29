@@ -18,14 +18,32 @@ with that user's access.
 | 1 | Off until the owner turns it on, and choosing a transcriber takes the authority every other write needs. `start`, `configure` and `cancel` need the `bridge:write` scope, checked by `authorize_resource` (`http/runtime.rs`) as for `settings.set`; an operation no one classified is refused. | `starts_off_and_keeps_what_was_saved`, `off_takes_no_recording_and_still_runs_a_test`; the classification in `api/effects.rs`, held complete by its own tests |
 | 2 | The server key is stored readable by its owner alone, never answered and never printed. A settings file that others can read, or that is a link, is not used. | `the_file_is_owner_only_and_an_unsafe_one_is_not_read`, `the_key_is_never_answered_or_printed`, `configuring_never_answers_the_key`; `transcriptionPanel.test.js`: "saves a server and its key, and keeps the key out of the page and the cache" |
 | 3 | The key and audio go to the chosen address or nowhere: no redirect is followed and no proxy used. A key needs `https` or a server on the machine itself, and is dropped when the address changes to another origin. | `never_follows_a_redirect`, `sends_no_authorization_without_a_key`, `a_key_needs_https_unless_the_server_is_this_machine`, `a_key_stays_with_its_server` |
-| 4 | A command runs by its full path with its arguments as given, never through a shell, and is started through `core_dump::command`. It gets a short list of environment variables, so none of the bridge's secrets. | `answers_what_the_program_printed_for_arguments_no_shell_read`, `gives_the_program_none_of_the_bridges_other_variables`, `the_recording_comes_last_unless_an_argument_places_it`; the core dump guard test |
-| 5 | Nothing a command started outlives it. Its whole process group is killed at its end, at a limit and on cancel. | `ends_with_the_program_and_kills_what_it_left_running`, `dropping_the_run_kills_the_whole_group`, `stops_a_program_that_prints_without_end` |
+| 4 | A command runs by its full path with its arguments as given, never through a shell, and is started through `core_dump::forked_command`. It gets a short list of environment variables, so none of the bridge's secrets. | `answers_what_the_program_printed_for_arguments_no_shell_read`, `gives_the_program_none_of_the_bridges_other_variables`, `the_recording_comes_last_unless_an_argument_places_it`; the core dump guard test |
+| 5 | A custom command starts a new session. Build signals its original group on exit, timeout, excess output or cancellation before reaping the leader. Linux x86-64 and arm64 also block changes of group and session. See platform limits below. | `a_command_leads_a_session_of_its_own`, `cancelling_stops_a_helper_that_attempted_setsid`, `timeout_stops_a_helper_that_attempted_setpgid`, `ends_with_the_program_and_kills_what_it_left_running`, `dropping_the_run_kills_the_whole_group`, `stops_a_program_that_prints_without_end` |
 | 6 | Work is bounded: 5 MiB of audio, 64 KiB of text, a bounded server answer, 120 seconds, two jobs at once and 32 kept. The app ends a recording at 2:30. | `refuses_silence_of_no_length_and_audio_past_the_limit`, `says_why_the_server_gave_no_text`, `stops_at_the_time_limit_and_forgets_the_answer_later`, `runs_two_at_once_and_cancelling_frees_a_place`, `keeps_a_bounded_number_of_finished_jobs`; `voiceRecorder.test.js`: "ends by itself, keeps what was recorded and says what the limit was" |
 | 7 | Audio on disk is brief and private: only a command needs a file, in a 0700 folder, 0600, deleted when the run ends in any way, and swept at the next start if the bridge was killed. | `a_recording_is_the_owners_alone_and_goes_with_its_folder`, `a_failed_command_leaves_no_recording`, `opening_removes_what_a_killed_bridge_left` |
 | 8 | Audio, transcripts and keys are not logged or journaled. A command's error output is discarded, since it may hold a transcript, and none of the operations is one the write journal keeps. | `debug_never_prints_audio`; by inspection, the transcription code writes no log line, and `ACK_CONFIRM_METHODS` names no `transcription.*` operation |
 | 9 | What comes in is checked. Audio must be exactly one format, so no transcriber parses a file a client made up. The answer must be plain text without control characters. It joins the draft as typed text and is sent only by the person. | `takes_exactly_the_one_format`, `refuses_audio_that_is_not_the_one_format`, `refuses_what_is_not_text`; `voiceMessage.test.js`: "adds the text after the draft and gives up the recording, sending nothing"; `taskComposerVoice.test.js`: "puts the text after the description and files nothing until asked, never with the recording" |
 | 10 | The person is told who hears them and loses nothing. Settings names the server that receives the audio, a failure says why and keeps the recording, and a discarded recording's text is dropped. | `browser/transcription.test.js`: "chooses and sets up a transcriber for this browser"; `voiceMessage.test.js`: "keeps a recording that failed, says why, and tries it again", "drops text that arrives after the recording was discarded"; `taskComposerVoice.test.js`: "keeps a failed recording for Retry or Delete…", "asks before Cancel throws a recording away…" |
 | 11 | A recording goes only to the device chosen in App settings (#673). One that is away, too old, unpaired or not set up is named and the recording kept; no other device is asked. Choosing a device turns its switch on only when it was off, only to `when_needed`, and the page says so first; if that fails the choice is not saved. The choice is kept per account in this browser and holds no key. | `chosenTranscription.test.js`, `transcriptionChoice.test.js`, `transcriptionPage.test.js`, `transcriptionTwoBrowsers.test.js`; `browser/transcription.test.js`: "keeps a recording its chosen device cannot take, and offers the sound" |
+
+## Custom command limits (#626)
+
+- On Linux x86-64 and arm64, the inherited [seccomp filter](https://man7.org/linux/man-pages/man2/seccomp.2.html)
+  denies `setsid` and `setpgid`. If setup fails, the command does not run.
+  [`no_new_privs`](https://docs.kernel.org/userspace-api/no_new_privs.html) means
+  commands cannot use `sudo` or setuid helpers to gain privileges.
+  See `a_required_filter_failure_stops_the_command_and_says_why` and
+  `the_command_cannot_gain_privileges_on_exec`.
+- GNU `timeout` can run a command that finishes before its deadline. A shell
+  can start a background helper and wait for it. See
+  `timeout_can_wrap_a_transcriber` and `a_shell_can_wait_for_a_background_transcriber`.
+- On macOS and other Linux architectures there is no filter. A descendant
+  that changes process group or session can outlive exit, cancellation or
+  timeout. Build signals only the original group. The no-filter path is
+  exercised on Linux by `platforms_without_a_filter_still_run_and_clean_up_the_group`.
+- On any platform, work handed to a separate service is outside the group.
+  The bridge does not search for or signal individual detached processes.
 
 ## Validation record
 
@@ -70,9 +88,9 @@ of sherpa-onnx, ONNX Runtime or the Moonshine model.
 | Only the program and its library leave the archive. Links, wrong sizes and paths that climb out are refused or ignored. | `only_the_named_files_are_written`, `entries_that_climb_out_are_never_written`, `a_link_a_wrong_size_a_missing_file_and_a_broken_archive_are_refused`. |
 | The install is staged in a private folder and renamed into Build's state folder whole. A failed, cancelled or killed install leaves nothing behind. | `a_finished_install_transcribes_and_leaves_nothing_else`, `one_install_at_a_time_and_a_dropped_one_leaves_nothing`, `removing_deletes_the_engine_and_tidying_what_a_crash_left`, `a_running_install_is_joined_kept_from_removal_and_cancelled_cleanly`. |
 | An engine that does not work on the machine is removed, with the reason. | `an_engine_that_fails_or_mishears_the_clip_is_removed_with_the_reason`. |
-| The engine is a separate low-priority process with a short environment and no port. It is started for one recording and killed with its process group at the end, at the limit and on cancel. | `the_engine_gets_its_model_and_a_low_priority`; it runs through `transcription/process.rs`, whose own tests cover limits and cancelling. |
+| The pinned engine runs at low priority with a short environment and no port. It uses group cleanup on exit, limits and cancellation. It runs in the foreground without detached helpers, so live previews keep the ordinary spawn path without the custom command filter. | `the_engine_gets_its_model_and_a_low_priority`; it runs through `transcription/process.rs`, whose own tests cover limits and cancelling. |
 | Audio is written only to a private temporary folder that is deleted on every path. Neither audio nor text is logged. | `a_recording_is_the_owners_alone_and_goes_with_its_folder`, `opening_removes_what_a_killed_bridge_left`. |
-| No piece is skipped or dropped in Build: a piece with speech and no text, or one that repeats itself, fails the whole recording. | `one_silent_answer_to_speech_fails_the_whole_recording`, `a_piece_that_repeats_itself_fails_the_whole_recording`, `speech_without_a_pause_is_cut_and_loses_nothing`. |
+| On both passes, words from one part cannot mask an empty or whitespace-only answer to detected speech in another. A wholly empty piece can still be retried. Unresolved detected speech or excessive repetition fails the recording. | `words_in_the_quiet_opening_cannot_hide_missed_speech`, `words_on_retry_cannot_hide_an_empty_answer_to_earlier_speech`, `speech_after_a_quiet_opening_is_heard`, `speech_the_engine_missed_is_tried_again_from_its_likely_start`, `one_silent_answer_to_speech_fails_the_whole_recording`, `a_piece_that_repeats_itself_fails_the_whole_recording`, `speech_without_a_pause_is_cut_and_loses_nothing`. |
 | Installing, cancelling and removing need the `bridge:write` scope, and no MCP tool reaches them. | They are in `WRITE_METHODS`; `read_only_grant_can_read_but_cannot_dispatch_a_mutation` covers every write route. |
 | Addresses and names from the bridge are escaped in Settings, and nothing is downloaded before its size, memory use and language are shown. | `spa/test/transcriptionEngine.test.js`. |
 
@@ -82,7 +100,7 @@ digest, so it is refused until Build pins the new one.
 ### Validation record
 
 - Full bridge suite on Linux at `67ce7aeb2`: 10,862 passed, 0 failed, 80
-  ignored. This work's bridge code has not changed since.
+  ignored. This run predates the per-part check in #621.
 - Clippy on all targets at `813020357`, formatting, eslint and the app build:
   passed. The transcription tests passed again at `58026c55a`.
 - Full app suite on Linux at `58026c55a`: 20,754 passed, 12 failed, 7 skipped.
@@ -108,8 +126,10 @@ digest, so it is refused until Build pins the new one.
 - The Intel Mac engine was run only under Rosetta.
 - The full bridge suite has not finished on a Mac; the transcription tests pass
   there.
-- A piece that ends early but still returns text would not be noticed. It did
-  not happen in the recordings above.
+- An empty part the speech detector misses can still go unnoticed, as can
+  missing words within a part that returns text. The detector needs five
+  100 ms slices above its recording-wide threshold. Repeated clicks or a
+  loud hum can also reach that threshold and cause a false failure.
 
 ## #689 Live composer dictation
 

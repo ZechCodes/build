@@ -38,7 +38,7 @@ pub(crate) fn replace_text(
     }
     if relative_path
         .split('/')
-        .any(|component| component == ".git")
+        .any(crate::fs_scope::is_git_metadata_name)
     {
         return Err("refusing to edit git metadata".to_string());
     }
@@ -77,7 +77,9 @@ pub(crate) fn replace_text(
         }
         // SAFETY: `openat` returned a new owned descriptor.
         // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
-        parent = unsafe { File::from_raw_fd(descriptor) };
+        let child = unsafe { File::from_raw_fd(descriptor) };
+        crate::fs_scope::check_opened_entry(&parent, &child)?;
+        parent = child;
     }
 
     let leaf = CString::new(leaf_name).map_err(|_| "invalid path".to_string())?;
@@ -180,6 +182,7 @@ fn open_regular_file_at(
     // SAFETY: `openat` returned a new owned descriptor.
     // nosemgrep: rust.lang.security.unsafe-usage.unsafe-usage
     let file = unsafe { std::fs::File::from_raw_fd(descriptor) };
+    crate::fs_scope::check_opened_entry(parent, &file)?;
     let metadata = file
         .metadata()
         .map_err(|error| format!("cannot inspect {path}: {error}"))?;
@@ -251,6 +254,49 @@ mod tests {
             std::fs::read(outside.path().join("secret.txt")).unwrap(),
             b"secret\n"
         );
+    }
+
+    #[test]
+    fn replacement_refuses_git_aliases() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("nested/.git")).unwrap();
+        let config = root.path().join("nested/.git/config");
+        std::fs::write(&config, "original").unwrap();
+        for name in [
+            ".GIT",
+            ".GiT",
+            ".g\u{200c}it",
+            "\u{feff}.GiT\u{202e}",
+            ".g\u{0130}t",
+            ".gI\u{0307}t",
+            ".g\u{0131}t",
+            ".\u{206a}git\u{206f}",
+        ] {
+            let path = format!("nested/{name}/config");
+            let result = replace_text(root.path(), &path, &revision_hex(b"original"), b"new");
+            assert_eq!(std::fs::read(&config).unwrap(), b"original", "{path:?}");
+            assert_eq!(
+                result.unwrap_err(),
+                "refusing to edit git metadata",
+                "{path:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn replacement_checks_git_file_identity() {
+        let root = tempfile::tempdir().unwrap();
+        let marker = root.path().join(".git");
+        std::fs::write(&marker, "original").unwrap();
+        std::fs::hard_link(&marker, root.path().join("alias")).unwrap();
+        for name in [".GiT", "alias"] {
+            let result = replace_text(root.path(), name, &revision_hex(b"original"), b"new");
+            assert_eq!(
+                result.unwrap_err(),
+                "refusing to edit git metadata",
+                "{name}"
+            );
+        }
     }
 
     #[test]

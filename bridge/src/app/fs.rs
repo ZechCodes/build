@@ -202,7 +202,7 @@ pub(in crate::app) fn directory_listing(
     let mut rest: Vec<(String, Value)> = Vec::new();
     for entry in reader.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name == ".git" {
+        if crate::fs_scope::is_git_metadata_name(&name) {
             continue;
         }
         let Ok(file_type) = entry.file_type() else {

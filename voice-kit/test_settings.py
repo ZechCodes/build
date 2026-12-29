@@ -99,3 +99,22 @@ class TheSettingsFile(unittest.TestCase):
 
 
 if __name__ == "__main__": unittest.main()
+
+
+class NativeSettings(TheSettingsFile):
+    def test_default_native_chat_and_explicit_dory(self):
+        native = GOOD.replace('adapter = "dory"\n', '')
+        found = self.read(native)
+        self.assertEqual(found.chat_adapter, "openai")
+        self.assertEqual(found.default_service_adapter, "build")
+        self.assertEqual(self.read(GOOD).default_service_adapter, "edgeinstant")
+
+    def test_native_endpoint_and_text_only(self):
+        native = GOOD.replace('adapter = "dory"', 'adapter = "openai"\ntools = false')
+        native = native.replace('socket = "/run/user/7/dory/server.sock"', 'base_url = "http://127.0.0.1:18742/v1"')
+        self.assertEqual(self.read(native).chat, {"port": 18742})
+        self.assertFalse(self.read(native).chat_tools)
+        for target in ("http://localhost:18742/v1", "http://127.0.0.1:18742", "http://127.0.0.1:18742/v1?x=1",
+                       "http://127.0.0.1:18742/v1/elsewhere", "http://user@127.0.0.1:18742/v1"):
+            with self.subTest(target):
+                self.refused(native.replace("http://127.0.0.1:18742/v1", target), "base_url")

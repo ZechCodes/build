@@ -17,6 +17,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod admission;
 mod comments;
 mod conditions;
 mod listing;
@@ -248,7 +249,21 @@ fn read_row(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    static ALERT_ROW_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl Store {
+    pub(crate) fn alert_row_queries(&self) -> usize {
+        ALERT_ROW_QUERIES.get()
+    }
+}
+
 fn load(conn: &Connection, id: &str) -> Result<Option<AlertRow>, StoreError> {
+    #[cfg(test)]
+    ALERT_ROW_QUERIES.set(ALERT_ROW_QUERIES.get() + 1);
     conn.prepare_cached(&format!("SELECT {COLUMNS} FROM alerts WHERE id=?1"))?
         .query_row([id], AlertRow::decode)
         .optional()?
@@ -654,12 +669,6 @@ impl Store {
 
     pub(crate) fn load_alert(&self, id: &str) -> Result<Option<Alert>, StoreError> {
         Ok(load(&self.connection(), id)?.map(|row| row.alert))
-    }
-
-    /// The key of the project an alert belongs to. It is kept with the alert, so
-    /// it is known after the project has left the registry.
-    pub(crate) fn alert_project_key(&self, id: &str) -> Result<Option<String>, StoreError> {
-        Ok(load(&self.connection(), id)?.map(|row| row.context.project_path))
     }
 
     #[cfg(test)]

@@ -208,7 +208,7 @@ impl StoreWriter {
                 before_commit(&transaction, &result)?;
                 #[cfg(test)]
                 let _phase = crate::timing::phase_samples::phase("sql.write.commit");
-                transaction.commit()?;
+                self.alerts.projects.commit(transaction)?;
                 self.alerts.committed(alert_revision);
                 if batch.touches_task() {
                     self.task_commits

@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 pub(in crate::store) struct CommitSignals {
     /// Whether owners are given the alerts a level keeps from the user.
     rerouting: AtomicBool,
+    pub(in crate::store) projects: super::admission::AlertProjects,
     changed: Arc<Notify>,
     /// The alert revision the last commit left, so one that changed no alert
     /// wakes nobody.
@@ -24,6 +25,7 @@ impl Default for CommitSignals {
         Self {
             rerouting: crate::api::v1::alerts::ALERTS_ENABLED.into(),
             changed: Arc::default(),
+            projects: Default::default(),
             revision: AtomicU64::default(),
         }
     }

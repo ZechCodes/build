@@ -3508,6 +3508,14 @@ store tests both run.
   that decide them (`venue::facts`: level, creator, pin, title, thread, run
   state). Only a write that changes the digest works the alert out again, so an
   ordinary message costs the same however many alerts are open.
+- **Archive and deletion checks.** `store/alerts/admission.rs` loads the
+  stable project key from each alert's context at store open. Resolved alerts
+  keep their keys so retries see the same checks. The writer tracks changed
+  IDs in a connection-local temporary table and publishes their final keys or
+  removals only after commit. Rollback preserves the previous keys. The guards
+  read this map without waiting for SQLite. An unreadable binding or a busy
+  map during publication refuses the action. An absent alert still reaches
+  the handler's unknown-alert check.
 - **Opening the store.** `alerts/migrate.rs` backfills once in batches. Every
   open then catches up with what an older bridge wrote in between, silently: it
   raises pending asks and newest offers that have no alert, closes alerts whose

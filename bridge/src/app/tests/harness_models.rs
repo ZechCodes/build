@@ -73,7 +73,8 @@ fn models_list_serves_the_catalog_and_effort_levels() {
         .iter()
         .find(|provider| provider["id"] == "pi")
         .unwrap();
-    assert_eq!(pi["label"], "Pi");
+    assert_eq!(pi["label"], "Pi TUI");
+    assert!(providers.iter().all(|provider| provider["id"] != "pi_rpc"));
     assert_eq!(pi["models"], json!([]));
     assert_eq!(
         pi["efforts"],

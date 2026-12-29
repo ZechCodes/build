@@ -1,4 +1,5 @@
 use super::*;
+use crate::harness::harness_for;
 use crate::harness::installed::Readings;
 use crate::models::{AgentProvider, ModelChoice};
 use serde_json::{json, Value};
@@ -102,7 +103,12 @@ fn dynamic_catalog_validation_keeps_static_model_ids_scoped() {
         AgentProvider::from_wire("opencode"),
         Some(AgentProvider::OpenCode)
     );
-    assert!(AgentProvider::from_wire("pi_rpc").is_none());
+    let pi_rpc = AgentProvider::from_wire("pi_rpc").expect("registered private Pi harness");
+    assert_eq!(pi_rpc.wire_id(), "pi_rpc");
+    assert_eq!(pi_rpc.label(), "Pi");
+    assert!(!AgentProvider::ALL.contains(&pi_rpc));
+    assert_eq!(harness_for(AgentProvider::Pi).lineage_name(), "Pi");
+    assert_eq!(harness_for(pi_rpc).lineage_name(), "pi_rpc");
 }
 
 #[test]

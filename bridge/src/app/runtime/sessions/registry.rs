@@ -263,6 +263,7 @@ impl AgentSessionSnapshot {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(in crate::app) struct AgentDigestFacts {
+    pub rejected_model: Option<String>,
     pub compaction: Option<crate::harness::compaction::AppliedCompactionPolicy>,
     /// Known Build fallback before the child confirms startup. Kept separate
     /// from applied policy so unopened native settings remain unobserved.
@@ -1262,6 +1263,7 @@ impl SessionRegistry {
         let live = tab.live && !matches!(status, AgentStatus::Ended { .. });
         let working = live && matches!(status, AgentStatus::Working);
         Some(AgentDigestFacts {
+            rejected_model: live.then(|| tab.session.rejected_model()).flatten(),
             compaction: tab.session.compaction_policy().cloned(),
             admitted_between_turn_compaction: tab
                 .session

@@ -5,6 +5,7 @@ import {
   AGENT_PATTERN_COUNT,
   AGENT_STARTING,
   agentCanInterrupt,
+  agentHasTerminal,
   agentIsRunning,
   agentIsUp,
   agentSessionAnswered,
@@ -43,6 +44,11 @@ const agent = (over = {}) => ({
   unread_reason: null,
   working: false,
   ...over,
+});
+
+it("keeps Pi RPC in chat and preserves Pi TUI for provider-only cached rows", () => {
+  expect(agentHasTerminal(agent({ provider: "pi_rpc" }))).toBe(false);
+  expect(agentHasTerminal(agent({ provider: "pi" }))).toBe(true);
 });
 
 describe("the conversation's cached model signature", () => {

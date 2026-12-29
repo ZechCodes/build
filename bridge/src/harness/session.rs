@@ -312,6 +312,15 @@ fn status_time() -> String {
 
 /// What Build needs from an agent. Every session implements this.
 pub trait AgentSession: Send + Sync {
+    /// A native ID already verified during opening and safe to save with the lineage.
+    fn verified_opening_id(&self) -> Option<&str> {
+        None
+    }
+
+    /// Exact model this provider refused at prompt time in the live session.
+    fn rejected_model(&self) -> Option<String> {
+        None
+    }
     /// Whether the provider accepted the fresh start or exact resume. Protocol
     /// carriers override this: sending a turn can report Working before init.
     fn opening_succeeded(&self) -> bool {

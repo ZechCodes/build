@@ -27,18 +27,27 @@ function settingsHtml(document, standing, draft) {
   return shell.innerHTML;
 }
 
+function rejectionNote(standing, draft) {
+  const model = draft.model || standing.activeModel;
+  return standing.provider === "pi_rpc" && model && standing.rejectedModel === model
+    ? '<p class="model-update-note" role="status">The Pi provider rejected this model. Choose a model your account can use.</p>'
+    : "";
+}
+
 function paintSettingsOptions(list, standing, draft, options) {
   if (!isDynamicHarness(standing.provider)) return paintOptions(list, standing, draft, options);
   const offer = catalogForProvider(standing.catalog || {}, standing.provider);
+  const rejection = rejectionNote(standing, draft);
   if (!offer.dynamic) {
     list.innerHTML = `<p role="status">This device does not currently offer ${esc(offer.label)} models.</p>
-      ${draft.model ? `<p class="model-update-note">Saved model: ${esc(draft.model)}</p>` : ""}`;
+      ${draft.model ? `<p class="model-update-note">Saved model: ${esc(draft.model)}</p>` : ""}${rejection}`;
     return;
   }
   const model = modelInCatalog(offer.models, draft.model);
   replaceModelPickerContents(list, `<div data-settings-field="model">
     <label for="composer-dynamic-model">Model</label>
     ${dynamicModelPickerHtml(offer, draft.model, { id: "composer-dynamic-model" })}
+    ${rejection}
     </div>
     <label for="composer-dynamic-effort">Reasoning effort</label>
     <select id="composer-dynamic-effort" data-settings-field="effort"${model?.efforts.length ? "" : " disabled"}>
@@ -58,7 +67,7 @@ function revealChosen(list, name) {
 }
 
 const sameChoice = (left, right) =>
-  ["provider", "model", "effort", "activeModel", "activeEffort"].every((key) => left[key] === right[key]);
+  ["provider", "model", "effort", "activeModel", "activeEffort", "rejectedModel"].every((key) => left[key] === right[key]);
 
 /** `onChoose(choice)` hears an applied choice, and `onOpen()` the popover
  *  opening, once it shows the options it has. `hold()` keeps the composer as
@@ -144,8 +153,8 @@ export function mountComposerSettings(slot, { onChoose, onOpen = () => {}, hold 
   };
 
   return {
-    set(catalog, provider, choice, activeModel = "", activeEffort = "") {
-      const next = { catalog, provider, choice, model: choice.model || "", effort: choice.effort || "", activeModel, activeEffort };
+    set(catalog, provider, choice, activeModel = "", activeEffort = "", rejectedModel) {
+      const next = { catalog, provider, choice, model: choice.model || "", effort: choice.effort || "", activeModel, activeEffort, rejectedModel };
       if (standing && standing.catalog === catalog && sameChoice(standing, next)) return;
       const moved = standing && standing.provider !== provider;
       const refreshed = standing && standing.catalog !== catalog;

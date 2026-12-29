@@ -254,6 +254,7 @@ pub struct Readings {
     catalog: ArcSwap<Vec<crate::models::ProviderCatalog>>,
     dynamic_catalog: ArcSwap<DynamicCatalog>,
     opencode: Option<super::opencode_harness::OpenCodeHarness>,
+    pi_rpc: Option<super::pi_rpc_harness::PiRpcHarness>,
     ttl: Duration,
     schedule: Option<Scheduler>,
     now: Clock,
@@ -319,6 +320,7 @@ impl Readings {
             catalog: ArcSwap::from_pointee(catalog::initial()),
             dynamic_catalog: ArcSwap::from_pointee(DynamicCatalog::default()),
             opencode: None,
+            pi_rpc: None,
             ttl,
             schedule,
             now,
@@ -466,14 +468,19 @@ impl Readings {
         self.dynamic_catalog.load_full()
     }
 
-    pub(crate) fn opencode_picker(&self) -> bool {
-        self.opencode
-            .as_ref()
-            .is_some_and(|harness| harness.picker_enabled())
+    pub(crate) fn dynamic_picker_enabled(&self) -> bool {
+        self.pi_rpc.is_some()
+            || self
+                .opencode
+                .as_ref()
+                .is_some_and(|harness| harness.picker_enabled())
     }
 
     pub(crate) fn session_harness(&self, provider: AgentProvider) -> &dyn Harness {
         if let Some(harness) = self.opencode.as_ref().filter(|h| h.provider() == provider) {
+            return harness;
+        }
+        if let Some(harness) = self.pi_rpc.as_ref().filter(|h| h.provider() == provider) {
             return harness;
         }
         harness_for(provider)
@@ -743,19 +750,38 @@ pub fn readings() -> &'static Arc<Readings> {
     })
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {
-    #[cfg(target_os = "linux")]
-    if let Some(harness) = super::opencode_harness::OpenCodeHarness::configured(context) {
-        let discovery = harness
-            .discovery()
-            .map(|(binary, home)| (binary.to_owned(), home.to_owned()));
-        let mut readings = Readings::background();
-        Arc::get_mut(&mut readings).expect("new catalog").opencode = Some(harness);
-        if let Some((binary, home)) = discovery {
-            super::opencode::picker::start(&readings, binary, home, context.bridge_exe.clone());
-        }
-        return readings;
+    let opencode = super::opencode_harness::OpenCodeHarness::configured(context);
+    let pi_rpc = super::pi_rpc_harness::PiRpcHarness::configured(context);
+    if opencode.is_none() && pi_rpc.is_none() {
+        return Arc::clone(readings());
     }
+    let mut readings = Readings::background();
+    let configured = Arc::get_mut(&mut readings).expect("new catalog");
+    configured.opencode = opencode;
+    configured.pi_rpc = pi_rpc;
+    if let Some((binary, home)) = readings.opencode.as_ref().and_then(|h| h.discovery()) {
+        super::opencode::picker::start(
+            &readings,
+            binary.into(),
+            home.into(),
+            context.bridge_exe.clone(),
+        );
+    }
+    if let Some((binary, home)) = readings.pi_rpc.as_ref().and_then(|h| h.discovery()) {
+        super::pi_rpc::picker::start(
+            &readings,
+            binary.into(),
+            home.into(),
+            context.bridge_exe.clone(),
+        );
+    }
+    readings
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {
     let _ = context;
     Arc::clone(readings())
 }

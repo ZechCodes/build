@@ -27,6 +27,7 @@ pub const SERVER_COMMAND: &str = "internal-pi-rpc-mcp-server";
 const PARENT_ENV: &str = "BRIDGE_PI_RPC_MCP_PARENT";
 const SOCKET_ENV: &str = "BRIDGE_MCP_SOCKET";
 const TOKEN_ENV: &str = "BRIDGE_MCP_TOKEN";
+const PRIVATE_PI_RPC_ENV: &str = "BRIDGE_PI_RPC_MCP_OFFER_PRIVATE_HARNESS";
 const NATIVE_READY_GRACE: Duration = Duration::from_secs(3);
 
 pub(super) struct Binding {
@@ -34,12 +35,14 @@ pub(super) struct Binding {
     token: String,
     socket: String,
     surface: Option<&'static str>,
+    offer_private_pi_rpc: bool,
 }
 
 impl Binding {
     pub(super) fn for_spawn(
         context: &HarnessContext,
         options: &SpawnOptions,
+        offer_private_pi_rpc: bool,
     ) -> Result<Self, Error> {
         let socket = context.mcp_socket.to_str().ok_or(Error::Mcp)?;
         if !context.mcp_socket.is_absolute()
@@ -55,6 +58,7 @@ impl Binding {
             surface: options
                 .declared_mcp_surface()
                 .map(|surface| surface.as_str()),
+            offer_private_pi_rpc,
         })
     }
 
@@ -75,6 +79,9 @@ impl Binding {
         if let Some(surface) = self.surface {
             command.env(crate::mcp::MCP_SURFACE_ENV, surface);
         }
+        if self.offer_private_pi_rpc {
+            command.env(PRIVATE_PI_RPC_ENV, "1");
+        }
         Command::from(command).kill_on_drop(true).spawn()
     }
 }
@@ -86,7 +93,14 @@ pub fn server() -> io::Result<()> {
     let token = required_env(TOKEN_ENV)?;
     let surface = std::env::var(crate::mcp::MCP_SURFACE_ENV).ok();
     let input = BufReader::new(io::stdin().lock());
-    DoneServer::launched(&owner, surface.as_deref()).run_stdio_with_daemon(
+    let server = DoneServer::launched(&owner, surface.as_deref());
+    #[cfg(feature = "testing")]
+    let server = if std::env::var_os(PRIVATE_PI_RPC_ENV).is_some_and(|value| value == "1") {
+        server.with_private_pi_rpc()
+    } else {
+        server
+    };
+    server.run_stdio_with_daemon(
         input,
         io::stdout().lock(),
         |report| {

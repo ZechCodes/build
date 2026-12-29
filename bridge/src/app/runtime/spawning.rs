@@ -1,3 +1,4 @@
+use super::agents::records::SessionOpening;
 use super::agents::scoped::spawn;
 use super::sessions::{SessionEnd, SpawnCompletion};
 use crate::app::transactions::AgentWrite;
@@ -793,6 +794,7 @@ pub(in crate::app) fn publish_agent_tab(
     let pumps;
     let inherited;
     {
+        let verified_id = tab.session.verified_opening_id().map(str::to_owned);
         let (reported_model, reported_effort) = tab.session.active_choice();
         let has_reported_model = reported_model.is_some();
         let running = reported_model.or_else(|| model_choice.model.clone());
@@ -822,14 +824,10 @@ pub(in crate::app) fn publish_agent_tab(
                 s.agent_conversation(&owner, Some(&agent_id))
                     .is_ok_and(|thread| thread.id == identity.thread_id)
             });
-        if !policy_current {
-            s.session_registry.revoke_mcp_token_if_current(&token_lease);
-            drop(s);
-            if let Some(screen) = &tab.screen {
-                screen.close(SPAWN_NEVER_OPENED);
-            }
-            tab.session.end();
-            drop(claim);
+        if !policy_current
+            || !spawn_target_exists(&s, scoped, key, &owner, &agent_id, conversation_id)
+        {
+            close_unpublished_agent(s, &tab, claim, &token_lease);
             return Ok(None);
         }
         // The probe read the recorded name and the provider no longer holds it.
@@ -839,23 +837,64 @@ pub(in crate::app) fn publish_agent_tab(
             s.record_agent_resume_id(&owner, &agent_id, None);
             s.forget_agent_context(&owner, &agent_id);
         }
+        // The verified carrier can commit its native ID while the new tab
+        // is still private. A failed startup save never exposes a live tab.
+        let verified_instance = match verified_id
+            .as_deref()
+            .map(|id| {
+                s.record_agent_session_start_in(
+                    &owner,
+                    &agent_id,
+                    &key.root,
+                    &cwd,
+                    SessionOpening {
+                        choice: model_choice,
+                        phase,
+                        verified_id: Some(id),
+                    },
+                )
+            })
+            .transpose()
+        {
+            Ok(instance) => instance,
+            Err(error) => {
+                close_unpublished_agent(s, &tab, claim, &token_lease);
+                return Err(StartFailure::Failed(error));
+            }
+        };
         inherited = inherit_waiting_clients(&mut s, key, &tab);
         let project = s.project_of(&owner).ok();
         s.session_registry.insert_opened(key.clone(), tab, project);
         claim.settle(&mut s);
-        s.record_agent_runtime_choice(&owner, &agent_id, running, running_effort);
+        if verified_id.is_none() {
+            s.record_agent_runtime_choice(
+                &owner,
+                &agent_id,
+                running.clone(),
+                running_effort.clone(),
+            );
+        }
         if !spawn_target_exists(&s, scoped, key, &owner, &agent_id, conversation_id) {
             s.retire_tab(key, "closed");
             return Ok(None);
         }
-        let instance = match s.record_agent_session_start_in(
-            &owner,
-            &agent_id,
-            &key.root,
-            &cwd,
-            model_choice,
-            phase,
-        ) {
+        let opened_instance = verified_instance.map_or_else(
+            || {
+                s.record_agent_session_start_in(
+                    &owner,
+                    &agent_id,
+                    &key.root,
+                    &cwd,
+                    SessionOpening {
+                        choice: model_choice,
+                        phase,
+                        verified_id: None,
+                    },
+                )
+            },
+            Ok,
+        );
+        let instance = match opened_instance {
             Ok(instance) => instance,
             Err(error) => {
                 // The claim is settled under this same guard. Retire the
@@ -868,12 +907,30 @@ pub(in crate::app) fn publish_agent_tab(
         pumps = s
             .session_registry
             .set_instance_and_take_pumps(key, instance, output);
+        if verified_id.is_some() {
+            s.record_agent_runtime_choice(&owner, &agent_id, running, running_effort);
+        }
     }
     if let Some(inherited) = inherited {
         inherited.fit_child_to_screen();
     }
     spawn_tab_pumps(state, key.clone(), pumps, Arc::clone(timer.clock()));
     Ok(Some(ensured))
+}
+
+fn close_unpublished_agent(
+    mut state: AgentWrite<'_>,
+    tab: &Tab,
+    claim: SpawnClaim,
+    token: &McpTokenLease,
+) {
+    state.session_registry.revoke_mcp_token_if_current(token);
+    drop(state);
+    if let Some(screen) = &tab.screen {
+        screen.close(SPAWN_NEVER_OPENED);
+    }
+    tab.session.end();
+    drop(claim);
 }
 
 /// Move the clients that were waiting for `tab`'s agent onto the screen it will
@@ -998,7 +1055,7 @@ pub(in crate::app) fn open_session_lineage(
         agent_id,
         checkout,
         cwd,
-        provider: model_choice.provider.label(),
+        provider: crate::harness::harness_for(model_choice.provider).lineage_name(),
         model: model_choice.model.as_deref(),
         effort: model_choice.effort.as_deref(),
         phase,

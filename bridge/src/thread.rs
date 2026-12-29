@@ -28,6 +28,7 @@ pub use user_messages::{
 
 pub use context_reading::ContextReading;
 use conversation::empty_agent;
+pub(crate) use conversation::PendingSessionOpening;
 pub use conversation::{
     ArtifactRevision, CompletionReport, SessionInstance, SessionLineage, SessionStart, Thread,
 };

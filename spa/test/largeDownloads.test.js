@@ -11,7 +11,7 @@ import { downloadFile } from "../src/core/fileDownload.js";
 
 vi.mock("../src/core/streamDownload.js", () => ({ streamDownload: vi.fn() }));
 vi.mock("../src/core/changeEvents.js", async (original) => ({
-  ...await original(), bridgeCapabilities: () => ({ bodies: { pages: true } }),
+  ...await original(), bridgeCapabilities: () => ({ bodies: { pages: true }, fs: { largeUploads: true } }),
 }));
 
 const size = 1024 * 1_048_576;
@@ -29,7 +29,7 @@ describe("one GiB attachments", () => {
     document.body.innerHTML = attachmentListHtml([
       { name, path, size, mime: "video/mp4" }, { name: "big.jpg", path: "/store/big.jpg", size, mime: "image/jpeg" },
     ]);
-    const call = vi.fn(async (_, { offset = 0 }) => ({ path, size, offset, mime: "video/mp4", content_b64: offset > 6 ? "" : btoa("abc") }));
+    const call = vi.fn(async (_, { offset = 0 }) => ({ path, size, offset, version: "v1", mime: "video/mp4", content_b64: offset > 6 ? "" : btoa("abc") }));
     const state = createThreadState();
     const tiles = createTaskAttachmentTiles({ deviceId: "dev", taskId: "task", call, root: () => document.body });
     if (surface === "tasks") tiles.wire();
@@ -43,8 +43,12 @@ describe("one GiB attachments", () => {
     expect([...await read(3)]).toEqual([97, 98, 99]);
     expect(call).toHaveBeenCalledTimes(2);
     expect(call).toHaveBeenLastCalledWith(`${surface}.attachment`, expect.objectContaining({
-      path, offset: 3, length: 1_048_576,
+      path, offset: 3, length: 1_048_576, streaming: true,
     }), expect.objectContaining({ priority: "background" }));
+    for (const version of ["v2", undefined]) {
+      call.mockResolvedValueOnce({ path, size, offset: 6, version, mime: "video/mp4", content_b64: btoa("abc") });
+      await expect(read(6)).rejects.toThrow(/changed/);
+    }
     call.mockResolvedValueOnce({ path, size: size - 1, offset: 6, content_b64: btoa("abc") });
     await expect(read(6)).rejects.toThrow(/changed/);
     expect(state.attachment(path)).toBeUndefined();
@@ -92,7 +96,7 @@ it("previews just the first range of a large document and streams Download indep
   const name = "output.log";
   document.body.innerHTML = attachmentListHtml([{ name, path, size, mime: "text/plain" }]);
   const call = vi.fn(async (_, { offset }) => ({
-    path, size, offset, mime: "text/plain", content_b64: btoa("start"),
+    path, size, offset, version: "v1", mime: "text/plain", content_b64: btoa("start"),
   }));
   const state = createThreadState();
   wireThreadAttachments(document.body, (path, how) => fetchThreadAttachment(call, "thread", path, true, {}, how), state);

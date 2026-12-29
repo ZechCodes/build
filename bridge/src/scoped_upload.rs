@@ -180,6 +180,7 @@ impl StagedFile {
     pub(crate) fn mirror(&self, copy: &mut StagedFile, size: u64) -> Result<bool, ApiError> {
         #[cfg(target_os = "linux")]
         {
+            copy.recheck_space()?;
             match rustix::fs::ioctl_ficlone(&copy.file, &self.file) {
                 Ok(()) => Ok(true),
                 Err(_) if size == 0 => Ok(false),
@@ -198,6 +199,17 @@ impl StagedFile {
     pub(crate) fn reserve(&mut self, size: u64) -> Result<(), ApiError> {
         self.space = Some(space::Reservation::new(&self.destination.directory, size)?);
         Ok(())
+    }
+
+    fn recheck_space(&self) -> Result<(), ApiError> {
+        if let Some(space) = &self.space {
+            space.recheck(&self.file)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn name_exists(&self, name: &str) -> Result<bool, ApiError> {
+        Ok(stat_at(&self.destination.directory, &plain_component(name)?)?.is_some())
     }
 
     pub(crate) fn sync(&self) -> Result<(), ApiError> {
@@ -234,6 +246,7 @@ impl StagedFile {
             return Err(ApiError::invalid_params("upload staging size changed"));
         }
         self.sync()?;
+        self.recheck_space()?;
         self.destination.check_target(self.replace)?;
         self.publish()?;
         self.destination.directory.sync_all().map_err(|error| {
@@ -294,6 +307,7 @@ impl StagedFile {
         if size != offset {
             return Err(ApiError::invalid_params("upload staging size changed"));
         }
+        self.recheck_space()?;
         self.file
             .seek(SeekFrom::Start(offset))
             .and_then(|_| self.file.write_all(bytes))

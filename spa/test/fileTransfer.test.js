@@ -165,3 +165,90 @@ it("shortens queued frames on a slow link and grows them again after recovery", 
   expect(result.size).toBe(movie.size);
   expect(chunks).toEqual([1024, 256, 512, 1024, 256]);
 });
+
+it("keeps a smaller ceiling after an unacknowledged chunk times out", async () => {
+  const KiB = 1024;
+  const movie = new File([new Uint8Array(3 * 1024 * KiB)], "narrow-link.mp4");
+  const chunks = [];
+  let received = 0;
+  const callRpc = async (method, input) => {
+    if (method === "fs.uploadBegin") return { upload_id: "u", chunk_bytes: 4 * 1024 * KiB, received };
+    if (method === "fs.uploadFinish") return { size: received };
+    expect(input.offset).toBe(received);
+    const length = atob(input.content_b64).length;
+    chunks.push(length / KiB);
+    if (length > 512 * KiB) throw Object.assign(new Error("timed out"), { timedOut: true });
+    received += length;
+    return { received };
+  };
+  callRpc.uploadParameters = async params => ({ ...params, resume_key: key });
+  const result = transferFile(movie, { name: movie.name, size: movie.size }, makeOptions(callRpc));
+  await Promise.all([expect(result).resolves.toEqual({ size: movie.size }), vi.runAllTimersAsync()]);
+  expect(chunks).toEqual([1024, 512, 512, 512, 512, 512, 512]);
+});
+
+it("reclaims a cancelled partial on the new opening after a long offline interval", async () => {
+  const controller = new AbortController();
+  let connected = true;
+  let owner = "old";
+  let removed = false;
+  const callRpc = vi.fn(async (method, input) => {
+    if (method === "fs.uploadBegin") {
+      expect(input.resume_key).toBe(key);
+      if (!connected) throw new Error("session closed");
+      if (controller.signal.aborted) owner = "new";
+      return { upload_id: "original", chunk_bytes: 2, received: 0 };
+    }
+    if (method === "fs.uploadChunk") {
+      connected = false;
+      throw new Error("session closed");
+    }
+    if (method === "fs.uploadAbort") {
+      if (!connected) throw new Error("session closed");
+      if (owner !== "new") throw new Error("unknown upload_id");
+      expect(input.upload_id).toBe("original");
+      removed = true;
+    }
+  });
+  callRpc.uploadParameters = async params => ({ ...params, resume_key: key });
+  const device = disconnect(callRpc);
+  const result = transferFile(file, params, { ...makeOptions(callRpc), signal: controller.signal });
+  const rejected = expect(result).rejects.toHaveProperty("name", "AbortError");
+  await vi.advanceTimersByTimeAsync(1);
+  controller.abort();
+  await rejected;
+  await vi.advanceTimersByTimeAsync(45 * 60_000);
+  expect(removed).toBe(false);
+  connected = true;
+  device.reconnect();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(removed).toBe(true);
+  expect(calls(callRpc, "fs.uploadChunk")).toHaveLength(1);
+  expect(calls(callRpc, "fs.uploadFinish")).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["partial", "expired", "finished"])("cancels after a lost begin reply with lookup only (%s)", async state => {
+  const controller = new AbortController();
+  const callRpc = vi.fn(async (method, input) => {
+    if (method !== "fs.uploadBegin") return {};
+    if (!input.resume_only) throw new Error("session closed");
+    if (state === "expired") throw new Error("No unfinished upload");
+    return { upload_id: "original", completed: state === "finished" ? descriptor : undefined };
+  });
+  callRpc.uploadParameters = async params => ({ ...params, resume_key: key });
+  const device = disconnect(callRpc);
+  const result = transferFile(file, params, { ...makeOptions(callRpc), signal: controller.signal });
+  const rejected = expect(result).rejects.toHaveProperty("name", "AbortError");
+  await vi.advanceTimersByTimeAsync(1);
+  controller.abort();
+  await rejected;
+  await vi.advanceTimersByTimeAsync(10);
+  device.reconnect();
+  await vi.runAllTimersAsync();
+  expect(calls(callRpc, "fs.uploadBegin")).toEqual([
+    { ...params, resume_key: key }, { ...params, resume_key: key, resume_only: true },
+  ]);
+  expect(calls(callRpc, "fs.uploadAbort")).toEqual(state === "partial" ? [{ upload_id: "original" }] : []);
+  expect(vi.getTimerCount()).toBe(0);
+});

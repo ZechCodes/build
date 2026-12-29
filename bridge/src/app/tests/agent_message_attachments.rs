@@ -665,3 +665,39 @@ fn in_progress_uploads_are_not_attachments() {
     assert!(scene.state.resolve_task_attachment(path).is_err());
     assert!(scene.state.resolve_attachment(&scene.who.0, path).is_err());
 }
+
+#[test]
+fn repeated_agent_attachment_preserves_an_edited_checkout_file() {
+    let mut scene = scene();
+    let shot = scene.made("repeat.png", PNG);
+    scene.post(json!([{"path":shot}])).unwrap();
+    let first = items(&mut scene.state, &scene.who.0, &scene.who.1)
+        .into_iter()
+        .find(|item| item["data"]["attachments"][0].is_object())
+        .unwrap();
+    let original = &first["data"]["attachments"][0];
+    let checkout = scene.state.runs[&scene.who.0]
+        .worktree
+        .path
+        .join(original["path"].as_str().unwrap());
+    std::fs::write(&checkout, b"my edits").unwrap();
+    for file in [json!({"path":shot}), original.clone()] {
+        scene.post(json!([file])).unwrap();
+        assert_eq!(std::fs::read(&checkout).unwrap(), b"my edits");
+    }
+    let posted: Vec<_> = items(&mut scene.state, &scene.who.0, &scene.who.1)
+        .into_iter()
+        .filter_map(|item| {
+            item["data"]["attachments"][0]["path"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect();
+    assert_eq!(posted.len(), 3);
+    for path in posted
+        .into_iter()
+        .filter(|path| path != original["path"].as_str().unwrap())
+    {
+        assert_eq!(scene.read(&scene.who.clone(), &json!(path)), PNG);
+    }
+}

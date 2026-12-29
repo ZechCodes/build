@@ -43,7 +43,9 @@ export function fileUploadRpc(context, callRpc = context.rpc) {
   // bridge session changes. Neither is saved in upload or draft metadata.
   send.uploadParameters = async params => {
     const request = await whenGreeted(context, () => bridgeCapabilities(context.deviceId).fs?.largeUploads);
-    return request?.sent ? { ...params, resume_key: crypto.randomUUID() } : params;
+    if (!request?.sent) return params;
+    const quota = context.uploadQuotaHint ? { quota_hint: context.uploadQuotaHint } : {};
+    return { ...params, ...quota, resume_key: crypto.randomUUID() };
   };
   send.watch = async () => {
     const { deviceWatch } = await import("./deviceReconnect.js");

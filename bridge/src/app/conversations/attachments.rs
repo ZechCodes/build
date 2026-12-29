@@ -404,11 +404,23 @@ impl AppState {
             prepare_attachment_checkout(worktree_home)
                 .map_err(|error| error.message().to_owned())?;
         }
-        write_attachment(&homes.local, stored, content)?;
-        if let Some(worktree_home) = &homes.worktree {
-            write_attachment(worktree_home, stored, content)?;
+        let mut leaf = stored.to_owned();
+        if let Some(home) = &homes.worktree {
+            if home.join(stored).try_exists().map_err(|e| e.to_string())? {
+                leaf = format!("{}-{stored}", uuid::Uuid::new_v4().simple());
+            }
         }
-        self.register_stored_leaf(address, stored)
+        write_attachment(&homes.local, &leaf, content)?;
+        if let Some(home) = &homes.worktree {
+            use std::io::Write;
+            let _admission = crate::store::attachment_admission();
+            crate::scoped_upload::check_space(home, content.len() as u64)
+                .map_err(|e| e.message().to_owned())?;
+            std::fs::File::create_new(home.join(&leaf))
+                .and_then(|mut file| file.write_all(content))
+                .map_err(|e| format!("cannot write {leaf}: {e}"))?;
+        }
+        self.register_stored_leaf(address, &leaf)
     }
 
     fn register_stored_leaf(
@@ -597,37 +609,58 @@ pub(in crate::app) fn read_thread_attachment(
 ) -> Result<Value, String> {
     let path = require_str(params, "path")?;
     let target = resolve_attachment(homes, &path)?;
+    read_attachment_page(&target, &path, params)
+}
+
+/// Older readers automatically join all ranges when painting a thumbnail.
+/// Only a reader that explicitly opts in can cross their previous size limit.
+pub(in crate::app) fn read_attachment_page(
+    target: &std::path::Path,
+    path: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    const LEGACY_MAX_BYTES: u64 = 50 * 1_048_576;
+    let streaming = params.get("streaming").and_then(Value::as_bool) == Some(true);
     let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
-    let mut file =
-        std::fs::File::open(&target).map_err(|e| format!("cannot read the attachment: {e}"))?;
-    let size = file
-        .metadata()
-        .map_err(|e| format!("cannot read the attachment: {e}"))?
-        .len();
+    let limit = crate::app::ATTACHMENT_READ_CHUNK_BYTES;
     let length = params
         .get("length")
         .and_then(Value::as_u64)
-        .unwrap_or(crate::app::ATTACHMENT_READ_CHUNK_BYTES)
-        .min(crate::app::ATTACHMENT_READ_CHUNK_BYTES);
-    let mut head = Vec::new();
-    (&mut file)
-        .take(MIME_SNIFF_BYTES as u64)
-        .read_to_end(&mut head)
-        .map_err(|e| format!("cannot read the attachment: {e}"))?;
-    file.seek(SeekFrom::Start(offset.min(size)))
-        .map_err(|e| format!("cannot read the attachment: {e}"))?;
-    let mut content = Vec::new();
-    (&mut file)
-        .take(length)
-        .read_to_end(&mut content)
-        .map_err(|e| format!("cannot read the attachment: {e}"))?;
-    Ok(json!({
+        .unwrap_or(limit)
+        .min(limit);
+    let failure = |error| format!("cannot read the attachment: {error}");
+    let mut file = std::fs::File::open(target).map_err(failure)?;
+    let ((head, content), metadata) =
+        crate::app::fs::read_unchanged(&mut file, path, |file, size| {
+            if size > LEGACY_MAX_BYTES && !streaming {
+                return Err(
+                    "Update the Build app to download attachments larger than 50 MB.".into(),
+                );
+            }
+            let mut head = Vec::new();
+            file.rewind().map_err(failure)?;
+            file.take(MIME_SNIFF_BYTES as u64)
+                .read_to_end(&mut head)
+                .map_err(failure)?;
+            file.seek(SeekFrom::Start(offset.min(size)))
+                .map_err(failure)?;
+            let mut content = Vec::new();
+            file.take(length)
+                .read_to_end(&mut content)
+                .map_err(failure)?;
+            Ok((head, content))
+        })?;
+    let mut reply = json!({
         "path": path,
-        "size": size,
-        "mime": served_mime(&target, &head),
+        "size": metadata.len(),
+        "mime": served_mime(target, &head),
         "offset": offset,
         "content_b64": b64encode(&content),
-    }))
+    });
+    if streaming {
+        reply["version"] = json!(crate::app::fs::file_version(&metadata));
+    }
+    Ok(reply)
 }
 
 fn resolve_attachment(homes: AttachmentHomes, path: &str) -> Result<std::path::PathBuf, String> {

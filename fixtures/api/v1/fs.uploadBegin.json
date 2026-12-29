@@ -78,6 +78,8 @@
         },
         "name": "clip.mp4",
         "size": 1073741824,
+        "resume_only": true,
+        "quota_hint": "a540d10a-0a1a-409e-b82a-148c242c423e",
         "resume_key": "00000000-0000-4000-8000-000000000001",
         "resume_public_key": "BB7gYLGYTxXpbWkooHX7WSnjhpfz0KZobQTNp8dvuz/3xBPXGEO+1RYH1rnjmCPGI8MIHC9mnttBd82bkVVGX3U=",
         "resume_signature": "2ogmK9SpF3FpdJGXsaAdr90ZxJUBa5gKUUoUtO10WUW7uGIIF3KWHCnP8JHzUPbVYXbMSG6QtYNJQjqtx8gv6A=="
@@ -129,6 +131,8 @@
     "capability": "fs.largeUploads",
     "max_bytes": 1073741824,
     "resume_session_example": "session-2",
-    "idle_seconds": 3600
+    "idle_seconds": 3600,
+    "resume_only": "Only look up an existing signed transfer or completion receipt. Never create a new upload.",
+    "quota_hint": "Optional pairing UUID for quota grouping only, when the opening has no hint."
   }
 }

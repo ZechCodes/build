@@ -1,6 +1,7 @@
 // Task attachment bytes are fetched in ranges, persisted as byte pages, and
 // read back from the cache before the lightbox creates its Blob URL.
 
+import { attachmentRange } from "./attachmentRange.js";
 import { createCachedBodies } from "./cachedBodies.js";
 import { bytePagesOf, dropBodyPages } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_PAGED_MAX_BYTES, ATTACHMENT_RECORD_KIND } from "./cacheThresholds.js";
@@ -128,9 +129,11 @@ function loadedMedia(body) {
  *  each page a base64 string the shared Blob helper decodes independently. */
 export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
   const answered = new Map();
-  const readRange = (path, offset) => call("tasks.attachment", {
+  const readRange = (path, offset, fields) => call("tasks.attachment", {
+    ...fields,
     task_id: taskId, path, ...(offset ? { offset } : {}), length: WIRE_RANGE_BYTES,
   }, { priority: "background" });
+  const streamRange = (path, offset) => attachmentRange(deviceId, fields => readRange(path, offset, fields));
   const bodies = createCachedBodies({
     addressOf: (path) => deviceId && taskId
       ? { deviceId, entityId: taskId, kind: ATTACHMENT_RECORD_KIND, sub: path }
@@ -174,7 +177,7 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
       await bodies.hydrate([path]);
       if (hasAllBytes(bodyOf(path))) return loadedMedia(bodyOf(path));
     }
-    const answer = await readRange(path, 0);
+    const answer = await streamRange(path, 0);
     const size = Number(answer?.size) || 0;
     const { content, length } = partAt(answer, 0, size);
     return { mime: answer?.mime, size, pages: [content], partial: length < size };
@@ -185,7 +188,7 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
     /** `fresh` asks the wire again past a copy already kept, for a Retry.
      *  `firstPart` is enough of a large file to start reading it. */
     async load(path, { fresh = false, firstPart = false, downloadOffset } = {}) {
-      if (downloadOffset !== undefined) return readRange(path, downloadOffset);
+      if (downloadOffset !== undefined) return streamRange(path, downloadOffset);
       if (firstPart) return firstPartOf(path, fresh);
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;

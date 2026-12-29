@@ -37,11 +37,11 @@ function nextChunkSize(step, elapsed, ceiling) {
   return Math.min(ceiling, Math.max(64 * 1024, Math.floor(smaller)));
 }
 
-async function sendChunks(file, started, { signal, callRpc, onProgress }) {
+async function sendChunks(file, started, { signal, callRpc, onProgress, link }) {
   const { upload_id, chunk_bytes, received = 0 } = started;
   if (!Number.isSafeInteger(chunk_bytes) || chunk_bytes <= 0) throw new Error("The upload returned an invalid chunk size.");
   if (!Number.isSafeInteger(received) || received < 0 || received > file.size) throw new Error("Invalid upload byte count.");
-  const ceiling = Math.min(CHUNK_BYTES, chunk_bytes);
+  const ceiling = Math.min(link.ceiling, chunk_bytes);
   let step = ceiling;
   onProgress(received);
   for (let offset = received; offset < file.size;) {
@@ -52,8 +52,15 @@ async function sendChunks(file, started, { signal, callRpc, onProgress }) {
     const params = { upload_id, offset, content_b64: encodeUploadBytes(buffer) };
     // Never cancel a partially sent frame. That would retire the shared channel.
     const sent = performance.now();
-    const ack = await callRpc("fs.uploadChunk", params, { priority: "background" });
-    checkCount(ack.received, end);
+    try {
+      const ack = await callRpc("fs.uploadChunk", params, { priority: "background" });
+      checkCount(ack.received, end);
+    } catch (error) {
+      // A timeout has no successful timing sample. Carry the lower limit
+      // across reopens, even if the first smaller frame arrives quickly.
+      if (interrupted(error)) link.ceiling = Math.min(ceiling, Math.max(64 * 1024, Math.floor((end - offset) / 2)));
+      throw error;
+    }
     offset = end;
     step = nextChunkSize(step, performance.now() - sent, ceiling);
     onProgress(end);
@@ -97,6 +104,7 @@ async function waitForRetry({ signal, callRpc }, attempt, error) {
 // begin is replayed. The bridge owns the offset and any completed descriptor.
 async function resumeUpload(file, params, options, own) {
   const { signal, callRpc, onWaiting } = options;
+  const link = { ceiling: CHUNK_BYTES };
   let frontier = 0;
   let stalls = 0;
   const onProgress = received => {
@@ -112,7 +120,7 @@ async function resumeUpload(file, params, options, own) {
       signal.throwIfAborted();
       onWaiting?.(false);
       options.onBegin?.(started);
-      await sendChunks(file, started, { signal, callRpc, onProgress });
+      await sendChunks(file, started, { signal, callRpc, onProgress, link });
       signal.throwIfAborted();
       return await callRpc("fs.uploadFinish", { upload_id: started.upload_id });
     } catch (error) {
@@ -134,6 +142,34 @@ function beginFor(file, params, { callRpc, retryHandle }) {
     ? saved.begin : callRpc.uploadParameters(params);
 }
 
+async function released(callRpc, upload_id) {
+  try {
+    await callRpc("fs.uploadAbort", { upload_id });
+    return true;
+  } catch (error) {
+    if (!interrupted(error)) throw error;
+    return false;
+  }
+}
+
+// Independent of the cancelled UI and File. A signed lookup can recover
+// a lost begin reply but cannot create a replacement for an expired upload.
+async function releasePartial(callRpc, begin, id) {
+  if (id && await released(callRpc, id)) return;
+  if (!begin.resume_key) return;
+  const signal = new AbortController().signal;
+  for (let attempt = 0; attempt < MAX_STALLS; attempt++) {
+    await waitForRetry({ callRpc, signal }, attempt);
+    try {
+      const held = await callRpc("fs.uploadBegin", { ...begin, resume_only: true });
+      if (held.completed || !held.upload_id || (id && held.upload_id !== id)) return;
+      if (await released(callRpc, held.upload_id)) return;
+    } catch (error) {
+      if (!interrupted(error)) return;
+    }
+  }
+}
+
 /** Shared by Files and composer drafts. An abort during a pending begin
  * also cleans up the staging file if that begin succeeds after cancellation. */
 export async function transferFile(file, params, options) {
@@ -141,11 +177,11 @@ export async function transferFile(file, params, options) {
   signal.throwIfAborted();
   const begin = callRpc.uploadParameters ? await beginFor(file, params, options) : params;
   let currentId;
+  let releasing = false;
   const abort = () => {
-    if (!currentId) return;
-    const upload_id = currentId;
-    currentId = null;
-    void Promise.resolve().then(() => callRpc("fs.uploadAbort", { upload_id })).catch(() => {});
+    if (releasing || !currentId) return;
+    releasing = true;
+    void releasePartial(callRpc, begin, currentId).catch(() => {});
   };
   signal.addEventListener("abort", abort, { once: true });
   try {
@@ -153,6 +189,8 @@ export async function transferFile(file, params, options) {
   } catch (error) {
     if (error instanceof ConnectionLost && begin.resume_key && retryHandle && !signal.aborted) {
       pendingRetries.set(retryHandle, { begin, file, target: JSON.stringify(params) });
+    } else if (!currentId && signal.aborted && begin.resume_key) {
+      void releasePartial(callRpc, begin).catch(() => {});
     } else abort();
     throw error;
   } finally {

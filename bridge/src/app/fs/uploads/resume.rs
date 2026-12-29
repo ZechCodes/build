@@ -55,6 +55,8 @@ impl Resume {
             .map_err(|_| refused())?;
         let mut request = params.wire();
         request.as_object_mut().unwrap().remove("resume_signature");
+        request.as_object_mut().unwrap().remove("resume_only");
+        request.as_object_mut().unwrap().remove("quota_hint");
         Ok(Some(Self {
             key: id,
             public_key: public.clone(),
@@ -90,7 +92,7 @@ impl AppState {
         }
         let reply = json!({
             "upload_id": id,
-            "path": upload.path,
+            "path": answer["path"],
             "chunk_bytes": UPLOAD_CHUNK_BYTES,
             "received": upload.size,
             "completed": answer

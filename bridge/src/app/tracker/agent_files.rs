@@ -280,10 +280,37 @@ impl Source {
         mut self,
         entry: &mut Value,
         local: &Path,
-        homes: Vec<PathBuf>,
+        mut homes: Vec<PathBuf>,
         ledger: &StagingLedger,
         buffer: &mut [u8],
     ) -> Result<Vec<StagedCopy>, String> {
+        // Forwarding normally reuses the sender's existing copy. Reuse it
+        // only while it agrees with the durable source. A changed copy needs
+        // a new leaf in every home, including the durable store.
+        let mut rename = false;
+        if self.stored {
+            let leaf = Path::new(&self.path)
+                .file_name()
+                .ok_or("attachment has no stored filename")?;
+            let mut missing = Vec::new();
+            for home in &homes {
+                let path = home.join(leaf);
+                if !path.try_exists().map_err(|e| e.to_string())? {
+                    missing.push(home.clone());
+                } else if !self.matches(&path, buffer) {
+                    rename = true;
+                    break;
+                }
+            }
+            if rename {
+                homes.insert(0, local.to_owned());
+            } else {
+                homes = missing;
+                if homes.is_empty() {
+                    return Ok(Vec::new());
+                }
+            }
+        }
         let mut copies = Vec::new();
         for home in homes {
             let copy = StagedCopy::create(&home, local, self.size, ledger, copies.first())?;
@@ -291,7 +318,7 @@ impl Source {
         }
         let hash = self.stream(&mut copies, buffer)?;
         StagedCopy::clone_mirrors(&mut copies)?;
-        let leaf = if self.stored {
+        let mut leaf = if self.stored {
             Path::new(&self.path)
                 .file_name()
                 .and_then(|name| name.to_str())
@@ -299,7 +326,6 @@ impl Source {
                 .to_owned()
         } else {
             let leaf = format!("{}-{}", &hash[..12], sanitize_attachment_name(&self.path));
-            entry["path"] = json!(local.join(&leaf));
             if entry["name"]
                 .as_str()
                 .is_none_or(|name| name.trim().is_empty())
@@ -308,11 +334,52 @@ impl Source {
             }
             leaf
         };
+        if !self.stored {
+            for copy in copies.iter().skip(1) {
+                rename |= copy.staged.name_exists(&leaf).map_err(reason)?;
+            }
+        }
+        if rename {
+            leaf = format!(
+                "{}-{}",
+                uuid::Uuid::new_v4().simple(),
+                sanitize_attachment_name(&leaf)
+            );
+        }
+        if !self.stored || rename {
+            entry["path"] = json!(local.join(&leaf));
+        }
         for copy in &mut copies {
             copy.staged.set_name(&leaf).map_err(reason)?;
             copy.staged.sync().map_err(reason)?;
         }
         Ok(copies)
+    }
+
+    fn matches(&self, path: &Path, buffer: &mut [u8]) -> bool {
+        use std::os::unix::fs::FileExt;
+        let Ok(mut other) = open_without_following(path) else {
+            return false;
+        };
+        if !other
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() == self.size)
+        {
+            return false;
+        }
+        let (source, checkout) = buffer.split_at_mut(buffer.len() / 2);
+        let mut offset = 0;
+        while offset < self.size {
+            let len = source.len().min((self.size - offset) as usize);
+            if self.file.read_exact_at(&mut source[..len], offset).is_err()
+                || other.read_exact(&mut checkout[..len]).is_err()
+                || source[..len] != checkout[..len]
+            {
+                return false;
+            }
+            offset += len as u64;
+        }
+        true
     }
 
     fn stream(&mut self, copies: &mut [StagedCopy], buffer: &mut [u8]) -> Result<String, String> {
@@ -376,7 +443,7 @@ impl StagedCopy {
         };
         let id = uuid::Uuid::new_v4().to_string();
         let mut staged = Destination::open(root, parent, &id)
-            .and_then(|destination| destination.stage(&id, true, ledger))
+            .and_then(|destination| destination.stage(&id, home == local, ledger))
             .map_err(reason)?;
         let clone_primary = match primary {
             Some(first) => first.staged.mirror(&mut staged, 0).map_err(reason)?,

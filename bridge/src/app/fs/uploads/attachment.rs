@@ -183,7 +183,7 @@ impl Mirror {
     ) -> Result<Self, ApiError> {
         let root = prepare_attachment_checkout(home)?;
         let id = uuid::Uuid::new_v4().to_string();
-        let mut file = Destination::open(root, ATTACHMENTS_DIR, &id)?.stage(&id, true, ledger)?;
+        let mut file = Destination::open(root, ATTACHMENTS_DIR, &id)?.stage(&id, false, ledger)?;
         let shared = source.mirror(&mut file, 0)?;
         file.reserve(if shared { 0 } else { size })?;
         Ok(Self {
@@ -221,7 +221,12 @@ impl Writer {
         size: u64,
     ) -> Result<Value, ApiError> {
         let hash = format!("{:x}", self.hash.finalize_reset());
-        let leaf = format!("{}-{}", &hash[..12], target.name);
+        let mut leaf = format!("{}-{}", &hash[..12], target.name);
+        if let Some(copy) = &self.mirror {
+            if copy.file.name_exists(&leaf)? {
+                leaf = format!("{}-{}", uuid::Uuid::new_v4().simple(), leaf);
+            }
+        }
         let path = target.wire_path(root, &leaf);
         staged.set_name(&leaf)?;
         staged.sync()?;

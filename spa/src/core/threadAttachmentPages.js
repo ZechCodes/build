@@ -1,3 +1,4 @@
+import { attachmentRange } from "./attachmentRange.js";
 import { ATTACHMENT_PAGED_MAX_BYTES } from "./cacheThresholds.js";
 import { bytesOfBase64 } from "./bodyPages.js";
 import { threadGenerationParam } from "./threadSync.js";
@@ -57,11 +58,15 @@ export async function readThreadAttachment(load, path, canPage, { firstPart = fa
 }
 
 export function fetchThreadAttachment(call, entityId, path, canPage, identity = {}, how = {}) {
-  const load = (name, offset, length) => call("thread.attachment", {
+  const request = (name, offset, length, fields) => call("thread.attachment", {
+    ...fields,
     entity_id: entityId, path: name, ...threadGenerationParam(identity.threadId),
     ...(identity.agentId ? { agent_id: identity.agentId, conversation_id: identity.conversationId } : {}),
     ...(offset === undefined ? {} : { offset, length }),
   }, requestPriorityFields("background"));
+  const load = (name, offset, length) => how.downloadOffset !== undefined || how.firstPart
+    ? attachmentRange(identity.deviceId, fields => request(name, offset, length, fields))
+    : request(name, offset, length);
   if (how.downloadOffset === 0 && !canPage) return load(path);
   if (how.downloadOffset !== undefined) return load(path, how.downloadOffset, THREAD_ATTACHMENT_PAGE_BYTES);
   return readThreadAttachment(load, path, canPage, how);

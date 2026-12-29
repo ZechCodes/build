@@ -883,7 +883,9 @@ export function greetLiveBridge(context, {
       // Recover posts as soon as the opening can take writes, including when
       // background subscription setup is still in flight.
       if (greetingAuthority.stands()) void repository?.resolveUncertainPosts().catch(() => {});
-      rememberRtcClientSupport(session.deviceId, pairedTransportKey(session.deviceId), greeting);
+      const pairing = pairedTransportKey(session.deviceId);
+      rememberRtcClientSupport(session.deviceId, pairing, greeting);
+      context.uploadQuotaHint = rtcClientId(session.deviceId, pairing);
     },
     // The session first, so a gate that lets the app back in finds it there;
     // then the device's context, which is where every surface reads what this

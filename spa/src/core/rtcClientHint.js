@@ -1,5 +1,6 @@
 // A browser's LAN discovery hint belongs to one pairing, never to an account.
-// Only the opaque UUID goes inside encrypted rtc.offer; it is not diagnostic.
+// Only the opaque UUID goes inside encrypted rtc.offer and signed upload
+// begins for quota grouping. Never include it in diagnostics.
 import { capabilitiesOf } from "./bridgeApi/v1/index.js";
 
 const PREFIX = "build.rtc-client:";

@@ -638,7 +638,16 @@ descriptor from finish. The checkout gets an independent copy via Linux
 reflink where supported. Otherwise each chunk goes to both staged files.
 A reservation on each filesystem accounts for all outstanding bytes and
 leaves 512 MiB available. Partial writes release the corresponding promise
-as they consume disk space. Agent imports use the same staging and budget.
+as they consume disk space. Each write rechecks the remaining promises against
+current free space. Agent imports use the same staging and budget. Existing
+checkout files are never replaced. A collision gets a new name in both homes,
+and finish receipts return that same path.
+
+A streaming reader sends `streaming: true` on `tasks.attachment` and
+`thread.attachment` and checks each page's `version` before writing it.
+Both metadata samples surround a read from one open file. A changed version
+aborts the browser save. Unversioned clients and legacy bridge reads stay
+within the former 50 MiB maximum and individual responses still cap at 5 MiB.
 
 Each client can hold eight uploads. The bridge allows 64 in all and returns
 `busy` when full. Disconnected resumable drafts count toward both limits.
@@ -650,6 +659,11 @@ keeps a non-exportable P-256 key per device context. It sends `resume_key`
 and the current session ID, LF-separated without trailing LF). On a fresh
 authenticated opening the same page repeats begin with a fresh signature.
 The bridge checks the key, signature, device, request and original destination.
+After an offline cancellation the client signs a lookup with `resume_only`.
+It can recover a lost begin reply and abort the same partial. A miss allocates
+nothing. A first RTC offer can precede the pairing hint, so signed begins may
+supply the post-greeting UUID in `quota_hint`. An established session group
+takes precedence. Neither optional field changes the transfer identity.
 It serializes the handoff with writes, retires the old opening's right to
 write and returns the confirmed offset in `received`. Up to 256 finish
 receipts survive for an hour so a lost final reply can be returned as

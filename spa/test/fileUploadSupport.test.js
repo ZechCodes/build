@@ -120,3 +120,14 @@ it("allows cleanup and chunk sends after capabilities change", async () => {
 });
 
 afterAll(() => { vi.doUnmock("../src/core/changeEvents.js"); vi.doUnmock("../src/core/deviceContexts.js"); vi.resetModules(); });
+
+it("includes a post-greeting pairing hint only on signed uploads", async () => {
+  const machine = context();
+  machine.uploadQuotaHint = crypto.randomUUID();
+  const call = fileUploadRpc(machine);
+  const params = { parent: "", name: "movie", size: 10 };
+  capabilities.fs = { uploads: true };
+  expect(await call.uploadParameters(params)).toEqual(params);
+  capabilities.fs.largeUploads = true;
+  expect(await call.uploadParameters(params)).toMatchObject({ quota_hint: machine.uploadQuotaHint });
+});

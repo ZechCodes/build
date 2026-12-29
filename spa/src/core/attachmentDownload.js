@@ -36,16 +36,22 @@ export function saveMediaBody(body, fileName) {
   }
 }
 
+function matchesVersion(page, first) {
+  if (!page.legacyRange && (typeof page.version !== "string" || !page.version)) return false;
+  return page.version === first.version && page.legacyRange === first.legacy;
+}
+
 /** Each pull bypasses thumbnail and page caches. Only contiguous ranges of
  * the selected attachment may reach the browser's download manager. */
 export function downloadAttachment({ load, active }, { path, name, size }) {
-  let mime;
+  let first;
   return streamDownload(safeDownloadName(name), size, async (offset) => {
     if (!active()) throw new Error("The attachment is no longer available.");
     const page = await load(path, { downloadOffset: offset });
     if (!active()) throw new Error("The attachment is no longer available.");
-    if (!offset) mime = page.mime;
-    if (page.path !== path || page.size !== size || (page.offset ?? 0) !== offset || page.mime !== mime) {
+    if (!offset) first = { version: page.version, mime: page.mime, legacy: page.legacyRange };
+    if (!matchesVersion(page, first) ||
+        page.path !== path || page.size !== size || (page.offset ?? 0) !== offset || page.mime !== first.mime) {
       throw new Error("The attachment changed. Try downloading it again.");
     }
     return bytesOfBase64(page.content_b64);

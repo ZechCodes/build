@@ -397,6 +397,12 @@ pub struct FsUploadBeginParams {
     pub resume_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_signature: Option<String>,
+    /// Rebind only an existing upload. Cancellation must never allocate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_only: Option<bool>,
+    /// A first offer can precede learning the pairing hint. Quota only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_hint: Option<String>,
     pub name: String,
     /// Exact decoded byte count expected when the upload finishes.
     pub size: u64,

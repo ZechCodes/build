@@ -298,6 +298,9 @@ impl AppState {
                 return Ok(reply);
             }
         }
+        if params.resume_only == Some(true) {
+            return Err(ApiError::not_found("No unfinished upload to cancel."));
+        }
         let removed = self.take_idle_uploads(Instant::now());
         let removed_paths: Vec<_> = removed.iter().map(|upload| upload.root.clone()).collect();
         if !caller.events_are_live() {
@@ -312,7 +315,13 @@ impl AppState {
                 |_app, ()| Err::<VerbReply, _>(ApiError::not_found("client session has ended")),
             ));
         }
-        let quota_group = caller.upload_quota_group();
+        // The first RTC offer precedes hello, when the browser learns it
+        // can persist a pairing hint. Never bind this fallback to the opening
+        // or use it to authenticate a resume.
+        let quota_group = caller.upload_quota_group().or_else(|| {
+            let hint = uuid::Uuid::parse_str(params.quota_hint.as_deref()?).ok()?;
+            Some(format!("rtc-{hint}"))
+        });
         let owned = self
             .uploads
             .values()

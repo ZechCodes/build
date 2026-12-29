@@ -86,7 +86,23 @@ struct RequestInput {
     received: bool,
     sound: bool,
     at: Option<u64>,
-    lost: bool,
+    loss: InputLoss,
+}
+
+#[derive(Clone, Copy, Default)]
+struct InputLoss {
+    current_gate: bool,
+    earlier_gates: bool,
+}
+
+impl InputLoss {
+    fn start_gate(&mut self) {
+        self.earlier_gates |= std::mem::take(&mut self.current_gate);
+    }
+
+    fn any(self) -> bool {
+        self.current_gate || self.earlier_gates
+    }
 }
 
 impl RequestInput {
@@ -95,15 +111,20 @@ impl RequestInput {
         self.at = at;
         // One audible block suffices. The page also checks its local playback
         // when classifying captured sound. Neither side uses service speech events.
-        if !self.sound {
-            let energy: i64 = pcm
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|sample| i64::from(i16::from_le_bytes(*sample)).pow(2))
-                .sum();
-            let threshold = (0.045 * 32768.0_f64).powi(2) * BLOCK_SAMPLES as f64;
-            self.sound = energy as f64 > threshold;
+        if self.sound && !self.loss.earlier_gates {
+            return;
+        }
+        let energy: i64 = pcm
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|sample| i64::from(i16::from_le_bytes(*sample)).pow(2))
+            .sum();
+        let threshold = (0.045 * 32768.0_f64).powi(2) * BLOCK_SAMPLES as f64;
+        if energy as f64 > threshold {
+            self.sound = true;
+            // Sound in this gate starts a new request when older input was unanswered.
+            self.loss.earlier_gates = false;
         }
     }
 }
@@ -294,7 +315,7 @@ impl Speech {
             if self.response_input.awaiting_input {
                 self.response_input.lost = true;
             } else {
-                self.input.lost = true;
+                self.input.loss.current_gate = true;
             }
         }
         if session.features().tools {
@@ -331,8 +352,7 @@ impl Speech {
             self.app.heartbeat = now;
         }
         if open && !was_open {
-            // Loss from a silent input gate does not belong to the next press.
-            self.input.lost &= self.input.sound;
+            self.input.loss.start_gate();
             self.app.ask_time(peer).await?;
         }
         Ok(())

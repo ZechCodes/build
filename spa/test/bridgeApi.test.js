@@ -144,7 +144,7 @@ describe("adapter selection", () => {
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: true, userMessages: false, replies: false },
       branches: { finishDelete: false },
       push: { registerKey: false, revokeKey: false },
-      agents: { createdBy: false, projectWorkers: false },
+      agents: { createdBy: false, projectWorkers: false, projectWorkerSurfaces: false },
       alerts: { v1: false, snooze: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },

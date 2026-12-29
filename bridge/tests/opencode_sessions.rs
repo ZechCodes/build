@@ -405,6 +405,9 @@ fn opencode_sessions_child() {
         "subagents" => subagents::fixture(root, binary),
         "subagent-lifecycle" => subagents::lifecycle_fixture(root, binary),
         "subagent-restart" => subagents::restart_fixture(root, binary),
+        "project-subagent-git" | "project-subagent-folder" | "project-subagent-mixed" => {
+            subagents::project_fixture(root, binary, &scenario)
+        }
         _ => panic!("unknown isolated OpenCode fixture scenario"),
     }
 }

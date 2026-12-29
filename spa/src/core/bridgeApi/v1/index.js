@@ -303,7 +303,8 @@ function baseCapabilitiesOf(greeting, names, version) {
     },
     branches: { finishDelete: names.has("branches.finishDelete") },
     push: { registerKey: names.has("push.registerKey"), revokeKey: names.has("push.revokeKey") },
-    agents: { createdBy: names.has("agents.createdBy"), projectWorkers: names.has("agents.projectWorkers") },
+    agents: { createdBy: names.has("agents.createdBy"), projectWorkers: names.has("agents.projectWorkers"),
+      projectWorkerSurfaces: names.has("agents.projectWorkerSurfaces") },
     projects: { updateSource: names.has("project.update_source"), syncBase: names.has("sources.syncBase"), syncBasePath: names.has("sources.syncBasePath") },
     environments: {
       list: names.has("environments"),

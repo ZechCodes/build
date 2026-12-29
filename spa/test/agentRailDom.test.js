@@ -5749,6 +5749,22 @@ describe("the agent's surfaces, seeded from the local cache", () => {
     expect(railHost().textContent).not.toContain("old process step");
   });
 
+  it("clears a seeded running subagent when the same session reports empty surfaces", async () => {
+    await saveSurfaces("ag-1", { subagents: [{ id: "native-child", label: "Explore fixture", state: "running",
+      model: "fixture/gpt-6-luna", started_at: Date.now() - 1000 }] });
+    answerNothing();
+    await mount();
+    await waitForRailPaint(() => expect(pillCount("subagents")).toBe("1"));
+    await openSurfacePill("subagents");
+    await waitForRailPaint(() => expect(railHost().textContent).toContain("Explore fixture"));
+
+    await pushRow(branchRow({ agents: [agent({ working: false, turn_open: false,
+      surface_activity: { agents_running: 0, background_running: false, since: null }, surfaces: {} })] }));
+
+    await waitForRailPaint(() => expect(pillKinds()).not.toContain("subagents"));
+    expect(railHost().textContent).not.toContain("Explore fixture");
+  });
+
   it("replaces the seeded pills with what the row's agent is observing now", async () => {
     await saveSurfaces("ag-1", shellsRunning("cargo test", "cargo clippy"));
     answerNothing();

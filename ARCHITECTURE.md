@@ -2632,7 +2632,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.86.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.87.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.87.0 adds `agents.projectWorkerSurfaces` for opt-in project roster detail (#2131).
   3.86.0 adds `voice.debug.v1` to verified voice transports on Linux x86-64
   when the bridge can offer local log storage (#2087). The registry supplies
   the bridge log directory.
@@ -9309,9 +9310,13 @@ Where both collections contain the owner, `items` supplies the detailed agent
 digest. Entity state pushes supersede older pulls. A stopped agent, or an agent
 missing from a complete roster, loses its cached working flag and clock.
 A project's board row and ordinary state push carry only its pin, even when
-the wire calls the row a branch. The complete `agent.list` roster supplies
-worker activity after project state invalidations and device recovery. The
-journal continues to own membership.
+the wire calls the row a branch. When the current device greeting advertises
+`agents.projectWorkerSurfaces`, project chat opts into `include_surfaces` on
+its `agent.list` roster to read live and finished activity for workers. An
+older bridge receives the compact request, and a zero running count there
+clears cached worker activity after downgrade. The journal continues to own
+membership. MCP agent lists carry compact activity, and `workspace.get`
+supplies workspace detail.
 
 Agent digests carry compact `surface_activity` with the running harness-agent
 count, background-work flag, and earliest observed start. A zero summary clears

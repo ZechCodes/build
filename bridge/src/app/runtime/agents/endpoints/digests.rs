@@ -177,12 +177,25 @@ impl AppState {
         captures: &mut DigestCaptures,
     ) -> Option<impl FnOnce(&RenderedDigests) -> Value + Send + 'static> {
         self.entity_agents(owner).ok()?;
-        let agents = self.capture_listed_digests(owner, DigestScope::List, true, captures);
+        let agents = self.capture_listed_digests(
+            owner,
+            self.project_agent_list_scope(owner),
+            true,
+            captures,
+        );
         let pin = self.project_pin(owner).map(str::to_owned);
         let owner = owner.to_owned();
         Some(move |digests: &RenderedDigests| {
             super::agent_list_row(&owner, agents(digests), pin.as_deref())
         })
+    }
+
+    pub(super) fn project_agent_list_scope(&self, owner: &str) -> DigestScope {
+        if self.is_project_snapshot_conversation_owner(owner) {
+            DigestScope::Detail
+        } else {
+            DigestScope::List
+        }
     }
 
     /// One bubble: who the agent is, what it runs on, whether it is live, and

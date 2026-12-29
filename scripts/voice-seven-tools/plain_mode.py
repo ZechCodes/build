@@ -4,13 +4,13 @@ A turn: the user stops talking. Dory reads their words, a line about the screen 
 its calls run as it wrote them. Results go back to it until it calls nothing more. This program sees to the sound, the turns and the calls.
 It never looks at whether Dory does the right thing: what Dory may do is up to Build's settings, and what it should do is in its profile.
 """
-import asyncio, base64, functools, time
+import asyncio, base64, collections, functools, re, time
 
 import chime
 import dory_words as D
 import hearing as H
 import needle_words as W
-from build_side import CHANGES, Side, brief, places, tidy, unknown
+from build_side import CHANGES, Side, brief, identity, places, tidy, unknown
 from by_ear import Known
 from carry_on import CarryOn
 from cut_off import Before, cut_off
@@ -41,6 +41,8 @@ QUESTION = 20.0     # Seconds for which a "mm-hm" may answer what was asked.
 WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
 AGENTS_COME = .5    # Longest wait for the names of the user's agents, the first time.
 MOST_NAMES = 60     # Of agents that Dory is told.
+SEEN = 20           # Screens and results in which the task with a number is looked for.
+ON_SCREEN = re.compile(r"(?:(?:the )?(?:this|current|open)(?: task| one)?|it)", re.I)
 MOST_CHOICES = 4    # That it is given for a name that Build doesn't know.
 
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'   # What it says while something is still running can't be a call.
@@ -90,13 +92,39 @@ class Reply:
 
 
 class PlainSide(Side):
-    """Build's tools as Dory knows them, with one more."""
+    """Build's tools as Dory knows them, with one more. Every project has its own task 1, so "#1" is the one that was last seen."""
+
+    def __init__(self, use):
+        super().__init__(use)
+        self.seen = collections.deque(maxlen=SEEN)   # The tasks and requests on each screen and in each result, the last one first.
+
+    def see(self, rows): self.seen.appendleft({row["id"]: row.get("number") for row in rows if isinstance(row, dict) and identity(row.get("id")) in ("task", "request")})
+
+    def remembering(self, use):
+        remembered = super().remembering(use)
+        async def seeing(called, arguments):
+            answer = await remembered(called, arguments)
+            self.see([*(answer.get("rows") or []), *(answer.get("choices") or [])])
+            return answer
+        return seeing
+
+    async def numbered(self, name, near):
+        only = re.fullmatch(r"#(\d+)", name)
+        if not only: return await super().numbered(name, near)
+        kinds = ("task", "request") if near else ("task",)   # A request can be read and opened, but only a task has a status and a review.
+        found = next(filter(None, ([one for one, number in seen.items() if number == int(only[1]) and identity(one) in kinds] for seen in self.seen)), [])
+        return found[0] if len(found) == 1 else name
+
+    async def task(self, name):
+        """The ID of a task in any project. For a change of status Build looks up a name only in the one that is open."""
+        name = await self.numbered(name, False)
+        return name if ON_SCREEN.fullmatch(name) or name.startswith("#") else await self.task_id(name, False) or name
 
     async def do(self, name, arguments, said=None):
         if name != "set_status": return await super().do(name, arguments, said)
         given = tidy(arguments)
         if lacking := [one for one in ("task", "status") if one not in given]: return {"error": "incomplete", "hint": f"Nothing was done, because {' and '.join(lacking)} was left out."}
-        return brief(await self.use("change_task_status", {"task": await self.numbered(given["task"], False), "to": given["status"]}))
+        return brief(await self.use("change_task_status", {"task": await self.task(given["task"]), "to": given["status"]}))
 
 
 def in_words(result):
@@ -440,6 +468,7 @@ class PlainMode(CarryOn):
         if screen := await self.screen.ready():
             self.side.names.update(screen.names)
             self.screen.add_to(r.message, self.memory.messages)
+            if self.screen.last[0] is r.message: self.side.see(screen.rows.values())   # Not again while it is unchanged.
         if not self.known.agents and self.naming: await asyncio.wait([self.naming], timeout=AGENTS_COME)
         names = [name for row in self.known.agents if (name := on_one_line(row["name"])) and name != "Project agent"][:MOST_NAMES]
         line = f"[The user's agents: {', '.join(dict.fromkeys(names))}.]"

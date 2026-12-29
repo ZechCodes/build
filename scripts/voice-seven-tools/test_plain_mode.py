@@ -182,11 +182,41 @@ class Calls(Talk):
         await self.ask("Tell Pip to stop.")
         self.assertEqual(self.helpers.spoken, ["I'm not allowed to."])
 
-    async def test_a_status_is_changed_with_builds_own_tool(self):
+    def allow_status(self):
         TOOLS.append("change_task_status")
         self.addCleanup(TOOLS.remove, "change_task_status")
         self.mode.offered.add("change_task_status")
         self.answers["change_task_status"] = {"status": "changed", "task": "#3 Fix the gate", "to": "Done"}
+
+    def changed(self): return [arguments["task"] for name, arguments in self.called() if name == "change_task_status"]
+
+    async def test_a_number_is_the_task_last_seen_with_it(self):
+        """Every project has its own task 1, and Build would only say that several fit."""
+        self.allow_status()
+        self.answers["get_context"] = {**stand_ins.NOTHING_OPEN, "task": {"id": "task-screen", "name": "Pick the logo", "number": 1}}
+        self.answers["find_tasks"] = {"rows": [{"id": "task-other", "name": "Fix the gate", "number": 1}, {"id": "task-a", "name": "Red", "number": 2}, {"id": "task-b", "name": "Blue", "number": 2}], "total": 3}
+        self.replies |= {"First": 'set_status("#1", "Done")', "Look": 'search("task")', "Result of search": "Three.", "Second": 'set_status("#1", "Done")',
+                         "Third": 'set_status("#2", "Done")', "Fourth": 'set_status("#9", "Done")', "Result of set_status": "Done."}
+        for words in ("First one.", "Look for all.", "Second one.", "Third one.", "Fourth one."): await self.ask(words)
+        self.assertEqual(self.changed(), ["task-screen", "task-other", "#2", "#9"])
+
+    async def test_a_number_can_be_that_of_a_request(self):
+        self.answers |= {"list_requests": {"rows": [{"id": "request-a", "name": "Pick the logo", "number": 1}], "total": 1}, "open_request": {"status": "opened"}}
+        self.replies |= {"waiting": 'search("request")', "Result of search": "One.", "Open": 'open("#1", "request")', "Result of open": "It's open."}
+        await self.ask("What's waiting on me?")
+        await self.ask("Open number one.")
+        self.assertIn(("open_request", {"request": "request-a"}), self.called())
+
+    async def test_a_title_is_looked_up_in_every_project(self):
+        """For a status Build itself looks only in the project that is open."""
+        self.allow_status()
+        self.answers["status"] = {"rows": [{"id": "task-gate", "name": "Fix the gate", "number": 3, "project": "Pear"}], "total": 1}
+        self.replies |= {"Mark": 'set_status("fix the gate", "Done")', "Result of set_status": "Done."}
+        await self.ask("Mark fix the gate as done.")
+        self.assertEqual(self.changed(), ["task-gate"])
+
+    async def test_a_status_is_changed_with_builds_own_tool(self):
+        self.allow_status()
         self.replies |= {"Mark": 'set_status("this task", "Done")', "Result of set_status": "It's done."}
         await self.ask("Mark this as done.")
         self.assertEqual(self.called(), [("change_task_status", {"task": "this task", "to": "Done"})])

@@ -124,6 +124,11 @@ bridge PID's** environment with
 Set `VOICE_BRIDGE_PID` to the printed number first. Expect the trial home,
 channel `dev` and the chosen bridge port on `127.0.0.1`.
 
+If the launcher stops before it prints the URLs, read the named log under
+`VOICE_TRIAL/run` to see which service failed to start. If the machine is
+busy, wait for capacity and retry with a fresh scratch directory so the
+fixture can create a fresh database and identity.
+
 ## Connect the service and try synthetic speech
 
 1. In separate terminals, start the local chat backend and the independent

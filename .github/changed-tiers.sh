@@ -28,7 +28,7 @@ set -eu
 REPO="${1:-.}"
 SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 
-APP_PATHS='^(spa|skriftapp|landing)/|^transport/js/(src/|test/|testing/|package(-lock)?\.json$|\.npmrc$|LICENSE\.md$)|^deploy/k8s/app\.yaml$|^scripts/install(-desktop)?\.sh$|^\.(dockerignore|containerignore)$|^transport/LICENSE\.md$|^fixtures/api/http/'
+APP_PATHS='^(spa|skriftapp|landing|docs/how-to)/|^transport/js/(src/|test/|testing/|package(-lock)?\.json$|\.npmrc$|LICENSE\.md$)|^deploy/k8s/app\.yaml$|^scripts/install(-desktop)?\.sh$|^\.(dockerignore|containerignore)$|^transport/LICENSE\.md$|^fixtures/api/http/'
 # relay-sources as one anchored pattern, each path's metacharacters escaped. A
 # list with no paths yields an empty pattern, which matches every change.
 RELAY_PATHS="$(grep -Ev '^(#|$)' "$SCRIPT_DIR/relay-sources" \

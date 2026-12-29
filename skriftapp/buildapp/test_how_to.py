@@ -1,0 +1,73 @@
+"""Public how-to pages share their source with readers of the repository."""
+
+from pathlib import Path
+
+import pytest
+from litestar import Litestar
+from litestar.testing import TestClient
+
+from buildapp import landing_content
+from buildapp.root_controller import RootController, render_docs_page
+
+GUIDES = Path(__file__).resolve().parents[2] / "docs/how-to"
+
+
+@pytest.mark.parametrize("channel", ["dev", "prod"])
+def test_docs_link_to_the_published_guides(channel):
+    page = render_docs_page("https://example.test", build_channel=channel)
+    assert 'id="how-to"' in page
+    assert ">How-to</h2>" in page
+    assert 'href="/docs/transcription"' in page
+    for source in GUIDES.glob("*.md"):
+        assert f'href="/docs/{source.stem}"' in page
+
+
+def test_transcription_guide_is_public_and_links_back():
+    with TestClient(app=Litestar(route_handlers=[RootController])) as client:
+        response = client.get("/docs/transcription")
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith("text/html")
+        html = response.text
+        assert "<title>Set up transcription — Build</title>" in html
+        assert '<link rel="stylesheet" href="/landing/cinematic.css">' in html
+        assert 'href="/docs#how-to"' in html
+        assert "<h1>Set up transcription</h1>" in html
+        assert html.index("<strong>Built in</strong>") < html.index("<strong>Command</strong>")
+        assert "<code>{audio}</code>" in html
+        assert "<ol>" in html
+        assert "Cloudflare" in html
+        for path in ("/docs/using", "/docs/transcription.md", "/docs/how-to/transcription"):
+            assert client.get(path).status_code == 404
+
+
+def test_only_guide_markdown_supplies_the_listing_and_page(monkeypatch, tmp_path):
+    monkeypatch.setattr(landing_content, "GUIDE_DIR", tmp_path)
+    (tmp_path / "example.md").write_text(
+        '# One & two\n\nRead **this**.\n\n<script>alert(1)</script>\n'
+    )
+    (tmp_path / "draft.txt").write_text("Unpublished")
+    index = render_docs_page("https://example.test", build_channel="prod")
+    assert "One &amp; two" in index
+    assert 'href="/docs/example"' in index
+    assert "/docs/draft" not in index
+    assert "/docs/transcription" not in index
+    with TestClient(app=Litestar(route_handlers=[RootController])) as client:
+        page = client.get("/docs/example").text
+        assert "<title>One &amp; two — Build</title>" in page
+        assert "<strong>this</strong>" in page
+        assert "<script>" not in page
+        assert client.get("/docs/draft").status_code == 404
+
+
+def test_missing_or_unpublished_guides_leave_no_empty_list(monkeypatch, tmp_path):
+    directory = tmp_path / "how-to"
+    directory.mkdir()
+    monkeypatch.setattr(landing_content, "GUIDE_DIR", directory)
+    (directory / "unfinished.md").write_text("# Title only\n")
+    other = tmp_path / "other.md"
+    other.write_text("# Outside\n\nOther documentation.")
+    (directory / "link.md").symlink_to(other)
+    assert 'id="how-to"' not in render_docs_page("https://example.test", build_channel="prod")
+    with TestClient(app=Litestar(route_handlers=[RootController])) as client:
+        assert client.get("/docs/link").status_code == 404
+        assert client.get("/docs/unfinished").status_code == 404

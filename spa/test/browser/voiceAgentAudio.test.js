@@ -321,7 +321,11 @@ it.each([
   });
 }, 30_000);
 
-it.each([300, 1500, 6000])("goes on after a %i ms pause on Chromium's main thread", async (pauseMs) => {
+// The recorder keeps the first second of a pause, and the page sends what is at
+// most 0.4 s old. After a long pause all of that is too old.
+it.each([
+  { pauseMs: 300, sends: true }, { pauseMs: 1500, sends: false }, { pauseMs: 6000, sends: false },
+])("goes on after a $pauseMs ms pause on Chromium's main thread", async ({ pauseMs, sends }) => {
   await browser.withPage(async ({ page, basePath }) => {
     await loadBrowserModules(page, { voiceAudio: "src/core/voiceAgent/audio.js" }, basePath);
     await page.evaluate((pauseMs) => {
@@ -333,6 +337,7 @@ it.each([300, 1500, 6000])("goes on after a %i ms pause on Chromium's main threa
       let context, track, lastCapturedAt, resumedAt;
       let pendingFromPause = 0;
       let forwardedFromPause = 0;
+      let oldestForwarded = 0;
       class MeasuredContext extends AudioContext {
         constructor(options) {
           super(options);
@@ -374,6 +379,7 @@ it.each([300, 1500, 6000])("goes on after a %i ms pause on Chromium's main threa
               resumedAt = context.currentTime;
             } else if (lastCapturedAt < resumedAt) {
               forwardedFromPause++;
+              oldestForwarded = Math.max(oldestForwarded, context.currentTime - lastCapturedAt);
             } else {
               done.resolve("recovered");
             }
@@ -386,7 +392,7 @@ it.each([300, 1500, 6000])("goes on after a %i ms pause on Chromium's main threa
           const outcome = await done.promise;
           const trackStateBeforeStop = track.readyState;
           audio.stop();
-          result.resolve({ outcome, pendingFromPause, forwardedFromPause, trackStateBeforeStop, trackState: track.readyState });
+          result.resolve({ outcome, pendingFromPause, forwardedFromPause, oldestForwarded, trackStateBeforeStop, trackState: track.readyState });
         } catch (error) {
           result.reject(error);
         } finally {
@@ -398,10 +404,14 @@ it.each([300, 1500, 6000])("goes on after a %i ms pause on Chromium's main threa
     await page.getByRole("button", { name: "Start" }).click();
     const result = await page.evaluate(() => globalThis.voiceTest);
     expect(result).toMatchObject({
-      outcome: "recovered", forwardedFromPause: 0, trackStateBeforeStop: "live", trackState: "ended",
+      outcome: "recovered", trackStateBeforeStop: "live", trackState: "ended",
     });
-    expect(result.pendingFromPause).toBeGreaterThan(0);
-    expect(result.pendingFromPause).toBeLessThanOrEqual(3);
+    expect(result.pendingFromPause).toBeGreaterThan(3);
+    expect(result.pendingFromPause).toBeLessThanOrEqual(25);
+    if (sends) expect(result.forwardedFromPause).toBeGreaterThan(3);
+    else expect(result.forwardedFromPause).toBe(0);
+    // The audio clock may go on between the page's check and this one.
+    expect(result.oldestForwarded).toBeLessThan(0.45);
   });
 }, 20_000);
 

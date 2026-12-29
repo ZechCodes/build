@@ -1,6 +1,8 @@
 const PCM_RATE = 24_000;
 const BLOCK_SAMPLES = 960;
-const CAPTURE_BLOCKS = 3;
+// One second. The page often needs longer than three blocks to open a project,
+// and drops what is too old by then. Any more would only be dropped there.
+const CAPTURE_BLOCKS = 25;
 const PLAYBACK_BLOCKS = 11;
 // Blocks come one per 40 ms, but not evenly. Playing starts, and starts again
 // after running dry, once this many are waiting.
@@ -131,7 +133,7 @@ class VoiceCapture extends AudioWorkletProcessor {
   captureHasCredit() {
     if (this.block || this.free.length) return true;
     // The page is busy. Drop this quantum at the source and resume when a
-    // buffer returns, without a catch-up burst.
+    // buffer returns.
     this.resampler.reset();
     return false;
   }

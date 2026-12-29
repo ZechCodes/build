@@ -7,7 +7,8 @@ import { createSpeechStart } from "./speechStart.js";
 const WORKLET_URL = new URL("./worklet.js?no-inline", import.meta.url).href;
 const BLOCK_BYTES = 1920;
 const PLAYBACK_BLOCKS = 11;
-const CAPTURE_MAX_AGE = 0.12;
+// As late as a bridge takes sound (`LATE_BY_MS`).
+export const CAPTURE_MAX_AGE = 0.4;
 // A microphone delivers sound late, so what arrives first after an unmute can be
 // from the mute. This covers one that is 300 ms late, with room for a busy
 // computer. No browser says how late a Bluetooth headset is, so it is for all.
@@ -16,8 +17,9 @@ const OPENING_SECONDS = 0.4;
 const REPORTED_ROOM_SECONDS = 0.1;
 // One slow moment can make a browser report many seconds, and it keeps the longest.
 const LONGEST_OPENING_SECONDS = 2;
-// An open microphone also sends silence. The bridge waits for eight seconds.
-const MIC_SILENT_MS = 5000;
+// An open microphone also sends silence. The bridge waits for eight seconds
+// (`LONGEST_STALL`), then blames the connection, so this ends first, also when it runs late.
+const MIC_SILENT_MS = 7500;
 // Chromium never frees a context that closes while its worklets still run.
 const WORKLET_END_MS = 100;
 const VOICE_BLOCKS = 2;

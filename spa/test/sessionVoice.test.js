@@ -32,7 +32,7 @@ const greeting = {
   capabilities: ["bridge.epoch", ...offered.capabilities],
 };
 const silence = new Uint8Array(1920);
-const recorded = { at: 1000, end: 7 };
+const recorded = { get at() { return performance.now(); }, end: 7 };
 const silenceDelta = btoa(String.fromCharCode(...silence));
 
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -227,7 +227,7 @@ describe("a voice session on a peer", () => {
       { v: 1, seq: 0, kind: "build.clock", id: 0 },
       { v: 1, seq: 1, kind: "build.notices" },
       { v: 1, seq: 2, kind: "build.input_gate", open: true },
-      { v: 1, seq: 3, kind: "input_audio_buffer.append", start: 0, audio: silenceDelta, at: 1000 },
+      { v: 1, seq: 3, kind: "input_audio_buffer.append", start: 0, audio: silenceDelta, at: expect.any(Number) },
     ]));
     for (const { route, sender, frame_type } of await peer.heard()) {
       expect({ route, sender, frame_type }).toEqual({ route: `device:${DEVICE}`, sender: "client", frame_type: "data" });

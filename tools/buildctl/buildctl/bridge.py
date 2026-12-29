@@ -119,7 +119,9 @@ def install_diagnostics(stderr: bytes, *, state_roots=()) -> tuple[str, bool]:
 @contextmanager
 def management_lock(env):
     env.require_mutation()
-    env.http_settings()  # Refuse invalid HTTP settings before creating locks or state.
+    # Refuse invalid device settings before creating locks or state.
+    env.http_settings()
+    env.opencode_settings()
     root = env.path(env.state_root)
     with migration_lock(root):
         with environment_lock(env, root):

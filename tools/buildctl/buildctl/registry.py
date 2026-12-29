@@ -8,6 +8,7 @@ import tomllib
 from urllib.parse import urlsplit
 
 from .http_settings import load_http_settings
+from .opencode_settings import load_opencode_settings
 from .runtime import BuildctlError
 
 CHANNELS = {
@@ -87,10 +88,14 @@ class Environment:
         )
         child.update(self.migration_roots())
         child.update(self.http_settings())
+        child.update(self.opencode_settings())
         return child
 
     def http_settings(self):
         return load_http_settings(self)
+
+    def opencode_settings(self):
+        return load_opencode_settings(self)
 
     def migration_roots(self):
         manifest = self.path(self.state_root / "migration-roots.json")

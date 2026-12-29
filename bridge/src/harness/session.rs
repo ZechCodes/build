@@ -29,6 +29,10 @@ use crate::models::ModelChoice;
 pub enum HarnessError {
     #[error("harness setup error: {0}")]
     Setup(String),
+    /// The harness could not open with the requested choice. It could not
+    /// accept a turn, and the fixed reason can be shown to the user.
+    #[error("{0}")]
+    StartRefused(&'static str),
     #[error("harness session error: {0}")]
     Session(String),
     #[error("io error: {0}")]
@@ -132,6 +136,8 @@ pub struct TurnReceiptSnapshot {
     /// Turns accepted by the session whose consumption could not be observed
     /// before the session ended.
     pub uncertain_operation_ids: Vec<String>,
+    /// Turns rejected before dispatch, with a fixed user-visible reason.
+    pub refused_operations: Vec<(String, &'static str)>,
 }
 
 /// What an agent is doing right now.

@@ -85,29 +85,44 @@ impl ReceiptPump {
         let updates = snapshot
             .seen_operation_ids
             .into_iter()
-            .map(|id| (id, MessageDeliveryStatus::Seen))
+            .map(|id| (id, MessageDeliveryStatus::Seen, None))
             .chain(
                 snapshot
                     .uncertain_operation_ids
                     .into_iter()
-                    .map(|id| (id, MessageDeliveryStatus::Uncertain)),
+                    .map(|id| (id, MessageDeliveryStatus::Uncertain, None)),
+            )
+            .chain(
+                snapshot
+                    .refused_operations
+                    .into_iter()
+                    .map(|(id, reason)| (id, MessageDeliveryStatus::Failed, Some(reason))),
             );
         let mut unconfirmed = false;
-        for (operation_id, status) in updates {
-            if self.acknowledged.contains(&(operation_id.clone(), status)) {
+        for (id, status, reason) in updates {
+            if self.acknowledged.contains(&(id.clone(), status)) {
                 continue;
             }
-            match app.record_native_delivery_receipt(
-                &instance.entity_id,
-                &instance.agent_id,
-                &operation_id,
-                status,
-            ) {
+            let result = match reason {
+                Some(reason) => app.record_native_delivery_refusal(
+                    &instance.entity_id,
+                    &instance.agent_id,
+                    &id,
+                    reason,
+                ),
+                None => app.record_native_delivery_receipt(
+                    &instance.entity_id,
+                    &instance.agent_id,
+                    &id,
+                    status,
+                ),
+            };
+            match result {
                 Ok(()) => {
                     unconfirmed |= status == MessageDeliveryStatus::Uncertain;
-                    self.acknowledged.insert((operation_id, status));
+                    self.acknowledged.insert((id, status));
                 }
-                Err(error) => eprintln!("native message receipt {operation_id}: {error}"),
+                Err(error) => eprintln!("native message receipt {id}: {error}"),
             }
         }
         if unconfirmed {

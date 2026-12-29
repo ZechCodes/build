@@ -701,7 +701,7 @@ pub(in crate::app) fn open_agent_session(
             request.recovery_context = recovery_context;
             Tab::spawn_agent_keyed(owner.clone(), agent_id.clone(), key.root.clone(), request)
                 .map(|(tab, output)| (tab, output, recorded_name_is_gone))
-                .map_err(StartFailure::Failed)
+                .map_err(StartFailure::from)
         });
     match opened {
         Ok((mut tab, output, recorded_name_is_gone)) => {

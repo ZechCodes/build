@@ -406,7 +406,7 @@ async fn the_failure_pump_consumes_its_receipt_and_delivers_without_a_client() {
     let root = app.runs[&owner].worktree.path.clone();
     let (_, receipts) = tokio::sync::watch::channel(crate::harness::TurnReceiptSnapshot {
         seen_operation_ids: vec![operation.clone()],
-        uncertain_operation_ids: Vec::new(),
+        ..Default::default()
     });
     let worker_log = SessionLog::default();
     let key = insert_agent_tab(
@@ -562,7 +562,7 @@ fn a_failure_waiting_for_the_lock_preserves_a_turn_seen_during_the_wait() {
     let root = app.runs[&owner].worktree.path.clone();
     let (receipts, watched) = tokio::sync::watch::channel(crate::harness::TurnReceiptSnapshot {
         seen_operation_ids: vec![first.clone()],
-        uncertain_operation_ids: Vec::new(),
+        ..Default::default()
     });
     let key = insert_agent_tab(
         &mut app,

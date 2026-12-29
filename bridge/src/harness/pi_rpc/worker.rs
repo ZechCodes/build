@@ -135,6 +135,7 @@ enum Step<T> {
 
 enum End {
     Outcome(AssistantOutcome),
+    Refused(&'static str),
     Handled,
     Compacted,
     Unconfirmed,
@@ -371,11 +372,14 @@ impl Worker<'_> {
         let reply = self.reply(controls, choice, None, false).await?;
         match reply {
             Step::Reply(Ok(choice)) => *self.shared.model.lock().unwrap() = Some(choice),
-            Step::Reply(Err(error @ (Error::Busy | Error::Rejected | Error::Selection))) => {
+            Step::Reply(Err(
+                error
+                @ (Error::Busy | Error::Rejected | Error::Selection | Error::ModelUnavailable),
+            )) => {
                 return Ok(Some(if controls.stop.has_changed().unwrap_or(true) {
                     End::Stopped
                 } else {
-                    End::Outcome(AssistantOutcome::Failed(model_error(error)))
+                    End::Refused(model_error(error))
                 }));
             }
             Step::Reply(Err(error)) => return Err(error),
@@ -630,6 +634,10 @@ fn finish(shared: &Shared, input: Input, end: End) {
         shared.record_model_outcome(false);
     }
     match end {
+        End::Refused(summary) => {
+            refused(shared, operation.as_deref(), summary);
+            failed(shared, operation, summary);
+        }
         End::Outcome(AssistantOutcome::Failed(summary)) => {
             failed(shared, operation, summary);
         }
@@ -670,9 +678,25 @@ fn report_unconfirmed(shared: &Shared, operation: Option<&str>) {
     shared.observe(ActivityReport::bounded_task_update(UNCONFIRMED));
 }
 
+fn refused(shared: &Shared, operation: Option<&str>, reason: &'static str) {
+    let Some(operation) = operation else { return };
+    shared.receipts.send_if_modified(|receipts| {
+        if receipts
+            .refused_operations
+            .iter()
+            .any(|(id, _)| id == operation)
+        {
+            return false;
+        }
+        receipts.refused_operations.push((operation.into(), reason));
+        true
+    });
+}
+
 fn model_error(error: Error) -> &'static str {
     match error {
         Error::Busy => "Pi is busy. Wait for the current work or stop it before changing models.",
+        Error::ModelUnavailable => super::MODEL_SELECTION_UNAVAILABLE,
         Error::Selection | Error::Rejected => {
             "Pi could not confirm this model and thinking level. Check your provider login or choose another model."
         }

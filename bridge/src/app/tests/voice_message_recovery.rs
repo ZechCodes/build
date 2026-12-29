@@ -124,7 +124,7 @@ impl Conversation {
                 instance,
                 crate::harness::TurnReceiptSnapshot {
                     seen_operation_ids: vec![token.into()],
-                    uncertain_operation_ids: Vec::new(),
+                    ..Default::default()
                 },
             )
         );

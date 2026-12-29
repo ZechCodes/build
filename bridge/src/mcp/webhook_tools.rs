@@ -89,7 +89,7 @@ mod tests {
 
     fn names(server: &DoneServer, webhooks: bool) -> Vec<String> {
         server
-            .tools_offering(false, webhooks)
+            .tools_offering(false, webhooks, false)
             .as_array()
             .unwrap()
             .iter()

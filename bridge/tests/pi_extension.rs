@@ -386,8 +386,11 @@ fn missing_runtime_environment_aborts_before_spawning_mcp() {
     }
 }
 
-const REAL_MCP_DISCOVERIES: [&str; 2] =
-    ["tasks.secretAttachments", "tasks.waitingOnReviewApproval"];
+const REAL_MCP_DISCOVERIES: [&str; 3] = [
+    "tasks.secretAttachments",
+    "tasks.waitingOnReviewApproval",
+    "agents.create.opencode",
+];
 
 fn real_mcp_daemon_reply(index: usize, frame: &Value) -> Option<Value> {
     if let Some(capability) = REAL_MCP_DISCOVERIES.get(index) {
@@ -429,7 +432,7 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         assert!(
                             Instant::now() < deadline,
-                            "real MCP child did not send both discoveries, the message action and report"
+                            "real MCP child did not send tool discovery, the message action and report"
                         );
                         std::thread::sleep(Duration::from_millis(10));
                     }
@@ -471,8 +474,8 @@ fn extension_uses_real_mcp_stdio_token_and_canonical_tool_errors() {
         r#"{"message_id":"message-real-mcp"}"#
     );
     let forwarded = received.join().unwrap();
-    let [_, _, request, report] = forwarded.as_slice() else {
-        panic!("expected secret discovery, approval discovery, action and report: {forwarded:?}");
+    let [request, report] = &forwarded[REAL_MCP_DISCOVERIES.len()..] else {
+        panic!("expected action and report after tool discovery: {forwarded:?}");
     };
     assert_eq!(request["task_id"], "agent-real-mcp");
     assert_eq!(request["session_token"], "rotated-real-token");

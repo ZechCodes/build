@@ -7870,6 +7870,20 @@ requires an affirmative response for the adapter's surface. Old peers, refused
 or malformed replies, and an unavailable socket select the legacy inventory.
 Router sessions have no task-secret capability.
 
+The workspace and project agent creation tools negotiate OpenCode support
+through the same authenticated discovery path. A device with the OpenCode
+picker enabled advertises the harness while its catalog is loading. The
+creation schemas take an exact model ID and a string effort on that device,
+so clients can use variants published by a later `list_harnesses` read. Devices
+without the capability keep the legacy schemas.
+
+Before either tool creates a conversation or changes a roster, the daemon
+resolves the requested role or default, checks device admission and validates
+explicit OpenCode choices against the published catalog. Listed available
+models in a partial catalog are usable. An absent model stays unconfirmed
+until a complete catalog can settle it. The saved worker uses the admitted
+choice, and a newly created coordinator uses its own project setting.
+
 A protected action requires fresh discovery before the adapter sends it. The
 receiving daemon checks the current session and its allowed surface under the
 app guard before dispatching the action. Discovery replies travel only as

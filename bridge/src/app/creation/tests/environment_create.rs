@@ -888,3 +888,46 @@ fn durable_retention_rejects_credential_bearing_clone_sources() {
         submit(&f, 920 + index as u128, value);
     }
 }
+
+#[test]
+fn durable_retention_explains_which_part_of_clone_url_to_remove() {
+    let f = Fixture::new();
+    for (index, (remote, expected)) in [
+        (
+            "https://name@example.invalid/org/repo.git",
+            "name or password before @",
+        ),
+        (
+            "https://name:synthetic-secret@example.invalid/org/repo.git",
+            "name or password before @",
+        ),
+        (
+            "https://example.invalid/org/repo.git?access_token=synthetic-secret",
+            "query or fragment",
+        ),
+        (
+            "https://example.invalid/org/repo.git#synthetic-secret",
+            "query or fragment",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut value = params(&f);
+        value["sources"] = json!([{"remote":remote}]);
+        let error = admit(
+            &f.state,
+            "environment.create",
+            value,
+            WriteMetadata {
+                operation_id: operation(924 + index as u128),
+                after: None,
+            },
+        )
+        .unwrap_err();
+        let message = error.message();
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("synthetic-secret"), "{message}");
+        assert!(!message.contains("example.invalid"), "{message}");
+    }
+}

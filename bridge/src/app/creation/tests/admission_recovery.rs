@@ -189,6 +189,57 @@ fn durable_retention_unreadable_recovered_destination_stays_blocked() {
 }
 
 #[test]
+fn durable_retention_restored_original_workspace_lifts_recovery_refusal() {
+    let id = operation(121);
+    let (f, root) = interrupted_workspace_destination(&id);
+    let away = f._root.path().join("disconnected-workspace");
+    std::fs::write(root.join("original-data"), "keep this workspace").unwrap();
+    std::fs::rename(&root, &away).unwrap();
+    let f = f.reopen();
+    assert_unsafe_creation_refused(&f, &id, "proj-1");
+
+    std::fs::rename(&away, &root).unwrap();
+    let f = f.reopen();
+    let handler = AppState::try_handler(f.state.clone()).unwrap();
+    let retry = recovery_request(
+        &handler,
+        "workspace.create",
+        json!({"project_id":"proj-1","name":"settlement"}),
+        Some(&id),
+    );
+    assert_eq!(retry["ok"], true, "{retry}");
+    assert!(f.record(&id).creation_recovery_refusal.is_none());
+    assert_eq!(
+        std::fs::read_to_string(root.join("original-data")).unwrap(),
+        "keep this workspace"
+    );
+}
+
+#[test]
+fn durable_retention_replacement_workspace_is_blocked_on_first_restart() {
+    let id = operation(122);
+    let (f, root) = interrupted_workspace_destination(&id);
+    let away = f._root.path().join("original-workspace");
+    std::fs::rename(&root, &away).unwrap();
+    std::fs::create_dir(&root).unwrap();
+    let saved = f.record(&id).execution;
+    for directory in saved["workspace"]["directories"].as_array().unwrap() {
+        std::fs::create_dir(directory["path"].as_str().unwrap()).unwrap();
+    }
+
+    let f = f.reopen();
+    assert_unsafe_creation_refused(&f, &id, "proj-1");
+    assert_eq!(f.record(&id).state, "unknown");
+    assert!(f.record(&id).creation_recovery_refusal.is_some());
+    for directory in std::fs::read_dir(&root).unwrap() {
+        assert!(std::fs::read_dir(directory.unwrap().path())
+            .unwrap()
+            .next()
+            .is_none());
+    }
+}
+
+#[test]
 fn durable_retention_indeterminate_recovered_destination_blocks_new_creations() {
     let id = operation(116);
     let (f, _) = interrupted_workspace_destination(&id);

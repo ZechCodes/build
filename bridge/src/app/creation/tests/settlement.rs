@@ -308,3 +308,99 @@ fn durable_retention_redacts_partial_creation_failure() {
     assert!(!outcome.to_string().contains("synthetic-"));
     assert!(!record.execution.to_string().contains("synthetic-"));
 }
+
+#[test]
+fn durable_retention_preserves_actionable_git_stderr() {
+    use crate::store::mutations::creation_error::error_text;
+
+    for (stderr, expected) in [
+        (
+            "Cloning into '/tmp/example'...\nremote: Repository not found.\nfatal: repository 'https://user:synthetic-secret@example.invalid/team/repo.git' not found",
+            "not found",
+        ),
+        (
+            "Cloning into '/tmp/example'...\nfatal: Authentication failed for 'https://user:synthetic-secret@example.invalid/team/repo.git'",
+            "Authentication failed",
+        ),
+        (
+            "Cloning into '/tmp/example'...\nfatal: unable to access 'https://example.invalid/team/repo.git?access_token=synthetic-secret': Could not resolve host: example.invalid",
+            "Could not resolve host: example.invalid",
+        ),
+        (
+            "Cloning into '/tmp/example'...\nssh: Could not resolve hostname example.invalid: Name or service not known\nfatal: Could not read from remote repository.",
+            "Could not resolve hostname example.invalid",
+        ),
+        (
+            "Cloning into '/tmp/example'...\ngit@example.invalid: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+            "Permission denied (publickey)",
+        ),
+        (
+            "Cloning into '/tmp/example'...\nerror: cannot lock ref 'refs/heads/main'",
+            "cannot lock ref",
+        ),
+        (
+            "Cloning into '/tmp/example'...\nremote: You are not allowed to access this repository.\nfatal: Could not read from remote repository.",
+            "You are not allowed to access this repository",
+        ),
+        (
+            "! [remote rejected] main -> main (protected branch hook declined)",
+            "[remote rejected] main -> main (protected branch hook declined)",
+        ),
+    ] {
+        let message = error_text(&format!("git clone failed: {stderr}"));
+        assert!(message.contains(expected), "{message}");
+        assert!(!message.contains("Cloning into"), "{message}");
+        assert!(!message.contains("synthetic-secret"), "{message}");
+        assert!(!message.contains("https://"), "{message}");
+        assert_eq!(error_text(&message), message);
+    }
+
+    let payload = error_text("fatal: clone refused [{\"private\":\"synthetic-secret\"}]");
+    assert_eq!(payload, "fatal: clone refused [REDACTED]");
+    for raw in [
+        "fatal: clone refused Authorization: Bearer synthetic-secret other secret material",
+        "fatal: clone refused gho_syntheticSecret other secret material",
+    ] {
+        let message = error_text(raw);
+        assert!(message.ends_with("[REDACTED]"), "{message}");
+        assert!(!message.contains("synthetic"), "{message}");
+        assert!(!message.contains("other secret material"), "{message}");
+    }
+}
+
+#[test]
+fn durable_retention_uses_git_reason_in_progress_and_terminal_failure() {
+    let f = Fixture::new();
+    let id = operation(923);
+    let record = workspace_attempt(&f, &id, "proj-1");
+    let stderr = "git clone failed: Cloning into '/tmp/example'...\nfatal: repository 'https://user:synthetic-secret@example.invalid/repo.git' not found";
+    crate::app::creation::execution::progress(
+        &f.state,
+        &id,
+        &record.execution,
+        "workspace",
+        "failed",
+        Some(stderr),
+    );
+    let saved = f
+        .state
+        .lock()
+        .unwrap()
+        .mutation_service()
+        .current_progress(&id)
+        .unwrap();
+    let progress = saved[0].detail.as_ref().unwrap().as_str().unwrap();
+
+    crate::app::workspaces::journal_creation::fail_next_preparation_for_test(stderr);
+    f.run(&id);
+    let record = f.record(&id);
+    let outcome = record.outcome.unwrap();
+    let message = outcome["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("repository") && message.contains("not found"),
+        "{message}"
+    );
+    assert!(!message.contains("Cloning into"), "{message}");
+    assert!(!message.contains("synthetic-secret"), "{message}");
+    assert_eq!(progress, message);
+}

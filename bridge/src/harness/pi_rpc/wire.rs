@@ -295,6 +295,10 @@ fn response(pending: &Mutex<Pending>, mut record: Value) -> Result<(), Error> {
             return Err(Error::Protocol);
         }
     };
+    #[cfg(feature = "testing")]
+    if let ("clear_queue", Ok(data)) = (command.as_str(), &data) {
+        super::testing::queue_cleared(data);
+    }
     let _ = reply.send(data);
     Ok(())
 }
@@ -503,13 +507,11 @@ mod tests {
             }),
         )
         .unwrap();
-        let Err(RequestFailure::Command {
-            outcome: Some(events::AssistantOutcome::Failed(message)),
-        }) = received.await.unwrap()
-        else {
-            panic!("missing classified provider failure");
-        };
-        assert!(message.contains("model"));
-        assert!(!message.contains("fixture-only"));
+        assert_eq!(
+            received.await.unwrap(),
+            Err(RequestFailure::Command {
+                outcome: Some(events::AssistantOutcome::ModelRejected),
+            })
+        );
     }
 }

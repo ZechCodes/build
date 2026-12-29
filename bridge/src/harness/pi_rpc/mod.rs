@@ -9,6 +9,9 @@ pub(super) mod picker;
 mod session;
 #[doc(hidden)]
 pub mod supervisor;
+#[cfg(feature = "testing")]
+#[doc(hidden)]
+pub mod testing;
 mod wire;
 mod worker;
 

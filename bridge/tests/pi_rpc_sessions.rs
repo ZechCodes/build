@@ -528,6 +528,7 @@ fn stop_turn(bridge: &Bridge, provider: &Provider, root: &Path, owner: &str, age
         || page(bridge, owner, agent),
         |page| page.to_string().contains("Pi fixture partial output."),
     );
+    let cleared = build_bridge::harness::pi_rpc::testing::observe_next_queue_clear(CANCELLED);
     let stopped = bridge.ok(
         "agent.interrupt",
         json!({
@@ -535,12 +536,13 @@ fn stop_turn(bridge: &Bridge, provider: &Provider, root: &Path, owner: &str, age
         }),
     );
     assert_eq!(stopped["interrupted"], true);
-    let removed = wait_until(
+    let order = wait_until(
         "Pi did not receive abort",
-        || std::fs::read_to_string(root.join("stop-cleared-follow-up-count")).ok(),
+        || std::fs::read_to_string(root.join("stop-command-order")).ok(),
         Option::is_some,
     );
-    assert_eq!(removed.as_deref(), Some("1"));
+    assert_eq!(order.as_deref(), Some("clear then abort"));
+    assert_eq!(cleared.try_recv(), Ok(1));
     wait_idle(bridge, owner, agent, MODEL, "low");
     assert_eq!(provider.count(CANCELLED), 0);
 }

@@ -35,25 +35,16 @@ export default function (pi) {
   });
 
   if (!process.env.BUILD_PI_RPC_PROXY) return;
-  let clearQueueId;
-  let removedFollowUps;
+  let clearRequested = false;
   const observeCommand = records((command) => {
     if (command.type === "prompt" && command.message?.trim() === "/mcp") {
       mark("native-mcp-command", "called");
     }
     if (command.type === "clear_queue") {
-      clearQueueId = command.id;
-      removedFollowUps = undefined;
+      clearRequested = true;
     }
     if (command.type === "abort") {
-      mark("stop-cleared-follow-up-count", String(removedFollowUps ?? "missing"));
-    }
-  });
-  const observeResponse = records((reply) => {
-    if (clearQueueId !== undefined && reply.id === clearQueueId &&
-        reply.type === "response" && reply.command === "clear_queue" && reply.success === true &&
-        Array.isArray(reply.data?.followUp)) {
-      removedFollowUps = reply.data.followUp.filter((turn) => turn === queuedTurn).length;
+      mark("stop-command-order", clearRequested ? "clear then abort" : "abort first");
     }
   });
 
@@ -62,12 +53,6 @@ export default function (pi) {
   input.emit = function (event, ...args) {
     if (event === "data") observeCommand(args[0]);
     return emit.call(this, event, ...args);
-  };
-  const output = process.stdout;
-  const write = output.write;
-  output.write = function (chunk, ...args) {
-    observeResponse(chunk);
-    return write.call(this, chunk, ...args);
   };
 }
 

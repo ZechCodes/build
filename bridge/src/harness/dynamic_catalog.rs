@@ -203,7 +203,7 @@ fn is_bidi_control(ch: char) -> bool {
     matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
-fn short_id(id: &str) -> bool {
+pub(crate) fn short_id(id: &str) -> bool {
     let mut bytes = id.bytes();
     id.len() <= MAX_SHORT_ID
         && bytes.next().is_some_and(|ch| ch.is_ascii_alphanumeric())

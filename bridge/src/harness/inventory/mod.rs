@@ -38,6 +38,7 @@ pub mod model;
 mod persisted;
 pub mod running;
 
+pub(crate) use adapters::OPENCODE_AUTH;
 pub use adapters::{AuthAdapter, ObservationFailed, CLAUDE_AUTH, CODEX_AUTH, PI_AUTH};
 pub use environment::DeviceEnvironment;
 pub use model::*;
@@ -226,6 +227,7 @@ impl State {
         let mut contexts: Vec<ContextState> = Vec::new();
         let harnesses = AgentProvider::ALL
             .into_iter()
+            .chain(super::opencode_harness::internal_route().then_some(AgentProvider::OpenCode))
             .map(|provider| {
                 let adapter = harness_for(provider).auth();
                 let context = contexts
@@ -546,7 +548,8 @@ impl Inventory {
     fn observe_installations(&self, environment: &DeviceEnvironment) -> bool {
         let wall = unix_ms((self.sources.wall)());
         let mut changed = false;
-        for index in 0..AgentProvider::ALL.len() {
+        let count = self.lock().harnesses.len();
+        for index in 0..count {
             let provider = self.lock().harnesses[index].provider;
             let harness = harness_for(provider);
             let executable = environment.executable(harness.binary());

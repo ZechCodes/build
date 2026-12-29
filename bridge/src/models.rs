@@ -34,13 +34,14 @@ pub enum AgentProvider {
     #[serde(rename = "codex_app_server")]
     CodexAppServer,
     Pi,
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 impl AgentProvider {
-    /// Every provider Build can dispatch to. The one place they are enumerated:
-    /// anything that has to visit them all — the catalog RPC, the tests that
-    /// hold each harness to the same contract — reads this rather than writing
-    /// the list out again.
+    /// The providers offered publicly by the bridge. The legacy catalog and
+    /// compatibility settings enumerate this list; private fixture carriers
+    /// have separate admission.
     pub const ALL: [AgentProvider; 5] = [
         AgentProvider::Claude,
         AgentProvider::Codex,
@@ -58,12 +59,16 @@ impl AgentProvider {
             AgentProvider::ClaudeAdk => "claude_adk",
             AgentProvider::CodexAppServer => "codex_app_server",
             AgentProvider::Pi => "pi",
+            AgentProvider::OpenCode => "opencode",
         }
     }
 
     /// The provider a client named, or `None` if this bridge has no such
     /// harness.
     pub fn from_wire(id: &str) -> Option<AgentProvider> {
+        if id == Self::OpenCode.wire_id() && crate::harness::opencode_harness::internal_route() {
+            return Some(Self::OpenCode);
+        }
         AgentProvider::ALL
             .into_iter()
             .find(|provider| provider.wire_id() == id)
@@ -263,6 +268,9 @@ impl ModelChoice {
     /// declares no effort support, an effort is rejected rather than passed to
     /// a harness that will 400.
     pub fn validate(&self) -> Result<(), String> {
+        if self.provider == AgentProvider::OpenCode {
+            return self.validate_opencode();
+        }
         if let Some(model) = &self.model {
             if !is_model_id(model) {
                 return Err(format!("invalid model id: {model:?}"));
@@ -284,6 +292,27 @@ impl ModelChoice {
                     }
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn validate_opencode(&self) -> Result<(), String> {
+        use crate::harness::dynamic_catalog::{short_id, DynamicModelId};
+
+        if self
+            .model
+            .as_deref()
+            .and_then(DynamicModelId::parse)
+            .is_none()
+        {
+            return Err("Choose an exact OpenCode provider/model ID.".into());
+        }
+        if self
+            .effort
+            .as_deref()
+            .is_some_and(|effort| !short_id(effort))
+        {
+            return Err("Invalid OpenCode model variant.".into());
         }
         Ok(())
     }
@@ -1122,5 +1151,33 @@ mod role_model_tests {
             serde_json::to_value(RoleModels::default()).unwrap(),
             serde_json::json!([])
         );
+    }
+}
+
+#[cfg(test)]
+mod opencode_persistence_tests {
+    use super::{AgentProvider, ModelChoice};
+
+    #[test]
+    fn old_saved_model_choices_keep_their_provider() {
+        let implicit: ModelChoice =
+            serde_json::from_value(serde_json::json!({"model":"sonnet"})).unwrap();
+        assert_eq!(implicit.provider, AgentProvider::Claude);
+        let pi: ModelChoice =
+            serde_json::from_value(serde_json::json!({"provider":"pi","model":"fixture"})).unwrap();
+        assert_eq!(pi.provider, AgentProvider::Pi);
+    }
+
+    #[test]
+    fn saved_opencode_selection_roundtrips_without_a_public_offer() {
+        let saved = serde_json::json!({
+            "provider": "opencode",
+            "model": "fixture/org/model:revision",
+            "effort": "variant.v2"
+        });
+        let restored: ModelChoice = serde_json::from_value(saved.clone()).unwrap();
+        restored.validate().unwrap();
+        assert_eq!(serde_json::to_value(&restored).unwrap(), saved);
+        assert!(!AgentProvider::ALL.contains(&restored.provider));
     }
 }

@@ -78,6 +78,27 @@ impl Bridge {
     }
 
     pub fn boot_configured(root: &Path, configure: impl FnOnce(AppState) -> AppState) -> Bridge {
+        let socket = root.join("mcp.sock");
+        let context = HarnessContext::resolved(socket, root.to_path_buf()).unwrap();
+        Self::boot_with(root, context, true, configure)
+    }
+
+    pub fn boot_native(root: &Path, bridge_exe: PathBuf) -> Bridge {
+        let context = HarnessContext {
+            channel: build_bridge::config::Channel::Dev,
+            bridge_exe,
+            mcp_socket: root.join("mcp.sock"),
+            state_root: root.to_path_buf(),
+        };
+        Self::boot_with(root, context, false, std::convert::identity)
+    }
+
+    fn boot_with(
+        root: &Path,
+        context: HarnessContext,
+        qa_agent: bool,
+        configure: impl FnOnce(AppState) -> AppState,
+    ) -> Bridge {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -85,17 +106,22 @@ impl Bridge {
             .unwrap();
         let handler = {
             let _in_runtime = runtime.enter();
+            let socket = context.mcp_socket.to_string_lossy().into_owned();
             let app = AppState::new_unrooted_configured(
                 root.join("worktrees"),
                 "main",
-                true,
-                HarnessContext::resolved(root.join("mcp.sock"), root.to_path_buf()).unwrap(),
+                qa_agent,
+                context,
             )
             .with_config(root.join("config.json"))
             .unwrap()
             .with_task_store(root.join("store"))
             .unwrap();
-            configure(app).into_handler()
+            let state = configure(app).shared();
+            if !qa_agent {
+                AppState::spawn_done_socket(state.clone(), socket);
+            }
+            AppState::handler(state)
         };
         Bridge { runtime, handler }
     }

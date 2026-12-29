@@ -48,6 +48,9 @@ impl Speech {
                 let turn = self.rounds.turn(&id)?;
                 self.cancel(peer, session, turn).await?;
             }
+            debug @ (ClientFrame::DebugClient { .. }
+            | ClientFrame::DebugPermission { .. }
+            | ClientFrame::DebugEnd(_)) => peer.debug_frame(&debug)?,
             _ => {}
         }
         Ok(())

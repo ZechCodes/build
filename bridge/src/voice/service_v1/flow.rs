@@ -250,9 +250,6 @@ impl Speech {
         if !matches!(frame, ClientFrame::Input { .. }) {
             self.app.control_rate.spend(Instant::now())?;
         }
-        if peer.debug_frame(&frame)? {
-            return Ok(());
-        }
         match frame {
             ClientFrame::Input { start, pcm, at } => {
                 self.input(peer, session, start, at, &pcm).await?;
@@ -273,9 +270,7 @@ impl Speech {
                     .await
             }
             ClientFrame::Interrupt { turn, samples } => {
-                if let Some(debug) = peer.debug() {
-                    debug.cut("app");
-                }
+                peer.debug_cut("app");
                 self.local_cut(session, turn, samples).await
             }
             ClientFrame::CutAck { turn, samples } => self.cut_ack(session, turn, samples).await,
@@ -560,9 +555,7 @@ impl Speech {
         if self.is_retired(turn) {
             return Ok(());
         }
-        if let Some(debug) = peer.debug() {
-            debug.cut("provider");
-        }
+        peer.debug_cut("provider");
         if turn > self.app.output.sent_turn() {
             return self.truncate_if_unretired(session, turn, 0).await;
         }

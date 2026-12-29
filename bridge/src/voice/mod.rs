@@ -328,7 +328,7 @@ impl<'a, S: VoiceSocket, F: Fn() -> bool> Peer<'a, S, F> {
         self.debug.as_mut()
     }
 
-    fn debug_frame(&mut self, frame: &ClientFrame) -> Result<bool, Failure> {
+    fn debug_frame(&mut self, frame: &ClientFrame) -> Result<(), Failure> {
         match frame {
             ClientFrame::DebugClient { version, mode } => {
                 if let Some(debug) = self.debug() {
@@ -346,9 +346,15 @@ impl<'a, S: VoiceSocket, F: Fn() -> bool> Peer<'a, S, F> {
                     return Err(Failure::Closed);
                 }
             }
-            _ => return Ok(false),
+            _ => {}
         }
-        Ok(true)
+        Ok(())
+    }
+
+    fn debug_cut(&mut self, origin: &'static str) {
+        if let Some(debug) = self.debug() {
+            debug.cut(origin);
+        }
     }
 
     fn exclude_map(&mut self, map: &StartingMap) -> Result<(), Failure> {
@@ -515,9 +521,6 @@ impl Flow {
         if !matches!(frame, ClientFrame::Input { .. }) {
             self.control_rate.spend(Instant::now())?;
         }
-        if peer.debug_frame(&frame)? {
-            return Ok(());
-        }
         match frame {
             ClientFrame::Input { start, pcm, at } => {
                 self.add_input(peer, input, provider, start, at, &pcm)
@@ -538,9 +541,7 @@ impl Flow {
             }
             ClientFrame::Clock { id, at } => self.page_time(peer, id, at),
             ClientFrame::Interrupt { turn, samples } => {
-                if let Some(debug) = peer.debug() {
-                    debug.cut("app");
-                }
+                peer.debug_cut("app");
                 self.local_cut(peer, input, provider, turn, samples).await
             }
             ClientFrame::Hold {
@@ -568,9 +569,9 @@ impl Flow {
                 self.heartbeat = Instant::now();
                 peer.send(ServerFrame::Heartbeat).await
             }
-            ClientFrame::DebugClient { .. }
+            debug @ (ClientFrame::DebugClient { .. }
             | ClientFrame::DebugPermission { .. }
-            | ClientFrame::DebugEnd(_) => Ok(()),
+            | ClientFrame::DebugEnd(_)) => peer.debug_frame(&debug),
         }
     }
 
@@ -935,9 +936,7 @@ impl Flow {
                     return self.retire(peer, input, interruption, 0).await;
                 }
                 self.silence_turn(peer, input, interruption.turn).await?;
-                if let Some(debug) = peer.debug() {
-                    debug.cut("provider");
-                }
+                peer.debug_cut("provider");
                 peer.send(ServerFrame::Cut {
                     turn: interruption.turn,
                 })

@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{json, Value};
+use tokio::sync::Semaphore;
 
 use super::{
     AUTH, CANCELLED, CHILD_PROMPT, COMPACTED, COMPACT_SUMMARY, DIAG, DIFF, FIRST, FOLLOWUP,
@@ -28,9 +29,15 @@ pub(super) struct Observation {
 
 type Observations = Arc<Mutex<Vec<Observation>>>;
 
+#[derive(Clone)]
+struct FixtureState {
+    observations: Observations,
+    release_child: Arc<Semaphore>,
+}
+
 pub(super) struct Provider {
     pub(super) address: String,
-    observations: Observations,
+    state: FixtureState,
     _runtime: tokio::runtime::Runtime,
 }
 
@@ -45,24 +52,28 @@ impl Provider {
             .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
             .unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let observations = Observations::default();
+        let state = FixtureState {
+            observations: Observations::default(),
+            release_child: Arc::new(Semaphore::new(0)),
+        };
         let server = Router::new()
             .route("/v1/chat/completions", post(chat))
-            .with_state(observations.clone());
+            .with_state(state.clone());
         runtime.spawn(async move { axum::serve(listener, server).await.unwrap() });
         Self {
             address,
-            observations,
+            state,
             _runtime: runtime,
         }
     }
 
     pub(super) fn total(&self) -> usize {
-        self.observations.lock().unwrap().len()
+        self.state.observations.lock().unwrap().len()
     }
 
     pub(super) fn count(&self, prompt: &str) -> usize {
-        self.observations
+        self.state
+            .observations
             .lock()
             .unwrap()
             .iter()
@@ -71,13 +82,18 @@ impl Provider {
     }
 
     pub(super) fn first(&self, prompt: &str) -> Observation {
-        self.observations
+        self.state
+            .observations
             .lock()
             .unwrap()
             .iter()
             .find(|row| row.prompt == prompt)
             .unwrap_or_else(|| panic!("fixture provider did not receive {prompt}"))
             .clone()
+    }
+
+    pub(super) fn finish_child(&self) {
+        self.state.release_child.add_permits(1);
     }
 }
 
@@ -128,7 +144,7 @@ fn user_prompt(messages: &[Value]) -> (usize, &'static str, bool) {
         .unwrap_or((0, "", false))
 }
 
-async fn chat(State(observed): State<Observations>, Json(input): Json<Value>) -> Response {
+async fn chat(State(state): State<FixtureState>, Json(input): Json<Value>) -> Response {
     let messages = input["messages"].as_array().unwrap();
     let (index, prompt, framed) = user_prompt(messages);
     let model = input["model"].as_str().unwrap();
@@ -138,7 +154,7 @@ async fn chat(State(observed): State<Observations>, Json(input): Json<Value>) ->
         .flatten()
         .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
         .collect();
-    observed.lock().unwrap().push(Observation {
+    state.observations.lock().unwrap().push(Observation {
         prompt,
         model: model.to_owned(),
         framed,
@@ -153,6 +169,9 @@ async fn chat(State(observed): State<Observations>, Json(input): Json<Value>) ->
     });
     if let Some(error) = provider_error(model, prompt) {
         return error;
+    }
+    if prompt == CHILD_PROMPT {
+        state.release_child.acquire().await.unwrap().forget();
     }
     let body = response_body(model, prompt, &messages[index..]);
     ([(header::CONTENT_TYPE, "text/event-stream")], body).into_response()

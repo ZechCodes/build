@@ -507,11 +507,11 @@ mod tests {
             }),
         )
         .unwrap();
-        assert_eq!(
+        assert!(matches!(
             received.await.unwrap(),
             Err(RequestFailure::Command {
                 outcome: Some(events::AssistantOutcome::ModelRejected),
             })
-        );
+        ));
     }
 }

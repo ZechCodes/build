@@ -737,33 +737,7 @@ fn check_scopes(bridge: &Bridge, provider: &Provider, owner: &str, project: &Val
     assert!(request.tools.contains("mcp__build__list_project_sources"));
     assert!(!request.tools.contains("mcp__build__set_workspace_name"));
 
-    let child = wait_until(
-        "scoped sub-agent was not registered by the coordinator",
-        || {
-            bridge.roster(owner, true)["agents"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["name"] == "Pi scoped child")
-                .cloned()
-        },
-        Option::is_some,
-    )
-    .unwrap();
-    assert_eq!(child["provider"], "pi_rpc");
-    let child_id = child["id"].as_str().unwrap();
-    prompt_replied(
-        bridge,
-        owner,
-        child_id,
-        "op-pi-fixture-scoped-child",
-        CHILD_PROMPT,
-    );
-    wait_idle(bridge, owner, child_id, MODEL, "low");
-    assert!(provider
-        .first(CHILD_PROMPT)
-        .tools
-        .contains("mcp__build__open_review"));
+    check_child_activity(bridge, provider, owner, &pin);
 
     let ws = bridge.ok(
         "workspace.create",
@@ -798,6 +772,75 @@ fn check_scopes(bridge: &Bridge, provider: &Provider, owner: &str, project: &Val
         std::fs::read_to_string(repo.join("README.md")).unwrap(),
         format!("{DIFF}\n")
     );
+}
+
+fn check_child_activity(bridge: &Bridge, provider: &Provider, owner: &str, pin: &str) {
+    let child = wait_until(
+        "scoped sub-agent was not registered by the coordinator",
+        || {
+            bridge.roster(owner, true)["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["name"] == "Pi scoped child")
+                .cloned()
+        },
+        Option::is_some,
+    )
+    .unwrap();
+    assert_eq!(child["provider"], "pi_rpc");
+    assert_eq!(child["created_by"], pin);
+    assert_eq!(child["model"], MODEL);
+    assert_eq!(child["effort"], "low");
+    let child_id = child["id"].as_str().unwrap();
+    post_prompt(
+        bridge,
+        owner,
+        child_id,
+        "op-pi-fixture-scoped-child",
+        CHILD_PROMPT,
+    );
+    wait_until(
+        "Pi child was never working while the provider awaited release",
+        || digest(bridge, owner, child_id),
+        |child| {
+            child["working"] == true
+                && child["turn_open"] == true
+                && provider.count(CHILD_PROMPT) == 1
+        },
+    );
+    let assert_activity = |expected| {
+        let roster = bridge.roster(owner, true);
+        let agents = roster["agents"].as_array().unwrap();
+        let coordinator = agents.iter().find(|row| row["id"] == pin).unwrap();
+        assert_eq!(coordinator["working"], false);
+        assert_eq!(
+            coordinator["surface_activity"]["agents_running"]
+                .as_u64()
+                .unwrap_or(0),
+            0
+        );
+        let children: Vec<_> = agents
+            .iter()
+            .filter(|row| row["created_by"] == pin)
+            .collect();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0]["id"], child_id);
+        assert_eq!(children[0]["working"], expected);
+    };
+    assert_activity(true);
+    assert!(provider
+        .first(CHILD_PROMPT)
+        .tools
+        .contains("mcp__build__open_review"));
+    provider.finish_child();
+    wait_until(
+        "the Pi child never returned to an idle live session",
+        || digest(bridge, owner, child_id),
+        |child| child["working"] == false && child["turn_open"] == false,
+    );
+    wait_idle(bridge, owner, child_id, MODEL, "low");
+    assert_activity(false);
 }
 
 fn assert_refuses_invalid_identity(

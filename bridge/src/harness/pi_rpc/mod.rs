@@ -151,7 +151,9 @@ impl PiBinary {
         options: &SpawnOptions,
         session: Option<identity::Session>,
     ) -> Result<PiRpc, Error> {
-        let binding = mcp::Binding::for_spawn(context, options)?;
+        let offer_private_pi_rpc =
+            session.is_some() && super::pi_rpc_harness::PiRpcHarness::configured(context).is_some();
+        let binding = mcp::Binding::for_spawn(context, options, offer_private_pi_rpc)?;
         let root = tempfile::Builder::new()
             .prefix("build-pi-rpc-")
             .tempdir()

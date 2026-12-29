@@ -997,6 +997,7 @@ pub const MCP_SURFACE_ENV: &str = "BRIDGE_MCP_SURFACE";
 pub struct DoneServer {
     owner_id: String,
     surface: McpSurface,
+    offer_private_pi_rpc: bool,
 }
 
 impl DoneServer {
@@ -1005,6 +1006,7 @@ impl DoneServer {
         DoneServer {
             owner_id: owner_id.into(),
             surface: McpSurface::Coding,
+            offer_private_pi_rpc: false,
         }
     }
 
@@ -1014,7 +1016,11 @@ impl DoneServer {
     pub fn for_owner(owner_id: impl Into<String>) -> Self {
         let owner_id = owner_id.into();
         let surface = McpSurface::for_owner(&owner_id);
-        DoneServer { owner_id, surface }
+        DoneServer {
+            owner_id,
+            surface,
+            offer_private_pi_rpc: false,
+        }
     }
 
     /// The server a harness launched: the surface its owner id names, as its
@@ -1022,7 +1028,17 @@ impl DoneServer {
     pub fn launched(owner_id: impl Into<String>, declared: Option<&str>) -> Self {
         let owner_id = owner_id.into();
         let surface = McpSurface::launched(&owner_id, declared);
-        DoneServer { owner_id, surface }
+        DoneServer {
+            owner_id,
+            surface,
+            offer_private_pi_rpc: false,
+        }
+    }
+
+    #[cfg(all(target_os = "linux", feature = "testing"))]
+    pub(crate) fn with_private_pi_rpc(mut self) -> Self {
+        self.offer_private_pi_rpc = true;
+        self
     }
 
     pub fn surface(&self) -> McpSurface {
@@ -1112,7 +1128,7 @@ impl DoneServer {
 
     /// The coding agent's tools: its conversation, and the workspaces of the
     /// project its checkout belongs to.
-    fn coding_tools() -> Value {
+    fn coding_tools(&self) -> Value {
         let mut tools = vec![
             json!({
                 "name": "post_thread_message",
@@ -1161,7 +1177,7 @@ impl DoneServer {
                 }
             }),
         ];
-        tools.extend(Self::workspace_tools());
+        tools.extend(self.workspace_tools());
         tools.extend(Self::task_tools());
         Value::Array(tools)
     }
@@ -1232,9 +1248,13 @@ impl DoneServer {
     ///
     /// Built here rather than written down, so a harness added to the registry
     /// shows up in the schema without anybody remembering to copy it across.
-    fn harness_enum() -> Value {
+    fn harness_enum(&self) -> Value {
         let catalogs = crate::models::provider_catalogs();
-        let described = catalogs
+        let mut ids = catalogs
+            .iter()
+            .map(|catalog| catalog.id.wire_id())
+            .collect::<Vec<_>>();
+        let mut described = catalogs
             .iter()
             .map(|catalog| {
                 let installed = if catalog.installed {
@@ -1247,11 +1267,16 @@ impl DoneServer {
                 };
                 format!("{} — {}{installed}", catalog.id.wire_id(), catalog.label)
             })
-            .collect::<Vec<_>>()
-            .join("; ");
+            .collect::<Vec<_>>();
+        if self.offer_private_pi_rpc {
+            let id = crate::models::AgentProvider::PiRpc.wire_id();
+            ids.push(id);
+            described.push(format!("{id} — Pi"));
+        }
+        let described = described.join("; ");
         json!({
             "type": "string",
-            "enum": catalogs.iter().map(|catalog| catalog.id.wire_id()).collect::<Vec<_>>(),
+            "enum": ids,
             "description": format!("What the agent runs on. {described}. Omit to use the device's choice for this task and scope."),
         })
     }
@@ -1707,6 +1732,7 @@ impl DoneServer {
         let server = DoneServer {
             owner_id: String::new(),
             surface,
+            offer_private_pi_rpc: false,
         };
         server
             .tools()
@@ -1733,9 +1759,9 @@ impl DoneServer {
 
     fn tools_offering(&self, task_secret_attachments: bool, webhooks: bool) -> Value {
         let mut tools = match self.surface {
-            McpSurface::Coding => Self::coding_tools(),
+            McpSurface::Coding => self.coding_tools(),
             McpSurface::Router => Self::router_tools(),
-            McpSurface::Project => Self::project_tools(),
+            McpSurface::Project => self.project_tools(),
         };
         if task_secret_attachments && self.surface.supports_task_secret_attachments() {
             task_secret::extend_tools(&mut tools);
@@ -1785,7 +1811,7 @@ impl DoneServer {
     /// workspace outside that project is refused before anything runs. That is
     /// why none of these descriptions names a project — there is nothing for
     /// the caller to name.
-    fn workspace_tools() -> Vec<Value> {
+    fn workspace_tools(&self) -> Vec<Value> {
         vec![
             json!({
                 "name": "list_workspaces",
@@ -1824,7 +1850,7 @@ impl DoneServer {
                         "workspace_id": { "type": "string", "description": "From list_workspaces. A workspace outside your project is refused." },
                         "role": Self::role_enum(),
                         "capability": Self::capability_enum(),
-                        "harness": Self::harness_enum(),
+                        "harness": self.harness_enum(),
                         "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
                         "effort": Self::effort_enum(),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\". It is what you and the user will see instead of \"Agent 2\"." },
@@ -1914,7 +1940,7 @@ impl DoneServer {
                     "properties": {
                         "role": Self::role_enum(),
                         "capability": Self::capability_enum(),
-                        "harness": Self::harness_enum(),
+                        "harness": self.harness_enum(),
                         "model": { "type": "string", "description": "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role." },
                         "effort": Self::effort_enum(),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Docs writer\". It is what you and the user will see instead of \"Agent 2\"." },
@@ -1931,8 +1957,8 @@ impl DoneServer {
     /// alone: Coding agents can change their existing workspace's directories.
     /// Neither project nor environment selectors come from tool arguments;
     /// the daemon resolves both from the caller's owner binding.
-    fn project_tools() -> Value {
-        let mut tools = Self::workspace_tools();
+    fn project_tools(&self) -> Value {
+        let mut tools = self.workspace_tools();
         tools.extend([json!({
             "name": "list_project_sources",
             "description": "Read this project's current sources from configuration, including sources added since any workspace was cut. Returns project_id, environment_id and sources with id, path and scope (environment or project). Use an environment-scoped id with remove_environment_source and a project-scoped id with remove_project_source. Works when the project has no workspaces. No files are changed and no filesystem discovery runs.",
@@ -3255,6 +3281,45 @@ pub fn daemon_action_result(value: Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "linux", feature = "testing"))]
+    #[test]
+    fn private_pi_rpc_changes_only_the_agent_creation_harness_choices() {
+        let tools_list = |server: DoneServer| {
+            let reply = server
+                .handle_message(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+                .reply
+                .unwrap();
+            parse(&reply)["result"]["tools"].as_array().unwrap().clone()
+        };
+        for ordinary in [server, project] {
+            let mut expected = tools_list(ordinary());
+            for name in ["add_workspace_agent", "add_project_agent"] {
+                let tool = expected
+                    .iter_mut()
+                    .find(|tool| tool["name"] == name)
+                    .unwrap();
+                let harness = &mut tool["inputSchema"]["properties"]["harness"];
+                let choices = harness["enum"].as_array_mut().unwrap();
+                assert!(!choices.contains(&json!("pi_rpc")));
+                choices.push(json!("pi_rpc"));
+                assert!(!harness["description"].as_str().unwrap().contains("pi_rpc"));
+                let description = harness["description"].as_str().unwrap().replace(
+                    ". Omit to use the device's choice",
+                    "; pi_rpc — Pi. Omit to use the device's choice",
+                );
+                harness["description"] = json!(description);
+            }
+            assert_eq!(tools_list(ordinary().with_private_pi_rpc()), expected);
+        }
+        assert_eq!(
+            tools_list(router().with_private_pi_rpc()),
+            tools_list(router())
+        );
+        assert!(!crate::models::provider_catalogs()
+            .iter()
+            .any(|offer| offer.id == crate::models::AgentProvider::PiRpc));
+    }
 
     #[test]
     fn approval_waits_negotiate_mcp_mutations_with_the_current_daemon() {

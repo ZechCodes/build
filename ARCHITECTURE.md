@@ -7404,6 +7404,10 @@ feature, `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute
 `BUILD_TEST_PI` executable and a temporary home containing the bridge state.
 It uses the Dev channel configuration with isolated state and services. The
 production binaries cannot enable this route with environment variables.
+Only the isolated Pi session's scoped MCP server adds `pi_rpc` to the two
+agent creation schemas. A child created through those tools is a Build
+roster agent with a `created_by` link. Pi's supported RPC stream describes
+the current session and its tool calls, so it supplies no native child rows.
 
 The session adapter seeds Pi's native session header before opening a
 conversation so even an idle restart can resume it. A private identity record

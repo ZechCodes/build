@@ -139,6 +139,7 @@ const TASK_CASES = [
   { place: "with the task closed", target: "note-22" },
   { place: "with the task already on that comment", target: "note-22", opened: true },
   { place: "after scrolling away from that comment", target: "note-22", opened: true, scrolled: true },
+  { place: "with the task closed and an older comment to load", target: "note-03", older: true },
   { place: "with an older comment missing from the loaded history", target: "note-03", opened: true, older: true },
   { place: "without a comment on the alert" },
 ];
@@ -242,11 +243,15 @@ it.each(LAYOUTS.flatMap(({ layout, size }) => TASK_CASES.map((scenario) => ({ la
         expect(await page.locator(taskComment(target)).count()).toBe(0);
         expect(await page.evaluate(() => window.__taskAnchorReads)).toEqual([]);
       }
+      // A remount can land briefly, then restore focus to the author we
+      // opened the chat from and pull the task back to that other comment.
+      const samePage = opened && !older ? await page.locator("#task-pane").elementHandle() : null;
       if (layout === "phone") await link.tap();
       else await link.click();
 
       const content = target ? `${taskComment(target)}.task-comment-target .task-comment-body` : "#task-pane .task-page-title";
       await page.waitForFunction(taskContentExposed, content, { timeout: 5000 });
+      if (samePage) expect(await samePage.evaluate((pane) => pane.isConnected)).toBe(true);
       expect(await page.evaluate(() => location.hash)).toBe(destination);
       expect(await page.locator(content).innerText()).toContain(target ? commentText(target) : TASK_TITLE);
       expect(await page.evaluate(() => window.__taskAnchorReads)).toEqual(older ? [target] : []);

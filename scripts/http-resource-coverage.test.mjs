@@ -833,8 +833,8 @@ const sourceFingerprintParts = {
   // #448: only the way in from the agents overview is gone; no RPC, alias or producer edge changes.
   // #1994: a file preview closes when another chat opens; no RPC, alias or producer edge changes.
   // #2023: says which device, task or agent the open chat is, from what it already holds; no RPC, alias or producer edge changes.
-  // #790: task alert links reuse the existing page navigation handler. No RPC or producer changes.
-  "core/conversationHost.js": ["d96e88b6", "e54c2f5a", "41c932ce", "d00c2a29", "2162f1c2", "035c0613", "caba7788", "077c2fd0"],
+  // #790: reveal an open task or follow the alert link through existing navigation. No RPC or producer changes.
+  "core/conversationHost.js": ["86ea33b6", "cfa0579e", "73c8995a", "13e5d013", "945f2c3f", "01049e85", "f8fb0560", "5e21d877"],
   "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
   "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.

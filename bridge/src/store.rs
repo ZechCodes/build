@@ -660,6 +660,7 @@ impl Store {
         // startup VACUUM checkpoint above and SQLite's final close behavior.
         conn.pragma_update(None, "wal_autocheckpoint", 0)?;
         let writer = StoreWriter::new(conn);
+        writer.alerts.projects.initialize(&writer.connection())?;
         tracker::migrate_terminal_status(&writer)?;
         tracker_asks::migrate(&writer)?;
         alerts::migrate(&writer)?;

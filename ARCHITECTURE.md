@@ -2621,7 +2621,7 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   `rift.install` capability (#179); the opening lists all 184 operations.
   Clients gate on `rift.install` and keep both operations optional, because
   older bridges have neither.
-  3.56.0 adds `inbox.messageFacts` for optional sent-message timestamps,
+  3.56.0 adds `inbox.messageFacts` for optional chat-turn timestamps,
   chat completion and task comment timestamps (#1611).
   3.55.0 advertises `webhooks.v1` and the four settings verbs, now that
   verified calls reach agents (#1520); the opening lists all 182 operations.
@@ -8950,6 +8950,10 @@ support and roster together; a valid roster must name that exact owner and a
 pin present in its agents. Without cached support it paints only the legacy
 pin. Current greetings additionally gate worker creation and new-worker task
 assignment, including a retained picker caller after a capability downgrade.
+A board read can supply a full digest for the pin alone. In that case
+`scopedDeviceRuntime.js` clears any obsolete message date omitted from
+the pin's digest and preserves workers absent from the board row. Partial
+activity updates leave missing message dates alone.
 
 An agent conversation uses the topic as its title, with the agent icon and
 name below it. The rail shows “Starting” while an agent sets its topic.

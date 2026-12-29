@@ -288,10 +288,10 @@ it("keeps the widest badge and scrolling page tabs clear of the toolbar from a 7
   }, { width: 1440, height: 740 });
 });
 
-it("keeps a selected project page in view on count changes and still lets the reader scroll back to Tasks", async () => {
+it.each([[760, "Schedule"], [800, "Calendar"]])("keeps the selected page visible at %ipx and lets the reader scroll back to Tasks", async (width, active) => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await mountHeader(page, basePath, { kind: "project", pages: ["Assets", "Calendar", "Notes", "Schedule"], active: "page:Schedule" });
+    await mountHeader(page, basePath, { kind: "project", pages: ["Assets", "Calendar", "Notes", "Schedule"], active: "page:" + active });
     const strip = page.locator(".dirtabs");
     const clipped = (count) => strip.evaluate(async (row, unread) => {
       window.__layoutModules.directoryRail.paintFaceCount(row.querySelector("[data-tab=tasks]"), unread, { asks: 1, updates: 0 });
@@ -302,7 +302,7 @@ it("keeps a selected project page in view on count changes and still lets the re
     await strip.evaluate(row => { row.scrollLeft = 0; });
     await clipped(1);
     expect(await strip.evaluate(row => row.scrollLeft)).toBe(0);
-  }, { width: 780, height: 740 });
+  }, { width: width + 20, height: 740 });
 });
 
 // 1024 shows words, 600 icons alone, 390 the trigger and, opened, its menu.

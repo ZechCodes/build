@@ -570,7 +570,9 @@
   .dirtabs > .dirtab { padding-inline:7px; }
   .dirtab[data-tab="tasks"] { gap:0; }
   .dirtab[data-tab="tasks"] .dirtab-label { margin-inline-start:6px; }
-  .dirtab-count { --pill-gap:6px; margin-inline-start:var(--pill-gap); }
+  /* The pill owns all motion, including an immediate change of alert colour
+     under reduced motion. Don't start the global .01ms transition as well. */
+  .dirtab-count { --pill-gap:6px; margin-inline-start:var(--pill-gap); transition:none; }
 }
 @container view-head (max-width:759.98px) {
   .dirtab { padding:0; }

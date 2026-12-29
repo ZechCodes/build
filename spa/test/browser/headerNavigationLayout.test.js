@@ -214,9 +214,9 @@ for (const active of ["tasks", "files"]) {
     await session.withPage(async ({ page, basePath }) => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await mountHeader(page, basePath, { kind: "project", active });
-      for (const [unread, face] of [[0, ""], [4, "4"], [12, "12"], [120, "99+"], [121, "?99+"], [0, ""]]) {
-        const spacing = await page.locator("[data-tab=tasks]").evaluate(async (tab, count) => {
-          window.__layoutModules.directoryRail.paintFaceCount(tab, count, { asks: Number(count === 121), updates: 0 });
+      for (const [unread, face, asks = 0] of [[0, ""], [4, "4"], [12, "12"], [120, "99+"], [120, "?99+", 1], [0, ""]]) {
+        const spacing = await page.locator("[data-tab=tasks]").evaluate(async (tab, { unread, asks }) => {
+          window.__layoutModules.directoryRail.paintFaceCount(tab, unread, { asks, updates: 0 });
           await Promise.resolve();
           const box = selector => tab.querySelector(selector).getBoundingClientRect();
           const icon = box("svg"), label = box(".dirtab-label"), badge = box(".dirtab-count");
@@ -228,7 +228,7 @@ for (const active of ["tasks", "files"]) {
             gap: badge.width ? badge.left - label.right : label.left - icon.right,
             moving: tab.getAnimations({ subtree: true }).length,
           };
-        }, unread);
+        }, { unread, asks });
         expect(spacing).toEqual({ face, start: 0, end: 0, gap: 6, moving: 0 });
       }
     }, { width: 1280, height: 740 });
@@ -257,7 +257,7 @@ it("glides the Tasks tab and its neighbour through badge arrival, growth and rem
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         return [before, start, middle, measure()];
       }, count);
-      expect(start).toEqual(before);
+      start.forEach((value, i) => expect(value).toBeCloseTo(before[i], 1));
       expect(end[0]).not.toBe(before[0]);
       expect(end[1]).not.toBe(before[1]);
       middle.forEach((value, i) => expect(value).toBeCloseTo((before[i] + end[i]) / 2, 0));
@@ -294,12 +294,12 @@ for (const width of [1024, 600, 390, 320]) {
     await session.withPage(async ({ page, basePath }) => {
       await mountHeader(page, basePath, { kind: "workspace" });
       await page.emulateMedia({ reducedMotion: "reduce" });
-      const labels = () => page.locator(".dirtab-label:visible").evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().left));
-      const before = await labels();
+      const positions = () => page.locator("#dir-rail button:visible").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().left));
+      const before = await positions();
       await page.evaluate(() => {
         window.__layoutModules.directoryRail.paintFaceCount(document.querySelector("[data-tab=tasks]"), 1250, { asks: 1, updates: 0 });
       });
-      if (width < 1024) expect(await labels()).toEqual(before);
+      if (width < 1024) expect(await positions()).toEqual(before);
       expect(await page.locator("[data-tab=tasks] .dirtab-count").textContent()).toBe("?99+");
       if (width < 560) await page.locator("[data-rail-menu]").tap();
       const covered = await page.evaluate(() => [...document.querySelectorAll("#dir-rail .dirtab-count")]

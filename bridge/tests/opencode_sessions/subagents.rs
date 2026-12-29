@@ -180,7 +180,7 @@ pub(super) fn restart_fixture(root: std::path::PathBuf, binary: std::path::PathB
         })
     });
     let reopened = required_digest(&bridge, &workspace, &agent, |digest| {
-        has_state(digest, title, "queued") && digest["turn_open"] == false
+        child(digest, title)["id"] == held_id && digest["turn_open"] == false
     });
     assert_eq!(reopened["surface_activity"]["agents_running"], 0);
     assert_eq!(
@@ -188,6 +188,7 @@ pub(super) fn restart_fixture(root: std::path::PathBuf, binary: std::path::PathB
         0
     );
     assert_eq!(child(&reopened, title)["id"], held_id);
+    assert_eq!(child(&reopened, title)["state"], "failed");
     assert!(child(&reopened, title)["duration_ms"].is_null());
     assert_eq!(
         children(&reopened)

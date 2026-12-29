@@ -56,8 +56,27 @@ impl ChildSessions {
         {
             return Ok(None);
         }
+        // A failed scan should be retried even when the active set is unchanged.
+        self.last_read = None;
         let sessions = read_worktree(client, root, &active).await?;
         let descendants = descendants(root, client.directory(), sessions);
+        let needs_confirmation = descendants.iter().any(|session| {
+            session.time.busy.is_some()
+                && session.outcome.is_none()
+                && !active.contains(&session.id)
+        });
+        let stable = if needs_confirmation {
+            let mut latest = client.active_sessions().await?;
+            latest.remove(root);
+            let stable = active == latest;
+            // A child may finish after its page was read. Keep positive
+            // observations from either sample until the next scan can read
+            // the updated outcome.
+            active.extend(latest);
+            stable
+        } else {
+            true
+        };
         self.running = descendants
             .iter()
             .filter(|session| active.contains(&session.id))
@@ -68,7 +87,7 @@ impl ChildSessions {
             .filter_map(|session| Some((session.id.clone(), session.parent_id.clone()?)))
             .collect();
         self.last_active = active;
-        self.last_read = Some(Instant::now());
+        self.last_read = stable.then(Instant::now);
         Ok(Some(surfaces(descendants, &self.last_active)))
     }
 
@@ -218,6 +237,7 @@ fn surface(session: Session, running: bool) -> SurfaceAgent {
         (true, _) => "running",
         (false, Some("succeeded")) => "done",
         (false, Some("failed" | "interrupted")) => "failed",
+        (false, None) if session.time.busy.is_some() => "failed",
         (false, _) => "queued",
     };
     let started_at = session.time.busy.or(session.time.created);
@@ -244,4 +264,221 @@ fn bounded_text(value: Option<String>) -> Option<String> {
     bounded_optional(value, PROVIDER_TOKEN_LIMIT)
         .0
         .filter(|text| !text.trim().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::State;
+    use axum::http::{StatusCode, Uri};
+    use axum::{Json, Router};
+    use serde_json::{json, Value};
+    use std::net::SocketAddr;
+    use std::sync::{Arc, Mutex};
+
+    const ROOT: &str = "ses_root";
+    const DIRECTORY: &str = "/fixture";
+    const ACTIVE_PATH: &str = "/api/session/active";
+    const SESSIONS_PATH: &str = "/api/session";
+
+    fn session(id: &str, busy: Option<u64>, idle: Option<u64>, outcome: Option<&str>) -> Value {
+        json!({
+            "id": id,
+            "parentID": ROOT,
+            "location": {"directory": DIRECTORY},
+            "time": {"created": 100, "busy": busy, "idle": idle},
+            "outcome": outcome,
+        })
+    }
+
+    #[test]
+    fn never_started_child_stays_queued_and_started_child_enters_failed_history() {
+        let cases = [
+            (false, None, None, None, "queued", None),
+            (false, Some(200), None, None, "failed", None),
+            (true, Some(200), None, None, "running", None),
+            (
+                true,
+                Some(200),
+                Some(300),
+                Some("succeeded"),
+                "running",
+                None,
+            ),
+            (
+                false,
+                Some(200),
+                Some(300),
+                Some("succeeded"),
+                "done",
+                Some(100),
+            ),
+            (
+                false,
+                Some(200),
+                Some(300),
+                Some("failed"),
+                "failed",
+                Some(100),
+            ),
+            (
+                false,
+                Some(200),
+                Some(300),
+                Some("interrupted"),
+                "failed",
+                Some(100),
+            ),
+        ];
+        for (running, busy, idle, outcome, expected, duration) in cases {
+            let session =
+                serde_json::from_value(session("ses_child", busy, idle, outcome)).unwrap();
+            let row = surface(session, running);
+            assert_eq!(row.state.as_deref(), Some(expected), "{busy:?} {outcome:?}");
+            assert_eq!(row.duration_ms, duration);
+            assert_eq!(row.is_finished(), matches!(expected, "done" | "failed"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_active_sample_confirms_all_ambiguous_children_without_losing_a_completion() {
+        let first = session("ses_first", Some(200), None, None);
+        let second = session("ses_second", Some(200), None, None);
+        let finishing = session("ses_finishing", Some(200), None, None);
+        let finished = session("ses_finishing", Some(200), Some(350), Some("succeeded"));
+        let latest = active(&["ses_first", "ses_second"]);
+        let (client, replies) = client(vec![
+            ok(ACTIVE_PATH, active(&["ses_finishing"])),
+            ok(
+                SESSIONS_PATH,
+                json!({"data": [first.clone(), finishing], "cursor": {"next": "second-page"}}),
+            ),
+            ok(SESSIONS_PATH, page(vec![second.clone()])),
+            ok(ACTIVE_PATH, latest.clone()),
+            ok(ACTIVE_PATH, latest),
+            ok(SESSIONS_PATH, page(vec![first, second, finished])),
+        ])
+        .await;
+        let mut children = ChildSessions::default();
+        let observed = children
+            .refresh(&client, ROOT, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_states(
+            &observed,
+            &[
+                ("ses_finishing", "running"),
+                ("ses_first", "running"),
+                ("ses_second", "running"),
+            ],
+        );
+
+        let observed = children
+            .refresh(&client, ROOT, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_states(
+            &observed,
+            &[
+                ("ses_finishing", "done"),
+                ("ses_first", "running"),
+                ("ses_second", "running"),
+            ],
+        );
+        assert!(replies.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn failed_active_confirmation_keeps_the_previous_snapshot_and_retries() {
+        let active = active(&["ses_live"]);
+        let live = session("ses_live", Some(200), None, None);
+        let cutoff = session("ses_cutoff", Some(250), None, None);
+        let with_cutoff = page(vec![live.clone(), cutoff]);
+        let (client, replies) = client(vec![
+            ok(ACTIVE_PATH, active.clone()),
+            ok(SESSIONS_PATH, page(vec![live])),
+            ok(ACTIVE_PATH, active.clone()),
+            ok(SESSIONS_PATH, with_cutoff.clone()),
+            (ACTIVE_PATH, StatusCode::SERVICE_UNAVAILABLE, json!(null)),
+            ok(ACTIVE_PATH, active.clone()),
+            ok(SESSIONS_PATH, with_cutoff),
+            ok(ACTIVE_PATH, active),
+        ])
+        .await;
+        let mut children = ChildSessions::default();
+        let observed = children
+            .refresh(&client, ROOT, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_states(&observed, &[("ses_live", "running")]);
+        assert!(children.refresh(&client, ROOT, true).await.is_err());
+        assert_eq!(children.running(), ["ses_live"]);
+        assert!(!children.parents.contains_key("ses_cutoff"));
+
+        let observed = children
+            .refresh(&client, ROOT, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_states(
+            &observed,
+            &[("ses_cutoff", "failed"), ("ses_live", "running")],
+        );
+        assert!(replies.lock().unwrap().is_empty());
+    }
+
+    fn assert_states(rows: &[SurfaceAgent], expected: &[(&str, &str)]) {
+        let mut actual = rows
+            .iter()
+            .map(|row| (row.id.as_str(), row.state.as_deref().unwrap()))
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+
+    fn active(ids: &[&str]) -> Value {
+        let data: serde_json::Map<String, Value> = ids
+            .iter()
+            .map(|id| ((*id).to_owned(), json!({"type": "running"})))
+            .collect();
+        json!({"data": data})
+    }
+
+    fn page(rows: Vec<Value>) -> Value {
+        json!({"data": rows})
+    }
+
+    type Reply = (&'static str, StatusCode, Value);
+    type Replies = Arc<Mutex<VecDeque<Reply>>>;
+
+    fn ok(path: &'static str, data: Value) -> Reply {
+        (path, StatusCode::OK, data)
+    }
+
+    async fn client(responses: Vec<Reply>) -> (Client, Replies) {
+        let replies = Arc::new(Mutex::new(VecDeque::from(responses)));
+        let app = Router::new().fallback(respond).with_state(replies.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let SocketAddr::V4(address) = listener.local_addr().unwrap() else {
+            unreachable!()
+        };
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (
+            Client::new(address, DIRECTORY.into(), "fixture").unwrap(),
+            replies,
+        )
+    }
+
+    async fn respond(State(replies): State<Replies>, uri: Uri) -> (StatusCode, Json<Value>) {
+        let (path, status, body) = replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected request");
+        assert_eq!(uri.path(), path);
+        (status, Json(body))
+    }
 }

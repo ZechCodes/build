@@ -7360,11 +7360,14 @@ to Build's ordinary checkout Changes surface. Native child activity is
 reconciled from the paginated worktree session list and the current active
 sessions. Only a same-directory descendant of the verified Build session
 can appear in the panel or be interrupted by its Stop action. A running
-child keeps the agent working with its own turn closed. After a restart,
-an inactive child without a terminal outcome stays queued. Ordinary
-permission requests follow the transport's one-time policy, and only the
-parent gets Build's MCP capability. The adapter cancels unsupported forms
-and reports the stopped turn. Provider error text stays private to OpenCode. Build
+native child keeps the agent working with its own turn closed. Children
+created through Build keep their own roster rows. After a restart, a child
+with a recorded start and no terminal outcome enters failed history once a
+fresh active read confirms it is idle. A child that never started stays
+queued, and an absent end time leaves duration unset. Ordinary permission
+requests follow the transport's one-time policy, and only the parent gets
+Build's MCP capability. The adapter cancels unsupported forms and reports
+the stopped turn. Provider error text stays private to OpenCode. Build
 reports typed authentication and limit failures and uses structured reset
 times when present.
 

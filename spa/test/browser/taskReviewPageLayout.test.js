@@ -328,6 +328,16 @@ for (const width of [320, 390, 768, 1024, 1440]) {
       const before = await comment.boundingBox();
       await pressTab("changes");
       await page.waitForSelector("tr[data-new-line]");
+      const gaps = await page.locator(".review-tools select").evaluateAll(selects => selects.map(select => {
+        const style = getComputedStyle(select);
+        const canvas = document.createElement("canvas").getContext("2d");
+        canvas.font = style.font;
+        const label = select.selectedOptions[0].firstChild.textContent;
+        // The standard picker chevron starts 22px from the inside right edge.
+        return select.clientWidth - parseFloat(style.paddingLeft) - canvas.measureText(label).width - 22;
+      }));
+      expect(gaps).toHaveLength(2);
+      expect(Math.min(...gaps), "Space between the selected text and its chevron").toBeGreaterThanOrEqual(8);
       await page.locator(".task-review-file").evaluate(file => {
         const pane = file.closest("#task-pane");
         pane.scrollTop = pane.scrollHeight;

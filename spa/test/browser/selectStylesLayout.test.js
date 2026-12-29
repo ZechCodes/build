@@ -86,7 +86,9 @@ async function assertClosedSelects(page, surface) {
 }
 
 async function assertOpenPicker(page, surface) {
-  const control = page.locator("select:not(:disabled):visible").first();
+  const control = surface === "review comparison"
+    ? page.getByRole("combobox", { name: "Compare changes" })
+    : page.locator("select:not(:disabled):visible").first();
   if (await control.count() === 0) throw new Error(`${surface} has no usable select`);
   const optionsBefore = await control.locator("option").evaluateAll((options) => options.map((option) => ({ text: option.textContent, value: option.value, disabled: option.disabled })));
   const valueBefore = await control.inputValue();

@@ -15,7 +15,7 @@ export const REVIEW_TASK_FRAME = `
   <header class="task-review-header">
     <div data-review-head></div>
     <details class="task-review-more" data-review-more hidden>
-      <summary class="btn">Details ${ICON_CHEVRON_DOWN}</summary>
+      <summary class="btn"><span data-review-menu-label>Review actions</span> ${ICON_CHEVRON_DOWN}</summary>
       <div class="task-review-more-body"><div data-review-fold></div><div data-review-controls></div></div>
     </details>
     <div data-review-legacy-notice></div><div data-review-delivery-host></div>
@@ -110,7 +110,7 @@ function comparisonHtml({ selection, baseline, support }) {
   const commit = selection.mode === "commit" ? `<option value="commit" selected>Commit ${esc(selection.commit.slice(0, 7))}</option>` : "";
   const since = support.since && baseline ? `<option value="since"${selection.mode === "since" ? " selected" : ""}>Since my last review</option>` : "";
   const file = selection.view === "files";
-  return `<select class="snug" aria-label="Compare changes">
+  return `<select aria-label="Compare changes">
     <option value="all">All changes</option>${since}${commit}
     <option value="files"${file ? " selected" : ""}>Browse files</option>
   </select>`;
@@ -132,7 +132,10 @@ export function mountReviewLayout(host, { choose, setHtml }) {
   const measure = () => {
     pane.style.setProperty("--task-page-head-height", `${tabs.offsetHeight}px`);
     const parent = page.clientWidth < 800 ? fold : host;
-    if (sidebar.parentElement !== parent) parent.append(sidebar);
+    if (sidebar.parentElement !== parent) {
+      parent.append(sidebar);
+      get("menu-label").textContent = parent === fold ? "Details" : "Review actions";
+    }
   };
   const observer = window.ResizeObserver && new ResizeObserver(measure);
   observer?.observe(page);

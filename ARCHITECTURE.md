@@ -6008,10 +6008,11 @@ styles through static imports. The title and number stay in the task header.
 `taskReviewLayout.js` adds the state, author, copyable branch names and a sticky
 row of counted tabs. Its measured height sets the offset for sticky comment
 headers. The review sidebar shows the reviewer, verdict, parent task, revision
-and workspace. Below 800px of available width it moves into Details alongside
-the review actions. Details appears once the review is cached. If the first
-read fails, `coldReviewRead.js` retries a bounded number of times. Newly cached
-device capabilities restart that read, replacing any retry already running.
+and workspace. The header shows Review actions once the review is cached.
+Below 800px of available width the menu becomes Details and includes the
+sidebar content. If the first read fails, `coldReviewRead.js` retries a bounded
+number of times. Newly cached device capabilities restart that read, replacing
+any retry already running.
 
 Conversation opens first unless the URL selects another view. The task body
 forms the opening post. The task timeline keeps its own comment cards, replies,
@@ -6209,7 +6210,8 @@ A newer revision leaves the reading place and drafts pinned; View what changed
 selects the latest revision and Since my last review from the user’s latest retained
 verdict, falling back to All changes without a baseline or since capability.
 The banner adds a commit count when a matching cached observation supplies it.
-Manual merge sits in the decision box. Lifecycle and reclaim actions live in Details.
+Manual merge sits in the decision box. Lifecycle and reclaim actions live in
+Review actions (Details on narrow screens).
 
 **Workspace creation (#971).** The Changes header, workspace menu and toolbar
 all offer Request review and open the same form. It retains title, description,
@@ -6220,7 +6222,7 @@ an eligible task linked to the workspace. Its independent
 `tasks.review.pullRequests` show “Update the bridge to request reviews”.
 Published reviews offer View review. Task-side snapshot creation/update and the
 workspace snapshot dialog are removed. Legacy reviews retain read-only saved
-diffs and files and the explicit Close legacy review action under Details.
+diffs and files. The review menu offers Close legacy review.
 
 `tasks.review.open` and MCP `open_review` accept optional `for_task_id`, naming
 a same-project, open work task, including one with a legacy snapshot review.
@@ -6615,7 +6617,7 @@ Finish/deletion remain separate; removing a workspace retains review metadata.
 The legacy review template shows “Legacy review (read-only)” without a verdict
 bar, Merge & Push panel or Mark complete form. “Request a review from @workspace”
 opens the workspace review form with this legacy task selected as `for_task_id`.
-Details offers the explicit Close legacy review action through the retained RPC.
+Close legacy review uses the retained RPC.
 Anchored/inline review comments, the pending tray and verdicts are read-only; the
 ordinary task timeline's plain comment composer remains available.
 MCP agents create reviews with `open_review` and retain the shared reading tools;

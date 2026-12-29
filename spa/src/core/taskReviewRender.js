@@ -44,7 +44,7 @@ const revisionTime = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
-export const snapshotPickerHtml = (review, snapshot, compact = false) => `<label><span class="sr-only">Revision</span><select class="snug" data-review-snapshot aria-label="Revision"><button type="button"><selectedcontent></selectedcontent></button>${review.snapshots.map((row) =>
+export const snapshotPickerHtml = (review, snapshot, compact = false) => `<label><span class="sr-only">Revision</span><select data-review-snapshot aria-label="Revision"><button type="button"><selectedcontent></selectedcontent></button>${review.snapshots.map((row) =>
   `<option value="${esc(row.id)}"${row.id === snapshot.id ? " selected" : ""}>Revision ${row.number}${compact ? "" : " of " + review.snapshots.at(-1).number}<span> · ${esc(revisionTime(row.created_at))}</span></option>`).join("")}</select></label>`;
 const shortBranch = (ref = "") => ref.replace(/^refs\/heads\//, "");
 

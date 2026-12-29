@@ -30,6 +30,7 @@ export const SELECT_SOURCES = {
   "core/secretExpiry.js": "secret composer",
   "core/secretEditDialog.js": "secret edit",
   "core/secretInventoryRender.js": "project secret inventory",
+  "core/taskReviewLayout.js": "review comparison",
   "core/taskReviewMerge.js": "PR merge",
   "core/taskReviewRender.js": "task review",
   "core/taskWaitingOnRender.js": "task controls / Waiting on prerequisite",
@@ -61,6 +62,7 @@ export const SELECT_SURFACES = [
   { name: "new project", selectors: ["#nrdevice"] },
   { name: "Request review", selectors: ["#review-create-assignee", "[data-review-for-task]"] },
   { name: "task review", selectors: ["[data-review-snapshot]"] },
+  { name: "review comparison", selectors: ["[data-review-snapshot]", 'select[aria-label="Compare changes"]'] },
   { name: "PR merge", selectors: ["[data-pr-merge-remote]"] },
   { name: "new conversation", selectors: ["[data-new-agent-role]"] },
   { name: "clear conversation", selectors: ["[data-clear-detail]", "[data-clear-compact]"] },
@@ -270,11 +272,15 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
     const entry = m.reviewEntry.mountWorkspaceReviewEntry(root, { ...scope, workspaceId: "workspace-1", callRpc });
     disposers.push(entry.dispose);
   }
-  if (name === "task review") {
+  if (name === "task review" || name === "review comparison") {
     savedReview.destinations = [{ snapshot_id: savedReview.snapshots[0].id, directory_id: "dir-api", source_path: "/code/Build", branches: ["main", "release"], remotes: [{ name: "origin", branches: ["main"] }, { name: "backup", branches: ["main"] }], live_head: "3".repeat(40) }];
     savedReview.actions = [];
     await m.reviewCache.writeReviewRecord(scope, savedReview, 1);
-    const review = m.review.mountTaskReviewPage(root, { ...scope, callRpc, workspaces: () => [{ id: "workspace-1", name: "Select styling" }], task: () => ({ id: "task-1" }) });
+    const dedicated = name === "review comparison";
+    const review = m.review.mountTaskReviewPage(dedicated ? root.querySelector("[data-task-review]") : root, {
+      ...scope, callRpc, taskHeaderOutside: dedicated, reviewRoute: { revision: 1, mode: "all" },
+      workspaces: () => [{ id: "workspace-1", name: "Select styling" }], task: () => ({ id: "task-1" }),
+    });
     disposers.push(review.dispose);
   }
   if (name === "PR merge") {
@@ -328,6 +334,17 @@ async function mountProjectTerminalSelect(page, basePath, theme, preserveDocumen
   await settled(page);
 }
 
+function selectShell(name) {
+  // Give the size-contained task pane the same flexible body row as the app.
+  if (name === "review comparison") return `<div id="shell"><div id="view"><div id="view-head"></div>
+    <div id="view-body"><main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-pane" class="task-surface">
+      <div class="task-page review-task-template"><section data-task-review></section><div data-review-decision></div></div>
+    </div></div></main></div></div></div>`;
+  return name === "PR merge"
+    ? '<div id="shell"><div id="view"><div id="view-body"><main id="root" class="surface"><div id="tabbody"></div></main></div></div></div>'
+    : '<div id="shell"><div id="view"><div id="view-body"><main id="root" class="surface"></main></div></div></div><div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>';
+}
+
 export async function mountSelectSurface(page, basePath, name, theme, { preserveDocument = false } = {}) {
   if (name === "project Terminal") return mountProjectTerminalSelect(page, basePath, theme, preserveDocument);
   page.setDefaultTimeout(5000);
@@ -358,10 +375,9 @@ export async function mountSelectSurface(page, basePath, name, theme, { preserve
     await settled(page);
     return;
   }
-  const markup = name === "PR merge"
-    ? '<div id="shell"><div id="view"><div id="view-body"><main id="root" class="surface"><div id="tabbody"></div></main></div></div></div>'
-    : '<div id="shell"><div id="view"><div id="view-body"><main id="root" class="surface"></main></div></div></div><div id="scrim" class="scrim"><div id="sheet" class="sheet"></div></div>';
-  await mountLayout(page, markup, { basePath, preserveDocument, styles: '#root{padding:16px;overflow:auto} #view{min-width:0}' });
+  const markup = selectShell(name);
+  const styles = name === "review comparison" ? "" : "#root{padding:16px;overflow:auto} #view{min-width:0}";
+  await mountLayout(page, markup, { basePath, preserveDocument, styles });
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [device] } }));
   await page.route("**/app/downloads", (route) => route.fulfill({ status: 503, json: { detail: "Fixture downloads unavailable" } }));
   await loadSurfaceModules(page, basePath);

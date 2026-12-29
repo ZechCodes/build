@@ -16,7 +16,9 @@ async function openMoreMenu(page, basePath) {
     bindings: mergeableBindings,
   });
   page.setDefaultTimeout(5_000);
-  await page.locator("[data-review-more] > summary").click();
+  const menu = page.locator("[data-review-more] > summary");
+  expect(await menu.innerText()).toBe(page.viewportSize().width === 1440 ? "Review actions" : "Details");
+  await menu.click();
   await page.locator("[data-review-close-sheet]").waitFor();
   expect(await page.locator("[data-review-more] [data-pr-merge-sheet]").count()).toBe(0);
   expect(await page.locator("[data-review-decision] [data-pr-merge-sheet]").count()).toBe(1);
@@ -90,7 +92,7 @@ for (const width of [320, 390, 440]) {
   }, 60_000);
 }
 
-it("keeps the desktop Details menu at its full width under its button", async () => {
+it("keeps the desktop Review actions menu at its full width under its button", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openMoreMenu(page, basePath);
     await captureLayout(page, "review-more-menu-1440.png");

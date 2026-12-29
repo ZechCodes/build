@@ -36,7 +36,8 @@ RUNS = 8            # Replies to one request, each after the results of the last
 LOOKUP = 15.0       # Longest wait for something that is looked up.
 CHANGE = 300.0      # Longest wait for a change, which the user may have to approve.
 TRIES = 3           # For a lookup that an older bridge drops when the user talks over a reply.
-SHORTLY = .7        # When one of several changes is done, the others have this long to be told together with it.
+SHORTLY = .7        # When everything was looked up, a change from the same reply has this long to be told together with it.
+TOGETHER = 4.0      # When one of several changes is done, the next one has this long. The user may be approving them one by one.
 QUESTION = 20.0     # Seconds for which a "mm-hm" may answer what was asked.
 WORDS_COME = 1.5    # When sound isn't followed by words within this time, it is noise.
 AGENTS_COME = .5    # Longest wait for the names of the user's agents, the first time.
@@ -428,7 +429,7 @@ class PlainMode(CarryOn):
             return self.begin_for_app(MISSED + (f"They said: {missed}" if missed else "[Nothing else was heard.]"))
         if self.current and self.current.working: return
         if self.updates: self.begin_for_app(self.memory.profile.note("update", update=self.updates.pop(0)))
-        elif any(call.done and call.wanted for call in self.memory.pending()): self.begin_for_app(None)
+        elif self.has_news(): self.begin_for_app(None)
 
     def interrupt(self, by_app=False, noise=False):
         """Stops talking. What was heard of it stays in the memory."""
@@ -570,11 +571,24 @@ class PlainMode(CarryOn):
         """Until every lookup is done, or a change if that is all there is."""
         while running := [call for call in self.waiting_for(r) if not call.done]:
             lookups = [call.task for call in running if not call.change]
-            r.only_waits, tasks = not lookups, lookups or [call.task for call in running]
-            if not lookups and len(running) < len(self.waiting_for(r)):
-                await asyncio.wait(tasks, timeout=SHORTLY)
-                return
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            r.only_waits, patience = not lookups, None if lookups else self.patience(self.waiting_for(r))
+            if patience == 0: return
+            await asyncio.wait(lookups or [call.task for call in running], timeout=patience, return_when=asyncio.FIRST_COMPLETED)
+
+    @staticmethod
+    def patience(calls):
+        """How many more seconds the results so far may wait for the next one, so that they are told together. None: there are none yet."""
+        done = [call for call in calls if call.done]
+        if not done: return None
+        if len(done) == len(calls): return 0
+        latest = max(call.done_at for call in done)
+        return max(0, latest + (TOGETHER if all(call.change for call in done) else SHORTLY) - time.monotonic())
+
+    def has_news(self):
+        """Has a result come that the user hasn't been told, and none that belongs to it is about to?"""
+        pending = self.memory.pending()
+        replies = [call.message for call in pending if call.done and call.wanted]
+        return bool(replies) and not self.patience([call for call in pending if any(call.message is reply for reply in replies)])
 
     # Dory
     async def write(self, r):
@@ -644,7 +658,8 @@ class PlainMode(CarryOn):
     async def say_aside(self, r, more):
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
         begun, text = time.monotonic(), ""
-        told = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)), more=more)}
+        calls = " and ".join(call.line for call in self.waiting_for(r) if not call.done) or "your answer"
+        told = {"role": "user", "content": self.memory.profile.note("working", seconds=max(2, round(begun - r.spoken_at)), calls=calls, more=more)}
         async for kind, what in self.helpers.write([*self.memory.to_send_before(self.writing and self.writing.message), told], ASIDE, 30, grammar=ONE_SENTENCE):
             if self.voice.busy: break
             if kind == "text": text += what
@@ -660,7 +675,7 @@ class PlainMode(CarryOn):
         """Begins what Dory wrote."""
         name, tool, arguments = parse(line)
         call = Call(name, tool, arguments, r, reply.message)
-        call.line = line
+        call.line, call.done_at = line, time.monotonic()
         self.memory.calls.append(call)
         reply.lines.append(line)
         if arguments is None: call.instead = refusal(line)
@@ -676,7 +691,8 @@ class PlainMode(CarryOn):
         begun, side = time.monotonic(), self.side.with_use(functools.partial(self.use, call))
         result = await side.do(call.name, call.arguments)
         if unknown(result): result = {**result, "choices": self.closest(call, result.get("choices") or [])}
-        self.note("tool", tool=call.name, seconds=time.monotonic() - begun, outcome=str(result.get("error", "ok")))
+        call.done_at = time.monotonic()
+        self.note("tool", tool=call.name, seconds=call.done_at - begun, outcome=str(result.get("error", "ok")))
         call.outcome, told = result, in_words(result)
         self.words("result", tool=call.name, line=call.line, result=told)
         return told

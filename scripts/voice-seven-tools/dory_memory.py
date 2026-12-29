@@ -19,6 +19,7 @@ class Call:
         self.sent_as, self.withdrawn = None, False   # The tool of Build that made the change, and whether it was taken off the screen.
         self.outcome, self.task, self.instead = None, None, None  # `instead`: the result of a call that was given up.
         self.line = ""                            # What the memory says was called.
+        self.done_at = 0                          # When its result came.
         self.whole = False                        # The user wants all of this list, not only the first few.
         self.passed = False                       # It fitted several things, and the user has gone on to something else since.
         self.started, self.told = None, None      # Where the memory says that the call has begun, and what came of it.
@@ -80,7 +81,7 @@ class Memory:
             if call.done:
                 moved_on = "" if call.wanted else self.profile.added("moved-on")
                 call.told = self.add("user", f"[Result of {call.called}: {call.result}{moved_on}]")
-            elif speaking and not call.started: call.started = self.add("user", self.profile.note("started", called=call.called))
+            elif speaking and not call.started: call.started = self.add("user", self.profile.note("started", called=call.called, line=call.line))
         return ended
 
     def pending(self): return [call for call in self.calls if not call.told]

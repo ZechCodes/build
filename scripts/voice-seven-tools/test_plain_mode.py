@@ -1,5 +1,5 @@
 """The plain mode: `python -m unittest test_plain_mode`. Sound, turns and calls; what Dory says and calls is up to Dory."""
-import asyncio, unittest
+import asyncio, unittest, unittest.mock
 
 import plain_mode as M
 import stand_ins
@@ -283,6 +283,48 @@ class Late(Talk):
         self.replies |= {"Tell": 'send("Pip", "Stop.")', "not_known": "I don't know if it was sent.", "may have been": "I don't know if it was sent."}
         await self.ask("Tell Pip to stop.")
         self.assertEqual(self.helpers.spoken, ["I don't know if it was sent."])
+
+    async def confirm(self): await self.answer(next(iter(self.pending)), SENT)
+
+    async def send_three(self):
+        self.answers["send_instruction"] = None
+        self.replies |= {"Tell": 'send("Paper Mill", "Commit.")\nsend("Mossy Lane", "Commit.")\nsend("Pip", "Commit.")', "Result of send": "I've told them."}
+        await self.hear("Tell paper mill mossy lane and pip to commit.", True)
+        await self.until(lambda: len(self.sent()) == 3)
+
+    async def test_changes_that_are_confirmed_one_after_the_other_are_told_together(self):
+        await self.send_three()
+        for _ in range(3):
+            await asyncio.sleep(1.2)
+            await self.confirm()
+        await self.until(lambda: self.count("answered"))
+        self.assertEqual(self.helpers.spoken.count("I've told them."), 1)
+
+    async def test_they_are_told_together_after_the_user_said_something_else_too(self):
+        await self.send_three()
+        self.replies["projects"] = "Four."
+        await self.hear("How many projects are there?", True)
+        await self.until(lambda: "Four." in self.helpers.spoken)
+        for _ in range(3):
+            await asyncio.sleep(1.2)
+            await self.confirm()
+        await self.until(lambda: "I've told them." in self.helpers.spoken)
+        await asyncio.sleep(1)
+        self.assertEqual(self.helpers.spoken.count("I've told them."), 1)
+
+    async def test_one_that_waits_for_approval_does_not_hold_back_the_others(self):
+        with unittest.mock.patch.object(M, "TOGETHER", 1):
+            await self.send_three()
+            self.replies["has started"] = "I've told them."
+            await self.confirm()
+            await self.until(lambda: "I've told them." in self.helpers.spoken)
+        self.assertEqual(len(self.pending), 2)
+
+    async def test_what_it_says_it_is_doing_comes_with_what_is_running(self):
+        self.takes = 1.5
+        self.replies |= {"Pip": 'read("Pip", "messages")', "Result of read": "It's done."}
+        await self.ask("What did Pip say?")
+        self.assertIn('read("Pip", "messages")', self.helpers.asides[0][0][-1]["content"])
 
 
 if __name__ == "__main__": unittest.main()

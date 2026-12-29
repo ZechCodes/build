@@ -18,8 +18,12 @@
     "capabilities": ["voice.debug.v1"],
     "scope": "verified voice transport with local log storage"
   },
+  "project_worker_surfaces": {
+    "since": "3.87.0",
+    "capabilities": ["agents.projectWorkerSurfaces"]
+  },
   "result": {
-    "api_version": "3.86.0",
+    "api_version": "3.87.0",
     "ack_confirm_methods": [
       "environment.create",
       "environment.create_project",
@@ -35,6 +39,7 @@
       "agent.start",
       "agents.createdBy",
       "agents.names",
+      "agents.projectWorkerSurfaces",
       "agents.projectWorkers",
       "agents.turnOpen",
       "alerts.answer",

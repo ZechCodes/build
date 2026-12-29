@@ -95,6 +95,12 @@
       "agents[].project_role"
     ]
   },
+  "project_worker_surfaces": {
+    "since": "3.87.0",
+    "capability": "agents.projectWorkerSurfaces",
+    "params": { "include_surfaces": true },
+    "note": "Opt in to detailed surfaces, when present, on project conversation rosters. For a default compact roster or a bridge that does not announce this capability, omit include_surfaces."
+  },
   "examples": [
     {
       "params": {

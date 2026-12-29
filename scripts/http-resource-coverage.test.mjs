@@ -13,7 +13,7 @@ const methodShape = /^(?:ping|[a-z][\w]*(?:\.[A-Za-z][\w]*)+)$/;
 
 // Each audited event or capability lookup below pins its entire statement.
 const eventTypesFingerprint = ["e58ccfb6", "863c5b53", "30fbe4ff", "44702bac", "0a316936", "9efb1113", "11d12503", "8534905b"].join("");
-const baseCapabilitiesFingerprint = ["e1cdfffd", "3f7e7073", "53cb5c8a", "e6e1c9ca", "cf7e77bd", "f1dae372", "bc3e64f7", "05f65cd6"].join("");
+const baseCapabilitiesFingerprint = ["8a74b203", "26ceb56a", "4cde218d", "2c5bb09c", "94477fa7", "3ac1ac8b", "31a555dd", "b3bae1ff"].join("");
 
 // Audited metadata occurrences: [literal, readable use context, statement
 // fingerprint]. Exemptions apply to a particular occurrence with a finite
@@ -238,7 +238,8 @@ const metadataUses = {
     ["push.registerKey",". has ( [\"push.registerKey\"] ) , revokeKey",baseCapabilitiesFingerprint],
     ["push.revokeKey",". has ( [\"push.revokeKey\"] ) } ,",baseCapabilitiesFingerprint],
     ["agents.createdBy",". has ( [\"agents.createdBy\"] ) , projectWorkers",baseCapabilitiesFingerprint],
-    ["agents.projectWorkers",". has ( [\"agents.projectWorkers\"] ) } ,",baseCapabilitiesFingerprint],
+    ["agents.projectWorkers",". has ( [\"agents.projectWorkers\"] ) , projectWorkerSurfaces",baseCapabilitiesFingerprint],
+    ["agents.projectWorkerSurfaces",". has ( [\"agents.projectWorkerSurfaces\"] ) } ,",baseCapabilitiesFingerprint],
     ["project.update_source",". has ( [\"project.update_source\"] ) , syncBase",baseCapabilitiesFingerprint],
     ["sources.syncBase",". has ( [\"sources.syncBase\"] ) , syncBasePath",baseCapabilitiesFingerprint],
     ["sources.syncBasePath",". has ( [\"sources.syncBasePath\"] ) } ,",baseCapabilitiesFingerprint],
@@ -578,7 +579,8 @@ const sourceFingerprintParts = {
   // #423: alerts.changed is a push event; no request added.
   // #462: threads.userMessages capability added; adapter dispatch is unchanged.
   // #1978: adds refusedByBridge, which reads a thrown error; no method.
-  "core/bridgeApi/v1/index.js": ["bf42faf0", "67b5a2fb", "5081cfb3", "29509f70", "15e8c30f", "51129601", "29519e01", "c38a9588"],
+  // #2131: parse the project worker surface capability from the device greeting.
+  "core/bridgeApi/v1/index.js": ["a1599f4a", "41a0da30", "956d6a47", "af521395", "651e81a9", "0a520263", "2fd0a40d", "2fda45fe"],
   // #689: transcription is excluded from durable writes.
   "core/bridgeApi/v1/writeMethods.js": ["68c25e25", "b0faa804", "312ec846", "460071e9", "8555a920", "e5515fa9", "c4ee9aa9", "3439fcf0"],
   "core/bridgeEpoch.js": ["e04a0a11", "6535b020", "abcac20c", "972a554f", "8d51fbb9", "6ef07fd8", "16062ed0", "9cd4d213"],
@@ -593,7 +595,8 @@ const sourceFingerprintParts = {
   // #1627: foreground recovery and coalesced owner pushes use that same read for
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
-  "core/cacheSync.js": ["5a46d039", "21b9d8fb", "4cc1e559", "c558dc86", "b956d040", "3c6df612", "2a076a94", "376b8576"],
+  // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
+  "core/cacheSync.js": ["89e44ec6", "fd6f293c", "00bff807", "3596d683", "b241940c", "82d9b618", "187e35a9", "4606fbd8"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -610,7 +613,8 @@ const sourceFingerprintParts = {
   // #410: project.library_changed goes to the project pages; no request added.
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
-  "core/changeEvents.js": ["6f7739eb", "2254d38e", "618d5c3c", "efbcb35b", "283281b8", "63401633", "f3170db7", "6c34cdbb"],
+  // #2131: the project worker surface capability also defaults off before a greeting.
+  "core/changeEvents.js": ["df0f8008", "624497d6", "b3e03ee0", "43896e2d", "38b0e3a7", "4137f3d9", "8707961d", "ffa2b05b"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -735,7 +739,8 @@ const sourceFingerprintParts = {
   // #1909: a lazy voice DataChannel outside the RPC carriers; signaling calls are unchanged.
   "core/peerLink.js": ["5e5d7e8e", "f37c5c05", "b61c695e", "d2bf7059", "b5a26e01", "a44753aa", "10d98108", "0e6618a9"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
-  "core/projectAgentsCache.js": ["a7c5f4b5", "321ecafb", "b30fd292", "07302c6b", "1f62638a", "c16708ff", "94bfaa24", "4e46db17"],
+  // #2131: gate agent.list detail on the current greeting and preserve the compact legacy read.
+  "core/projectAgentsCache.js": ["b420335d", "ac3be5f9", "9a12aef7", "bafd3488", "e5accbd4", "871f5a73", "c95c9ed8", "869a46e4"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
   "core/projectAgentSetting.js": ["6ca6a5cf", "ca6f667a", "1e147c2c", "d7316775", "aa322f56", "352af7b8", "03f13d46", "27ef7ea5"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],

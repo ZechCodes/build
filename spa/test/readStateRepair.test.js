@@ -96,7 +96,7 @@ it("refreshes modern project-owner badges through the complete project roster", 
   const call = vi.fn(async (method) => method === "agent.list" ? roster : { items: [row(12)] });
   const owner = { ...context(call), capabilities: { agents: { projectWorkers: true } } };
   expect(await refreshReadState(owner)).toBe(true);
-  expect(call.mock.calls).toContainEqual(["agent.list", { entity_id: "owner", include_project_workers: true, include_surfaces: true }]);
+  expect(call.mock.calls).toContainEqual(["agent.list", { entity_id: "owner", include_project_workers: true }]);
   expect((await readCached(address("owner", "project-agents"))).value).toEqual(roster);
 });
 

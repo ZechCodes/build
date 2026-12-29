@@ -54,7 +54,7 @@ import { projectTerminalScopes, writeProjectTerminalRoster } from "./projectTerm
 import { directoryCacheId } from "./directoryScope.js";
 import { captureGitPush, missingGitPushData, storeGitPush } from "./gitPushCache.js";
 import { projectRosterRows } from "./projectRosterFeed.js";
-import { projectAgentsAddress, projectsWithAgentRosters, syncProjectAgents, validProjectRoster } from "./projectAgentsCache.js";
+import { projectAgentListParams, projectAgentsAddress, projectRosterObservation, projectsWithAgentRosters, syncProjectAgents, validProjectRoster } from "./projectAgentsCache.js";
 import { trailingRead } from "./trailingRead.js";
 import { combinePushItems, createPushQueue } from "./pushQueue.js";
 import { captureVisibleSyncThread, subscribeThreadReaders, subscribeSyncReads, visibleSyncThread, visibleSyncReads } from "./syncVisibleScopes.js";
@@ -838,10 +838,10 @@ async function refreshScopedProjectRuntime(context, entityId) {
     && bridgeCapabilities(context.deviceId).agents?.projectWorkers;
   if (!active()) return;
   const fence = pushFence();
-  const roster = await ask(context, "agent.list", { entity_id: entityId, include_project_workers: true, include_surfaces: true },
-    "background", address);
+  const params = projectAgentListParams(entityId, bridgeCapabilities(context.deviceId));
+  const roster = await ask(context, "agent.list", params, "background", address);
   if (!validProjectRoster(roster, entityId)) return;
-  await enrichDeviceRuntimeState(context.deviceId, entityId, roster, active, { fence, complete: true });
+  await enrichDeviceRuntimeState(context.deviceId, entityId, projectRosterObservation(roster, params), active, { fence, complete: true });
 }
 
 /** Complete rosters have their own cache; board summaries remain pinned-only. */

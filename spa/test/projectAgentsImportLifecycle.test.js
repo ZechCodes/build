@@ -31,7 +31,7 @@ it.each([
   const call = vi.fn(async () => roster);
   await agents.syncProjectAgents({ deviceId: "legacy-device", entityId: "legacy-owner",
     capabilities: { agents: { projectWorkers: true }, sync: { device } }, call });
-  expect(call).toHaveBeenCalledWith("agent.list", { entity_id: "legacy-owner", include_project_workers: true, include_surfaces: true });
+  expect(call).toHaveBeenCalledWith("agent.list", { entity_id: "legacy-owner", include_project_workers: true });
   expect((await cache.readCached(agents.projectAgentsAddress("legacy-device", "legacy-owner")))?.value).toEqual(roster);
   expect(imported).not.toHaveBeenCalled();
 });

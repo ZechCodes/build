@@ -1,14 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { readCached, wipeCache, writeCached } from "../src/core/localCache.js";
+import { capabilitiesOf } from "../src/core/bridgeApi/v1/index.js";
 import { projectAgentsAddress, projectRosterProjection, readProjectAgents, rememberProjectAgentsSupport, syncProjectAgents, validProjectRoster } from "../src/core/projectAgentsCache.js";
+import { detailedWorkerRosterGreeting, strictWorkerRosterGreeting } from "./projectWorkerSurfaceGreetings.js";
 
 globalThis.indexedDB = new IDBFactory();
 globalThis.IDBKeyRange = IDBKeyRange;
 const pin = { id: "pin", project_role: "coordinator" };
 const worker = { id: "worker", project_role: "worker", conversation_id: "worker-chat" };
 const roster = { entity_id: "owner", pinned_agent_id: "pin", agents: [worker, pin] };
-const capabilities = { agents: { projectWorkers: true }, tasks: { assignProjectAgent: true } };
+const capabilities = { agents: { projectWorkers: true, projectWorkerSurfaces: true }, tasks: { assignProjectAgent: true } };
 beforeEach(async () => { await wipeCache(); });
 
 describe("complete cached project agents", () => {
@@ -52,6 +54,38 @@ describe("complete cached project agents", () => {
     expect((await readProjectAgents("device", "owner")).agents).toEqual([
       { ...worker, surfaces: { subagents: [child] } }, pin,
     ]);
+  });
+  it("refreshes a strict project roster before, during, and after detail support", async () => {
+    const since = 2000;
+    const child = { id: "native-child", label: "explore", state: "running", started_at: since };
+    const idle = { ...worker, state: "live", working: false,
+      surface_activity: { agents_running: 0, background_running: false, since: null } };
+    const running = { ...idle, working: true, turn_open: false,
+      surface_activity: { agents_running: 1, background_running: false, since }, surfaces: { subagents: [child] } };
+    const compactRoster = { ...roster, agents: [idle, pin] };
+    const detailedRoster = { ...roster, agents: [running, pin] };
+    let acceptedCapabilities;
+    const read = () => acceptedCapabilities;
+    const refresh = async (greeting, detail, reply) => {
+      expect(greeting.capabilities).toEqual(expect.arrayContaining(["agents.projectWorkers", "params.strict"]));
+      acceptedCapabilities = capabilitiesOf(greeting);
+      await rememberProjectAgentsSupport("device", read());
+      const call = vi.fn(async (_, params) => {
+        if (!detail && Object.hasOwn(params, "include_surfaces")) throw new Error("strict bridge: unknown parameter include_surfaces");
+        return reply;
+      });
+      await syncProjectAgents({ deviceId: "device", entityId: "owner", capabilities: read, call });
+      expect(call).toHaveBeenCalledExactlyOnceWith("agent.list", {
+        entity_id: "owner", include_project_workers: true, ...(detail ? { include_surfaces: true } : {}),
+      });
+      expect(read().agents).toMatchObject({ projectWorkers: true, projectWorkerSurfaces: detail });
+      const held = await readProjectAgents("device", "owner");
+      expect(held).toMatchObject(reply);
+      if (!detail) expect(held.agents[0].surfaces?.subagents || []).toEqual([]);
+    };
+    await refresh(strictWorkerRosterGreeting, false, compactRoster);
+    await refresh(detailedWorkerRosterGreeting, true, detailedRoster);
+    await refresh(strictWorkerRosterGreeting, false, compactRoster);
   });
   it("an older list cannot revive a removed worker or a retired reader", async () => {
     let finish;

@@ -21,6 +21,7 @@ import { stopSummary } from "./stopSummary.js";
 import { READ_TOOL_PLANS } from "./readTools.js";
 import { isIssued, pointedKinds, resolveVoiceTarget, sameVoiceTarget, voiceTargetRefusal } from "./resolve.js";
 import { statusChangePlan } from "./statusChange.js";
+import { taskAssignPlan } from "./taskAssign.js";
 import { notifyStatusChange } from "./statusChangeResult.js";
 import { startingMap } from "./startingMap.js";
 import { voiceTargetIds } from "./targetIds.js";
@@ -35,10 +36,11 @@ const toolPlans = { ...READ_TOOL_PLANS, ...NAVIGATION_TOOL_PLANS, ...ACTION_TOOL
     return found.row ? taskFilingPlan(args, found.row, directory, lifetime, account, filings) : directory.refuse(found);
   },
   change_task_status: statusChangePlan,
+  assign_task: taskAssignPlan,
 };
 const definitions = new Map(VOICE_TOOLS.map((tool) => [tool.name, tool]));
 const withTasks = new Set(["get_context", "list_agents", "find_tasks", "status", "read_task",
-  "read_review", "list_requests", "navigate", "open_request", "answer_request", "submit_verdict", "change_task_status"]);
+  "read_review", "list_requests", "navigate", "open_request", "answer_request", "submit_verdict", "change_task_status", "assign_task"]);
 
 const TARGET_KINDS = Object.freeze(["projects", "workspaces", "tasks", "agents"]);
 /** Kinds whose whole list has a place in the refusal when no name matches. */
@@ -176,6 +178,8 @@ function report(plan, result) {
     notifyError(`Voice action could not finish · ${plan.target}`, result.hint ?? failureText[result.error]);
   } else if (result.status === "filed") {
     notifySuccess(`Voice filed task #${result.number} · ${plan.target}`);
+  } else if (result.status === "assigned") {
+    notifySuccess(`Assigned ${plan.assigns} to ${plan.target}`);
   } else if (result.status === "status_changed") {
     notifyStatusChange(plan.target, result, plan.outcomes);
   } else if (result.status === "unknown" && plan.reportUnknown !== false) {

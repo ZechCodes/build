@@ -1007,7 +1007,9 @@ const sourceFingerprintParts = {
   "core/voiceAgent/toolFrames.js": ["a804cf21", "ceba9826", "f7f4e6e7", "39ff33a6", "b6fdb705", "884585da", "cf6651ae", "ed265bb5"],
   // #2040: reads one task again with literal tasks.lookup, or tasks.get on an older bridge, then moves it
   // through taskStatusMove.js: tasks.update, and tasks.close or tasks.reopen with older columns.
-  "core/voiceAgent/taskMoves.js": ["b88e6683", "131b8be7", "83b913d8", "ba056049", "52984e1e", "42e020b7", "76f9f155", "cf823fe0"],
+  "core/voiceAgent/taskMoves.js": ["346600a4", "e5500967", "b2dc84c4", "29791977", "93fb14a5", "e3404246", "4d21808d", "b4ce214d"],
+  // #2127: assigning one task. Its one call is tasks.assign, on the device that has the task, after taskMoves.js reads the task there again.
+  "core/voiceAgent/taskAssign.js": ["d9b1d942", "3323d104", "bbb48a91", "0369f152", "3a22afd2", "4a3fb2fe", "6a541db9", "440fe81e"],
   // #2040: reads a project's whole list through readWholeTaskList: tasks.columns and tasks.list only.
   "core/voiceAgent/wholeTaskList.js": ["a811d838", "bfa0ae02", "373c9b32", "77294b0b", "b01db480", "f0555522", "19113d45", "e23bf317"],
   // #1909: the voice protocol also runs over a peer channel; the ticket resource is unchanged.
@@ -1179,6 +1181,8 @@ const dynamicSites = {
   // #2040: voiceRpc binds one device. Its calls are tasks.lookup or tasks.get, then taskStatusMove.js's
   // tasks.update, tasks.close and tasks.reopen.
   "core/voiceAgent/taskMoves.js": ["voiceRpc ( target )", "voiceRpc ( { deviceId } )"],
+  // #2127: the call is tasks.assign.
+  "core/voiceAgent/taskAssign.js": ["voiceRpc ( target )"],
   // #2040: readPages takes a project, not a method. rpc(method) passes on what syncTaskPhases.js asks:
   // tasks.columns and tasks.list.
   "core/voiceAgent/wholeTaskList.js": ["readPages ( target )", "rpc ( method )", "voiceRpc ( { deviceId } )"],

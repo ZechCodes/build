@@ -295,8 +295,8 @@ describe("what the user is told", () => {
     [{ limit: "calls", done: times(30, () => "opened") }, "Voice stopped after opening 30 pages", /too many steps/u],
     [{ limit: "changes", done: ["filed", "delivered", "queued", "opened"] },
       "Voice stopped after filing 1 task, sending 2 messages and opening 1 page", /limit/u],
-    [{ limit: "refusals", done: ["answered", "verdict_sent", "draft_saved", "status_changed"] },
-      "Voice stopped after saving 1 task draft, making 1 status change, answering 1 request and submitting 1 review", /refused/u],
+    [{ limit: "refusals", done: ["answered", "verdict_sent", "draft_saved", "status_changed", "assigned"] },
+      "Voice stopped after saving 1 task draft, making 1 status change, assigning 1 task, answering 1 request and submitting 1 review", /refused/u],
     [{ limit: "refusals", done: ["unknown"] }, "Voice stopped after trying 1 change that Build could not confirm", /refused/u],
   ])("says how much was done, why it stopped and that voice is still on: %j", (stopped, text, why) => {
     const summary = stopSummary(stopped);

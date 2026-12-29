@@ -2235,6 +2235,18 @@ has the task's status and shows it open, and the answer still says it was
 reopened when the move then fails. "This task" follows the rule for the open
 project (`open_task_changed`), and "it" never means the task on screen.
 
+`assign_task` gives one `task` to one `agent` through the board's own
+`tasks.assign`, which also starts the agent. `taskAssign.js` finds the task as
+`change_task_status` does and the agent as `send_instruction` does, but only
+among the agents of the task's project. An agent of another project is refused by
+name (`agent_in_other_project`). The dialog says that the agent starts work
+right away, or once the tasks this one waits for are finished, and who has the
+task now. The task is read again just before it is sent. It is left alone when
+its title, status, assignee or that wait is no longer what was shown. A task
+that the agent already has is `already_assigned` and isn't sent, because sending
+it would start the agent again. `starts` in the answer is `now`, or says when.
+Voice can't take a task away from an agent without giving it to another one.
+
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
 the start moves only once 500 ms of new speech has been heard, counting pauses
 shorter than 500 ms as part of it. Until then the older start stands, so a single
@@ -2265,8 +2277,8 @@ allows:
   makes together are one try, and one that works starts the count again.
   Declining, Hold and an interruption don't count, nor does the first time the
   user has to settle something, such as which of two names was meant.
-- Each change once. `create_task`, `change_task_status`, `send_instruction`,
-  `answer_request` and `submit_verdict` with the same target and content, ignoring case, blanks and
+- Each change once. `create_task`, `change_task_status`, `assign_task`,
+  `send_instruction`, `answer_request` and `submit_verdict` with the same target and content, ignoring case, blanks and
   invisible characters, get `already_done` and the first result, or `unknown` if
   the first outcome is unknown. A repeat counts as a refusal. A change that
   failed can be tried again.

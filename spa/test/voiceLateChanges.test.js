@@ -6,6 +6,7 @@
 import { expect, it, vi } from "vitest";
 import { dismissAllNotices } from "../src/core/notify.js";
 import { ask, dialog, everyTransport, olderTaskBridge, press, publishedReview, taskBridge, voiceOn, voiceSettings, waitingTask } from "./voiceTaskFixture.js";
+import { ANA, giveAgents, nameTheProject, projectAgent } from "./voiceBoardFixture.js";
 import { slowly, timedTools } from "./voiceTimedTools.js";
 
 const mayHaveHappened = { status: "unknown", hint: expect.stringMatching(/may have.*check/isu) };
@@ -32,6 +33,24 @@ const CHANGES = {
       return server;
     },
     made: ({ moves }) => moves, done: /^Changed 1 task to In review/u,
+  },
+  "a new assignment": {
+    name: "assign_task", args: { task: "#7", agent: "Ana" }, method: "tasks.assign",
+    server() {
+      const server = taskBridge(waitingTask(7, "Retry uploads", []));
+      server.assigned = [];
+      nameTheProject();
+      giveAgents(projectAgent(ANA, "Ana"));
+      server.operations["tasks.list"] = async () => ({ tasks: [...server.tasks.values()].map(({ task }) => structuredClone(task)), next_cursor: null });
+      server.operations["tasks.lookup"] = async ({ project_id, number }) =>
+        ({ project_id, number, basis: "basis", identities: {}, task: structuredClone(server.tasks.get(`task-${number}`).task) });
+      server.operations["tasks.assign"] = async ({ task_id: id, assignee }) => {
+        server.assigned.push(assignee);
+        return { task: { ...structuredClone(server.tasks.get(id).task), assignee }, dispatch: { kind: "agent" } };
+      };
+      return server;
+    },
+    made: ({ assigned }) => assigned, done: /^Assigned #7 Retry uploads to Ana/u,
   },
   "an answer to an alert": { ...heardRequest, name: "answer_request", method: "alerts.answer",
     server: () => taskBridge(asking()), made: ({ answers }) => answers, done: /^Replied to /u },
@@ -70,6 +89,7 @@ async function started(kind, { transport, server = CHANGES[kind].server(), slowM
   const change = CHANGES[kind];
   voiceSettings().permissions.create = "always";
   voiceSettings().permissions.status = "always";
+  voiceSettings().permissions.assign = "always";
   voiceSettings().permissions.verdict = change.permission ?? "always";
   const slow = slowly(server.operations[slowMethod], isHeld ?? change.writes);
   const call = await voiceOn(server, { transport });
@@ -129,7 +149,7 @@ it.each(kinds)("tells the model %s was made when it is withdrawn too late", asyn
   slow.release();
   const outcome = await answer;
   expect(outcome).not.toHaveProperty("error");
-  expect(outcome.status).toMatch(/^(?:answered|filed|sent|status_changed|verdict_sent)$/u);
+  expect(outcome.status).toMatch(/^(?:answered|assigned|filed|sent|status_changed|verdict_sent)$/u);
   expect(made(server)).toHaveLength(1);
   await vi.waitFor(() => expect(notices()).toEqual([expect.stringMatching(done)]));
 });

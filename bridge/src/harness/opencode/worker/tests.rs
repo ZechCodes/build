@@ -1,4 +1,8 @@
-use std::{net::SocketAddr, process::Stdio, sync::Arc};
+use std::{
+    net::SocketAddr,
+    process::Stdio,
+    sync::{Arc, Mutex},
+};
 
 use serde_json::json;
 use tokio::sync::broadcast;
@@ -102,7 +106,7 @@ fn fixture_model() -> Model {
 #[tokio::test]
 async fn inbox_receipt_survives_lost_events_and_identical_followups() {
     let http = MockServer::start().await;
-    for suffix in ["inbox", "permission", "form", "message"] {
+    for suffix in ["inbox", "permission", "form"] {
         Mock::given(method("GET"))
             .and(path(format!("/api/session/{SESSION}/{suffix}")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data":[]})))
@@ -125,6 +129,9 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         .expect(2)
         .mount(&http)
         .await;
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let reported_rows = Arc::clone(&rows);
+    installed_history(&http, move || reported_rows.lock().unwrap().clone()).await;
 
     let shared = Shared::new(fixture_model(), broadcast::channel(8).0);
     let mut worker = fake_worker(&http, &shared, true).await;
@@ -173,10 +180,9 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         ["operation-first"]
     );
 
-    let first_end = ordinary_outcome(&http, &first, "operation-first").await;
+    *rows.lock().unwrap() = vec![idle_row(), user_row(&first, "operation-first")];
     worker.reconcile_input().await.unwrap();
     assert!(worker.input.is_none());
-    drop(first_end);
     let second = prompt_id(SESSION, "operation-second");
     mock_inbox(&http, &second).await;
     assert_ne!(first, second);
@@ -195,10 +201,9 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         ["operation-first", "operation-second"]
     );
 
-    let second_end = ordinary_outcome(&http, &second, "operation-second").await;
+    *rows.lock().unwrap() = vec![idle_row(), user_row(&second, "operation-second")];
     worker.reconcile_input().await.unwrap();
     assert!(worker.input.is_none());
-    drop(second_end);
     let third = prompt_id(SESSION, "operation-third");
     mock_inbox(&http, &third).await;
     assert_eq!(pending_turn(&mut worker, "operation-third").await, third);
@@ -383,17 +388,6 @@ async fn default_readback_refuses_an_explicit_high_before_prompting() {
     assert!(shared.receipts.borrow().uncertain_operation_ids.is_empty());
     worker.server.shutdown().await.unwrap();
     http.verify().await;
-}
-
-async fn ordinary_outcome(http: &MockServer, input: &str, operation: &str) -> wiremock::MockGuard {
-    Mock::given(method("GET"))
-        .and(path(format!("/api/session/{SESSION}/message")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": [idle_row(), user_row(input, operation)]
-        })))
-        .with_priority(1)
-        .mount_as_scoped(http)
-        .await
 }
 
 async fn installed_history(

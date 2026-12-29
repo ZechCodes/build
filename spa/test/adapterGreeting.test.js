@@ -3,6 +3,7 @@
 // version re-selects, and a bridge nobody here speaks to installs nothing.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { detailedWorkerRosterGreeting, strictWorkerRosterGreeting } from "./projectWorkerSurfaceGreetings.js";
 
 let bridgeAdapter, bridgeCapabilities, changeEventsArmed, greetBridge, resetChangeEvents, subscriptionsActive, watchChanges;
 
@@ -30,7 +31,7 @@ const NONE = {
   threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false, userMessages: false, replies: false },
   branches: { finishDelete: false },
   push: { registerKey: false, revokeKey: false },
-  agents: { createdBy: false, projectWorkers: false },
+  agents: { createdBy: false, projectWorkers: false, projectWorkerSurfaces: false },
   projects: { updateSource: false, syncBase: false, syncBasePath: false },
   environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
   workspaces: { measureSizes: false, setLocked: false },
@@ -64,8 +65,9 @@ afterEach(() => {
 });
 
 describe("the adapter a greeting selects", () => {
-  it("disables both project-worker features explicitly before greeting", () => {
+  it("disables project-worker features explicitly before greeting", () => {
     expect(bridgeCapabilities().agents.projectWorkers).toBe(false);
+    expect(bridgeCapabilities().agents.projectWorkerSurfaces).toBe(false);
     expect(bridgeCapabilities().tasks.assignProjectAgent).toBe(false);
   });
 
@@ -109,7 +111,7 @@ describe("the adapter a greeting selects", () => {
       threads: { postOperations: false, attachmentChunks: false, leanActivity: false, dismissFailed: false, userMessages: false, replies: false },
       branches: { finishDelete: false },
       push: { registerKey: false, revokeKey: false },
-      agents: { createdBy: false, projectWorkers: false },
+      agents: { createdBy: false, projectWorkers: false, projectWorkerSurfaces: false },
       projects: { updateSource: false, syncBase: false, syncBasePath: false },
       environments: { list: false, createProject: false, projectOnly: false, create: false, addedSources: false, archive: false, projectRename: false, environmentRename: false, secrets: false, deleteEnvironment: false, deleteProject: false, deletePreview: false },
       workspaces: { measureSizes: false, setLocked: false },
@@ -134,6 +136,15 @@ describe("the adapter a greeting selects", () => {
     expect(bridgeCapabilities().models).toEqual({ dynamicCatalog: true });
     await greetBridge(async () => greeting);
     expect(bridgeCapabilities().models).toEqual({ dynamicCatalog: false });
+  });
+
+  it("changes project worker detail support with each greeting", async () => {
+    for (const [greeting, detail] of [
+      [strictWorkerRosterGreeting, false], [detailedWorkerRosterGreeting, true], [strictWorkerRosterGreeting, false],
+    ]) {
+      await greetBridge(async () => greeting);
+      expect(bridgeCapabilities().agents).toMatchObject({ projectWorkers: true, projectWorkerSurfaces: detail });
+    }
   });
 
   it("installs nothing when the bridge refuses the greeting", async () => {

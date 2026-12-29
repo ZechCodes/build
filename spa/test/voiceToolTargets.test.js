@@ -524,6 +524,7 @@ it("asks for an ID wherever a tool takes a target, and always needs one to act o
   const required = Object.fromEntries(VOICE_TOOLS.map(({ name, parameters }) => [name, parameters.required]));
   expect(required.create_task).toEqual(["title"]);
   expect(required.change_task_status).toEqual(["to"]);
+  expect(required.assign_task).toEqual(["task", "agent"]);
   expect(required.send_instruction).toContain("agent");
   expect(required.answer_request).toContain("request");
   expect(required.submit_verdict).toContain("task");

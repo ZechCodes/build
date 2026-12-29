@@ -125,7 +125,8 @@ use std::collections::BTreeSet;
 /// 3.84.0 adds snoozing a single alert (#748).
 /// 3.85.0 adds 1 GiB uploads and versioned attachment reads (#746).
 /// 3.86.0 adds explicit opt-in for private voice logs (#2087).
-pub const API_VERSION: &str = "3.86.0";
+/// 3.87.0 adds opt-in detailed project roster activity (#2131).
+pub const API_VERSION: &str = "3.87.0";
 
 /// Reserved until an end-to-end dynamic harness is available. This slice
 /// deliberately leaves it out of the greeting and HTTP Opening.
@@ -211,6 +212,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "agents.createdBy",   // Since 3.1.0: created_by on an agent's digest (#216).
     "agents.names",
     "agents.projectWorkers", // Since 3.21.0: project_role, pinned_agent_id, include_project_workers (#532).
+    "agents.projectWorkerSurfaces", // Since 3.87.0: opt-in project agent.list detail (#2131).
     "board.conversationSessions", // Since 1.28.0: a conversation row's own session_started_ms/last_activity_ms.
     "board.usageLimits",
     "bodies.pages", // Since 1.26.0: range on fs.read, git.diff, git.show, git.changeset_diff.

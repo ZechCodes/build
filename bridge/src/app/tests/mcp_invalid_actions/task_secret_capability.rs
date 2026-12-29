@@ -1,6 +1,8 @@
 use super::*;
 use crate::app::AppMutex;
-use crate::mcp::{DoneServer, TASK_APPROVAL_EDGES, TASK_SECRET_MCP_UNAVAILABLE};
+use crate::mcp::{
+    DoneServer, OPENCODE_AGENT_CREATION, TASK_APPROVAL_EDGES, TASK_SECRET_MCP_UNAVAILABLE,
+};
 use std::path::Path;
 use tokio::net::UnixListener;
 
@@ -200,10 +202,11 @@ async fn run_stdio(socket: String, agent: String, input: &[&str]) -> Vec<Value> 
     .unwrap()
 }
 
-fn inventory_probes(agent: &str) -> [(Value, bool); 2] {
+fn inventory_probes(agent: &str) -> [(Value, bool); 3] {
     [
         (discover(agent, CAPABILITY), true),
         (discover(agent, TASK_APPROVAL_EDGES), true),
+        (discover(agent, OPENCODE_AGENT_CREATION), true),
     ]
 }
 
@@ -223,7 +226,7 @@ async fn run_against_daemon(
     dir: &Path,
     state: &Arc<AppMutex>,
     agent: &str,
-    expected: [(Value, bool); 4],
+    expected: [(Value, bool); 5],
     input: &[&str],
 ) -> Vec<Value> {
     let (listener, path) = listen(dir);
@@ -363,7 +366,7 @@ fn assert_tool_topic(reply: &Value, expected: &str) {
 async fn task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces() {
     for surface in [Surface::Coding, Surface::Project] {
         let (dir, state, agent) = fixture(surface);
-        let [secret_tools, approval_tools] = inventory_probes(&agent);
+        let [secret_tools, approval_tools, creation_tools] = inventory_probes(&agent);
         let replies = run_against_daemon(
             dir.path(),
             &state,
@@ -371,6 +374,7 @@ async fn task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces() 
             [
                 secret_tools,
                 approval_tools,
+                creation_tools,
                 (discovery(&agent), true),
                 (probe(&agent), true),
             ],
@@ -388,7 +392,7 @@ async fn task_secret_mcp_stdio_discovers_and_invokes_on_both_working_surfaces() 
 async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
     for protected in PROTECTED_CALLS {
         let (dir, state, agent) = fixture(Surface::Coding);
-        let [secret_tools, approval_tools] = inventory_probes(&agent);
+        let [secret_tools, approval_tools, creation_tools] = inventory_probes(&agent);
         let replies = run_against_daemon(
             dir.path(),
             &state,
@@ -396,6 +400,7 @@ async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
             [
                 secret_tools,
                 approval_tools,
+                creation_tools,
                 (discovery(&agent), false),
                 (invocation(&agent, CALL_ORDINARY), false),
             ],
@@ -413,7 +418,7 @@ async fn task_secret_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
 #[tokio::test]
 async fn approval_waits_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
     let (dir, state, agent) = fixture(Surface::Coding);
-    let [secret_tools, approval_tools] = inventory_probes(&agent);
+    let [secret_tools, approval_tools, creation_tools] = inventory_probes(&agent);
     let replies = run_against_daemon(
         dir.path(),
         &state,
@@ -421,6 +426,7 @@ async fn approval_waits_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
         [
             secret_tools,
             approval_tools,
+            creation_tools,
             (discover(&agent, TASK_APPROVAL_EDGES), false),
             (invocation(&agent, CALL_ORDINARY), false),
         ],
@@ -438,7 +444,7 @@ async fn approval_waits_mcp_stdio_rechecks_cached_discovery_after_downgrade() {
 async fn task_secret_mcp_daemon_rechecks_when_downgrade_follows_invocation_discovery() {
     for protected in PROTECTED_CALLS {
         let (dir, state, agent) = fixture(Surface::Project);
-        let [secret_tools, approval_tools] = inventory_probes(&agent);
+        let [secret_tools, approval_tools, creation_tools] = inventory_probes(&agent);
         let replies = run_against_daemon(
             dir.path(),
             &state,
@@ -446,6 +452,7 @@ async fn task_secret_mcp_daemon_rechecks_when_downgrade_follows_invocation_disco
             [
                 secret_tools,
                 approval_tools,
+                creation_tools,
                 (discovery(&agent), true),
                 (invocation(&agent, protected), false),
             ],
@@ -480,11 +487,12 @@ async fn write_reply(socket: &mut tokio::io::BufReader<tokio::net::UnixStream>, 
 }
 
 async fn scripted_peer(listener: UnixListener, agent: String, discovery_reply: String) {
-    // Inventory probes both capabilities. Each protected invocation probes its
+    // Inventory probes the advertised capabilities. Each protected invocation probes its
     // own again. A failing probe must never forward the protected operation.
     for capability in [
         CAPABILITY,
         TASK_APPROVAL_EDGES,
+        OPENCODE_AGENT_CREATION,
         CAPABILITY,
         TASK_APPROVAL_EDGES,
     ] {

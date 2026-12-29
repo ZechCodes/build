@@ -16,15 +16,15 @@ const AT_ONCE = 4;
 /** How long what a device said of a task still says whether it may be sent, from
  * when that began to be read. A task's own read may take as long. */
 const FRESH_MS = 2_000;
-const REASON_BYTES = 160;
+export const REASON_BYTES = 160;
 const TASK_BYTES = 120;
 
 export const LEFT_TO_REVIEW = "Only the review controls in Build can finish a pull request.";
-const NO_LONGER_FITS = "It changed after Build found it, so it was left as it is.";
-const GONE = "It is no longer in that project.";
+export const NO_LONGER_FITS = "It changed after Build found it, so it was left as it is.";
+export const GONE = "It is no longer in that project.";
 const NOT_DONE = "Build could not change it.";
-const NOT_REACHED = "Voice stopped before this one, so it was left as it is.";
-const NOT_READ = "Build could not read it from its device again in time, so it was left as it is.";
+export const NOT_REACHED = "Voice stopped before this one, so it was left as it is.";
+export const NOT_READ = "Build could not read it from its device again in time, so it was left as it is.";
 
 export const mayMove = (task, columns, to) => taskStatusChoices(task, columns).some(({ id }) => id === to.id);
 export const statusName = (id, columns) => columns.find((column) => column.id === id)?.name ?? id;
@@ -64,7 +64,7 @@ async function askForTask({ deviceId, projectId, taskId }, number, lifetime) {
 
 /** `{ task, at }`, whose task is null when it is gone, or nothing at all when it
  * could not be read in time. */
-function readTaskNow(target, number, lifetime) {
+export function readTaskNow(target, number, lifetime) {
   const at = performance.now();
   return withinTime(lifetime, FRESH_MS, async (bounded) => ({ task: await askForTask(target, number, bounded), at })).catch(() => null);
 }
@@ -74,7 +74,7 @@ function readTaskNow(target, number, lifetime) {
 /** Counts what was sent, so that a failure after that is never called a failure
  * unless the bridge itself said no. The first is sent only while what the device
  * said is fresh. */
-function trackedSend({ lifetime, commit }, known) {
+export function trackedSend({ lifetime, commit }, known) {
   const send = (effect) => commit(() => {
     if (!send.count && !isFresh(known)) stopWith(left(NOT_READ));
     const result = effect();

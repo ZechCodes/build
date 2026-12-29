@@ -105,8 +105,8 @@ function awaitableRecord() {
 
 it("maps every tool to exactly one row and validates every choice", () => {
   const tools = VOICE_PERMISSION_ROWS.flatMap(({ tools }) => tools);
-  expect(tools).toHaveLength(19);
-  expect(new Set(tools).size).toBe(19);
+  expect(tools).toHaveLength(20);
+  expect(new Set(tools).size).toBe(20);
   for (const { key, tools } of VOICE_PERMISSION_ROWS) {
     for (const name of tools) {
       for (const value of ["always", "ask", "never"]) {

@@ -140,7 +140,7 @@ fn roster(
     let mut answer = payload
         .expect("selected owner captured its accepted payload")
         .materialize();
-    crate::app::read_view::filter_project_workers(
+    crate::app::read_view::filter_agent_list(
         &json!({"include_project_workers":workers}),
         &mut answer,
     );

@@ -2236,6 +2236,18 @@ has the task's status and shows it open, and the answer still says it was
 reopened when the move then fails. "This task" follows the rule for the open
 project (`open_task_changed`), and "it" never means the task on screen.
 
+`assign_task` gives one `task` to one `agent` through the board's own
+`tasks.assign`, which also starts the agent. `taskAssign.js` finds the task as
+`change_task_status` does and the agent as `send_instruction` does, but only
+among the agents of the task's project. An agent of another project is refused by
+name (`agent_in_other_project`). The dialog says that the agent starts work
+right away, or once the tasks this one waits for are finished, and who has the
+task now. The task is read again just before it is sent. It is left alone when
+its title, status, assignee or that wait is no longer what was shown. A task
+that the agent already has is `already_assigned` and isn't sent, because sending
+it would start the agent again. `starts` in the answer is `now`, or says when.
+Voice can't take a task away from an agent without giving it to another one.
+
 `speechClock.js` says when the user began speaking. After an answer or a lookup,
 the start moves only once 500 ms of new speech has been heard, counting pauses
 shorter than 500 ms as part of it. Until then the older start stands, so a single
@@ -2266,8 +2278,8 @@ allows:
   makes together are one try, and one that works starts the count again.
   Declining, Hold and an interruption don't count, nor does the first time the
   user has to settle something, such as which of two names was meant.
-- Each change once. `create_task`, `change_task_status`, `send_instruction`,
-  `answer_request` and `submit_verdict` with the same target and content, ignoring case, blanks and
+- Each change once. `create_task`, `change_task_status`, `assign_task`,
+  `send_instruction`, `answer_request` and `submit_verdict` with the same target and content, ignoring case, blanks and
   invisible characters, get `already_done` and the first result, or `unknown` if
   the first outcome is unknown. A repeat counts as a refusal. A change that
   failed can be tried again.
@@ -2633,7 +2645,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.86.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.87.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.87.0 adds `agents.projectWorkerSurfaces` for opt-in project roster detail (#2131).
   3.86.0 adds `voice.debug.v1` to verified voice transports on Linux x86-64
   when the bridge can offer local log storage (#2087). The registry supplies
   the bridge log directory.
@@ -7883,6 +7896,20 @@ requires an affirmative response for the adapter's surface. Old peers, refused
 or malformed replies, and an unavailable socket select the legacy inventory.
 Router sessions have no task-secret capability.
 
+The workspace and project agent creation tools negotiate OpenCode support
+through the same authenticated discovery path. A device with the OpenCode
+picker enabled advertises the harness while its catalog is loading. The
+creation schemas take an exact model ID and a string effort on that device,
+so clients can use variants published by a later `list_harnesses` read. Devices
+without the capability keep the legacy schemas.
+
+Before either tool creates a conversation or changes a roster, the daemon
+resolves the requested role or default, checks device admission and validates
+explicit OpenCode choices against the published catalog. Listed available
+models in a partial catalog are usable. An absent model stays unconfirmed
+until a complete catalog can settle it. The saved worker uses the admitted
+choice, and a newly created coordinator uses its own project setting.
+
 A protected action requires fresh discovery before the adapter sends it. The
 receiving daemon checks the current session and its allowed surface under the
 app guard before dispatching the action. Discovery replies travel only as
@@ -9328,9 +9355,13 @@ Where both collections contain the owner, `items` supplies the detailed agent
 digest. Entity state pushes supersede older pulls. A stopped agent, or an agent
 missing from a complete roster, loses its cached working flag and clock.
 A project's board row and ordinary state push carry only its pin, even when
-the wire calls the row a branch. The complete `agent.list` roster supplies
-worker activity after project state invalidations and device recovery. The
-journal continues to own membership.
+the wire calls the row a branch. When the current device greeting advertises
+`agents.projectWorkerSurfaces`, project chat opts into `include_surfaces` on
+its `agent.list` roster to read live and finished activity for workers. An
+older bridge receives the compact request, and a zero running count there
+clears cached worker activity after downgrade. The journal continues to own
+membership. MCP agent lists carry compact activity, and `workspace.get`
+supplies workspace detail.
 
 Agent digests carry compact `surface_activity` with the running harness-agent
 count, background-work flag, and earliest observed start. A zero summary clears

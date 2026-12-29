@@ -46,9 +46,25 @@ const reads = new Map();
 const immediateReads = new Map();
 let requestOrder = 0;
 const SYNC_DEFAULTS = { active: () => true, afterWrite: async () => {} };
-const workerRosterAvailable = (capabilities) => (typeof capabilities === "function" ? capabilities() : capabilities)?.agents?.projectWorkers === true;
+const currentCapabilities = (capabilities) => typeof capabilities === "function" ? capabilities() : capabilities;
+const workerRosterAvailable = (capabilities) => currentCapabilities(capabilities)?.agents?.projectWorkers === true;
 const callerActive = (options) => options.active() && workerRosterAvailable(options.capabilities);
 const readerActive = (options) => callerActive(options) && !options.scoped.owns();
+
+export const projectAgentListParams = (entityId, capabilities) => ({
+  entity_id: entityId,
+  include_project_workers: true,
+  ...(capabilities?.agents?.projectWorkerSurfaces === true ? { include_surfaces: true } : {}),
+});
+
+// A compact zero is enough to retire running detail from a newer bridge.
+// An explicit empty observation also prevents the rail from reseeding that snapshot.
+export function projectRosterObservation(roster, params) {
+  if (params.include_surfaces) return roster;
+  return { ...roster, agents: roster.agents.map((agent) =>
+    agent.working === false && agent.surface_activity?.agents_running === 0 && !Object.hasOwn(agent, "surfaces")
+      ? { ...agent, surfaces: {} } : agent) };
+}
 
 const unownedRoster = { owns: () => false };
 
@@ -159,8 +175,10 @@ async function readRoster({ deviceId, entityId, capabilities, call, active, fenc
   const address = projectAgentsAddress(deviceId, entityId);
   const seen = await captureCachedRecord(address);
   if (!active() || !workerRosterAvailable(capabilities)) return;
-  const roster = await call("agent.list", { entity_id: entityId, include_project_workers: true });
-  if (!validProjectRoster(roster, entityId)) return;
+  const params = projectAgentListParams(entityId, currentCapabilities(capabilities));
+  const reply = await call("agent.list", params);
+  if (!validProjectRoster(reply, entityId)) return;
+  const roster = projectRosterObservation(reply, params);
   const generations = await captureRosterGenerations(deviceId, entityId, roster);
   if (!generations.current) return;
   // A reset can replace a thread without touching an as-yet empty roster.

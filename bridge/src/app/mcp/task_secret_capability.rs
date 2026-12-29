@@ -3,7 +3,11 @@
 use super::{AppState, McpConversationGeneration};
 use crate::app::read_context::IssuedCodingAddress;
 use crate::app::runtime::sessions::McpIssuer;
-use crate::mcp::{BridgeAction, McpSurface, TASK_SECRET_ATTACHMENTS, TASK_SECRET_MCP_UNAVAILABLE};
+use crate::mcp::{
+    BridgeAction, McpSurface, OPENCODE_AGENT_CREATION, TASK_APPROVAL_EDGES,
+    TASK_SECRET_ATTACHMENTS, TASK_SECRET_MCP_UNAVAILABLE,
+};
+use crate::models::AgentProvider;
 use serde_json::{json, Value};
 use std::sync::Weak;
 
@@ -14,15 +18,22 @@ pub(super) fn discover(app: &AppState, frame: &Value) -> Result<Value, String> {
     let capability = frame["discover"]
         .as_str()
         .ok_or("invalid MCP capability request")?;
-    if !matches!(
-        capability,
-        TASK_SECRET_ATTACHMENTS | crate::mcp::TASK_APPROVAL_EDGES
-    ) || frame.get("request").is_some()
-        || frame.get("report").is_some()
-    {
+    if frame.get("request").is_some() || frame.get("report").is_some() {
         return Err("invalid MCP capability request".into());
     }
-    Ok(json!({ "surface": session.surface.as_str(), "capabilities": [capability] }))
+    let offered = match capability {
+        TASK_SECRET_ATTACHMENTS | TASK_APPROVAL_EDGES => true,
+        // Offer the schema before discovery finishes, so clients can cache
+        // it at startup. The current catalog still governs exact choices.
+        OPENCODE_AGENT_CREATION => app
+            .cli_readings
+            .session_harness(AgentProvider::OpenCode)
+            .admit_device_default()
+            .is_ok(),
+        _ => return Err("invalid MCP capability request".into()),
+    };
+    let capabilities: Vec<_> = offered.then_some(capability).into_iter().collect();
+    Ok(json!({ "surface": session.surface.as_str(), "capabilities": capabilities }))
 }
 
 pub(super) fn guard_action(

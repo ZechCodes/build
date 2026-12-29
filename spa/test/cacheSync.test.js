@@ -13,6 +13,8 @@ import { called, passesSettled } from "./waits.js";
 import { task as trackerTask } from "./trackerWireFixture.js";
 import { deviceRecords, projectOwnerRecords } from "./fixtures/deviceSync.js";
 import { gitFact, pushedHead } from "./fixtures/gitPush.js";
+import { capabilitiesOf } from "../src/core/bridgeApi/v1/index.js";
+import { detailedWorkerRosterGreeting, strictWorkerRosterGreeting } from "./projectWorkerSurfaceGreetings.js";
 
 const ago = (hours) => new Date(Date.now() - hours * 3600 * 1000).toISOString();
 
@@ -62,6 +64,7 @@ vi.mock("../src/app.js", () => ({ App }));
 let registeredWatchers = [];
 let inboxDatesSupported = false;
 let projectWorkersSupported = false;
+let projectWorkerSurfacesSupported = false;
 let scopedSupported = false;
 let deviceScopedSupported = false;
 let deviceWireVersion = "3.34.0";
@@ -71,7 +74,7 @@ vi.mock("../src/core/changeEvents.js", () => ({
   bridgeApiVersion: () => deviceWireVersion,
   // The greeting says which kinds a bridge carries; a stand-in that
   // answers none would have the sync layer ask for none of the new ones.
-  bridgeCapabilities: () => ({ inbox: { messageFacts: inboxDatesSupported }, sync: { device: deviceScopedSupported, projectTasks: scopedSupported, task: scopedSupported }, agents: { projectWorkers: projectWorkersSupported }, changes: { subscriptions: true, kinds: ["state", "thread", "git", "files", "terminals", "tasks"] } }),
+  bridgeCapabilities: () => ({ inbox: { messageFacts: inboxDatesSupported }, sync: { device: deviceScopedSupported, projectTasks: scopedSupported, task: scopedSupported }, agents: { projectWorkers: projectWorkersSupported, projectWorkerSurfaces: projectWorkerSurfacesSupported }, changes: { subscriptions: true, kinds: ["state", "thread", "git", "files", "terminals", "tasks"] } }),
   // A stand-in bridge holds whatever it is asked to at once
   // (test/cacheSyncDelivery.test.js drives the real one).
   subscriptionsSettledFor: async () => {},
@@ -178,6 +181,7 @@ beforeEach(async () => {
   registeredWatchers = [];
   inboxDatesSupported = false;
   projectWorkersSupported = false;
+  projectWorkerSurfacesSupported = false;
   scopedSupported = false;
   deviceScopedSupported = false;
   deviceWireVersion = "3.34.0";
@@ -2487,7 +2491,10 @@ describe("complete project worker roster synchronization", () => {
     script["project.list"] = () => ({ projects: [projectList] });
     script["thread.page"] = (params) => ({ items: [{ type: "message", data: { sequence: 1, id: params.agent_id, role: "agent", body: "cached history" } }], has_more: false });
     let agents = [worker, pin];
-    script["agent.list"] = (params) => { expect(params).toEqual({ entity_id: "run-proj", include_project_workers: true }); return roster(agents); };
+    script["agent.list"] = (params) => {
+      expect(params).toEqual({ entity_id: "run-proj", include_project_workers: true });
+      return roster(agents);
+    };
     await boot([projectRow({ agents: [pin] })], { name: "project", deviceId: "dev-1", projectId: "p1", agent: worker.id });
     await passesSettled(sync, "dev-1");
     expect((await read("run-proj", "project-agents")).value).toEqual(roster(agents));
@@ -3265,18 +3272,24 @@ it("refreshes a cached working project worker through the full roster on reconne
   } finally { vi.unstubAllGlobals(); }
 });
 
-it("tracks a project worker from idle to running and back through pin-only state pushes", async () => {
+it("tracks a project worker's running and completed subagent through pin-only state pushes", async () => {
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
   deviceScopedSupported = true; projectWorkersSupported = true;
+  projectWorkerSurfacesSupported = true;
   script["sync.snapshot"] = () => scopedAnswer({ watermark: "1", cursor: "device-cursor", records: projectDeviceRecords() });
   script["sync.changes"] = () => scopedAnswer({ head: "1", cursor: "device-cursor", changes: [] });
   const [worker, coordinator] = expectedDeviceProjectRoster.agents;
   const pin = { ...coordinator, state: "live", working: false };
   const stopped = { ...worker, state: "live", working: false };
+  const child = { id: "native-child", label: "explore", state: "running", started_at: 2000 };
   const state = { kind: "branch", run_id: "project-owner", agents: [pin] };
   script["board.list"] = () => ({ items: [state] });
   let observation = stopped;
-  script["agent.list"] = () => ({ ...expectedDeviceProjectRoster, agents: [observation, pin] });
+  script["agent.list"] = (params) => {
+    const { surfaces, ...compact } = observation;
+    const digest = params.include_surfaces && surfaces ? observation : compact;
+    return { ...expectedDeviceProjectRoster, agents: [digest, pin] };
+  };
   const readWorker = async () => (await read("project-owner", "project-agents")).value.agents[0];
   try {
     sync.startCacheSync(); await passesSettled(sync, "dev-1");
@@ -3285,14 +3298,80 @@ it("tracks a project worker from idle to running and back through pin-only state
 
     const inbox = registeredWatchers.find((watcher) => watcher.id === "s-inbox");
     const publish = () => inbox.onChanges([{ entity_id: "project-owner", state }]);
-    observation = { ...stopped, working: true, turn_open: true, working_time: { since: "2026-11-08T16:41:11Z" } };
+    observation = { ...stopped, working: true, turn_open: false, working_time: { since: "2026-11-08T16:41:11Z" },
+      surfaces: { subagents: [child] } };
     await publish();
-    expect(await readWorker()).toMatchObject({ working: true, working_time: observation.working_time });
-    observation = stopped;
+    expect(await readWorker()).toMatchObject({ working: true, turn_open: false, working_time: observation.working_time,
+      surfaces: observation.surfaces });
+    observation = { ...stopped, surfaces: { subagents: [{ ...child, state: "done", duration_ms: 5000 }] } };
     await publish();
-    expect(await readWorker()).toMatchObject({ working: false, working_time: null });
+    expect(await readWorker()).toMatchObject({ working: false, working_time: null, surfaces: observation.surfaces });
     expect(calls("agent.list")).toHaveLength(2);
     expect(calls("thread.page")).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("keeps the scoped project roster working across a strict bridge downgrade", async () => {
+  vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
+  script["sync.snapshot"] = () => scopedAnswer({ watermark: "1", cursor: "device-cursor", records: projectDeviceRecords() });
+  script["sync.changes"] = () => scopedAnswer({ head: "1", cursor: "device-cursor", changes: [] });
+  const [worker, coordinator] = expectedDeviceProjectRoster.agents;
+  const pin = { ...coordinator, state: "live", working: false };
+  const since = 2000;
+  const child = { id: "native-child", label: "explore", state: "running", started_at: since };
+  const idle = { ...worker, state: "live", working: false, turn_open: false,
+    surface_session_generation: "session-worker", surface_activity: { agents_running: 0, since: null, background_running: false } };
+  const running = { ...idle, working: true, working_time: { since: "2026-11-08T16:41:11Z" },
+    surface_activity: { agents_running: 1, since, background_running: false }, surfaces: { subagents: [child] } };
+  const state = { kind: "branch", run_id: "project-owner", agents: [pin] };
+  script["board.list"] = () => ({ items: [state] });
+  let greeting;
+  const setGreeting = (next) => {
+    greeting = next;
+    expect(greeting.capabilities).toEqual(expect.arrayContaining(["agents.projectWorkers", "params.strict", "sync.device"]));
+    const parsed = capabilitiesOf(greeting);
+    deviceWireVersion = greeting.api_version;
+    deviceScopedSupported = parsed.sync.device;
+    projectWorkersSupported = parsed.agents.projectWorkers;
+    projectWorkerSurfacesSupported = parsed.agents.projectWorkerSurfaces;
+  };
+  script["agent.list"] = (params) => {
+    const detail = greeting.capabilities.includes("agents.projectWorkerSurfaces");
+    if (!detail && Object.hasOwn(params, "include_surfaces")) throw new Error("strict bridge: unknown parameter include_surfaces");
+    return { ...expectedDeviceProjectRoster, agents: [detail && params.include_surfaces ? running : idle, pin] };
+  };
+  const readWorker = async () => (await read("project-owner", "project-agents")).value.agents.find((agent) => agent.id === worker.id);
+  const compactRead = { entity_id: "project-owner", include_project_workers: true };
+  const expectRosterReads = (detail) => {
+    const asks = paramsOf("agent.list");
+    expect(asks.length).toBeGreaterThan(0);
+    for (const params of asks) {
+      expect(Object.hasOwn(params, "include_surfaces")).toBe(detail);
+      expect(params).toEqual(detail ? { ...compactRead, include_surfaces: true } : compactRead);
+    }
+  };
+  const reconnect = async (next) => {
+    bridge.call.mockClear();
+    setGreeting(next);
+    registerDevice("dev-1");
+    for (const changed of stateListeners) changed();
+    await passesSettled(sync, "dev-1");
+  };
+  try {
+    setGreeting(strictWorkerRosterGreeting);
+    sync.startCacheSync(); await passesSettled(sync, "dev-1");
+    expectRosterReads(false);
+    expect(await readWorker()).toMatchObject(idle);
+
+    await reconnect(detailedWorkerRosterGreeting);
+    expectRosterReads(true);
+    expect(await readWorker()).toMatchObject(running);
+
+    await reconnect(strictWorkerRosterGreeting);
+    expectRosterReads(false);
+    const held = await readWorker();
+    expect(held).toMatchObject({ ...idle, working_time: null });
+    expect(held.surfaces?.subagents || []).not.toContainEqual(expect.objectContaining({ state: "running" }));
   } finally { vi.unstubAllGlobals(); }
 });
 

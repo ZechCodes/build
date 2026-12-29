@@ -35,6 +35,9 @@ const REASONS = Object.freeze({
   name_or_word: (name) => `"${name}" is the name of an agent, but may also mean everyone or nobody. Ask which they mean. Then use that agent's ID, or another word for everyone or nobody.`,
   status_device_away: (device) => `${device} is not connected just now, so nothing was changed.`,
   status_not_changed: (reason) => `Nothing was changed. ${reason}`,
+  agent_in_other_project: ({ agent, theirs, project }) => `Nothing was assigned. ${agent} is in ${theirs}, and that task is in ${project}. Ask which agent they mean.`,
+  assign_to_one_agent: () => "Nothing was assigned. The call has to name one agent. Ask which agent they mean.",
+  not_assigned: (reason) => `Nothing was assigned. ${reason}`,
   not_the_latest_revision: (latest) => `The latest is revision ${latest}, so no verdict was submitted.`,
 });
 

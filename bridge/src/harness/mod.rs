@@ -299,6 +299,16 @@ pub trait Harness: Send + Sync {
         Ok(())
     }
 
+    /// Confirm an explicit choice against this harness's published dynamic
+    /// catalog when creation is based on discovery.
+    fn validate_catalog_choice(
+        &self,
+        _choice: &ModelChoice,
+        _catalog: &dynamic_catalog::DynamicCatalog,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Whether this harness can be newly selected as the device default.
     fn admit_device_default(&self) -> Result<(), String> {
         Ok(())

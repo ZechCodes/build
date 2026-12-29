@@ -78,7 +78,7 @@ impl SnapshotService {
             answer = owner_detail(&view, &params, method, owner, answer)?;
         }
         if method == "agent.list" {
-            filter_project_workers(&params, &mut answer);
+            filter_agent_list(&params, &mut answer);
         }
         if method == "models.list" {
             overlay_catalog(&self.readings, &mut answer)?;
@@ -173,15 +173,18 @@ fn missing(method: &str, owner: &str) -> Result<Value, ApiError> {
     }
 }
 
-pub(in crate::app) fn filter_project_workers(params: &Value, answer: &mut Value) {
-    if params["include_project_workers"].as_bool() == Some(true) {
-        return;
-    }
-    let Some(pin) = answer["pinned_agent_id"].as_str().map(str::to_owned) else {
+pub(in crate::app) fn filter_agent_list(params: &Value, answer: &mut Value) {
+    let pin = answer["pinned_agent_id"].as_str().map(str::to_owned);
+    let Some(agents) = answer["agents"].as_array_mut() else {
         return;
     };
-    if let Some(agents) = answer["agents"].as_array_mut() {
+    if let Some(pin) = pin.filter(|_| params["include_project_workers"] != true) {
         agents.retain(|agent| agent["id"].as_str() == Some(&pin));
+    }
+    if params["include_surfaces"] != true {
+        for agent in agents.iter_mut().filter_map(Value::as_object_mut) {
+            agent.remove("surfaces");
+        }
     }
 }
 

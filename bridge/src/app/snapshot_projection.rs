@@ -498,9 +498,9 @@ impl AppState {
         owners: &BTreeSet<String>,
     ) -> SnapshotDelta {
         for owner in owners {
-            delta = match self
-                .agent_list(&json!({"entity_id": owner, "include_project_workers": true}))
-            {
+            delta = match self.agent_list(&json!({
+                "entity_id": owner, "include_project_workers": true, "include_surfaces": true
+            })) {
                 Ok(value) => put_changed(delta, previous, "agent.list", owner, value),
                 Err(_) => delta.remove("agent.list", owner),
             };

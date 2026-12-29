@@ -2912,3 +2912,38 @@ fn large_upload_first_rtc_pairing_and_reload_share_quota_but_not_authority() {
     );
     assert_eq!(allowed["ok"], true, "{allowed}");
 }
+
+#[test]
+fn large_upload_losing_disk_space_discards_both_homes_and_the_slot() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let sender = SessionSender::detached("uploader");
+    let (_, run) = planned_run_in_review(&mut state, "disk space");
+    let checkout = state.runs[&run].worktree.path.join(".build/attachments");
+    let count = |path: &Path| {
+        std::fs::read_dir(path)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                crate::scoped_upload::is_staging_name(&entry.file_name().to_string_lossy())
+            })
+            .count()
+    };
+    let params = json!({"attachment":{"entity_id":run},"name":"movie.mp4","size":6});
+    let begun = upload_call(
+        &mut state,
+        &sender,
+        "fs.uploadBegin",
+        signed_begin(&sender, params, &uuid::Uuid::new_v4().to_string(), 1),
+    );
+    let id = begun["result"]["upload_id"].as_str().unwrap();
+    assert_eq!(upload_bytes(&mut state, &sender, id, 0, b"abc")["ok"], true);
+    let home = state.local_attachments_dir();
+    assert_eq!((count(&home), count(&checkout)), (1, 1));
+    state.uploads[id].simulate_disk_pressure();
+    let failed = upload_bytes(&mut state, &sender, id, 3, b"def");
+    assert_eq!(failed["error_code"], "unavailable", "{failed}");
+    assert!(failed["error"].as_str().unwrap().contains("512 MiB"));
+    assert!(state.uploads.is_empty());
+    assert_eq!((count(&home), count(&checkout)), (0, 0));
+}

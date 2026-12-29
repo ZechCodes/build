@@ -201,6 +201,11 @@ impl StagedFile {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn simulate_disk_pressure(&mut self) {
+        self.space.as_mut().unwrap().simulated_free = Some(0);
+    }
+
     fn recheck_space(&self) -> Result<(), ApiError> {
         if let Some(space) = &self.space {
             space.recheck(&self.file)?;

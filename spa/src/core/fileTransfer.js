@@ -152,6 +152,12 @@ async function released(callRpc, upload_id) {
   }
 }
 
+async function releaseOnOpening(callRpc, begin, id) {
+  const held = await callRpc("fs.uploadBegin", { ...begin, resume_only: true });
+  if (held.completed || !held.upload_id || (id && held.upload_id !== id)) return true;
+  return released(callRpc, held.upload_id);
+}
+
 // Independent of the cancelled UI and File. A signed lookup can recover
 // a lost begin reply but cannot create a replacement for an expired upload.
 async function releasePartial(callRpc, begin, id) {
@@ -161,9 +167,7 @@ async function releasePartial(callRpc, begin, id) {
   for (let attempt = 0; attempt < MAX_STALLS; attempt++) {
     await waitForRetry({ callRpc, signal }, attempt);
     try {
-      const held = await callRpc("fs.uploadBegin", { ...begin, resume_only: true });
-      if (held.completed || !held.upload_id || (id && held.upload_id !== id)) return;
-      if (await released(callRpc, held.upload_id)) return;
+      if (await releaseOnOpening(callRpc, begin, id)) return;
     } catch (error) {
       if (!interrupted(error)) return;
     }

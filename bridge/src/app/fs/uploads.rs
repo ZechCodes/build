@@ -61,6 +61,17 @@ pub(in crate::app) struct Upload {
 }
 
 impl Upload {
+    #[cfg(test)]
+    pub(in crate::app) fn simulate_disk_pressure(&self) {
+        self.file
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .staged
+            .simulate_disk_pressure();
+    }
+
     fn validate(&self) -> Result<(), ApiError> {
         if !self.active() || !self.binding_is_live() {
             return Err(ApiError::not_found("unknown upload_id"));

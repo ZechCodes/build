@@ -3983,7 +3983,7 @@ function mountRailOnContext(host, context, swap) {
         controller.identity.entityId,
         path,
         bridgeCapabilities(context.deviceId)?.threads?.attachmentChunks === true,
-        controller.identity,
+        { ...controller.identity, deviceId: context.deviceId },
         how,
       ),
       controller.threadState,

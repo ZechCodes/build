@@ -40,7 +40,8 @@ pub(crate) fn check_space(directory: &Path, size: u64) -> Result<(), ApiError> {
 pub(super) struct Reservation {
     device: u64,
     remaining: u64,
-    available: fn(&File) -> Result<u64, ApiError>,
+    #[cfg(test)]
+    pub(super) simulated_free: Option<u64>,
 }
 
 impl Reservation {
@@ -54,7 +55,8 @@ impl Reservation {
         Ok(Self {
             device,
             remaining: size,
-            available: free_bytes,
+            #[cfg(test)]
+            simulated_free: None,
         })
     }
 
@@ -63,7 +65,11 @@ impl Reservation {
         // Includes our own remaining bytes. Other processes can consume
         // capacity without participating in this ledger.
         let promised = pending.get(&self.device).copied().unwrap_or_default();
-        checked((self.available)(file)?, promised, 0)
+        #[cfg(test)]
+        if let Some(available) = self.simulated_free {
+            return checked(available, promised, 0);
+        }
+        checked(free_bytes(file)?, promised, 0)
     }
 
     pub(super) fn written(&mut self, bytes: u64) {
@@ -106,7 +112,7 @@ fn large_upload_refuses_the_next_chunk_when_external_writes_exhaust_the_reserve(
         .unwrap();
     staged.reserve(6).unwrap();
     staged.write_chunk(0, b"abc").unwrap();
-    staged.space.as_mut().unwrap().available = |_| Ok(RESERVE + 2);
+    staged.space.as_mut().unwrap().simulated_free = Some(RESERVE + 2);
     let refusal = staged.write_chunk(3, b"def").unwrap_err();
     assert!(refusal.message().contains("512 MiB"));
     assert_eq!(staged.file.metadata().unwrap().len(), 3);

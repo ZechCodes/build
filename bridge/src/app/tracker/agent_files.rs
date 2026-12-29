@@ -284,32 +284,9 @@ impl Source {
         ledger: &StagingLedger,
         buffer: &mut [u8],
     ) -> Result<Vec<StagedCopy>, String> {
-        // Forwarding normally reuses the sender's existing copy. Reuse it
-        // only while it agrees with the durable source. A changed copy needs
-        // a new leaf in every home, including the durable store.
-        let mut rename = false;
-        if self.stored {
-            let leaf = Path::new(&self.path)
-                .file_name()
-                .ok_or("attachment has no stored filename")?;
-            let mut missing = Vec::new();
-            for home in &homes {
-                let path = home.join(leaf);
-                if !path.try_exists().map_err(|e| e.to_string())? {
-                    missing.push(home.clone());
-                } else if !self.matches(&path, buffer) {
-                    rename = true;
-                    break;
-                }
-            }
-            if rename {
-                homes.insert(0, local.to_owned());
-            } else {
-                homes = missing;
-                if homes.is_empty() {
-                    return Ok(Vec::new());
-                }
-            }
+        let mut rename = self.forwarding_homes(local, &mut homes, buffer)?;
+        if homes.is_empty() {
+            return Ok(Vec::new());
         }
         let mut copies = Vec::new();
         for home in homes {
@@ -354,6 +331,34 @@ impl Source {
             copy.staged.sync().map_err(reason)?;
         }
         Ok(copies)
+    }
+
+    // Forwarding normally reuses the sender's existing copy. A changed
+    // checkout needs a new leaf in all homes, including the durable store.
+    fn forwarding_homes(
+        &self,
+        local: &Path,
+        homes: &mut Vec<PathBuf>,
+        buffer: &mut [u8],
+    ) -> Result<bool, String> {
+        if !self.stored {
+            return Ok(false);
+        }
+        let leaf = Path::new(&self.path)
+            .file_name()
+            .ok_or("attachment has no stored filename")?;
+        let mut missing = Vec::new();
+        for home in homes.iter() {
+            let path = home.join(leaf);
+            if !path.try_exists().map_err(|e| e.to_string())? {
+                missing.push(home.clone());
+            } else if !self.matches(&path, buffer) {
+                homes.insert(0, local.to_owned());
+                return Ok(true);
+            }
+        }
+        *homes = missing;
+        Ok(false)
     }
 
     fn matches(&self, path: &Path, buffer: &mut [u8]) -> bool {

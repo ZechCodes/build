@@ -368,8 +368,8 @@ same time, start a second chat server with its own socket.
 
 ### What is installed where
 
-- `~/.local/share/build-voice/desk`: the program, its packages and its log. The log holds times, tool names and outcomes, and never
-  what was said. Sound isn't kept either.
+- `~/.local/share/build-voice/desk`: the program, its packages and its logs. The operational log, `state/log.jsonl`, holds times,
+  tool names and outcomes. Opted-in text diagnostics are kept separately under `state/logs/`.
 - `~/.config/systemd/user/build-voice-desk.service`: starts it when you log in.
 - `voice.d/desk.json` in the bridge's folder (`~/.build`): tells Build about it.
 
@@ -411,6 +411,36 @@ In the app, open App settings, then Voice agent. Turn on **Enable experimental v
 **Permissions** there you choose what voice may do by itself, what it asks for first, and what it never does.
 
 If doctor says that the bridge's folder isn't there, Build's bridge hasn't run yet as this user, or you need `--channel dev`.
+
+## Private voice diagnostics
+
+Voice text logging starts off. In **App settings → Voice agent**, select your registration and enable its voice debug log before
+starting a conversation. Turning the setting off ends the active session and drops pending text. A completed recognition from before
+Mute can still lead to tool calls and a spoken answer after Mute. The kit can record the recognition, selected dictated arguments,
+fixed outcomes and text that it sent for speech. Only a later playback cut reports a rendered sample count. The kit estimates any
+corresponding words from its speech timing. Sound is never saved.
+
+Run the commands on the bridge machine as the user who runs the bridge and kit. They report the resolved locations on stderr.
+
+```sh
+./voice-kit logs show desk
+./voice-kit logs export desk --output /absolute/path/to/private-folder/voice.jsonl
+./voice-kit logs delete desk
+```
+
+These commands cover all registrations' debug logs on the selected bridge and, when you name an installed service, that service's kit
+logs. They include both older rotations. For bridge logs alone, omit `desk`. A kit ID defaults to its registered bridge. Without one,
+select `--channel dev` for the dev bridge or `--bridge-folder` for a custom bridge state root. Use `--folder` for a custom kit
+installation root when needed.
+
+The bridge writes `voice-logs/voice.jsonl` under its state root. A supported kit writes `state/logs/voice.jsonl` under its install
+folder. The records share a `session_id`. Each writer keeps at most three files of 20 MB each. The output is JSON Lines, with each
+writer's files read oldest first. A new export file must have an absolute path in an existing owner-only (0700) directory. The file
+is mode 0600. The commands keep the data local.
+
+Before erasing, switch off debugging and wait until the conversation ends and the bridge records its session end. Erasing removes
+the active files and rotations for the selected scope. Exports are separate copies. Debug files can contain dictated words and
+model speech. Credential filtering can miss a secret in an unusual form.
 
 ## When something is wrong
 

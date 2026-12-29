@@ -7,9 +7,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from chat_protocol import Call
 from debug_filter import arguments, safe_text
 from debug_log import Writer
 from test_v1 import BLOCK, TOOL, Listener, Script, audible, receive, send
+from v1_native import Native
 from v1_wire import PROTOCOL
 
 SESSION = "synthetic_debug_id"
@@ -18,8 +20,8 @@ SPOKEN = "The garden lights are on."
 TITLE = "Check the garden lights"
 BODY = "Open the garden gate and test each timer."
 OPERATIONS = [
-    f'create_task(title="{TITLE}", body="{BODY}")\n'
-    'create_task(title="Inspect the garden", body="X-API-Key: authcanaryibis")\n',
+    (f'create_task(title="{TITLE}", body="{BODY}")\n'
+     'create_task(title="Inspect the garden", body="X-API-Key: authcanaryibis")\n'),
     SPOKEN + "\n",
 ]
 
@@ -191,3 +193,70 @@ class DebugV1(unittest.IsolatedAsyncioTestCase):
         rows = await read_until(self.path, lambda rows: sum(r.get("open") is False for r in rows) == 2)
         self.assertTrue(all(r["event"] != "heard" for r in rows))
         self.assertNotIn("spanmarker", self.path.read_text())
+
+    async def test_rejected_attempts_never_reuse_a_build_call_record(self):
+        class Client:
+            async def stream(self, messages, tools):
+                if messages[-1]["role"] == "tool":
+                    yield "done", ("", [])
+                    return
+                proposed = [
+                    Call("wrong-tool", "function", "send_instruction", '{"text":"Try the garden timer."}'),
+                    Call("malformed", "function", "create_task", '{"title": rawargumentmarker}'),
+                    Call("sent", "function", "create_task", '{"title":"Check the garden lights"}'),
+                ]
+                offered = {tool["name"] for tool in tools}
+                calls = []
+                for call in proposed:
+                    args, error = call.ready(offered)
+                    calls.append((call.name, args, call, error))
+                yield "done", ("", calls)
+
+        class NativeScript(Script):
+            def conversation_model(self, profile, tools):
+                return Native(Client(), "private promptmarker", tools)
+
+        listener = await self.start(NativeScript([(HEARD, True)], []))
+        ws = await listener.connect([TOOL], features=["local_debug"], debug_id=SESSION)
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        self.assertEqual((await receive(ws))["type"], "response.created")
+        proposal = await receive(ws)
+        self.assertEqual(proposal["call_id"], "call-1")
+        self.assertEqual((await receive(ws))["type"], "response.done")
+        await send(ws, "conversation.item.create", item={
+            "type": "function_call_output", "call_id": "call-1",
+            "output": '{"error":"declined","context":"privateresultmarker"}',
+        })
+        rows = await read_until(self.path, lambda rows: any(r.get("outcome") == "declined" for r in rows))
+        proposed = [r for r in rows if r["event"] == "tool_call"]
+        self.assertEqual([r.get("call_id") for r in proposed], [None, None, "call-1"])
+        self.assertEqual(proposed[0]["arguments"], {"text": "Try the garden timer."})
+        self.assertNotIn("arguments", proposed[1])
+        result = [r for r in rows if r["event"] == "tool_result"]
+        self.assertEqual([r.get("call_id") for r in result], [None, None, "call-1"])
+        self.assertEqual([r["outcome"] for r in result], ["no_such_function", "invalid_arguments", "declined"])
+        self.assertNotIn("marker", self.path.read_text())
+
+    async def test_reopened_gate_does_not_relabel_an_old_request(self):
+        release = asyncio.Event()
+
+        class Waiting(Script):
+            async def write(self, messages, **kwargs):
+                await release.wait()
+                yield "text", 'create_task(title="stalegenerationmarker")\n'
+
+        listener = await self.start(Waiting([(HEARD, True)], []))
+        ws = await listener.connect([TOOL], features=["local_debug"], debug_id=SESSION)
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        self.assertEqual((await receive(ws))["type"], "response.created")
+        await send(ws, "input.gate", open=False)
+        await send(ws, "input.gate", open=True)
+        await read_until(self.path, lambda rows: sum(r.get("open") is True for r in rows) == 2)
+        release.set()
+        self.assertEqual((await receive(ws))["call_id"], "call-1")
+        rows = await read_until(self.path, lambda rows: any(r["event"] == "tool_call" for r in rows))
+        call = next(r for r in rows if r["event"] == "tool_call")
+        self.assertNotIn("arguments", call)
+        self.assertNotIn("stalegenerationmarker", self.path.read_text())

@@ -2,9 +2,9 @@
 import fcntl
 import os
 import stat
+from collections.abc import Callable
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
-from typing import Callable
 
 FILE_LIMIT = 20_000_000
 LOG_DIRECTORY = "logs"

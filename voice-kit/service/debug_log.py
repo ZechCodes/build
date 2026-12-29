@@ -3,7 +3,7 @@ import json
 import threading
 import time
 from collections import deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import debug_files
 from debug_filter import TOOLS, arguments, outcome, safe_text
@@ -86,7 +86,7 @@ class Session:
         self.writer.cancel(self)
 
     def record(self, event, **fields):
-        at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        at = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
         row = {"v": 1, "at": at, "session_id": self.id, "event": event, **fields}
         data = (json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
         if len(data) <= MAX_RECORD_BYTES:

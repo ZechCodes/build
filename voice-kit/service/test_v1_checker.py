@@ -9,10 +9,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import v1_session
 from debug_log import Writer
 from prompts import CONTEXT, PLAIN, SPARE
 from test_v1 import Listener, Script
-import v1_session
 from v1_plain import MISSING_AUDIO
 from v1_wire import FEATURES, LOCAL_DEBUG
 

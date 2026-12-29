@@ -18,6 +18,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `installer/commands.py` | written for this folder |
 | `installer/deleting.py` | written for this folder |
 | `installer/http.py` | written for this folder |
+| `installer/logs.py` | written for this folder |
 | `installer/native_check.py` | written for this folder |
 | `installer/packages.py` | written for this folder |
 | `installer/place.py` | written for this folder |
@@ -42,6 +43,9 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/chat_socket.py` | written for this folder |
 | `service/chime.py` | moved, unchanged |
 | `service/cut_off.py` | moved, then changed |
+| `service/debug_files.py` | written for this folder using Build's voice log storage layout |
+| `service/debug_filter.py` | written for this folder using Build's credential and voice log rules |
+| `service/debug_log.py` | written for this folder |
 | `service/distance.py` | written in Build's `scripts/voice-seven-tools` after that commit, then moved |
 | `service/dory_calls.py` | moved, then changed |
 | `service/dory_helpers.py` | moved, then changed |
@@ -80,6 +84,8 @@ is in Build's repository, and `git log --follow` shows it.
 | `service/test_by_ear.py` | moved, then changed |
 | `service/test_carry_on.py` | moved, then changed |
 | `service/test_cut_off.py` | moved, then changed |
+| `service/test_debug_log.py` | written for this folder |
+| `service/test_debug_provider.py` | written for the disposable Build and kit qualification |
 | `service/test_dory_helpers.py` | moved, then changed |
 | `service/test_ears.py` | moved, then changed |
 | `service/test_echo.py` | moved, then changed |
@@ -115,6 +121,7 @@ is in Build's repository, and `git log --follow` shows it.
 | `test_careful.py` | written for this folder |
 | `test_chat.py` | written for this folder |
 | `test_commands.py` | written for this folder |
+| `test_debug_logs.py` | written for this folder |
 | `test_deleting.py` | written for this folder |
 | `test_docs.py` | written for this folder |
 | `test_registration.py` | written for this folder |

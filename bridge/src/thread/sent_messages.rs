@@ -131,6 +131,67 @@ mod tests {
     }
 
     #[test]
+    fn handoffs_reopen_the_chat_without_redating_it() {
+        use crate::thread::{AgentIdentity, NewPost};
+        let mut thread = Thread::for_agent("agent-a");
+        thread.post_outcome(MessageOutcome::Completed, "done", None, AT);
+        thread.wear_thread_post(NewPost::Said);
+        thread.post_user_from_agent("a handoff", AgentIdentity::new("b"), LATER);
+        assert_eq!(thread.completed_at(), None);
+        assert_eq!(thread.last_message_at().as_deref(), Some(AT));
+        thread.complete_for_user(LATER);
+        thread.post_agent_sent("a reply", AgentIdentity::new("b"), LATER);
+        assert_eq!(thread.completed_at(), None);
+        assert_eq!(thread.last_message_at().as_deref(), Some(AT));
+        thread.apply_retention_boundary(thread.last_sequence(), thread.last_sequence(), 1);
+        assert_eq!(
+            thread.clone_without_items().last_message_at().as_deref(),
+            Some(AT)
+        );
+    }
+
+    #[test]
+    fn task_traffic_and_automatic_reports_leave_an_undated_chat_undated() {
+        use serde_json::json;
+        let mut thread = Thread::for_agent("agent-a");
+        thread.post_user("assigned", None, AT);
+        thread.wear_task(
+            serde_json::from_value(json!({
+                "task_id":"t", "title":"task", "number":1, "links":{}
+            }))
+            .unwrap(),
+        );
+        assert_eq!(thread.last_message_at(), None);
+        thread.post_user("changed", None, AT);
+        thread.wear_task_notice(
+            serde_json::from_value(json!({
+                "actor":{"kind":"user"}, "action":"edited"
+            }))
+            .unwrap(),
+        );
+        assert_eq!(thread.last_message_at(), None);
+        thread.post_agent_task_action(
+            "moved",
+            serde_json::from_value(json!({
+                "task_id":"t", "title":"task", "number":1, "action":"moved"
+            }))
+            .unwrap(),
+            AT,
+        );
+        assert_eq!(thread.last_message_at(), None);
+        thread.post_outcome(MessageOutcome::Failed, "provider failed", None, AT);
+        assert_eq!(thread.last_message_at(), None);
+        thread.push_event(
+            crate::thread::ThreadEventKind::Committed,
+            Some("activity".into()),
+            None,
+            None,
+            LATER,
+        );
+        assert_eq!(thread.last_message_at(), None);
+    }
+
+    #[test]
     fn completed_at_holds_only_while_the_complete_is_newest() {
         let mut thread = Thread::for_agent("agent-a");
         thread.post_user("do it", None, AT);

@@ -171,6 +171,88 @@ fn a_pruned_complete_still_dates_the_chat_after_a_restart() {
     );
 }
 
+#[test]
+fn inbox_date_survives_buried_handoffs_pruning_and_restart() {
+    use crate::thread::{AgentIdentity, MessageOutcome, NewPost};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut record = run_record("run-1", None, NOW);
+    let agent_id = record.agents[0].id.clone();
+    let thread = &mut record.agents[0].thread;
+    thread.post_outcome(MessageOutcome::Completed, "done", None, NOW);
+    thread.wear_thread_post(NewPost::Said);
+    let later = "2026-08-22T11:00:00Z";
+    // More than a retention batch of later traffic. The second batch
+    // has no chat turn and must carry the first one's date forward.
+    for _ in 0..510 {
+        thread.post_user_from_agent("in", AgentIdentity::new("other"), later);
+        thread.post_agent_sent("out", AgentIdentity::new("other"), later);
+    }
+    store.save_run(&record).unwrap();
+    let check = |store: &Store| {
+        let record = reload_run(store, "run-1");
+        let thread = &record.agents[0].thread;
+        assert_eq!(thread.completed_at(), None);
+        assert_eq!(thread.last_message_at().as_deref(), Some(NOW));
+    };
+    check(&store);
+    store
+        .connection()
+        .execute(
+            "UPDATE thread_items SET item = json_set(item, '$.data.seen_at', ?2)
+         WHERE agent_id = ?1 AND json_extract(item, '$.data.role') = 'user'",
+            [&agent_id, later],
+        )
+        .unwrap();
+    let policy = RetentionPolicy {
+        min_messages: 0,
+        ..Default::default()
+    };
+    while store
+        .prune_conversation_batch(&agent_id, policy, "2026-12-14T12:00:00Z")
+        .unwrap()
+        .has_more
+    {}
+    assert_eq!(store.thread_item_count(&agent_id).unwrap(), 0);
+    drop(store);
+    check(&Store::new(dir.path()).unwrap());
+}
+
+#[test]
+fn inbox_legacy_retention_time_without_provenance_cannot_date_a_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let mut record = run_record("run-1", None, NOW);
+    let agent = &mut record.agents[0];
+    let id = agent.id.clone();
+    agent
+        .thread
+        .post_agent_sent("out", crate::thread::AgentIdentity::new("b"), NOW);
+    store.save_run(&record).unwrap();
+    let policy = RetentionPolicy {
+        min_messages: 0,
+        ..Default::default()
+    };
+    store
+        .prune_conversation_batch(&id, policy, "2026-12-14T12:00:00Z")
+        .unwrap();
+    let old = serde_json::json!({"sequence":1, "created_at":NOW, "completed":false});
+    let changed = store
+        .connection()
+        .execute(
+            "UPDATE conversation_retention SET latest_sent_message = ?2 WHERE agent_id = ?1",
+            [&id, &old.to_string()],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    drop(store);
+    let reopened = Store::new(dir.path()).unwrap();
+    let record = reload_run(&reopened, "run-1");
+    let thread = &record.agents[0].thread;
+    assert_eq!(thread.latest_sent_message().unwrap().sequence, 1);
+    assert_eq!(thread.last_message_at(), None);
+}
+
 /// The end of the walk. Asking for what precedes the oldest item is the
 /// ordinary way a client learns the conversation has no more history, so
 /// it answers empty rather than failing or wrapping around.

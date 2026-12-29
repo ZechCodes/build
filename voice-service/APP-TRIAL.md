@@ -128,10 +128,24 @@ channel `dev` and the chosen bridge port on `127.0.0.1`.
 
 1. In separate terminals, start the local chat backend and the independent
    [example listener](AUTHORING.md#run-the-independent-example) with the
-   models you already supplied, or start your own listener. Use a short
-   private runtime directory and a throwaway home for those test processes
-   too. Use a chat port different from both fixture ports. For this procedure
-   keep the listener, fixture and Chromium on the same machine.
+   models you already supplied, or start your own listener. Use a chat port
+   different from both fixture ports. Keep the listener, fixture and Chromium
+   on the same machine for this procedure.
+
+   To give the backends a throwaway home, copy `VOICE_TRIAL` to each terminal
+   and open a shell with the environment below. Run the backend or listener
+   command in that shell. Set model and interpreter paths explicitly there.
+
+   ```sh
+   umask 077
+   mkdir -p "$VOICE_TRIAL/backend-home" "$VOICE_TRIAL/backend-run"
+   env HOME="$VOICE_TRIAL/backend-home" XDG_RUNTIME_DIR="$VOICE_TRIAL/backend-run" \
+     XDG_CONFIG_HOME="$VOICE_TRIAL/backend-home/.config" \
+     XDG_CACHE_HOME="$VOICE_TRIAL/backend-home/.cache" \
+     XDG_DATA_HOME="$VOICE_TRIAL/backend-home/.local/share" \
+     XDG_STATE_HOME="$VOICE_TRIAL/backend-home/.local/state" \
+     HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" bash --noprofile --norc
+   ```
 2. Copy the listener's printed socket path to `VOICE_SOCKET` and the
    fixture's printed state path to `VOICE_BRIDGE_STATE`. Check the listener's
    readiness and create the registration using
@@ -180,6 +194,8 @@ channel `dev` and the chosen bridge port on `127.0.0.1`.
 
 5. In that window, visit the printed **Sign-in** URL and use the printed
    email and any synthetic name. Open the printed **Device settings** URL.
+   The fixture uses direct HTTPS, so the device can appear disconnected
+   before you save its address.
    Enter the printed **Bridge URL** in **Bridge HTTPS address** and click
    **Save and use HTTPS**.
    Refresh the page if the paired device is still loading. Open

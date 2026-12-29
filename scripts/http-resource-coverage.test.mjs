@@ -560,7 +560,7 @@ const sourceFingerprintParts = {
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
   // #724: The shared pill replaces rail count markup and amber canvas ink. No RPC or producer changes.
   // #736: omit the extra project chip when the bar links the project. No RPC or producer changes.
-  "core/agentRail.js": ["fd6949a0", "a386afdc", "64c895f3", "a54c681d", "9c70c4c8", "a7296cff", "be382c17", "ebd4286e"],
+  "core/agentRail.js": ["3f251d45", "a3052877", "3003ec5f", "1f67945a", "4bb30c22", "8d07b095", "5340f019", "63a4b1ae"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],

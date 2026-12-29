@@ -17,7 +17,7 @@ const TASKS = [ONE, TWO, THREE, FOUR, FIVE, SIX];
 /** In another order than the app lists them. */
 const AGENTS = { fixer: "agent-1", writer: "agent-2", tester: "agent-3" };
 
-const project = (id, name) => ({ key: `${deviceId}:${id}`, projectKey: deviceKey(deviceId, id), id, projectId: id, name, deviceId, kind: "project" });
+const project = (id, name) => ({ entity_id: `home-${id}`, key: `${deviceId}:${id}`, projectKey: deviceKey(deviceId, id), id, projectId: id, name, deviceId, kind: "project" });
 const workspace = (id, name) => ({ id, name, project_id: "relay", projectKey: deviceKey(deviceId, "relay"), deviceId, entity_id: `chat-${id}`, status: "ready" });
 
 const moment = () => new Promise((done) => { setTimeout(done, 5); });
@@ -151,7 +151,7 @@ describe("what was open while the user spoke", () => {
 });
 
 describe("a page that changes while voice reads the screen", () => {
-  const allow = (lookup) => { voiceSettings().permissions = { ...voiceSettings().permissions, lookup }; };
+  const allow = (permissions) => { voiceSettings().permissions = { ...voiceSettings().permissions, ...permissions }; };
   /** An answer that gets its room only after `change`. */
   const waitsFor = (change) => ({ fit: async (packed) => { const answer = packed(ANSWER_BYTES); await change(); return answer; } });
   const once = (change) => { let left = 1; return async () => { if (left--) await change(); }; };
@@ -180,7 +180,7 @@ describe("a page that changes while voice reads the screen", () => {
   });
 
   it("does so while it asks the user whether voice may look", async () => {
-    allow("ask");
+    allow({ lookup: "ask" });
     const { call, heard } = await onTask(ONE);
     const answer = call("get_context", {}, undefined, heard);
     await dialog(".voice-action-preview");
@@ -221,19 +221,22 @@ describe("a page that changes while voice reads the screen", () => {
     expect(answer).toEqual({ error: "denied" });
   });
 
-  it("still refuses any other call that the page changed under", async () => {
+  it.each([
+    ["status", { name: "this task" }],
+    ["change_task_status", { tasks: ["#1"], status: "done" }],
+    ["navigate", { target: "Attic" }],
+  ])("still refuses %s when the page changed under it", async (name, args) => {
+    allow({ status: "always" });
     const { call, heard } = await onTask(ONE);
-    for (const [name, args] of [["status", { name: "this task" }], ["change_task_status", { tasks: ["#1"], status: "done" }], ["navigate", { target: "Attic" }]]) {
-      const answer = call(name, args, undefined, heard);
-      await goTo(taskPage(TWO));
-      expect(await answer).toEqual({ error: "stale" });
-      await goTo(taskPage(ONE));
-    }
+    const answer = call(name, args, undefined, heard);
+    await goTo(taskPage(TWO));
+    expect(await answer).toEqual({ error: "denied" });
   });
 });
 
 describe("a selection the user shared", () => {
   const filePage = (path) => page({ name: "project", ...PROJECT, tab: "files", file: path });
+  const waitsForPage = (next) => ({ fit: async (packed) => { await goTo(next); return packed(ANSWER_BYTES); } });
   const select = (text) => App.viewingContext.setSelection([{ kind: "selection", path: "notes.md", text, line_start: 3, line_end: 4 }]);
 
   it("is told on the page it was shared from, and no other", async () => {
@@ -247,6 +250,4 @@ describe("a selection the user shared", () => {
     const answer = await call("get_context", {}, waitsForPage(filePage("other.md")));
     expect(JSON.stringify(answer)).not.toContain("the tide table");
   });
-
-  const waitsForPage = (next) => ({ fit: async (packed) => { await goTo(next); return packed(ANSWER_BYTES); } });
 });

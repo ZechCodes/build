@@ -59,7 +59,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules)] }); }, 60_000);
 afterAll(async () => { await session?.close(); });
 
-async function openChat(page, basePath, mode) {
+async function openChat(page, basePath, mode, snapshot = record()) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, markup(mode.column), { basePath, styles: STYLES });
   await loadBrowserModules(page, modules, basePath);
@@ -74,7 +74,7 @@ async function openChat(page, basePath, mode) {
       callRpc: (method) => (method === "tasks.get" ? new Promise(() => {}) : Promise.resolve({})),
       feed: () => feed, header, backLabel: "Inbox",
     });
-  }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header: mode.header, theme: mode.theme, record: record(), feed });
+  }, { ids: { DEVICE, PROJECT, TASK, PROJECT_KEY }, header: mode.header, theme: mode.theme, record: snapshot, feed });
   await page.locator(".task-chat-message").first().waitFor();
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
@@ -108,6 +108,33 @@ function readAt({ key, offset }) {
 }
 
 for (const mode of modes) {
+  it(`pins the expanded brief and action list authors in ${mode.label} ${mode.theme} task chat`, async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      const snapshot = record();
+      snapshot.task.body = longBody;
+      snapshot.timeline.splice(1, 0, ...Array.from({ length: 40 }, (_, i) => wireEvent({
+        id: id("te", i + 1), task_id: TASK, actor: AGENT, at: new Date(Date.parse(at(0)) + 1000 * (i + 1)).toISOString(),
+        kind: "labelled", payload: { added: [`label-${i}`] },
+      })));
+      await openChat(page, basePath, mode, snapshot);
+      await page.locator("[data-task-chat-scroll]").dispatchEvent("wheel");
+      await page.locator(".task-chat-brief [data-task-body-toggle]").click();
+      await page.locator(".task-chat-actions [data-task-chat-run]").click();
+      for (const selector of [".task-chat-brief", ".task-chat-actions"]) {
+        const { height, top } = await page.locator(selector).evaluate(row => {
+          const scroll = row.closest("[data-task-chat-scroll]");
+          const edge = scroll.getBoundingClientRect().top;
+          scroll.scrollTop += row.getBoundingClientRect().top - edge + 200;
+          const head = row.querySelector(".task-entry-head, .task-chat-head");
+          return { height: row.getBoundingClientRect().height, top: head.getBoundingClientRect().top - edge };
+        });
+        expect(height, selector).toBeGreaterThan(500);
+        expect.soft(top, selector).toBeCloseTo(0, 0);
+        await captureLayout(page, `${selector.slice(1)}-${mode.label}-${mode.theme}-pinned.png`);
+      }
+    }, { width: mode.column ? 1440 : mode.width, height: mode.height, hasTouch: !mode.column });
+  }, 60_000);
+
   it(`pins the ${mode.label} ${mode.theme} author row to the transcript edge with no seam and no jump`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await openChat(page, basePath, mode);

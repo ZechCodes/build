@@ -92,10 +92,13 @@ const pill = (page, name) => page.locator(`[data-floating-panel="${name}"]`);
 function seen() {
   const box = (selector) => document.querySelector(selector)?.getBoundingClientRect().toJSON();
   const scroller = document.querySelector("[data-task-chat-scroll]");
+  const edge = scroller.getBoundingClientRect().top;
+  const pinned = [...scroller.querySelectorAll(".task-entry-head")].map(el => el.getBoundingClientRect())
+    .find(rect => rect.top <= edge + 0.5 && rect.bottom > edge);
   const list = document.querySelector("[data-floating-panels-body]");
   const field = document.querySelector("[data-task-composer] textarea");
   return {
-    chat: box("#task-chat"), header: box(".task-chat-header"), controls: box("[data-task-chat-meta]"),
+    pinned: pinned?.toJSON(), chat: box("#task-chat"), header: box(".task-chat-header"), controls: box("[data-task-chat-meta]"),
     bar: box("[data-floating-panels-bar]"), clip: box("[data-floating-panels-clip]"), panel: box(".floating-panels-panel"),
     veil: box(".floating-panels-veil"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
     first: box("[data-task-chat-message]:not([hidden]), .task-chat-transcript > li"), scrollTop: scroller.scrollTop,
@@ -126,7 +129,9 @@ describe.each([
       const before = await page.evaluate(seen);
       await captureLayout(page, `task-relations-closed-${file}.png`);
 
-      expect(before.bar.top).toBeGreaterThanOrEqual(before.header.bottom);
+      // At the same scrollTop a different line can be pinned as text wraps.
+      const panelTop = before.pinned?.bottom ?? before.header.bottom;
+      expect(before.bar.top).toBeGreaterThanOrEqual(panelTop);
       expect((before.bar.left + before.bar.right) / 2).toBeCloseTo((before.chat.left + before.chat.right) / 2, 0);
       expect(before.clip.height).toBe(0);
       expect(before.controls.right).toBeLessThanOrEqual(before.chat.right);
@@ -140,7 +145,8 @@ describe.each([
 
       expect(conversation(open)).toEqual(conversation(before));
       expect(open.writing).toBe(true);
-      expect(open.panel.top).toBeCloseTo(open.header.bottom, 0);
+      expect(open.pinned).toEqual(before.pinned);
+      expect(open.panel.top).toBeCloseTo(panelTop, 0);
       expect(open.bar.top).toBeGreaterThanOrEqual(open.panel.bottom);
       // The background ends with the panel; the pills float over the chat (#301).
       expect(open.veil.bottom).toBeCloseTo(open.panel.bottom, 0);
@@ -234,6 +240,7 @@ it("keeps the first message clear of the pill", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await openChat(page, basePath);
     await page.evaluate(() => { document.querySelector("[data-task-chat-scroll]").scrollTop = 0; });
+    await settle(page);
     const { bar, first } = await page.evaluate(seen);
     expect(first.top).toBeGreaterThanOrEqual(bar.bottom);
   }, { width: 390, height: 844 });

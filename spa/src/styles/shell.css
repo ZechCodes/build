@@ -573,6 +573,11 @@
   /* The pill owns all motion, including an immediate change of alert colour
      under reduced motion. Don't start the global .01ms transition as well. */
   .dirtab-count { --pill-gap:6px; margin-inline-start:var(--pill-gap); transition:none; }
+  /* Keep a page scrolled to the right edge there as Tasks grows. Both
+     ends remain reachable when the reader scrolls away from that page. */
+  .dirtabs:has(> .active[data-tab^="page:"]) { scroll-snap-type:x proximity; }
+  .dirtabs > .dirtab:first-child { scroll-snap-align:start; }
+  .dirtabs > :is(.active, :last-child) { scroll-snap-align:end; }
 }
 @container view-head (max-width:759.98px) {
   .dirtab { padding:0; }

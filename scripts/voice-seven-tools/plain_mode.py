@@ -14,6 +14,7 @@ from build_side import CHANGES, Side, brief, identity, places, tidy, unknown
 from by_ear import Known, task_number
 from carry_on import CarryOn
 from cut_off import Before, cut_off
+from distance import Distance
 from dory_calls import Pieces, parse, refusal
 from dory_helpers import ASIDE, MAIN, Helpers  # noqa: F401 (the front starts the helpers)
 from dory_memory import Call, Memory, plain
@@ -48,7 +49,8 @@ MOST_CHOICES = 4    # That it is given for a name that Build doesn't know.
 
 ONE_SENTENCE = 'root ::= "I\'m " [^().?!\\n]+ "."'   # What it says while something is still running can't be a call.
 MISSED = "[The computer was busy, so some of what the user said was not heard.]\n"
-FAR = "[This came from further away than the user usually is, so it may be somebody else talking.]\n"
+FAR = ("[This was quieter than the user usually is. If it could be a request about Build, it is the user from further away: do it as usual. "
+       "If not, it is a television or somebody else: reply with only a dash: -]\n")
 NOT_SURE = "[Not sure about: {}]\n"
 UNREADABLE = "[Your last reply could not be read, and the user heard nothing. Write it again: plain words for the user, or a call on a line of its own.]"
 WENT_ON = "Not done, because the user began to talk first. Call it again if they still want it."
@@ -74,6 +76,7 @@ class Request:
         self.spoken_at, self.heard_at, self.nudges = time.monotonic(), None, 0
         self.answering = False       # Dory is writing a sentence that will be said.
         self.only_waits = False      # All that is left is what waits for the user's approval.
+        self.loudness = 0.0          # Of what the user said.
         self.finished = False        # Nothing is left to do but to say the rest.
         self.carried = 0             # How often it went on after a noise.
         self.runs = self.calls = self.read = self.written = 0
@@ -162,7 +165,7 @@ def in_words(result):
 class PlainMode(CarryOn):
     def __init__(self, to_app, _, note, helpers):
         self.note, self.words, self.helpers = note, words_of(note), helpers
-        self.line, self.memory, self.hearing = Line(to_app), Memory(), Hearing(helpers)
+        self.line, self.memory, self.hearing, self.distance = Line(to_app), Memory(), Hearing(helpers), Distance()
         self.lag, self.echo = Lag(helpers), Echo()
         self.voice = Voice(self.line, helpers.speak, note)
         self.screen = OnScreen(self.line.call, note)
@@ -326,8 +329,8 @@ class PlainMode(CarryOn):
     def step(self):
         if seconds := self.lag.lost(): self.fell_behind(seconds)
         if not self.greeted: self.greet()
-        text, r = self.for_us(self.new_words()), self.current
-        self.tell_talking("" if self.hearing.only_far else text)
+        text, r = self.new_words(), self.current
+        self.tell_talking(text)
         if text and self.voice.playing and not (r and r.open and text == r.raw): return self.talked_over(text)
         if r and r.open and not r.stale and text != r.raw:
             r.stale = True
@@ -346,12 +349,6 @@ class PlainMode(CarryOn):
         self.hearing.listen()
         self.missed = " ".join(filter(None, (self.missed, text)))
         if r and r.open: self.drop(r)
-
-    def for_us(self, text):
-        """What was heard, without what was said further off while voice talks or works. That doesn't stop it."""
-        r = self.current
-        if not self.hearing.only_far or r and r.open: return text
-        return "" if self.voice.busy or r and r.working else text
 
     def new_words(self):
         """What was heard. Our own words or a "mm-hm" after a request that is being dealt with don't count as more of it."""
@@ -511,11 +508,12 @@ class PlainMode(CarryOn):
         r.spoken_at = self.hearing.last_sound()
         r.prefix, r.missed = (old.prefix, old.missed) if old else (self.prefix, None)
         if self.missed is not None: r.missed, self.missed = self.missed, None
-        far = self.hearing.only_far
+        r.loudness = self.hearing.near.peak
+        far = self.distance.is_further(r.loudness)
         unclear = [words for words in self.hearing.unclear if f" {words} " in f" {r.text} "]
         self.note("request", words=len(r.text.split()), ours=len(raw.split()) - len(r.text.split()), why="end_mark" if self.hearing.ended else "pause", again=bool(old),
-                  resumed=self.hearing.goes_on, loudness=round(self.hearing.near.peak, 3), far=far, unclear=len(unclear), missed=r.missed is not None)
-        self.words("heard", heard=raw, text=r.text, others=self.hearing.others or None, unclear=unclear or None)
+                  resumed=self.hearing.goes_on, loudness=round(r.loudness, 3), far=far, unclear=len(unclear), missed=r.missed is not None)
+        self.words("heard", heard=raw, text=r.text, unclear=unclear or None)
         self.stop_work()
         self.give_up_changes()
         if old: self.forget(old)
@@ -660,7 +658,7 @@ class PlainMode(CarryOn):
         text = self.hearing.text
         if r is not self.current or r.stale: return False
         if r.open: return text == r.raw and self.hearing.sure() and not self.is_cut_off(r)
-        return not text or self.hearing.only_far or bool(D.ASIDE.fullmatch(text))
+        return not text or bool(D.ASIDE.fullmatch(text))
 
     def sounded(self, r, now):
         self.close_request(r)
@@ -668,6 +666,7 @@ class PlainMode(CarryOn):
         if r.carried: self.prefix = ""   # They hear the rest after all.
         if not r.heard_at:
             r.heard_at = now
+            self.distance.was_answered(r.loudness)
             self.note("first_sound", seconds=now - r.spoken_at, nudged=bool(r.nudges))
         self.voice.now.begun_at = now
 

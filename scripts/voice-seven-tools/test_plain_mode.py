@@ -1,10 +1,11 @@
 """The plain mode: `python -m unittest test_plain_mode`. Sound, turns and calls; what Dory says and calls is up to Dory."""
-import asyncio, unittest, unittest.mock
+import asyncio, base64, unittest, unittest.mock
 
 import plain_mode as M
 import stand_ins
 from prompts import PLAIN
 from stand_ins import TOOLS
+from test_near import tone
 
 SENT = {"status": "delivered"}
 CREW = [{"id": f"agent-{n}", "name": name, "project": "Pear", "device": "Workshop", "status": "working"} for n, name in enumerate(("Paper Mill", "Mossy Lane", "Pip"), 1)]
@@ -112,6 +113,69 @@ class Turns(Talk):
         self.expect_end = True
         self.helpers.up = False
         with self.assertRaises(RuntimeError): await self.running
+
+
+class FurtherAway(Talk):
+    """A television, or the user from across the room. Dory is told, and nothing else comes of it."""
+    USER, QUIETER, FAR = .2, .1, .03
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.replies |= {"tasks": "Two tasks.", "Open": "It's open.", "weather": "-"}
+
+    async def says(self, loudness, words):
+        for block in tone(loudness, .4) + tone(.001, .2): await self.mode.from_app({"type": "input_audio_buffer.append", "audio": base64.b64encode(block).decode()})
+        await self.ask(words)
+
+    async def known(self):
+        for words in ("Which tasks are there?", "Which tasks are done?", "Which tasks are mine?"): await self.says(self.USER, words)
+
+    def marks(self): return [facts["far"] for facts in self.facts("request")]
+
+    async def test_dory_is_told_that_words_came_from_further_away(self):
+        await self.known()
+        await self.says(self.FAR, "And now the weather for the north.")
+        self.assertTrue(self.last_read().endswith(f"\n{M.FAR}And now the weather for the north."), self.last_read())
+        self.assertEqual(self.marks(), [False, False, False, True])
+
+    async def test_the_user_is_not_marked_for_talking_a_bit_more_quietly_or_louder(self):
+        await self.known()
+        await self.says(self.QUIETER, "Open the first one.")
+        await self.says(3 * self.USER, "Open the second one.")
+        self.assertNotIn(True, self.marks())
+
+    async def test_nobody_is_marked_before_the_user_was_answered(self):
+        await self.says(self.USER, "And now the weather.")
+        await self.says(self.FAR, "Open the first one.")
+        self.assertNotIn(True, self.marks())
+
+    async def test_a_request_from_further_away_is_dealt_with_like_any_other(self):
+        await self.known()
+        self.replies |= {"Tell": 'send("Pip", "Commit.")', "Result of send": "I've told Pip."}
+        await self.says(self.FAR, "Tell pip to commit.")
+        self.assertEqual((self.marks()[-1], len(self.sent()), self.helpers.spoken[-1]), (True, 1, "I've told Pip."))
+
+    async def test_a_user_who_stays_further_away_is_soon_not_marked(self):
+        await self.known()
+        for n in "one", "two", "three", "four": await self.says(self.FAR, f"Open number {n}.")
+        self.assertEqual(self.marks()[3:], [True, True, True, False])
+
+    async def test_a_television_is_still_marked_after_it_got_an_answer(self):
+        await self.known()
+        self.replies["weather"] = "I can't check the weather."
+        for n in range(3): await self.says(self.FAR, "And now the weather for the north.")
+        self.assertEqual(self.marks()[3:], [True, True, True])
+
+    async def test_words_from_further_away_stop_the_reply(self):
+        await self.known()
+        self.helpers.lasts = 3
+        self.replies |= {"yourself": "I'm the voice of Build and I can open pages for you.", "Stop": "Okay."}
+        await self.hear("Tell me about yourself.", True)
+        await self.until(self.playing)
+        await asyncio.sleep(1)
+        self.asked += 1
+        await self.says(self.FAR, "Stop that please.")
+        self.assertEqual((self.count("interrupted"), self.helpers.spoken[-1]), (1, "Okay."))
 
 
 class Cuts(Talk):

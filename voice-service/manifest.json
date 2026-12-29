@@ -4,9 +4,10 @@
   "fixture_format": 1,
   "license": "Apache-2.0",
   "sha256": {
+    "AUTHORING.md": "e55ba7df652950a4486c87d55976633e7bac074f8dbdf988589d954d0084c993",
     "CHECKER.md": "1c3b8669ebf88d4aa059941ad3e3a04d48f3db81a5db5bad1132ece4c86e8c19",
     "LICENSE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
-    "README.md": "fea5142489ff9f170c4f9aaed01cb2ed5758bb2d466d17430b99f9226b378726",
+    "README.md": "0f5cbd6bccc7ddca5b27030a4d5aced9fba34a3ef9d972b87501b85bd1f0fd43",
     "VECTORS.md": "14c09ba07987b25cd0e2dd198f5f3dabed8bf96332ddef18085cd4e726e5d0f7",
     "check_cases.py": "6656a01b940c5cbf1ec71adbc1b95304fee5359a1f3774aa9445a584d5288e83",
     "check_peer.py": "177fd3068a9ec81b57a10f8676c1432cf7a861cf21cf41bffc23a2b76a7fea6a",

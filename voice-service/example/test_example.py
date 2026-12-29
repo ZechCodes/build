@@ -7,9 +7,15 @@ from session import Session
 
 PCM = b"\x00\x20" * 960
 TOOL = {
-    "type": "function", "name": "create_task", "description": "File a task.",
-    "parameters": {"type": "object", "properties": {"title": {"type": "string"}},
-                   "required": ["title"], "additionalProperties": False},
+    "type": "function",
+    "name": "create_task",
+    "description": "File a task.",
+    "parameters": {
+        "type": "object",
+        "properties": {"title": {"type": "string"}},
+        "required": ["title"],
+        "additionalProperties": False,
+    },
 }
 
 
@@ -19,6 +25,9 @@ class Script:
         self.requests = []
         self.replies = [{"content": "A reply."}]
         self.said = []
+
+    def endpoint(self, _samples):
+        return False
 
     async def recognize(self, pcm):
         self.heard.append(pcm)
@@ -50,8 +59,11 @@ class Example(unittest.IsolatedAsyncioTestCase):
         await self.session.receive({"type": kind, **fields})
 
     async def block(self):
-        await self.event("input_audio_buffer.append", start=self.offset,
-                         audio=base64.b64encode(PCM).decode("ascii"))
+        await self.event(
+            "input_audio_buffer.append",
+            start=self.offset,
+            audio=base64.b64encode(PCM).decode("ascii"),
+        )
         self.offset += 960
 
     async def utterance(self):
@@ -69,42 +81,70 @@ class Example(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.script.heard, [])
         await self.utterance()
         self.assertEqual(self.script.heard, [PCM])
-        self.assertEqual([e["type"] for e in self.events], [
-            "response.created", "response.output_audio.delta", "response.done",
-        ])
+        self.assertEqual(
+            [e["type"] for e in self.events],
+            [
+                "response.created",
+                "response.output_audio.delta",
+                "response.done",
+            ],
+        )
         self.assertEqual(self.events[-1]["status"], "completed")
 
     async def make_call(self):
         self.script.replies = [
-            {"content": None, "tool_calls": [
-                {"id": "model-1", "type": "function",
-                 "function": {"name": "create_task", "arguments": '{"title":"Sample"}'}},
-            ]},
+            {
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "model-1",
+                        "type": "function",
+                        "function": {
+                            "name": "create_task",
+                            "arguments": '{"title":"Sample"}',
+                        },
+                    },
+                ],
+            },
             {"content": "The request was declined."},
         ]
         await self.utterance()
         return self.events[1]["call_id"]
 
     async def result(self, call_id):
-        await self.event("conversation.item.create", item={
-            "type": "function_call_output", "call_id": call_id, "output": '{"error":"declined"}',
-        })
+        await self.event(
+            "conversation.item.create",
+            item={
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": '{"error":"declined"}',
+            },
+        )
 
     async def test_cut_keeps_accepted_call_and_model_gets_actual_result_once(self):
-        await self.event("session.context", devices=[{"name": "Sample", "environments": []}],
-                         complete=True)
+        await self.event(
+            "session.context",
+            devices=[{"name": "Sample", "environments": []}],
+            complete=True,
+        )
         call_id = await self.make_call()
         await self.event("conversation.item.truncate", turn=1, played_samples=0)
         await self.result(call_id)
         await self.session.job
         await self.result(call_id)
         self.assertEqual(len(self.script.requests), 2)
+        self.assertEqual(self.script.requests[0][1], [TOOL])
         messages, tools = self.script.requests[-1]
         self.assertIn("Sample", messages[1]["content"])
-        self.assertEqual(tools, [TOOL])
-        self.assertEqual(messages[-1], {
-            "role": "tool", "tool_call_id": "model-1", "content": '{"error":"declined"}',
-        })
+        self.assertEqual(tools, [])
+        self.assertEqual(
+            messages[-1],
+            {
+                "role": "tool",
+                "tool_call_id": "model-1",
+                "content": '{"error":"declined"}',
+            },
+        )
         self.assertEqual(self.script.said, ["The request was declined."])
 
     async def test_cancel_retires_silent_tool_wait(self):

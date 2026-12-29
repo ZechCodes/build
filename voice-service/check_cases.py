@@ -89,12 +89,21 @@ class Scenarios:
             for index, item in enumerate(steps)
             if kind(item) == "input.gate" and not item["event"]["open"]
         )
+        reopen = next(
+            index
+            for index in range(close + 1, len(steps))
+            if kind(steps[index]) == "input.gate"
+        )
         return Case(
             "finish_pre_mute",
             [
                 *steps[:close],
                 QUIET,
-                *steps[close:],
+                *steps[close:reopen],
+                QUIET,
+                steps[reopen],
+                QUIET,
+                *steps[reopen + 1 :],
                 *shifted(first_reply, 1),
             ],
         )
@@ -104,7 +113,11 @@ class Scenarios:
         reopen = max(
             index for index, item in enumerate(steps) if kind(item) == "input.gate"
         )
-        return Case("discard_gap", [*steps[:reopen], QUIET, *steps[reopen:]], features)
+        return Case(
+            "discard_gap",
+            [*steps[:reopen], QUIET, steps[reopen], QUIET, *steps[reopen + 1 :]],
+            features,
+        )
 
     def hold(self, features):
         steps = []
@@ -134,12 +147,9 @@ class Scenarios:
     def cuts(self):
         steps = []
         for item in self.steps("cut_during_and_after"):
-            steps.append(item)
-            if (
-                kind(item) == "conversation.item.truncate"
-                and item["event"]["turn"] == 2
-            ):
+            if kind(item) == "input_audio_buffer.append" and item["event"]["start"] > 0:
                 steps.append(QUIET)
+            steps.append(item)
         return Case("cut_during_and_after", steps)
 
     def options(self, features):
@@ -162,7 +172,18 @@ class Scenarios:
             )
         # The intermediate marker allows either an idle response or a legal drop.
         index = next(i for i, item in enumerate(steps) if kind(item) == ANNOUNCEMENT)
-        return Case(name, [*steps[: index + 1], IDLE, *steps[index + 1 :]], features)
+        reopen = max(i for i, item in enumerate(steps) if kind(item) == "input.gate")
+        return Case(
+            name,
+            [
+                *steps[: index + 1],
+                IDLE,
+                *steps[index + 1 : reopen + 1],
+                QUIET,
+                *steps[reopen + 1 :],
+            ],
+            features,
+        )
 
     def dropped_idle(self, steps):
         # Make a second announcement during the first actual response. The audible
@@ -170,7 +191,7 @@ class Scenarios:
         busy, *speech = steps
         assert kind(busy) == ANNOUNCEMENT
         speech = shifted(
-            [item for item in speech if item["event"].get("turn") != 1], -1
+            [item for item in speech if item.get("event", {}).get("turn") != 1], -1
         )
         return [*speech[:-1], busy, speech[-1], QUIET]
 

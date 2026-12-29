@@ -30,8 +30,9 @@ HOME="$scratch/home" ./voice-check --socket "$scratch/s"
 
 To exercise the complete optional feature set, replace `--features none` with
 `--features all --allow-local-debug` on the peer, and add `--allow-local-debug`
-to `voice-check`. The reference peer uses the debug ID in memory. Your service
-may write local text when you opt in. Choose a disposable directory for any log files.
+to `voice-check`. Both commands require the full flag name. The reference peer
+uses the debug ID in memory. Your service may write local text when you opt in.
+Choose a disposable directory for any log files.
 
 For TCP, start the peer with `--port 0` instead of `--socket`. It prints
 `port=<number>` for its assigned IPv4 loopback port. Run `./voice-check --port <number>`
@@ -90,7 +91,7 @@ adapter's real paths. Sending the vector's service frames directly would skip th
 | Script | Model behavior to arrange |
 | --- | --- |
 | `minimal`, `options_not_selected`, `frame_boundary`, fresh sessions | Recognize the first complete marker and provide a short reply. Send turn 1 again on a fresh connection. The boundary case carries the same audio with ignored envelope padding split across fragments. |
-| `finish_pre_mute` | Treat the first two blocks as one utterance. Deliver the first reply on gate close. Recognize the next marker after reopening at offset 1,920 and reply again. |
+| `finish_pre_mute` | Treat the first two blocks as one utterance. Deliver just one reply on gate close. Stay silent until the next marker arrives after reopening at offset 1,920, then reply again. |
 | `discard_gap`, `discard_gap_tools` | Treat the first block and old tail as an utterance broken by loss. Closing after the tail produces no reply or call. The next open segment contains a clean utterance and triggers the only reply. |
 | `reset`, `cut_race`, `cut_during_and_after` | Keep a response open after the initial audio so close or truncate can retire it. For the race, allow up to the vector's contiguous in-flight audio. In the two-cut script, the second turn completes before its cut and the third starts cleanly. |
 | `hold_and_cancel`, `hold_and_cancel_tools` | Keep generating until Hold retires the first turn. Accept input while held without queueing a reply. A fresh marker after release opens the silent turn that will be cancelled. In the tools case it waits on a pending call with a late uncertain result. A fresh marker after cancellation produces a final reply. |

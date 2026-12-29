@@ -53,7 +53,10 @@ class Options(ArgumentParser):
 
 
 def arguments(argv):
-    parser = Options(description="Check a disposable local Build v1 voice service.")
+    parser = Options(
+        description="Check a disposable local Build v1 voice service.",
+        allow_abbrev=False,
+    )
     endpoint = parser.add_mutually_exclusive_group(required=True)
     endpoint.add_argument(
         "--socket", type=socket_path, help="absolute private Unix socket"

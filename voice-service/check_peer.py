@@ -47,6 +47,7 @@ FAULTS = (
     "wrong_close",
     "echo_tools",
     "early",
+    "early_fresh_reply",
     "lost_continuation",
     "wrong_overflow_turn",
 )
@@ -93,7 +94,31 @@ class Script:
             value["item"] = {**result, "call_id": self.calls[result["call_id"]]}
         return value
 
+    def early_fresh_reply(self):
+        # Move the full second reply before the fresh input that should cause it.
+        first_done = next(
+            i for i, item in enumerate(self.steps) if kind(item) == "response.done"
+        )
+        upcoming = self.steps[first_done + 1 :]
+        begin = next(
+            i for i, item in enumerate(upcoming) if kind(item) == "response.created"
+        )
+        done = next(
+            i for i, item in enumerate(upcoming) if kind(item) == "response.done"
+        )
+        return [
+            *self.steps[: first_done + 1],
+            *upcoming[begin : done + 1],
+            *upcoming[:begin],
+            *upcoming[done + 1 :],
+        ]
+
     def advance(self, adapter):
+        if adapter.peer.options.fault == "early_fresh_reply" and adapter.case.name in (
+            "finish_pre_mute",
+            "cut_during_and_after",
+        ):
+            self.steps = self.early_fresh_reply()
         race = [
             item for item in self.steps if "race" in item and item["from"] == "service"
         ]
@@ -416,7 +441,7 @@ def feature_list(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     address = parser.add_mutually_exclusive_group(required=True)
     address.add_argument("--socket", type=socket_path)
     address.add_argument(

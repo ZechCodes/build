@@ -4,6 +4,7 @@
 import os
 import select
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -145,6 +146,76 @@ class VoiceCheck(unittest.TestCase):
         self.assert_status(
             result, 0, "PASS context_announcement_debug", "PASS policy_denial"
         )
+
+    def test_abbreviated_debug_consent_fails_before_network_io(self):
+        for spelling in ("--a", "--allow-local-debu"):
+            with (
+                self.subTest(spelling=spelling),
+                socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener,
+            ):
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                port = listener.getsockname()[1]
+                result = self.run_python(
+                    self.package / "voice-check",
+                    "--port",
+                    port,
+                    "--scenario",
+                    "new_debug_session",
+                    spelling,
+                )
+                self.assertFalse(
+                    select.select([listener], [], [], 0)[0],
+                    "invalid consent contacted the listener",
+                )
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("invalid arguments", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_example_peer_rejects_abbreviated_debug_consent_before_binding(self):
+        for spelling in ("--a", "--allow-local-debu"):
+            with (
+                self.subTest(spelling=spelling),
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-B",
+                        str(self.package / "check_peer.py"),
+                        "--socket",
+                        str(self.socket),
+                        "--features",
+                        "local_debug",
+                        spelling,
+                    ],
+                    cwd=self.home,
+                    env=self.env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                ) as peer,
+            ):
+                try:
+                    self.assertTrue(select.select([peer.stdout], [], [], 5)[0])
+                    self.assertEqual(peer.stdout.readline(), "")
+                    self.assertEqual(peer.wait(timeout=5), 2)
+                    self.assertIn("unrecognized arguments", peer.stderr.read())
+                    self.assertFalse(self.socket.exists())
+                finally:
+                    if peer.poll() is None:
+                        peer.terminate()
+                        peer.wait(timeout=5)
+                    self.socket.unlink(missing_ok=True)
+
+    def test_queued_reply_cannot_stand_in_for_fresh_input(self):
+        for name in ("finish_pre_mute", "cut_during_and_after"):
+            with self.subTest(name=name):
+                scenario = ("--scenario", name)
+                result = self.run_peer(*scenario, checker_args=scenario)
+                self.assert_status(result, 0, f"PASS {name}")
+                result = self.run_peer(
+                    *scenario, "--fault", "early_fresh_reply", checker_args=scenario
+                )
+                self.assert_status(result, 1, f"FAIL {name}", "field=type")
 
     def test_violation_and_no_payloads(self):
         for fault, field in (

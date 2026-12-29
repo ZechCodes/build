@@ -118,7 +118,8 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
             event({"tool_calls": [fragment(0, id="reused", name="create_", arguments='{"title":')]}),
             event({"tool_calls": [fragment(1, id="second", name="send_instruction", arguments='{"title":"B'),
                                   fragment(0, name="task", arguments='"A"}')]}),
-            event({"tool_calls": [fragment(1, arguments='"}')]}),
+            event({"tool_calls": [fragment(1, arguments='"}'),
+                                  fragment(2, id="rejected", name="no_such_tool", arguments="{}")]}),
             event({}, "tool_calls"),
         ], completed({"content": SPEECH}), completed({"content": None, "tool_calls": [
             {"id": "reused", "type": "function", "function": {"name": "create_task", "arguments": '{"title":"C"}'}},
@@ -136,10 +137,12 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("".join(helper.spoken), SPEECH)
         self.assertEqual(backend.requests[0]["tools"][0], {
             "type": "function", "function": {k: v for k, v in TOOL.items() if k != "type"}})
-        assistant, a, b = backend.requests[1]["messages"][-3:]
-        self.assertEqual([call["id"] for call in assistant["tool_calls"]], ["reused", "second"])
+        assistant, a, b, local = backend.requests[1]["messages"][-4:]
+        self.assertEqual([call["id"] for call in assistant["tool_calls"]], ["reused", "second", "rejected"])
         self.assertEqual([a, b], [{"role": "tool", "tool_call_id": id, "content": out}
                                   for id, out in zip(("reused", "second"), RESULTS)])
+        self.assertEqual((local["role"], local["tool_call_id"], json.loads(local["content"])["error"]),
+                         ("tool", "rejected", "no_such_function"))
         await self.speak(ws, 960)
         third = await receive(ws)
         self.assertEqual(third["arguments"], {"title": "C"})
@@ -197,14 +200,11 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         ], completed({"tool_calls": [fresh_call]}, "tool_calls"),
             completed({"content": "I received the tool results."}))
         await self.speak(ws)
-        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "completed"})
-
-        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
         proposal = await receive(ws)
         self.assertEqual(proposal["type"], "response.function_call_arguments.done")
-        self.assertEqual(proposal["turn"], 2)
+        self.assertEqual(proposal["turn"], 1)
         self.assertEqual(proposal["arguments"], {"title": "Sample"})
-        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 2, "status": "completed"})
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "completed"})
         await send(ws, "conversation.item.create", item={
             "type": "function_call_output", "call_id": proposal["call_id"], "output": RESULTS[0]})
         self.assertEqual((await receive(ws))["type"], "response.created")
@@ -231,15 +231,43 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         backend, _, ws = await self.setup_chat(*[rejected] * ROUNDS_PER_REQUEST, completed({"content": "Fresh answer."}),
                                                words=(("Sample request.", True), ("Next request.", True)))
         await self.speak(ws)
-        for turn in range(1, ROUNDS_PER_REQUEST + 1):
-            if turn > 1:
-                self.assertEqual(await receive(ws), {"type": "response.created", "turn": turn})
-            self.assertEqual(await receive(ws), {"type": "response.done", "turn": turn, "status": "completed"})
+        self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "completed"})
         with self.assertRaises(TimeoutError):
             await receive(ws, .12)
         self.assertEqual(len(backend.requests), ROUNDS_PER_REQUEST)
         await self.speak(ws, 960)
         self.assertGreater((await audible(ws))[0], 0)
+
+    async def test_local_retry_keeps_both_spoken_replies_on_the_open_turn(self):
+        call = {"id": "bad", "type": "function", "function": {"name": "no_such_tool", "arguments": "{}"}}
+        backend, helper, ws = await self.setup_chat(
+            completed({"content": "I will check.", "tool_calls": [call]}, "tool_calls"),
+            completed({"content": "That function is unavailable."}),
+            completed({"content": "Fresh answer."}),
+            words=(("Sample request.", True), ("Next request.", True)))
+        await self.speak(ws)
+        samples, done = await audible(ws)
+        self.assertEqual(done, {"type": "response.done", "turn": 1, "status": "completed"})
+        self.assertEqual(helper.spoken, ["I will check.", "That function is unavailable."])
+        self.assertGreater(samples, 0)
+        await self.speak(ws, 960, played=samples)
+        await audible(ws)
+        history = backend.requests[2]["messages"]
+        self.assertEqual(history[-4]["content"], "I will check.")
+        self.assertEqual(history[-3]["tool_call_id"], "bad")
+        self.assertEqual(history[-2]["content"], "That function is unavailable.")
+
+    async def test_local_retry_overflow_cancels_only_the_reply(self):
+        large = json.dumps({"title": "x" * 1600})
+        bad = {"id": "bad", "type": "function", "function": {"name": "no_such_tool", "arguments": large}}
+        with patch("v1_native.CONTEXT", 1600):
+            backend, _, ws = await self.setup_chat(completed({"tool_calls": [bad]}, "tool_calls"),
+                completed({"content": "Fresh answer."}), words=(("Sample request.", True), ("Next request.", True)))
+            await self.speak(ws)
+            self.assertEqual(await receive(ws), {"type": "response.done", "turn": 1, "status": "cancelled"})
+            self.assertEqual(len(backend.requests), 1)
+            await self.speak(ws, 960)
+            self.assertGreater((await audible(ws))[0], 0)
 
     async def test_complete_json_accepts_a_tool_call_with_stop(self):
         call = {"id": "valid", "type": "function", "function": {"name": "create_task", "arguments": '{"title":"Sample"}'}}

@@ -101,8 +101,8 @@ class Native:
         except (InvalidReply, OSError, ClientError) as error:
             raise ReplyFailed() from error
 
-    def called(self, turn, source):
-        turn.message.setdefault("tool_calls", []).append(source.message())
+    def called(self, reply, source):
+        reply.message.setdefault("tool_calls", []).append(source.message())
 
     def result(self, call, output):
         if output is None:

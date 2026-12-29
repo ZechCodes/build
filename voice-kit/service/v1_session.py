@@ -37,12 +37,34 @@ class Call:
 
 
 @dataclass
+class ModelReply:
+    message: dict
+    speech_separator: str
+    sayings: list = field(default_factory=list)
+    lines: list = field(default_factory=list)
+    complete_text: str | None = None
+
+    def remember(self, turn, played=None):
+        if played is None and self.complete_text is not None:
+            self.message["content"] = self.complete_text
+            return
+        if played is None:
+            words = [saying.text for saying in self.sayings]
+        else:
+            for saying in self.sayings:
+                saying.out = saying.heard(turn, played)
+            words = [saying.out for saying in self.sayings]
+        speech = self.speech_separator.join(filter(None, words))
+        self.message["content"] = "\n".join(filter(None, (speech, *self.lines)))
+
+
+@dataclass
 class Round:
     number: int
     missing_audio: bool = False
     calls: list = field(default_factory=list)
-    sayings: list = field(default_factory=list)
-    lines: list = field(default_factory=list)
+    build_calls: bool = False
+    replies: list = field(default_factory=list)
     notices: list = field(default_factory=list)
     samples: int = 0
     cut: bool = False
@@ -52,25 +74,10 @@ class Round:
     cancelled: bool = False
     retired: bool = False
     results_used: bool = False
-    message: dict | None = None
-    complete_text: str | None = None
-    speech_separator: str = " "
 
     def remember(self, played=None):
-        if self.message is None:
-            return
-        if played is None and self.complete_text is not None:
-            self.message["content"] = self.complete_text
-            self.complete_text = None
-            return
-        if played is None:
-            words = [saying.text for saying in self.sayings]
-        else:
-            for saying in self.sayings:
-                saying.out = saying.heard(self, played)
-            words = [saying.out for saying in self.sayings]
-        speech = self.speech_separator.join(filter(None, words))
-        self.message["content"] = "\n".join(filter(None, (speech, *self.lines)))
+        for reply in self.replies:
+            reply.remember(self, played)
 
 
 class Conversation:
@@ -363,21 +370,24 @@ class Conversation:
         return (turn and turn.sealed and not turn.cancelled and not turn.retired and not turn.results_used
                 and (turn.calls or turn.notices) and not self.has_pending(turn))
 
-    async def continue_request(self, turn):
-        turn.results_used = True
+    def record_results(self, turn):
         outputs = [call for call in turn.calls if call.output is not None]
         size = sum(len(call.output.encode()) for call in outputs) + 32 * max(0, len(outputs) - 1)
         if outputs and size > min(4096, self.model.room):
-            await self.overflow(turn)
-            return
+            raise ResultsTooLong()
         for call in turn.calls:
             self.model.result(call, call.output)
         for notice in turn.notices:
             self.model.notice(notice)
+        return self.model.memory.to_send()
+
+    async def continue_request(self, turn):
+        turn.results_used = True
         try:
-            self.model.memory.to_send()
+            self.record_results(turn)
         except ResultsTooLong:
-            await self.overflow(turn)
+            if turn.build_calls:
+                await self.overflow(turn)
             return
         if self.runs < ROUNDS_PER_REQUEST:
             self.start(defer=True)
@@ -392,18 +402,19 @@ class Conversation:
     def release_old_history(self):
         retained = {id(message) for message in self.model.memory.messages}
         for turn in self.rounds.values():
-            if turn.message is not None and id(turn.message) not in retained:
-                turn.message = turn.complete_text = None
+            turn.replies[:] = [reply for reply in turn.replies if id(reply.message) in retained]
+            if not turn.replies:
                 turn.calls.clear()
-                turn.sayings.clear()
-                turn.lines.clear()
+
+    def add_reply(self, turn):
+        message = self.model.memory.add("assistant", "")
+        turn.replies.append(ModelReply(message, getattr(self.model, "speech_separator", " ")))
 
     async def begin(self, missing_audio=False):
         require(self.turn < MAX_TURNS)
         self.turn += 1
         self.live = self.latest = self.rounds[self.turn] = self.audio.round = turn = Round(self.turn, missing_audio=missing_audio)
-        turn.message = self.model.memory.add("assistant", "")
-        turn.speech_separator = getattr(self.model, "speech_separator", " ")
+        self.add_reply(turn)
         await self.wire.send("response.created", turn=turn.number)
         return turn
 
@@ -413,25 +424,48 @@ class Conversation:
         if missing_audio:
             # A superseded notice should not become part of the next request's history.
             messages.append({"role": "user", "content": MISSING_AUDIO})
-        turn = None if defer else await self.begin()
+        if not defer:
+            await self.begin()
         failed = False
         try:
-            async with aclosing(self.model.write(messages, missing_audio)) as reply:
-                async for kind, value in reply:
-                    if not value or (missing_audio and kind not in ("speech", "content")):
-                        continue
-                    turn = turn or await self.begin(missing_audio)
-                    await self.take(turn, kind, value)
+            await self.generate_replies(messages, missing_audio)
         except ReplyFailed:
             failed = True
         except ResultsTooLong:
-            if not turn or not turn.calls:
+            if self.live is None:
                 raise
-            await self.stop_audio(turn)
-            await self.overflow(turn)
-            return
-        if turn:
-            await self.finish_turn(turn, loss, failed)
+            if self.live.build_calls:
+                await self.stop_audio(self.live)
+                await self.overflow(self.live)
+                return
+            failed = True
+        if self.live:
+            await self.finish_turn(self.live, loss, failed)
+
+    async def generate_replies(self, messages, missing_audio):
+        while True:
+            await self.write_reply(messages, missing_audio)
+            turn = self.live
+            if turn is None or not turn.calls or turn.build_calls:
+                return
+            # Build sees no call to continue from until a proposal reaches the wire.
+            turn.replies[-1].remember(turn)
+            messages = self.record_results(turn)
+            turn.calls.clear()
+            turn.notices.clear()
+            if self.runs >= ROUNDS_PER_REQUEST:
+                return
+            self.runs += 1
+            self.release_old_history()
+            self.add_reply(turn)
+
+    async def write_reply(self, messages, missing_audio):
+        async with aclosing(self.model.write(messages, missing_audio)) as reply:
+            async for kind, value in reply:
+                if not value or (missing_audio and kind not in ("speech", "content")):
+                    continue
+                turn = self.live or await self.begin(missing_audio)
+                await self.take(turn, kind, value)
 
     async def finish_turn(self, turn, loss, failed):
         while self.voice.to_say:
@@ -441,14 +475,14 @@ class Conversation:
         if not failed and turn.missing_audio and turn.samples and self.gate is True:
             self.input.repeat_emitted(loss)
         await self.seal(turn, "cancelled" if failed else "completed")
-        if turn.calls and self.model.room <= 0:
+        if turn.build_calls and self.model.room <= 0:
             await self.overflow(turn)
 
     async def take(self, turn, kind, value):
         if kind == "speech":
-            turn.sayings.append(self.voice.say(value))
+            turn.replies[-1].sayings.append(self.voice.say(value))
         elif kind == "content":
-            turn.complete_text = value
+            turn.replies[-1].complete_text = value
         elif kind == "invalid":
             turn.notices.append(f"[Call to {value} was not sent. Write one line with named arguments.]")
         elif kind == "call":
@@ -466,9 +500,10 @@ class Conversation:
             return
         call = Call(name, turn.number, time.monotonic() + TOOL_WAIT, source, output=error)
         turn.calls.append(call)
-        self.model.called(turn, source)
+        self.model.called(turn.replies[-1], source)
         if error is not None:
             return
+        turn.build_calls = True
         call_id = f"call-{len(self.calls) + 1}"
         self.calls[call_id] = call
         await self.wire.send("response.function_call_arguments.done", turn=turn.number,

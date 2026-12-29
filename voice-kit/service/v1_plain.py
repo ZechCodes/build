@@ -61,8 +61,8 @@ class Plain:
                 return "invalid", name
         return "ignored", None
 
-    def called(self, turn, source):
-        turn.lines.append(source)
+    def called(self, reply, source):
+        reply.lines.append(source)
 
     def result(self, call, output):
         if output is None:

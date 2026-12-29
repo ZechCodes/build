@@ -14,8 +14,10 @@ export default function (pi) {
   });
 
   pi.on("before_agent_start", (event) => {
-    if (event.prompt?.includes("Pi fixture held turn")) {
+    // Catch-up packets can quote the held turn inside a later prompt.
+    if (event.prompt?.split("\n", 1)[0]?.trim() === "Pi fixture held turn") {
       pi.sendUserMessage("Pi fixture queued turn to clear", { deliverAs: "followUp" });
+      mark("native-follow-up-queued", "queued");
     }
   });
 

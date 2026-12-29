@@ -519,6 +519,10 @@ fn stop_turn(bridge: &Bridge, provider: &Provider, root: &Path, owner: &str, age
         || digest(bridge, owner, agent),
         |state| state["turn_open"] == true && provider.count(SLOW) == 1,
     );
+    assert_eq!(
+        std::fs::read_to_string(root.join("native-follow-up-queued")).unwrap(),
+        "queued"
+    );
     wait_until(
         "Pi did not publish streaming text before the held turn ended",
         || page(bridge, owner, agent),

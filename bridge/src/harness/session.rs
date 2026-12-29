@@ -29,6 +29,10 @@ use crate::models::ModelChoice;
 pub enum HarnessError {
     #[error("harness setup error: {0}")]
     Setup(String),
+    /// The harness could not open with the requested choice. It could not
+    /// accept a turn, and the fixed reason can be shown to the user.
+    #[error("{0}")]
+    StartRefused(&'static str),
     #[error("harness session error: {0}")]
     Session(String),
     #[error("io error: {0}")]

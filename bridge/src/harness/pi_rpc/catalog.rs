@@ -142,15 +142,14 @@ pub(super) fn allows_thinking(
     data: &Value,
     id: &DynamicModelId<'_>,
     level: &str,
-) -> Result<bool, Error> {
+) -> Result<Option<bool>, Error> {
     Ok(model_rows(data)?
         .iter()
         .filter_map(Model::read)
-        .any(|model| {
-            model.provider == id.provider
-                && model.id == id.model
-                && (model.efforts().iter().any(|effort| effort == level)
-                    || (!model.reasoning && level == "off"))
+        .find(|model| model.provider == id.provider && model.id == id.model)
+        .map(|model| {
+            model.efforts().iter().any(|effort| effort == level)
+                || (!model.reasoning && level == "off")
         }))
 }
 

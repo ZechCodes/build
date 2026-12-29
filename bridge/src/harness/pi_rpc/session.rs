@@ -236,7 +236,10 @@ fn drive(
 }
 
 fn setup(error: Error) -> HarnessError {
-    HarnessError::Setup(error.to_string())
+    match error {
+        Error::ModelUnavailable => HarnessError::StartRefused(super::MODEL_SELECTION_UNAVAILABLE),
+        error => HarnessError::Setup(error.to_string()),
+    }
 }
 
 impl Drop for PiRpcSession {

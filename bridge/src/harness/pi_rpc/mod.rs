@@ -47,6 +47,9 @@ pub(super) fn open_session(
     session::PiRpcSession::open(request)
 }
 
+const MODEL_SELECTION_UNAVAILABLE: &str =
+    "Pi could not select this model. Sign in to the provider in Pi on this device or choose an available model, then try again.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
     #[error("An absolute native Pi executable is required.")]
@@ -77,6 +80,8 @@ pub enum Error {
     Mcp,
     #[error("Pi did not confirm the requested model or thinking level.")]
     Selection,
+    #[error("{}", MODEL_SELECTION_UNAVAILABLE)]
+    ModelUnavailable,
     #[error("Pi's exact private session could not be verified.")]
     SessionIdentity,
     #[error("Pi's exact private session is already running.")]
@@ -486,8 +491,10 @@ impl wire::Requests {
         self.check_idle().await?;
         if let Some(level) = thinking {
             let models = self.request("get_available_models", json!({})).await?;
-            if !catalog::allows_thinking(&models, &id, level)? {
-                return Err(Error::Selection);
+            match catalog::allows_thinking(&models, &id, level)? {
+                Some(true) => {}
+                Some(false) => return Err(Error::Selection),
+                None => return Err(Error::ModelUnavailable),
             }
         }
         let selected = self
@@ -497,7 +504,13 @@ impl wire::Requests {
                     "provider": id.provider, "modelId": id.model
                 }),
             )
-            .await?;
+            .await
+            .map_err(|error| match error {
+                // Pi uses the same refusal for a signed-out model and an
+                // unknown one. The requested model cannot take this turn.
+                Error::Rejected => Error::ModelUnavailable,
+                error => error,
+            })?;
         if selected["provider"] != id.provider || selected["id"] != id.model {
             return Err(Error::Selection);
         }

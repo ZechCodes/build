@@ -6,6 +6,8 @@ mod project_bridge;
 
 #[path = "pi_rpc/session_provider.rs"]
 mod provider;
+#[path = "pi_rpc/sign_in.rs"]
+mod sign_in;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -200,6 +202,8 @@ fn native_sessions(root: &Path, exe: &Path) {
     eprintln!("Pi fixture: unavailable exact session and quota reset");
     assert_refuses_invalid_identity(root, exe, &provider, owner, &agent, &session);
     usage_limit(root, exe, &provider, owner);
+    eprintln!("Pi fixture: refusal and recovery when the selected provider is signed out");
+    sign_in::check(root, exe, &provider, owner);
     let mut persisted: Value =
         serde_json::from_slice(&std::fs::read(root.join("pi/settings.json")).unwrap()).unwrap();
     // Starting the saved TUI can mark the current release's changelog as seen.

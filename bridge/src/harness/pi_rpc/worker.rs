@@ -371,7 +371,10 @@ impl Worker<'_> {
         let reply = self.reply(controls, choice, None, false).await?;
         match reply {
             Step::Reply(Ok(choice)) => *self.shared.model.lock().unwrap() = Some(choice),
-            Step::Reply(Err(error @ (Error::Busy | Error::Rejected | Error::Selection))) => {
+            Step::Reply(Err(
+                error
+                @ (Error::Busy | Error::Rejected | Error::Selection | Error::ModelUnavailable),
+            )) => {
                 return Ok(Some(if controls.stop.has_changed().unwrap_or(true) {
                     End::Stopped
                 } else {
@@ -673,6 +676,7 @@ fn report_unconfirmed(shared: &Shared, operation: Option<&str>) {
 fn model_error(error: Error) -> &'static str {
     match error {
         Error::Busy => "Pi is busy. Wait for the current work or stop it before changing models.",
+        Error::ModelUnavailable => super::MODEL_SELECTION_UNAVAILABLE,
         Error::Selection | Error::Rejected => {
             "Pi could not confirm this model and thinking level. Check your provider login or choose another model."
         }

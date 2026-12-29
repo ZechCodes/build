@@ -7460,6 +7460,9 @@ session reports the refusal in chat and leaves project trust to Pi. Provider
 failures carry bounded guidance and usage-limit reset times when available.
 A listed model that the provider rejects stays visible and selected, with a
 warning for that agent and exact model in the composer picker.
+When Pi cannot activate the exact model before accepting a turn, Build
+keeps the selection and records a definite delivery failure. The guidance
+offers signing in to the provider in Pi or choosing an available model.
 
 ### Messages to agents
 

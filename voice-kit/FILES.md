@@ -9,8 +9,8 @@ is in Build's repository, and `git log --follow` shows it.
 | File | Where it came from |
 |---|---|
 | `FILES.md` | written for this folder |
-| `README.md` | written for this folder |
-| `SETUP.md` | written for this folder |
+| `README.md` | written for this folder, including the local audio and diagnostics boundaries |
+| `SETUP.md` | written for this folder, including first-time Qwen and Dory recipes, model swaps, rollback and the pinned checker |
 | `VERSION` | written for this folder |
 | `installer/__init__.py` | written for this folder |
 | `installer/chat.py` | written for this folder |
@@ -126,5 +126,5 @@ is in Build's repository, and `git log --follow` shows it.
 | `test_docs.py` | written for this folder |
 | `test_registration.py` | written for this folder |
 | `test_settings.py` | written for this folder |
-| `test_setup_notes.py` | written for this folder |
+| `test_setup_notes.py` | written for this folder to run the documented setup commands with disposable files and stand-in programs |
 | `voice-kit` | written for this folder |

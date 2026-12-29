@@ -17,7 +17,14 @@ while (( $# )); do [[ $1 == --host ]] && socket=$2; shift; done
 exec sleep "${SERVES:-0}\""""
 PROGRAMS = {
     "curl": """[[ -e $HOME/no-network ]] && exit 6; echo "$*" >> "$HOME/curl.log"; printf downloaded > "${@: -1}" """,
-    "git": """case $1 in clone) mkdir llama.cpp;; rev-parse) echo c7a2009584dce855eb7dece379010e89f1ceb521;; esac""",
+    "git": """case $1 in
+clone) mkdir llama.cpp;;
+rev-parse) echo c7a2009584dce855eb7dece379010e89f1ceb521;;
+-C)
+    [[ $2 == "$BUILD_CHECKOUT" && $3 == archive && $4 == d2eee10cdfb535ff6411d955a38fc6d10fe8a42e && $5 == voice-service ]] || exit 1
+    tar -cf - -C "$2" "$5"
+    ;;
+esac""",
     "cmake": f"""[[ $1 == --build ]] || exit 0
 mkdir -p build/bin; cat > build/bin/llama-server <<'END'
 {SERVER}
@@ -34,9 +41,10 @@ def block(words):
 
 
 FETCH, BUILD, MODEL, START = block("english/alba.safetensors\nsha256sum"), block("git clone"), block("llama-quantize BF16"), block("mkdir \"$here\"")
-CONFIG, PROMPT, CLEAN, OLDER = block('cat > "$settings/desk.toml"'), block("mine.json\"\n)"), block("rm -rf llama.cpp"), block("<<JSON")
+CONFIG, PROMPT, CLEAN, OLDER = block('cat > "$settings/desk.toml"'), block("cat service/profiles/plain.json"), block("rm -rf llama.cpp"), block("<<JSON")
 LOGS = block("./voice-kit logs show desk")
-ALL = (FETCH, BUILD, MODEL, START, CONFIG, PROMPT, OLDER, CLEAN, LOGS)
+CHECKER = block('VOICE_CHECK_PACKAGE="$scratch/voice-service"')
+ALL = (FETCH, BUILD, MODEL, START, CONFIG, PROMPT, OLDER, CLEAN, LOGS, CHECKER)
 
 
 class TheCommands(unittest.TestCase):
@@ -96,6 +104,42 @@ class TheCommands(unittest.TestCase):
         self.assertEqual(wanted["service"], {"name": "Desk voice"})
         self.assertEqual(wanted["tts"]["voice"], "alba")
         self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+
+    def test_settings_and_server_agree_on_a_custom_chat_port(self):
+        self.works(FETCH)
+        self.works(BUILD)
+        custom = self.home / "custom settings"
+        override = {"XDG_CONFIG_HOME": str(custom), "CHAT_PORT": "21742"}
+        result = self.run_in("bash", CONFIG, **override)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_in("bash", block("--alias qwen3-4b"), **override)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = (self.home / "qwen-arguments.log").read_text().splitlines()
+        port = args[args.index("--port") + 1]
+        settings = tomllib.loads((custom / "build-voice/desk.toml").read_text())
+        self.assertEqual(port, "21742")
+        self.assertEqual(settings["chat"]["base_url"], f"http://127.0.0.1:{port}/v1")
+
+    def test_checker_exports_the_kit_pin_into_disposable_directories(self):
+        checkout = self.home / "checkout"
+        package = checkout / "voice-service"
+        package.mkdir(parents=True)
+        (package / "manifest.json").write_text("fixture")
+        python = Path(self.has["PATH"].split(os.pathsep)[0]) / "python3"
+        python.write_text("""#!/usr/bin/bash
+set -eu
+[[ "$*" == "-B -m unittest -v test_v1_checker" ]]
+[[ -f test_v1_checker.py && -d "$HOME" && -d "$TMPDIR" ]]
+[[ "$HOME" == "${VOICE_CHECK_PACKAGE%/voice-service}/home" ]]
+[[ "$TMPDIR" == "${VOICE_CHECK_PACKAGE%/voice-service}/tmp" ]]
+[[ "$(< "$VOICE_CHECK_PACKAGE/manifest.json")" == fixture ]]
+printf '%s' "${VOICE_CHECK_PACKAGE%/voice-service}"
+""")
+        python.chmod(0o755)
+        result = self.run_in("bash", CHECKER, BUILD_CHECKOUT=str(checkout))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith("/tmp/voice-kit-check."))
+        self.assertFalse(Path(result.stdout).exists())
 
     def test_read_export_and_erase_private_voice_logs(self):
         (Path(self.has["PATH"].split(os.pathsep)[0]) / "python3").symlink_to(sys.executable)

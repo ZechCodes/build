@@ -161,7 +161,8 @@ cd "$HOME/models/build-voice"
 )
 ```
 
-Leave it running. The server's `/v1/models` should list `qwen3-4b`. Disable thinking in the Qwen chat template as shown.
+Leave it running while you use voice. The kit's user unit starts at login. Start the separate chat server again after a
+reboot and wait for the service to become ready. The server's `/v1/models` should list `qwen3-4b`. Disable thinking in the Qwen chat template as shown.
 With a zero reasoning budget alone, thinking can appear as ordinary reply text. The kit reads that text as received.
 
 The pinned model and template were exercised with a real tool call and a declined result. The separate Build app and bridge
@@ -303,8 +304,9 @@ stops if you have a copy already:
 (
 set -euC
 umask 077
-mkdir -p "$HOME/.config/build-voice/prompt"
-cat service/profiles/plain.json > "$HOME/.config/build-voice/prompt/mine.json"
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/build-voice"
+mkdir -p "$settings/prompt"
+cat service/profiles/plain.json > "$settings/prompt/mine.json"
 )
 ```
 
@@ -320,35 +322,102 @@ supersedes the earlier repeat reply.
 
 ## Install
 
+Start your chat server first. From the kit checkout, run doctor, install when doctor passes, and check the installed listener.
+
     ./voice-kit doctor desk
     ./voice-kit install desk
+    ./voice-kit doctor desk
 
-`install` checks everything first, says how much it will download, and tells Build about the service once it can hold a conversation. If
-anything goes wrong, or you stop it, it removes what it had done. If the computer goes off in the middle, run `install` again: it starts
-over. For a development bridge on the same computer, add `--channel dev` to both.
+`doctor` checks settings, the sandbox, speech files and chat. For native chat it checks `/v1/models` and uses a
+synthetic completion, including a sample tool round trip when tools are enabled. The probe stays off the Build board.
+After installation it checks the user unit, readiness and registration. `install` reports the Python download size
+and writes the registration once the service is ready. If interrupted, rerun with the same inputs and follow the recovery message.
 
-With a fast connection, `install` took 2.5 to 3.5 minutes on two computers, `update` and `back` about 40 seconds, and `remove` up to half a
-minute. It takes longer while the computer is busy.
+In the earlier second-computer trial, a cold install took about 2.5 to 3.5 minutes, update and back took about 30
+to 40 seconds, and removal took under half a minute. Allow more time under load.
 
 | | |
 |---|---|
 | `./voice-kit update desk` | Installs this copy of voice-kit, with the settings as they are now. If the new version doesn't work, the old one goes on. If the computer went off in the middle, run it again. |
 | `./voice-kit back desk` | Restores the previous version, its settings, its listener and its managed registration. |
-| `./voice-kit remove desk` | Takes everything away that `install` made. |
+| `./voice-kit remove desk` | Removes the managed registration, user unit, installed kit and service logs. |
 
-Three options say where things are. Give them once, to `doctor` and `install`:
+Use the same options for the first doctor and install commands. Add `--channel dev` for a dev bridge, or pass
+`--bridge-folder` with the actual state root. The bridge needs to have initialized that folder as your user.
 
 | Option | Without it | Remembered |
 |---|---|---|
-| `--config FILE` | the settings are in `~/.config/build-voice/desk.toml` | Yes. To change to another file, give it to `update`. |
-| `--folder FOLDER` | the service goes into `~/.local/share/build-voice` | Yes, once it is installed. If `install` was cut off early, give it again. |
-| `--bridge-folder FOLDER` | Build's bridge has its files in `~/.build` | Yes. To change it, remove the service and install it again. |
+| `--config FILE` | `${XDG_CONFIG_HOME:-$HOME/.config}/build-voice/desk.toml` | The installed location is remembered. To choose a different file, give it to `update`. |
+| `--folder FOLDER` | `${XDG_DATA_HOME:-$HOME/.local/share}/build-voice` | The managed user unit identifies the install root. Repeat this option after an interrupted first install or if doctor cannot find it. |
+| `--bridge-folder FOLDER` | `$HOME/.build`, or `$HOME/.local/state/build-dev` with `--channel dev` | The installed bridge root is remembered. To choose a different bridge, remove and reinstall the service. |
+
+For a custom layout, set `KIT_ROOT`, `SETTINGS_FILE` and `BRIDGE_STATE` to the absolute paths of an install root,
+a private TOML file and an existing bridge state root. Run
+`./voice-kit doctor desk --folder "$KIT_ROOT" --config "$SETTINGS_FILE" --bridge-folder "$BRIDGE_STATE"`
+and `./voice-kit install desk --folder "$KIT_ROOT" --config "$SETTINGS_FILE" --bridge-folder "$BRIDGE_STATE"`.
 
 None of them interrupts a conversation: they say so and do nothing while somebody is talking, or if the service doesn't say whether
 somebody is. `./voice-kit remove desk --even-if-talking` removes it without asking.
 
 If a new version fails after it was ready, somebody may have begun to talk with it already. Then it goes on, nothing is deleted, and
 voice-kit says what to run later.
+
+## Let Build find it
+
+The kit writes `voice.d/desk.json` under the selected bridge root. The native recipe uses adapter `build` and records a
+name and local endpoint in an owner-only file. A current bridge finds it without a restart.
+
+1. In **App settings → Voice agent**, turn on **Enable experimental voice**, select the bridge computer and choose
+   **Desk voice**. Use **Refresh** if needed. Wait for the service to show **Ready**.
+2. Review **Permissions** for this registration. **Ask** needs a click on the exact preview, even after you say
+   “yes”. **Always** runs eligible requests without the click. **Never** excludes the tool from the offer and blocks
+   the action. Keep changes on **Ask** during setup. Review **Share Build context from other devices** before enabling it.
+3. Press **Start**, open the mic or use push-to-talk, and ask a short question in English. Listen for the reply. In a
+   disposable project, try task creation under **Ask**. Cancel the preview and check that the task count stays the
+   same. For a second test, approve a preview and check for one matching task. Press **Stop** when finished.
+
+The model picks among the offered tool definitions. Under **Ask**, cancelling returns `declined`. For native chat, the kit
+adds the result to the model's history as a `role: "tool"` message paired with the original `tool_call_id`. A malformed or
+unknown model call can be rejected locally and return a paired error to the model in the same conversation. A local rejection
+has no Build preview or effect. Check the preview, the actual result and the board if the model's speech is misleading.
+If a result is `unknown`, check the board for an effect before retrying.
+
+An older bridge can offer v1 speech without v1 tools or starting context. If the app cannot select a v1 registration,
+use a current app and bridge or keep an EdgeInstant service for the older bridge.
+
+## Change a model or voice
+
+For a new native model, first start its compatible local server. Keep the old alias and endpoint available for
+rollback, for example by starting the candidate on another free loopback port. Edit `[chat]` to use the new endpoint
+and exact model ID from `/v1/models`. For a text-only model, set `tools = false` in that table. Run
+`./voice-kit doctor desk` to probe the candidate, finish the active conversation, then run
+`./voice-kit update desk --migrate-chat` and `./voice-kit doctor desk`. Use the same migration flag to switch
+chat adapters on an existing Build v1 installation.
+
+To change the speaking voice, get an English Pocket embedding whose terms fit your use. Place the regular
+`.safetensors` file next to `alba.safetensors` and set `[tts]` `voice` to its filename without `.safetensors`.
+Run `./voice-kit doctor desk`, finish any conversation, then run `./voice-kit update desk`. Start again in Build
+and check that you hear the new voice. Keep the previous embedding available for rollback.
+
+### Upgrade, roll back and recover
+
+From the approved newer kit checkout, run `./voice-kit update desk` while idle. The update stages the code and a
+snapshot of your TOML. Run doctor afterwards to check readiness. The installed kit version is in
+`desk/current/about.json` under the install root.
+
+Run `./voice-kit back desk` to switch to the previous installed code and settings, including the managed listener
+and registration. A second `back` switches to the version you just left. If you had edited the TOML for the
+candidate, restore its contents to match the previous model and voice before running doctor and before the next
+update. Doctor reads the editable file. Keep the previous chat server and speech files available throughout,
+then start in Build and test again after the rollback.
+
+If the candidate fails to get ready, the installer tries to restore the previous working service. If power loss
+or forced termination cuts off an update, run doctor and repeat the update when idle. Follow the recovery
+instructions printed by the command. Wait for any conversation on the candidate to finish before retrying cleanup.
+
+Changes keep the existing permission binding when the registration ID, adapter and listener stay the same.
+Changing the adapter or listener, or removing the registration and letting Build observe its absence, can create
+a new binding. Select the service again and review its permissions before starting.
 
 ### Move a managed registration to Build v1
 
@@ -362,34 +431,40 @@ If an enabled `voice.json` also uses the installed service's listener, keep that
 and service ID, for example `./voice-kit install desk-v1 --config /path/to/desk-v1.toml`. This gives it its own private socket. If you use a port,
 choose a different one. Build may assign a new permission binding when an adapter or listener changes. Review the permissions before starting.
 
-They don't change what isn't theirs. If you replaced or changed one of the files below, they name it and leave it alone. You can change
-the name in `voice.d/desk.json`: that stays. But keep no files of your own in `~/.local/share/build-voice/desk` or in
-`$XDG_RUNTIME_DIR/build-voice-desk`, because they are cleaned up with the service.
+### Remove a service
 
-A folder that you named with `--folder` is never removed, even when nothing is left in it. `~/.local/share/build-voice` goes with the last
-service, if it is empty and not a link.
+Stop the conversation in Build, run `./voice-kit remove desk`, then click **Refresh**. The install root supplied
+with `--folder` remains even if empty. Keep personal files outside the service and runtime directories. If another
+program replaced a unit or registration, follow the ownership message before retrying.
 
-**Removing a service also resets what you allowed it.** If you install it again, even with the same name, its permissions in Build are the usual
-ones, so look at them before you talk. `update` and `back` keep them.
+Give Build time to observe removal before reinstalling. The reinstalled service starts with the default permissions even
+if you use the same ID. Review them again before you talk.
 
-`remove` leaves your settings file, prompt, speech files and chat server. If no other service uses them, you can delete what you made with
-this page. Take out the names of files that you had before:
+Stop the separately started chat server with Ctrl+C once its users are finished. Your TOML, model files, prompt, any
+external uv cache and exported logs need their own cleanup. Current kit package work uses private temporary space
+under the install root. An older kit install could leave a `uv-setuptools-*.lock` file in its temporary directory.
+Check which install made it before removing an old lock.
+
+For the default layout, omit any file or build directory you had before or still share with another service, then
+remove the remaining guide files.
 
 ```sh
 (
-rm -f "$HOME/.config/build-voice/desk.toml" "$HOME/.config/build-voice/prompt/mine.json"
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/build-voice"
+rm -f "$settings/desk.toml" "$settings/prompt/mine.json"
 cd "$HOME/models/build-voice" || exit
-rm -f nemotron-speech-streaming-en-0.6b.nemo english/model.safetensors english/tokenizer.json english/alba.safetensors BF16.gguf dory.gguf
+rm -f nemotron-speech-streaming-en-0.6b.nemo english/model.safetensors english/tokenizer.json english/alba.safetensors Qwen3-4B-Q4_K_M.gguf BF16.gguf dory.gguf
 rm -rf llama.cpp
 # These go only if nothing else is in them.
-rmdir english "$HOME/models/build-voice" "$HOME/.config/build-voice/prompt" "$HOME/.config/build-voice"
+rmdir english "$HOME/models/build-voice" "$settings/prompt" "$settings"
 )
 ```
 
 ### A second service
 
-Give it another name, such as `den`, and a settings file of its own, `~/.config/build-voice/den.toml`. Under `[service]` in that file, choose
-another `name`, so that you can tell the two apart in Build, and another `port` if you use ports. Then:
+Use another ID, such as `den`, and write a separate `den.toml` using the same private settings recipe. Under `[service]`,
+set a distinct `name` such as `Den voice`. With the default socket each service ID gets its own path. If you use service
+ports, choose a different `port`. Run the following with any first-install overrides for Den.
 
     ./voice-kit doctor den
     ./voice-kit install den
@@ -397,9 +472,10 @@ another `name`, so that you can tell the two apart in Build, and another `port` 
 Each has its own version, settings, log and permissions. Each also takes its own 3.4 GB on the disk and about 4 GB of memory, also while
 nobody talks with it.
 
-Both can use the same speech files and the same chat server. We tried that with one conversation at a time, and never with both talking at
-once. The two places for conversations in the chat server are then used by both, so expect slow answers. If you want to talk with both at the
-same time, start a second chat server with its own socket.
+Both can use the same speech files and the same chat server. A Build bridge offers one voice conversation at a time.
+In the app, stop Desk, select Den, review its separate permissions, and start it. Stop Den before switching back.
+With the Qwen recipe's single chat slot, keep other chat clients idle during voice use. Use a separate chat server
+and endpoint to avoid sharing its capacity. Finish conversations before package or model startup work on the same machine.
 
 ### What is installed where
 
@@ -408,13 +484,11 @@ same time, start a second chat server with its own socket.
 - `~/.config/systemd/user/build-voice-desk.service`: starts it when you log in.
 - `voice.d/desk.json` in the bridge's folder (`~/.build`): tells Build about it.
 
-## Let Build find it
+## Older EdgeInstant bridges
 
-A bridge that supports the registered adapter finds the service in `voice.d` and offers it in the app by its name. An older bridge with no
-Build v1 service options may support v1 speech only. Keep an EdgeInstant entry for a bridge that cannot use v1.
-
-The older single-service `voice.json` procedure below is for EdgeInstant. If you have such a file, it belongs to another voice service. Move it aside to
-use this service instead:
+The single-service `voice.json` procedure is for a Dory service configured with the EdgeInstant adapter and
+an older bridge without `voice.d` selection. If you deliberately replace the old single-service selection, back
+up the existing file first. On a current bridge you can use `voice.d` alongside the existing legacy entry.
 
     mv -n ~/.build/voice.json ~/.build/voice.json.before-desk
 
@@ -442,14 +516,48 @@ moment and run this outside Build:
 
     mv -n ~/.build/voice.json.before-desk ~/.build/voice.json
 
-In the app, open App settings, then Voice agent. Turn on **Enable experimental voice**, and choose this computer and the service. Under
-**Permissions** there you choose what voice may do by itself, what it asks for first, and what it never does.
-
 If doctor says that the bridge's folder isn't there, Build's bridge hasn't run yet as this user, or you need `--channel dev`.
+
+## Check the v1 connection with voice-check
+
+`voice-check` checks the connection between a service listener and Build's protocol. It sends synthetic PCM and expects
+scripted replies and outcomes. Use doctor and the app check above for your installed models. Use the kit's scripted
+listener in a disposable directory for protocol conformance.
+
+Set `BUILD_CHECKOUT` to the absolute path of a local Build Git checkout containing commit
+`d2eee10cdfb535ff6411d955a38fc6d10fe8a42e`. Run this from the kit directory using Python with the kit's
+`locks/front.txt` packages available, for example in a dedicated test environment. It exports the checker and tests
+the kit listener on a temporary Unix socket, with synthetic speech and outcomes.
+
+```sh
+(
+set -eu
+umask 077
+: "${BUILD_CHECKOUT:?Set BUILD_CHECKOUT to the local Build checkout}"
+scratch=$(mktemp -d /tmp/voice-kit-check.XXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+mkdir "$scratch/home" "$scratch/tmp"
+git -C "$BUILD_CHECKOUT" archive d2eee10cdfb535ff6411d955a38fc6d10fe8a42e voice-service > "$scratch/checker.tar"
+tar -xf "$scratch/checker.tar" -C "$scratch"
+cd service
+HOME="$scratch/home" TMPDIR="$scratch/tmp" VOICE_CHECK_PACKAGE="$scratch/voice-service" \
+  python3 -B -m unittest -v test_v1_checker
+)
+```
+
+The kit test checks the package manifest to select the exact protocol vectors it was written for. A package from
+a newer checkout can include added authoring files and fail the manifest check before opening a socket. Use the
+pinned export above for this test. The [independent author guide](https://github.com/ZechCodes/build/blob/74f576f73e940acb1891b02e4430a1f203e0969b/voice-service/AUTHORING.md)
+explains how to check another implementation.
+
+A direct checker run returns **0** for passed observations, **1** for an observed protocol violation and **2** for
+incomplete evidence, such as a busy listener or missing log consent. The bundled kit test expects exit 2 without
+debug consent and exit 0 with consent. Only use the checker's `--allow-local-debug` flag on a disposable listener
+whose test text may be written to disk. Build's setting below controls real conversations independently.
 
 ## Private voice diagnostics
 
-Voice text logging starts off. In **App settings → Voice agent**, select your registration and enable its voice debug log before
+Voice text logging starts off. In **App settings → Voice agent**, select your registration and turn on **Save private voice logs** before
 starting a conversation. Turning the setting off ends the active session and drops pending text. A clean request from before Mute
 or push-to-talk release can still lead to tool calls and a spoken answer. The kit can record selected dictated arguments, fixed
 outcomes and text that it sent for speech. It records recognized words only if recognition finished while the microphone gate was
@@ -460,6 +568,7 @@ Run the commands on the bridge machine as the user who runs the bridge and kit. 
 
 ```sh
 ./voice-kit logs show desk
+mkdir -p -m 700 "$HOME/private-voice"
 ./voice-kit logs export desk --output "$HOME/private-voice/voice.jsonl"
 ./voice-kit logs delete desk
 ```
@@ -474,7 +583,8 @@ folder. The records share a `session_id`. Each writer keeps at most three files 
 writer's files read oldest first. A new export file must have an absolute path in an existing owner-only (0700) directory, such as
 `$HOME/private-voice` in the example. The file is mode 0600. The commands keep the data local.
 
-Before erasing, switch off debugging and wait until the conversation ends and the bridge records its session end. Erasing removes
+Before erasing, switch off debugging and wait until the conversation ends and the bridge records its session end. Review the
+bridge-wide scope before running `delete`. Erasing removes
 the active files and rotations for the selected scope. Exports are separate copies. Debug files can contain dictated words and
 model speech. Credential filtering can miss a secret in an unusual form.
 
@@ -497,5 +607,12 @@ Start with `./voice-kit doctor desk`. It never records or prints what you say. T
 | "What runs now can't be stopped" | Do what it says when nobody is talking any more. Until then the version that runs now goes on. |
 | "What hears was up to … seconds behind" | Other programs kept the processor or the memory too busy. Run fewer of them while you talk. See "Your computer" for what it needs. |
 | Voice answers slowly | Look at what doctor says about "Hearing". Otherwise something else may be using the card or the chat server. The service goes before other work on the processor; the chat server does too if you start it with `systemd-run --user --scope -p CPUWeight=2000` before its command. |
+| A preview was cancelled but the model says something else | Check the app result and board. A cancelled Ask can return `declined` even if the model speaks an inaccurate explanation. A local native tool error can be corrected by the model without a Build preview. |
+| The connection fell behind or the provider changed | Stop and check the board for effects from the last request. Pause competing work, refresh the chosen service, run doctor, and start a fresh conversation when it is ready. The earlier trial saw each message once under load. |
+| A mic opens late, a request was partly lost, or a reply is cut | For missing input, wait for the mic to open and repeat the whole request on fresh input. Try another mic if late audio crosses a mute boundary. Mute ends capture and a clean earlier request can still finish. Hold retires pending work. Check the app's state before retrying a change. |
 
 To stop it for now: `systemctl --user stop build-voice-desk`. Build then says that voice isn't running, and everything else in Build goes on.
+
+The earlier trial used synthetic microphone input, custom directories and the same kit version in both directions.
+The guide's command tests cover default and custom directories and rollback between distinct kit versions with
+stand-ins. Physical microphone timing and automatic startup after a real login still need an app check.

@@ -814,7 +814,7 @@ fn comment_recordings(write: &TaskWrite) -> Vec<MessageAttachment> {
         .comments
         .iter()
         .flat_map(|comment| &comment.attachments)
-        .filter(|attachment| crate::voice_message::is_recording(attachment))
+        .filter(|attachment| crate::voice_message::is_audio_attachment(attachment))
         .cloned()
         .collect()
 }

@@ -35,7 +35,8 @@ function uploadItem(item, uploads, recent, support) {
     const time = new Date(item.finishedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     detail.textContent = `${item.status} · ${time}`;
   } else {
-    detail.textContent = `${bytes(item.received)} / ${bytes(item.size)}`;
+    const waiting = item.status === "reconnecting" ? "Reconnecting… · " : "";
+    detail.textContent = `${waiting}${bytes(item.received)} / ${bytes(item.size)}`;
     row.append(progress(item.received, item.size));
   }
   row.append(detail);

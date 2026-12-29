@@ -13,7 +13,13 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
-pub(in crate::app) const UPLOAD_MAX_BYTES: u64 = 256 * 1_048_576;
+mod attachment;
+mod resume;
+use crate::scoped_upload::MAX_UPLOAD_BYTES;
+use attachment::Attachment;
+pub(in crate::app) use resume::Receipt;
+use resume::Resume;
+use serde_json::Value;
 pub(in crate::app) const UPLOAD_CHUNK_BYTES: u64 = 4 * 1_048_576;
 const UPLOAD_SESSION_LIMIT: usize = 8;
 const UPLOAD_TOTAL_LIMIT: usize = 64;
@@ -24,10 +30,11 @@ const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 type UploadFailure = (ApiError, bool);
 type ReopenResult = Result<Option<crate::workspace::FileReopen>, ApiError>;
-type FinishedUpload = (String, ReopenResult);
+type FinishedUpload = (Value, ReopenResult);
 
 struct UploadFile {
     staged: StagedFile,
+    attachment: Option<attachment::Writer>,
     received: u64,
 }
 
@@ -36,9 +43,14 @@ struct UploadFile {
 #[derive(Clone)]
 pub(in crate::app) struct Upload {
     target: FileTarget,
+    attachment: Option<Attachment>,
+    resume: Option<Resume>,
+    ready: bool,
+    received: u64,
     root: PathBuf,
     path: String,
     owner: String,
+    quota_group: Option<String>,
     opening: Opening,
     event_scope: (u64, Option<u64>),
     event_live: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -49,6 +61,17 @@ pub(in crate::app) struct Upload {
 }
 
 impl Upload {
+    #[cfg(test)]
+    pub(in crate::app) fn simulate_disk_pressure(&self) {
+        self.file
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .staged
+            .simulate_disk_pressure();
+    }
+
     fn validate(&self) -> Result<(), ApiError> {
         if !self.active() || !self.binding_is_live() {
             return Err(ApiError::not_found("unknown upload_id"));
@@ -61,6 +84,9 @@ impl Upload {
     }
 
     fn validate_scope(&self, app: &AppState, root: &Path) -> Result<(), ApiError> {
+        if let Some(attachment) = &self.attachment {
+            attachment.validate(app)?;
+        }
         let checked = self.target.validate(app, root);
         if let Err(error) = checked {
             let explicit_path = matches!(
@@ -86,7 +112,7 @@ impl Upload {
     }
 
     fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.file, &other.file)
+        Arc::ptr_eq(&self.lifecycle, &other.lifecycle)
     }
 
     fn active(&self) -> bool {
@@ -113,7 +139,13 @@ impl Upload {
             .compare_exchange(ACTIVE, PUBLISHING, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| ApiError::not_found("unknown upload_id"))?;
         if !self.binding_is_live() {
-            self.lifecycle.store(CANCELLED, Ordering::Release);
+            // A signed reconnect may still claim this complete partial.
+            let state = if self.resume.is_some() {
+                ACTIVE
+            } else {
+                CANCELLED
+            };
+            self.lifecycle.store(state, Ordering::Release);
             return Err(ApiError::not_found("unknown upload_id"));
         }
         Ok(())
@@ -137,11 +169,13 @@ impl AppState {
     /// by the caller after releasing it. A claimed finish retains its worker
     /// reference and settles publication even when its map entry is removed.
     pub(in crate::app) fn drop_retired_uploads(&mut self) -> Vec<Upload> {
-        self.take_uploads(|upload| !upload.binding_is_live())
+        self.take_uploads(|upload| upload.resume.is_none() && !upload.binding_is_live())
     }
 
     pub(in crate::app) fn drop_ended_session_uploads(&mut self, session_id: &str) -> Vec<Upload> {
-        self.take_uploads(|upload| upload.owner == session_id && !upload.binding_is_live())
+        self.take_uploads(|upload| {
+            upload.resume.is_none() && upload.owner == session_id && !upload.binding_is_live()
+        })
     }
 
     fn take_uploads(&mut self, remove: impl Fn(&Upload) -> bool) -> Vec<Upload> {
@@ -158,9 +192,10 @@ impl AppState {
     }
 
     pub(in crate::app) fn upload_open_within(&self, root: &Path) -> bool {
-        self.uploads
-            .values()
-            .any(|upload| upload.root.starts_with(root))
+        self.uploads.values().any(|upload| {
+            upload.root.starts_with(root)
+                || upload.attachment.as_ref().is_some_and(|a| a.within(root))
+        })
     }
 
     pub fn spawn_upload_reaper(state: Arc<AppMutex>, interval: Duration) {
@@ -180,9 +215,14 @@ impl AppState {
     }
 
     fn take_idle_uploads(&mut self, now: Instant) -> Vec<Upload> {
+        self.expire_receipts(now);
         self.take_uploads(|upload| {
-            !upload.binding_is_live()
-                || now.saturating_duration_since(upload.last_chunk_at) >= UPLOAD_IDLE_TIMEOUT
+            let idle = now.saturating_duration_since(upload.last_chunk_at);
+            if upload.resume.is_some() {
+                idle >= resume::RETENTION
+            } else {
+                !upload.binding_is_live() || idle >= UPLOAD_IDLE_TIMEOUT
+            }
         })
     }
 
@@ -214,7 +254,11 @@ impl AppState {
     }
 
     fn upload_is_current(&self, id: &str, upload: &Upload) -> Result<(), ApiError> {
-        upload.validate()?;
+        // A dispatched chunk may have reached disk just before disconnect.
+        // Settle its confirmed offset even when the old reply cannot land.
+        if upload.resume.is_none() || !upload.active() {
+            upload.validate()?;
+        }
         self.uploads
             .get(id)
             .filter(|current| current.same(upload))
@@ -253,11 +297,21 @@ impl AppState {
         params: FsUploadBeginParams,
         caller: &SessionSender,
     ) -> Result<VerbReply, ApiError> {
-        let target = FileTarget::capture(
-            self,
-            FileScope::parse(&crate::api::v1::WireParams::wire(&params.scope))
-                .map_err(ApiError::classify)?,
-        )?;
+        if params.size > MAX_UPLOAD_BYTES {
+            return Err(ApiError::invalid_params(
+                "This file exceeds the 1 GB upload limit.",
+            ));
+        }
+        let (target, attachment) = Attachment::capture(self, &params)?;
+        let resume = Resume::verify(&params, caller)?;
+        if let Some(request) = &resume {
+            if let Some(reply) = self.resume_upload(request, caller, attachment.as_ref())? {
+                return Ok(reply);
+            }
+        }
+        if params.resume_only == Some(true) {
+            return Err(ApiError::not_found("No unfinished upload to cancel."));
+        }
         let removed = self.take_idle_uploads(Instant::now());
         let removed_paths: Vec<_> = removed.iter().map(|upload| upload.root.clone()).collect();
         if !caller.events_are_live() {
@@ -272,10 +326,25 @@ impl AppState {
                 |_app, ()| Err::<VerbReply, _>(ApiError::not_found("client session has ended")),
             ));
         }
+        // The first RTC offer precedes hello, when the browser learns it
+        // can persist a pairing hint. Never bind this fallback to the opening
+        // or use it to authenticate a resume.
+        let quota_group = caller.upload_quota_group().or_else(|| {
+            let hint = uuid::Uuid::parse_str(params.quota_hint.as_deref()?).ok()?;
+            Some(format!("rtc-{hint}"))
+        });
         let owned = self
             .uploads
             .values()
-            .filter(|upload| upload.owner == caller.session_id())
+            .filter(|upload| {
+                upload.owner == caller.session_id()
+                    || (quota_group.is_some() && quota_group == upload.quota_group)
+                    || upload
+                        .resume
+                        .as_ref()
+                        .zip(resume.as_ref())
+                        .is_some_and(|(held, next)| held.same_client(next))
+            })
             .count();
         if self.uploads.len() >= UPLOAD_TOTAL_LIMIT || owned >= UPLOAD_SESSION_LIMIT {
             return Ok(self.defer_file(
@@ -292,31 +361,23 @@ impl AppState {
                 },
             ));
         }
-        if params.size > UPLOAD_MAX_BYTES {
-            return Ok(self.defer_file(
-                removed_paths,
-                move || {
-                    for upload in removed {
-                        upload.dispose();
-                    }
-                },
-                |_app, ()| {
-                    Err::<VerbReply, _>(ApiError::invalid_params(
-                        "upload size exceeds the 268435456-byte limit",
-                    ))
-                },
-            ));
-        }
         let id = uuid::Uuid::new_v4().to_string();
+        let parent = params.parent.as_deref().unwrap_or_default();
+        let path = match &attachment {
+            Some(_) => crate::app::conversations::sanitize_attachment_name(&params.name),
+            None if parent.is_empty() => params.name.clone(),
+            None => format!("{parent}/{}", params.name),
+        };
         let upload = Upload {
             root: target.recorded_root.clone(),
-            path: if params.parent.is_empty() {
-                params.name.clone()
-            } else {
-                format!("{}/{}", params.parent, params.name)
-            },
+            path,
+            attachment,
+            resume,
+            received: 0,
+            ready: false,
             target: target.clone(),
             owner: caller.session_id().into(),
+            quota_group,
             opening: caller.opening(),
             event_scope: caller.read_scope(),
             event_live: caller.event_liveness(),
@@ -328,6 +389,7 @@ impl AppState {
         self.uploads.insert(id.clone(), upload.clone());
         // Clean expired staging on the same off-lock preparation trip.
         let captured = target.clone();
+        let create_home = upload.attachment.is_some();
         let mut paths = removed_paths;
         paths.push(target.recorded_root.clone());
         Ok(self.defer_file(
@@ -335,6 +397,11 @@ impl AppState {
             move || {
                 for upload in removed {
                     upload.dispose();
+                }
+                if create_home {
+                    std::fs::create_dir_all(&captured.recorded_root).map_err(|e| {
+                        ApiError::internal(format!("Cannot create the attachments folder: {e}"))
+                    })?;
                 }
                 captured.prepare()
             },
@@ -349,13 +416,16 @@ impl AppState {
     }
 
     fn discard_upload(&mut self, id: String, upload: Upload, error: ApiError) -> VerbReply {
+        // A queued finish can outlive the opening that dispatched it.
+        // A successor shares its file descriptor, never its lifecycle.
         if self
             .uploads
             .get(&id)
-            .is_some_and(|current| current.same(&upload))
+            .is_some_and(|current| !current.same(&upload))
         {
-            self.uploads.remove(&id);
+            return self.defer_file(Vec::new(), || (), |_app, ()| Err::<VerbReply, _>(error));
         }
+        self.uploads.remove(&id);
         upload.cancel();
         self.defer_file(
             vec![upload.root.clone()],
@@ -384,15 +454,27 @@ impl AppState {
                 #[cfg(test)]
                 super::service_test::service();
                 work.validate()?;
-                let destination = Destination::open(&prepared.root, &params.parent, &params.name)?;
-                let path = destination.path().to_string();
                 let mut file = work.file.lock().unwrap();
                 work.validate()?;
-                let staged = destination.stage(&id, params.replace.unwrap_or(false), &ledger)?;
-                *file = Some(UploadFile {
-                    staged,
-                    received: 0,
-                });
+                let payload = if let Some(attachment) = &work.attachment {
+                    attachment.stage(&prepared.root, &id, work.size, &ledger)?
+                } else {
+                    let destination = Destination::open(
+                        &prepared.root,
+                        params.parent.as_deref().unwrap_or_default(),
+                        &params.name,
+                    )?;
+                    let mut staged =
+                        destination.stage(&id, params.replace.unwrap_or(false), &ledger)?;
+                    staged.reserve(work.size)?;
+                    UploadFile {
+                        staged,
+                        received: 0,
+                        attachment: None,
+                    }
+                };
+                let path = work.path.clone();
+                *file = Some(payload);
                 drop(file);
                 Ok((id, path, work, prepared))
             },
@@ -400,10 +482,11 @@ impl AppState {
                 Ok((id, path, work, _prepared)) => {
                     let checked = app
                         .upload_is_current(&id, &work)
-                        .and_then(|()| work.target.validate(app, &_prepared.root));
+                        .and_then(|()| work.validate_scope(app, &_prepared.root));
                     if let Err(error) = checked {
                         return Ok(app.discard_upload(id, work, error));
                     }
+                    app.uploads.get_mut(&id).expect("current upload").ready = true;
                     Ok(json!({"upload_id":id,"path":path,"chunk_bytes":UPLOAD_CHUNK_BYTES}).into())
                 }
                 Err(error) => {
@@ -441,10 +524,9 @@ impl AppState {
                     }
                     match result {
                         Ok(received) => {
-                            app.uploads
-                                .get_mut(&id)
-                                .expect("owned upload")
-                                .last_chunk_at = Instant::now();
+                            let current = app.uploads.get_mut(&id).expect("owned upload");
+                            current.received = received;
+                            current.last_chunk_at = Instant::now();
                             Ok(json!({"received":received}).into())
                         }
                         Err((error, fatal)) => {
@@ -466,7 +548,9 @@ impl AppState {
     ) -> Result<VerbReply, ApiError> {
         let upload = self.owned_upload(&params.upload_id, caller)?.clone();
         let mut target = upload.target.clone();
-        target.destination = Some(upload.path.clone());
+        if upload.attachment.is_none() {
+            target.destination = Some(upload.path.clone());
+        }
         Ok(self.prepare_file(target, move |app, target, prepared| {
             let prepared = match prepared.and_then(|prepared| {
                 app.upload_is_current(&params.upload_id, &upload)?;
@@ -505,12 +589,16 @@ impl AppState {
         root: &Path,
     ) -> Result<VerbReply, ApiError> {
         match result {
-            Ok((path, reopened)) => {
+            Ok((answer, reopened)) => {
                 // The publication claim already ordered finish before cancellation.
                 // Removing an absent entry cannot resurrect an ended opening.
                 self.uploads.remove(&id);
                 self.publish_file_mutation(target, root, reopened, FilePublication::Board)?;
-                Ok(json!({"path":path,"size":upload.size}).into())
+                if let Some(attachment) = &upload.attachment {
+                    attachment.register(self, answer["path"].as_str().expect("published path"))?;
+                }
+                self.remember_finish(&upload, &id, &answer);
+                Ok(answer.into())
             }
             Err((error, true)) => {
                 self.uploads.remove(&id);
@@ -571,6 +659,11 @@ fn write_upload_chunk(
     file.staged
         .write_chunk(params.offset, &bytes)
         .map_err(|error| (error, true))?;
+    if let Some(attachment) = &mut file.attachment {
+        attachment
+            .append(params.offset, &bytes)
+            .map_err(|e| (e, true))?;
+    }
     file.received += bytes.len() as u64;
     Ok(file.received)
 }
@@ -582,7 +675,9 @@ fn finish_upload(
 ) -> Result<FinishedUpload, UploadFailure> {
     #[cfg(test)]
     super::service_test::service();
-    upload.validate().map_err(|error| (error, true))?;
+    upload
+        .validate()
+        .map_err(|error| (error, upload.resume.is_none()))?;
     if root != upload.root {
         return Err((
             ApiError::invalid_params("upload scope changed since upload began"),
@@ -605,16 +700,26 @@ fn finish_upload(
         .map_err(|error| (error, true))?;
     #[cfg(test)]
     super::service_test::before_publish();
-    upload.claim_publication().map_err(|error| (error, true))?;
+    upload
+        .claim_publication()
+        .map_err(|error| (error, upload.resume.is_none()))?;
     #[cfg(test)]
     super::service_test::after_publish_claim();
-    let path = active
-        .staged
-        .finish(upload.size)
-        .map_err(|error| (error, true))?;
+    let answer = match (&upload.attachment, &mut active.attachment) {
+        (Some(target), Some(writer)) => writer
+            .finish(target, root, &mut active.staged, upload.size)
+            .map_err(|e| (e, true))?,
+        _ => {
+            let path = active
+                .staged
+                .finish(upload.size)
+                .map_err(|error| (error, true))?;
+            json!({"path":path,"size":upload.size})
+        }
+    };
     // Remove the published staging descriptor off-lock, including failures.
     file.take();
-    Ok((path, super::deferred::persist_reopen(reopened)))
+    Ok((answer, super::deferred::persist_reopen(reopened)))
 }
 
 #[cfg(test)]
@@ -646,9 +751,14 @@ mod binding_resources {
             .unwrap();
         Upload {
             target: FileTarget::host(root.to_path_buf()),
+            attachment: None,
+            resume: None,
+            ready: true,
+            received: 0,
             root: root.to_path_buf(),
             path: "finished.txt".into(),
             owner: context.session_id().into(),
+            quota_group: None,
             opening: context.opening(),
             event_scope: context.read_scope(),
             event_live: context.event_liveness(),
@@ -656,6 +766,7 @@ mod binding_resources {
             last_chunk_at: Instant::now(),
             file: Arc::new(Mutex::new(Some(UploadFile {
                 staged,
+                attachment: None,
                 received: 0,
             }))),
             lifecycle: Arc::new(AtomicU8::new(ACTIVE)),

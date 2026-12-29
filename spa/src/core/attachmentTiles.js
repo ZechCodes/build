@@ -13,6 +13,7 @@
 //
 // Pure: HTML in, no DOM.
 
+import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_PAGED_MAX_BYTES } from "./cacheThresholds.js";
 import { esc } from "./text.js";
 import { attachmentGlyphHtml, formatAttachmentSize, isImageAttachment } from "./composer.js";
 import { previewKind } from "./attachmentPreviewKinds.js";
@@ -92,9 +93,9 @@ export const attachmentOfTile = (figure) => {
 
 /** What a press on a chip does. */
 const CHIP_ACTIONS = {
-  open: ({ attachment, kind }) => ({
+  open: ({ kind }) => ({
     verb: "Open",
-    attributes: ` data-attachment-kind="${kind}" data-attachment-size="${Number(attachment.size) || 0}" aria-haspopup="dialog"`,
+    attributes: ` data-attachment-kind="${kind}" aria-haspopup="dialog"`,
     markHtml: `<span class="thread-attachment-open" aria-hidden="true">${ICON_EYE}</span>`,
   }),
   download: () => ({
@@ -105,9 +106,10 @@ const CHIP_ACTIONS = {
 };
 
 function chipHtml({ attachment, path, name, size }) {
-  const kind = previewKind(attachment);
+  const kind = attachment.size > ATTACHMENT_PAGED_MAX_BYTES && isMediaAttachment(attachment.mime)
+    ? null : previewKind(attachment);
   const { verb, attributes, markHtml } = CHIP_ACTIONS[kind ? "open" : "download"]({ attachment, kind });
-  return `<button type="button" class="thread-attachment" data-attachment-path="${path}" data-attachment-name="${name}"${attributes} title="${verb} ${name}" aria-label="${verb} ${name}, ${size}">
+  return `<button type="button" class="thread-attachment" data-attachment-path="${path}" data-attachment-name="${name}" data-attachment-size="${Number(attachment.size) || 0}"${attributes} title="${verb} ${name}" aria-label="${verb} ${name}, ${size}">
     ${attachmentGlyphHtml(attachment.name, attachment.mime, "thread-attachment-glyph")}
     <span class="thread-attachment-meta">
       <span class="thread-attachment-name">${name}</span>
@@ -139,7 +141,12 @@ export function attachmentTileHtml(attachment, state = null) {
     name: esc(attachmentName(attachment)),
     size: esc(formatAttachmentSize(attachment.size)),
   };
-  return isMediaAttachment(attachment.mime) ? mediaTileHtml(parts, state || LOADING) : chipHtml(parts);
+  // A larger picture opens on request. A larger video keeps its play tile.
+  const bytes = Number(attachment.size) || 0;
+  const thumbnail = isVideoAttachment(attachment.mime)
+    ? bytes <= ATTACHMENT_PAGED_MAX_BYTES
+    : isImageAttachment(attachment.mime) && bytes <= ATTACHMENT_BODY_MAX_BYTES;
+  return thumbnail ? mediaTileHtml(parts, state || LOADING) : chipHtml(parts);
 }
 
 /**

@@ -1186,7 +1186,7 @@ impl DoneServer {
         json!({
             "type": "array",
             "maxItems": 10,
-            "description": "Files shown with this message or task, including on a phone. Use this for the screenshots, recordings and logs that prove a claim — a before/after, a failing run, a UI you changed — instead of listing their paths in the text, which nobody reading the message or task can open. Pass an attachment's path through unchanged, or give the full path of a file on this machine. Any regular file that is not empty is taken, up to 50 MB each: PDFs, archives, office documents, binaries and files without an extension too. Images and videos are shown in place; everything else, HTML and SVG included, is a download under its own name. Build copies your file when the call lands, so you may delete it afterwards.",
+            "description": "Files shown with this message or task, including on a phone. Use this for the screenshots, recordings and logs that prove a claim — a before/after, a failing run, a UI you changed — instead of listing their paths in the text, which nobody reading the message or task can open. Pass an attachment's path through unchanged, or give the full path of a file on this machine. Any regular file that is not empty is taken, up to 1 GB each: PDFs, archives, office documents, binaries and files without an extension too. Small images and videos preview in place. Larger files, HTML and SVG are offered as downloads. Build copies your file when the call lands, so you may delete it afterwards.",
             "items": {
                 "type": "object",
                 "properties": {

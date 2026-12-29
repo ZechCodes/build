@@ -22,8 +22,8 @@
 // A push fires only for what adds to the unread counter (#191): an agent's
 // conversation (`agent`) or a watched task (`task`).
 //
-// There is NO fetch handler on purpose: an E2EE app must never be served from a
-// stale cache.
+// The only fetch handler serves a single-use, local streamed download. All
+// application resources continue straight to the network.
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -355,4 +355,79 @@ self.addEventListener("notificationclick", (event) => {
       return navigateOrOpen(existing, url);
     })(),
   );
+});
+
+// Stream an explicitly requested save from the app directly to the download
+// manager. Each port serves one unguessable, short-lived URL. The page owns
+// the authenticated RPCs. The worker never learns their scope or disk paths.
+const downloads = new Map();
+self.addEventListener("message", ({ data, ports, source }) => {
+  if (data?.type !== "build.download" || !ports[0] || !source?.url?.startsWith(self.registration.scope)) return;
+  if (!Number.isSafeInteger(data.size) || data.size < 1 || typeof data.name !== "string") return;
+  const id = crypto.randomUUID();
+  const expiry = setTimeout(() => {
+    downloads.delete(id);
+    ports[0].close();
+  }, 20_000);
+  downloads.set(id, { port: ports[0], name: data.name, size: data.size, expiry });
+  ports[0].postMessage({ ready: id });
+});
+
+function downloadResponse({ port, size, name }) {
+  const body = new ReadableStream({
+    pull(controller) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          port.close();
+          reject(new Error("Download interrupted"));
+        }, 120_000);
+        port.onmessage = ({ data }) => {
+          clearTimeout(timer);
+          if (!(data instanceof Uint8Array) || !data.length || data.length > size) {
+            port.close();
+            reject(new Error("Download incomplete"));
+            return;
+          }
+          size -= data.length;
+          controller.enqueue(data);
+          if (size === 0) {
+            controller.close();
+            port.postMessage("done");
+            port.close();
+          }
+          resolve();
+        };
+        port.postMessage("pull");
+      });
+    },
+    cancel() {
+      port.postMessage("cancel");
+      port.close();
+    },
+  });
+  const filename = encodeURIComponent(name).replace(/['()*]/g, (ch) => "%" + ch.charCodeAt(0).toString(16));
+  return new Response(body, { headers: {
+    "Content-Type": "application/octet-stream",
+    "Content-Length": String(size),
+    "Content-Disposition": `attachment; filename*=UTF-8''${filename}`,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  } });
+}
+
+self.addEventListener("fetch", (event) => {
+  const prefix = self.registration.scope + ".download/";
+  const { request } = event;
+  if (!request.url.startsWith(prefix)) return;
+  const id = request.url.slice(prefix.length);
+  const pending = downloads.get(id);
+  if (!pending || request.method !== "GET" || request.destination !== "document") {
+    event.respondWith(new Response(null, { status: request.mode === "navigate" ? 204 : 410 }));
+    return;
+  }
+  downloads.delete(id);
+  clearTimeout(pending.expiry);
+  event.respondWith(downloadResponse(pending));
 });

@@ -6,9 +6,10 @@
 // number, so a permission prompt answered late, or a stop event from a
 // discarded recording, cannot bring the old attempt back.
 
-import { ATTACHMENT_MAX_BYTES } from "./composer.js";
 import { acquireMicrophone } from "./microphoneLease.js";
 
+// Short voice messages must fit a listening model’s audio input.
+const RECORDING_MAX_BYTES = 5 * 1024 * 1024;
 const FORMATS = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
 const EXTENSIONS = { "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg" };
 const CHUNK_MS = 250;
@@ -32,7 +33,8 @@ const RECORDED_NAME = /^voice-message-\d{4}(?:-\d{2}){5}\.(\w+)$/;
  *  the ending that goes with its type. An audio file the user attached is not,
  *  however alike its name. The bridge applies the same rule
  *  (`bridge/src/voice_message.rs`). */
-export const isVoiceMessage = ({ name, mime }) => {
+export const isVoiceMessage = ({ name, mime, size }) => {
+  if (size > RECORDING_MAX_BYTES) return false;
   const extension = RECORDED_NAME.exec(name || "")?.[1];
   return Boolean(extension) && EXTENSIONS[mime] === extension;
 };
@@ -47,7 +49,7 @@ export function createVoiceRecorder({
   mediaDevices = globalThis.navigator?.mediaDevices,
   Recorder = globalThis.MediaRecorder,
   now = Date.now,
-  maxBytes = ATTACHMENT_MAX_BYTES,
+  maxBytes = RECORDING_MAX_BYTES,
   onChange = () => {},
 } = {}) {
   const supported = Boolean(mediaDevices?.getUserMedia && Recorder);

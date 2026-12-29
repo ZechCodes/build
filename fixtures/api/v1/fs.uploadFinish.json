@@ -15,5 +15,18 @@
     "conflict",
     "busy",
     "internal"
+  ],
+  "examples": [
+    {
+      "params": {
+        "upload_id": "upload-10"
+      },
+      "result": {
+        "path": ".build/attachments/ab1234567890-clip.mp4",
+        "size": 1073741824,
+        "mime": "video/mp4",
+        "name": "clip.mp4"
+      }
+    }
   ]
 }

@@ -16,6 +16,9 @@ it("hides an empty tray, subscribes to state, prunes recent history and disposes
   listener();
   expect(document.querySelector('[role="status"]').textContent).toBe("Uploading 1 file · 25%");
   document.querySelector(".fupload-summary").click();
+  snapshot.active[0].status = "reconnecting";
+  listener();
+  expect(document.querySelector(".fupload-detail").textContent).toContain("Reconnecting");
   document.querySelector(".fupload-action").click();
   expect(uploads.cancel).toHaveBeenCalledWith("one");
   vi.advanceTimersByTime(60_000);

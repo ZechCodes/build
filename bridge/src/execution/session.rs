@@ -484,6 +484,12 @@ impl SessionLease {
     pub(crate) fn device_id(&self) -> &str {
         self.0.identity.device_id()
     }
+    pub(crate) fn http_family(&self) -> Option<&str> {
+        match &self.0.identity {
+            Identity::Http(identity) => Some(&identity.family_id),
+            Identity::Relay(_) => None,
+        }
+    }
     pub fn authorization(&self) -> AuthorizationLease {
         self.0.authorization.clone()
     }

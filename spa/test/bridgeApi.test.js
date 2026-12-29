@@ -124,7 +124,7 @@ describe("adapter selection", () => {
       changes: { subscriptions: true, filesHints: false, kinds: ["state", "thread", "git", "files"], projectSources: false },
       git: { projectSources: false, showPaths: false },
       term: { projectSources: false },
-      fs: { treePaged: false, projectSources: false, projectSourcePath: false, uploads: false, createDirectory: false, createFile: false },
+      fs: { treePaged: false, projectSources: false, projectSourcePath: false, uploads: false, largeUploads: false, createDirectory: false, createFile: false },
       requests: { priority: true },
       models: { dynamicCatalog: false },
       rtc: { clientLanCache: false },

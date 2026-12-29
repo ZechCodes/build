@@ -34,21 +34,18 @@
 
 use super::AppState;
 use crate::app::conversations::{
-    mime_hint, sanitize_attachment_name, served_mime, write_attachment, AttachmentAuthor,
+    attachment_leaf, mime_hint, sanitize_attachment_name, write_attachment, AttachmentAuthor,
     ATTACHMENTS_PER_MESSAGE_MAX, ATTACHMENT_MAX_BYTES, MIME_SNIFF_BYTES,
 };
 use crate::app::require_str;
 use crate::app::sha256_hex;
-use crate::encoding::{b64decode, b64encode};
+use crate::encoding::b64decode;
 use serde_json::{json, Value};
 use std::io::Read;
 
-/// The most one `tasks.attachment` answer carries. A user's upload is capped
-/// at the same size so it always comes back whole; an agent's recording can be
-/// ten times that, and is read back in pieces of this size. Base64 costs a
-/// third on top, and the piece plus its envelope still fits under the 8 MiB
-/// DataChannel reassembly cap.
-pub const ATTACHMENT_READ_CHUNK_BYTES: u64 = ATTACHMENT_MAX_BYTES;
+/// One ranged or default reply fits under the 8 MiB DataChannel reassembly
+/// cap including its base64 expansion and envelope, regardless of file size.
+pub const ATTACHMENT_READ_CHUNK_BYTES: u64 = 5 * 1_048_576;
 
 impl AppState {
     /// `tasks.attach` — take one file the reviewer is filing with a task and
@@ -80,7 +77,7 @@ impl AppState {
         }
         let home = self.local_attachments_dir();
         let name = sanitize_attachment_name(&filename);
-        let stored = format!("{}-{name}", &sha256_hex(&content)[..12]);
+        let stored = attachment_leaf(&sha256_hex(&content), &name);
         write_attachment(&home, &stored, &content)?;
         let path = home.join(&stored);
         let head = &content[..content.len().min(MIME_SNIFF_BYTES)];
@@ -184,19 +181,6 @@ fn read_head(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     Ok(head)
 }
 
-/// The whole file's size, and at most `length` bytes of it from `offset`. An
-/// offset at or past the end answers an empty piece rather than an error: the
-/// reader asked for what is left, and nothing is.
-fn read_range(path: &std::path::Path, offset: u64, length: u64) -> std::io::Result<(u64, Vec<u8>)> {
-    use std::io::{Seek, SeekFrom};
-    let mut file = std::fs::File::open(path)?;
-    let size = file.metadata()?.len();
-    let mut piece = Vec::new();
-    file.seek(SeekFrom::Start(offset.min(size)))?;
-    file.take(length).read_to_end(&mut piece)?;
-    Ok((size, piece))
-}
-
 /// Task admission is completed before this filesystem-only phase.
 pub(in crate::app) fn read_task_attachment(
     home: &std::path::Path,
@@ -204,25 +188,10 @@ pub(in crate::app) fn read_task_attachment(
 ) -> Result<Value, String> {
     let path = require_str(params, "path")?;
     let target = resolve_task_attachment(home, &path)?;
-    let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
-    let length = params
-        .get("length")
-        .and_then(Value::as_u64)
-        .unwrap_or(ATTACHMENT_READ_CHUNK_BYTES)
-        .min(ATTACHMENT_READ_CHUNK_BYTES);
-    let (size, piece) = read_range(&target, offset, length)
-        .map_err(|e| format!("cannot read the attachment: {e}"))?;
-    let head = read_head(&target).map_err(|e| format!("cannot read the attachment: {e}"))?;
-    Ok(json!({
-        "path": path,
-        "size": size,
-        "mime": served_mime(&target, &head),
-        "offset": offset,
-        "content_b64": b64encode(&piece),
-    }))
+    crate::app::conversations::read_attachment_page(&target, &path, params)
 }
 
-fn resolve_task_attachment(
+pub(super) fn resolve_task_attachment(
     home: &std::path::Path,
     path: &str,
 ) -> Result<std::path::PathBuf, String> {
@@ -239,7 +208,13 @@ fn resolve_task_attachment(
         let Ok(resolved) = std::fs::canonicalize(&attempt) else {
             continue;
         };
-        if resolved.starts_with(&canonical_home) && resolved.is_file() {
+        if resolved.starts_with(&canonical_home)
+            && resolved.is_file()
+            && !resolved
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(crate::scoped_upload::is_staging_name)
+        {
             return Ok(resolved);
         }
     }

@@ -218,6 +218,7 @@ fn the_stored_copy_survives_the_source_being_deleted() {
 #[test]
 fn a_file_over_the_cap_is_refused_in_a_sentence() {
     let mut scene = scene();
+    assert_eq!(crate::app::AGENT_ATTACHMENT_MAX_BYTES, 1 << 30);
     let path = scene.scratch.path().join("long.webm");
     std::fs::File::create(&path)
         .unwrap()
@@ -227,7 +228,7 @@ fn a_file_over_the_cap_is_refused_in_a_sentence() {
     let refusal = scene
         .comment(vec![json!({ "path": path.display().to_string() })])
         .unwrap_err();
-    assert_eq!(refusal, "Build cannot attach a file larger than 50 MB.");
+    assert_eq!(refusal, "Build cannot attach a file larger than 1 GB.");
 }
 
 /// A folder, a path with nothing at it, and a file the bridge may not read are

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::ATTACHMENT_READ_CHUNK_BYTES;
 
 // ---- thread.attach: files sent with a conversation message -------------
 
@@ -298,8 +299,8 @@ fn assert_attachment_first_piece(reply: &Value, complete: &[u8]) -> Vec<u8> {
     assert_eq!(reply["result"]["size"], complete.len());
     assert_eq!(reply["result"]["offset"], 0);
     let piece = b64decode(reply["result"]["content_b64"].as_str().unwrap()).unwrap();
-    assert_eq!(piece.len() as u64, ATTACHMENT_MAX_BYTES);
-    assert!(piece == complete[..ATTACHMENT_MAX_BYTES as usize]);
+    assert_eq!(piece.len() as u64, ATTACHMENT_READ_CHUNK_BYTES);
+    assert!(piece == complete[..ATTACHMENT_READ_CHUNK_BYTES as usize]);
     piece
 }
 
@@ -309,7 +310,7 @@ fn thread_attachment_pages_are_bounded_and_cover_the_last_byte() {
     let mut state = qa_state(&repo, dir.path());
     let (_, run_id) = planned_run_in_review(&mut state, "page a recording");
     let path = ".build/attachments/recording.webm";
-    let bytes: Vec<u8> = (0..ATTACHMENT_MAX_BYTES as usize + 13)
+    let bytes: Vec<u8> = (0..ATTACHMENT_READ_CHUNK_BYTES as usize + 13)
         .map(|index| (index % 251) as u8)
         .collect();
     let target = state.runs[&run_id].worktree.path.join(path);
@@ -334,11 +335,11 @@ fn thread_attachment_pages_are_bounded_and_cover_the_last_byte() {
     let capped = read(&mut state, 0, Some(u64::MAX));
     assert_attachment_first_piece(&capped, &bytes);
 
-    let last = read(&mut state, ATTACHMENT_MAX_BYTES, Some(u64::MAX));
+    let last = read(&mut state, ATTACHMENT_READ_CHUNK_BYTES, Some(u64::MAX));
     assert_eq!(last["ok"], true, "{last:?}");
-    assert_eq!(last["result"]["offset"], ATTACHMENT_MAX_BYTES);
+    assert_eq!(last["result"]["offset"], ATTACHMENT_READ_CHUNK_BYTES);
     let last_bytes = b64decode(last["result"]["content_b64"].as_str().unwrap()).unwrap();
-    assert_eq!(last_bytes, bytes[ATTACHMENT_MAX_BYTES as usize..]);
+    assert_eq!(last_bytes, bytes[ATTACHMENT_READ_CHUNK_BYTES as usize..]);
     assert!(
         [unranged_bytes, last_bytes].concat() == bytes,
         "the default piece and ranged continuation cover every byte"
@@ -415,4 +416,64 @@ fn attachment_admission_refreshes_old_files_before_durable_publication() {
             file.display()
         );
     }
+}
+
+#[test]
+fn checkout_staging_never_follows_links_or_recreates_a_removed_checkout() {
+    use crate::app::conversations::prepare_attachment_checkout;
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let checkout = root.path().join("checkout");
+    let build = checkout.join(".build");
+    let home = build.join("attachments");
+    assert!(prepare_attachment_checkout(&home).is_err());
+    assert!(!checkout.exists());
+
+    let other = root.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::create_dir(&checkout).unwrap();
+    symlink(&other, &build).unwrap();
+    assert!(prepare_attachment_checkout(&home).is_err());
+    assert!(!other.join("attachments").exists());
+
+    std::fs::remove_file(&build).unwrap();
+    std::fs::create_dir(&build).unwrap();
+    let ignore = build.join(".gitignore");
+    let target = other.join("notes");
+    std::fs::write(&target, b"untouched").unwrap();
+    symlink(&target, &ignore).unwrap();
+    assert!(prepare_attachment_checkout(&home).is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"untouched");
+    std::fs::remove_file(&ignore).unwrap();
+    std::fs::write(&ignore, b"mcp.json").unwrap();
+    prepare_attachment_checkout(&home).unwrap();
+    prepare_attachment_checkout(&home).unwrap();
+    assert_eq!(std::fs::read(&ignore).unwrap(), b"mcp.json\nattachments/\n");
+}
+
+#[test]
+fn thread_attachment_reuses_unchanged_small_files_and_preserves_checkout_edits() {
+    let (dir, repo) = init_repo();
+    let mut state = qa_state(&repo, dir.path());
+    let (_, run) = planned_run_in_review(&mut state, "reattach a file");
+    let root = state.runs[&run].worktree.path.clone();
+    let mut send = || {
+        let reply = state.handle(req(
+            "thread.attach",
+            json!({
+                "entity_id": run, "filename":format!("{}.txt", "旅".repeat(70)), "content_b64":b64encode(b"recipe")
+            }),
+        ));
+        assert_eq!(reply["ok"], true, "{reply}");
+        root.join(reply["result"]["path"].as_str().unwrap())
+    };
+    let first = send();
+    assert_eq!(first, send());
+    std::fs::write(&first, b"edited").unwrap();
+    let second = send();
+    assert_ne!(first, second);
+    assert_eq!(second.extension().unwrap(), "txt");
+    assert_eq!(std::fs::read(first).unwrap(), b"edited");
+    assert_eq!(std::fs::read(second).unwrap(), b"recipe");
 }

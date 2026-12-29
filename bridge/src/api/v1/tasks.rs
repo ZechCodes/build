@@ -572,6 +572,9 @@ pub struct TasksAttachParams {
 pub struct TasksAttachmentParams {
     #[serde(deserialize_with = "crate::renamed_ids::current")]
     pub task_id: String,
+    /// The reader streams large files and checks each returned version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub streaming: Option<bool>,
     pub path: String,
     /// Where the piece starts (1.19). Absent is the start of the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1140,6 +1143,8 @@ pub struct TaskAttachmentBytes {
     pub mime: String,
     #[serde(default)]
     pub offset: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub content_b64: String,
 }
 

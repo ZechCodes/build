@@ -80,14 +80,14 @@ async fn mixed_thread_attachment_keeps_homes_ranges_and_reset_removal_fences() {
 
 #[test]
 fn mixed_thread_attachment_service_caps_unranged_reads_and_covers_large_files() {
-    use crate::app::conversations::ATTACHMENT_MAX_BYTES;
+    use crate::app::ATTACHMENT_READ_CHUNK_BYTES;
 
     let (directory, repository) = init_repo();
     let mut app = qa_state(&repository, directory.path());
     let (_, owner) = planned_run_in_review(&mut app, "page an agent recording");
     app.delivery_queue.clear_queued();
     let path = ".build/attachments/large-recording.webm";
-    let mut bytes: Vec<u8> = (0..ATTACHMENT_MAX_BYTES as usize + 13)
+    let mut bytes: Vec<u8> = (0..ATTACHMENT_READ_CHUNK_BYTES as usize + 13)
         .map(|index| (index % 251) as u8)
         .collect();
     bytes[..4].copy_from_slice(b"\x1a\x45\xdf\xa3");
@@ -108,13 +108,13 @@ fn mixed_thread_attachment_service_caps_unranged_reads_and_covers_large_files() 
     let first = read(json!({"entity_id":owner,"path":path}));
     assert_eq!(first["offset"], 0);
     let first_bytes = b64decode(first["content_b64"].as_str().unwrap()).unwrap();
-    assert_eq!(first_bytes.len() as u64, ATTACHMENT_MAX_BYTES);
-    assert!(first_bytes == bytes[..ATTACHMENT_MAX_BYTES as usize]);
+    assert_eq!(first_bytes.len() as u64, ATTACHMENT_READ_CHUNK_BYTES);
+    assert!(first_bytes == bytes[..ATTACHMENT_READ_CHUNK_BYTES as usize]);
 
     let last = read(json!({
         "entity_id":owner,"path":path,"offset":first_bytes.len(),"length":u64::MAX
     }));
-    assert_eq!(last["offset"], ATTACHMENT_MAX_BYTES);
+    assert_eq!(last["offset"], ATTACHMENT_READ_CHUNK_BYTES);
     let last_bytes = b64decode(last["content_b64"].as_str().unwrap()).unwrap();
     assert_eq!(last_bytes.len(), 13);
     assert!([first_bytes, last_bytes].concat() == bytes);

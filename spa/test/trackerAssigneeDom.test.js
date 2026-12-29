@@ -415,6 +415,20 @@ describe("the inline task composer", () => {
     expect(call).not.toHaveBeenCalled();
   });
 
+  it("does not file a partial task with ctrl+enter while a file is uploading", async () => {
+    call = vi.fn(() => new Promise(() => {}));
+    open({ callRpc: call });
+    type("#task-new-summary", "Kanban drag");
+    const picker = slot.querySelector("input[type=file]");
+    Object.defineProperty(picker, "files", { value: [new File(["a"], "example.txt")] });
+    picker.dispatchEvent(new Event("change"));
+    await called(call);
+    slot.querySelector("#task-new-body").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    await flush();
+    expect(call.mock.calls.map(([method]) => method)).toEqual(["tasks.attach"]);
+    expect(slot.querySelector("#task-new-summary").value).toBe("Kanban drag");
+  });
+
   it("files on cmd/ctrl+enter, from either field", async () => {
     for (const [field, modifier] of [["#task-new-summary", "metaKey"], ["#task-new-body", "ctrlKey"]]) {
       call = vi.fn(async () => ({ task: task({ id: "task-1" }) }));

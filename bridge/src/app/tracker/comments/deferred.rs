@@ -20,7 +20,7 @@ pub(in crate::app::tracker) struct DeferredCommentWrite {
     pub post: Option<DeferredCommentPost>,
     pub secret_request: Option<TaskSecretRequest>,
     pub device_files: Option<Value>,
-    pub agent_files: Vec<Value>,
+    pub agent_files: crate::app::tracker::AgentFiles,
 }
 
 impl DeferredGitWork for DeferredCommentWrite {

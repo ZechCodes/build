@@ -156,8 +156,8 @@ fn scope_field(params: &Value, name: &str) -> Result<Option<String>, String> {
 }
 
 /// Source/document previews stay tightly capped. Media is fetched in exact
-/// 1 MiB pages for Blob playback, bounded to 64 MiB in the file viewer: this
-/// covers the 50 MiB agent attachment ceiling while limiting IndexedDB and
+/// 1 MiB pages for Blob playback, bounded to 64 MiB in the file viewer
+/// independently of the upload limit to bound IndexedDB and
 /// phone memory. Each page's base64 JSON stays under the 8 MiB wire limit.
 pub(in crate::app) const FS_READ_MAX_BYTES: u64 = 1_048_576;
 
@@ -536,7 +536,7 @@ const PAGE_READ_ATTEMPTS: usize = 3;
 /// under the old version, and a client would join it to the old pages. A
 /// file that keeps moving is refused after a few tries — the client reads it
 /// again from the top.
-fn read_unchanged<T>(
+pub(in crate::app) fn read_unchanged<T>(
     file: &mut std::fs::File,
     path: &str,
     mut read: impl FnMut(&mut std::fs::File, u64) -> Result<T, String>,
@@ -607,7 +607,7 @@ fn read_at(
 /// modification time was set back, is another version too. As fine as the
 /// filesystem's clock and no finer: a rewrite to the same size within one
 /// tick of it keeps the version.
-fn file_version(metadata: &std::fs::Metadata) -> String {
+pub(in crate::app) fn file_version(metadata: &std::fs::Metadata) -> String {
     let modified = metadata
         .modified()
         .ok()
@@ -617,9 +617,10 @@ fn file_version(metadata: &std::fs::Metadata) -> String {
     {
         use std::os::unix::fs::MetadataExt as _;
         format!(
-            "{modified}-{}.{}-{}-{}",
+            "{modified}-{}.{}-{}-{}-{}",
             metadata.ctime(),
             metadata.ctime_nsec(),
+            metadata.dev(),
             metadata.ino(),
             metadata.len()
         )

@@ -102,13 +102,12 @@ impl AppState {
         now: &str,
         request: Option<&TaskSecretRequest>,
         device_files: Option<&Value>,
-        agent_files: &[Value],
+        agent_files: &super::AgentFiles,
     ) -> Result<Value, String> {
-        let checked = if agent_files.is_empty() {
-            Vec::new()
-        } else {
-            self.prepare_agent_files(agent_files)?
-        };
+        #[cfg(test)]
+        if !agent_files.is_empty() {
+            super::between_check_and_copy::run();
+        }
         self.prepare_task_write(&mut write, now)?;
         // The comment is still in the composer, recording and all.
         let unheard = self.comment_recording_refusal(&write);
@@ -120,18 +119,13 @@ impl AppState {
                 |snapshot| {
                     let mut comments = std::borrow::Cow::Borrowed(write.comments.as_slice());
                     recheck_reply(snapshot, &comments[0])?;
-                    if device_files.is_some() || !checked.is_empty() {
+                    if device_files.is_some() || !agent_files.is_empty() {
                         recheck_attachment_task(snapshot, &write.task)?;
                         let files = match device_files {
                             Some(params) => {
                                 self.parse_task_attachments(params, AttachmentAuthor::User)
                             }
-                            None => self.store_agent_files(checked).and_then(|files| {
-                                self.parse_task_attachments(
-                                    &json!({"attachments": files}),
-                                    AttachmentAuthor::Agent,
-                                )
-                            }),
+                            None => agent_files.publish(self),
                         }
                         .map_err(StoreError::TaskEditRejected)?;
                         refuse_unheard(&files, unheard)?;

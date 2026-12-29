@@ -1,6 +1,9 @@
 // Saving a file the page holds the bytes of: a posted attachment, from its
 // chip or from the lightbox, and a file from the Files viewer (#353).
 
+import { bytesOfBase64 } from "./bodyPages.js";
+import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
+import { streamDownload } from "./streamDownload.js";
 import { createMediaUrl } from "./mediaBlob.js";
 import { notifyError } from "./notify.js";
 
@@ -33,6 +36,28 @@ export function saveMediaBody(body, fileName) {
   }
 }
 
+function matchesVersion(page, first) {
+  if (!page.legacyRange && (typeof page.version !== "string" || !page.version)) return false;
+  return page.version === first.version && page.legacyRange === first.legacy;
+}
+
+/** Each pull bypasses thumbnail and page caches. Only contiguous ranges of
+ * the selected attachment may reach the browser's download manager. */
+export function downloadAttachment({ load, active }, { path, name, size }) {
+  let first;
+  return streamDownload(safeDownloadName(name), size, async (offset) => {
+    if (!active()) throw new Error("The attachment is no longer available.");
+    const page = await load(path, { downloadOffset: offset });
+    if (!active()) throw new Error("The attachment is no longer available.");
+    if (!offset) first = { version: page.version, mime: page.mime, legacy: page.legacyRange };
+    if (!matchesVersion(page, first) ||
+        page.path !== path || page.size !== size || (page.offset ?? 0) !== offset || page.mime !== first.mime) {
+      throw new Error("The attachment changed. Try downloading it again.");
+    }
+    return bytesOfBase64(page.content_b64);
+  });
+}
+
 // Kept outside the wiring: a conversation wires its tiles again on every
 // repaint, and a file still on its way must not be asked for twice.
 const downloading = new WeakSet();
@@ -49,26 +74,32 @@ export function revealForKeyboard({ currentTarget: chip }) {
   if (chip.matches(":focus-visible")) chip.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
+async function saveChip(options, { path, name, size }) {
+  if (size > ATTACHMENT_BODY_MAX_BYTES) return downloadAttachment(options, { path, name, size });
+  const attachment = await options.read(path);
+  if (!options.active()) return;
+  if (!attachment) throw new Error("The file is not available.");
+  saveMediaBody(attachment.body, safeDownloadName(name));
+}
+
 /**
  * Make a file's chip save it in one press. `read(path)` answers `{ body }`, or
  * nothing for a file that was refused. `active()` is false once the
  * conversation was let go, and then nothing is saved or reported.
  */
-export function wireDownloadChip(chip, { read, active }) {
+export function wireDownloadChip(chip, options) {
   markBusy(chip, downloading.has(chip));
   chip.onfocus = revealForKeyboard;
   chip.onclick = async () => {
-    const { attachmentPath: path, attachmentName: name } = chip.dataset;
+    const { attachmentPath: path, attachmentName: name = "attachment" } = chip.dataset;
     if (!path || downloading.has(chip)) return;
     downloading.add(chip);
     markBusy(chip, true);
     try {
-      const attachment = await read(path);
-      if (!active()) return;
-      if (!attachment) throw new Error("The file is not available.");
-      saveMediaBody(attachment.body, safeDownloadName(name));
+      const size = Number(chip.dataset.attachmentSize);
+      await saveChip(options, { path, name, size });
     } catch (error) {
-      if (active()) notifyError(`Could not download ${name || "attachment"}`, error?.message || String(error));
+      if (options.active()) notifyError(`Could not download ${name}`, error?.message || String(error));
     } finally {
       downloading.delete(chip);
       markBusy(chip, false);
@@ -94,6 +125,7 @@ export function wirePreviewDownload(button, reload) {
   let failed;
   let wanted;
   let readWhole;
+  let stream;
   const want = (value) => {
     wanted = value;
     markBusy(button, value);
@@ -117,7 +149,9 @@ export function wirePreviewDownload(button, reload) {
     const reading = readWhole;
     try {
       const whole = await reading();
-      if (reading === readWhole) landed(whole);
+      if (reading !== readWhole) return;
+      if (stream) want(false); // Already saved, no body to keep.
+      else landed(whole);
     } catch (error) {
       if (reading !== readWhole) return;
       want(false);
@@ -126,6 +160,7 @@ export function wirePreviewDownload(button, reload) {
   };
   return {
     showing(item) {
+      stream = item.download;
       fileName = safeDownloadName(item.name);
       body = null;
       failed = false;
@@ -135,7 +170,7 @@ export function wirePreviewDownload(button, reload) {
     },
     landed,
     landedPart(read) {
-      readWhole = read;
+      readWhole = stream || read;
       if (wanted) void fetchWhole();
     },
     refused() {

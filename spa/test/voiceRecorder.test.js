@@ -54,6 +54,10 @@ describe("telling a voice message from an ordinary file", () => {
     expect(isVoiceMessage(file)).toBe(true);
   });
 
+  it("treats an oversized audio attachment as a file even with a recorder name", () => {
+    expect(isVoiceMessage({ ...files.recorded[0], size: 5 * 1024 * 1024 + 1 })).toBe(false);
+  });
+
   it.each(files.ordinary)("takes $name ($mime) as a file", (file) => {
     expect(isVoiceMessage(file)).toBe(false);
   });

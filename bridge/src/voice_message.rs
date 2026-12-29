@@ -1,6 +1,6 @@
 //! What counts as a recording, and which recordings must be heard.
 //!
-//! Any audio file can be handed to a model that listens. A voice message is
+//! Small audio files can be handed to a model that listens. A voice message is
 //! more than a file: it is what the user said, so an agent that gets only its
 //! name got nothing. Build never hands one over that way. A file the user
 //! attached and an agent's own files keep arriving by name where they cannot
@@ -8,6 +8,9 @@
 
 use crate::thread::{MessageAttachment, MessageDeliveryStatus, MessageRole, ThreadMessage};
 use crate::tracker::Actor;
+
+/// Bound structured audio sent to a listening harness independently of uploads.
+const MODEL_AUDIO_MAX_BYTES: u64 = 5 * 1_048_576;
 
 /// The audio a model can be handed as sound. Any other format still reaches
 /// the agent as the file its message names.
@@ -30,21 +33,27 @@ const RECORDER_FORMATS: [(&str, &str); 3] = [
     ("ogg", "audio/ogg"),
 ];
 
-/// Whether `attachment` is audio a model could listen to.
-pub(crate) fn is_recording(attachment: &MessageAttachment) -> bool {
+/// Audio descriptors travel with comment notices even when too large to hear.
+pub(crate) fn is_audio_attachment(attachment: &MessageAttachment) -> bool {
     HEARD_MIMES.contains(&attachment.mime.as_str())
+}
+
+/// Whether `attachment` may be sent as audio input to a listening model.
+pub(crate) fn is_recording(attachment: &MessageAttachment) -> bool {
+    attachment.size <= MODEL_AUDIO_MAX_BYTES && is_audio_attachment(attachment)
 }
 
 /// Whether `attachment` was spoken into Build's recorder. An audio file the
 /// user attached is not, however alike its name.
 pub(crate) fn is_voice_message(attachment: &MessageAttachment) -> bool {
-    attachment
-        .name
-        .rsplit_once('.')
-        .is_some_and(|(stem, extension)| {
-            is_recorder_stem(stem)
-                && RECORDER_FORMATS.contains(&(extension, attachment.mime.as_str()))
-        })
+    is_recording(attachment)
+        && attachment
+            .name
+            .rsplit_once('.')
+            .is_some_and(|(stem, extension)| {
+                is_recorder_stem(stem)
+                    && RECORDER_FORMATS.contains(&(extension, attachment.mime.as_str()))
+            })
 }
 
 fn is_recorder_stem(stem: &str) -> bool {
@@ -108,6 +117,17 @@ mod tests {
                 size: 5,
             })
             .collect()
+    }
+
+    #[test]
+    fn large_audio_stays_a_file_even_with_a_recorder_filename() {
+        let mut file = files("recorded").remove(0);
+        file.size = 5 * 1_048_576;
+        assert!(is_recording(&file));
+        file.size += 1;
+        assert!(is_audio_attachment(&file));
+        assert!(!is_recording(&file));
+        assert!(!is_voice_message(&file));
     }
 
     #[test]

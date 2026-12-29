@@ -135,9 +135,9 @@ class BuildController(Controller):
     # wasm assets — off the event loop.
     @get("/sw.js", sync_to_thread=True)
     def service_worker(self) -> Response:
-        """The push service worker, at the root of the /app/ scope so it can
+        """The push and download service worker, at the root of the /app/ scope so it can
         control the SPA pages. Never cached immutably — a stale worker would
-        outlive deploys. The worker itself is cache-free (no fetch handler)."""
+        outlive deploys. The worker streams downloads without caching file bodies."""
         worker_path = STATIC_DIR / "sw.js"
         if not worker_path.is_file():
             raise NotFoundException()

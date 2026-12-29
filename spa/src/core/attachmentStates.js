@@ -3,7 +3,8 @@
 // Tiles are drawn from `tileState`, and core/threadAttachments.js writes here
 // what each fetch answered, so a repaint draws what the last one did.
 
-import { isMediaAttachment, isVideoAttachment } from "./attachmentTiles.js";
+import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
+import { isMediaAttachment } from "./attachmentTiles.js";
 import { LOADING, WAITING } from "./mediaPlaceholder.js";
 
 /// Bytes are kept because they are fetched once and cannot change. A thread
@@ -16,12 +17,8 @@ import { LOADING, WAITING } from "./mediaPlaceholder.js";
 /// loaded `<img>` its `src`.
 const ATTACHMENT_CACHE_MAX = 40;
 
-/// How big a video may be and still be fetched only to draw its first frame
-/// on the tile: one read's worth, which is every file a user can upload.
-const VIDEO_THUMBNAIL_MAX_BYTES = 5 * 1_048_576;
-
 /** Whether a tile's bytes are worth fetching before anyone opens it. */
-const fetchedForItsTile = ({ mime, size }) => !isVideoAttachment(mime) || Number(size) <= VIDEO_THUMBNAIL_MAX_BYTES;
+const fetchedForItsTile = ({ size }) => !(Number(size) > ATTACHMENT_BODY_MAX_BYTES);
 
 export function createAttachmentStates() {
   const bodies = new Map();

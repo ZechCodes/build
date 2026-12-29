@@ -2,9 +2,8 @@
 
 /// Samples per second of every recording.
 pub const SAMPLE_RATE: u32 = 16_000;
-/// The largest recording, header included: an attachment's limit, and about
-/// two minutes and forty seconds.
-pub const MAX_AUDIO_BYTES: usize = crate::app::ATTACHMENT_MAX_BYTES as usize;
+/// The largest recording, header included: about two minutes and forty seconds.
+pub const MAX_AUDIO_BYTES: usize = 5 * 1_048_576;
 
 const HEADER_BYTES: usize = 44;
 const BYTES_PER_SECOND: u32 = SAMPLE_RATE * 2;

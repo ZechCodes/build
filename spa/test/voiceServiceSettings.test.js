@@ -1,18 +1,59 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import contract from "../../fixtures/api/voice/services.json";
 import { updateUiState } from "../src/core/localUiState.js";
 import { createVoicePolicy } from "../src/core/voiceAgent/policy.js";
 import { VOICE_PERMISSION_ROWS } from "../src/core/voiceAgent/permissionRows.js";
 import { sameVoiceProvider } from "../src/core/voiceAgent/serviceIdentity.js";
 import { readUiRecord } from "../src/core/localUiStore.js";
-import { migrateVoiceService, readVoiceSettings, saveVoiceSettings, voiceSettingsAddress } from "../src/core/voiceAgent/settings.js";
+import { migrateVoiceService, readVoiceSettings, saveVoiceSettings, voiceSettingsAddress, watchVoiceSettings } from "../src/core/voiceAgent/settings.js";
 
 const { migration, missing_row: missing } = contract.permissions;
 const { services } = contract.list.result;
 const [desk, lab, legacy] = services.map(({ id, binding, name }) => ({ deviceId: "dev-a", serviceId: id, binding, model: name }));
 const account = () => ({ id: crypto.randomUUID(), current: () => true });
+
+it("keeps private logs off after migration, copying, account changes and registration changes", async () => {
+  const owner = account();
+  await updateUiState(voiceSettingsAddress(owner.id), () => ({ version: 1, provider: migration.provider, localDebug: true }));
+  expect(await saveVoiceSettings(owner, { target: migration.provider, localDebug: true })).toBe(false);
+  await migrateVoiceService(owner, legacy);
+  expect((await readVoiceSettings(owner)).debugGrant).toBeNull();
+  expect(await saveVoiceSettings(owner, { target: legacy, localDebug: true })).toBe(true);
+  const grant = (await readVoiceSettings(owner)).debugGrant;
+  expect(grant).toEqual(expect.any(String));
+  await saveVoiceSettings(owner, { provider: desk });
+  await saveVoiceSettings(owner, { target: desk, copyFrom: legacy });
+  expect((await readVoiceSettings(owner)).debugGrant).toBeNull();
+  expect(await saveVoiceSettings(owner, { target: legacy, localDebug: true })).toBe(false);
+  await saveVoiceSettings(owner, { provider: { ...legacy, binding: crypto.randomUUID() } });
+  expect((await readVoiceSettings(owner)).debugGrant).toBeNull();
+  await saveVoiceSettings(owner, { provider: legacy });
+  expect((await readVoiceSettings(owner)).debugGrant).toBe(grant);
+  const other = account();
+  await saveVoiceSettings(other, { provider: legacy });
+  expect((await readVoiceSettings(other)).debugGrant).toBeNull();
+});
+
+it("revokes consent synchronously in the current tab and makes re-enabling a new grant", async () => {
+  const owner = account();
+  await saveVoiceSettings(owner, { provider: desk });
+  await saveVoiceSettings(owner, { target: desk, enabled: true, localDebug: true });
+  const { debugGrant } = await readVoiceSettings(owner);
+  const listener = vi.fn();
+  const unsubscribe = watchVoiceSettings(owner, listener);
+  try {
+    await vi.waitFor(() => expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ debugGrant })));
+    const revoked = saveVoiceSettings(owner, { target: desk, localDebug: false });
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: true, debugGrant: null }));
+    expect(await revoked).toBe(true);
+    await saveVoiceSettings(owner, { target: desk, localDebug: true });
+    expect((await readVoiceSettings(owner)).debugGrant).not.toBe(debugGrant);
+  } finally {
+    unsubscribe();
+  }
+});
 
 it("migrates only matching legacy and preserves choices", async () => {
   const owner = account();

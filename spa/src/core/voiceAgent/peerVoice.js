@@ -49,6 +49,14 @@ class PeerVoiceSocket extends EventTarget {
 
   send(bytes) { this.#say("voice_frame_v1", { frame: decoder.decode(bytes) }); }
 
+  /** Let a final diagnostic finish sealing ahead of the end message. Ordinary
+   * frames are still dropped on close, so a busy line cannot send this one. */
+  sendBeforeClose(bytes) {
+    if (this.readyState !== 1 || this.bufferedAmount !== 0) return false;
+    this.#line.send({ domain: "voice_frame_v1", attempt: this.#attempt, frame: decoder.decode(bytes) });
+    return true;
+  }
+
   close() {
     if (this.#end()) this.#line.send({ domain: "voice_end_v1", attempt: this.#attempt });
   }
@@ -93,7 +101,7 @@ export async function openPeerVoice({ line, deviceId, sessionId, bridgeEpoch, si
     if (!isCurrent() || bridge_epoch !== bridgeEpoch) throw new Error("scope_ended");
     socket.prove({ role: "voice", device_id: deviceId, session_id: sessionId, bridge_epoch, challenge, peer, ...selection,
       ...(tools && { tools }) });
-    return await attachVoiceSocket(socket, { signal, isCurrent, tools, selection, ...session });
+    return await attachVoiceSocket(socket, { signal, isCurrent, tools, selection, ...session, localDebug: selection?.local_debug === true });
   } catch (error) {
     socket.close();
     throw socket.refusal ? new Error(socket.refusal) : error;

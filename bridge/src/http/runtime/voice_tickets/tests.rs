@@ -84,13 +84,16 @@ struct Harness {
 
 impl Harness {
     async fn open() -> Self {
+        Self::open_with(VoiceService::for_test(1024)).await
+    }
+
+    async fn open_with(voice: VoiceService) -> Self {
         let execution = ExecutionService::new(
             FrameHandler::new(FrameClock::new(), |_, _, _| unreachable!("no RPC"))
                 .with_greeting_reads(|epoch| json!({"bridge_epoch": epoch, "capabilities": []})),
         );
-        let voice = Arc::new(VoiceService::for_test(1024));
         let runtime = super::super::runtime_with(execution, Arc::new(Fixture::default()))
-            .with_voice(Some(voice));
+            .with_voice(Some(Arc::new(voice)));
         let policy = HttpPolicy::new(DEVICE, &[APP.into(), OTHER_APP.into()]).unwrap();
         let response = policy
             .clone()
@@ -130,14 +133,24 @@ impl Harness {
         origin: &str,
         generation: &str,
     ) -> HttpResult<String> {
-        let state = &self.runtime.state;
-        let mut request = request(
-            "POST",
-            TICKET_PATH,
-            origin,
+        self.issue_body(
+            tickets,
             bearer,
+            origin,
             json!({"opening_generation": generation}),
-        );
+        )
+        .await
+    }
+
+    async fn issue_body(
+        &self,
+        tickets: &VoiceTickets,
+        bearer: &str,
+        origin: &str,
+        body: serde_json::Value,
+    ) -> HttpResult<String> {
+        let state = &self.runtime.state;
+        let mut request = request("POST", TICKET_PATH, origin, bearer, body);
         request.extensions_mut().insert(self.policy.clone());
         request.headers_mut().insert(
             "X-Build-Session",
@@ -238,6 +251,7 @@ async fn tickets_are_bound_to_scope_exact_opening_and_initiating_origin() {
     expect_refusal(h.redeem(&tickets, &first, APP), StatusCode::UNAUTHORIZED);
     expect_refusal(h.redeem(&tickets, &next, OTHER_APP), StatusCode::FORBIDDEN);
     let voice = h.redeem(&tickets, &next, APP).unwrap();
+    assert!(!voice.local_debug);
     expect_refusal(h.redeem(&tickets, &next, APP), StatusCode::UNAUTHORIZED);
     assert!(voice.is_live());
     expect_refusal(
@@ -245,6 +259,38 @@ async fn tickets_are_bound_to_scope_exact_opening_and_initiating_origin() {
         StatusCode::CONFLICT,
     );
     assert!(voice.is_live());
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[tokio::test]
+async fn redeemed_debug_consent_expires_with_the_exact_owner() {
+    let root = tempfile::tempdir().unwrap();
+    selections::set_legacy(root.path(), 1024);
+    let voice = VoiceService::load(root.path());
+    let inventory = voice.list("disposable", false).await;
+    let legacy = &inventory.services[0];
+    let h = Harness::open_with(voice).await;
+    let tickets = VoiceTickets::default();
+    let token = h
+        .issue_body(
+            &tickets,
+            "write",
+            APP,
+            json!({
+                "opening_generation": h.generation(), "service_id": legacy.id,
+                "binding": legacy.binding, "local_debug": true,
+            }),
+        )
+        .await
+        .unwrap();
+    let admission = h.redeem(&tickets, &token, APP).unwrap();
+    assert!(admission.local_debug && admission.is_live());
+    let replacement = super::super::GrantVerifier::verify(&Fixture::default(), "unrelated", None)
+        .await
+        .unwrap();
+    admission.proof.renew(&replacement);
+    admission.ended().await;
+    assert!(!admission.is_live());
 }
 
 #[tokio::test(start_paused = true)]

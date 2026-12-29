@@ -12,6 +12,7 @@ export function migratedVoiceProvider(previous, settings) {
 function permitsStart(settings, initial, provider) {
   return settings?.enabled && sameVoiceProvider(settings.provider, provider)
     && settings.shareAcrossDevices === initial.shareAcrossDevices
+    && (!initial.debugGrant || initial.debugGrant === settings.debugGrant)
     && JSON.stringify(copyVoicePermissions(settings.permissions)) === JSON.stringify(copyVoicePermissions(initial.permissions));
 }
 
@@ -81,7 +82,8 @@ export function prepareVoiceStart({ account, opening, initial, destination, sign
     async open(request, stopAudio) {
       await confirmPolicy();
       try {
-        return await admit(request);
+        const localDebug = Boolean(initial.debugGrant && provider.binding && opening.support.localDebug === true);
+        return await admit({ ...request, localDebug });
       } catch (error) {
         stopAudio();
         throw await explainRegistryRefusal(error, provider, opening, account, signal);

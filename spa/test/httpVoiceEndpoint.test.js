@@ -40,6 +40,24 @@ function setup({ held = enabled, response = {} } = {}) {
 const voiceOptions = () => ({ deviceId: "beast", signal: new AbortController().signal });
 
 describe("HTTPS voice endpoint", () => {
+  it.each([[true, true, true], [true, false, false], [false, true, false]])(
+    "sends private logging only for a supported opt-in (capability %s, opt-in %s)", async (capable, localDebug, sent) => {
+      const offered = services.greetings.opening_with_legacy;
+      const held = { session_id: "session", ...offered, opening_generation: "generation",
+        greeting: { ...offered.greeting,
+          capabilities: [...offered.greeting.capabilities, ...(capable ? ["voice.debug.v1"] : [])] } };
+      const { endpoint, fetchImpl } = setup({ held });
+      const opening = await endpoint.open("range");
+      const { service_id: serviceId, binding } = services.start.ticket;
+      await endpoint.openVoice(opening, { ...voiceOptions(), selection: { serviceId, binding }, localDebug });
+      expect(JSON.parse(fetchImpl.mock.calls[1][1].body)).toEqual({
+        opening_generation: "generation", service_id: serviceId, binding, ...(sent && { local_debug: true }),
+      });
+      expect(vi.mocked(openVoiceWebSocket).mock.lastCall[0].localDebug === true).toBe(sent);
+      await endpoint.close();
+    },
+  );
+
   it("admits a Build service by binding and leaves its optional app traffic disabled", async () => {
     const offered = services.greetings.opening_with_legacy;
     const held = { session_id: "session", ...offered, opening_generation: "generation",

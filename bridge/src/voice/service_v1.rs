@@ -74,6 +74,7 @@ pub(super) async fn connect(
     deadline: Instant,
     offered: Features,
     tools: ToolDefinitions,
+    debug_id: Option<uuid::Uuid>,
 ) -> Result<Session, ProviderError> {
     require_live(&is_live)?;
     let socket = timeout_at(deadline, upgrade(endpoint, &is_live))
@@ -93,7 +94,7 @@ pub(super) async fn connect(
     };
     // Keep ownership of the upgraded socket through failure cleanup. A
     // timeout during the offer or echo needs a WebSocket Close too.
-    let negotiated = timeout_at(deadline, session.negotiate(is_live))
+    let negotiated = timeout_at(deadline, session.negotiate(is_live, debug_id))
         .await
         .unwrap_or(Err(Fault::Provider(ProviderError::Unavailable)));
     if let Err(fault) = negotiated {
@@ -105,7 +106,11 @@ pub(super) async fn connect(
 }
 
 impl Session {
-    async fn negotiate(&mut self, is_live: impl Fn() -> bool) -> Result<(), Fault> {
+    async fn negotiate(
+        &mut self,
+        is_live: impl Fn() -> bool,
+        debug_id: Option<uuid::Uuid>,
+    ) -> Result<(), Fault> {
         let offer = self.event().await?;
         if offer["type"] != "session.created"
             || offer["version"].as_u64() != Some(VERSION)
@@ -114,12 +119,12 @@ impl Session {
         {
             return Err(Fault::Protocol);
         }
-        if !self
-            .features
-            .is_offered_by(Features::offered(&offer["features"]))
-        {
+        let offered = Features::offered(&offer["features"]);
+        if !self.features.is_offered_by(offered) {
             return Err(Fault::Protocol);
         }
+        let debug_id = debug_id.filter(|_| self.features.local_debug && offered.local_debug);
+        self.features.local_debug = debug_id.is_some();
         let features = self.features.names();
         let tools = if self.features.tools {
             self.tools.provider_schema()
@@ -127,17 +132,18 @@ impl Session {
             Vec::new()
         };
         require_live(&is_live).map_err(Fault::Provider)?;
-        self.send(
-            json!({"type": "session.update", "version": VERSION, "features":features, "tools":tools}),
-        )
-        .await
-        .map_err(Fault::Provider)?;
+        let mut update =
+            json!({"type":"session.update", "version":VERSION, "features":features, "tools":tools});
+        if let Some(id) = debug_id {
+            update["debug_id"] = json!(id.to_string());
+        }
+        self.send(update.clone()).await.map_err(Fault::Provider)?;
         let echo = self.event().await?;
         if echo["type"] != "session.updated"
             || echo["version"].as_u64() != Some(VERSION)
             || echo["features"] != json!(features)
             || echo["tools"] != json!(tools)
-            || echo.get("debug_id").is_some()
+            || echo.get("debug_id") != update.get("debug_id")
         {
             return Err(Fault::Protocol);
         }

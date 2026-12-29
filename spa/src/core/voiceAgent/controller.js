@@ -67,25 +67,29 @@ export function createVoiceController({ connect } = {}) {
   /** In Push to talk there is no open microphone, but muting still stops the next press. */
   const mutesSomething = () => openMic() || snapshot.connection === "live" && snapshot.mode === "ptt" && !snapshot.muted;
 
-  function endAttempt({ session, ignored, tools, lifetime }, wentOff) {
-    session?.capture(false);
+  function endAttempt({ session, ignored, tools, lifetime }, wentOff, reason) {
+    if (!reason) session?.capture(false);
     if (wentOff) session?.chime(false);
     ignored.forget();
     tools.cancelAll("cancelled");
+    if (reason) {
+      try { session?.close(reason); } finally { lifetime.abort(); }
+      return;
+    }
     lifetime.abort();
     session?.close();
   }
 
-  function retireAttempt(failed = false) {
+  function retireAttempt(failed, reason) {
     const ended = attempt;
     const wentOff = failed && openMic();
     attempt = null;
     clearPress();
-    if (ended) endAttempt(ended, wentOff);
+    if (ended) endAttempt(ended, wentOff, reason);
   }
 
-  function finish(error = null, configuration = {}) {
-    retireAttempt(Boolean(error));
+  function finish(error = null, configuration = {}, reason) {
+    retireAttempt(Boolean(error), reason);
     const details = failureDetails(error);
     takeover = details.takeover ?? null;
     if (error) requireUnmute = true;
@@ -207,7 +211,7 @@ export function createVoiceController({ connect } = {}) {
 
   async function openSession(opening, existing) {
     try {
-      const session = connect({ ...callbacks(opening), providerDeviceId, takeover: existing,
+      const session = connect({ ...callbacks(opening), providerDeviceId, takeover: existing, voiceMode: snapshot.mode,
         signal: opening.lifetime.signal, destination: snapshot.destination });
       if (!opening.current()) { session.close(); return; }
       opening.session = session;
@@ -281,7 +285,10 @@ export function createVoiceController({ connect } = {}) {
   }
 
   return {
-    configure, start, reset, stop: () => finish(), interrupt: (code) => { if (attempt) finish(code); },
+    configure, start, reset,
+    stop: ({ deliberate } = {}) => finish(null, {}, deliberate === true ? "stop" : undefined),
+    revokeLogging: () => finish(null, {}, "revoke"),
+    interrupt: (code) => { if (attempt) finish(code); },
     state: () => snapshot, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     setMuted, setMode, setHold, setShortcut, press: beginPress, release, canAnnounce, announce, answerIgnored,
     setToolCallHandler,

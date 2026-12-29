@@ -1,6 +1,7 @@
 import { uiAddress } from "../localUiState.js";
 import { readUiValues, subscribeUiRecords, updateUiRecords } from "../localUiStore.js";
 import { editVoiceRecord, legacySettings, migrateLegacyPolicy, providerChoice, serviceSettings } from "./serviceSettings.js";
+import { sameVoiceProvider } from "./serviceIdentity.js";
 
 const pending = new Map();
 const pendingListeners = new Set();
@@ -45,8 +46,9 @@ export function watchVoiceSettings(account, listener) {
 
 function withPending(id, settings) {
   const edits = [...(pending.get(id) ?? [])];
+  const revoking = edits.some(({ revoke }) => revoke && sameVoiceProvider(revoke, settings.provider));
   return { ...settings, enabled: settings.enabled && !edits.some(({ stopsVoice }) => stopsVoice),
-    policyPending: edits.some(({ affectsPolicy }) => affectsPolicy) };
+    ...(revoking && { debugGrant: null }), policyPending: edits.some(({ affectsPolicy }) => affectsPolicy) };
 }
 
 function beginEdit(id, edit) {
@@ -54,13 +56,15 @@ function beginEdit(id, edit) {
   const settled = Promise.withResolvers();
   const stopsVoice = edit.enabled === false || Object.hasOwn(edit, "provider");
   const affectsPolicy = stopsVoice || Boolean(edit.permissions || edit.copyFrom) || Object.hasOwn(edit, "shareAcrossDevices");
-  const token = { stopsVoice, affectsPolicy, settled: settled.promise };
-  if (token.affectsPolicy) startEditGeneration += 1;
+  const affectsStart = affectsPolicy || typeof edit.localDebug === "boolean";
+  const token = { stopsVoice, affectsPolicy, affectsStart, settled: settled.promise,
+    revoke: edit.localDebug === false && edit.target };
+  if (affectsStart) startEditGeneration += 1;
   holds.add(token);
   pending.set(id, holds);
   for (const listener of pendingListeners) listener(id, false);
   return () => {
-    if (token.affectsPolicy) startEditGeneration += 1;
+    if (affectsStart) startEditGeneration += 1;
     holds.delete(token);
     settled.resolve();
     if (!holds.size) pending.delete(id);
@@ -74,7 +78,7 @@ export async function readVoiceStartSettings(account) {
     const generation = startEditGeneration;
     const settings = await readVoiceSettings(account);
     if (!settings) return null;
-    const edits = [...(pending.get(account.id) ?? [])].filter(({ affectsPolicy }) => affectsPolicy);
+    const edits = [...(pending.get(account.id) ?? [])].filter(({ affectsStart }) => affectsStart);
     if (!edits.length && generation === startEditGeneration) return settings;
     await Promise.all(edits.map(({ settled }) => settled));
   }

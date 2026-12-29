@@ -71,6 +71,27 @@ function start(session, options = {}) {
   return { ready, stop, ...events };
 }
 
+it.each([true, false])("includes opt-in only in a capable sealed, bound Start (capability %s)", async (capable) => {
+  const offered = serviceContract.greetings.peer_only;
+  const { session, peer } = await greeted({ ...greeting, ...offered, voice: undefined,
+    capabilities: ["bridge.epoch", ...offered.capabilities, ...(capable ? ["voice.debug.v1"] : [])] });
+  const { binding, service_id: serviceId } = serviceContract.start.proof;
+  const voice = start(session, { selection: { serviceId, binding }, localDebug: true });
+  try {
+    await vi.waitFor(() => expect(peer.channels).toHaveLength(1));
+    peer.channel().open();
+    const { attempt } = await peer.waitFor("voice_begin_v1");
+    await peer.say({ domain: "voice_challenge_v1", attempt, ...CHALLENGE });
+    const proof = await peer.waitFor("voice_proof_v1");
+    expect(proof).toMatchObject({ service_id: serviceId, binding });
+    if (capable) expect(proof.local_debug).toBe(true);
+    else expect(proof).not.toHaveProperty("local_debug");
+  } finally {
+    voice.stop.abort();
+    session.close();
+  }
+});
+
 /** The bridge admits the session it is asked for. */
 async function admit(peer, from = 0) {
   const { attempt } = await peer.waitFor("voice_begin_v1", from);
@@ -79,6 +100,31 @@ async function admit(peer, from = 0) {
   await peer.say({ domain: "voice_frame_v1", attempt, frame: JSON.stringify(voiceFrame(0, { kind: "session.created" })) });
   return { attempt, proof };
 }
+
+it.each(["stop", "revoke"])("seals a deliberate debug %s before closing the peer session", async (reason) => {
+  const offered = serviceContract.greetings.peer_only;
+  const { session, peer } = await greeted({ ...greeting, ...offered, voice: undefined,
+    capabilities: ["bridge.epoch", ...offered.capabilities, "voice.debug.v1"] });
+  const { binding, service_id: serviceId } = serviceContract.start.proof;
+  const voice = start(session, { selection: { serviceId, binding }, localDebug: true, voiceMode: "open" });
+  try {
+    await vi.waitFor(() => expect(peer.channels).toHaveLength(1));
+    peer.channel().open();
+    await admit(peer);
+    const stream = await voice.ready;
+    await vi.waitFor(async () => expect((await peer.heard()).map(({ payload }) => payload.frame && JSON.parse(payload.frame).kind))
+      .toContain("build.notices"));
+    const before = (await peer.heard()).length;
+    stream.close(reason);
+    await peer.waitFor("voice_end_v1", before);
+    const ended = (await peer.heard()).slice(before).map(({ payload }) => payload);
+    expect(ended.map(({ domain }) => domain)).toEqual(["voice_frame_v1", "voice_end_v1"]);
+    expect(JSON.parse(ended[0].frame).kind).toBe(`build.debug.${reason}`);
+  } finally {
+    voice.stop.abort();
+    session.close();
+  }
+});
 
 async function talking(options) {
   const stood = await greeted();

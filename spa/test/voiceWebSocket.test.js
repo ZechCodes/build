@@ -18,6 +18,54 @@ const outputFrame = (block) => frame(block + 1, {
 });
 const vector = (name) => contract.vectors.find((trace) => trace.name === name);
 
+it.each([false, true])("sends fixed debug events only after an opted-in Start (%s)", async (localDebug) => {
+  const f = fixture({ localDebug, voiceMode: "ptt", tools: tools.definitions,
+    onToolCall: (call) => {
+      call.debugPermission?.("asked");
+      call.debugPermission?.("private prompt text");
+      call.debugPermission?.("declined");
+      return { error: "declined" };
+    },
+  });
+  const stream = await handshake(f);
+  f.socket.receive(frame(1, { kind: "response.function_call_arguments.done", response_id: "response-a",
+    call_id: "call-a", name: "find_tasks", arguments: {}, remaining_ms: 12000 }));
+  await vi.waitFor(() => expect(f.socket.sent.some(({ kind }) => kind === "conversation.item.create")).toBe(true));
+  const debug = f.socket.sent.filter(({ kind }) => kind.startsWith("build.debug."));
+  if (localDebug) {
+    expect(debug).toMatchObject([
+      { kind: "build.debug.client", version: expect.any(String), mode: "ptt" },
+      { kind: "build.debug.permission", call_id: "call-a", decision: "asked" },
+      { kind: "build.debug.permission", call_id: "call-a", decision: "declined" },
+    ]);
+  } else expect(debug).toEqual([]);
+  stream.close();
+});
+
+it.each([
+  [true, "stop", "build.debug.stop"], [true, "revoke", "build.debug.revoke"],
+  [true, undefined, null], [false, "stop", null], [false, "revoke", null],
+])("only sends an empty terminal frame on an opted-in deliberate close (%s, %s)", async (localDebug, reason, kind) => {
+  const f = fixture({ localDebug, voiceMode: "open" });
+  const stream = await handshake(f);
+  const before = f.socket.sent.length;
+  stream.close(reason);
+  expect(f.socket.sent.slice(before)).toEqual(kind ? [frame(before, { kind })] : []);
+  expect(f.socket.readyState).toBe(3);
+});
+
+it("drops the terminal debug frame instead of passing queued voice controls", async () => {
+  const f = fixture({ localDebug: true, voiceMode: "open", controls: true });
+  const stream = await handshake(f);
+  const before = f.socket.sent.length;
+  f.socket.bufferedAmount = 64 * 1024;
+  stream.setInputGate(true);
+  f.socket.bufferedAmount = 0;
+  stream.close("stop");
+  expect(f.socket.sent).toHaveLength(before);
+  expect(f.socket.readyState).toBe(3);
+});
+
 it("uses the shared v1 tool trace and binds proposals to the turn's input boundary", async () => {
   const { event: update } = contract.setups.tool_session[1];
   const trace = vector("reverse_results").steps;

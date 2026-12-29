@@ -10,7 +10,7 @@ function requireCurrent(signal, current) {
 /** The browser controls mic and playback before payloads reach the carrier. */
 export function connectVoiceSession({
   authority, signal, canSend, canPlay, onFailure, onMicLevel, onPlaybackLevel, onHeard, onOpening,
-  takeover, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed,
+  takeover, voiceMode, schema, startingMap, onToolCall, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed,
   onRequestInvalidated, policyRevision, stopWhenHidden, startAudio = startVoiceAudio,
 }) {
   requireCurrent(signal, () => authority?.current());
@@ -66,7 +66,7 @@ export function connectVoiceSession({
     const [tools, map] = await Promise.all([...optional, audio.ready]);
     requireCurrent(signal, current);
     const opened = await authority.open({
-      signal, takeover, tools, startingMap: map, readStartingMap: requests ? startingMap : undefined,
+      signal, takeover, voiceMode, tools, startingMap: map, readStartingMap: requests ? startingMap : undefined,
       onToolCall: dispatchTool, onToolRetired, onResultsTooLong, onIgnored, onSpeechResumed, onSpeechMissed, isCurrent: current,
       onVoiceTurn: requests?.begin, onInputLoss: onSpeechMissed,
       onAudio: (pcm, id, span) => current() && canPlay()
@@ -122,10 +122,15 @@ export function connectVoiceSession({
     answer: (id) => current() && stream?.answer(id) === true,
     endTurn: (callId) => stream?.endTurn(callId),
     setTalking: (talking) => stream?.setTalking(talking),
-    close: () => {
-      closed = true;
-      stopAudio();
-      stream?.close();
+    close: (reason) => {
+      if (closed) return;
+      try {
+        if (reason) stream?.close(reason);
+      } finally {
+        closed = true;
+        stopAudio();
+        if (!reason) stream?.close();
+      }
     },
   };
 }

@@ -2622,7 +2622,12 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
 
 
 - `API_VERSION` in `bridge/src/api/mod.rs` is the wire version, currently
-  `3.85.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  `3.86.0`. `fixtures/api/versions.json` (`"current"`) must match it.
+  3.86.0 adds `voice.debug.v1` to verified voice transports on Linux x86-64
+  when the bridge can offer local log storage (#2087). The registry supplies
+  the bridge log directory.
+  `local_debug: true` is a Start option for a bound registration, carried by
+  the authorized HTTPS ticket or sealed peer proof for that session alone.
   3.85.0 adds `fs.largeUploads`, signed resume and versioned attachment reads (#746).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.

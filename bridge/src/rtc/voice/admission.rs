@@ -48,6 +48,8 @@ pub(super) struct Proof {
     service_id: Option<Value>,
     #[serde(default, deserialize_with = "present_value")]
     binding: Option<Value>,
+    #[serde(default, deserialize_with = "present_value")]
+    local_debug: Option<Value>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -82,6 +84,7 @@ pub(super) struct Admitted {
     pub(super) tools: ToolDefinitions,
     pub(super) destination: Option<VoiceDestination>,
     pub(super) legacy: Option<VoiceSelection>,
+    pub(super) local_debug: bool,
 }
 
 pub(super) enum Step {
@@ -177,6 +180,7 @@ impl Admission {
             tools,
             service_id,
             binding,
+            local_debug,
         } = proof;
         let answers = pending.as_ref().is_some_and(|pending| {
             pending.attempt == attempt && pending.challenge == challenge && now < pending.expires
@@ -189,18 +193,24 @@ impl Admission {
         if !answers || !bound {
             return Step::Refuse { attempt };
         }
-        match (
+        let (Some(tools), Ok(destination)) = (
             read_tools(tools),
             VoiceDestination::parse(service_id.as_ref(), binding.as_ref()),
-        ) {
-            (Some(tools), Ok(destination)) => Step::Admit(Admitted {
-                attempt,
-                tools,
-                destination,
-                legacy: pending.and_then(|pending| pending.legacy),
-            }),
-            _ => Step::Refuse { attempt },
-        }
+        ) else {
+            return Step::Refuse { attempt };
+        };
+        let Ok(local_debug) =
+            VoiceDestination::debug_consent(destination.as_ref(), local_debug.as_ref())
+        else {
+            return Step::Refuse { attempt };
+        };
+        Step::Admit(Admitted {
+            attempt,
+            tools,
+            destination,
+            legacy: pending.and_then(|pending| pending.legacy),
+            local_debug,
+        })
     }
 }
 

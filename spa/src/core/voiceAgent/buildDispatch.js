@@ -118,7 +118,8 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     if (!args) return { ...refusal("invalid_arguments"), hint: voiceToolUsage(call.name, call.arguments, definitions) };
     const held = revision();
     const current = () => lifetime.isCurrent() && revision() === held;
-    const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt };
+    const owned = { ...lifetime, current, revision: held, request: call.request, spokenSince: call.spokenSince,
+      heardAt: call.heardAt, debugPermission: call.debugPermission };
     const gate = policy(current);
     const mayTell = tellingRules(policy());
     joinAlike(call, args, owned);

@@ -67,6 +67,21 @@ const closedNotices = new Map([
   ["moved", () => notifyCancelled("the page changed")],
 ]);
 
+function permissionDecision(current, answer) {
+  if (!current() || answer == null) return "withdrawn";
+  return answer === false || answer.confirmed?.confirmed === false ? "declined" : "approved";
+}
+
+async function showPermission(lifetime, show, signal, current, reconsider) {
+  lifetime.debugPermission?.("asked");
+  let answer;
+  try {
+    answer = await show(signal);
+    if (answer) reconsider();
+    return answer;
+  } finally { lifetime.debugPermission?.(permissionDecision(current, answer)); }
+}
+
 async function waitForTurn(account, lifetime, prepare, previous) {
   const scope = new AbortController();
   const cancel = () => scope.abort();
@@ -98,11 +113,8 @@ async function waitForTurn(account, lifetime, prepare, previous) {
     if (typeof show !== "function") return show;
     const choice = await lifetime.waitForUser(async () => {
       visible = true;
-      try {
-        const answer = await show(scope.signal);
-        if (answer) reconsider();
-        return answer;
-      } finally { visible = false; }
+      try { return await showPermission(lifetime, show, scope.signal, current, reconsider); }
+      finally { visible = false; }
     });
     return current() ? choice : null;
   } finally {

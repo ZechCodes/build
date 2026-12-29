@@ -102,7 +102,8 @@ export function createDesktopHttpEndpoint({ api, identity, isCurrent = () => tru
       return opening;
     },
     ...(terminals && { openTerminal: terminals.open }),
-    ...(voices && { voiceCurrent: voices.current, openVoice: voices.open, voiceBoundSelection: api.voiceServiceSelection === 1 }),
+    ...(voices && { voiceCurrent: voices.current, openVoice: voices.open, voiceBoundSelection: api.voiceServiceSelection === 1,
+      voiceLocalDebug: api.voiceServiceSelection === 1 && api.voiceDebug === 1 }),
     onLost: (listener) => { onLost = listener; },
     async request(_opening, route, options) {
       const requestId = options.requestId || crypto.randomUUID();

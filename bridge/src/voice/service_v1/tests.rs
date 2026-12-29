@@ -18,6 +18,7 @@ async fn connect(
         Instant::now() + SETUP_TIMEOUT,
         Features::default(),
         ToolDefinitions::default(),
+        None,
     )
     .await
 }
@@ -110,6 +111,68 @@ async fn send(socket: &mut WebSocketStream<UnixStream>, value: &Value) {
 async fn read(socket: &mut WebSocketStream<UnixStream>) -> Value {
     let message = socket.next().await.unwrap().unwrap();
     serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn debug_id_requires_consent_and_support_on_both_service_exchanges() {
+    for (consent, readiness, created, bad_echo) in [
+        (false, true, true, false),
+        (true, false, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+        (true, true, true, false),
+        (true, true, true, true),
+    ] {
+        let (_root, listener, endpoint) = private_listener();
+        let features = |debug| {
+            if debug {
+                json!(["local_debug"])
+            } else {
+                json!([])
+            }
+        };
+        let id = uuid::Uuid::new_v4();
+        let selected = consent && readiness && created;
+        let provider = async {
+            let mut socket = accept(listener).await;
+            send(
+                &mut socket,
+                &json!({"type":"session.created", "version":1,
+                "format":"pcm_s16le_24000_mono", "features":features(created)}),
+            )
+            .await;
+            let mut update = read(&mut socket).await;
+            assert_eq!(update["features"], features(selected));
+            assert_eq!(
+                update.get("debug_id"),
+                selected.then(|| json!(id.to_string())).as_ref()
+            );
+            update["type"] = json!("session.updated");
+            if bad_echo {
+                update["debug_id"] = json!("a-different-id");
+            }
+            send(&mut socket, &update).await;
+            if bad_echo {
+                assert!(socket.next().await.unwrap().unwrap().is_close());
+            }
+        };
+        let (_, result) = tokio::join!(
+            provider,
+            super::connect(
+                &endpoint,
+                || true,
+                Instant::now() + SETUP_TIMEOUT,
+                Features::offered(&features(readiness)),
+                ToolDefinitions::default(),
+                consent.then_some(id),
+            )
+        );
+        if bad_echo {
+            assert_eq!(result.err(), Some(ProviderError::Protocol));
+        } else {
+            assert_eq!(result.unwrap().features().local_debug, selected);
+        }
+    }
 }
 
 #[tokio::test]

@@ -150,6 +150,7 @@ async fn a_physically_stuck_voice_socket_still_hits_the_write_deadline() {
         selection: None,
         takes_notices: false,
         patience: IO_DEADLINE,
+        debug: None,
     };
     let delta = STANDARD.encode([37; BLOCK_BYTES]);
     let started = Instant::now();

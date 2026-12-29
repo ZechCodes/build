@@ -290,6 +290,16 @@
   margin: 0 0 .65rem;
 }
 
+.voice-debug-locations {
+  margin: .75rem 0;
+}
+
+.voice-debug-locations dd {
+  margin: .2rem 0 .65rem;
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+
 .voice-settings-provider select,
 .voice-permission-row select {
   width: 100%;

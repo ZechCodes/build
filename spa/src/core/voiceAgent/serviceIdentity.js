@@ -14,7 +14,7 @@ export const voiceServiceChoice = (deviceId, row) => ({
   deviceId, serviceId: row.id, binding: row.binding, model: row.name, adapter: row.adapter,
 });
 
-export function voiceSelectionFields(selection, support) {
+export function voiceSelectionFields(selection, support, localDebug) {
   if (!selection) {
     if (!support?.model) throw new Error("voice_unavailable");
     return {};
@@ -22,5 +22,6 @@ export function voiceSelectionFields(selection, support) {
   if (!support?.services || !isVoiceServiceId(selection.serviceId) || !isVoiceServiceBinding(selection.binding)) {
     throw new Error("service_incompatible");
   }
-  return { service_id: selection.serviceId, binding: selection.binding };
+  return { service_id: selection.serviceId, binding: selection.binding,
+    ...(localDebug === true && support.localDebug === true && { local_debug: true }) };
 }

@@ -9,8 +9,9 @@ use serde::{Deserialize, Serialize};
 
 pub const METHOD: &str = "voice.services.list";
 pub const CAPABILITY: &str = "voice.services.v1";
+pub const DEBUG_CAPABILITY: &str = "voice.debug.v1";
 pub const OPERATION_ID: &str = "voice_services_list";
-pub(crate) const SCOPED_CAPABILITIES: &[&str] = &[METHOD, CAPABILITY];
+pub(crate) const SCOPED_CAPABILITIES: &[&str] = &[METHOD, CAPABILITY, DEBUG_CAPABILITY];
 
 pub fn methods() -> &'static [(&'static str, Handler)] {
     v1_methods![v1_method!(
@@ -34,6 +35,8 @@ pub struct ListResult {
     pub revision: u64,
     pub services: Vec<ServiceRow>,
     pub registration_error: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub debug_log_path: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

@@ -124,7 +124,8 @@ use std::collections::BTreeSet;
 /// 3.82.0 defines the opt-in dynamic model catalog (#2059).
 /// 3.84.0 adds snoozing a single alert (#748).
 /// 3.85.0 adds 1 GiB uploads and versioned attachment reads (#746).
-pub const API_VERSION: &str = "3.85.0";
+/// 3.86.0 adds explicit opt-in for private voice logs (#2087).
+pub const API_VERSION: &str = "3.86.0";
 
 /// Reserved until an end-to-end dynamic harness is available. This slice
 /// deliberately leaves it out of the greeting and HTTP Opening.
@@ -157,7 +158,8 @@ pub const QA_METHODS: &[&str] = &["stream.events", "stream.start", "stream.state
 /// Cross-verb wire features whose availability cannot be expressed by a
 /// single method name. The SPA consumes a subset as shape and behavior gates.
 pub const FEATURE_CAPABILITIES: &[&str] = &[
-    "fs.largeUploads", // Since 3.85.0 (#746).
+    v1::voice_services::DEBUG_CAPABILITY, // Since 3.86.0, scoped to verified voice transports (#2087).
+    "fs.largeUploads",                    // Since 3.85.0 (#746).
     // Since 3.81.0, only on a verified voice transport (#2042).
     v1::voice_services::CAPABILITY,
     v1::environment::PROJECT_ONLY_CREATION_CAPABILITY, // Since 3.76.0 (#695).

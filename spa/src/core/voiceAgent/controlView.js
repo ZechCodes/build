@@ -105,7 +105,7 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
   const click = (name, action) => controls[name].addEventListener("click", action);
   const firstControl = () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]"));
   for (const name of ["start", "error", "settings"]) click(name, () => openMenu(name, controls[name], firstControl));
-  click("stop", () => controller.stop());
+  click("stop", () => controller.stop({ deliberate: true }));
   click("hold", () => controller.setHold(!controller.state().hold));
   click("mute", () => {
     const state = controller.state();

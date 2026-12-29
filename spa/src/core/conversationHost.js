@@ -367,10 +367,18 @@ const closePanel = () => setPanelOpen(false, { restoreFocus: true });
 /** The head's project and scope names are links to their pages. */
 const followHeadLink = (link) => openInProject(routeFromHash(link.getAttribute("href")));
 
+// At the same address alertWanted already told the mounted task to scroll.
+// Remounting would restore focus to the old comment and scroll back to it.
+function followAlertSource(link) {
+  if (link.hash === location.hash) collapseChatOverPage();
+  else followHeadLink(link);
+}
+
 const HEADER_ACTIONS = [
   ["[data-chat-back], [data-projects-back]", closeConversation],
   ["[data-panel-close]", closePanel],
   [`[${CHAT_HEAD_LINK}]`, followHeadLink],
+  ["[data-alert-source]", followAlertSource],
 ];
 // A modified press on a link is the browser's: a new tab, a new window.
 const plainPress = (event) => event.button === 0 && !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);

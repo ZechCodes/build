@@ -47,12 +47,12 @@ const frameHtml = (cardId) => `<div class="alert-panel-content" data-alert-conte
       <span class="alert-panel-title" data-alert-title></span>
       <span class="alert-panel-chevron" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
     </button>
-    <a class="alert-panel-source" data-alert-source hidden></a>
     <div class="alert-panel-steps" data-alert-steps>
       <button type="button" class="btn mini ghost" data-alert-step="-1" aria-label="Previous alert" title="Previous alert">${ICON_CHEVRON_LEFT}</button>
       <span class="alert-panel-position" data-alert-position aria-live="polite"></span>
       <button type="button" class="btn mini ghost" data-alert-step="1" aria-label="Next alert" title="Next alert">${ICON_CHEVRON_RIGHT}</button>
     </div>
+    <a class="alert-panel-source" data-alert-source hidden></a>
     <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
   </div>
   <button type="button" class="alert-panel-notice" data-alert-back hidden>

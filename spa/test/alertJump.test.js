@@ -25,6 +25,7 @@ let devices = 0;
 let deviceId, slot, panel, goTo, stopLinks;
 const button = () => slot.querySelector("[data-alert-go]");
 const offered = () => Boolean(button() && !button().hidden);
+const sourceLink = () => slot.querySelector("[data-alert-source]");
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function open(alerts, place = AGENT) {
@@ -67,20 +68,28 @@ describe("the card's button", () => {
     ["an update on a task", onTask({ kind: "update" }), TASK, "Go to comment", TO_COMMENT],
   ])("leads from %s to where it was said", async (_name, alert, place, name, target) => {
     await open([alert], place);
+    expect(sourceLink().hidden).toBe(true);
     expect([button().title, button().getAttribute("aria-label")]).toEqual([name, name]);
     button().click();
     expect(goTo).toHaveBeenCalledExactlyOnceWith(target);
   });
 
-  it("is not there without a message, for one raised elsewhere, or on a folded card", async () => {
-    await open([alertOf({ id: "al-build", source: { kind: "agent", agent_id: "agent-1" } })]);
+  it("switches between the link, the local jump and neither as alerts and places change", async () => {
+    const alert = onTask({ created_at: "2026-12-23T10:00:00Z" });
+    const withoutMessage = alertOf({ source: { kind: "agent", agent_id: "agent-1" } });
+    await open([alert, withoutMessage]);
+    expect(sourceLink().hidden).toBe(false);
     expect(offered()).toBe(false);
-    await writeAlerts(deviceId, [alertOf({ id: "al-build", state: "cleared", revision: 9e6 }), onTask()]);
-    await vi.waitFor(() => expect(slot.querySelector("[data-alert-source]").hidden).toBe(false));
+    slot.querySelector('[data-alert-step="1"]').click();
+    expect(sourceLink().hidden).toBe(true);
     expect(offered()).toBe(false);
+    slot.querySelector('[data-alert-step="-1"]').click();
+    expect(sourceLink().hidden).toBe(false);
     panel.show(slot, TASK);
     await vi.waitFor(() => expect(offered()).toBe(true));
+    expect(sourceLink().hidden).toBe(true);
     slot.querySelector("[data-alert-fold]").click();
+    expect(sourceLink().hidden).toBe(true);
     expect(offered()).toBe(false);
   });
 
@@ -198,7 +207,7 @@ describe("a link to an alert from elsewhere", () => {
 
   it("carries the comment on the card's own link to its task", async () => {
     await open([onTask()]);
-    const link = slot.querySelector("[data-alert-source]");
+    const link = sourceLink();
     location.hash = link.getAttribute("href");
     link.addEventListener("click", (event) => event.preventDefault());
     link.click();

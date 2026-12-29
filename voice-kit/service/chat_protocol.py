@@ -1,0 +1,177 @@
+"""The bounded subset of Chat Completions used by the voice kit and doctor."""
+import json
+import re
+from dataclasses import dataclass, field
+
+PATH = "/v1/chat/completions"
+LIMIT = 256 * 1024
+TEXT = 16 * 1024
+ARGUMENTS = 4096
+MAX_CALLS = 8
+CALL_ID = re.compile(r"[\x21-\x7e]{1,128}")
+
+
+class InvalidReply(Exception):
+    pass
+
+
+def need(condition):
+    if not condition:
+        raise InvalidReply()
+
+
+def pairs(items):
+    fields = dict(items)
+    need(len(fields) == len(items))
+    return fields
+
+
+def encode(value):
+    return json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+
+
+def decode(data):
+    def bad_constant(_):
+        raise InvalidReply()
+
+    try:
+        value = json.loads(data, object_pairs_hook=pairs, parse_constant=bad_constant)
+        encode(value)  # Reject invalid Unicode and non-finite numbers, including exponent overflow.
+        return value
+    except (ValueError, RecursionError):
+        raise InvalidReply() from None
+
+
+def fields(value):
+    need(isinstance(value, dict))
+    return value
+
+
+def array(value):
+    need(isinstance(value, list))
+    return value
+
+
+def string(value, limit):
+    need(isinstance(value, str) and len(value.encode()) <= limit)
+    return value
+
+
+def request(model, messages, tools, longest=700):
+    body = {"model": model, "messages": messages, "stream": True, "max_tokens": longest}
+    if tools:
+        body["tools"] = [{"type": "function", "function": {key: value for key, value in tool.items() if key != "type"}}
+                         for tool in tools]
+    return body
+
+
+@dataclass
+class Call:
+    id: str = ""
+    type: str = ""
+    name: str = ""
+    raw: str = ""
+
+    def update(self, part):
+        for key, limit in (("id", 128), ("type", 8)):
+            if part.get(key) is not None:
+                incoming = string(part[key], limit)
+                prior = getattr(self, key)
+                need(not prior or incoming == prior)
+                setattr(self, key, incoming)
+        function = fields(part.get("function", {}))
+        self.name = string(self.name + string(function.get("name") or "", 48), 48)
+        self.raw = string(self.raw + string(function.get("arguments") or "", ARGUMENTS), ARGUMENTS)
+
+    def ready(self, offered):
+        need(self.type == "function" and self.name in offered and CALL_ID.fullmatch(self.id))
+        return fields(decode(self.raw))
+
+    def message(self):
+        return {"id": self.id, "type": "function", "function": {"name": self.name, "arguments": self.raw}}
+
+
+@dataclass
+class Reply:
+    offered: set
+    text: str = ""
+    calls: dict = field(default_factory=dict)
+    reason: str | None = None
+
+    @classmethod
+    def for_tools(cls, tools):
+        return cls({tool["name"] for tool in tools})
+
+    def add(self, data, *, streamed):
+        choices = array(fields(decode(data)).get("choices"))
+        if streamed and not choices:
+            return
+        need(len(choices) == 1 and self.reason is None)
+        choice = fields(choices[0])
+        index = choice.get("index", 0)
+        need(type(index) is int and index == 0)
+        message = fields(choice.get("delta" if streamed else "message"))
+        need(message.get("role", "assistant") == "assistant")
+        need(message.get("function_call") is None)
+        if (text := message.get("content")) is not None:
+            self.text = string(self.text + string(text, TEXT), TEXT)
+        for position, raw in enumerate(array(message.get("tool_calls", []))):
+            part = fields(raw)
+            index = part.get("index") if streamed else position
+            need(type(index) is int and 0 <= index < MAX_CALLS)
+            self.calls.setdefault(index, Call()).update(part)
+        self.reason = choice.get("finish_reason")
+
+    def finish(self):
+        need(self.reason in ("stop", "tool_calls", "length"))
+        if not self.calls:
+            need(self.reason != "tool_calls")
+            return self.text, []
+        need(self.reason == "tool_calls" and set(self.calls) == set(range(len(self.calls))))
+        ordered = [self.calls[index] for index in range(len(self.calls))]
+        need(len({call.id for call in ordered}) == len(ordered))
+        return self.text, [(call.name, call.ready(self.offered), call) for call in ordered]
+
+
+class Response:
+    """Read complete JSON or SSE events, independent of the HTTP chunk boundaries."""
+    def __init__(self, content_type, tools):
+        self.reply = Reply.for_tools(tools)
+        self.streamed = content_type.partition(";")[0].strip().lower() == "text/event-stream"
+        self.received = 0
+        self.data = bytearray()
+        self.buffer = bytearray()
+        self.done = False
+
+    def feed(self, chunk):
+        self.received += len(chunk)
+        need(self.received <= LIMIT)
+        if not self.streamed:
+            self.data.extend(chunk)
+            return
+        self.buffer.extend(chunk)
+        lines = self.buffer.split(b"\n")
+        self.buffer = lines.pop()
+        for line in lines:
+            self.line(line.rstrip(b"\r"))
+
+    def line(self, line):
+        if line.startswith(b"data:"):
+            need(not self.done)
+            source = line[5:]
+            if self.data:
+                self.data.extend(b"\n")
+            self.data.extend(source.removeprefix(b" "))
+        elif not line and self.data:
+            if self.data == b"[DONE]":
+                self.done = True
+            else:
+                self.reply.add(self.data, streamed=True)
+            self.data.clear()
+
+    def finish(self):
+        if self.streamed:
+            need(not self.buffer and not self.data)
+        else:
+            self.reply.add(self.data, streamed=False)
+        return self.reply.finish()

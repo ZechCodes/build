@@ -14,7 +14,7 @@ from v1_native import Native
 
 OTHER = {**TOOL, "name": "send_instruction"}
 SPEECH = 'Literal create_task(title="Example").  Declined or uncertain.'
-RESULTS = ('{"error":"declined"}', '{"error":"unknown","hint":"May have happened."}')
+RESULTS = ('{"error":"declined"}', '{"status":"unknown","hint":"May have happened."}')
 
 
 def completed(message, reason="stop"):

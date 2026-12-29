@@ -19,8 +19,23 @@ def test_docs_link_to_the_published_guides(channel):
     assert ">How-to</h2>" in page
     assert 'href="/docs/transcription"' in page
     assert 'href="/docs/cloudflare-tunnel"' in page
+    assert 'href="/docs/tailscale"' in page
     for source in GUIDES.glob("*.md"):
         assert f'href="/docs/{source.stem}"' in page
+
+
+def test_tailscale_guide_starts_with_the_connection_check_before_optional_https():
+    with TestClient(app=Litestar(route_handlers=[RootController])) as client:
+        response = client.get("/docs/tailscale")
+        assert response.status_code == 200
+        html = response.text
+        assert "<h1>Use Build with Tailscale</h1>" in html
+        for label in ("WebRTC", "TURN", "Transport unknown"):
+            assert html.index(f"<strong>{label}</strong>") < html.index("tailscale cert")
+        assert "BRIDGE_HTTP_BIND=100.101.102.103:9443" in html
+        assert "BRIDGE_HTTP_ORIGIN=https://bridge.tailNNNN.ts.net:9443" in html
+        assert "Add by URL" in html
+        assert "Remove HTTPS address" in html
 
 
 def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():

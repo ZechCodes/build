@@ -543,9 +543,15 @@ impl Worker<'_> {
                 .status
                 .send_modify(|status| *status = status.limited(limit));
         } else {
+            let cause = observations::failure(error);
+            let summary = if input.is_compaction() {
+                format!("OpenCode compaction failed. {cause}")
+            } else {
+                cause.into()
+            };
             self.shared
                 .observe(ActivityReport::own_work(AgentActivity::TurnFailed {
-                    summary: observations::failure(error).into(),
+                    summary,
                     operation_id: input.turn.operation_id.clone(),
                     episode_id: None,
                 }));

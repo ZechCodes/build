@@ -89,11 +89,33 @@ it("moves a mounted task between Active groups when the cached feed changes", as
   feed = { items: [{ projectKey: "dashboard-project", agents: [{ id: "agent-1", working: true }] }] };
   pane.feedMoved();
   await awaitPaint(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Working"));
-  expect(host.querySelector(".task-dashboard-detail")?.textContent).toContain("working now");
+  expect(host.querySelector(".task-dashboard-detail")?.textContent).toMatch(/^Working · /);
 
   feed = { items: [{ projectKey: "dashboard-project", agents: [{ id: "agent-1", working: false }] }] };
   pane.feedMoved();
   await awaitPaint(() => expect(host.querySelector(".task-dashboard-group-title")?.textContent).toBe("Assigned"));
+});
+
+it("keeps the project badge and distinguishes a review column from live work", async () => {
+  const deviceId = "dashboard-device";
+  const projectId = "dashboard-project";
+  const project = { deviceId, id: projectId, projectKey: projectId, entity_id: "project-run", name: "Build" };
+  const feed = { projects: [project], items: [{ ...project, agents: [{ id: "project-pin", working: true }] }] };
+  const worker = task({ id: "work", assignee: { kind: "project_agent" } });
+  const parent = task({ id: "parent", number: 2 });
+  const child = task({ id: "child", number: 3, status: "in_review", links: { parent_task_id: parent.id } });
+  await rememberSubtaskSupport(deviceId, { tasks: { listSubtasks: true } });
+  await writeTasksRecord(deviceId, projectId, tasksRecord([worker, parent, child], columns()));
+  pane = mountTasksPane(host, {
+    deviceId, projectId, projectKey: projectId, projectName: project.name, feed: () => feed,
+    callRpc: () => new Promise(() => {}), catalog: () => ({ providers: [] }),
+  });
+  await awaitPaint(() => expect(host.querySelector('[data-dashboard-tab="active"]')).not.toBeNull());
+  host.querySelector('[data-dashboard-tab="active"]').click();
+  const detail = id => host.querySelector(`[data-task="${id}"] .task-dashboard-detail`);
+  await awaitPaint(() => expect(detail("parent")?.textContent).toBe("Sub-task #3 · In review"));
+  expect(detail("work").textContent).toBe("Working · Agent Build Bot");
+  expect(detail("work").querySelector(".task-avatar[aria-hidden=true] .identity-badge")).not.toBeNull();
 });
 
 it("repaints from cached sub-task support, with parent unread, progress and a direct link to the ask", async () => {

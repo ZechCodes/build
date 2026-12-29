@@ -746,7 +746,7 @@ describe("the Dashboard", () => {
     const { threadCacheAddress } = await import("../src/core/conversationCache.js");
     const thread = threadCacheAddress({ deviceId: "dev-1", entityId: "run-1", agentId: "agent-1", conversationId: "conv-1" });
     await cache.writeCached(thread, { items: [{ type: "message", data: { role: "agent", body: "Writing summary\nNext line" } }] });
-    const activeFeed = { ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", working: true, conversation_id: "conv-1", name: "Writer" }] }] };
+    const activeFeed = { ...feed, items: [{ ...feed.items[0], agents: [{ id: "agent-1", working: true, conversation_id: "conv-1", name: "Writer", provider: "codex" }] }] };
     call = vi.fn(() => new Promise(() => {}));
     await mount({ feed: () => activeFeed });
 
@@ -764,7 +764,7 @@ describe("the Dashboard", () => {
     expect(dashboardRows("needsYou")).toEqual([]);
     expect(host.querySelector('[role="tab"][aria-selected="true"]').dataset.dashboardTab).toBe("active");
     expect(host.querySelector('[data-dashboard-section="active"] [data-active-group="working"] .task-dashboard-detail').textContent)
-      .toMatch(/ · working now · Writing summary$/);
+      .toBe("Working · Agent Writer · Writing summary");
     await chooseTab("done");
     expect(dashboardRows("done")).toEqual(["done"]);
     expect(host.querySelector('[data-dashboard-section="done"] .task-dashboard-detail').textContent)
@@ -828,7 +828,7 @@ describe("the Dashboard", () => {
   });
 
   it("groups agents' tasks in Active, leaves the user's to Needs you, and Backlog a flat list of unassigned tasks", async () => {
-    const identities = { "agent-7": { agent_id: "agent-7", name: "Still review", ordinal: 1, workspace_name: "Composer", available: true } };
+    const identities = { "agent-7": { agent_id: "agent-7", name: "Still review", provider: "claude", ordinal: 1, workspace_name: "Composer", available: true } };
     const open = [
       task({ id: "loose", number: 9, title: "Loose end", status: "ready" }),
       task({ id: "held", number: 8, title: "Held by an agent", assignee: { kind: "agent", agent_id: "agent-7" }, identities }),
@@ -852,7 +852,7 @@ describe("the Dashboard", () => {
       [...block.querySelectorAll(".task-dashboard-group-panel > .task-dashboard-list > li")].map((row) => [row.dataset.task, detailOf(row)]),
     ])).toEqual([
       ["assigned", "H3", "Assigned", "task-dashboard-group-panel",
-        [["held", "With Composer · Still review · Backlog"]]],
+        [["held", "Assigned · Agent Still review · Backlog"]]],
     ]);
     expect(active.querySelectorAll(".task-dashboard-group-panel .task-dashboard-group-title")).toHaveLength(0);
     await chooseTab("backlog");

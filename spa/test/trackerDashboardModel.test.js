@@ -262,8 +262,35 @@ describe("Dashboard cache projection", () => {
     const sections = dashboardSections([work], {
       feed, projectKey: PROJECT, nowMs: NOW, activityByAgent: new Map([["agent-1", " Checking links "]]),
     });
-    expect(sections.active).toEqual([{ task: work, agentName: "Editor · Writer", activity: "Checking links", working: true }]);
+    expect(sections.active).toMatchObject([{ task: work, holder: "Writer", activity: "Checking links", working: true }]);
+    expect(sections.active[0].workspaceName).toBeFalsy();
     expect(dashboardSections([work], { feed, projectKey: PROJECT, nowMs: NOW }).active[0].activity).toBe("");
+  });
+
+  it("qualifies only distinct visible namesakes, including a child and an offline assignee", () => {
+    const agent = (agent_id) => ({ kind: "agent", agent_id });
+    const name = "Review · Docs";
+    const feed = {
+      workspaces: [{ projectKey: PROJECT, entity_id: "run-1", name: "Editor" }],
+      items: [{ projectKey: PROJECT, entity_id: "run-1", agents: [
+        { id: "one", name, working: true }, { id: "hidden", name },
+      ] }],
+    };
+    const parent = task("parent");
+    const child = task("child", { number: 123, links: { parent_task_id: parent.id }, assignee: agent("one") });
+    const work = task("work", { assignee: agent("one") });
+    const other = task("parked", { assignee: agent("two"), identities: {
+      two: { name, workspace_name: "Reader", provider: "claude" },
+    } });
+    const options = { feed, projectKey: PROJECT, subtaskSupport: { listSubtasks: true }, activityByAgent: { one: "Checking" } };
+    const family = [parent, child, work];
+    const alone = dashboardSections(family, options).active;
+    expect(alone.map(row => row.holder)).toEqual([name, name]);
+    expect(alone.every(row => !row.workspaceName)).toBe(true);
+    const { active } = dashboardSections([...family, other], options);
+    expect(active.map(row => row.workspaceName)).toEqual(["Editor", "Editor", "Reader"]);
+    expect(active[0]).toMatchObject({ task: parent, childNumber: 123, working: true, activity: "Checking" });
+    expect(active[2]).toMatchObject({ holder: name, columnName: "Backlog" });
   });
 
   // The line is what an agent wrote, so it reads the way every other preview
@@ -324,7 +351,7 @@ describe("Dashboard cache projection", () => {
       projects: [{ projectKey: PROJECT, name: "Build", entity_id: "project-run" }],
       items: [{ projectKey: PROJECT, entity_id: "project-run", agents: [{ id: "project-agent", working: true }] }],
     };
-    expect(dashboardSections([work], { feed, projectKey: PROJECT, nowMs: NOW }).active[0].agentName)
+    expect(dashboardSections([work], { feed, projectKey: PROJECT, nowMs: NOW }).active[0].holder)
       .toBe("Build Bot");
   });
 
@@ -579,7 +606,7 @@ describe("Backlog", () => {
     const feed = { projects: [{ projectKey: PROJECT, name: "Build" }] };
     const sections = backlogOf(tasks, { feed, projectKey: PROJECT });
     expect(sections.activeGroups.map((group) => [group.title, group.entries.map((entry) => [entry.task.id, entry.holder, entry.columnName])])).toEqual([
-      ["Assigned", [["agent", "Composer · Still review", "Backlog"], ["project", "Build Bot", "Backlog"]]],
+      ["Assigned", [["agent", "Still review", "Backlog"], ["project", "Build Bot", "Backlog"]]],
     ]);
     expect(rows(sections.backlog)).toEqual([["loose", "Ready"], ["filed", "Backlog"]]);
     expect(sections.needsYou.map((entry) => entry.task.id)).toEqual(["mine"]);

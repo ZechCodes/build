@@ -5,7 +5,7 @@ mod tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    time::{Duration, Instant as WallInstant},
+    time::Instant as WallInstant,
 };
 
 use futures_util::StreamExt;

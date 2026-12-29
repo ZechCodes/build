@@ -73,3 +73,11 @@ fn exclusion_overflow_disables_text_and_truncation_respects_utf8_boundaries() {
         .arguments("create_task", given.as_object().unwrap())
         .is_empty());
 }
+
+#[test]
+fn a_number_inside_a_result_cannot_be_echoed_as_text() {
+    let mut filter = Filter::default();
+    filter.exclude(&json!({"result":[{"reference":415927}]}));
+    assert!(!filter.accepts("Add 415927 to the note"));
+    assert!(filter.accepts("Polish the brass compass"));
+}

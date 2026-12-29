@@ -36,6 +36,7 @@ impl Filter {
         }
         match value {
             Value::String(text) => self.exclude_text(text, remaining),
+            Value::Number(number) => self.exclude_text(&number.to_string(), remaining),
             Value::Array(values) => values
                 .iter()
                 .for_each(|value| self.exclude_value(value, remaining)),
@@ -106,8 +107,9 @@ impl Filter {
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|ch: char| !ch.is_alphanumeric())
-        .filter(|word| word.len() >= 3)
+    text.split(|ch: char| !ch.is_alphanumeric()).filter(|word| {
+        !word.is_empty() && (word.len() >= 3 || word.bytes().all(|byte| byte.is_ascii_digit()))
+    })
 }
 
 fn credential_or_payload(text: &str) -> bool {

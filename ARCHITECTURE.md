@@ -2357,6 +2357,16 @@ burst. Dropped input advances validated wire positions without adding a provider
 queue. The forwarding rate accommodates a capture clock 0.1% fast. Browser WSS
 buffering allows 12 KiB, of which media may use 10 KiB, about three blocks.
 
+**A stalled computer (#2092).** Voice goes on when the browser's playback, or the
+connection, stands still for up to eight seconds. While the socket has no room,
+control frames wait in `wss.js` in the order they were made, up to 64 KiB, and
+are numbered only when they are sent. A mute, a cut and Hold act in the page at
+once, and the bridge hears of them when the connection goes on. No sound passes a
+waiting frame. When voice ends, the page's connection diagnostics get a
+`voice-ended` event with the reason and which limit was reached: `playback`,
+`playback_queue`, `microphone_send`, `held_time`, `held_size`, `send`, `silence`,
+`bridge` or the socket's close code.
+
 **Late speech (#2002).** Voice goes on after the connection stalls, and speech
 that was held up is dropped, not heard late. `voice.clock.v1` offers this, and a
 page that takes it sends `build.clock` with ID 0 right after `session.created`.
@@ -2439,8 +2449,8 @@ three are waiting after it ran dry, so blocks that arrive up to about 80 ms late
 heard as gaps. Nothing marks the end of a sound, so one with fewer blocks plays
 160 ms after its first block arrived. Nothing is reported as played while it
 waits. Excess output is dropped and interruption clears pending playback. The rendered prefix
-stops at the first gap. One second without playback progress while audio is
-queued ends voice.
+stops at the first gap. Eight seconds without playback progress while audio is
+queued end voice.
 
 **A busy page (#2027).** A page that redraws a lot can't take the microphone's
 sound for a while. The recorder worklet has 25 blocks, one second, because opening

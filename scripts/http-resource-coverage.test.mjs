@@ -1000,7 +1000,8 @@ const sourceFingerprintParts = {
   // #2002: says when sound was recorded; the ticket resource is unchanged.
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
   // #1939: accounts for the microphone opening wait before reporting lost samples.
-  "core/voiceAgent/wss.js": ["3f431c90", "962ca4a3", "e1a45891", "09cf8836", "5d321065", "3ba7bcda", "5ff3fab5", "dfec22ea"],
+  // #2092: waits through a stall before ending voice; the frames and the ticket resource are unchanged.
+  "core/voiceAgent/wss.js": ["dbc203b6", "843ad305", "5461217a", "a4cfc067", "724dc0cf", "805ba753", "d9965087", "0d555aca"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
   // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
   "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],

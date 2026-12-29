@@ -619,19 +619,15 @@ describe("Voice WSS", () => {
       expect(f.onEnd).not.toHaveBeenCalled();
       expect(stream.consumed(0, true)).toBe(true);
       f.socket.receive(outputFrame(1));
-      await vi.advanceTimersByTimeAsync(999);
+      f.socket.receive(frame(3, { kind: "heartbeat" }));
+      await vi.advanceTimersByTimeAsync(4000);
+      f.socket.receive(frame(4, { kind: "heartbeat" }));
+      await vi.advanceTimersByTimeAsync(3999);
       expect(f.onEnd).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(f.onEnd).toHaveBeenCalledExactlyOnceWith("slow_peer");
+      expect(stream.consumed(1, true)).toBe(false);
     });
-  });
-
-  it("closes when queued playback never reports progress", async () => {
-    const f = fixture();
-    const stream = await handshake(f);
-    f.socket.receive(outputFrame(0));
-    await vi.waitFor(() => expect(f.onEnd).toHaveBeenCalledWith("slow_peer"), { timeout: 1600 });
-    expect(stream.consumed(0, true)).toBe(false);
   });
 
   it("reports zero before any render and accepts a fresh reply after the cut", async () => {

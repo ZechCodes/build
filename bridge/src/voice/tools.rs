@@ -190,6 +190,16 @@ enum ResultType {
 }
 
 impl ToolResult {
+    pub(super) const INVALID_ARGUMENTS_OUTPUT: &str = r#"{"error":"invalid_arguments","hint":"Check the offered tool schema and send corrected arguments with a new call ID."}"#;
+
+    pub(super) fn invalid_arguments(call_id: String) -> Self {
+        Self {
+            _kind: ResultType::Output,
+            call_id,
+            output: Self::INVALID_ARGUMENTS_OUTPUT.to_owned(),
+        }
+    }
+
     /// What the page would say of a call that was withdrawn before it had done
     /// anything. Here the page was never asked.
     pub(super) fn interrupted(call_id: String) -> Self {

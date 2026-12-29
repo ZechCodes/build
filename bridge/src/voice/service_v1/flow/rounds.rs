@@ -203,7 +203,10 @@ impl Round {
         } else {
             MAX_OPEN_CALLS - self.count
         };
-        let reserved = (remaining + future) * (BETWEEN_RESULTS + UNCERTAIN.len());
+        // An invalid proposal settles immediately, so leave room for its
+        // corrective error until each potential call has been validated.
+        let reserved = remaining * (BETWEEN_RESULTS + UNCERTAIN.len())
+            + future * (BETWEEN_RESULTS + ToolResult::INVALID_ARGUMENTS_OUTPUT.len());
         RESULT_ROOM.saturating_sub(self.room_used + reserved + BETWEEN_RESULTS)
     }
 
@@ -238,6 +241,26 @@ mod tests {
         result.output = format!("\"{}\"", "a".repeat(ARGUMENT_BYTES - 2));
         assert!(rounds.settle(result).unwrap().is_none());
         assert_eq!(rounds.done(1, false)[0].output.len(), ARGUMENT_BYTES);
+        assert!(rounds.continued());
+    }
+
+    #[test]
+    fn invalid_arguments_have_room_after_a_large_result() {
+        let mut rounds = Rounds::default();
+        rounds.begin(1);
+        rounds.open(1, "large").unwrap();
+        let mut large = ToolResult::interrupted("large".into());
+        let bytes = ARGUMENT_BYTES - (MAX_OPEN_CALLS - 1) * (BETWEEN_RESULTS + UNCERTAIN.len());
+        large.output = format!("\"{}\"", "a".repeat(bytes - 2));
+        assert!(rounds.settle(large).unwrap().is_none());
+
+        rounds.open(1, "invalid").unwrap();
+        let invalid = ToolResult::invalid_arguments("invalid".into());
+        let outcome = rounds.settle(invalid).unwrap().unwrap();
+        assert_eq!(outcome.output, ToolResult::INVALID_ARGUMENTS_OUTPUT);
+        let prior = rounds.done(1, false).pop().unwrap();
+        assert_eq!(prior.output.len(), bytes);
+        assert!(prior.output.len() + BETWEEN_RESULTS + outcome.output.len() <= ARGUMENT_BYTES);
         assert!(rounds.continued());
     }
 }

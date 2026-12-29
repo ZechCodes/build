@@ -21,6 +21,7 @@ export function createAnnouncement() {
 
   return {
     requested(lastTurn) { after = lastTurn; },
+    userTurn() { after = null; },
     setTalking(value) { talking = value; },
     mustStop: (turn) => isAnnouncement(turn) && talking,
   };

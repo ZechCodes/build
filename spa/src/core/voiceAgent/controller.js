@@ -250,8 +250,9 @@ export function createVoiceController({ connect } = {}) {
       onSpeechResumed: () => ignored.withdrawOffer(),
       onSpeechMissed: () => { if (current()) registration.onSpeechMissed?.(); },
       onToolCall: (call) => {
-        const heard = { spokenSince: speech.began(), heardAt: opening.heardAt, ...(opening.unheard && { unheard: true }) };
-        const evidence = call.requestEvidence?.(opening.unheard);
+        const evidence = call.requestEvidence?.();
+        const heard = { spokenSince: evidence?.spokenSince ?? speech.began(), heardAt: evidence?.heardAt ?? opening.heardAt,
+          ...(opening.unheard && { unheard: true }) };
         speech.replied();
         ignored.withdrawOffer();
         const dispatch = (request) => tools.dispatch({ ...call, ...heard, ...requestMarks(evidence), request });
@@ -290,7 +291,6 @@ export function createVoiceController({ connect } = {}) {
 function requestMarks(evidence) {
   if (!evidence) return {};
   const request = { requestPolicyRevision: evidence.revision };
-  if (evidence.error === "part_not_heard") return { ...request, incomplete: true };
   if (evidence.error === "user_must_ask") return { ...request, unprompted: true };
   return { ...request, requestCurrent: evidence.current };
 }

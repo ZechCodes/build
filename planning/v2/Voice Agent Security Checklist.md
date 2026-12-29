@@ -55,10 +55,22 @@ sessions, preserve accepted actions and repeat failed tests after fixes.
   same shared trace over HTTPS and the sealed peer connection, plus a speech-only service.
   Only the current app policy can disclose context or cause effects. Include withdrawn calls,
   Hold, expired calls, overflow after a newer turn has begun, and failed or uncertain writes.
-- Drive the preview with independent capture evidence. Vary the order of input loss, the
-  service's speech events and proposals, approval, policy edits and service switch or Stop.
-  Cover a long speech tail after loss, a brief reply, and the first new clean utterance.
-  An announcement, a service approval event or spoken confirmation never approves Ask.
+- Use 40 ms blocks. With clean input, check a 160 ms “yes”, continuous background sound and
+  replies starting 1.4 and 1.6 seconds after speech. Always acts once, Ask waits for the
+  exact on-screen approval and Never refuses. Speech cannot approve a pending preview.
+- Drop one block early in a four-second request. Verify no change and a `part_not_heard`
+  result explaining the loss. The next independent clean request works without a quiet
+  interval. Check loss outside the request and temporary queueing that still delivers
+  every block in time. Both leave the request eligible.
+- Exercise a silent second press and new speech on an open mic while an earlier reply
+  still owns its request. Its original and continuation calls share the same action
+  record for filed and uncertain outcomes. A new request gets its own record. Check
+  the first request after a dropped announcement and verify that an announcement alone
+  cannot cause a change.
+- Check that a call with arguments outside the offered schema gets one `invalid_arguments`
+  result with a corrective hint and no effect. A corrected call with a new ID works in that
+  session. Broken framing, unknown turns and reused call IDs end the session. Recheck pending
+  previews on policy edits, service changes and Stop.
 
 - Select a service from the cached list with its computer offline. A failed refresh retains the last
   successful observation. An empty list, a replacement binding or an incompatible adapter must

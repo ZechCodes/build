@@ -77,10 +77,10 @@ function unfounded(call) {
   return call.incomplete ? refused("part_not_heard") : null;
 }
 
-/** This app has not heard the user, nor seen them approve a question, since the last
- * spoken update, so a change is confirmed on screen even when its permission is Always. */
+/** Legacy voice asks again after an update until the app hears the user. V1
+ * binds calls to their own request before applying the saved permission. */
 const needsScreen = (call, permission) =>
-  permission.choice === "ask" || (call.unheard && !voiceToolOnlyReads(call.name));
+  permission.choice === "ask" || (call.unheard && !call.requestEvidence && !voiceToolOnlyReads(call.name));
 
 /** Changes of several things, each of which may have been sent for a call that
  * asked for the same. */

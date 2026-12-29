@@ -19,8 +19,8 @@ use crate::api::v1::voice_services::ServiceState;
 use super::{connect, Event, Session, SETUP_TIMEOUT};
 use crate::voice::{
     at, page_clock, setup_failure, Abilities, Arrival, ClientFrame, Failure, Flow, Peer,
-    ProviderError, Registry, ServerFrame, ToolCall, ToolDefinitions, VoiceSelection, VoiceSocket,
-    BLOCK_SAMPLES,
+    ProviderError, Registry, ServerFrame, ToolCall, ToolDefinitions, ToolResult, VoiceSelection,
+    VoiceSocket, BLOCK_SAMPLES,
 };
 use rounds::Rounds;
 
@@ -81,6 +81,43 @@ pub(in crate::voice) async fn run<S: VoiceSocket, F: Fn() -> bool>(
     result
 }
 
+#[derive(Default)]
+struct RequestInput {
+    received: bool,
+    sound: bool,
+    at: Option<u64>,
+    lost: bool,
+}
+
+impl RequestInput {
+    fn delivered(&mut self, at: Option<u64>, pcm: &[u8]) {
+        self.received = true;
+        self.at = at;
+        // One audible block suffices. The page also checks its local playback
+        // when classifying captured sound. Neither side uses service speech events.
+        if !self.sound {
+            let energy: i64 = pcm
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|sample| i64::from(i16::from_le_bytes(*sample)).pow(2))
+                .sum();
+            let threshold = (0.045 * 32768.0_f64).powi(2) * BLOCK_SAMPLES as f64;
+            self.sound = energy as f64 > threshold;
+        }
+    }
+}
+
+#[derive(Default)]
+struct ResponseInput {
+    at: Option<u64>,
+    closed: bool,
+    unprompted: bool,
+    lost: bool,
+    // One more receipt or gate can reveal a hole at an open input boundary.
+    awaiting_input: bool,
+}
+
 struct Speech {
     app: Flow,
     cuts: BTreeMap<u64, Instant>,
@@ -89,16 +126,12 @@ struct Speech {
     next_input: u64,
     opened_at: Option<u64>,
     loss_reported: bool,
-    heard_input: bool,
-    last_input_at: Option<u64>,
-    response_input_at: Option<u64>,
-    response_input_closed: bool,
-    input_lost: bool,
+    input: RequestInput,
+    response_input: ResponseInput,
     rounds: Rounds,
     context_sent: bool,
     generating: bool,
     announcement_due: bool,
-    unprompted: bool,
     cancelled: BTreeSet<u64>,
     saw_gate: bool,
     waiting_for_input: Vec<ToolCall>,
@@ -114,16 +147,12 @@ impl Speech {
             next_input: 0,
             opened_at: None,
             loss_reported: false,
-            heard_input: false,
-            last_input_at: None,
-            response_input_at: None,
-            response_input_closed: false,
-            input_lost: false,
+            input: RequestInput::default(),
+            response_input: ResponseInput::default(),
             rounds: Rounds::default(),
             context_sent: false,
             generating: false,
             announcement_due: false,
-            unprompted: false,
             cancelled: BTreeSet::new(),
             saw_gate: false,
             waiting_for_input: Vec::new(),
@@ -248,8 +277,9 @@ impl Speech {
         if passes {
             session.send_input(pcm).await?;
             self.loss_reported = false;
-            self.heard_input = !self.app.controls.held;
-            self.last_input_at = at.filter(|_| self.heard_input);
+            if !self.app.controls.held {
+                self.input.delivered(at, pcm);
+            }
         }
         Ok(())
     }
@@ -260,14 +290,15 @@ impl Speech {
         session: &mut Session,
         at: Option<u64>,
     ) -> Result<(), Failure> {
-        self.heard_input = false;
-        self.last_input_at = None;
-        self.response_input_at = None;
-        self.input_lost = true;
+        if !self.app.controls.held {
+            if self.response_input.awaiting_input {
+                self.response_input.lost = true;
+            } else {
+                self.input.lost = true;
+            }
+        }
         if session.features().tools {
             peer.send(ServerFrame::BuildInputLoss { at }).await?;
-            let retired = self.rounds.retire_where(|_| true);
-            self.withdraw(peer, session, retired).await?;
         }
         if !self.loss_reported {
             session.gap().await?;
@@ -318,9 +349,8 @@ impl Speech {
             return Err(Failure::Protocol);
         }
         self.app.controls.held = held;
-        self.heard_input = false;
-        self.last_input_at = None;
-        self.response_input_at = None;
+        self.input = RequestInput::default();
+        self.response_input = ResponseInput::default();
         self.announcement_due = false;
         session.hold(held).await?;
         if held {
@@ -434,6 +464,11 @@ impl Speech {
             }
             Event::Interrupt { turn } => self.provider_cut(peer, session, turn).await?,
             Event::Tool(call) => self.tool(peer, session, call).await?,
+            Event::InvalidArguments { turn, call_id } => {
+                self.rounds.open(turn, &call_id)?;
+                self.result(session, ToolResult::invalid_arguments(call_id))
+                    .await?;
+            }
             Event::Withdrawal { turn, ids } => {
                 let retired = self.rounds.withdraw(turn, &ids)?;
                 self.withdraw(peer, session, retired).await?;

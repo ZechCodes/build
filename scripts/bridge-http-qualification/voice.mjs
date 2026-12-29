@@ -358,7 +358,7 @@ async function finishCapturedRequest(session) {
     await providerEvent("request_captured", { session, capture });
     await controls.getByRole("button", { name: "Mute microphone", exact: true }).click();
     const result = await until("the captured request to finish", async () => (await providerEvents()).find(
-      (item) => item.session === session && item.capture === capture && ["proposal_sent", "capture_discarded"].includes(item.event)));
+      (item) => item.session === session && item.capture === capture && ["proposal_sent", "capture_discarded"].includes(item.event)), 5000);
     if (result.event === "proposal_sent") return;
     await controls.getByRole("button", { name: "Unmute microphone", exact: true }).click();
   }

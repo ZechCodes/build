@@ -134,7 +134,9 @@ impl AppState {
         };
         let choice = chosen.resolved(default_harness);
         choice.validate()?;
-        choice.require_available_harness_default(self.cli_readings.private_opencode_picker())?;
+        if chosen != self.project_agent {
+            self.cli_readings.admit_choice(&choice)?;
+        }
         Ok(chosen)
     }
 

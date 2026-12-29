@@ -72,7 +72,7 @@ class FakeRunner:
             code, stderr = self.runtime_failure
         elif args[-1] == "install-service":
             self.installed = Path(args[0])
-            assert {k for k in env if k.startswith("BRIDGE_")} == {
+            assert {k for k in env if k.startswith("BRIDGE_")} - {"BRIDGE_OPENCODE_BIN"} == {
                 "BRIDGE_CHANNEL",
                 "BRIDGE_API_URL",
                 "BRIDGE_WEB_URL",
@@ -236,6 +236,75 @@ def test_activation_installs_runtime_launcher_before_service(setup):
     bridge.deploy()
     commands = [args[-1] for args, _, _ in runner.calls]
     assert commands.index("install-runtime-launcher") < commands.index("install-service")
+
+
+def test_same_sha_deploy_reinstalls_and_restarts_for_opencode_setting(setup, monkeypatch):
+    bridge, runner, env = setup
+    monkeypatch.setenv("BRIDGE_OPENCODE_BIN", "/inherited/opencode")
+    bridge.deploy(A)
+    runner.sha = B
+    bridge.deploy(B)
+
+    binary = env.home / "native opencode"
+    binary.touch(mode=0o700)
+    config = env.state_root / "opencode.toml"
+    config.write_text(f"binary = {json.dumps(str(binary))}\n")
+    config.chmod(0o600)
+
+    for configured_binary in [str(binary), None]:
+        if configured_binary is None:
+            config.rename(config.with_suffix(".disabled"))
+        runner.calls.clear()
+        assert bridge.deploy(B)["current"] == B
+        assert bridge.records() == {"current": B, "previous": A}
+        install_index, install_env = next(
+            (index, variables)
+            for index, (args, _, variables) in enumerate(runner.calls)
+            if args[-1] == "install-service"
+        )
+        installed_binary = install_env.get("BRIDGE_OPENCODE_BIN")
+        assert installed_binary == configured_binary
+        service_commands = [
+            args[2]
+            for args, _, _ in runner.calls[install_index + 1 :]
+            if args[:2] == ["systemctl", "--user"]
+        ]
+        assert service_commands[:4] == ["daemon-reload", "show", "stop", "start"]
+        assert not any("cargo" in args for args, _, _ in runner.calls)
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        ("binary = [", "invalid TOML syntax"),
+        ('binary = "opencode"', "absolute path"),
+        ("binary = 42", "absolute path"),
+        ('binary = "/opencode\\0"', "invalid TOML syntax"),
+        ('binary = "/not-installed/private-example"', "executable file"),
+        ('binary = "/native/opencode"\nother = true', "exactly one binary key"),
+    ],
+)
+def test_malformed_opencode_setting_refuses_before_touching_the_bridge(setup, content, reason):
+    bridge, runner, env = setup
+    env.state_root.mkdir(parents=True)
+    config = env.state_root / "opencode.toml"
+    config.write_text(content)
+    config.chmod(0o600)
+
+    with pytest.raises(BuildctlError, match=reason) as caught:
+        bridge.deploy(A)
+
+    assert "opencode.toml" in str(caught.value)
+    assert "/not-installed/private-example" not in str(caught.value)
+    assert runner.calls == []
+    assert list(env.state_root.iterdir()) == [config]
+
+
+def test_opencode_setting_is_dev_only(tmp_path):
+    env = load_registry(REGISTRY, tmp_path)["prod"]
+    env.state_root.mkdir(parents=True)
+    (env.state_root / "opencode.toml").write_text("malformed file")
+    assert env.opencode_settings() == {}
 
 
 def test_deploy_shows_only_redacted_install_stderr_tail(setup):

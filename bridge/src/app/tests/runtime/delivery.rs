@@ -1214,7 +1214,7 @@ fn pi_launch_identity_reaches_the_session_through_tab_spawn() {
     let orchestrator = Orchestrator::new(
         repo,
         directory.path().join("worktrees"),
-        build_agent(false, context),
+        build_agent(false, context, crate::harness::installed::Readings::inert()),
         Templates::default(),
         test_bridge_exe(),
     );

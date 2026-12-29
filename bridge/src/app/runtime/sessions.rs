@@ -421,7 +421,11 @@ pub(in crate::app) fn agent_tab_id(agent_id: &str) -> String {
 /// streamed to attached clients. The closure is shared across projects via
 /// `Agent: Clone`; which provider it builds for is decided per spawn, by the
 /// `ModelChoice` the entity carries.
-pub(in crate::app) fn build_agent(qa_agent: bool, context: HarnessContext) -> Agent {
+pub(in crate::app) fn build_agent(
+    qa_agent: bool,
+    context: HarnessContext,
+    readings: Arc<crate::harness::installed::Readings>,
+) -> Agent {
     if qa_agent {
         // A warm no-op harness that drains stdin like a real interactive CLI
         // (a non-reading child would let the PTY input queue fill and block
@@ -443,7 +447,7 @@ pub(in crate::app) fn build_agent(qa_agent: bool, context: HarnessContext) -> Ag
         // with; Orchestrator submits the prompt through the session.
         Agent::WarmBuilder(Arc::new(
             move |_prompt: &str, choice: &ModelChoice, options: &SpawnOptions| {
-                let harness = harness_for(choice.provider);
+                let harness = readings.session_harness(choice.provider);
                 harness.prepare_workspace(&options.cwd);
                 harness.spec(choice, options, &context)
             },

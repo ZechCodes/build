@@ -659,13 +659,9 @@ impl AppState {
     /// Resolve the agent a verb's parameters address, minting one where asking
     /// for an agent is what the verb means.
     ///
-    /// The order is the rule. The provider picker rides the parameters, so it
-    /// is parsed and written FIRST: an unrunnable provider refuses before
-    /// anything has been opened, and the agent resolved after it is resolved on
-    /// the choice the human just made. Then the entity's own agent — named, or
-    /// the primary, which a branch the human emptied is given — then the
-    /// checkout it works in and the harness it runs, which is the AGENT's and
-    /// not the entity's: the several agents on a branch need not share one.
+    /// An empty branch gets a primary agent after its choice passes device
+    /// admission. An existing agent keeps its own harness identity. The
+    /// resolved agent supplies the choice used to start in the checkout.
     pub(in crate::app) fn addressed_agent(
         &mut self,
         params: &Value,
@@ -690,18 +686,8 @@ impl AppState {
         if roster_is_empty && expected_conversation.is_some() {
             return Err("no conversation exists for the expected conversation_id".to_string());
         }
-        // A provider card on an empty branch seeds the one agent it is about to
-        // create. Once an agent exists, settings are written only on that exact
-        // agent and its provider is its durable harness identity.
-        let asked = if roster_is_empty && has_agent_choice(params) {
-            let chosen = model_choice_from(params, self.mint_model_choice(&entity_id)?.provider)?;
-            self.set_entity_model_choice(&entity_id, chosen.clone())?;
-            Some(chosen)
-        } else {
-            None
-        };
         let agent_id = match named.as_deref() {
-            None if roster_is_empty => self.ensure_primary_agent_on(&entity_id, asked)?,
+            None if roster_is_empty => self.create_addressed_primary(&entity_id, params)?,
             named => self.resolve_agent(&entity_id, named)?.id,
         };
         if let Some(expected) = expected_conversation {
@@ -749,6 +735,25 @@ impl AppState {
             agent_id,
             root,
         })
+    }
+
+    fn create_addressed_primary(
+        &mut self,
+        entity_id: &str,
+        params: &Value,
+    ) -> Result<String, String> {
+        let inherited = self.mint_model_choice(entity_id)?;
+        let explicit = has_agent_choice(params);
+        let choice = if explicit {
+            model_choice_from(params, inherited.provider)?
+        } else {
+            inherited
+        };
+        self.cli_readings.admit_choice(&choice)?;
+        if explicit {
+            self.set_entity_model_choice(entity_id, choice.clone())?;
+        }
+        self.ensure_primary_agent_on(entity_id, Some(choice))
     }
 
     /// The agent an entity dispatches with. A start with no turn behind it still
@@ -1334,7 +1339,7 @@ impl AppState {
         agent_id: &str,
         choice: ModelChoice,
     ) -> Result<u64, String> {
-        choice.require_available_harness_default(self.cli_readings.private_opencode_picker())?;
+        self.cli_readings.admit_choice(&choice)?;
         self.entity_agents(entity_id)?.resolve(Some(agent_id))?;
         let revision = if self.plans.contains_key(entity_id) {
             let mut active = self.take_plan(entity_id)?;

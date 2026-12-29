@@ -98,7 +98,10 @@ fn dynamic_catalog_validation_keeps_static_model_ids_scoped() {
             );
         }
     }
-    assert!(AgentProvider::from_wire("opencode").is_none());
+    assert_eq!(
+        AgentProvider::from_wire("opencode"),
+        Some(AgentProvider::OpenCode)
+    );
     assert!(AgentProvider::from_wire("pi_rpc").is_none());
 }
 

@@ -3091,6 +3091,15 @@ concrete and never migrate; resolution of wire tokens happens at
 
 #### 14.1 The setting: one default harness
 
+**OpenCode dev enablement (#2065).** A qualified Linux dev bridge offers
+`opencode` through its optional dynamic model catalog. A project or agent can
+choose the harness default by omitting model and effort, or save the exact
+provider/model ID and an offered variant. A role resolves against confirmed
+models in the device observation. If the offer is withdrawn, the device and
+existing agents retain their saved choices. The person can choose another
+device default for future agents. See the [OpenCode rollout and catalog
+contract](../../ARCHITECTURE.md#opencode-on-the-dev-bridge-2065).
+
 `AppState.claude_mode` (`app.rs:1844`) becomes `default_harness:
 AgentProvider`, default `ClaudeAdk`. The wire value is a concrete provider
 token — the same vocabulary every other provider field speaks, so there is no

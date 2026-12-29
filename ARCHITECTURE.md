@@ -2624,7 +2624,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
-  The bridge withholds `models.dynamicCatalog` until a dynamic harness ships.
+  Starting with #2065, a qualified Linux dev bridge advertises
+  `models.dynamicCatalog` for OpenCode.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
   HTTPS Openings and greeted peers (#2042). The optional
   `voice_services_list` HTTP operation reads the local registry. Clients
@@ -7152,7 +7153,7 @@ The reply is ordinary JSON. With opt-in the reply includes
 With omission or `false`, the legacy catalog has the same fields as before.
 The HTTPS resource path, operation ID and JSON body rules stay the same.
 
-The isolated OpenCode picker (#2098) also returns
+The OpenCode picker (#2098, #2065) returns
 `dynamic_harnesses_with_completeness` over that same opt-in. This field uses
 the same offer shape with an explicit `complete` boolean. A harness appears
 in only one of the two arrays. Older clients can keep reading
@@ -7214,15 +7215,15 @@ replaces the error. The bridge uses the existing content-free
 no change. MCP `list_harnesses` adds the same
 offer arrays when observations exist.
 
-Linux `testing` bridges can opt into the OpenCode picker only with the existing
+Linux test fixtures can opt into the isolated OpenCode picker with the existing
 session flags, `BUILD_TEST_ENABLE_OPENCODE_PICKER=1`, disabled external model
 fetch, the dev channel and a temporary home containing the bridge state. Its
 own authenticated native discovery server samples one provider registry across
 refreshes. OpenCode can add providers after initial discovery, so its offers
 remain incomplete. An unset model and effort uses OpenCode's native default
 resolver, and Build confirms the selected model on the session without saving
-it as an override. The ordinary greeting and session-only fixture withhold
-the capability and catalog.
+it as an override. The session-only fixture exercises explicit OpenCode
+sessions with the capability withheld.
 
 The wire and snapshot are exercised with synthetic offers. The adapter
 slices register and run each harness, supply bounded discovery and login
@@ -7250,6 +7251,25 @@ complete, ready, fresh list confirms a missing model. Optional
 Matched models still offer their own effort levels. Known sign-out,
 unavailability and catalog overflow have their own messages. The app displays
 `pi_rpc` as Pi and `pi` as Pi TUI.
+
+#### OpenCode on the dev bridge (#2065)
+
+On Linux dev, `buildctl` reads `opencode.toml` from the environment's state
+directory and passes its absolute `binary` path as `BRIDGE_OPENCODE_BIN`.
+Startup checks the ELF and stable version before advertising the device
+capability. The version probe is bounded and its output stays private. Build
+uses the resolved path directly for the version probe, catalog and sessions.
+Each native server verifies authentication and version. Discovery
+checks the MCP and model API before publishing selectable models. The supported
+version range is stable 2.x starting at 2.6.7.
+
+Moving `opencode.toml` aside and deploying the same dev SHA withdraws the
+capability and offer after the bridge restarts. Saved defaults, role rows and
+agent selections retain their harness identity. An OpenCode session refuses
+to start while the harness is unavailable.
+Changing the device default applies to new work. A role selects the first
+declared model that the device catalog can confirm. Both HTTP and MCP use the
+completeness-aware offer. Pi RPC stays hidden during this rollout.
 
 #### Private OpenCode transport (#2061)
 
@@ -7301,7 +7321,7 @@ of the public catalog rollout. The catalog remains withheld from public clients.
 The Linux session adapter starts the supervised transport and confirms an
 exact provider, model and variant through the private catalog and the session
 read-back. Model changes are frozen into queued turns and applied at native
-idle boundaries. Production greetings and model lists withhold OpenCode.
+idle boundaries. OpenCode is offered only on qualified Linux dev devices.
 On a bridge binary built with the testing feature, the internal fixture can
 submit the provider through the normal agent and thread RPCs by setting
 `BUILD_TEST_ENABLE_OPENCODE=1` and `BUILD_TEST_OPENCODE` to an absolute

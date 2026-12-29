@@ -207,7 +207,7 @@ impl AppState {
     pub(crate) fn session_greeting(&self, bridge_epoch: &str) -> Value {
         let changes = self.changes();
         let mut capabilities = crate::api::capabilities(self.qa_agent);
-        if self.cli_readings.private_opencode_picker() {
+        if self.cli_readings.opencode_picker() {
             capabilities.push(crate::api::DYNAMIC_MODEL_CATALOG_CAPABILITY);
         }
         #[cfg(test)]

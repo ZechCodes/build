@@ -126,6 +126,16 @@ describe("the adapter a greeting selects", () => {
     expect(changeEventsArmed()).toBe(false);
   });
 
+  it("enables the dynamic catalog only when the current greeting advertises it", async () => {
+    const greeting = { ...subscribingGreeting(), api_version: "3.85.0" };
+    await greetBridge(async () => ({
+      ...greeting, capabilities: [...greeting.capabilities, "models.dynamicCatalog"],
+    }));
+    expect(bridgeCapabilities().models).toEqual({ dynamicCatalog: true });
+    await greetBridge(async () => greeting);
+    expect(bridgeCapabilities().models).toEqual({ dynamicCatalog: false });
+  });
+
   it("installs nothing when the bridge refuses the greeting", async () => {
     await greetBridge(async () => { throw new Error("unknown method: session.hello"); });
     expect(bridgeAdapter()).toBe(null);

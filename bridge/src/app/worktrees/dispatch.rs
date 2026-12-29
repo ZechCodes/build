@@ -109,6 +109,7 @@ impl AppState {
         // The provider is parsed before anything is created, so an unrunnable
         // one refuses instead of leaving a branch nothing can work on.
         let requested_choice = model_choice_from(params, self.default_harness)?;
+        self.cli_readings.admit_choice(&requested_choice)?;
         // The ref, before anything is reserved or cut: it is what one dispatch
         // reserves against another, and deriving it in the git phase left two
         // calls on one instruction racing into `git worktree add`.

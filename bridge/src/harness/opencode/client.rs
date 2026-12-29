@@ -108,8 +108,7 @@ impl Client {
             .trim_start_matches("opencode ")
             .trim_start_matches('v');
         let version = semver::Version::parse(version).map_err(|_| Error::Unsupported)?;
-        if version.major != 2 || version < semver::Version::new(2, 6, 7) || !version.pre.is_empty()
-        {
+        if !super::supports_version(&version) {
             return Err(Error::Unsupported);
         }
         Ok(version.to_string())

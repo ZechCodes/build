@@ -257,6 +257,22 @@ identify the validation rule without echoing file values. State-root containment
 for TLS paths is enforced by the environment path guard. Status does not install
 or start anything.
 
+## Optional dev OpenCode harness
+
+To opt a dev device in, create `~/.local/state/build-dev/opencode.toml` as a
+mode `0600` file owned by the bridge service user. Give it one key, `binary`,
+whose value is the absolute path to the installed native Linux OpenCode
+executable. Use a native binary so the bridge can verify OpenCode 2.6.7 or a
+compatible newer 2.x version. Keep the device-specific file out of Git.
+
+The next authorized dev `bridge deploy` sets `BRIDGE_OPENCODE_BIN` in the
+installed service. buildctl refuses malformed settings before deployment work
+and ignores any inherited value of the variable. To disable the offer, move
+`opencode.toml` aside and deploy the current verified SHA again. A same-SHA
+deploy reuses the staged bridge binary, rewrites the service without the
+setting and restarts it. Use the deployment procedure in `AGENTS.md` from a
+separate local or SSH terminal because this restarts the dev agent sessions.
+
 ## Prod to dev state cutover
 
 `buildctl migrate --from prod --to dev` is a reversible state migration. It

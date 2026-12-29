@@ -889,7 +889,7 @@ impl AppState {
         let cli_readings = crate::harness::installed::readings_for_context(&context);
         let mut session_registry = SessionRegistry::new();
         session_registry.configure_secret_context(&context);
-        let agent = build_agent(qa_agent, context);
+        let agent = build_agent(qa_agent, context, Arc::clone(&cli_readings));
         let watchers = WorktreeWatchers::new();
         let facts_handle = FactsHandle::default();
         let changes = facts::bus_with_sources(DEFAULT_COALESCE_WINDOW, &watchers, &facts_handle);

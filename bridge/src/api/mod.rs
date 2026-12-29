@@ -273,7 +273,7 @@ pub const FEATURE_CAPABILITIES: &[&str] = &[
     "compaction.harnessDefault", // Since 3.58.0: "harness_default" as a scope or conversation choice.
     "models.audioInput", // Since 3.60.0: audio_input on a model that a recording reaches as sound.
     "models.installedCli", // Since 2.2.0: models.list offers what the installed CLI runs, with cli_version/unavailable; models.changed push.
-    DYNAMIC_MODEL_CATALOG_CAPABILITY, // Since 3.82.0 (#2059), withheld until a dynamic harness ships.
+    DYNAMIC_MODEL_CATALOG_CAPABILITY, // Since 3.82.0 (#2059), advertised by eligible devices.
     "params.strict",
     "requests.priority",
     "requests.receipts",

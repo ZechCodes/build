@@ -1,11 +1,15 @@
 # Setting up the voice service
 
-With this service you can talk with Build. It runs on your own computer, next to Build's bridge, and nothing you say leaves that computer.
-Three programs work together:
+Run the kit on the Linux x86-64 computer that runs your Build bridge, as the same operating-system user. This guide starts
+with English speech and an ordinary local chat model over Build voice service v1. Start from the approved kit checkout or
+source bundle and run the commands from its `voice-kit/` directory using Bash.
 
-1. **Nemotron** turns what you say into text. The service runs it, on the processor.
-2. **A chat server** with a local model answers and uses Build's tools. You run it yourself.
-3. **Pocket** reads the answer out. The service runs it, on the processor.
+Nemotron recognizes speech and Pocket reads replies aloud, both on the CPU. Your separately started chat server receives text
+and any Build context, tool definitions and results allowed for that session. Inference runs on the bridge computer. Build
+carries microphone audio and playback between the app and bridge. The app explains its transport before you start, including
+that the hosted HTTPS path can expose audio to Cloudflare. Use a trusted bridge computer and chat server.
+
+If you already have another voice program or want to write your own, follow the [independent service guide](https://github.com/ZechCodes/build/blob/74f576f73e940acb1891b02e4430a1f203e0969b/voice-service/AUTHORING.md).
 
 Voice takes what it hears for yours. It can also hear someone farther away, or a television, and do what they seem to ask. Mute voice or use push to talk while others speak, and
 have it ask first for what matters: see "Permissions" under "Let Build find it".
@@ -18,34 +22,32 @@ yourself, as described here, under their makers' terms.
 > Firefox never report it. Even when the browser reports the delay, a microphone close to or beyond the 2 s limit can still send the end
 > of a mute.
 
-In short:
-
-    ./voice-kit doctor desk      # says what is missing, and which part of this page helps
-    ./voice-kit install desk
-    ./voice-kit remove desk
-
-`desk` is a name for the service. Choose your own if you like: small letters, digits, `-` and `_`.
+Use `desk` as the service ID throughout this guide. To choose a different ID, start with a lowercase letter and use at most
+32 lowercase ASCII letters, digits, dashes or underscores. Build reserves `legacy`.
 
 ## Your computer
 
 - Linux on an x86-64 processor, with systemd, and a login as the user that Build's bridge runs as. voice-kit never needs root and
   refuses to run as root.
-- `uv` (docs.astral.sh/uv), `bwrap` (the package `bubblewrap`) and Python 3.12 or newer. uv fetches the Python that the service itself runs on.
+- Python 3.12 or newer, [uv](https://docs.astral.sh/uv/), `bubblewrap`, and standard Linux utilities including `curl` and `sha256sum`
+  for the manual file steps. The installer uses uv for its pinned Python and hash-locked CPU packages. Supply those from
+  an existing cache when available. Missing operating-system prerequisites need an administrator if your distribution requires one.
 - Users have to be allowed to make namespaces, because the parts that hear and speak run in a sandbox. Most distributions allow it. If
   doctor says that bwrap can't make a sandbox, your distribution's notes on "unprivileged user namespaces" say how to allow it for bwrap.
 - About 9 GB of free memory while the service starts, and 4 GB afterwards. Four or more modern processor cores.
-- About 8 GB of free disk space while installing. 3.4 GB of it stays in use. The download is 0.8 GB.
-- For Dory, an NVIDIA card with at least 4.5 GB of free memory. The service itself doesn't use the card.
+- About 8 GB of free disk space while installing the kit, in addition to the speech files, GGUF and llama.cpp. About 3.4 GB
+  of kit files stay in use and the Python package download is about 0.8 GB. Allow additional space for a staged upgrade.
+- A current voice-capable Build app and bridge for v1 tools. If you use the browser, use supported Chromium over HTTPS.
+  Keep a working user login with `XDG_RUNTIME_DIR` set.
 
 We tested it with systemd 262, bubblewrap 0.13.1, uv 0.13.4, Python 3.13 for voice-kit, and a 16-core processor with a 16 GB card. The
 Python packages are fixed, with their checksums, in `locks/`.
 
 What hears has to work through each 0.16 s of sound in less than 0.16 s. On that 16-core processor it took 0.11 s while the computer was
-quiet (a load of about 10; the load is the first number that `uptime` gives), 0.13 s at a load of about 20 and 0.15 s at about 30. Next to
-programs that also keep the memory busy it took 0.35 to 0.5 s.
-When it can't keep up, you notice that voice answers later. At more than 5 seconds behind, it leaves out some of what you said. Dory is told
-so, together with the words that were heard before and after the gap, and decides whether to ask you. If it hasn't caught up 10 seconds later,
-the conversation ends. `./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.
+quiet (a load of about 10, the first number in `uptime`), 0.13 s at a load of about 20 and 0.15 s at about 30. Next to
+programs that also keep the memory busy it took 0.35 to 0.5 s. Lag can delay speech or leave a gap in the input. If a reply
+asks you to repeat, pause competing work and repeat the whole request on fresh input. `./voice-kit doctor desk` reports a
+recognizer lag of 1.5 seconds or more in the last conversation.
 
 ## The speech files
 
@@ -100,30 +102,12 @@ Use a socket owned by your account in a private directory under `XDG_RUNTIME_DIR
 `base_url = "http://127.0.0.1:18742/v1"`. Other accounts on the computer can reach loopback ports. Run a server you trust with request
 logging and telemetry disabled. The server receives recognized speech, available tool definitions and the tool results Build returns.
 
-For Qwen3 on llama.cpp, disable thinking in the chat template with `--chat-template-kwargs '{"enable_thinking":false}'`. A zero reasoning
-budget alone can surface thinking as ordinary reply text. The kit reads the reply text as received.
+### Get llama.cpp
 
-### Dory recipe
-
-If you already run Dory with llama.cpp, only check the points under "What it has to be like". The rest of this part is a recipe for one
-way to get there. We tested these files and options, but these steps haven't been tried on a second computer yet.
-
-### What it has to be like
-
-- It answers on this computer only: on a private socket (best) or on a port of `127.0.0.1`. Other people who use the computer can read
-  and use a port, but not a private socket.
-- It has two places for conversations (`--parallel 2`) with at least 8,192 tokens each, **for voice only**. Another program that
-  uses them makes voice slow and forgetful.
-- It has the API of llama.cpp's server, and its model calls tools.
-
-A chat server may keep your last conversation in its memory until it is stopped, and it may write a log. `--log-disable` below turns the
-log off. voice-kit can't put a server in a sandbox that it didn't start.
-
-### Build it
-
-You need Git, CMake, a C++ compiler, [CUDA Toolkit 12](https://developer.nvidia.com/cuda-toolkit-archive) and a driver that fits it. Dory
-needs a version of llama.cpp that isn't in its main line yet ([pull request 32766](https://github.com/ggml-org/llama.cpp/pull/32766)); this is
-the exact one that we tested:
+Use an existing compatible `llama-server`, or build the exact [llama.cpp revision](https://github.com/shan18/llama.cpp/tree/c7a2009584dce855eb7dece379010e89f1ceb521)
+used for these recipes. The source is MIT-licensed. A user-local CPU build needs Git, CMake and a C++ build toolchain. Use a
+fresh directory at `$HOME/models/build-voice/llama.cpp`. The commands below default to CPU. For Dory, export `LLAMA_CUDA=ON`
+before running them. Dory uses the additional support from [pull request 32766](https://github.com/ggml-org/llama.cpp/pull/32766).
 
 ```sh
 (
@@ -134,13 +118,64 @@ cd llama.cpp
 pin=c7a2009584dce855eb7dece379010e89f1ceb521
 git checkout --detach "$pin"
 test "$(git rev-parse HEAD)" = "$pin"
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGGML_CUDA="${LLAMA_CUDA:-OFF}"
 cmake --build build --config Release --target llama-server llama-quantize -j 4
 )
 ```
 
-**Without the toolkit or root.** voice-kit itself never needs root. Two things here do, if they are missing: `bubblewrap` and the driver of the
-card. The toolkit is needed only to build, and there are two ways around installing it for the whole computer. We haven't tried the first:
+If you supply a compatible binary yourself, use its absolute path in place of `./llama.cpp/build/bin/llama-server`. An
+administrator may need to provide a compiler, system packages or driver. You can also use a compatible user-local build
+that someone has already made for your Linux distribution.
+
+### Qwen3-4B on CPU
+
+Manually place [Qwen3-4B-Q4_K_M.gguf](https://huggingface.co/Qwen/Qwen3-4B-GGUF/blob/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf)
+from revision `bc640142c66e1fdd12af0bd68f40445458f3869b` in `$HOME/models/build-voice`. It is distributed under Apache-2.0
+and takes 2,497,280,256 bytes (about 2.5 GB). The tested server budget is one slot with an 8,192-token context and eight
+CPU threads. Leave memory for the loaded model and context in addition to the kit's recognition and synthesis.
+
+Check the GGUF before starting the server.
+
+```sh
+(
+set -eu
+cd "$HOME/models/build-voice"
+sha256sum -c - <<'SUMS'
+7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5  Qwen3-4B-Q4_K_M.gguf
+SUMS
+)
+```
+
+Run this in a separate terminal on the bridge computer. The example uses port 18742 for chat. If it is occupied, set
+`CHAT_PORT` to a free unprivileged port in both this terminal and the one where you create the kit settings.
+
+```sh
+(
+set -eu
+cd "$HOME/models/build-voice"
+./llama.cpp/build/bin/llama-server --model "$PWD/Qwen3-4B-Q4_K_M.gguf" \
+  --host 127.0.0.1 --port "${CHAT_PORT:-18742}" --alias qwen3-4b \
+  --offline --jinja --chat-template-kwargs '{"enable_thinking":false}' \
+  --gpu-layers 0 --ctx-size 8192 --parallel 1 --threads 8 \
+  --no-ui --no-slots --log-disable
+)
+```
+
+Leave it running. The server's `/v1/models` should list `qwen3-4b`. Disable thinking in the Qwen chat template as shown.
+With a zero reasoning budget alone, thinking can appear as ordinary reply text. The kit reads that text as received.
+
+The pinned model and template were exercised with a real tool call and a declined result. The separate Build app and bridge
+trial used synthetic microphone audio and CPU recognition and synthesis. Run your own spoken check after installation.
+Continue to [the settings file](#the-settings-file).
+
+### Dory recipe
+
+The Dory adapter uses its own llama.cpp API and private prompt. For this recipe, use an NVIDIA card with at least
+4.5 GB of free GPU memory, a compatible driver and [CUDA Toolkit 12](https://developer.nvidia.com/cuda-toolkit-archive)
+for the build. Use `LLAMA_CUDA=ON` in the llama.cpp build above. Reserve the two server slots for voice.
+
+The toolkit is needed only to build. There are two ways to prepare the build without installing the toolkit system-wide.
+The user-local toolkit installation has not been tried for this guide.
 
 - NVIDIA's installer, the `runfile` on the page above, can put the toolkit alone into a folder of your own:
   `sh cuda_….run --silent --toolkit --toolkitpath="$HOME/cuda"`. If it complains about `/tmp` or wants to write elsewhere, it also has
@@ -148,7 +183,7 @@ card. The toolkit is needed only to build, and there are two ways around install
 - Copy a build of this exact version from another computer with the same Linux distribution: the whole folder `build/bin`, to the same place.
   `ldd build/bin/llama-server | grep "not found"` prints the libraries that are still missing. It should print nothing.
 
-### Get the model
+#### Get the Dory model
 
 NVIDIA offers [Dory 2.0 4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF) in one size, 8,243,634,912 bytes, under
 [these terms](https://openmdw.ai/license/1-1/). We tested it made smaller (`Q5_K_M`, about 3 GB), which takes about 3.6 GB on the card:
@@ -174,7 +209,7 @@ mv -n "$new/dory.gguf" dory.gguf
 
 When it works, you can delete `BF16.gguf` in that folder.
 
-### Start it
+#### Start Dory
 
 ```sh
 (
@@ -199,59 +234,59 @@ folder may still be there: make sure that no `llama-server` runs, then delete `$
 
 ## The settings file
 
-Make an empty file that only you can read. This stops if you have one of this name:
+Create the settings for Qwen and the Alba voice. This writes an owner-only file and stops if it already exists. The shell
+expands your home directory and chat port when it writes the file. For Dory, edit the chat table afterwards as shown below.
 
 ```sh
 (
 set -euC
 umask 077
-mkdir -p "$HOME/.config/build-voice"
-: > "$HOME/.config/build-voice/desk.toml"
-)
-```
-
-Then put this in it, with your own paths. `echo $XDG_RUNTIME_DIR` prints the folder for the socket.
-
-```toml
+settings="${XDG_CONFIG_HOME:-$HOME/.config}/build-voice"
+mkdir -p "$settings"
+cat > "$settings/desk.toml" <<TOML
 version = 1
 
 [stt]
 adapter = "nemotron"
-file = "/home/you/models/build-voice/nemotron-speech-streaming-en-0.6b.nemo"
+file = "$HOME/models/build-voice/nemotron-speech-streaming-en-0.6b.nemo"
 
 [chat]
-adapter = "openai"        # This is the default.
-socket = "/run/user/1000/local-chat/server.sock"
-# base_url = "http://127.0.0.1:18742/v1"  # Use in place of socket for loopback.
-model = "my-local-model"
-# tools = false           # For a text-only model.
+base_url = "http://127.0.0.1:${CHAT_PORT:-18742}/v1"
+model = "qwen3-4b"
 
 [tts]
 adapter = "pocket"
-folder = "/home/you/models/build-voice/english"
+folder = "$HOME/models/build-voice/english"
 voice = "alba"
 
 [prompts]
 profile = "standard"
-# file = "/home/you/.config/build-voice/prompt/mine.json"     # instead of the profile, for your own
 
-# [service]
-# adapter = "build"        # Native chat uses Build voice service v1.
-# name = "Desk voice"     # what Build calls it
-# port = 18741            # Without this it has a private socket, which is safer.
+[service]
+name = "Desk voice"
+TOML
+)
 ```
 
-The service uses the settings as they were when you installed or updated it, so run `./voice-kit update desk` after a change.
+Use absolute local paths in TOML. For a private chat server socket, replace `base_url` with `socket` and its absolute
+path, for example `/run/user/1000/local-chat/server.sock` if that is the directory your server uses. `XDG_RUNTIME_DIR`
+gives the actual runtime directory. Keep the immediate socket directory owner-only. The kit's own **service** socket
+is separate from the **chat** server socket or port. The default service socket is
+`$XDG_RUNTIME_DIR/build-voice-desk/service.sock`. To expose the kit's listener on IPv4 loopback instead, set a free
+`port` in `[service]`. Other local users can reach that port.
 
-New native installations default to Build voice service v1. An installed service keeps its current Build adapter when the setting is
-omitted. For Dory, put `adapter = "dory"`, the Dory socket shown in the recipe, and `model = "dory"` in `[chat]`. The Dory recipe also
-accepts `url = "http://127.0.0.1:8080"` instead of the socket. New Dory installs default to EdgeInstant. Choose `adapter = "build"` in
-`[service]` to use Dory over Build v1.
+For Dory, replace the entire `[chat]` table with the one below and substitute the actual runtime directory. Use the
+`url` field with an explicit loopback address such as `http://127.0.0.1:8080` if your Dory server listens on TCP.
 
-On an existing Build v1 installation, use `./voice-kit update desk --migrate-chat` to select a different configured model or switch chat
-adapters. To move an EdgeInstant installation to native chat, choose `adapter = "build"` in `[service]` and run
-`./voice-kit update desk --migrate-adapter`. Run `./voice-kit doctor desk` after either change. `./voice-kit back desk` restores the
-previous installed settings and code.
+```toml
+[chat]
+adapter = "dory"
+socket = "/run/user/1000/dory-for-build/server.sock"
+model = "dory"
+```
+
+New native chat installs use the Build v1 adapter. New Dory installs default to EdgeInstant. To use Dory over Build v1,
+set `adapter = "build"` in `[service]`. An installed service keeps its Build adapter when that field is omitted.
 
 ## Your own prompt
 

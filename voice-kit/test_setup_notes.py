@@ -34,9 +34,9 @@ def block(words):
 
 
 FETCH, BUILD, MODEL, START = block("english/alba.safetensors\nsha256sum"), block("git clone"), block("llama-quantize BF16"), block("mkdir \"$here\"")
-EMPTY, PROMPT, CLEAN, OLDER = block("desk.toml\"\n)"), block("mine.json\"\n)"), block("rm -rf llama.cpp"), block("<<JSON")
+CONFIG, PROMPT, CLEAN, OLDER = block('cat > "$settings/desk.toml"'), block("mine.json\"\n)"), block("rm -rf llama.cpp"), block("<<JSON")
 LOGS = block("./voice-kit logs show desk")
-ALL = (FETCH, BUILD, MODEL, START, EMPTY, PROMPT, OLDER, CLEAN, LOGS)
+ALL = (FETCH, BUILD, MODEL, START, CONFIG, PROMPT, OLDER, CLEAN, LOGS)
 
 
 class TheCommands(unittest.TestCase):
@@ -90,7 +90,7 @@ class TheCommands(unittest.TestCase):
 
     def test_first_settings_use_the_qwen_alias_and_private_service_socket(self):
         config = self.home / SETTINGS / "desk.toml"
-        self.works(EMPTY)
+        self.works(CONFIG)
         wanted = tomllib.loads(config.read_text())
         self.assertEqual(wanted["chat"], {"base_url": "http://127.0.0.1:18742/v1", "model": "qwen3-4b"})
         self.assertEqual(wanted["service"], {"name": "Desk voice"})
@@ -122,7 +122,7 @@ class TheCommands(unittest.TestCase):
         self.assertEqual(list(kit_logs.iterdir()), [])
 
     def test_a_new_user_gets_everything_and_can_take_it_away(self):
-        for one in (FETCH, BUILD, MODEL, START, EMPTY, PROMPT, OLDER): self.works(one)
+        for one in (FETCH, BUILD, MODEL, START, CONFIG, PROMPT, OLDER): self.works(one)
         self.assertLessEqual({f"{MODELS}/{name}" for name in (*SPEECH, "dory.gguf")} | {f"{SETTINGS}/desk.toml", f"{SETTINGS}/prompt/mine.json"}, set(self.files()))
         for name in ("desk.toml", "prompt/mine.json"): self.assertEqual((self.home / SETTINGS / name).stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.home / SETTINGS).stat().st_mode & 0o777, 0o700)
@@ -138,7 +138,7 @@ class TheCommands(unittest.TestCase):
         before = self.files()
         for shell in ("bash", "zsh", "sh"):
             if not Path(f"/usr/bin/{shell}").exists(): continue
-            for one in (FETCH, BUILD, MODEL, EMPTY, PROMPT, OLDER):
+            for one in (FETCH, BUILD, MODEL, CONFIG, PROMPT, OLDER):
                 self.run_in(shell, one)
                 self.assertEqual(self.files(), before, (shell, one))
 
@@ -173,7 +173,7 @@ class TheCommands(unittest.TestCase):
         self.works(FETCH)
         others = (f"{MODELS}/english/mine.safetensors", f"{SETTINGS}/lab.toml", f"{SETTINGS}/prompt/lab.json", ".local/share/build-voice/lab/state/log.txt")
         self.mine(*others)
-        self.works(EMPTY)
+        self.works(CONFIG)
         self.run_in("bash", CLEAN)
         self.assertEqual(self.files(), dict.fromkeys(others, "mine"))
 

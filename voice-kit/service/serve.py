@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE))   # `python -I` leaves it out.
 from notes import CappedLog  # noqa: E402
 from talk import LARGEST, hand_over, sender, until_one_leaves  # noqa: E402
 from v1_session import Conversation  # noqa: E402
-from v1_wire import FEATURES, LIMIT, PROTOCOL, Fault, Wire  # noqa: E402
+from v1_wire import LIMIT, PROTOCOL, Fault, Wire, features_for  # noqa: E402
 
 AGAIN = 5.0     # Seconds before what couldn't start is tried again.
 REST = 60.0     # Seconds that the installer has to stop the service.
@@ -133,7 +133,9 @@ class Service:
     async def readyz(self, _):
         if self.adapter == "build":
             blocked = self.busy_or_starting()
-            return blocked if blocked is not None else web.json_response({"versions": [1], "features": FEATURES})
+            if blocked is not None:
+                return blocked
+            return web.json_response({"versions": [1], "features": features_for(self.helpers)})
         return web.Response(text="ready") if self.ready else web.Response(status=503, text="not ready")
 
     async def state(self, _):

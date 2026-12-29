@@ -21,6 +21,11 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 TERMINAL = {"protocol": 1002, "backend_unavailable": 1011, "slow_connection": 1011}
 
 
+def features_for(helpers):
+    """The same capabilities are advertised in readiness and session setup."""
+    return getattr(helpers, "session_features", FEATURES)
+
+
 class Fault(Exception):
     def __init__(self, code="protocol", close=None):
         self.code, self.close = code, close or TERMINAL[code]

@@ -8,8 +8,10 @@ from pathlib import Path
 from aiohttp import ClientOSError, web
 from native_chat import Client
 from native_profile import Profiles
+from serve import helpers_for
 from test_v1 import BLOCK, TOOL, Listener, Script, audible, receive, send
 from v1_native import Native
+from v1_wire import PROTOCOL
 
 OTHER = {**TOOL, "name": "send_instruction"}
 SPEECH = 'Literal create_task(title="Example").  Declined or uncertain.'
@@ -145,6 +147,39 @@ class NativeV1(unittest.IsolatedAsyncioTestCase):
         self.assertGreater((await audible(ws))[0], 0)
         self.assertEqual(helper.spoken, [SPEECH])
         self.assertNotIn("tools", backend.requests[0])
+
+    async def test_bridge_can_negotiate_the_readiness_offer_with_or_without_tools(self):
+        for enabled, expected in ((True, ["tools", "context", "announcements"]), (False, ["announcements"])):
+            with self.subTest(tools=enabled):
+                backend = Backend([completed({"content": SPEECH})])
+                address = await backend.start(self)
+                settings = {"chat_adapter": "openai", "chat": address, "model": "fixture",
+                            "voice": "alba", "profile": None, "chat_tools": enabled}
+                native = helpers_for(settings, lambda *args: None)
+                self.addAsyncCleanup(native.chat.close)
+                helper = NativeSpeech(native.chat, [("Sample request.", True)], tools=enabled)
+                helper.session_features = native.session_features
+                listener = await Listener(self, [helper]).start()
+                async with listener.http.get("/readyz") as response:
+                    self.assertEqual(response.status, 200)
+                    readiness = await response.json()
+
+                ws = await listener.http.ws_connect("/v1/realtime", protocols=[PROTOCOL])
+                self.addAsyncCleanup(ws.close)
+                created = await receive(ws)
+                self.assertEqual(readiness, {"versions": [1], "features": expected})
+                self.assertEqual(created["features"], readiness["features"])
+
+                # The bridge has a create_task schema, with no get_context schema.
+                selected = [feature for feature in readiness["features"] if feature != "context"]
+                tools = [TOOL] if "tools" in selected else []
+                await send(ws, "session.update", version=1, features=selected, tools=tools)
+                self.assertEqual(await receive(ws), {"type": "session.updated", "version": 1,
+                                                     "features": selected, "tools": tools})
+                await self.speak(ws)
+                self.assertGreater((await audible(ws))[0], 0)
+                self.assertEqual(helper.spoken, [SPEECH])
+                self.assertEqual("tools" in backend.requests[0], enabled)
 
     async def test_partial_batch_is_never_dispatched(self):
         _, helper, ws = await self.setup_chat([

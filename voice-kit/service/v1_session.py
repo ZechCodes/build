@@ -9,8 +9,8 @@ from echo import Echo
 from line import BLOCK
 from v1_audio import Input, Playback
 from v1_model import MISSING_AUDIO, ResultsTooLong
-from v1_wire import (FEATURES, FORMAT, TERMINAL, Fault, boolean, context, integer,
-                     pcm, require, result, setup, valid_text)
+from v1_wire import (FORMAT, TERMINAL, Fault, boolean, context, features_for,
+                     integer, pcm, require, result, setup, valid_text)
 from voice import Voice
 
 TOOL_WAIT = 295.0
@@ -87,7 +87,7 @@ class Conversation:
     async def run(self, chat_gone):
         try:
             async with asyncio.timeout(5):
-                offered = getattr(self.helpers, "session_features", FEATURES)
+                offered = features_for(self.helpers)
                 await self.wire.send("session.created", version=1, features=offered, format=FORMAT)
                 update = await self.wire.receive()
                 if update is None:

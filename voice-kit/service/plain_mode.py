@@ -190,7 +190,7 @@ class PlainMode(CarryOn):
 
     async def run(self):
         """Lasts as long as the conversation. Raises when something it can't do without has ended."""
-        await self.line.begin()
+        await self.line.begin(approvals=True)
         while True:
             await asyncio.sleep(TICK)
             if self.failed: raise self.failed
@@ -223,6 +223,7 @@ class PlainMode(CarryOn):
         if kind == "input_audio_buffer.append":
             self.microphone(self.hearing.on_sound(base64.b64decode(message["audio"])))
         elif kind == "edgeinstant.input.gate": self.microphone(self.hearing.gate(message["open"]))
+        elif kind == "edgeinstant.approvals": self.line.approvals = message["waiting"]
         elif kind == "session.update": await self.set_up(message["session"])
         elif kind == "conversation.item.create": self.take_item(message["item"])
         elif kind == "response.create":
@@ -695,7 +696,13 @@ class PlainMode(CarryOn):
         if any(not call.sent_at or now - call.sent_at < NUDGE_SENT for call in changes): return   # It is about to be done.
         if now - max(r.spoken_at, self.voice.ended_at) < (NUDGE_AGAIN if r.nudges or r.heard_at else NUDGE): return
         r.nudges += 1
-        r.aside = self.start(self.say_aside(r, self.memory.profile.added("working-approval") if changes else ""))
+        r.aside = self.start(self.say_aside(r, self.approval(changes)))
+
+    def approval(self, changes):
+        """Tell Plain what Build knows about approval without changing how calls are handled."""
+        asked = {self.line.asked(call) for call in changes}
+        note = "working-approval" if True in asked else "working-unsure" if None in asked else ""
+        return self.memory.profile.added(note) if note else ""
 
     async def say_aside(self, r, more):
         """Dory says in its second place what it is doing. It isn't said if the answer is there first."""
@@ -769,7 +776,7 @@ class PlainMode(CarryOn):
         while not self.settled(r) or self.is_behind(call): await asyncio.sleep(TICK)
         call.sent_at = time.monotonic()
         self.close_request(r)
-        answer = await self.line.call(tool, text, CHANGE, change=True)
+        answer = await self.line.call(tool, text, CHANGE, change=True, owner=call)
         if answer and answer.get("error") != "dropped" and answer.get("status") != "unknown": return answer
         self.note("change_dropped", tool=tool)
         return {"error": "not_known", "hint": NOT_KNOWN}

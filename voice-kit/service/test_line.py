@@ -46,8 +46,8 @@ class OwnCalls(Turns):
         patch.start()
         self.addCleanup(patch.stop)
 
-    async def begin(self, change=True):
-        call = asyncio.create_task(self.line.call("send_instruction", "{}", 5, change=change))
+    async def begin(self, change=True, **kwargs):
+        call = asyncio.create_task(self.line.call("send_instruction", "{}", 5, change=change, **kwargs))
         while not self.line.waiting: await asyncio.sleep(0)
         await asyncio.sleep(.01)
         return call
@@ -55,6 +55,20 @@ class OwnCalls(Turns):
     async def test_it_says_so_at_the_beginning(self):
         await self.line.begin()
         self.assertIs(self.sent[0]["session"]["build"]["owns_calls"], True)
+
+    async def test_it_knows_which_of_its_calls_wait_for_the_user_once_the_app_tells(self):
+        owner = object()
+        call = await self.begin(owner=owner)
+        self.assertIsNone(self.line.asked(owner))
+        for approvals, asked in (([], False), (["dory-call-1"], True), (["dory-call-1", "dory-call-7"], True), (["dory-call-7"], False)):
+            with self.subTest(approvals=approvals):
+                self.line.approvals = approvals
+                self.assertIs(self.line.asked(owner), asked)
+        self.line.approvals = ["dory-call-1"]
+        self.assertFalse(self.line.asked(object()))
+        await self.answer()
+        self.assertFalse(self.line.asked(owner))
+        await call
 
     async def test_a_stopped_reply_leaves_the_calls_alone(self):
         for by_app in (True, False):

@@ -18,7 +18,7 @@ SETTLES = 2.0       # Longest wait for the page to say how a call ended that it 
 AUDIO = {side: {"format": {"type": "audio/pcm", "rate": RATE}} for side in ("input", "output")}
 
 CANCELLED = "edgeinstant.function_calls.cancelled"
-Waiting = namedtuple("Waiting", "turn change answer silent")   # A call: `answer` is a future, `silent`: its turn has no sound.
+Waiting = namedtuple("Waiting", "turn change answer silent owner")   # A call: `answer` is a future, `silent`: its turn has no sound.
 
 
 class Turn:
@@ -42,6 +42,7 @@ class Line:
         self.send, self.outbox, self.sending = send, deque(), asyncio.Lock()
         self.turn, self.last, self.until = None, 0, 0.0
         self.waiting = {}      # call: Waiting
+        self.approvals = None  # None until the bridge reports its on-screen queue.
         self.keeps = False     # Does the bridge leave the calls to this program?
         self.count, self.owed = 0, None
         self.stopped = None    # (item, future with the milliseconds heard)
@@ -57,7 +58,8 @@ class Line:
         async with self.sending:
             while self.outbox: await self.send(self.outbox.popleft())
 
-    async def begin(self): await self.tell({"type": "session.created", "session": {"type": "realtime", "audio": AUDIO, "build": {"owns_calls": True, "input_gate": True}}})
+    async def begin(self, **wants):
+        await self.tell({"type": "session.created", "session": {"type": "realtime", "audio": AUDIO, "build": {"owns_calls": True, "input_gate": True, **wants}}})
 
     def understood(self, build):
         """The bridge repeats what it knows of what `begin` offered. An older one says nothing."""
@@ -134,6 +136,11 @@ class Line:
     # Calls
     def changing(self): return any(wait.change for wait in self.waiting.values())
 
+    def asked(self, owner):
+        """Whether the bridge shows approval for an outstanding call from this request."""
+        if self.approvals is None: return None
+        return any(wait.owner is owner and not wait.answer.done() and call in self.approvals for call, wait in self.waiting.items())
+
     def drop(self, through=None):
         """The bridge has forgotten the calls up to a turn: their answers never come."""
         for wait in list(self.waiting.values()):
@@ -163,7 +170,7 @@ class Line:
     def must_wait(self, change):
         return not self.closed.is_set() or self.turn and (change or len(self.turn.calls) >= 8) or len(self.waiting) >= OPEN_CALLS
 
-    async def call(self, tool, arguments, longest, change=False):
+    async def call(self, tool, arguments, longest, change=False, *, owner=None):
         """What one of Build's own tools answers; None if it doesn't within `longest` seconds."""
         while self.must_wait(change): await (asyncio.sleep(.05) if self.closed.is_set() else self.closed.wait())
         self.count += 1
@@ -176,7 +183,7 @@ class Line:
         ids = {**turn.ids, "output_index": len(turn.calls)}
         whole = {"id": item, "type": "function_call", "call_id": call, "name": tool, "arguments": arguments, "status": "completed"}
         answer = asyncio.get_running_loop().create_future()
-        self.waiting[call] = Waiting(turn.number, change, answer, silent=bool(after))
+        self.waiting[call] = Waiting(turn.number, change, answer, silent=bool(after), owner=owner)
         try:
             await self.tell(*before, {"type": "response.output_item.added", **ids, "item": {**whole, "arguments": "", "status": "in_progress"}},
                             {"type": "response.function_call_arguments.done", **ids, "item_id": item, "call_id": call, "name": tool, "arguments": arguments}, *after)

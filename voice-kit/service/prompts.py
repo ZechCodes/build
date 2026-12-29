@@ -48,7 +48,9 @@ class Profile:
         words = {"more": "", **words}
         return f"[{re.sub(r'{(\w+)}', lambda m: str(words.get(m[1], m[0])), self.notes[id])}]"
 
-    def added(self, id): return f" {self.notes[id]}" if self.notes[id] else ""
+    def added(self, id):
+        text = self.notes.get(id)
+        return f" {text}" if text else ""
 
     def counted(self, tokens):
         """With how many tokens it has; None if Dory couldn't count them."""

@@ -1,6 +1,8 @@
 """What the program does with what Dory writes: `python -m unittest test_plain_mode`. Sound, turns and calls; what Dory says and calls is up to Dory."""
 import asyncio, base64, time, unittest, unittest.mock
 
+from dataclasses import replace
+
 import on_screen
 import plain_mode as M
 import stand_ins
@@ -584,6 +586,25 @@ class Late(Talk):
         await self.ask("Who is working?")
         self.assertEqual(self.helpers.spoken, ["I'm looking that up.", "Three."])
         self.assertIn("The user has been waiting", self.helpers.asides[0][0][-1]["content"])
+
+    async def slow_change(self, *approvals):
+        notes = {"working-approval": "Matching call is waiting.", "working-unsure": "Approval status is unknown."}
+        self.mode.memory.profile = replace(self.mode.memory.profile, notes=self.mode.memory.profile.notes | notes)
+        self.answers["send_instruction"] = None
+        self.replies["Tell"] = 'send("Pip", "Stop.")'
+        await self.hear("Tell Pip to stop.", True)
+        await self.until(self.sent)
+        for waiting in approvals:
+            await self.mode.from_app({"type": "edgeinstant.approvals", "waiting": list(self.pending) if waiting else []})
+        await self.until(lambda: self.helpers.asides)
+        told = self.helpers.asides[0][0][-1]["content"]
+        return [name for name, note in notes.items() if note in told]
+
+    async def test_it_asks_to_hear_of_approvals(self): self.assertIs(self.app[0]["session"]["build"]["approvals"], True)
+    async def test_dory_is_told_that_they_have_to_approve_it(self): self.assertEqual(await self.slow_change(False, True), ["working-approval"])
+    async def test_dory_is_not_told_so_when_nothing_has_to_be_approved(self): self.assertEqual(await self.slow_change(False), [])
+    async def test_dory_is_not_told_so_once_they_have_answered(self): self.assertEqual(await self.slow_change(False, True, False), [])
+    async def test_with_an_app_that_does_not_tell_it_may_be_so(self): self.assertEqual(await self.slow_change(), ["working-unsure"])
 
     async def test_a_change_that_waits_does_not_block_the_conversation(self):
         self.answers["send_instruction"] = None

@@ -189,7 +189,7 @@ function workspaceIdentities(groups) {
   for (const group of groups) {
     if (group.kind === "project") continue;
     group.agents.forEach((agent, index) => identities.set(agent.id, {
-      name: agentDisplayName(agent, index + 1), workspace_name: group.name, provider: agent.provider,
+      name: agent.name, ordinal: index + 1, workspace_name: group.name, provider: agent.provider,
     }));
   }
   return identities;
@@ -199,18 +199,19 @@ const creatingNames = { new_workspace: "New workspace", new_agent: "New agent", 
 
 function holderOf(task, holding, reading) {
   const target = task.assignee || task.deferred_assignment?.target;
-  if (target?.kind !== "agent" && target?.kind !== "project_agent") {
+  if (!["agent", "project_agent"].includes(target?.kind)) {
     return { holder: creatingNames[target?.kind] || actorName(target, reading) };
   }
-  return agentHolder(target, holding?.agent, task.identities, reading);
+  return agentHolder(target, holding?.agent, { ...reading, identities: task.identities || {} });
 }
 
-function agentHolder(target, agent, identities = {}, reading) {
+function agentHolder(target, agent, reading) {
   const id = agent?.id || target.agent_id;
-  const saved = target.identity || identities[id];
+  const saved = target.identity || reading.identities[id];
   const workspace = reading.workspaces.get(id);
-  const actor = { ...target, agent_id: id, identity: saved || workspace };
-  const holder = holderName(actor, agent, { ...reading, identities });
+  const identity = workspace ? { ...workspace, ordinal: agent?.ordinal || workspace.ordinal, ...saved } : saved;
+  const actor = { ...target, agent_id: id, identity };
+  const holder = holderName(actor, agent, reading);
   return { holder, actor, provider: agent?.provider };
 }
 
@@ -352,7 +353,10 @@ function activitySource(row, attentionById) {
 function activePlacement(row, attentionById, reading, activityOf, columns) {
   const { task, group } = activitySource(row, attentionById);
   const column = columnName(columns, taskStatus(task));
-  if (group === "backlog") return [group, { ...row, columnName: column }];
+  if (group === "backlog") {
+    const label = task === row.task ? column : `Sub-task #${task.number} · ${column}`;
+    return [group, { ...row, columnName: label }];
+  }
   const holding = attentionById.get(task.id).holdingAgent;
   const entry = { ...row, ...holderOf(task, holding, reading) };
   if (task !== row.task) entry.childNumber = task.number;

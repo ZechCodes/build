@@ -151,6 +151,13 @@ describe("Dashboard sub-task roll-up", () => {
     expect(ids(project([ready]).backlog)).toEqual([parent.id]);
   });
 
+  it("keeps the sub-task number when a finished parent only has backlog work", () => {
+    const parent = task("parent", { status: "done" });
+    const waiting = child("waiting", parent.id, { number: 42 });
+    const sections = dashboardSections([parent, waiting], { subtaskSupport: support });
+    expect(sections.backlog[0].columnName).toBe("Sub-task #42 · Backlog");
+  });
+
   it("keeps a working parent in Working when its child is unassigned in Backlog", () => {
     const parent = task("parent", { status: "in_progress", assignee: { kind: "agent", agent_id: "worker" } });
     const waiting = child("waiting", parent.id);
@@ -291,6 +298,20 @@ describe("Dashboard cache projection", () => {
     expect(active.map(row => row.workspaceName)).toEqual(["Editor", "Editor", "Reader"]);
     expect(active[0]).toMatchObject({ task: parent, childNumber: 123, working: true, activity: "Checking" });
     expect(active[2]).toMatchObject({ holder: name, columnName: "Backlog" });
+  });
+
+  it("uses the roster ordinal and workspace when a saved identity has only a provider", () => {
+    const work = task("one", { assignee: { kind: "agent", agent_id: "one" }, identities: { one: { provider: "claude" } } });
+    const parked = task("two", { assignee: { kind: "agent", agent_id: "two" },
+      identities: { two: { workspace_name: "Reader", ordinal: 7 } } });
+    const feed = {
+      workspaces: [{ projectKey: PROJECT, entity_id: "run", name: "Editor" }],
+      items: [{ projectKey: PROJECT, entity_id: "run", agents: [{ id: "one", ordinal: 7, working: true }] }],
+    };
+    const { active } = dashboardSections([work, parked], { feed, projectKey: PROJECT });
+    expect(active.map(({ holder, workspaceName }) => [holder, workspaceName])).toEqual([
+      ["Agent 7", "Editor"], ["Agent 7", "Reader"],
+    ]);
   });
 
   // The line is what an agent wrote, so it reads the way every other preview

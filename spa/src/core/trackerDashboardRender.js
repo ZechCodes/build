@@ -40,7 +40,9 @@ function activeDetailHtml(entry, context) {
   const child = childNumber == null ? "" : `Sub-task #${esc(childNumber)} · `;
   const who = holderHtml(entry, context);
   const tail = [workspaceName && `Workspace ${workspaceName}`, activity || columnName].filter(Boolean).join(" · ");
-  return `<span class="task-dashboard-detail task-dashboard-work"><span>${child}<strong>${esc(state)}</strong>${who ? " · " : ""}</span>${who}${tail ? `<span class="task-dashboard-note"> · ${esc(tail)}</span>` : ""}</span>`;
+  const lead = `<span>${child}<strong>${esc(state)}</strong>${who ? " · " : ""}</span>`;
+  const note = tail ? `<span class="task-dashboard-note"><span> · </span>${esc(tail)}</span>` : "";
+  return `<span class="task-dashboard-detail task-dashboard-work"><span class="task-dashboard-holder">${lead}${who}</span>${note}</span>`;
 }
 
 const secondaryText = {

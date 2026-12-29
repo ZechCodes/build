@@ -1,0 +1,82 @@
+{
+  "compact": {
+    "provider": "opencode",
+    "state": "live",
+    "surface_activity": {
+      "agents_running": 1,
+      "background_running": false,
+      "since": 1798540295000
+    },
+    "turn_open": false,
+    "working": true,
+    "working_time": {
+      "seconds": 0,
+      "since": "2026-12-29T10:31:34.632694+00:00"
+    }
+  },
+  "running": {
+    "provider": "opencode",
+    "state": "live",
+    "surface_activity": {
+      "agents_running": 1,
+      "background_running": false,
+      "since": 1798540295000
+    },
+    "surfaces": {
+      "subagents": [
+        {
+          "description": "Inspect fixture project",
+          "id": "native-child-1",
+          "label": "general",
+          "model": "fixture/gpt-6-luna",
+          "reasoning_effort": "default",
+          "started_at": 1798540295000,
+          "state": "running"
+        }
+      ]
+    },
+    "turn_open": false,
+    "working": true,
+    "working_time": {
+      "seconds": 0,
+      "since": "2026-12-29T10:31:34.632694+00:00"
+    }
+  },
+  "settled": {
+    "provider": "opencode",
+    "state": "live",
+    "surface_activity": {
+      "agents_running": 0,
+      "background_running": false,
+      "since": null
+    },
+    "surfaces": {
+      "subagents": [
+        {
+          "description": "Inspect fixture project",
+          "duration_ms": 321,
+          "id": "native-child-1",
+          "label": "general",
+          "model": "fixture/gpt-6-luna",
+          "reasoning_effort": "default",
+          "started_at": 1798540295000,
+          "state": "done",
+          "tokens": 18
+        },
+        {
+          "description": "Check a missing fixture",
+          "duration_ms": 179,
+          "id": "native-child-2",
+          "label": "general",
+          "model": "fixture/gpt-6-luna",
+          "reasoning_effort": "default",
+          "started_at": 1798540295000,
+          "state": "failed"
+        }
+      ]
+    },
+    "turn_open": false,
+    "working": false,
+    "working_time": null
+  }
+}

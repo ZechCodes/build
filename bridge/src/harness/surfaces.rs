@@ -14,6 +14,7 @@ mod observation;
 #[cfg(test)]
 mod tests;
 
+pub(super) use bounds::bounded_optional;
 pub use bounds::{
     CHECKLIST_ITEM_LIMIT, CHECKLIST_TEXT_LIMIT, GOAL_OBJECTIVE_LIMIT, PLAN_EXPLANATION_LIMIT,
     PROVIDER_TOKEN_LIMIT, TERMINAL_EXECUTION_ITEM_LIMIT,

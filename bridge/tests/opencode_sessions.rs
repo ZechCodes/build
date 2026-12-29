@@ -3,6 +3,8 @@
 #![cfg(target_os = "linux")]
 
 mod project_bridge;
+#[path = "opencode_sessions/subagents.rs"]
+mod subagents;
 
 use axum::{
     extract::{Request, State},
@@ -400,6 +402,9 @@ fn opencode_sessions_child() {
         }
         "dev-offer" => dev_offer_fixture(root, binary),
         "session-only" => session_fixture(root, binary),
+        "subagents" => subagents::fixture(root, binary),
+        "subagent-lifecycle" => subagents::lifecycle_fixture(root, binary),
+        "subagent-restart" => subagents::restart_fixture(root, binary),
         _ => panic!("unknown isolated OpenCode fixture scenario"),
     }
 }

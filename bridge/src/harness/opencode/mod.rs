@@ -2,6 +2,7 @@
 
 mod catalog;
 mod chat;
+mod children;
 mod client;
 mod events;
 mod mcp;

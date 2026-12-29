@@ -126,7 +126,8 @@ use std::collections::BTreeSet;
 /// 3.85.0 adds 1 GiB uploads and versioned attachment reads (#746).
 /// 3.86.0 adds explicit opt-in for private voice logs (#2087).
 /// 3.87.0 adds opt-in detailed project roster activity (#2131).
-pub const API_VERSION: &str = "3.87.0";
+/// 3.88.0 lets Voice know which calls wait for an approval, `voice.approvals.v1` (#2129).
+pub const API_VERSION: &str = "3.88.0";
 
 /// Reserved until an end-to-end dynamic harness is available. This slice
 /// deliberately leaves it out of the greeting and HTTP Opening.

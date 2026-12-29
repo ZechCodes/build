@@ -34,7 +34,7 @@ const metadataUses = {
   "core/transcriptionSettings.js": [
     ["transcription.live","LIVE_TRANSCRIPTION = [ [\"transcription.live\"] , \"transcription.live_start\" ,","41a571bee1e5f1417ff2c963f8784b7076bf4831f171afbac844a26870427535"],
   ],
-  // #1888, #1890, #1893, #1941, #1969, #2002 and #2087: Voice greeting capabilities and WebSocket subprotocol.
+  // #1888, #1890, #1893, #1941, #1969, #2002, #2087 and #2129: Voice greeting capabilities and WebSocket subprotocol.
   "core/voiceAgent/descriptor.js": [
     ["voice.duplex.v1","const VOICE_CAPABILITY = [\"voice.duplex.v1\"] ; export const","830139f28786edd802093fb569c87124b86af46753870b76c82e051cd8047b78"],
     ["voice.tools.v1","const VOICE_TOOLS_CAPABILITY = [\"voice.tools.v1\"] ; export const","c8d680f2ee4dc55baa9c054d7f0b26dd52cea564d2777f7a28d250fe77dba697"],
@@ -42,6 +42,7 @@ const metadataUses = {
     ["voice.context.v1","const VOICE_CONTEXT_CAPABILITY = [\"voice.context.v1\"] ; export const","8891c22ad89db4a1c6c63456e610ca058f8c47c89e6a0e433f1102093d5cbaad"],
     ["voice.notices.v1","const VOICE_NOTICES_CAPABILITY = [\"voice.notices.v1\"] ; export const","3e3d13fb2864b8f2f100579c39ffc11798f8512866b4c39e72646eb05a6d143c"],
     ["voice.clock.v1","const VOICE_CLOCK_CAPABILITY = [\"voice.clock.v1\"] ; export const","2dae47dfba386d7c6f5b2223be14c7a40d87991a4b3e46dc975ea04d2be71349"],
+    ["voice.approvals.v1","const VOICE_APPROVALS_CAPABILITY = [\"voice.approvals.v1\"] ; export const","b0d2922cca52436f82929cddad538e12fea38dc34d01c2badb552cd5721fe898"],
     ["voice.service_options.v1","const VOICE_SERVICE_OPTIONS_CAPABILITY = [\"voice.service_options.v1\"] ; export const","f381991299b06f3bc23278bde49d4e0b480ff52ca760c61093bd4112cad09e78"],
     ["voice.services.list","const VOICE_SERVICES_LIST = [\"voice.services.list\"] ; export const","c41911a9e4f4ea6b234767e1de78ccc65409c661ccafe2a52bc1af60f1446d46"],
     ["voice.services.v1","const VOICE_SERVICES_CAPABILITY = [\"voice.services.v1\"] ; export const","f3c2a977d0ef2e29bd350e6f16de8a3bd8bc8cffcb085a9251c2e6af5e24c2b4"],
@@ -83,7 +84,8 @@ const metadataUses = {
     ["response.function_call_arguments.done","const callKind = [\"response.function_call_arguments.done\"] ; const retireKind","95dccf1ad46270d28e17f69eea385c99939c5f6ea338952d62d64ce53461a91a"],
     ["build.call_retired","const retireKind = [\"build.call_retired\"] ; const tooLongKind","e808098d982fb035bc977a06ca9be45dabbd2b3368a40291760cc957bd5b1c3e"],
     ["build.results_too_long","const tooLongKind = [\"build.results_too_long\"] ; const invalid","5b84610d5fe4e1b0729074c9cbc0e543ab452278aa4b4515d5375b574e0a992f"],
-    ["build.debug.permission","{ kind : [\"build.debug.permission\"] , call_id :","a56e3b96f37f4b2e37eaf3753b02a70d103a7258835239ca81bbf338c85103fb"],
+    ["build.approvals","{ kind : [\"build.approvals\"] , waiting :","31858cbcf807a5d2dc1feb0e144d02592a726cd815422baadb546a6b6b2f769e"],
+    ["build.debug.permission","{ kind : [\"build.debug.permission\"] , call_id :","1a29923ed1cca8be51437620b75e7e2844346aa954187c37a2b253e283a4b291"],
     ["conversation.item.create","{ kind : [\"conversation.item.create\"] , item :","ff2ac68722f29b3b58590e2d4eeca1e0df663544f88ad469a9850d071a5ae945"],
   ],
   // #721: View code names the HTML file when there is no source list.
@@ -969,7 +971,8 @@ const sourceFingerprintParts = {
   // #1909: reads the WebRTC greeting's voice marker; no method.
   // #1941: reads whether the bridge takes a starting map; no method.
   // #2002: reads whether it takes the page's time; no method.
-  "core/voiceAgent/descriptor.js": ["8d372bb1", "7925750d", "22d77b74", "e5f06d2b", "d4ad9cb2", "1fc8df94", "2d6c8675", "1188447c"],
+  // #2129: reads whether the bridge takes which calls wait for the user; no method.
+  "core/voiceAgent/descriptor.js": ["c8e00f60", "e647fb68", "77f2835d", "144a736e", "880022af", "8b08118d", "7a8f91f3", "65d53230"],
   // #2038: Always sends one exact-snapshot opinion through the existing tasks.comment resource.
   "core/voiceAgent/directVerdict.js": ["5a96aa98", "f18e5d83", "d640f5e1", "12bdad18", "4a738afc", "62160af6", "33713656", "5d8112e0"],
   // #1920: actionTools (its RPC site is in requestAnswers since #1978) and readTools take a spoken name for their target; RPC call sites are unchanged.
@@ -1009,7 +1012,8 @@ const sourceFingerprintParts = {
   // #2020: a withdrawn call still sends its one answer; no RPC method or producer.
   // #2043 reads the bound service registry on the current greeted session.
   "core/voiceAgent/serviceList.js": ["db0aa749", "1bbca325", "ca9316b4", "e76bdf50", "7620d482", "eddf0c66", "a6164129", "cf15917c"],
-  "core/voiceAgent/toolFrames.js": ["a804cf21", "ceba9826", "f7f4e6e7", "39ff33a6", "b6fdb705", "884585da", "cf6651ae", "ed265bb5"],
+  // #2129: says which calls wait for the user on the screen; no RPC method.
+  "core/voiceAgent/toolFrames.js": ["9367a087", "8eee966a", "8f39dbaa", "7cc74ba8", "f586ec57", "7cefc26c", "7f4ade88", "f5914101"],
   // #2040: reads one task again with literal tasks.lookup, or tasks.get on an older bridge, then moves it
   // through taskStatusMove.js: tasks.update, and tasks.close or tasks.reopen with older columns.
   "core/voiceAgent/taskMoves.js": ["346600a4", "e5500967", "b2dc84c4", "29791977", "93fb14a5", "e3404246", "4d21808d", "b4ce214d"],
@@ -1027,7 +1031,8 @@ const sourceFingerprintParts = {
   // #2027: carries on after the page was busy; the frames and the ticket resource are unchanged.
   // #1939: accounts for the microphone opening wait before reporting lost samples.
   // #2092: waits through a stall before ending voice; the frames and the ticket resource are unchanged.
-  "core/voiceAgent/wss.js": ["dcb0a1bf", "b6279d73", "7a4342eb", "4a538e25", "56732d8b", "54e52f8e", "2a51676e", "f91dfa43"],
+  // #2129: passes that on; the ticket resource is unchanged.
+  "core/voiceAgent/wss.js": ["fdab1c00", "d1434a60", "f356c447", "04f40a90", "54b1ce2c", "42d81d6a", "29362625", "93bf0cc4"],
   // #2033: a new session's follower answers with what the old one last showed; its call wrapper and readers are unchanged.
   // #2033: publishes only what differs from its last publication; its call wrapper and readers are unchanged.
   "core/watchedTaskFollower.js": ["15e73cbf", "8cd9ca4b", "9eb92e94", "5ccfb29e", "4611ed56", "0b6bb1a7", "2d95a9e4", "83df7607"],

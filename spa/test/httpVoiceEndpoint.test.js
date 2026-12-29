@@ -187,6 +187,7 @@ describe("voice credential renewal", () => {
     { ...enabled, greeting: { ...enabled.greeting, voice: { ...enabled.greeting.voice, controls: 2 } } },
     { ...enabled, greeting: { ...enabled.greeting, capabilities: [...enabled.greeting.capabilities, "voice.notices.v1"] } },
     { ...enabled, greeting: { ...enabled.greeting, capabilities: [...enabled.greeting.capabilities, "voice.clock.v1"] } },
+    { ...enabled, greeting: { ...enabled.greeting, capabilities: [...enabled.greeting.capabilities, "voice.approvals.v1"] } },
   ])("continues after bearer rotation and stops when the renewed voice contract changes", async (changed) => {
     vi.useFakeTimers();
     let bearer = "original";

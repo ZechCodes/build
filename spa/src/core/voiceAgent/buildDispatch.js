@@ -123,7 +123,7 @@ export function createBuildVoiceDispatch({ policy, prepare, preview, report, rep
     const held = revision();
     const current = () => lifetime.isCurrent() && (call.name === READS_SCREEN || revision() === held);
     const owned = { ...lifetime, current, request: call.request, spokenSince: call.spokenSince, heardAt: call.heardAt,
-      debugPermission: call.debugPermission };
+      onPermission: call.onPermission };
     const gate = policy(current);
     const mayTell = tellingRules(policy());
     joinAlike(call, args, owned);

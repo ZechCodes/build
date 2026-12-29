@@ -427,7 +427,7 @@ fn select(target: &Path, after: Option<&SortKey>, capacity: usize) -> Result<Vec
 fn read_entry(entry: DirEntry) -> Result<Option<Entry>, String> {
     let filename = entry.file_name();
     let name = filename.to_string_lossy();
-    if name == ".git" {
+    if crate::fs_scope::is_git_metadata_name(&name) {
         return Ok(None);
     }
     let kind = match entry.file_type() {
@@ -465,7 +465,9 @@ fn select_lease(
     for item in reader {
         let item = item.map_err(|error| format!("cannot read directory entry: {error}"))?;
         let bytes = item.file_name().to_bytes();
-        if matches!(bytes, b"." | b".." | b".git") {
+        if matches!(bytes, b"." | b"..")
+            || std::str::from_utf8(bytes).is_ok_and(crate::fs_scope::is_git_metadata_name)
+        {
             continue;
         }
         let stat = match statat(handle, item.file_name(), AtFlags::SYMLINK_NOFOLLOW) {
@@ -671,6 +673,36 @@ mod lease_tests {
         let error = answer.expect_err("a retired directory lease cannot continue");
         let refusal = crate::app::AppState::decode_file_error(&error).unwrap();
         assert_eq!(refusal.code(), "invalid_params");
+    }
+
+    #[test]
+    fn tree_listings_omit_reserved_git_names() {
+        let root = fixture();
+        for name in [".GiT", ".gitignore", ".github"] {
+            std::fs::write(root.path().join(name), "fixture").unwrap();
+        }
+        let listing = super::super::directory_listing(root.path(), "").unwrap();
+        let handle = File::open(root.path()).unwrap();
+        let expected = [".github", ".gitignore"];
+        for rows in [
+            listing["entries"].as_array().unwrap().clone(),
+            select(root.path(), None, 10)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.row)
+                .collect(),
+            select_lease(&handle, None, 10)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.row)
+                .collect(),
+        ] {
+            let names: Vec<_> = rows
+                .iter()
+                .map(|row| row["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names, expected);
+        }
     }
 
     #[test]

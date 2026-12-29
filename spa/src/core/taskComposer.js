@@ -544,7 +544,7 @@ export function openTaskComposer(host, {
   function close({ filed = false } = {}) {
     if (state.closed) return;
     state.closed = true;
-    if (attachments?.busy()) attachments.clear();
+    if (attachments && (attachments.busy() || attachments.hasFailed())) attachments.clear();
     stopCatalog?.();
     voice?.dispose();
     closeSecrets();

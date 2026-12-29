@@ -447,7 +447,7 @@ const stagedConsumerExclusions = {};
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
   "core/streamDownload.js": ["8b436549", "caefcf0f", "585b5c72", "9664e982", "5e3dc8b0", "f00e0463", "9cadc339", "8b68c80d"],
-  "core/fileTransfer.js": ["015f5d75", "6abc59c8", "b9b8d636", "f96f20ab", "78ff6a15", "2392f661", "4da5845e", "ba4067f7"],
+  "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
   // Dynamic selection checks reuse existing create, choose, settings and assignment verbs.
@@ -646,7 +646,7 @@ const sourceFingerprintParts = {
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
   "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
   "core/fileUploadRpc.js": ["e14eba39", "83553dbf", "cd5e43b0", "108230f9", "0ecbfdf9", "4b2d0127", "27567577", "2fb3305c"],
-  "core/fileUploads.js": ["4bec14a2", "a06dcd77", "0a2ad784", "94d94766", "e322607d", "4a20eb45", "87a15ba8", "d009beff"],
+  "core/fileUploads.js": ["32b15962", "28df6abc", "38ca2feb", "27510c41", "6d9fb364", "93e1530e", "11fdd318", "0c5918e3"],
   "core/fileUploadsModel.js": ["7da52819", "80d79279", "675bcd7a", "631c8d99", "231cf8cc", "0d97a7c4", "6083ff04", "eee89c4b"],
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
   "core/environmentSettingsProjects.js": ["c9ca19e3", "8688e54f", "6e1b3396", "11a2c633", "08562858", "7da1d02a", "558a00e3", "84b1ebf8"],
@@ -861,7 +861,7 @@ const sourceFingerprintParts = {
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
   // #425: adds level to the filing parameters; dispatch is unchanged.
   // #638: the description can be dictated through core/voiceMessage.js; tasks.create and tasks.attach are unchanged.
-  "core/taskComposer.js": ["3bbf9e42", "c802ef7b", "028ef335", "0fd57d16", "9fa8b10d", "96428da4", "cd694b01", "3094d18a"],
+  "core/taskComposer.js": ["404909ab", "12cd3bf3", "23bacdfb", "225c34f5", "5cb1e821", "3be2f892", "d0a6da1e", "fc5b7f47"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],

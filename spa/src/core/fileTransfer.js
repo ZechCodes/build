@@ -137,9 +137,12 @@ function beginFor(file, params, { callRpc, retryHandle }) {
   // Keep a failed transfer's key in memory only. The same File can be
   // selected twice, and Retry with Replace is a different request.
   const saved = pendingRetries.get(retryHandle);
-  pendingRetries.delete(retryHandle);
-  return saved?.file === file && saved.target === JSON.stringify(params)
-    ? saved.begin : callRpc.uploadParameters(params);
+  if (saved?.file === file && saved.target === JSON.stringify(params)) {
+    pendingRetries.delete(retryHandle);
+    return saved.begin;
+  }
+  discardUploadRetry(retryHandle);
+  return callRpc.uploadParameters(params);
 }
 
 async function released(callRpc, upload_id) {
@@ -174,6 +177,15 @@ async function releasePartial(callRpc, begin, id) {
   }
 }
 
+// A failed transfer no longer has a live controller. Only a retry or an
+// explicit discard consumes its key. Lookup also covers a lost begin reply.
+export function discardUploadRetry(retryHandle) {
+  const saved = pendingRetries.get(retryHandle);
+  if (!saved) return;
+  pendingRetries.delete(retryHandle);
+  void releasePartial(saved.callRpc, saved.begin).catch(() => {});
+}
+
 /** Shared by Files and composer drafts. An abort during a pending begin
  * also cleans up the staging file if that begin succeeds after cancellation. */
 export async function transferFile(file, params, options) {
@@ -192,7 +204,7 @@ export async function transferFile(file, params, options) {
     return await resumeUpload(file, begin, options, id => { currentId = id; });
   } catch (error) {
     if (error instanceof ConnectionLost && begin.resume_key && retryHandle && !signal.aborted) {
-      pendingRetries.set(retryHandle, { begin, file, target: JSON.stringify(params) });
+      pendingRetries.set(retryHandle, { begin, callRpc, file, target: JSON.stringify(params) });
     } else if (!currentId && signal.aborted && begin.resume_key) {
       void releasePartial(callRpc, begin).catch(() => {});
     } else abort();

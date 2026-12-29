@@ -13,6 +13,7 @@
 // the view's draft, not the DOM's.
 
 import { esc } from "./text.js";
+import { discardUploadRetry } from "./fileTransfer.js";
 import { MAX_UPLOAD_BYTES } from "./fileUploadsModel.js";
 import {
   ICON_FILE,
@@ -449,8 +450,12 @@ export function mountComposerAttachments(root, {
 
   let popover = null;
   let viewing = null; // the open preview, and the entry it shows
-  const remove = (entry) => {
+  const discard = (entry) => {
     entry.transfer?.controller.abort();
+    discardUploadRetry(entry.retryHandle);
+  };
+  const remove = (entry) => {
+    discard(entry);
     entries = entries.filter((other) => other !== entry);
     persist();
     render();
@@ -676,7 +681,7 @@ export function mountComposerAttachments(root, {
       return entries.length === 0 && !hasExtra();
     },
     clear(options) {
-      for (const entry of entries) entry.transfer?.controller.abort();
+      for (const entry of entries) discard(entry);
       entries = [];
       persist(options);
       render();

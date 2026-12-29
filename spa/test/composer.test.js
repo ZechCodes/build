@@ -10,6 +10,7 @@ import {
   pasteIntent,
   sendControlHtml,
 } from "../src/core/composer.js";
+import { transferFile } from "../src/core/fileTransfer.js";
 import { createChatRepository } from "../src/core/chatRepository.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { readUiRecord } from "../src/core/localUiStore.js";
@@ -207,6 +208,52 @@ describe("attaching", () => {
     cancel.click();
     expect(transfer.signal.aborted).toBe(true);
     expect(controller.isEmpty()).toBe(true);
+  });
+
+  it.each(["remove", "clear", "retry"])("keeps a failed partial until the user chooses %s", async action => {
+    vi.useFakeTimers();
+    try {
+      const file = { name: "clip.mov", size: 6 * 1024 ** 2, type: "video/quicktime" };
+      const draft = "Keep my message";
+      const key = crypto.randomUUID();
+      const callRpc = vi.fn(async (method, input) => {
+        if (method === "fs.uploadAbort") return {};
+        if (input.resume_only) return { upload_id: "held" };
+        throw new Error("session closed");
+      });
+      callRpc.uploadParameters = vi.fn(async params => ({ ...params, resume_key: key }));
+      const params = { attachment: { project_id: "project" }, name: file.name, size: file.size };
+      const { host, controller } = mount({
+        upload: (file, _, transfer) => transferFile(file, params, { ...transfer, callRpc }),
+      });
+      host.querySelector("#ti").value = draft;
+      controller.addFiles([file]);
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(controller.hasFailed()).toBe(true);
+      expect(callRpc).toHaveBeenCalledTimes(9);
+      const tile = host.querySelector(".composer-chip.failed");
+      if (action === "retry") {
+        callRpc.mockResolvedValueOnce({ completed: { ...file, path: "saved" } });
+        tile.click();
+        document.querySelector('[data-file-action="retry"]').click();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(controller.attachments()[0].path).toBe("saved");
+        expect(callRpc.uploadParameters).toHaveBeenCalledOnce();
+        controller.clear();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(callRpc).toHaveBeenLastCalledWith("fs.uploadBegin", { ...params, resume_key: key });
+      } else {
+        if (action === "remove") removeTile(tile);
+        else controller.clear();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(callRpc.mock.calls.slice(9)).toEqual([
+          ["fs.uploadBegin", { ...params, resume_key: key, resume_only: true }],
+          ["fs.uploadAbort", { upload_id: "held" }],
+        ]);
+      }
+      expect(host.querySelector("#ti").value).toBe(draft);
+      expect(controller.isEmpty()).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 
   it("drops an attachment the reviewer removed", async () => {

@@ -1,6 +1,6 @@
 // Per-device upload ownership outlives the Files view. Only completed metadata
 // reaches UI storage; browser File objects and upload sessions remain in memory.
-import { transferFile } from "./fileTransfer.js";
+import { discardUploadRetry, transferFile } from "./fileTransfer.js";
 import { App } from "../appState.js";
 import { readUiRecord, writeUiRecord } from "./localUiStore.js";
 import { UPLOAD_RETENTION_MS, uploadInputError, uploadNameValid, uploadNameError, joinUploadPath, uploadErrorCode, uploadMetadata, walkUploadEntry } from "./fileUploadsModel.js";
@@ -54,7 +54,10 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
   };
   const prune = () => {
     for (const [id, item] of items) {
-      if (item.finishedAt !== null && now() - item.finishedAt >= UPLOAD_RETENTION_MS) items.delete(id);
+      if (item.finishedAt !== null && now() - item.finishedAt >= UPLOAD_RETENTION_MS) {
+        discardUploadRetry(item);
+        items.delete(id);
+      }
     }
     announce(); persist();
   };
@@ -119,8 +122,10 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
     const item = items.get(id);
     if (!item || item.finishedAt !== null) return;
     item.cancelled = true;
-    if (item.status === "queued") finish(item, "cancelled");
-    else { item.status = "cancelling"; item.controller?.abort(); announce(); }
+    if (item.status === "queued") {
+      discardUploadRetry(item);
+      finish(item, "cancelled");
+    } else { item.status = "cancelling"; item.controller?.abort(); announce(); }
   };
   const retry = (id, { replace = false } = {}) => {
     const item = items.get(id);
@@ -177,6 +182,7 @@ export function createFileUploads({ callRpc, now = Date.now, stateAddress = null
       disposed = true;
       for (const item of items.values()) {
         if (item.finishedAt === null) { item.cancelled = true; item.controller?.abort(); }
+        discardUploadRetry(item);
       }
       items.clear(); clearInterval(timer); listeners.clear();
     },

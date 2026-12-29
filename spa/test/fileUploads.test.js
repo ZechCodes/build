@@ -105,6 +105,30 @@ describe("upload races and folder drops", () => {
     expect(restored.snapshot().recent[0]).toMatchObject({ name: "a", canRetry: false, status: "failed" });
     expect(restored.retry(id)).toBe(false); restored.dispose();
   });
+  it.each(["prune", "dispose"])("releases a retained retry on %s", async action => {
+    vi.useFakeTimers();
+    const callRpc = vi.fn(async (method, params) => {
+      if (method === "fs.uploadAbort") return {};
+      if (params.resume_only) return { upload_id: "held" };
+      throw new Error("session closed");
+    });
+    callRpc.uploadParameters = async params => ({ ...params, resume_key: "original" });
+    const engine = createFileUploads({ callRpc });
+    try {
+      engine.enqueue({ scope: {}, files: [file("a")] });
+      await vi.advanceTimersByTimeAsync(65_000);
+      expect(engine.snapshot().recent[0]).toMatchObject({ status: "failed", canRetry: true });
+      expect(callRpc).toHaveBeenCalledTimes(9);
+      if (action === "dispose") engine.dispose();
+      else await vi.advanceTimersByTimeAsync(31 * 60_000);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(callRpc.mock.calls.slice(9)).toEqual([
+        ["fs.uploadBegin", expect.objectContaining({ resume_key: "original", resume_only: true })],
+        ["fs.uploadAbort", { upload_id: "held" }],
+      ]);
+    } finally { engine.dispose(); vi.useRealTimers(); }
+  });
+
   it("automatically prunes completed rows after thirty minutes", async () => {
     vi.useFakeTimers(); const engine = createFileUploads({ callRpc: rpc() });
     engine.enqueue({ scope: {}, files: [file("a", "")] }); await tick();

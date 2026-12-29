@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { transferFile } from "../src/core/fileTransfer.js";
+import { discardUploadRetry, transferFile } from "../src/core/fileTransfer.js";
 
 const file = new File(["abcdef"], "movie.mp4");
 const params = { parent: "docs", name: file.name, size: file.size };
@@ -147,6 +147,55 @@ it("limits offline waits to one hour and keeps the original key for a manual ret
   device.reconnect();
   await expect(transferFile(file, params, options)).resolves.toEqual(descriptor);
   expect(calls(callRpc, "fs.uploadBegin")).toEqual(Array(2).fill({ ...params, resume_key: key }));
+});
+
+async function retainedRetry() {
+  let blocked = true;
+  const callRpc = vi.fn(async (method, input) => {
+    if (method === "fs.uploadBegin") return { upload_id: "held", chunk_bytes: 2, received: 2 };
+    if (method === "fs.uploadFinish") return descriptor;
+    if (method === "fs.uploadAbort") return {};
+    if (blocked) throw new Error("session closed");
+    return { received: input.offset + atob(input.content_b64).length };
+  });
+  callRpc.uploadParameters = vi.fn(async params => ({ ...params, resume_key: key }));
+  const options = { ...makeOptions(callRpc), retryHandle: {} };
+  const failed = expect(transferFile(file, params, options)).rejects.toThrow(/Connection lost/);
+  await Promise.all([failed, vi.runAllTimersAsync()]);
+  expect(calls(callRpc, "fs.uploadAbort")).toEqual([]);
+  callRpc.mockClear();
+  blocked = false;
+  return options;
+}
+
+it("lets manual Retry claim the partial before stale cleanup can abort it", async () => {
+  const options = await retainedRetry();
+  const { callRpc, retryHandle } = options;
+  const resumed = transferFile(file, params, options);
+  discardUploadRetry(retryHandle);
+  await vi.runAllTimersAsync();
+  await expect(resumed).resolves.toEqual(descriptor);
+  expect(callRpc.uploadParameters).toHaveBeenCalledOnce();
+  expect(calls(callRpc, "fs.uploadBegin")).toEqual([{ ...params, resume_key: key }]);
+  expect(calls(callRpc, "fs.uploadChunk").map(chunk => chunk.offset)).toEqual([2, 4]);
+  expect(calls(callRpc, "fs.uploadFinish")).toEqual([{ upload_id: "held" }]);
+  expect(calls(callRpc, "fs.uploadAbort")).toEqual([]);
+});
+
+it.each(["held", "expired", "completed"])("discards a failed upload twice with one lookup (%s)", async state => {
+  const { callRpc, retryHandle } = await retainedRetry();
+  if (state === "expired") callRpc.mockRejectedValueOnce(new Error("No unfinished upload"));
+  if (state === "completed") callRpc.mockResolvedValueOnce({ upload_id: "held", completed: descriptor });
+  const device = disconnect(callRpc);
+  discardUploadRetry(retryHandle);
+  discardUploadRetry(retryHandle);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(callRpc).not.toHaveBeenCalled();
+  device.reconnect();
+  await vi.runAllTimersAsync();
+  expect(calls(callRpc, "fs.uploadBegin")).toEqual([{ ...params, resume_key: key, resume_only: true }]);
+  expect(calls(callRpc, "fs.uploadAbort")).toEqual(state === "held" ? [{ upload_id: "held" }] : []);
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 it("shortens queued frames on a slow link and grows them again after recovery", async () => {

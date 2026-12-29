@@ -138,3 +138,78 @@ async fn dropping_the_run_kills_the_whole_group() {
     assert_gone(helper).await;
     assert_gone(leader).await;
 }
+
+#[tokio::test]
+async fn a_command_leads_a_session_of_its_own() {
+    let fixture = Fixture::new();
+    let program = fixture.script("echo $$ > leader; exec sleep 10");
+    let leader = {
+        let run = fixture.run(&program, &[]);
+        tokio::pin!(run);
+        let leader = tokio::select! {
+            _ = &mut run => panic!("the program ended by itself"),
+            pid = fixture.pid("leader") => pid,
+        };
+        assert_eq!(rustix::process::getsid(Some(leader)).unwrap(), leader);
+        leader
+    };
+    assert_gone(leader).await;
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+mod detach {
+    use super::*;
+
+    // A non-leader can normally do either. Keep running even if refused, so
+    // the test checks cleanup too. An escaped test child exits on its own.
+    const SCRIPT: &str = r#"
+        python3 -c '
+import os, sys, time
+try:
+    if sys.argv[1] == "session":
+        os.setsid()
+    else:
+        os.setpgid(0, 0)
+except PermissionError:
+    pass
+with open("helper", "w") as f:
+    print(os.getpid(), file=f)
+time.sleep(12)
+' "$1" &
+        echo $$ > leader
+        wait
+    "#;
+
+    #[tokio::test]
+    async fn cancelling_stops_a_helper_that_attempted_setsid() {
+        let fixture = Fixture::new();
+        let program = fixture.script(SCRIPT);
+        let helper = tokio::select! {
+            _ = fixture.run(&program, &["session"]) => panic!("the program ended by itself"),
+            pid = fixture.pid("helper") => pid,
+        };
+        assert_gone(fixture.pid("leader").await).await;
+        assert_gone(helper).await;
+    }
+
+    #[tokio::test]
+    async fn timeout_stops_a_helper_that_attempted_setpgid() {
+        let fixture = Fixture::new();
+        let program = fixture.script(SCRIPT);
+        let helper = {
+            let run = fixture.run(&program, &["group"]);
+            tokio::pin!(run);
+            let pid = tokio::select! {
+                _ = &mut run => panic!("the program ended by itself"),
+                pid = fixture.pid("helper") => pid,
+            };
+            assert!(timeout(Duration::from_millis(50), run).await.is_err());
+            pid
+        };
+        assert_gone(fixture.pid("leader").await).await;
+        assert_gone(helper).await;
+    }
+}

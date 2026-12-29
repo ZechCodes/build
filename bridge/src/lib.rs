@@ -59,6 +59,7 @@ pub mod changes;
 pub mod compaction;
 pub mod config;
 pub mod core_dump;
+mod credential_redaction;
 pub mod delivery;
 pub mod device_authority;
 pub mod device_metrics;

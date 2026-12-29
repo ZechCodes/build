@@ -7,6 +7,8 @@ use std::{
     hash::{BuildHasher, RandomState},
 };
 
+use crate::credential_redaction::credential_spans;
+
 const FIELD_BYTES: usize = 4000;
 const EXCLUSION_WORDS: usize = 4096;
 const EXCLUSION_BYTES: usize = 48 * 1024;
@@ -118,45 +120,17 @@ fn credential_or_payload(text: &str) -> bool {
     }
     let lower = text.to_ascii_lowercase();
     [
-        "password",
-        "passphrase",
         "secret",
         "credential",
-        "bearer ",
-        "bearer\t",
-        "authorization",
-        "api key",
-        "api-key",
-        "api_key",
         "private key",
         "private-key",
         "private_key",
-        "auth token",
-        "auth-token",
-        "auth_token",
-        "access token",
-        "access-token",
-        "access_token",
-        "refresh token",
-        "refresh-token",
-        "refresh_token",
-        "token=",
-        "token:",
-        "set-cookie",
-        "cookie=",
-        "cookie:",
-        "ghp_",
-        "github_pat_",
-        "sk-",
-        "xoxb-",
-        "xoxp-",
-        "akia",
-        "eyj",
         "{\"",
         "```",
     ]
     .iter()
     .any(|marker| lower.contains(marker))
+        || !credential_spans(text).is_empty()
         || text.split_whitespace().any(looks_like_key)
 }
 

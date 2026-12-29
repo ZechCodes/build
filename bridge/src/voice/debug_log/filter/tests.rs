@@ -1,4 +1,5 @@
 use super::*;
+use crate::harness::codex_app_server::sanitize_provider_error;
 use serde_json::json;
 
 #[test]
@@ -55,6 +56,45 @@ fn credentials_and_unstructured_or_sensitive_sources_are_dropped() {
         assert!(filter
             .arguments(name, given.as_object().unwrap())
             .is_empty());
+    }
+}
+
+#[test]
+fn codex_errors_and_voice_use_the_same_credential_forms() {
+    let filter = Filter::default();
+    let title = "Polish the brass compass";
+    for (body, credential) in [
+        ("glpat-maplefixture", Some("glpat-maplefixture")),
+        ("passwd=maplefixture", Some("maplefixture")),
+        ("apikey=maplefixture", Some("maplefixture")),
+        ("key=maplefixture", Some("maplefixture")),
+        ("accessToken = maplefixture", Some("maplefixture")),
+        ("other_key: maplefixture", Some("maplefixture")),
+        ("X-API-Key: maplefixture", Some("maplefixture")),
+        ("X-Auth-Token: maplefixture", Some("maplefixture")),
+        ("Cookie: maplefixture", Some("maplefixture")),
+        ("Set-Cookie: maplefixture", Some("maplefixture")),
+        ("Bring the map: mark the route (use a pencil).", None),
+        ("Revision = draft; read it again, please.", None),
+    ] {
+        let given = json!({"title":title,"body":body});
+        let kept = Value::Object(filter.arguments("create_task", given.as_object().unwrap()));
+        // Codex's formatter independently cuts error payloads at punctuation.
+        // Check the shared detector directly before applying that formatter.
+        let spans = credential_spans(body);
+        if let Some(credential) = credential {
+            assert!(
+                spans.iter().any(|span| &body[span.clone()] == credential),
+                "{body}"
+            );
+            let error = sanitize_provider_error(&format!("Provider timed out; {body}"));
+            assert!(error.starts_with("Provider timed out"), "{body}");
+            assert!(!error.contains(credential), "{body}");
+            assert_eq!(kept, json!({"title":title}), "{body}");
+        } else {
+            assert!(spans.is_empty(), "{body}");
+            assert_eq!(kept, given, "{body}");
+        }
     }
 }
 

@@ -446,6 +446,50 @@ class Calls(Talk):
         self.assertEqual(self.called(), [("change_task_status", {"task": "this task", "to": "Done"})])
         self.assertEqual(self.helpers.spoken, ["It's done."])
 
+    def allow_assigning(self, **answer):
+        TOOLS.append("assign_task")
+        self.addCleanup(TOOLS.remove, "assign_task")
+        self.mode.offered.add("assign_task")
+        self.answers["assign_task"] = answer or {"status": "assigned", "task": "#3 Fix the gate", "starts": "now", "assigned_to": {"agent": "Pip", "project": "Pear", "device": "Workshop"}}
+
+    def assigned(self): return [arguments for name, arguments in self.called() if name == "assign_task"]
+
+    async def test_a_task_is_assigned_with_builds_own_tool(self):
+        self.allow_assigning()
+        self.replies |= {"Give": 'assign("this task", "this agent")', "Result of assign": "Pip is on it."}
+        await self.ask("Give this task to this agent.")
+        self.assertEqual(self.called(), [("assign_task", {"task": "this task", "agent": "this agent"})])
+        self.assertIn('"starts":"now"', self.result())
+        self.assertEqual(self.helpers.spoken, ["Pip is on it."])
+
+    async def test_the_task_to_assign_is_found_as_the_one_for_a_status_is(self):
+        self.allow_assigning()
+        self.answers["get_context"] = {**stand_ins.NOTHING_OPEN, "task": {"id": "task-screen", "name": "Pick the logo", "number": 1}}
+        self.answers["status"] = {"rows": [{"id": "task-gate", "name": "Fix the gate", "number": 3, "project": "Pear"}], "total": 1}
+        self.replies |= {"First": 'assign("#1", "Pip")', "Second": 'assign("fix the gate", "Pip")', "Result of assign": "Done."}
+        for words in ("First one.", "Second one."): await self.ask(words)
+        self.assertEqual(self.assigned(), [{"task": "task-screen", "agent": "Pip"}, {"task": "task-gate", "agent": "Pip"}])
+
+    async def test_an_agent_to_assign_to_is_found_as_the_one_for_a_message_is(self):
+        self.allow_assigning(error="no_exact_match", choices=[{"id": "agent-9", "name": "Shop builder", "project": "Pear"}])
+        self.replies |= {"Give": 'assign("#3", "Shopbuilder")', "Result of assign": "I can't find it."}
+        await self.ask("Give three to Shopbuilder.")
+        self.assertEqual([one["agent"] for one in self.assigned()], ["Shopbuilder", "agent-9"])
+
+    async def test_nothing_is_assigned_without_an_agent(self):
+        self.allow_assigning()
+        self.replies |= {"Give": 'assign("#3")', "Result of assign": "Who should have it?"}
+        await self.ask("Give three to somebody.")
+        self.assertEqual(self.assigned(), [])
+        self.assertIn("agent was left out", self.result())
+
+    async def test_an_app_that_can_not_assign_is_not_asked_to(self):
+        self.replies |= {"Give": 'assign("#3", "Pip")', "Result of assign": "I can't do that."}
+        await self.ask("Give three to Pip.")
+        self.assertEqual(self.assigned(), [])
+        self.assertIn("not allowed by Build's settings", self.result())
+
+
     async def test_a_name_that_build_does_not_know_comes_back_with_those_that_sound_like_it(self):
         self.answers["send_instruction"] = {"error": "no_exact_match", "choices": [{"id": "agent-9", "name": "Night Owl", "project": "Plum"}]}
         self.replies |= {"Tell": 'send("mossy lain", "Stop.")', "Result of send": "Do you mean Mossy Lane?"}

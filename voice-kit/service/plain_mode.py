@@ -59,7 +59,8 @@ NO_ANSWER = "Build didn't answer."
 TOLD = {"declined": "declined by the user", "denied": "not allowed by Build's settings", "unavailable": "not allowed by Build's settings",
         "part_not_heard": "this one call was not done, because some sound was lost while the user spoke. Say what was done and what wasn't, and ask them to say only the rest again"}
 NO_SUCH_NAME = "Nothing has exactly this name. The choices are the closest."
-CHANGING = {*CHANGES, "change_task_status"}
+CHANGING = {*CHANGES, "change_task_status", "assign_task"}
+PLAIN_ONLY = {"set_status": ("task", "status"), "assign": ("task", "agent")}
 NAMED = {"read": "name", "open": "name", "send_message": "agent"}   # Where a call can have the name of an agent.
 
 
@@ -105,7 +106,7 @@ class Reply:
 
 
 class PlainSide(Side):
-    """Build's tools as Dory knows them, with one more. Every project has its own task 1, so "#1" is the one that was last seen."""
+    """Build's tools as Dory knows them, with assignment and status changes. Every project has its own task 1, so "#1" is the one that was last seen."""
 
     def __init__(self, use):
         super().__init__(use)
@@ -143,11 +144,12 @@ class PlainSide(Side):
         return named if named.get("rows") or named.get("choices") else answer
 
     async def do(self, name, arguments, said=None):
-        if name != "set_status": return await super().do(name, arguments, said)
+        if name not in PLAIN_ONLY: return await super().do(name, arguments, said)
         given = tidy(arguments)
-        if lacking := [one for one in ("task", "status") if one not in given]: return {"error": "incomplete", "hint": f"Nothing was done, because {' and '.join(lacking)} was left out."}
-        return brief(await self.use("change_task_status", {"task": await self.task(given["task"]), "to": given["status"]}))
-
+        if lacking := [one for one in PLAIN_ONLY[name] if one not in given]: return {"error": "incomplete", "hint": f"Nothing was done, because {' and '.join(lacking)} was left out."}
+        task = await self.task(given["task"])
+        if name == "assign": return brief(await self.with_agent("assign_task", {"task": task, "agent": given["agent"]}))
+        return brief(await self.use("change_task_status", {"task": task, "to": given["status"]}))
 
 def in_figures(name):
     """ "#212" for a number, however it was said. Any other name stays as it is."""

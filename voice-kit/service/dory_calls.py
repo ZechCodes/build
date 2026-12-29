@@ -30,6 +30,7 @@ FORMS = {
     "approve": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "approve"}),
     "reject": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "reject"}),
     "set_status": Form("set_status", ("task", "status"), also(task="name title", status="to")),
+    "assign": Form("assign", ("task", "agent"), also(task="name title", agent="to")),
     "say": Form("say", ("text",)),
 }
 BEGINS = re.compile(rf"({'|'.join(FORMS)})\(")

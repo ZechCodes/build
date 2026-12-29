@@ -462,13 +462,16 @@ class Side:
 
     # Sending and changing
     async def send_message(self, given, said):
-        text = said or given["message"]
-        answer = await self.use("send_instruction", {"agent": given["agent"], "text": text})
+        return await self.with_agent("send_instruction", {"agent": given["agent"], "text": said or given["message"]})
+
+    async def with_agent(self, called, given):
+        """Build's answer to a change for an agent, including exact matches from its suggestions."""
+        answer = await self.use(called, given)
         if not unknown(answer):
             return answer
         same = [choice for choice in answer.get("choices") or [] if letters(choice["name"]) == letters(given["agent"])]
         meant = same[0]["id"] if len(same) == 1 else self.project_agent(given["agent"], by_project=True)
-        return await self.use("send_instruction", {"agent": meant, "text": text}) if meant else answer
+        return await self.use(called, {**given, "agent": meant}) if meant else answer
 
     async def create_task(self, given, said):
         title, body = title_of(given["task"]), said or given["task"]

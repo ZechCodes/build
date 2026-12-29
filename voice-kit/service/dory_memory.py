@@ -3,7 +3,7 @@ import json
 
 from prompts import PLAIN
 
-CHANGING = {"send_message", "create_task", "answer_request", "submit_verdict", "set_status"}
+CHANGING = {"send_message", "create_task", "answer_request", "submit_verdict", "set_status", "assign"}
 
 
 def plain(value): return json.dumps(value, ensure_ascii=False, separators=(",", ":"))

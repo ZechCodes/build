@@ -564,12 +564,13 @@
 .dirtab-count { order:1; gap:1px; line-height:14px; }
 .dirtab-count:empty { display:none; }
 .dirtrigger { display:none; }
-/* Give labelled page tabs room to fit beside the toolbar. Keep the Tasks
-   count's slot fixed so a growing count never shifts the tabs. */
+/* The count sizes the tab. Its gap travels with it, so even the first and
+   last pixels of a badge move the neighbouring tabs smoothly. */
 @container view-head (min-width:760px) {
   .dirtabs > .dirtab { padding-inline:7px; }
-  .dirtabs > .dirtab[data-tab="tasks"] { padding-left:5px; padding-right:50px; }
-  .dirtab-count { position:absolute; right:8px; }
+  .dirtab[data-tab="tasks"] { gap:0; }
+  .dirtab[data-tab="tasks"] .dirtab-label { margin-inline-start:6px; }
+  .dirtab-count { --pill-gap:6px; margin-inline-start:var(--pill-gap); }
 }
 @container view-head (max-width:759.98px) {
   .dirtab { padding:0; }

@@ -37,8 +37,16 @@ function onScreen(row) {
 }
 
 function shape(pill) {
-  const { backgroundColor, color, opacity, width } = getComputedStyle(pill);
-  return { backgroundColor, color, opacity, width };
+  const style = getComputedStyle(pill);
+  const { backgroundColor, color, opacity, width } = style;
+  const frame = { backgroundColor, color, opacity, width };
+  // An inline pill can own its gap. Both the gap and the padding (which
+  // sets a floor on border-box width) must reach zero before it leaves.
+  if (style.getPropertyValue("--pill-gap")) {
+    frame.marginInlineStart = style.marginInlineStart;
+    frame.paddingInline = style.paddingInline;
+  }
+  return frame;
 }
 
 function faceOf(pill) {
@@ -60,7 +68,10 @@ function previousFace(pill, face) {
   return copy;
 }
 
-const closed = (shape) => ({ ...shape, width: "0px", opacity: 0 });
+const closed = (shape) => ({
+  ...shape, width: "0px", opacity: 0,
+  ...(shape.marginInlineStart && { marginInlineStart: "0px", paddingInline: "0px" }),
+});
 
 // Move an in-flight animation onto the replacement nodes without changing
 // its clock. This also lets us sample a partially painted face on reversal.

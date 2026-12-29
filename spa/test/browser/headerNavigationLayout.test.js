@@ -272,7 +272,8 @@ it("keeps the widest badge and scrolling page tabs clear of the toolbar from a 7
     await page.locator("[data-tab=tasks]").evaluate(tab =>
       window.__layoutModules.directoryRail.paintFaceCount(tab, 120, { asks: 1, updates: 0 }));
     for (const width of [760, 850, 1024, 1280]) {
-      await page.locator("#view-head").evaluate((head, size) => { head.style.width = size + "px"; }, width);
+      await page.setViewportSize({ width: width + 20, height: 740 });
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const row = await page.locator("#view-head").evaluate(head => {
         const box = selector => head.querySelector(selector).getBoundingClientRect();
         const strip = box(".dirtabs");

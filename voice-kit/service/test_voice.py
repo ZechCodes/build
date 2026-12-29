@@ -73,22 +73,6 @@ class Spoken(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(await asyncio.wait_for(began, 1), 7)
         await voice.close()
 
-    async def test_a_sentence_that_is_held_makes_no_sound_until_it_may(self):
-        sent, may = [], asyncio.Event()
-        class Line:
-            turn, until = None, 0.0
-            async def play(self, sound): sent.append(sound); self.turn = mock.Mock(samples=0)
-            def left(self): return 0.0
-        voice = V.Voice(Line(), lambda text: Made(3))
-        heard = asyncio.get_running_loop().create_future()
-        voice.say("Please say it again.", first=heard.set_result, hold=may.wait)
-        await asyncio.sleep(.1)
-        self.assertEqual((sent, voice.busy, voice.lately), ([], True, []))
-        may.set()
-        await asyncio.wait_for(heard, 1)
-        self.assertGreater(len(sent), 1)
-        await voice.close()
-
 
 class Position(unittest.TestCase):
     LIST = "On The Tower, you have Build App, Harbor Site, Quarry Maps, Tundra Backup, and Lantern Notes."
@@ -110,7 +94,6 @@ class Position(unittest.TestCase):
     def test_an_echo_may_be_further_than_what_the_user_surely_heard(self):
         """Where we are in a sentence is only a guess, and in a long one it was a whole name behind."""
         voice = self.voice(.5)
-        self.assertEqual(voice.said().split()[-1], "Site,")
         self.assertEqual(voice.maybe_said().split()[-1], "Quarry")
 
     def test_an_echo_may_be_further_while_the_sentence_is_still_being_made(self):
@@ -118,14 +101,12 @@ class Position(unittest.TestCase):
         voice, text = self.voice(.35), "One is about picking a new logo for the Harbor Site, and the other is about deleting old snapshots for Tundra Backup."
         voice.lately[0].text, voice.lately[0].whole, voice.lately[0].sound.samples = text, False, 4 * RATE
         self.assertIn("Site, and the other is", voice.maybe_said())
-        self.assertNotIn("other", voice.said())
 
     def test_an_echo_is_told_where_a_sentence_was_cut_off(self):
         voice = self.voice(.5)
         cut = V.Saying("And the other is", Made(1))
         cut.out, voice.lately = "And the", [cut, *voice.lately]
         self.assertTrue(voice.maybe_said().startswith("And the… On The Tower"))
-        self.assertTrue(voice.said().startswith("And the On The Tower"))
 
 
 if __name__ == "__main__": unittest.main()

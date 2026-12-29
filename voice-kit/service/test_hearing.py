@@ -1,9 +1,70 @@
+"""What the user said since their last request, and when: `python -m unittest test_hearing`."""
 import unittest
 from unittest import mock
 
 import hearing as H
+from loudness import BLOCK
 
-BLOCK = 1920  # Bytes.
+LOW, SURE = H.UNSURE - .01, H.UNSURE
+
+
+class Unclear(unittest.TestCase):
+    def setUp(self): self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
+
+    def hear(self, words, *scores, ended=False): self.hearing.on_words(words, ended, scores)
+
+    def test_words_below_the_threshold_are_unclear_and_those_next_to_each_other_are_told_together(self):
+        self.hear("open task two hundred and two for mira", SURE, 1, LOW, LOW, LOW, .1, 1, 0)
+        self.assertEqual(self.hearing.unclear, ["two hundred and two", "mira"])
+
+    def test_nothing_is_unclear_when_all_words_are_sure_or_have_no_scores(self):
+        self.hear("open task two", 1, 1, SURE)
+        self.assertEqual(self.hearing.unclear, [])
+        self.hear("open task two now")
+        self.assertEqual(self.hearing.unclear, [])
+
+    def test_the_last_score_of_a_word_counts(self):
+        self.hear("open tax", 1, LOW)
+        self.hear("open task two", 1, 1, LOW)
+        self.assertEqual(self.hearing.unclear, ["two"])
+        self.hear("open task two one", 1, 1, 1, 1, ended=True)
+        self.assertEqual(self.hearing.unclear, [])
+
+    def test_only_the_words_of_this_request_count(self):
+        self.hear("open task two", 1, 1, LOW)
+        self.hearing.take()
+        self.hear("open task two who is mira", 1, 1, LOW, 1, 1, LOW)
+        self.assertEqual(self.hearing.unclear, ["mira"])
+
+
+class WhenItBegan(unittest.TestCase):
+    """The bridge is told when the user began to speak, never later than they really did."""
+
+    def setUp(self): self.began = H.Began()
+
+    def test_only_the_first_words_count_until_they_are_taken(self):
+        for earliest in (4000.7, 6000): self.began.words(earliest)
+        self.assertEqual(self.began.at, 4000)
+        self.began.take()
+        self.began.words(9000)
+        self.assertEqual(self.began.at, 9000)
+
+    def test_it_is_never_before_the_conversation(self):
+        self.assertEqual(self.began.at, 1)
+        self.began.words(-120.5)
+        self.assertEqual(self.began.at, 1)
+
+    def test_the_rest_of_a_sentence_began_with_it(self):
+        self.began.words(4000)
+        self.began.take()
+        self.began.words(9000)
+        self.began.go_on()
+        self.assertEqual(self.began.at, 4000)
+
+    def test_the_rest_of_nothing_began_by_itself(self):
+        self.began.words(9000)
+        self.began.go_on()
+        self.assertEqual(self.began.at, 9000)
 
 
 class Mutes(unittest.TestCase):
@@ -50,16 +111,6 @@ class Mutes(unittest.TestCase):
         self.assertFalse(self.hearing.gate(True))
         self.assertFalse(self.hearing.closed)
         self.assertAlmostEqual(self.hearing.opened(), 2.0, delta=.05)
-
-    def test_no_sound_was_late_because_of_a_mute(self):
-        self.hearing.told_of_mutes()
-        self.hearing.gate(True)
-        self.hear(*[b"\1\1" * 960] * 50)
-        self.hearing.gate(False)
-        self.now += .8
-        self.hearing.gate(True)
-        self.hear(*[b"\1\1" * 960] * 50)
-        self.assertAlmostEqual(self.hearing.arrival.late(self.hearing.arrival.lead), 0, delta=.05)
 
     def test_sound_shows_that_the_microphone_is_open_whatever_was_told(self):
         self.hearing.told_of_mutes()
@@ -133,28 +184,9 @@ class Mutes(unittest.TestCase):
                 self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
                 self.hearing.on_words("okay", True)
                 self.hearing.skip("okay", aside=True)
-                if said: self.hearing.answered(self.now)
+                if said: self.hearing.answered()
                 self.hearing.on_words("stop there", True)
                 self.assertEqual(self.hearing.text, whole)
-
-    def test_a_dont_that_was_given_to_dory_belongs_to_what_began_before_the_answer(self):
-        for later, whole in ((.2, "don't stop there"), (3, "stop there")):
-            with self.subTest(later):
-                self.hearing = H.Hearing(mock.Mock(behind=0, span=0))
-                def quiet(seconds): self.hear(*[b"\1\0" * 960] * round(seconds * 25))
-                quiet(1)
-                self.hearing.on_words("don't", True)
-                self.hearing.use()
-                self.hearing.keep("don't")
-                quiet(1)
-                self.hearing.answered(self.now)
-                if later < 1: self.hearing.passed -= 5 * BLOCK   # The recogniser is still at the sound from before the answer.
-                else:
-                    quiet(later)
-                    self.hear(*[b"\0\x20" * 960] * 20)
-                self.hearing.on_words("stop there", True)
-                self.assertEqual(self.hearing.text, whole)
-                self.assertFalse(self.hearing.halved)
 
     def test_the_silence_before_the_first_sound_is_no_mute(self):
         self.hear(*[bytes(BLOCK)] * 20, b"\1\1" * 960)

@@ -19,7 +19,7 @@ def text_of(file):
 
 
 class OneProfile(Prompts):
-    """That file, or Standard if there is none. Nothing is written beside it."""
+    """That file, or the one that comes with the program if there is none. Nothing is written beside it."""
 
     def __init__(self, file, count, note):
         super().__init__(None, count, note)

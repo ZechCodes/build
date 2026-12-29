@@ -1,4 +1,4 @@
-"""What the Dory mode needs: a program that listens and one that speaks, each in its own sandbox, and Dory's server."""
+"""What a conversation with Dory needs: a program that listens and one that speaks, each in its own sandbox, and Dory's server."""
 import asyncio, json, struct, time
 from typing import NamedTuple
 

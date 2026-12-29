@@ -3,9 +3,10 @@ import asyncio, unittest
 from unittest import mock
 
 import carry_on as C
-from stand_ins import LOUD, MUTED, SOFT, Conversation
+from stand_ins import LOUD, SOFT, Conversation
 
 LIST = "You have five projects: Pear, Plum, Quince, Cherry and Fig."
+MUTE = {"type": "edgeinstant.input.gate", "open": False}
 
 
 class Rest(unittest.TestCase):
@@ -85,7 +86,7 @@ class CarryOn(Conversation):
         self.assertIn("The user", self.helpers.read[-1][-1]["content"])
 
     async def test_it_stays_silent_after_a_stop_on_screen_or_a_mute(self):
-        for noise in ((SOFT,) * 20, (LOUD, MUTED)):
+        for noise in ((SOFT,) * 20, (LOUD, MUTE)):
             await self.begin_list()
             self.mode.hearing.noise_at = 0.0
             await self.app_stops(*noise)

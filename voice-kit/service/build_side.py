@@ -86,8 +86,6 @@ IDENTITY = re.compile(r"(device|environment|project|workspace|agent|task|request
 NO_DESCRIPTION = "Filed with a title only. It has no description."
 
 MOST_ROWS = 8
-MOST_OF_ALL = 40   # Of a list that the user wants all of. More takes minutes to say.
-NOT_TO_NAME = {"workspace", "task"}   # What a row of such a list can do without.
 MOST_TEXTS = 3
 TITLE_BYTES = 192
 MORE = re.compile(r"\d+ more not shown\. Ask again with offset \d+\. ?")
@@ -191,21 +189,11 @@ def in_own_names(words):
     return OWN_NAME.sub(lambda found: OWN_NAMES[found[0]], words)
 
 
-def slim(row):
-    return {key: value for key, value in row.items() if key not in NOT_TO_NAME and not (key == "environment" and "project" in row)}
-
-
 def at_rest(row):
     """A row that doesn't make the task of an idle agent look like what it is doing. Dory said both in one breath."""
     if row.get("status") != "idle" or "task" not in row:
         return row
     return {**{key: value for key, value in row.items() if key != "task"}, "status": f"idle and not working on its task, which is {row['task']}"}
-
-
-def whole_list(answer):
-    """All that was found of a list that the user wants all of."""
-    rows = answer["rows"][:MOST_OF_ALL]
-    return {**answer, "rows": [slim(row) for row in rows] if len(rows) > MOST_ROWS else rows, "whole": True}
 
 
 def cut_rows(answer, offset):
@@ -227,11 +215,11 @@ def shared_places(answer):
     return {**answer, **shared, "rows": [{k: v for k, v in row.items() if k not in shared} for row in rows]}
 
 
-def brief(answer, offset=0, whole=False):
+def brief(answer, offset=0):
     """An answer of Build short enough to talk about."""
     answer = dict(answer)
     if answer.get("rows"):
-        answer = shared_places(whole_list(answer) if whole else cut_rows(answer, offset))
+        answer = shared_places(cut_rows(answer, offset))
         answer["rows"] = [at_rest(row) for row in answer["rows"]]
     for key in ("comments", "messages"):
         if key in answer:
@@ -241,8 +229,6 @@ def brief(answer, offset=0, whole=False):
 
 class Side:
     several = staticmethod(lambda name: False)  # Whether several of the user's agents sound like a name, so that none is picked.
-    whole = False  # Whether the user wants all of a list, not only the first few.
-    project_alone = True  # Whether a message to a project's name goes to its agent. Only so if the user called the agent that.
 
     def __init__(self, use):
         self.names = {}  # What each ID that Build has listed in this conversation is the name of.
@@ -278,7 +264,7 @@ class Side:
         key, near = CALLED.get(name, (None, False))
         if key in given:
             given[key] = await self.numbered(given[key], near)
-        return brief(await getattr(self, name)(given, said), given.get("offset", 0), self.whole)
+        return brief(await getattr(self, name)(given, said), given.get("offset", 0))
 
     async def numbered(self, name, near):
         """The ID of a task called "#3 Fix the gate", as Build lists it. Any other name stays as it is, for Build to look up or refuse."""
@@ -340,55 +326,9 @@ class Side:
         project = project or self.known(where, "project", near)
         return f"Project agent for {project}{device and f' on {device}'}" if project and device is not None else None
 
-    def agent_called_for(self, name):
-        """The name or ID of an agent, also when it went by the name of its project."""
-        return name if identity(name) else self.project_agent(name, by_project=True) or name
-
     def owner(self, name):
         """The project in "orchards agent", which is how a listener writes "Orchard's agent"."""
         return name if self.known(name, "project") else name.removesuffix("s")
-
-    def project_agent_in(self, words):
-        """The project's agent that a sentence is about, such as "What did Pear's agent say?"; None if it is about none or several."""
-        words, found = folded(words), set()
-        projects = (re.sub("^the ", "", folded(place["name"])) for place in self.places if place["kind"] == "project")
-        for project in sorted(projects, key=len, reverse=True):
-            name = rf"(?:the )?{re.escape(project)}"
-            phrase = re.compile(rf"\bagent (?:for|on|in|of|at|from) {name}\b|\b{name}(?:'?s)? (?:project )?agent\b")
-            found |= {self.project_agent(said[0] + self.device_after(words[said.end():]), by_project=False) for said in phrase.finditer(words)}
-            words = phrase.sub(" ", words)  # "The agent for Pear Tree" isn't about Pear.
-        return found.pop() if len(found) == 1 else None
-
-    def device_after(self, words):
-        """ " on laptop", if that is what comes next."""
-        devices = (folded(place["name"]) for place in self.places if place["kind"] == "device")
-        return next((f" on {device}" for device in devices if re.match(rf" (?:on|in|at) (?:the )?{re.escape(re.sub('^the ', '', device))}\b", words)), "")
-
-    def other_project(self, sentence, words):
-        """Does a sentence name a project that the user's words don't?"""
-        return any(place["kind"] == "project" and self.gives(place["name"], sentence) and not self.gives(place["name"], words) for place in self.places)
-
-    def split(self, name):
-        """The name of an agent, and the device in it if there is one."""
-        parts = WITH_PLACE.fullmatch(name)
-        device = parts and self.known(parts[2], "device")
-        return (parts[1], device) if device else (name, "")
-
-    @staticmethod
-    def gives(device, words): return bool(re.search(rf"\b{re.escape(re.sub('^the ', '', folded(device)))}\b", folded(words)))
-
-    def only_gives(self, device, words):
-        """Is it the one device that the words name?"""
-        return self.devices_in(words) == [device]
-
-    def devices_in(self, words): return [place["name"] for place in self.places if place["kind"] == "device" and self.gives(place["name"], words)]
-
-    def as_named(self, name, words, named, sure=True):
-        """The agent that a message is for, as the user's words name it, and a device in `name` that they don't give. `named`: they say who it is for. `sure`: and say it only once."""
-        agent, device = self.split(self.project_agent(name, by_project=True) or name)
-        meant, where = self.split(sure and self.project_agent_in(words) or "")
-        if meant == agent and where: return f"{agent} on {where}", ""
-        return (name, "") if not device or self.gives(device, words) or not named and meant != agent and folded(agent) not in folded(words) else (agent, device)
 
     def known(self, name, kind, near=False):
         """The name that Build has for a place."""
@@ -434,22 +374,13 @@ class Side:
         if "offset" in given:
             wanted["offset"] = given["offset"]
         where = self.where(place, within)
-        answer = await self.listed(called, {**wanted, **where})
+        answer = await self.use(called, {**wanted, **where})
         if answer.get("error") == "unknown_status" and str(status).lower().startswith("waiting"):  # on the user: a request
             answer = await self.use("list_requests", where)
         if words and not where and not answer.get("rows") and self.is_place(words, within):
             wanted.pop("query", None)
-            return await self.listed(called, {**wanted, **self.place(words, within)})
+            return await self.use(called, {**wanted, **self.place(words, within)})
         return kind == "task" and words and not answer.get("rows") and await self.agent_called(words) or answer
-
-    async def listed(self, called, wanted):
-        """What Build lists, with the pages after the first if the user wants all of it."""
-        answer = await self.use(called, wanted)
-        while self.whole and answer.get("next_offset") and len(answer["rows"]) < MOST_OF_ALL:
-            more = await self.use(called, {**wanted, "offset": answer["next_offset"]})
-            if not more.get("rows"): break
-            answer = {**answer, "rows": [*answer["rows"], *more["rows"]], "next_offset": more.get("next_offset"), "note": more.get("note", "")}
-        return {key: value for key, value in answer.items() if key != "next_offset" or value}
 
     async def agent_called(self, name):
         """What an agent with this name is doing, if there is one: "Has Relay fixer finished?" sounds like a question about a task."""
@@ -536,7 +467,7 @@ class Side:
         if not unknown(answer):
             return answer
         same = [choice for choice in answer.get("choices") or [] if letters(choice["name"]) == letters(given["agent"])]
-        meant = same[0]["id"] if len(same) == 1 else self.project_agent(given["agent"], by_project=self.project_alone)
+        meant = same[0]["id"] if len(same) == 1 else self.project_agent(given["agent"], by_project=True)
         return await self.use("send_instruction", {"agent": meant, "text": text}) if meant else answer
 
     async def create_task(self, given, said):

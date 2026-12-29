@@ -2,9 +2,9 @@
 
 Reads 16-bit sound at 24,000 samples a second from standard input, each piece after its length in four bytes. Writes a line of JSON
 whenever something changed: the words since the last end mark, whether an end mark came, and up to which moment of the sound it has
-listened, which it also says every so often without words. `n` counts the conversations: a length of 0 begins a new one, and what
-is left of the one before is dropped. With NAMES added to its length, a piece is a list of names to hear more readily, as JSON.
-Nothing is kept: sound and words are dropped once they are used.
+listened, which it also says every so often without words. Nemotron also says how sure it is of each word, from 0 to 1. `n` counts the
+conversations: a length of 0 begins a new one, and what is left of the one before is dropped. With NAMES added to its length, a piece
+is a list of names to hear more readily, as JSON. Nothing is kept: sound and words are dropped once they are used.
 """
 import ctypes, functools, gc, json, logging, os, queue, re, struct, sys, threading, time, warnings
 
@@ -24,7 +24,7 @@ class Parakeet:
     ALONE = READY = 1.5  # How much more readily it hears a word than it was trained to. At 0 it misses one in seven lone words such as "yeah".
     CONTEXT = None     # As it comes.
     THREADS = 1        # More would wait for each other while the computer is busy.
-    MARKS, FAVOURS = True, False
+    MARKS, FAVOURS, SCORES = True, False, False
 
     @staticmethod
     def read(text):
@@ -40,7 +40,7 @@ class Nemotron:
     READY = 0          # While somebody is speaking, more than this only adds words that nobody said.
     CONTEXT = [70, 1]  # Frames of .08 s before and after: like Parakeet, it takes steps of .16 s.
     THREADS = 3        # Two fall behind the user while the computer is busy. Four are hardly faster, and take a quarter more of the processor.
-    MARKS, FAVOURS = False, True
+    MARKS, FAVOURS, SCORES = False, True, True
     INSIDE = re.compile(r"(?<=[a-z])(?=[A-Z])|[^\w\s'.,]")  # "OpenTask"; hyphens.
     AROUND = re.compile(r"(?<!\d)[.,]|[.,](?!\d)|(?<=\d),")
 
@@ -118,9 +118,11 @@ def load(kind, folder):
     m = A.models.ASRModel.restore_from(f"{folder}/{kind.FILE}", map_location="cpu").eval()
     d = m.cfg.decoding
     with open_dict(d):
-        d.preserve_alignments = d.compute_timestamps = d.greedy.preserve_alignments = d.greedy.preserve_frame_confidence = False
-        d.confidence_cfg = dict(preserve_frame_confidence=False)
+        d.preserve_alignments = d.compute_timestamps = d.greedy.preserve_alignments = False
+        d.greedy.preserve_frame_confidence = kind.SCORES
+        d.confidence_cfg = dict(preserve_frame_confidence=kind.SCORES, preserve_token_confidence=kind.SCORES)
     m.change_decoding_strategy(d)
+    if kind.SCORES: score_pieces(m)
     if kind.CONTEXT: m.encoder.set_default_att_context_size(kind.CONTEXT)
     lighten(m.encoder)
     give_back()
@@ -141,6 +143,43 @@ def favour(model, names):
         d.greedy.boosting_tree.key_phrases_list = names
         d.greedy.boosting_tree_alpha = 1.0  # At 3 it hears names that nobody said.
     model.change_decoding_strategy(d, verbose=False)
+    score_pieces(model)
+
+
+def score_pieces(model):
+    """Gives NeMo a better score for a piece of a word: how likely it was among all pieces, however it is written, and with the names
+    favoured as they were when it was heard. NeMo's own one doubts "Task" because of "task", and every name that had to be favoured."""
+    import torch
+    computer = model.decoding.decoding.decoding_computer
+    pieces = [piece.lower() for piece in model.tokenizer.ids_to_tokens(list(range(model.tokenizer.vocab_size)))]
+    same = torch.tensor([pieces.index(piece) for piece in pieces])
+    signs = torch.tensor([not re.search(r"[\w▁]", piece) for piece in pieces])
+    favoured, advance = 0, computer.advance_fusion_models
+
+    def advanced(*a, **k):
+        nonlocal favoured
+        result = advance(*a, **k)
+        favoured = sum(result[0])
+        return result
+
+    def score(likely):
+        likely = likely[:, :-1] + favoured  # The last is "no word".
+        best = likely.argmax(-1, keepdim=True)
+        words = likely.masked_fill(signs, -torch.inf).softmax(-1)
+        return (words * (same == same[best])).sum(-1).masked_fill(signs[best[:, 0]], 1)
+
+    if computer.has_fusion_models(): computer.advance_fusion_models = advanced
+    computer._get_confidence_tensor = score
+
+
+def word_scores(kind, pieces, scores):
+    """One for each word that `read` makes of these pieces: that of all pieces of the word together."""
+    words = []
+    for piece, score in zip(pieces, scores):
+        if piece.startswith("▁") or not words: words.append(["", 1])
+        words[-1][0] += piece.lstrip("▁")
+        words[-1][1] *= score
+    return [round(score, 2) for text, score in words for _ in kind.read(text)[0].split()]
 
 
 def as_heard(names):
@@ -186,6 +225,12 @@ class Ears:
         self.hyp = self.pred = None
         names, self.names = self.names, None
         favour(self.m, names)
+
+    def scores(self):
+        """How sure it is of each of the words so far."""
+        if not (self.kind.SCORES and self.hyp): return []
+        heard, = self.hyp
+        return word_scores(self.kind, self.m.tokenizer.ids_to_tokens(heard.y_sequence.tolist()), map(float, heard.token_confidence))
 
     def get_ready(self): self.readiness.be(self.kind.ALONE if self.quiet >= PAUSE else self.kind.READY)
 
@@ -236,7 +281,7 @@ class Listening:
         self.taken, self.told, self.still, self.resting = 0, 0, REST, True  # Samples, samples, seconds.
         self.last, self.recent, self.shrink = "", [], None
         self.new_at = 0  # When the last word came.
-        self.since = 0   # Where there was last sound after a silence.
+        self.since = 0   # Where there was last sound after a silence, or a word before a long time without any.
 
     def take(self, x):
         import numpy as np
@@ -249,6 +294,10 @@ class Listening:
     def tell(self, **words):
         self.told = self.taken
         self.say(until=self.taken, **words)
+
+    def tell_words(self, words, **more):
+        if scores := self.ears.scores(): more["scores"] = scores
+        self.tell(words=words, since=self.since, **more)
 
     def wake(self, x):
         """All that is to be heard once there is sound again; None until then."""
@@ -266,7 +315,7 @@ class Listening:
         begun = time.monotonic()
         for words, ended in self.ears.hear(self.shrink.resample_chunk(x)):
             if words != self.last or ended:
-                self.tell(words=words, since=self.since, end=ended, took=round(time.monotonic() - begun, 3))
+                self.tell_words(words, end=ended, took=round(time.monotonic() - begun, 3))
                 self.new_at = self.taken
             self.last = "" if ended else words
         if self.still >= REST:
@@ -274,10 +323,11 @@ class Listening:
             self.resting = True
         elif self.last and not self.ears.kind.MARKS and self.taken - self.new_at >= REST * RATE_IN:  # It is never still where there is noise.
             self.end()
+            self.since = self.new_at  # A word is written well within REST, so the next one began after the last.
             self.ears.next_sentence()
 
     def end(self):
-        if self.last: self.tell(words=self.last, since=self.since, end=True)
+        if self.last: self.tell_words(self.last, end=True)
         self.last = ""
 
 

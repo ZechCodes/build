@@ -2,7 +2,11 @@
 import dataclasses, re
 
 from build_side import letters
-from tells import A_NOTE, LEAD, WHO, in_line
+
+WHO = r"(?!(?:me|us|for|about|if|whether|what|how)\b)(?:(?:the|my|an?) )?[\w#'-]+(?: [\w#'-]+)*?"
+# What people say before what they want.
+LEAD = r"(?:(?:and|so|now|then|okay|ok|well|yes|no|please|just|can you|could you|would you|will you|i want you to|i'd like you to|go ahead and) )*"
+A_NOTE = r"(?:a |an? new |another )?(?:message|note)"
 
 HESITATION = re.compile(r"(?: (?:um+|uh+|er+|erm))+$")
 # Something always follows these. "Plan A" is a name.
@@ -46,6 +50,11 @@ class Before:
         """The last word is written differently `now`."""
         words = self.words.split()
         return dataclasses.replace(self, words=" ".join([*words[:-1], now])) if words[-1:] == [last] != [now] else self
+
+
+def in_line(words):
+    """The words without the marks between them."""
+    return " ".join(re.findall(r"[\w#'-]+", words.replace("’", "'")))
 
 
 def begins_anew(before, words):

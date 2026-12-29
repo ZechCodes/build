@@ -24,7 +24,7 @@ from aiohttp import WSCloseCode, web
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))   # `python -I` leaves it out.
 from dory_helpers import Server  # noqa: E402
-from dory_mode import DoryMode  # noqa: E402
+from plain_mode import PlainMode  # noqa: E402
 from kit_helpers import Helpers  # noqa: E402
 from notes import CappedLog  # noqa: E402
 from talk import LARGEST, hand_over, sender, until_one_leaves  # noqa: E402
@@ -148,7 +148,7 @@ class Service:
         return down
 
     async def converse(self, note, down):
-        mode = DoryMode(sender(down), None, note, self.helpers)
+        mode = PlainMode(sender(down), None, note, self.helpers)
         try: return await until_one_leaves({"app": hand_over(down, mode.from_app), "model": mode.run(), "chat": self.chat_gone.wait()}, note)
         finally: await mode.close()
 

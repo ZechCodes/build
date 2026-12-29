@@ -98,7 +98,7 @@ def runs(place):
     now = running.state(place)
     if not now: raise Trouble(f"The service doesn't run. Start it with: systemctl --user start {place.unit_name}", WRONG)
     if now["waits_for"]: raise Trouble(f"The service isn't ready: {running.STILL[now['waits_for']]}.", WRONG)
-    if versions.settings(version)["profile"] and not now["own_profile"]: raise Trouble("Your own prompt can't be used, so the last good one is, or Standard.", PROFILE)
+    if versions.settings(version)["profile"] and not now["own_profile"]: raise Trouble("Your own prompt can't be used, so the last good one is, or the one that comes with the service.", PROFILE)
     return "somebody is talking with it" if now["talking"] else None
 
 

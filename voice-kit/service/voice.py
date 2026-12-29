@@ -14,12 +14,10 @@ FAR = 1.0  # The same for our own echo. In a list of ten seconds the guess was u
 
 
 class Saying:
-    def __init__(self, text, sound, message=None, gate=None, first=None, hold=None):
-        self.text, self.sound, self.message, self.gate, self.first, self.hold = text, sound, message, gate, first, hold
+    def __init__(self, text, sound, message=None, gate=None, first=None):
+        self.text, self.sound, self.message, self.gate, self.first = text, sound, message, gate, first
         self.turn, self.at, self.whole = None, 0, False
-        self.request = None   # What the user asked that this belongs to.
         self.out = None       # What was played of it before it was cut off.
-        self.dropped = False  # It is out of date, and had no sound yet.
 
     def heard(self, turn, samples, pace=PACE):
         """The words of this sentence that were heard when `samples` of `turn` were."""
@@ -49,15 +47,11 @@ class Voice:
 
     def maybe_said(self):
         """What an echo may have of what was said. A sentence that was cut off ends in "…", so the next one is known to begin there."""
-        return self.said(within=FAR, pace=QUICK, cut="…")
-
-    def said(self, last=False, within=SOON, pace=PACE, cut=""):
-        """What has been said lately, up to the words that are being played. `last`: only for the last request that got a reply."""
-        turn, played = self.line.turn, self.so_far(within)
+        turn, played = self.line.turn, self.so_far(FAR)
         def words(saying):
-            if saying.out is not None and not last: return saying.out and saying.out + cut
-            return saying.heard(turn, played, pace) if turn else saying.text
-        return " ".join(words(saying) for saying in self.lately if not last or saying.request is self.lately[-1].request)
+            if saying.out is not None: return saying.out and f"{saying.out}…"
+            return saying.heard(turn, played, QUICK) if turn else saying.text
+        return " ".join(map(words, self.lately))
 
     def so_far(self, within=SOON):
         """How many samples of this turn have been played, or will be `within` so many seconds."""
@@ -66,18 +60,12 @@ class Voice:
     @property
     def to_say(self): return any(saying.text for saying in (self.now, *self.waiting) if saying)
 
-    def say(self, text, message=None, gate=None, first=None, hold=None):
-        """`gate()` is waited for before the sentence begins, and `hold()` once more when its first sound is there and would go out.
-        `first(at)` is called when that goes out, to be heard at `at`."""
-        saying = Saying(text, self.speak(text), message, gate, first, hold)
+    def say(self, text, message=None, gate=None, first=None):
+        """`gate()` is waited for before the sentence begins. `first(at)` is called when its first sound goes out, to be heard at `at`."""
+        saying = Saying(text, self.speak(text), message, gate, first)
         self.waiting.append(saying)
         self.news.set()
         return saying
-
-    def drop(self, saying):
-        """It isn't said after all, unless it has begun. Returns whether that was in time."""
-        saying.dropped = saying not in self.lately
-        return saying.dropped
 
     def chime(self, sound):
         """Before anything that is still to be said."""
@@ -98,8 +86,6 @@ class Voice:
     async def play(self, saying):
         if saying.gate and not self.line.turn: await saying.gate()
         async for piece, waited in waits(whole(self.reserve.filled(saying.sound, self.line.left) if saying.text else saying.sound)):
-            if saying.hold and saying not in self.lately: await saying.hold()
-            if saying.dropped: return saying.sound.stop()
             if saying.text and not self.line.turn: await self.line.play(bytes(LEAD * BLOCK * 2))
             self.chiming = not saying.text and (self.chiming or not self.line.turn)
             begins = saying.text and saying not in self.lately

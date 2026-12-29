@@ -6,7 +6,7 @@ from aiohttp import web
 
 from dory_helpers import ASIDE, MAIN, Helpers, Server
 from dory_memory import Memory
-from prompts import STANDARD
+from prompts import PLAIN
 
 
 async def template(request): return web.json_response({"prompt": "\n".join(m["content"] for m in (await request.json())["messages"])})
@@ -46,8 +46,8 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
     async def test_dory_has_read_its_rules_in_both_places_before_the_mode_is_ready(self):
         helpers, asked = await self.start()
         self.assertEqual([(one["id_slot"], one["max_tokens"]) for one in asked], [(MAIN, 1), (ASIDE, 1)])
-        for one in asked: self.assertEqual(one["messages"], [{"role": "system", "content": STANDARD.rules}])
-        self.assertEqual(await helpers.profile(), STANDARD)
+        for one in asked: self.assertEqual(one["messages"], [{"role": "system", "content": PLAIN.rules}])
+        self.assertEqual(await helpers.profile(), PLAIN)
 
     async def test_it_has_also_read_the_devices_it_remembers_just_as_the_first_conversation_will_send_them(self):
         with tempfile.TemporaryDirectory() as state:
@@ -55,8 +55,8 @@ class StartTest(unittest.IsolatedAsyncioTestCase):
             await helpers.remember("The user has 1 device: Attic.")
             _, asked = await self.start(state=Path(state))
             memory = Memory()
-            memory.begin(STANDARD, "The user has 1 device: Attic.")
-            rules = [{"role": "system", "content": STANDARD.rules}]
+            memory.begin(PLAIN, "The user has 1 device: Attic.")
+            rules = [{"role": "system", "content": PLAIN.rules}]
             self.assertEqual([one["messages"] for one in asked[:2]], [rules] * 2)  # The mode is ready as soon as it was before.
             await self.until(lambda: len(asked) == 4)
             self.assertEqual([(one["id_slot"], one["messages"]) for one in asked[2:]], [(MAIN, memory.to_warm_up()), (ASIDE, memory.to_warm_up())])

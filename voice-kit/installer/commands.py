@@ -68,7 +68,7 @@ def install(place, o):
     if begun: start_over(place)
     checks.memory(None)
     try:
-        place.remember(config=str(config), bridge=str(bridge), root=os.path.abspath(place.given))
+        place.remember(config=str(config), bridge=str(bridge))
         version = make_version(place, wanted)
         # The packages took a while.
         registration.check_put(place, version)
@@ -204,12 +204,12 @@ def check_only_ours(place):
 
 def clear(place):
     """Takes away everything that was installed, however far it got. What stays because it isn't ours: files and folders."""
-    left, root = [], (place.about or {}).get("root", place.given)   # As it was named then: a link of the user's stays, with its folder.
+    left = []
     if place.about:
         running.drop(place)
         if not registration.remove(place): left.append(registration.file(place))
     if not place.erase(): left.append(place.folder)
-    drop_if_empty(Path(root), running.at_login(place).parent)
+    drop_if_empty(place.usual, running.at_login(place).parent)   # A folder that the user named with --folder stays, even an empty one.
     return left
 
 

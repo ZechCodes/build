@@ -309,7 +309,7 @@ class InAnotherFolder(OneComputer):
         self.assertNotIn("cut off", self.works("doctor", "desk"))
         self.fails("installed already", "install", "desk")
         self.works("remove", "desk")
-        self.assertFalse(self.other.exists())
+        self.assertEqual(list(self.other.iterdir()), [])   # The user named it, so it stays.
         self.assertFalse((self.base / "data").exists())
 
     def test_what_isnt_there_is_said_with_the_option_that_may_be_missing(self):

@@ -3,7 +3,7 @@ import os, stat
 from pathlib import Path
 
 import dory_calls
-from prompts import CONTEXT, STANDARD
+from prompts import CONTEXT, PLAIN
 
 from .http import Refused, ask
 from .trouble import CHAT, Trouble
@@ -58,7 +58,7 @@ def check_places(where):
 
 def check_calls(where):
     """A made-up request, in the way that the service asks: does it call a tool, and does it answer from the result?"""
-    said = [{"role": "system", "content": STANDARD.rules}, *STANDARD.shown, {"role": "user", "content": QUESTION}]
+    said = [{"role": "system", "content": PLAIN.rules}, *PLAIN.shown, {"role": "user", "content": QUESTION}]
     try:
         call = write(where, said)
         if not is_search(call): raise Trouble("The chat server's model doesn't call tools as Dory does. This version of the service needs Dory.", CHAT)

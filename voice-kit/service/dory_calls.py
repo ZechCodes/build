@@ -29,6 +29,7 @@ FORMS = {
     "answer": Form("answer_request", ("name", "answer"), also(name="request")),
     "approve": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "approve"}),
     "reject": Form("submit_verdict", ("task",), also(task="name title"), {"verdict": "reject"}),
+    "set_status": Form("set_status", ("task", "status"), also(task="name title", status="to")),
     "say": Form("say", ("text",)),
 }
 BEGINS = re.compile(rf"({'|'.join(FORMS)})\(")
@@ -65,13 +66,6 @@ def arguments(form, line):
     return given
 
 
-def names_given(line):
-    """The names of the arguments in a call, without what they say; None if it isn't even a call."""
-    try: call = ast.parse(line.strip(), mode="eval").body
-    except (SyntaxError, ValueError): return None
-    return [one.arg for one in getattr(call, "keywords", ())]
-
-
 def value(written):
     """Dory sometimes leaves out the quotes of a single word."""
     return written.id if isinstance(written, ast.Name) else ast.literal_eval(written)
@@ -105,8 +99,6 @@ class Pieces:
     def is_sentence(self):
         """Is this the beginning of something to be said?"""
         return len(self.rest.split()) > 1 and not BEGINS.match(self.rest.lstrip()) and not raw_text.waits(self.rest.lstrip())
-
-    def is_call(self): return bool(BEGINS.match(self.rest.lstrip()))
 
     def next(self):
         self.rest = self.rest.lstrip()

@@ -1,7 +1,7 @@
 """What Dory is told, from a JSON file: a profile. It has the rules, the tools' descriptions, a conversation that shows how it is done, and
 the notes that Dory is given while it works. The program decides when a note is given, what a tool can do, and what is allowed.
 
-    {"format": 1, "name": "Standard", "about": "...",
+    {"format": 1, "name": "Plain", "about": "...",
      "prompt": [{"id": "how-to-talk", "title": "How to talk", "text": "..."}],      joined in order; the tools follow the text of "tools"
      "tools": [{"name": "open", "arguments": "name, kind", "description": "..."}],
      "examples": [{"user": "...", "agent": "..."}],
@@ -11,28 +11,21 @@ import hashlib, itertools, json, re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from dory_calls import BEGINS, parse
-from dory_words import NO_NAME, folded
-
 HERE = Path(__file__).resolve().parent
 FORMAT = 1
 MOST_BYTES = 1 << 16
-MOST_TOKENS = 4_000       # Of everything in a profile. Standard has 2,352.
+MOST_TOKENS = 4_000       # Of everything in a profile.
 CONTEXT, SPARE = 8_192, 1_000  # Tokens that Dory can hold in each of its places, and what the user's devices and Dory's answer may take of them.
 CHARACTERS = 3.7          # To a token, in what is found in Build. Plain English has more.
 MOST_ROOM = 16_000        # Characters of a conversation before the oldest part is forgotten.
 TOOLS = {"search": "kind, status, place, words, offset", "read": "name, what", "open": "name, kind", "send": "agent, message", "create": "task, project",
-         "answer": "request, answer", "approve": "task", "reject": "task", "say": "text"}
+         "answer": "request, answer", "approve": "task", "reject": "task", "set_status": "task, status", "say": "text"}
 # The notes, each with the word that it can't do without.
-NOTES = {"working": None, "working-approval": None, "promised": None, "unsent": None, "claimed": None, "unopened": None, "gave-up": None, "asked-for-id": None,
-         "update": "update", "interrupted": "last", "unheard": None, "while-working": "aside", "started": "called", "moved-on": None}
+NOTES = {"working": None, "working-approval": None, "update": "update", "interrupted": "last", "unheard": None, "while-working": "aside", "started": "called", "moved-on": None}
 ADDED = {"working-approval", "moved-on"}   # These follow another text, and may be empty.
 NO_TEXT = re.compile("[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 MARKS = re.compile(r"<\|[^|\s]*\|>|</?(?:think|tool_call|tool_response)>")   # Dory would take them for the end of a message.
 ONE_LINE = ("id", "title", "name")
-NAMING = ("name", "agent", "place", "project", "task")   # The arguments that can hold a name.
-CAPITALS = re.compile(r"[a-z,;] ([A-Z][\w'’]*(?: [A-Z][\w'’]*)*)")
-OURS = re.compile(r"I(?:['’]\w+)?|Build")
 
 
 class Broken(ValueError):
@@ -47,7 +40,6 @@ class Profile:
     tools: dict
     shown: list       # The conversation in which Dory sees how calls are written. Nothing in it is about the user.
     notes: dict
-    pretend: tuple    # Names that are only in what Dory is shown.
     tokens: int | None = None
 
     def note(self, id, **words):
@@ -56,11 +48,6 @@ class Profile:
         return f"[{re.sub(r'{(\w+)}', lambda m: str(words.get(m[1], m[0])), self.notes[id])}]"
 
     def added(self, id): return f" {self.notes[id]}" if self.notes[id] else ""
-
-    def is_pretend(self, text, known=""):
-        """Does it name something from the examples that isn't among what is known in this conversation?"""
-        text, known = (f" {' '.join(folded(re.sub(r"['’]s\b", '', words)))} " for words in (text, known))
-        return any(f" {name} " in text and f" {name} " not in known for name in self.pretend)
 
     def counted(self, tokens):
         """With how many tokens it has; None if Dory couldn't count them."""
@@ -78,8 +65,8 @@ class Profile:
 
 
 def read(id, data):
-    """A profile from its file. What it lacks of the tools and notes is taken from Standard."""
-    return _read(id, data, STANDARD.tools, STANDARD.notes)
+    """A profile from its file. What it lacks of the tools and notes is taken from the one that comes with the program."""
+    return _read(id, data, PLAIN.tools, PLAIN.notes)
 
 
 def _read(id, data, tools, notes):
@@ -93,7 +80,7 @@ def _read(id, data, tools, notes):
     check_examples(examples)
     check_notes(notes)
     shown = [{"role": role, "content": one[who]} for one in examples for role, who in (("user", "user"), ("assistant", "agent"))]
-    return Profile(id, hashlib.sha256(data).hexdigest(), rules(prompt, tools), tools, shown, notes, names(prompt, examples))
+    return Profile(id, hashlib.sha256(data).hexdigest(), rules(prompt, tools), tools, shown, notes)
 
 
 def as_json(data, what):
@@ -151,26 +138,9 @@ def rules(prompt, tools):
 
 
 def tool_lines(tools):
-    """What each tool is for. Neighbours of which the same is said share a line."""
-    for about, same in itertools.groupby(TOOLS, tools.get):
+    """What each tool is for. Neighbours of which the same is said share a line. A tool that a profile doesn't have isn't mentioned."""
+    for about, same in itertools.groupby([name for name in TOOLS if name in tools], tools.get):
         yield f"- {' and '.join(f'{name}({TOOLS[name]})' for name in same)}{about and f': {about}'}"
 
 
-def names(prompt, examples):
-    """The names in the examples and in the calls that the rules show. Dory sometimes says one of them, as if it were the user's."""
-    found = [name for text in (*(one["text"] for one in prompt), *(one["agent"] for one in examples)) for name in named_in_calls(text)]
-    found += [name for one in examples for text in one.values() for name in CAPITALS.findall(text) if not OURS.fullmatch(name)]
-    found = {" ".join(folded(name)) for name in found} - {""}
-    return tuple(sorted(name for name in found if not any(f" {name} " in f" {longer} " for longer in found - {name})))   # "Mill" alone is a word.
-
-
-def named_in_calls(text):
-    for begins in BEGINS.finditer(text):
-        call = text[begins.start():].split("\n")[0]
-        _, tool, arguments = parse(call[:call.rfind(")") + 1] or call)
-        for key, value in (arguments or {}).items():
-            if key not in NAMING or not isinstance(value, str) or value.startswith("#") or (tool, key) == ("create_task", "task"): continue
-            yield from (part for part in re.sub(r"^Project agent for ", "", value).split(" on ") if not NO_NAME.search(part))
-
-
-STANDARD = _read("standard", (HERE / "profiles/standard.json").read_bytes(), {}, {})
+PLAIN = _read("plain", (HERE / "profiles/plain.json").read_bytes(), {}, {})

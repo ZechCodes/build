@@ -52,42 +52,4 @@ class LagTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "keep up"): self.at(10.1, 3)
 
 
-class Arrives(unittest.TestCase):
-    def setUp(self):
-        self.arrival, self.now = lag.Arrival(), 100
-        clock = mock.patch.object(lag.time, "monotonic", lambda: self.now)
-        clock.start()
-        self.addCleanup(clock.stop)
-
-    def come(self, *frames):
-        """Each after so many seconds, with so many seconds of sound."""
-        for after, seconds in frames:
-            self.now += after
-            self.arrival.came(seconds)
-        return round(self.arrival.late(self.arrival.lead), 2)
-
-    def test_what_comes_as_it_is_spoken_is_not_late(self): self.assertEqual(self.come(*[(.04, .04)] * 50), 0)
-
-    def test_what_has_not_come_yet_was_on_its_way(self):
-        self.come(*[(.04, .04)] * 50)
-        self.now += .4
-        self.assertAlmostEqual(self.arrival.late(self.arrival.lead), .4)
-
-    def test_what_stays_late_is_late(self): self.assertEqual(self.come(*[(.04, .04)] * 50, (.34, .04), *[(.04, .04)] * 500), .3)
-
-    def test_that_all_was_late_shows_when_some_comes_sooner(self):
-        self.come(*[(.04, .04)] * 50)
-        lead = self.arrival.lead
-        self.assertEqual(self.come(*[(0, .04)] * 10), 0)
-        self.assertAlmostEqual(self.arrival.late(lead), .4)
-
-    def test_a_long_gap_had_no_sound(self): self.assertEqual(self.come(*[(.04, .04)] * 50, (1.6, .04)), 0)
-    def test_nor_did_a_lasting_one_after_a_while(self): self.assertEqual(self.come((.04, .04), (.34, .04), *[(.04, .04)] * 1510), 0)
-
-    def test_nor_did_a_mute(self):
-        self.come(*[(.04, .04)] * 50)
-        self.arrival.begin_again()
-        self.assertEqual(self.come((.5, .04)), 0)
-
-
 if __name__ == "__main__": unittest.main()

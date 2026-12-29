@@ -2,7 +2,31 @@
 import re
 
 import shared  # noqa: F401 (says where the kit is)
-from wording import ASKS, DOING, DONE, FILLER, MISHEARD, PROMISED, TAKEN_BACK, figures, tidy  # noqa: F401 (the Needle mode takes them from here)
+from wording import DONE, figures  # noqa: F401 (the Needle mode takes them from here)
+
+ASKS = re.compile(r"^(what|which|who|where|when|why|how|is|are|does|do(?! not)|did|has|can|any|have (?:i|we|you|they|the|all|any\w*|those|these|there|my|our))\b", re.I)   # "Have Mira run the tests" is a request.
+
+
+def tidy(text, names=()):
+    """Figures, the capitals of known names that were heard exactly, a capital in front and an end mark. Nothing is guessed."""
+    t = figures(text.strip())
+    if not t: return t
+    for n in sorted(names, key=len, reverse=True):
+        p = r"\W+".join(map(re.escape, re.findall(r"[\w']+", n)))
+        if p: t = re.sub(rf"\b{p}\b", lambda _: n, t, flags=re.I)
+    t = t[0].upper() + t[1:]
+    return t if t[-1] in ".?!" else t + ("?" if ASKS.match(t) and len(t.split()) < 15 else ".")
+
+
+FILLER = re.compile(r"\b(um|uh|er|erm)\b,?\s*", re.I)
+# Parakeet often hears "test 212" and "which tests are in review".
+MISHEARD = re.compile(r"\btest(?:()(?= \d)|(s)(?= (?:are |is )?(?:in (?:review|progress|the backlog)|waiting|done)\b))", re.I)
+# EdgeIn said it would look something up.
+DOING = "opening|sending|telling|asking|creating|filing|adding|getting|finding|fetching|searching|approving|rejecting|answering|pulling up|checking|looking (?:for|into|up|that up|it up)"
+PROMISED = re.compile(rf"(?:^|[.!?] )(?:{DOING})\b|^on it\b|\b(?:let me(?! know)|i'll|i will|i'm going to|(?:one|just a) (?:moment|minute|second|sec)|hang on|hold on|"
+                      rf"i(?:'m| am) (?:{DOING}|looking))\b", re.I)   # Not "You're looking at the chart" or "Mira is working on it": those are answers.
+# The user takes it back.
+TAKEN_BACK = re.compile(r"(\bnever ?mind|\bforget (it|that|about (it|that))|\bscratch that|\bcancel (it|that)|\b(don't|do not) (send|do|file|open|create) (it|that)|\b(no|wait|actually)\W+(don't|do not)|\bno wait|\bactually no|\bhold on|^(okay |ok |please )?stop( it| that)?)( please| thanks| thank you)?\W*$", re.I)
 
 KINDS = ["device", "environment", "project", "workspace", "agent", "task", "request"]
 STATUSES = ["working", "idle", "backlog", "in progress", "in review", "done"]

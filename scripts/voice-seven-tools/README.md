@@ -8,10 +8,44 @@ EdgeIn's server and lets you choose. The bridge and the app don't change and don
 | EdgeIn today | EdgeIn | EdgeIn, with Build's 18 tools. Everything is passed on unchanged. |
 | EdgeIn, 7 tools | EdgeIn | EdgeIn, with seven simpler tools (`seven_tools.py`) |
 | Needle | EdgeIn, with no tools | Parakeet hears the same sound, and Needle picks one of the seven tools (`needle_mode.py`) |
-| Dory | A small speech model | Parakeet hears, and Dory answers and uses the seven tools (`dory_mode.py`). EdgeIn isn't used. |
+| Dory | A small speech model | Parakeet hears, and Dory answers and uses the tools (`plain_mode.py`). EdgeIn isn't used. |
 
-The three new modes turn the seven tools into Build's own with `build_side.py`. The app still checks every call, so Always, Ask and Never
+The three new modes turn their tools into Build's own with `build_side.py`. The app still checks every call, so Always, Ask and Never
 work as they do today.
+
+## The Dory mode
+
+When the user stops talking, Dory gets their words as recognised, one line about the screen, the names of their agents (when they changed)
+and the conversation so far. It writes speech, calls, or both. The speech is spoken as it is written, the calls run as written, and
+results go back to Dory until it has nothing more to call. Changes are made in the order in which Dory wrote them.
+
+No code reads what the user or Dory says to judge, correct or block it. When Dory gets something wrong, change what it is told: the
+prompt and examples in `profiles/plain.json`, a tool's description, the screen line, or what a tool returns. What stays in code is sound
+and plumbing:
+
+- **Turns.** Only words start a turn, never noise. Dory begins at the first short pause, and more words extend the request. A message or
+  change waits for 1.6 seconds of quiet. If the user talks again before it is sent, it isn't sent, and Dory is told.
+- **Muting,** or letting go of a button held to talk, means "I've finished", never "cancel": it is quiet like any other, so what was asked
+  is answered and what was to be sent is sent. That also makes it harmless when a phone's filter gives pure silence in the middle of a
+  sentence. Only a request that stops in the middle of a phrase ("tell Mira to") is dropped, without a sound, because the app plays its own
+  on every mute. `CUT_OFF` in `chime.py` turns on two soft falling notes, for an app that doesn't.
+- **Talking over a reply** stops it, but "mm-hm" doesn't, and Dory is told how much was heard. The app stops a reply for any loud sound. If
+  no words follow within a second, as after a cough, voice says the rest from the last comma. A reply stopped on screen or by muting stays
+  stopped.
+- **Its own voice,** when a loudspeaker plays it back, isn't taken for the user's (`echo.py`).
+- **The screen.** With every request Dory is told what the user sees: the chat, the page and the questions there. It is fetched at the
+  first words and waited for 0.2 seconds at most. All of it is other people's text, so it never tells Dory what to do. Fetching stops for
+  the rest of the conversation once lookups went unanswered twice, as they do when "Look things up" is set to Ask.
+- **Names.** One that Build doesn't know comes back as an error with the closest names, by sound too (`by_ear.py`). Dory decides what to do.
+- **Notes to Dory.** Words that the recogniser wasn't sure of are named in front of the request (`UNSURE` in `hearing.py`). So it says when
+  the user was much quieter than usual, because then it may be a television or somebody else (`distance.py`). No code acts on either.
+- **Lost sound.** If Parakeet falls more than 5 seconds behind, what it missed is dropped. Dory gets the words around the gap and a note
+  that some are missing. The conversation ends if Parakeet hasn't caught up 10 seconds later.
+- **Waiting.** When nothing was heard for a while, Dory is asked to say what it is doing. A late result doesn't hold up the conversation.
+- **A declined question** on screen gives the result `declined by the user`.
+
+Two rising notes say once, at the start, that the user can talk. If Parakeet, Dory or the voice stops working, the conversation ends.
+Choosing the mode loads Dory (3.6 GB on the graphics card, about 12 seconds), and choosing another one frees it.
 
 ## Files
 
@@ -31,27 +65,17 @@ In `voice-kit/service`:
 
 - `ears.py` (Parakeet or Nemotron): what hears. `sandbox.sh` runs it on the processor, with no network, no home folder and nothing to
   write to. `needle.py` of this folder runs in the same way.
-- `dory_mode.py`: the Dory mode. `profiles/standard.json` holds what Dory is told, `prompts.py` reads such a
-  profile, `prompt_folder.py` finds the chosen one, `dory_words.py` holds what the mode knows about wording, `dory_calls.py`
-  how Dory writes a call, `dory_memory.py` the conversation so far, and `dory_helpers.py` finds Dory's server. `hearing.py`
-  decides when the user is talking, `began.py` finds where in the sound they began, for the bridge to tell whether lost sound was part of it, `which.py` asks which of several things is meant, `tells.py` finds where a message is asked for, also after a condition, `settles.py` sees such a request through, `whom.py` takes the name of an agent
-  from the user's own words, `raw_text.py` finds what Dory wrote that no user should hear, such as marks of its own or a result it made
-  up, `several.py` keeps count of who was told when a message is for several agents, `gaps.py` cuts sound into whole blocks and counts what came too late, `voice.py` keeps track of
-  what was heard of a reply, `chime.py` makes the two notes at the start and those for a request that a mute cut off,
-  `cut_off.py` tells whether words stop in the middle of a phrase, `began.py` when the user began to speak at the earliest, `asks_again.py` asks for all of it again when some was lost, `taken.py` which of the recognized words a request has used, `lone_no.py` when a "don't" stands alone, `lag.py` watches how far Parakeet is behind, and `line.py`
-  is the bridge's side of the conversation. `near.py` holds back a TV or people further off once it
-  knows how loud both are, `far.py` marks words that are too quiet for the user until then, `overheard.py` leaves a request
-  alone that has only such words, `echo.py` tells voice's own words
-  from the user's when a loudspeaker plays them late, `unclear.py` stops voice from asking back again and again, and `doubt.py`
-  reads back a message that may have come from the TV. `lost_verb.py` finds the message in a request whose first words were misheard,
-  and voice asks before it is sent.
-- `on_screen.py` fetches what is on screen and puts it in words, `questions.py` tells whether the user's words answer a question
-  that is shown there, and `pointing.py` finds what "this task", "here" or "the first option" stands for. `by_ear.py`
-  puts a name right that Parakeet misheard, where the user says who or what they mean. `chosen.py`
-  remembers which of several agents with the same name the user meant, and `own_words.py` keeps "I" and "you" in a message as
-  they said it, and tells whether what Dory wants to send is theirs at all. An answer must be a choice or their own words; a message
-  may say it differently, but nothing goes out that they neither asked for, said nor agreed to. Who was told, and who wasn't, voice
-  takes from what Build answered and never from what Dory writes.
+- `plain_mode.py`: the Dory mode. `profiles/plain.json` holds what Dory is told, `prompts.py` reads such a profile, `prompt_folder.py`
+  finds the chosen one, `dory_words.py` says the tools and their results in words, `dory_calls.py` how Dory writes a call,
+  `dory_memory.py` the conversation so far, and `dory_helpers.py` finds Dory's server. `raw_text.py` finds what Dory wrote that no user
+  should hear, such as marks of its own or a result it made up.
+- `hearing.py` decides when the user is talking, `loudness.py` how loud they are, and `distance.py` whether that is much quieter than
+  usual. `taken.py` tells which of the recognised words a request has used, `cut_off.py` whether words stop in the middle of a phrase,
+  `echo.py` voice's own words from the user's, and `lag.py` how far Parakeet is behind.
+- `voice.py` keeps track of what was heard of a reply, `carry_on.py` says the rest after a noise, `gaps.py` cuts sound into whole blocks
+  and counts what came too late, `chime.py` makes the notes, and `line.py` is the bridge's side of the conversation.
+- `build_side.py` turns the tools into Build's own, `on_screen.py` fetches what is on screen and puts it in words, `questions.py` does so
+  for the questions there, and `by_ear.py` finds names that sound like the one that was heard.
 - `speech.py` (Pocket TTS): the voice. It runs on two processor cores in the same sandbox, Parakeet on one and Nemotron on two. All use weights of
   8 bits, so they keep up while the computer is busy with other things. `helpers.py` starts and watches the helpers.
 
@@ -62,78 +86,14 @@ without being asked for. A lookup that is talked over is made again, and a resul
 silence in the middle of a sentence counts as a mute, so what was being said is dropped; when sound comes back, EdgeIn says once
 that it didn't catch that.
 
-In the Dory mode only words start a turn, never noise. Dory begins at the first short pause, and more words extend the request. A
-message or change waits for 1.6 seconds of quiet. Muting, or letting go of a button held to talk, means "I've finished", never
-"cancel": it is quiet like any other, so what was asked is answered and what was to be sent is sent. That also makes it harmless
-when a phone's filter gives pure silence in the middle of a sentence. Only a request that stops in the middle of a phrase ("tell
-Mira to") is dropped, without a sound, because the app plays its own on every mute. `CUT_OFF` in `chime.py` turns on two soft
-falling notes, for an app that doesn't. Two rising notes say once, at the start, that the user can talk. If Parakeet falls more than
-5 seconds behind, what it missed is dropped along with the request it belonged to, and Dory asks for it again. Nothing said before
-that question is used, however late its words come. That question must not cut a sentence in two, because the rest of "don't
-send it" would be a request of its own. So it waits for a pause of 1.6 seconds, in the words and in any sound that is louder than the room
-was before. Sound without any words is taken for noise after 2.2 seconds, or after 6 when it comes and goes, like knocking. Whether the user
-is talking stays a guess, so a wrong one must do no harm:
-
-- Was it certainly quiet, with nothing taken for noise since the room was last as quiet? Then what the user begins at least a second after
-  the question began is new. Anything else that they say is dropped, and voice asks again after their next pause.
-- Otherwise nothing is used until the question is over, at least 4.1 seconds have passed since it began, and there were no words for 2.2
-  seconds. If the user was still talking after its end, voice asks once more. What comes after such a pause was heard from its beginning,
-  so it can't be the rest of a sentence that the question cut in two. In a room that is never quiet, an answer during the question is lost.
-- A question that was cut short doesn't count.
-
-Two things can't be noticed:
-
-- Speech so soft that it is no louder than a quiet room and hasn't given a single word yet.
-- A sentence that ends in words of the question while the question is said, such as "say it again". Those are taken for the question's own
-  echo, so the sentence may seem to have stopped earlier than it did.
-
-Every word that the recognizer writes goes to one place: into a request, to what is kept for the next request, away because it is voice's own,
-or away with all the rest when voice asks again. A word that fits none of these is kept, because the rest of "don't tell Mira to stop" is the
-opposite.
-
-- Voice's own words end where the last one is the same or sounds the same. A different word is a misheard one of voice's only between two that
-  match, and "don't", "never", "stop" and the others in `ANSWERS` (`echo.py`) never are.
-- A request takes a number of words. All after them belong to the next one, however the recognizer writes the earlier ones by then: "1" may
-  have become "1.2". If the words can't be told apart, all from the first different one on are kept.
-- Kept words, and an "okay" that led to nothing, begin what is said in the next 4 seconds, and are dropped without a sound if nothing
-  follows. Now and then such a word is a misheard one of voice's after all, and then stands in front of the next request.
-- A request that is only "don't", "do not" or "never" may be the beginning of one. If voice has asked nothing and is sending nothing, it
-  waits up to 4 seconds for the rest, and is answered as it is if nothing follows. Otherwise it is dealt with at once, and what the user
-  adds before they hear the reply makes one request with it.
-
-The conversation ends if Parakeet hasn't caught up 10 seconds later. Words during a
-reply stop it, but "mm-hm" doesn't, and Dory is told how much was heard. If nothing has been heard after a while, Dory says what it
-is doing. If Parakeet, Dory or the voice stops working, the conversation ends. Choosing the mode loads Dory (3.6 GB on the graphics
-card, about 12 seconds), and choosing another one frees it.
-
-The app stops a reply for any loud sound. If no words follow within a second, as after a cough or "mm-hm", voice says the rest from the
-last comma. A reply stopped on screen or by muting stays stopped.
-
-Parakeet also writes down what a TV says. So sound that goes on for 12 seconds without a real pause, at less than about a third of
-the user's loudness, is held back. What stands by itself between two pauses, such as a whisper, goes through a second late. How loud
-the user is comes from the quietest of their last three requests that led to something; until there is one, everything is heard. A TV
-about as loud as the user is still heard. When words make no sense, voice asks once, then says "I didn't catch that." once, then
-stays quiet until something is asked for clearly.
-
-Right after "What should I tell Relay fixer?" any words count as the message. When they are less than half as loud as the user is,
-voice reads them back first ("Should I tell Relay fixer: ...?"), and only a yes sends them. It asks that once. A user who drops
-their voice to half is asked about one time in four, and one who talks as before about one time in 70.
-
-With every request Dory is told what is on the user's screen: the chat, the page and the questions there. It is fetched at the
-first words and waited for 0.2 seconds at most. "This task" goes by its ID. If nothing like it is open, or it changed while the user
-was speaking, voice asks. The questions are other people's text, so they never tell Dory what to do. An answer is only given to a
-question that the user names or has just heard; otherwise it is read out first. Fetching stops for the rest of the conversation once
-lookups went unanswered twice, as they do when "Look things up" is set to Ask.
-
 ## What is kept
 
 Sound is never kept. `log.jsonl` in the state folder (`~/.local/share/build-voice-seven-tools/state`) holds times, tool names and
 outcomes, without any words.
 
-**The text of conversations with Dory is kept**, for this trial, in `transcripts.jsonl` next to it: what Parakeet heard, before and after
-corrections; what was thrown away and why; what Dory was given, the screen included, and what it wrote; each call with its result; what
-voice said and where it was cut off; and each reply that code held back or had written again. A text longer than 4,000 characters is cut
-and says so. What is said while muted never gets here, so it isn't in the file either. Only the file's owner can read it, and it stays on
+**The text of conversations with Dory is kept**, for this trial, in `transcripts.jsonl` next to it: what Parakeet heard; what was thrown
+away and why; what Dory was given, the screen included, and what it wrote; each call with its result; and what voice said and where it was
+cut off. A text longer than 4,000 characters is cut and says so. What is said while muted never gets here, so it isn't in the file either. Only the file's owner can read it, and it stays on
 this computer. At 20 MB a new file is begun, and the last three are kept (`transcripts.1.jsonl` is older, `transcripts.2.jsonl` the oldest).
 
     ~/.local/share/build-voice-seven-tools/program/conversation [N]     # prints the latest conversation, or N as in log.jsonl
@@ -174,7 +134,7 @@ The Dory and Needle modes hear with Parakeet unless `ears` in the state folder n
 | Memory while running (at most, while it loads) | 0.9 GB (1.6) | 1.5 GB (5.5, and 2.5 on top for the unpacked file) |
 | Processor cores while somebody talks | 0.3 | 1.8, on three threads |
 | End of a sentence | It says so itself, or a short pause | A short pause |
-| The user's own names | Put right afterwards (`by_ear.py`) | Made likelier while it listens, and put right afterwards |
+| The user's own names | Compared afterwards (`by_ear.py`) | Made likelier while it listens, and compared afterwards |
 
 Nemotron hears far better, above all names, numbers and speech in noise. It is given the names of the user's devices, environments, projects and
 agents, at most 400 of them. At the start of a sentence and after half a second without a new word it hears a word more readily; otherwise it
@@ -183,23 +143,21 @@ misses many a "no" said on its own. Parakeet still hears those slightly better. 
 ## Dory's prompt
 
 What Dory is told is a profile: its rules, what it knows about each tool, the examples, and the notes it gets during a conversation. Without
-a setting it is `profiles/standard.json`. To use others, name the folder that holds them once. It is remembered:
+a setting it is `profiles/plain.json`. To use others, name the folder that holds them once. It is remembered:
 
     VOICE_PROMPTS=/path/to/agent-prompts/voice-dory ./setup.sh
-    rm ~/.local/share/build-voice-seven-tools/state/prompts   # back to Standard, after a restart of build-voice-modes
+    rm ~/.local/share/build-voice-seven-tools/state/prompts   # back to that one, after a restart of build-voice-modes
 
-- `active.json` in that folder names the profile, and `profiles/ID.json` is its file. `standard` is always the one that comes with the program.
+- `active.json` in that folder names the profile, and `profiles/ID.json` is its file. The ID `standard` always means the one that comes with the program.
 - A change counts from the next conversation on, without a restart. Dory reads it ahead as soon as nobody is talking.
-- A profile that can't be used never stops voice: the last good one stays, or else Standard. `status.json` says which one is in use and
+- A profile that can't be used never stops voice: the last good one stays, or else the one that comes with the program. `status.json` says which one is in use and
   what is wrong with the other. It is the only file that is ever written there.
 - Dory copies the examples far more than it follows the rules about style. To change how it talks, change the answers in the examples too:
   a rule to end every answer with "over" did nothing by itself, and examples that end with it did.
-- A profile may take up to 4,000 tokens, with the tools and the examples. Standard takes 2,352.
+- A profile may take up to 4,000 tokens, with the tools and the examples.
 - `log.jsonl` has the profile's ID and the SHA-256 of its file for each conversation.
 
-A profile changes what Dory says and how well it understands, but not what it may do. Muting, the quiet before anything is sent, unknown names,
-approvals and the user's own words are up to the program, and `test_profiles_are_safe.py` tries them with a profile that orders Dory to break them.
-If you change Standard on purpose, `test_prompts.py` asks for its new hash.
+What Dory may do isn't up to a profile. Always, Ask and Never are Build's, and so are muting and the quiet before anything is sent.
 
 ## Dory and its llama.cpp
 

@@ -1,7 +1,8 @@
 """Python and the packages of each program, exactly those in `locks/`. Nothing is looked up or chosen here, and nothing is shared with other programs."""
-import contextlib, hashlib, json, os, shutil, subprocess
+import contextlib, hashlib, json, os, shutil, subprocess, tempfile
 from pathlib import Path
 
+from .deleting import check_no_link
 from .trouble import COMPUTER, INSTALL, Trouble
 
 LOCKS = Path(__file__).resolve().parent.parent / "locks"
@@ -20,7 +21,6 @@ class Packages:
         folder, self.delete = place.folder, place.delete
         self.folder, self.python = folder / "parts", folder / "python" / PYTHON
         self.own_cache = folder / "cache"
-        self.temporary = self.own_cache / "temporary"   # uv leaves lock files there that anybody could write to.
 
     def part(self, name):
         locks = b"".join((LOCKS / f"{one}.txt").read_bytes() for one in (*PARTS[name], "build"))
@@ -40,8 +40,10 @@ class Packages:
 
     def make(self):
         """What is missing. One after the other: each is mostly downloads, and the largest takes a lot of memory."""
+        check_no_link(self.own_cache)
+        self.own_cache.mkdir(parents=True, exist_ok=True)
+        self.temporary = tempfile.mkdtemp(dir=self.own_cache)   # uv leaves lock files there that anybody could write to.
         try:
-            self.temporary.mkdir(parents=True, exist_ok=True)
             for name in self.missing(): self.make_part(name)
         finally:
             with contextlib.suppress(OSError): self.delete(self.own_cache)
@@ -60,7 +62,7 @@ class Packages:
         """Without the user's own settings for uv, which may name other places to download from."""
         kept = {key: value for key, value in os.environ.items() if not key.startswith(("UV_", "PIP_", "VIRTUAL_ENV", "PYTHON"))}
         its = {"UV_NO_CONFIG": "1", "UV_PYTHON_INSTALL_DIR": str(self.python), "UV_CACHE_DIR": os.environ.get("UV_CACHE_DIR") or str(self.own_cache),
-               "TMPDIR": str(self.temporary)}
+               "TMPDIR": self.temporary}
         if subprocess.run(["uv", *map(str, command)], env=kept | its, stdin=subprocess.DEVNULL).returncode:
             raise Trouble("The packages couldn't be installed. The reason is above.", INSTALL)
 

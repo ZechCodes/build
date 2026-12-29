@@ -7,8 +7,9 @@ Three programs work together:
 2. **A chat server** with the model Dory answers and uses Build's tools. You run it yourself.
 3. **Pocket** reads the answer out. The service runs it, on the processor.
 
-Voice takes what it hears for yours. It can also hear someone farther away, or a television, and do what they seem to ask. Mute it or use
-push to talk while others speak, and have it ask first for what matters: see "Permissions" under "Let Build find it".
+Voice takes what it hears for yours. It can also hear someone farther away, or a television, and do what they seem to ask. Dory is told when
+words were much quieter than yours usually are, but it can still be wrong about them. Mute voice or use push to talk while others speak, and
+have it ask first for what matters: see "Permissions" under "Let Build find it".
 
 voice-kit installs our own program and the Python packages it needs. It never downloads a model, a chat server or a driver: you get those
 yourself, as described here, under their makers' terms.
@@ -43,39 +44,9 @@ Python packages are fixed, with their checksums, in `locks/`.
 What hears has to work through each 0.16 s of sound in less than 0.16 s. On that 16-core processor it took 0.11 s while the computer was
 quiet (a load of about 10; the load is the first number that `uptime` gives), 0.13 s at a load of about 20 and 0.15 s at about 30. Next to
 programs that also keep the memory busy it took 0.35 to 0.5 s.
-When it can't keep up, you notice that voice answers later. At more than 5 seconds behind, it leaves out some of what you said. It then
-changes and sends nothing for that request, and asks you to say it again once you pause. In a noisy room it can't be sure that you had
-paused, so it leaves out all that you say during its question: answer when it has finished. If you were still talking then, it asks once
-more. While a television talks all the time, it asks again every 20 to 30 seconds. One thing it can't notice is speech so soft that it is no louder than a quiet room and of which it hasn't understood a word yet. If
-it hasn't caught up 10 seconds later, the conversation ends.
-`./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.
-
-If you say only "don't", "do not" or "never" and nothing was asked or is being sent, the answer comes 4 seconds later: it waits for the rest
-of the sentence.
-
-Right after voice has answered such a "don't", it sometimes says "I may have missed the beginning of that" and asks for all of it again. It
-can't tell then whether your next words belong to the "don't", and without it they would mean the opposite. It always asks when you begin
-less than 0.6 seconds after the reply does: nobody can have heard it by then. In simulated conversations, with a new request 0.7 to 4 seconds
-after the beginning or the end of the reply, this happened:
-
-- after "No.", almost half a second of silence and "Don't.": 270 of 360 times. After "don't", "no, don't", "please don't" and "never":
-  0 of 1,440 times;
-- in steady noise, after any of them: about 70% of the time (1,252 of 1,800). In another 7% the "don't" went in front of
-  the new request, and nothing was sent.
-
-From 4.5 seconds after the reply it never happened in a quiet room, and in steady noise about 9% of the time (126 of 1,350).
-
-It asks only once: what was said again, half of the time with a "don't", was understood as it was said in all 648 tries, 216 in a quiet room
-and 432 in steady noise.
-
-Sound that comes unevenly, as from a phone on Wi-Fi, is asked about too if you may have begun before the reply. Up to 0.2 seconds of it made
-no difference to ordinary requests from 0.7 seconds after the reply on: in a quiet room 0 of 768 were asked again.
-
-Two limits remain. Beyond them, a sentence that you begin just before the reply can be carried out without its "don't":
-
-- When all sound comes equally late, voice can't notice it. Up to 0.4 seconds are allowed for.
-- After such a "don't", your words must be written at most 4.5 seconds after you began to say them. If it takes longer, for instance on a very
-  busy computer, they are taken for a new request.
+When it can't keep up, you notice that voice answers later. At more than 5 seconds behind, it leaves out some of what you said. Dory is told
+so, together with the words that were heard before and after the gap, and decides whether to ask you. If it hasn't caught up 10 seconds later,
+the conversation ends. `./voice-kit doctor desk` says when it was 1.5 seconds or more behind in the last conversation.
 
 ## The speech files
 
@@ -260,7 +231,7 @@ The service uses the settings as they were when you installed or updated it, so 
 
 ## Your own prompt
 
-Standard is what Dory is told when you choose nothing else. To change it, copy `service/profiles/standard.json` into a **folder of its
+Standard is what Dory is told when you choose nothing else. It is the file `service/profiles/plain.json`. To change it, copy that into a **folder of its
 own** and change the copy. The service can read everything in that folder. Nobody else may be able to change the file or the folder. This
 stops if you have a copy already:
 
@@ -269,13 +240,15 @@ stops if you have a copy already:
 set -euC
 umask 077
 mkdir -p "$HOME/.config/build-voice/prompt"
-cat service/profiles/standard.json > "$HOME/.config/build-voice/prompt/mine.json"
+cat service/profiles/plain.json > "$HOME/.config/build-voice/prompt/mine.json"
 )
 ```
 
 Name it with `file` under `[prompts]`, and run `./voice-kit update desk`. Later changes to the file count from the next conversation on. If
 the file is broken, the last good one is used, or Standard; `doctor` says what is wrong with it. A prompt can't change what needs your
 approval: Build decides that.
+
+If you wrote yours for version 0.1.12 or earlier, begin again with a copy of the new file. The tools and notes that Dory gets have changed.
 
 ## Install
 
@@ -312,6 +285,9 @@ voice-kit says what to run later.
 They don't change what isn't theirs. If you replaced or changed one of the files below, they name it and leave it alone. You can change
 the name in `voice.d/desk.json`: that stays. But keep no files of your own in `~/.local/share/build-voice/desk` or in
 `$XDG_RUNTIME_DIR/build-voice-desk`, because they are cleaned up with the service.
+
+A folder that you named with `--folder` is never removed, even when nothing is left in it. `~/.local/share/build-voice` goes with the last
+service, if it is empty and not a link.
 
 **Removing a service also resets what you allowed it.** If you install it again, even with the same name, its permissions in Build are the usual
 ones, so look at them before you talk. `update` and `back` keep them.

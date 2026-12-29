@@ -164,12 +164,6 @@ class Echo:
 
     def users(self, text, spoken): return " ".join(filter(None, self.around(text, words_of(spoken))))
 
-    def different(self, text, spoken):
-        """Every word that isn't as it was spoken: before, after and between ours."""
-        words = words_of(text)
-        wrong = [0, *map(min, anywhere(words, words_of(spoken), begun=False))]
-        return " ".join(word for n, word in enumerate(words) if wrong[n + 1] > wrong[n])
-
     def misheard(self, text, spoken):
         """The words after the last echo, if this one begins where one of ours for each of them would have ended. So they were ours."""
         words, at = words_of(text), self.until

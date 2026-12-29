@@ -1,9 +1,9 @@
 """The conversation as Dory reads it. What is already there changes as little as possible, so Dory needs to read only what is new."""
 import json
 
-from prompts import STANDARD
+from prompts import PLAIN
 
-CHANGING = {"send_message", "create_task", "answer_request", "submit_verdict"}
+CHANGING = {"send_message", "create_task", "answer_request", "submit_verdict", "set_status"}
 
 
 def plain(value): return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -16,15 +16,10 @@ class Call:
         self.called = called
         self.name, self.arguments, self.request, self.message = name, arguments, request, message
         self.change, self.sent_at, self.wanted = name in CHANGING, None, True
-        self.sent_as, self.withdrawn = None, False   # The tool of Build that made the change, and whether it was taken off the screen.
         self.outcome, self.task, self.instead = None, None, None  # `instead`: the result of a call that was given up.
         self.line = ""                            # What the memory says was called.
-        self.whole = False                        # The user wants all of this list, not only the first few.
-        self.passed = False                       # It fitted several things, and the user has gone on to something else since.
+        self.done_at = 0                          # When its result came.
         self.started, self.told = None, None      # Where the memory says that the call has begun, and what came of it.
-
-    @property
-    def key(self): return self.name, plain(self.arguments), self.whole
 
     @property
     def done(self): return self.instead is not None or self.task is not None and self.task.done()
@@ -41,7 +36,7 @@ class Call:
 class Memory:
     def __init__(self):
         self.messages, self.calls, self.requests, self.aside = [], [], [], ""
-        self.begin(STANDARD)
+        self.begin(PLAIN)
 
     def begin(self, profile, devices=""):
         """What comes before the conversation and stays there: the profile's rules, the user's devices, and the examples."""
@@ -80,7 +75,7 @@ class Memory:
             if call.done:
                 moved_on = "" if call.wanted else self.profile.added("moved-on")
                 call.told = self.add("user", f"[Result of {call.called}: {call.result}{moved_on}]")
-            elif speaking and not call.started: call.started = self.add("user", self.profile.note("started", called=call.called))
+            elif speaking and not call.started: call.started = self.add("user", self.profile.note("started", called=call.called, line=call.line))
         return ended
 
     def pending(self): return [call for call in self.calls if not call.told]

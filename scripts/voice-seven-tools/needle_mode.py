@@ -384,7 +384,7 @@ class NeedleMode:
         self.taken_at = time.monotonic()
         if self.request: self.request.taken = True
 
-    def on_words(self, words, ended):
+    def on_words(self, words, ended, scores=()):
         now, r = time.monotonic(), self.request
         fresh = lambda: " ".join(words.split()[self.spent:])
         if r and r.ended and r.doing and r.doing.done_at and not r.doing.change and words:

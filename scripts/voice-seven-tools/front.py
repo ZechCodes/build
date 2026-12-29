@@ -46,8 +46,8 @@ MODES = {
     "today": Kind("EdgeIn today", "EdgeIn talks and acts, with all of Build's tools."),
     "seven": Kind("EdgeIn, 7 tools", "EdgeIn talks and acts, with the seven simpler tools.", "seven_tools", "SevenTools"),
     "needle": Kind("Needle", "EdgeIn talks. Needle listens along and acts, with the seven tools.", "needle_mode", "NeedleMode", "needle_mode"),
-    "dory": Kind("Dory", "Parakeet listens, Dory thinks and acts with the seven tools, and a speech model talks. EdgeIn isn't used.",
-                 "dory_mode", "DoryMode", "own_dory", alone=True),
+    "plain": Kind("Dory", "Parakeet listens, Dory decides and acts, and a speech model talks. EdgeIn isn't used. Only Build's Always, Ask and Never settings limit it.",
+                  "plain_mode", "PlainMode", "own_dory", alone=True),
 }
 
 

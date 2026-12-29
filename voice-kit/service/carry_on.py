@@ -20,7 +20,7 @@ def rest(text, heard):
 
 
 class CarryOn:
-    """The part of the Dory mode that goes on after a noise."""
+    """The part of a conversation that goes on after a noise."""
 
     def begin_carrying_on(self): self.left_off = None   # What a noise cut off: (its request, {sentence: what was heard of it}, when).
 
@@ -62,9 +62,8 @@ class CarryOn:
         return bool(left)
 
     def ask_again(self, r):
-        """It was still being worked on. An older bridge has dropped what was being looked up."""
+        """It was still being worked on."""
         words = r.message["content"]
         self.forget(r)
-        if not self.line.keeps: self.spare = {}
         r.message, r.runs = self.memory.request(words), 0
         r.task = self.start(self.work(r))

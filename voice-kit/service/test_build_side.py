@@ -256,17 +256,6 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
         result = await self.side.do("search", {"kind": "agent"})
         self.assertEqual((result["note"], result["next_offset"]), ("22 more not shown. Ask again with offset 8.", 8))
 
-    async def test_all_of_a_list_is_fetched_page_by_page_and_not_cut(self):
-        def page(first, last, **more): return {**found(*(row(f"agent-{n:04}", f"Agent {n}", workspace="w", task="t") for n in range(first, last))), "total": 45, **more}
-        self.answers = {"list_agents": [page(0, 20, next_offset=20, note="25 more not shown. Ask again with offset 20."), page(20, 40, next_offset=40), page(40, 45)]}
-        self.side.whole = True
-        result = await self.side.do("search", {"kind": "agent", "place": "Laptop"})
-        self.assertEqual((len(result["rows"]), result["next_offset"], result["whole"]), (40, 40, True))
-        self.assertEqual(result["rows"][39], {"id": "agent-0039", "name": "Agent 39"})
-        self.answers["list_agents"] = [page(20, 40, next_offset=40, note="5 more"), page(40, 45, note="Attic is offline.")]
-        result = await self.side.do("search", {"kind": "agent", "offset": 20})
-        self.assertEqual((len(result["rows"]), "next_offset" in result, result["note"]), (25, False, "Attic is offline."))
-
     async def test_the_task_of_an_idle_agent_is_not_what_it_is_doing(self):
         self.answers = {"list_agents": [found(row("agent-1111", "Fixer", status="idle", task="#2 Gate"), row("agent-2222", "Tester", status="working", task="#3 Fence"),
                                               row("agent-3333", "Helper", status="idle"))]}
@@ -289,13 +278,6 @@ class SideTest(unittest.IsolatedAsyncioTestCase):
                 await self.check("read", {"name": name, "what": "messages"}, ("recent_messages", {"agent": name}), ("recent_messages", {"agent": meant}))
                 await self.check("send_message", {"agent": name, "message": "Go"}, ("send_instruction", {"agent": name, "text": "Go"}),
                                  ("send_instruction", {"agent": meant, "text": "Go"}))
-
-    async def test_the_project_whose_agent_a_sentence_is_about(self):
-        self.side.places += [{"kind": "project", "name": name} for name in ("Pear", "Pear Tree")]
-        for words, meant in (("What did Pear's agent say?", "Pear"), ("Tell pears agent on the Tower to go on.", "Pear on Tower"), ("What did the project agent for Pear say?", "Pear"), ("Tell the Pear agent to go on.", "Pear"),
-                             ("Tell the agent on Pear Tree to go on.", "Pear Tree"), ("Ask Pear's agent on the Tower if it is done.", "Pear on Tower"),
-                             ("What is Pear about?", None), ("Tell Pear's agent and Orchard's agent to stop.", None), ("What did the agent say?", None)):
-            with self.subTest(words): self.assertEqual(self.side.project_agent_in(words), meant and f"Project agent for {meant}")
 
     async def test_a_projects_name_stands_for_its_agent_only_where_an_agent_is_wanted(self):
         self.answers = {"status": [no_match()]}

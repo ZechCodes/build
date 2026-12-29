@@ -8,9 +8,9 @@ import kit_helpers
 from dory_helpers import Server
 from ears import NAMES
 from kit_helpers import Helpers
-from prompts import STANDARD
+from prompts import PLAIN
 
-FILE = Path(__file__).with_name("profiles") / "standard.json"
+FILE = Path(__file__).with_name("profiles") / "plain.json"
 
 
 class ProfileTest(unittest.IsolatedAsyncioTestCase):
@@ -31,8 +31,8 @@ class ProfileTest(unittest.IsolatedAsyncioTestCase):
         async def count(profile): return 2_000
         return kit_helpers.OneProfile(file, count, lambda *_, **__: None)
 
-    async def test_without_a_file_it_is_standard(self):
-        self.assertEqual((await self.prompts(None).current()).hash, STANDARD.hash)
+    async def test_without_a_file_it_is_the_built_in_one(self):
+        self.assertEqual((await self.prompts(None).current()).hash, PLAIN.hash)
 
     async def test_a_file_replaces_it_and_nothing_is_written_beside_the_file(self):
         found = await self.prompts(self.file).current()
@@ -51,10 +51,10 @@ class ProfileTest(unittest.IsolatedAsyncioTestCase):
         link.symlink_to(self.file)
         for file in (self.folder / "none.json", self.folder / "none" / "brief.json", link):
             prompts = self.prompts(file)
-            self.assertEqual((await prompts.current()).id, "standard", file.name)
+            self.assertEqual((await prompts.current()).id, "plain", file.name)
             self.assertTrue(prompts.trouble)
         self.file.chmod(0o622)
-        self.assertEqual((await self.prompts(self.file).current()).id, "standard")
+        self.assertEqual((await self.prompts(self.file).current()).id, "plain")
 
 
 class Pipe:
@@ -99,7 +99,7 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
         for times in (1, 2):
             runner = await self.serve()
             await helpers.meet()
-            self.assertEqual(self.asked, [STANDARD.rules] * 2 * times)
+            self.assertEqual(self.asked, [PLAIN.rules] * 2 * times)
             gone = asyncio.create_task(helpers.lost())
             await asyncio.sleep(.1)
             self.assertFalse(gone.done())

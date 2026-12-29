@@ -1,8 +1,8 @@
 """The bridge's side of a conversation without EdgeIn: turns, sound at the pace at which it is heard, and calls of Build's tools.
 
 A turn is open exactly while something can be heard. What sends or changes something is called in a turn of its own once nothing is playing.
-A bridge that knows of it leaves the calls to this program, which withdraws those that the user no longer wants. An older one drops every
-call made up to a turn that is stopped. So with that one, while a change is waiting, a reply is stopped by sending no more of it, which
+A bridge that knows of it leaves the calls to this program, and they go on when a reply is stopped. An older one drops every call
+made up to a turn that is stopped. So with that one, while a change is waiting, a reply is stopped by sending no more of it, which
 takes a moment longer and drops nothing.
 """
 import asyncio, base64, json, time
@@ -18,7 +18,7 @@ SETTLES = 2.0       # Longest wait for the page to say how a call ended that it 
 AUDIO = {side: {"format": {"type": "audio/pcm", "rate": RATE}} for side in ("input", "output")}
 
 CANCELLED = "edgeinstant.function_calls.cancelled"
-Waiting = namedtuple("Waiting", "turn change answer owner silent")   # A call: `answer` is a future, `owner` what it was made for, `silent`: its turn has no sound.
+Waiting = namedtuple("Waiting", "turn change answer silent")   # A call: `answer` is a future, `silent`: its turn has no sound.
 
 
 class Turn:
@@ -160,22 +160,12 @@ class Line:
             else: self.end(wait, {"error": "request_limit"})
         return bool(ended)
 
-    async def withdraw(self, owner):
-        """Takes its calls off the screen. The page still says once how each of them ended."""
-        if owner.withdrawn: return
-        owner.withdrawn = True
-        for call, wait in list(self.waiting.items()):
-            if wait.owner is not owner or wait.answer.done(): continue
-            self.soon(wait)
-            await self.tell({"type": CANCELLED, **Turn(wait.turn).ids, "call_ids": [call]})
-
     def must_wait(self, change):
         return not self.closed.is_set() or self.turn and (change or len(self.turn.calls) >= 8) or len(self.waiting) >= OPEN_CALLS
 
-    async def call(self, tool, arguments, longest, change=False, owner=None):
-        """What one of Build's own tools answers; None if it doesn't within `longest` seconds. `owner` can be withdrawn."""
+    async def call(self, tool, arguments, longest, change=False):
+        """What one of Build's own tools answers; None if it doesn't within `longest` seconds."""
         while self.must_wait(change): await (asyncio.sleep(.05) if self.closed.is_set() else self.closed.wait())
-        if owner and owner.withdrawn: return {"error": "interrupted"}
         self.count += 1
         call, item = f"dory-call-{self.count}", f"dory-item-{self.count}"
         turn, before, after = self.turn, [], []
@@ -186,7 +176,7 @@ class Line:
         ids = {**turn.ids, "output_index": len(turn.calls)}
         whole = {"id": item, "type": "function_call", "call_id": call, "name": tool, "arguments": arguments, "status": "completed"}
         answer = asyncio.get_running_loop().create_future()
-        self.waiting[call] = Waiting(turn.number, change, answer, owner, silent=bool(after))
+        self.waiting[call] = Waiting(turn.number, change, answer, silent=bool(after))
         try:
             await self.tell(*before, {"type": "response.output_item.added", **ids, "item": {**whole, "arguments": "", "status": "in_progress"}},
                             {"type": "response.function_call_arguments.done", **ids, "item_id": item, "call_id": call, "name": tool, "arguments": arguments}, *after)

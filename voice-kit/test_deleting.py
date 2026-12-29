@@ -132,4 +132,43 @@ class AFolderReachedThroughALink(Careful):
         self.assertEqual((link.is_symlink(), disk.is_dir(), list(disk.iterdir())), (True, True, []))
 
 
+class TheFolderAroundTheService(Careful):
+    def test_the_usual_one_goes_when_it_is_empty(self):
+        self.works("install", "desk")
+        self.works("remove", "desk")
+        self.assertFalse(self.folder.parent.exists())
+
+    def test_one_that_the_user_named_stays_even_if_the_link_to_it_leads_elsewhere_by_then(self):
+        first, second, link = (self.base / name for name in ("first", "second", "link"))
+        for one in (first, second / "services"): one.mkdir(parents=True)
+        link.symlink_to(first)
+        self.works("install", "desk", "--folder", str(link / "services"))
+        link.unlink()
+        link.symlink_to(second)
+        self.works("remove", "desk")
+        self.assertEqual((list((first / "services").iterdir()), (second / "services").is_dir()), ([], True))
+
+
+class TheTemporaryFolderOfThePackages(Careful):
+    def setUp(self):
+        super().setUp()
+        self.works("install", "desk")
+        next((self.folder / "parts").glob("front-*/voice-kit-done")).unlink()   # So there is something to install.
+        self.elsewhere = self.base / "elsewhere"
+        self.elsewhere.mkdir()
+        (self.elsewhere / "notes.txt").write_text("mine")
+
+    def test_is_new_each_time(self):
+        """One that was left behind may be a link."""
+        (self.folder / "cache").mkdir()
+        (self.folder / "cache/temporary").symlink_to(self.elsewhere)
+        self.works("update", "desk")
+        self.assertEqual([one.name for one in self.elsewhere.iterdir()], ["notes.txt"])
+
+    def test_isnt_made_behind_a_link(self):
+        (self.folder / "cache").symlink_to(self.elsewhere)
+        with self.assertRaisesRegex(Trouble, "is a link"): Packages(Place("desk")).make()
+        self.assertEqual([one.name for one in self.elsewhere.iterdir()], ["notes.txt"])
+
+
 if __name__ == "__main__": unittest.main()

@@ -12,7 +12,7 @@ FOR_TESTS = ("test_", "stand_ins")
 def program():
     """The files that are installed, relative to `service/`."""
     service = SOURCE / "service"
-    files = [*service.glob("*.py"), *service.glob("*.sh"), service / "profiles/standard.json"]
+    files = [*service.glob("*.py"), *service.glob("*.sh"), service / "profiles/plain.json"]
     return sorted(file.relative_to(service) for file in files if not file.name.startswith(FOR_TESTS))
 
 

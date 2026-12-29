@@ -4,7 +4,8 @@ from contextlib import suppress
 
 
 class Log:
-    """One JSON line per event. Only numbers, yes/no and short plain words are let through."""
+    """One JSON line per event. Only numbers, yes/no and short plain words are let through. What can't be written is left out: a full disk
+    neither ends a conversation nor keeps it from ending."""
 
     PLAIN = re.compile(r"[A-Za-z0-9_.:-]{0,64}")
 
@@ -18,9 +19,10 @@ class Log:
             if value is None or isinstance(value, (bool, int, float)) or isinstance(value, str) and self.PLAIN.fullmatch(value):
                 kept[key] = value
             else: kept[key] = "(left out)"
-        self.file.write(json.dumps(kept) + "\n")
+        with suppress(OSError): self.file.write(json.dumps(kept) + "\n")
 
-    def close(self): self.file.close()
+    def close(self):
+        with suppress(OSError): self.file.close()
 
 
 class CappedLog(Log):
@@ -31,7 +33,6 @@ class CappedLog(Log):
         self.path, self.most = path, most
 
     def __call__(self, event, **facts):
-        """What can't be written is left out: a full disk neither ends a conversation nor keeps it from ending."""
         with suppress(OSError):
             if self.file.tell() >= self.most: self.begin_again()
             super().__call__(event, **facts)
@@ -42,9 +43,6 @@ class CappedLog(Log):
         old = self.file
         super().__init__(self.path)
         with suppress(OSError): old.close()
-
-    def close(self):
-        with suppress(OSError): super().close()
 
 
 def words_of(note):

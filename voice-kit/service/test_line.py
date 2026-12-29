@@ -36,10 +36,6 @@ class Turns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await call, {"status": "looked_up"})
 
 
-class Owner:
-    withdrawn = False
-
-
 class OwnCalls(Turns):
     """With a bridge that leaves the calls to this program."""
 
@@ -49,15 +45,12 @@ class OwnCalls(Turns):
         patch = mock.patch.object(line, "SETTLES", .1)
         patch.start()
         self.addCleanup(patch.stop)
-        self.owner = Owner()
 
     async def begin(self, change=True):
-        call = asyncio.create_task(self.line.call("send_instruction", "{}", 5, change=change, owner=self.owner))
+        call = asyncio.create_task(self.line.call("send_instruction", "{}", 5, change=change))
         while not self.line.waiting: await asyncio.sleep(0)
         await asyncio.sleep(.01)
         return call
-
-    def cancelled(self): return [m["call_ids"] for m in self.sent if m["type"] == "edgeinstant.function_calls.cancelled"]
 
     async def test_it_says_so_at_the_beginning(self):
         await self.line.begin()
@@ -72,34 +65,6 @@ class OwnCalls(Turns):
                 self.assertEqual((self.sent[-1]["response"]["status"], call.done()), ("cancelled", False))
                 await self.answer()
                 self.assertEqual(await call, {"status": "looked_up"})
-
-    async def test_what_is_withdrawn_ends_as_the_page_says(self):
-        call = await self.begin()
-        await self.line.withdraw(self.owner)
-        self.assertEqual(self.cancelled(), [["dory-call-1"]])
-        await self.answer()
-        self.assertEqual(await call, {"status": "looked_up"})
-
-    async def test_without_an_answer_nobody_knows_how_it_ended(self):
-        call = await self.begin()
-        await self.line.withdraw(self.owner)
-        self.assertIsNone(await call)
-
-    async def test_it_is_withdrawn_once(self):
-        call = await self.begin()
-        await self.line.withdraw(self.owner)
-        await self.line.withdraw(self.owner)
-        self.assertEqual(len(self.cancelled()), 1)
-        call.cancel()
-
-    async def test_what_was_withdrawn_before_it_was_called_is_never_called(self):
-        await self.line.play(bytes(3_840))
-        call = asyncio.create_task(self.line.call("send_instruction", "{}", 5, change=True, owner=self.owner))
-        await asyncio.sleep(.01)
-        await self.line.withdraw(self.owner)
-        await self.line.finish()
-        self.assertEqual(await call, {"error": "interrupted"})
-        self.assertFalse([m for m in self.sent if "function_call" in m["type"]])
 
     async def test_a_turn_that_the_page_ended_answers_soon_or_never(self):
         call, other = await self.begin(), asyncio.create_task(self.line.call("send_instruction", "{}", 5, change=True))

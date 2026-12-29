@@ -5,7 +5,7 @@ from pathlib import Path
 import prompt_folder as F
 import prompts as P
 
-STANDARD = (P.HERE / "profiles/standard.json").read_bytes()
+BUILT_IN = (P.HERE / "profiles/plain.json").read_bytes()
 
 
 async def until(true, seconds=3):
@@ -29,12 +29,12 @@ class FolderCase(unittest.IsolatedAsyncioTestCase):
     async def count(self, profile):
         self.counts.append(profile.id)
         if isinstance(self.tokens, Exception): raise self.tokens
-        return 2000 if profile.id == "standard" and self.tokens > P.MOST_TOKENS else self.tokens
+        return 2000 if profile.id == "plain" and self.tokens > P.MOST_TOKENS else self.tokens
 
     def choose(self, id): (self.folder / "active.json").write_text(json.dumps({"format": 1, "profile": id}))
 
     def save(self, id, text):
-        file = json.loads(STANDARD)
+        file = json.loads(BUILT_IN)
         file["prompt"][0]["text"] = text
         self.write(id, json.dumps(file))
 
@@ -45,7 +45,7 @@ class FolderCase(unittest.IsolatedAsyncioTestCase):
 
     async def rules(self): return (await self.it.current()).rules
 
-    async def refused(self, *words, uses="standard"):
+    async def refused(self, *words, uses="plain"):
         it = await self.it.current()
         self.assertEqual((it.id, self.status["in_use"], self.status["loaded"]), (uses, uses, it.hash))
         self.assertRegex(self.status["error"], r"^The .*\.$")
@@ -63,8 +63,8 @@ class ChoiceTest(FolderCase):
                                 "loaded": hashlib.sha256((self.folder / "profiles/mine.json").read_bytes()).hexdigest()})
 
     async def test_standard_is_the_one_that_came_with_the_program(self):
-        self.assertEqual(await self.rules(), P.STANDARD.rules)
-        self.assertEqual((self.status["in_use"], self.status["loaded"], self.status["tokens"], self.status["error"]), ("standard", hashlib.sha256(STANDARD).hexdigest(), 2000, None))
+        self.assertEqual(await self.rules(), P.PLAIN.rules)
+        self.assertEqual((self.status["in_use"], self.status["loaded"], self.status["tokens"], self.status["error"]), ("plain", hashlib.sha256(BUILT_IN).hexdigest(), 2000, None))
 
     async def test_nothing_else_in_the_folder_changes(self):
         def files(): return {str(p.relative_to(self.folder)): p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
@@ -74,10 +74,10 @@ class ChoiceTest(FolderCase):
         after.pop("status.json")
         self.assertEqual(after, before)
 
-    async def test_without_a_folder_it_is_standard_and_nothing_is_written(self):
+    async def test_without_a_folder_it_is_the_built_in_one_and_nothing_is_written(self):
         self.folder = None
         self.it = self.prompts()
-        self.assertEqual((await self.it.current()).rules, P.STANDARD.rules)
+        self.assertEqual((await self.it.current()).rules, P.PLAIN.rules)
 
     async def test_a_profile_is_loaded_once(self):
         self.save("mine", "One.")
@@ -113,7 +113,7 @@ class BrokenTest(FolderCase):
         self.assertTrue((await self.rules()).startswith("Whole again."))
         self.assertIsNone(self.status["error"])
 
-    async def test_a_broken_profile_after_a_start_leaves_standard(self):
+    async def test_a_broken_profile_after_a_start_leaves_the_built_in_one(self):
         self.write("mine", "{")
         self.choose("mine")
         await self.refused("JSON")
@@ -166,7 +166,7 @@ class BrokenTest(FolderCase):
         outside.write_text("precious")
         for name in ("status.json", F.NEW_STATUS): (self.folder / name).symlink_to(outside)
         await self.it.current()
-        self.assertEqual(self.status["in_use"], "standard")
+        self.assertEqual(self.status["in_use"], "plain")
         self.assertFalse((self.folder / "status.json").is_symlink())
         self.assertEqual(outside.read_text(), "precious")
         self.assertEqual({p.name for p in self.folder.iterdir()}, {"active.json", "profiles", "status.json"})
@@ -223,7 +223,7 @@ class WatchTest(FolderCase):
         self.save("mine", "Mine.")
         self.choose("mine")
         await asyncio.sleep(.15)
-        self.assertEqual((self.read, self.status["in_use"]), ([], "standard"))
+        self.assertEqual((self.read, self.status["in_use"]), ([], "plain"))
         self.idle = True
         await until(lambda: self.read)
 

@@ -1,9 +1,9 @@
-"""What Dory is told of the screen, and what "this task" stands for. All names are made up."""
+"""What Dory is told of the screen. All names are made up."""
 import asyncio, unittest
 from unittest import mock
 
 import on_screen
-from on_screen import NOTHING, OnScreen, Screen, asks_status, asks_what_goes_on, asks_what_this_is, tidy
+from on_screen import OnScreen, Screen, tidy
 
 AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear"}
 TASK = {"id": "task-7", "name": "Retry uploads", "number": 42, "project": "Pear"}
@@ -20,7 +20,7 @@ class ScreenTest(unittest.TestCase):
     def test_the_line_of_todays_app(self):
         self.assertEqual(Screen(OLD).line(), '[On screen: the chat with agent "Paper Mill"; project "Pear" on Workshop.]')
         self.assertEqual(Screen({**OLD, "agent": None, "task": TASK}).line(), '[On screen: task #42 "Retry uploads"; project "Pear" on Workshop.]')
-        self.assertEqual(NOTHING.line(), "[On screen: nothing is open.]")
+        self.assertEqual(Screen({}).line(), "[On screen: nothing is open.]")
 
     def test_the_line_of_the_newer_app(self):
         self.assertEqual(Screen(NEW).line(), '[On screen: the chat with agent "Paper Mill"; the Files page of workspace "retry-uploads", file src/retry.js at line 40; project "Pear" on Workshop. '
@@ -38,8 +38,7 @@ class ScreenTest(unittest.TestCase):
     def test_the_list_of_chats_on_a_phone_covers_the_rest(self):
         screen = Screen({**NEW, "in_front": "inbox", "questions_on_screen": [], "more_questions_on_screen": 0})
         self.assertEqual(screen.line(), '[On screen: the list of chats; project "Pear" on Workshop.]')
-        self.assertEqual(screen.described(), "That's the list of chats.")
-        self.assertIsNone(screen.row("agent"))
+        self.assertNotIn("agent", screen.rows)
 
     def test_how_many_questions_wait_that_are_not_on_screen(self):
         none = Screen({**NEW, "questions_on_screen": [], "more_questions_on_screen": 0, "requests_waiting_on_user": 2})
@@ -65,50 +64,18 @@ class ScreenTest(unittest.TestCase):
         self.assertEqual((line.count("["), line.count("]"), line.count("\n")), (1, 1, 0))
         self.assertEqual(tidy("a [b]\n c"), "a b c")
 
-    def test_what_this_means(self):
-        screen = Screen(NEW)
-        for words, kind in {"Tell this agent to run the tests.": "agent", "What's the status of the task on screen?": "task", "Is the open project fine?": "project", "Tell this project agent hello.": "agent",
-                            "Tell Glue pot to stop.": None, "What tasks are there in this workspace?": "workspace", "Stop the agent I have open.": "agent", "What does this chat say?": "agent",
-                            "Create a task in Pear.": None, "I think this will do.": None}.items():
-            self.assertEqual(screen.meant(words), kind, words)
-        self.assertEqual(Screen({**OLD, "agent": None, "task": TASK}).meant("What does this chat say?"), "task")
-
     def test_what_changed_while_the_user_spoke_is_not_known(self):
         screen = Screen({**OLD, "agent": None, "agents_open_while_user_spoke": [AGENT, {"id": "agent-2", "name": "Glue pot"}]})
         self.assertTrue(screen.unsure("agent"))
-        self.assertIsNone(screen.row("agent"))
+        self.assertNotIn("agent", screen.rows)
         self.assertIn("the agent changed while the user spoke", screen.line())
 
     def test_the_only_one_that_was_open_while_the_user_spoke_is_the_one_they_mean(self):
         for kind, row in {"agent": AGENT, "project": {"id": "project-2", "name": "Plum"}}.items():
             screen = Screen({**OLD, kind: None, f"{kind}s_open_while_user_spoke": [row]})
             self.assertFalse(screen.unsure(kind))
-            self.assertEqual(screen.row(kind), row)
+            self.assertEqual(screen.rows[kind], row)
             self.assertIn(row["name"], screen.line())
-
-    def test_what_is_going_on_here(self):
-        self.assertEqual(Screen(NEW).in_front(), "agent")
-        self.assertEqual(Screen({**NEW, "in_front": "workspace"}).in_front(), "workspace")
-        self.assertIsNone(NOTHING.in_front())
-
-    def test_ways_to_ask_for_a_status(self):
-        for words in ("What's the status of this task?", "Okay, what's going on with this agent?", "How's this task going?", "Can you tell me what's the status of the open task?"):
-            self.assertTrue(asks_status(words), words)
-        for words in ("What's the status of this task and who has it", "What's the status of Retry uploads"): self.assertFalse(asks_status(words), words)
-        for words in ("What's going on here", "So what's happening here right now"): self.assertTrue(asks_what_goes_on(words), words)
-        self.assertFalse(asks_what_goes_on("What's going on here on Laptop"))
-        for words in ("What's this?", "Okay, what's on my screen right now?", "What am I looking at?", "Where am I?"): self.assertTrue(asks_what_this_is(words), words)
-        for words in ("What's this agent doing?", "What's that?", "What's this about the invoices?"): self.assertFalse(asks_what_this_is(words), words)
-
-    def test_whats_this_in_words(self):
-        for context, said in (
-                ({}, "I see nothing open on your screen."),
-                ({"chat_panel": {"hidden": True}}, "You've hidden that from me."),
-                ({**OLD, "agent": None}, "That's the project Pear on Workshop."),
-                ({**OLD, "agent": None, "task": TASK}, "That's task 42, Retry uploads."),
-                (NEW, "That's the Files page of retry-uploads, file src/retry.js at line 40, with the chat with Paper Mill next to it. There are 3 questions on it."),
-                ({**NEW, "in_front": "chat", "more_questions_on_screen": 0}, "That's the chat with Paper Mill. There's a question on it from Paper Mill.")):
-            self.assertEqual(Screen(context).described(), said)
 
 
 class OnScreenTest(unittest.IsolatedAsyncioTestCase):

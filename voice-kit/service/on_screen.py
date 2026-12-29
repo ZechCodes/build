@@ -1,11 +1,10 @@
-"""What the user sees while they talk: Dory is told in one line, and "this task" goes to Build by its ID.
+"""What the user sees while they talk: Dory is told in one line.
 
 It is fetched at the first words of a request, so that nothing has to wait for it. All names and questions in it were written by others.
 Dory reads them as information, without the square brackets that only the app's own words are in.
 """
 import asyncio, json, re, time
 
-from build_side import letters
 from questions import Question, short
 
 ANSWER = 3.0   # Longest wait for Build's answer. The user may have set lookups to Ask, and then every fetch puts a question on the screen...
@@ -15,18 +14,7 @@ WAIT = .2      # How long a request waits for it at most.
 NAME, PATH = 80, 80  # Characters.
 UNCHANGED = "[Screen unchanged]"
 KINDS = ("agent", "task", "workspace", "project")
-CHAT, PAGE = ("agent", "task"), ("task", "workspace", "project")
-LEAD = r"(?:(?:and|so|now|then|okay|ok|well|hey|please|(?:can you |could you )?tell me) )*"
-NOUN = rf"(?P<noun>(?:project )?agent|chat|{'|'.join(KINDS[1:])})"
-# "This agent", "the open task" and "the task on screen".
-THIS = re.compile(rf"\b(?:(?:this|the (?:current|open|currently open)) {NOUN}|(?:the )?{NOUN.replace('noun', 'shown')} (?:on (?:the |my )?screen|i'm looking at|i have open))\b", re.I)
-HERE = re.compile(r"(?:this(?: one)?|it|here|the (?:current|open) one|)", re.I)
-IN_HERE = re.compile(r"\b(?:here|in this(?: one)?)\b", re.I)
-STATUS = re.compile(rf"{LEAD}(?:what(?:'s| is) (?:the )?(?:status|state|progress) (?:of|on|with)|what(?:'s| is) (?:going on|happening) (?:with|in|on)|how(?:'s| is)|where are we (?:on|with)) {THIS.pattern}"
-                    r"(?: (?:going|doing|coming along|getting on))?(?: right now| now| at the moment)?", re.I)
-GOING_ON = re.compile(rf"{LEAD}what(?:'s| is) (?:going on|happening)(?: over)? here(?: right now| now| at the moment)?", re.I)
-
-WHAT_IS_THIS = re.compile(rf"{LEAD}(?:what(?:'s| is) (?:this|open|on (?:my|the|this) screen|open on (?:my|the) screen)|what am i (?:looking at|seeing)|what do (?:you|i) (?:see|have open)(?: on (?:my|the) screen)?|where am i)(?: here)?(?: right now| now| at the moment)?", re.I)
+CHAT = ("agent", "task")
 
 
 def tidy(words, most=NAME):
@@ -34,33 +22,9 @@ def tidy(words, most=NAME):
     return short(" ".join(re.sub(r"[\[\]\s]+", " ", str(words)).split()), most)
 
 
-def noun_in(found): return (found["noun"] or found["shown"]).lower()
-
-
-def plain_question(words): return " ".join(re.sub(r"[,.?!]", " ", words).split())
-
-
-def asks_status(words): return bool(STATUS.fullmatch(plain_question(words)))
-
-
-def asks_what_goes_on(words): return bool(GOING_ON.fullmatch(plain_question(words)))
-
-
-def asks_what_this_is(words): return bool(WHAT_IS_THIS.fullmatch(plain_question(words)))
-
-
 def seen(part):
     """What the chat panel or the workspace area shows. A device that the user has hidden isn't spoken of."""
     return part if part and not part.get("hidden") else {}
-
-
-def plainly(part):
-    """A part of the line in words to say."""
-    part = re.sub(r" \((?:behind the page)\)|, behind the chat", "", part)
-    part = re.sub(r"the chat with agent \"Project agent\" of (.*)", r"the project agent's chat in \1", part)
-    part = re.sub(r"the (.+?) page of (project|workspace|branch) \"([^\"]*)\"", r"the \1 page of \3", part)
-    part = re.sub(r"the Task page of (?=task)", "", part)
-    return re.sub(r"\b(agent|task #\d+|workspace|project) \"([^\"]*)\"", lambda found: found[2] if found[1] == "agent" else f"{found[1].replace('#', '')}, {found[2]}" if "#" in found[1] else f"the {found[1]} {found[2]}", part)
 
 
 class Screen:
@@ -100,34 +64,6 @@ class Screen:
         found = self.open_as_they_spoke(kind)
         return found[0] if len(found) == 1 else None
 
-    def row(self, kind): return None if self.unsure(kind) else self.rows.get(kind)
-
-    def kind_is_shown(self, kind):
-        """The app shows one, though it doesn't say which."""
-        return self.chat.get("shows") == {"agent": "agent_chat", "task": "task_chat"}.get(kind) and bool(self.chat.get("name")) or self.page.get("of") == kind
-
-    def in_front(self):
-        """The kind of thing that "What's going on here?" is about."""
-        order = {"chat": (*CHAT, *PAGE), "workspace": (*PAGE, *CHAT)}.get(self.front, KINDS)
-        return next((kind for kind in order if kind in self.rows or self.unsure(kind)), None)
-
-    def meant(self, words):
-        """The kind of thing that the words point at, such as "this task"; None if they point at nothing."""
-        found = THIS.search(words)
-        return found and self.kind(noun_in(found))
-
-    def points_at_place(self, words): return bool(THIS.search(words) or IN_HERE.search(words))
-
-    def is_place(self, name):
-        """Is it the open project, or where that is?"""
-        project = self.rows.get("project") or {}
-        known = [letters(str(project[key])) for key in ("id", "name", "environment", "device") if project.get(key)]
-        return any(letters(part) in known for part in [name, *re.split(r" on |, ", name)])
-
-    def kind(self, noun):
-        if noun != "chat": return "agent" if noun.endswith("agent") else noun
-        return "task" if self.chat.get("shows") == "task_chat" or "agent" not in self.rows and "task" in self.rows else "agent"
-
     # In words
     def line(self):
         parts = ["the list of chats" if self.list_of_chats else None, self.about_chat(), self.about_page(), self.about("project")]
@@ -161,26 +97,11 @@ class Screen:
         behind = "behind the chat" if self.front == "chat" else None
         return ", ".join(filter(None, [f"the {page} page" + (f" of {whose}" if whose else ""), file, behind]))
 
-    def described(self):
-        """The answer to "What's this?"."""
-        chat, page = (part and plainly(part) for part in (self.about_chat(), self.about_page()))
-        first, second = (chat, page) if self.front == "chat" else (page, chat)
-        if self.list_of_chats: first = "the list of chats"
-        if not (first or second or self.about("project")): return "You've hidden that from me." if self.hidden else "I see nothing open on your screen."
-        if first and second and self.front == "both": first = f"{first}, with {second} next to it"
-        said = [f"That's {first or second or plainly(self.about('project'))}."]
-        if len(self.questions) + self.more == 1: said.append(f"There's a question on it from {tidy(self.questions[0].by) or 'an agent'}.")
-        elif self.questions: said.append(f"There are {len(self.questions) + self.more} questions on it.")
-        return " ".join(said)
-
     @staticmethod
     def about_question(question):
         who = " about ".join(filter(None, [tidy(question.by), f'"{tidy(question.about)}"' if question.about else ""]))
         options = "; ".join(f"{at}. {tidy(option)}" for at, option in enumerate(question.options, 1))
         return f"Question on screen from {who}: \"{tidy(question.text, question.SHOWN)}\"" + (f" Options: {options}." if options else "")
-
-
-NOTHING = Screen({})
 
 
 class OnScreen:

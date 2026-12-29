@@ -37,10 +37,3 @@ def split(text):
     """The raw part that a text begins with, and what follows it; None while more of it may come."""
     end = ENDS.search(text) if IN_TAGS.match(text) else re.search(r"\n", text)
     return end and (text[:end.end()], text[end.end():])
-
-
-def readable(text):
-    """What is left of a text for the user; nothing if it is raw from the start."""
-    lines = (unmarked(line).strip() for line in text.split("\n"))
-    kept = (line if (at := begins(line)) is None else line[:at] for line in lines if not is_raw(line))
-    return " ".join(" ".join(kept).split())

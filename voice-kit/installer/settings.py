@@ -24,7 +24,7 @@ class Settings:
     voice: str
     chat: dict              # {"socket": path} or {"port": number}
     model: str
-    profile: Path | None    # The user's own; None is Standard.
+    profile: Path | None    # The user's own; None is the one that comes with the service.
     port: int | None        # Of the service; None is a private socket.
     name: str               # What Build calls the service.
 

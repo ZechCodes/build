@@ -18,7 +18,7 @@ class Helpers(dory_helpers.Helpers):
 
     @property
     def has_own_profile(self):
-        """Is the user's own file in use, as it is now? If it can't be read, Dory goes by the last good one, or by Standard."""
+        """Is the user's own file in use, as it is now? If it can't be read, Dory goes by the last good one, or by the one that comes with the program."""
         return self.prompts.file is not None and self.prompts.profile.id == "own" and not self.prompts.trouble
 
     async def load_dory(self):

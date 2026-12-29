@@ -1,16 +1,16 @@
-"""Stand-ins for the bridge, Parakeet, Dory and the speech model, for the tests of the Dory mode."""
-import asyncio, base64, contextlib, json, selectors, time, unittest
+"""Stand-ins for the bridge, Parakeet, Dory and the speech model, for the tests of the conversation."""
+import array, asyncio, base64, contextlib, json, math, selectors, time, unittest
 from unittest import mock
 
 import chime
-import dory_mode as M
 import echo as E
 import hearing as H
 import line as L
+import plain_mode as M
 import voice as V
 from dory_helpers import ASIDE, MAIN
-from near import SOUND, loudness
-from prompts import STANDARD
+from loudness import SOUND, loudness
+from prompts import PLAIN
 
 MAP = {"devices": [{"name": "Workshop", "environments": [{"name": "Orchard", "projects": ["Pear", "Plum"]}]},
                    {"name": "Attic", "environments": [{"name": "Loft", "projects": ["Quince"]}]}]}
@@ -21,9 +21,19 @@ SOFT = {"type": "input_audio_buffer.append", "audio": base64.b64encode(b"\x40\x0
 MUTED = {"type": "input_audio_buffer.append", "audio": base64.b64encode(bytes(19_200)).decode()}
 QUICK = {H: {"STILL": .03, "STILL_WORDS": .3, "PAUSE": .05, "SURE": .12, "QUIET": .3, "QUIET_WORDS": .4, "SETTLED": .08, "GOES_ON": 5.0},
          M: {"TICK": .01, "NUDGE": .4, "NUDGE_SENT": .05, "NUDGE_AGAIN": 5.0, "LOOKUP": 1.0}, L: {"AHEAD": .05}, E: {"LATEST": .5, "PLAYS": .1, "AT_ONCE": .1, "A_WORD": .05}, V: {"PACE": 48, "QUICK": 80, "LEAD": 0}}
+BLOCK, SECOND = 1920, 25   # Bytes of .04 s of sound, and how many of them a second has.
 NOTHING_OPEN = {"status": "looked_up", "project": None, "workspace": None, "task": None, "agent": None, "in_front": "both", "chat_panel": None, "workspace_area": None, "questions_on_screen": []}
 NAMES = "list_agents", {"offset": 0}   # Fetched to know the names of the agents.
 AGENT = {"id": "agent-1", "name": "Paper Mill", "project": "Pear", "device": "Workshop", "status": "working"}
+
+
+def tone(loudness, seconds):
+    """Sound this loud."""
+    one = array.array("h", (int(math.sin(i * .3) * loudness * 32768 * 2 ** .5) for i in range(BLOCK // 2))).tobytes()
+    return [one] * int(seconds * SECOND)
+
+
+def silence(seconds): return [bytes(BLOCK)] * int(seconds * SECOND)
 
 
 class Clock(selectors.DefaultSelector):
@@ -64,7 +74,7 @@ class Helpers:
     span, still = 0, 3.0   # Seconds, as in `ears.py`: since it last began to listen, and of silence.
     waited = property(lambda self: self.behind)
 
-    def __init__(self, profile=STANDARD):
+    def __init__(self, profile=PLAIN):
         self.replies, self.read, self.forms, self.asides, self.spoken, self.up = {}, [], [], [], [], True
         self.chosen, self.kept = profile, []
         self.lasts, self.thinks, self.aside_thinks, self.says_aside = .1, .01, .01, "I'm looking that up."
@@ -115,17 +125,17 @@ class Notes:
 
 
 class Conversation(unittest.IsolatedAsyncioTestCase):
-    """The user talks to the Dory mode. A test that fails to notice a broken rule of the bridge fails at its end."""
+    """The user talks to Dory. A test that fails to notice a broken rule of the bridge fails at its end."""
 
     async def asyncSetUp(self):
         self.before = [(module, name, getattr(module, name)) for module, values in QUICK.items() for name in values]
         for module, values in QUICK.items():
             for name, value in values.items(): setattr(module, name, value)
         self.app, self.notes, self.kept, self.answers = [], [], [], {"list_agents": {"rows": [AGENT], "total": 1}, "get_context": NOTHING_OPEN}
-        self.open_turn, self.last, self.pending, self.takes, self.stops, self.withdrawn = None, 0, {}, .01, 0, []
-        self.helpers = Helpers(self.profile)
+        self.open_turn, self.last, self.pending, self.takes, self.stops = None, 0, {}, .01, 0
+        self.helpers = Helpers()
         self.replies = self.helpers.replies
-        self.mode = M.DoryMode(self.to_app, None, Notes(self.notes, self.kept), self.helpers)
+        self.mode = M.PlainMode(self.to_app, None, Notes(self.notes, self.kept), self.helpers)
         self.running = asyncio.create_task(self.mode.run())
         await self.until(lambda: self.app)
         understood = {"build": self.app[0]["session"].get("build")} if self.owns else {}
@@ -142,10 +152,7 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         if not self.expect_end: self.assertIsNone(self.mode.failed)
 
     expect_end = False
-    owns = False           # Does the bridge leave a program's calls to the program? An older one drops them when a reply is stopped.
-    TAKEN_OFF = {"error": "interrupted"}
-    withdrawal = TAKEN_OFF  # How the page says that a withdrawn call ended; None if it never says so.
-    profile = STANDARD
+    owns = True            # Does the bridge leave a program's calls to the program? An older one drops them when a reply is stopped.
 
     # The bridge: holds the order it insists on, and answers calls.
     async def to_app(self, m):
@@ -171,19 +178,12 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
             self.check(m["turn"] == self.open_turn, "an end without a beginning")
             self.open_turn = None
             if m["response"]["status"] == "cancelled": self.reply_stopped(m["turn"])
-        elif kind == "edgeinstant.function_calls.cancelled": self.withdraw(m["call_ids"])
 
     def check(self, fine, what):
         if not fine: self.mode.failed = AssertionError(what)
 
     def reply_stopped(self, turn):
         if not self.owns: self.drop_calls(turn)
-
-    def withdraw(self, calls):
-        """The page takes them off the screen and says once how each of them ended."""
-        self.withdrawn += [call for call in calls if call in self.pending]
-        if not self.withdrawal: return
-        for call in calls: asyncio.get_running_loop().call_soon(lambda call=call: asyncio.ensure_future(self.answer(call, self.withdrawal)))
 
     def drop_calls(self, through): self.pending = {call: turn for call, turn in self.pending.items() if turn > through}
 
@@ -192,13 +192,13 @@ class Conversation(unittest.IsolatedAsyncioTestCase):
         await self.mode.from_app({"type": "conversation.item.create", "item": {"type": "function_call_output", "call_id": call_id, "output": json.dumps(answer)}})
 
     # The user
-    async def hear(self, words, ended=False):
+    async def hear(self, words, ended=False, scores=()):
         await self.mode.from_app(LOUD)
-        self.helpers.listener(words, ended)
+        self.helpers.listener(words, ended, scores)
 
-    async def ask(self, words, most=20.0):
+    async def ask(self, words, most=20.0, scores=()):
         """The user says something, and all that comes of it is waited for."""
-        await self.hear(words, True)
+        await self.hear(words, True, scores)
         await self.until(lambda: self.count("answered") > self.asked, most)
         self.asked += 1
 

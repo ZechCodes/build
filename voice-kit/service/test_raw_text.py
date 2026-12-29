@@ -1,8 +1,6 @@
-import json, unittest
+import unittest
 
-import raw_text
 from dory_calls import Pieces
-from stand_ins import Conversation
 
 FACTS = '{"status":"queued","sent_to":{"agent":"Paper Mill","device":"Workshop"}}'
 MADE_UP = f"[Result of send: The message was sent. {FACTS}]"
@@ -57,42 +55,6 @@ class InPieces(unittest.TestCase):
     def test_what_a_message_says_stays_whole(self):
         call = 'send("Paper Mill", "Answer with {\\"ok\\": 1} and no <think> marks.")'
         self.same(call, [("call", call)])
-
-
-class InOneText(unittest.TestCase):
-    def test_what_is_left(self):
-        for text, left in {f"It was sent. {FACTS}": "It was sent.", MADE_UP: "", IN_TAGS: "", "I'm looking.</think>": "I'm looking.", "It is idle.": "It is idle."}.items():
-            self.assertEqual(raw_text.readable(text), left)
-
-
-class InAConversation(Conversation):
-    def nothing_raw(self):
-        spoken = " ".join(self.helpers.spoken)
-        for bit in ("{", "}", "<", ">", "Result of", "queued", "parameter", "toolcall"): self.assertNotIn(bit, spoken)
-        return self.helpers.spoken
-
-    async def test_dory_writes_it_again_when_nothing_was_left(self):
-        self.replies |= {"What is": [IN_TAGS], "could not be read": "Paper Mill is working."}
-        await self.ask("What is going on with the paper?")
-        self.assertEqual(self.nothing_raw(), ["Paper Mill is working."])
-        self.assertEqual((self.facts("corrected"), self.facts("raw_text")), ([{"why": "raw"}], [{"times": 1}]))
-        self.assertNotIn("parameter", self.remembered())
-
-    async def test_it_never_ends_in_silence(self):
-        self.replies |= {"What is": IN_TAGS, "could not be read": MADE_UP}
-        await self.ask("What is going on with the paper?")
-        self.assertEqual(len(self.nothing_raw()), 1)
-
-    async def test_what_dory_calls_say_with(self):
-        self.replies |= {"What is": f"say({json.dumps('It works. ' + FACTS)})", "Result of say": "Anything else?"}
-        await self.ask("What is going on with the paper?")
-        self.assertEqual(self.nothing_raw()[0], "It works.")
-
-    async def test_while_the_user_waits(self):
-        self.helpers.says_aside, self.takes = f"I'm on it {FACTS}.", .7
-        self.replies |= {"What is": READ, "Result of read": "It is working."}
-        await self.ask("What is going on with the paper?")
-        self.assertEqual(self.nothing_raw(), ["One moment.", "It is working."])
 
 
 if __name__ == "__main__": unittest.main()

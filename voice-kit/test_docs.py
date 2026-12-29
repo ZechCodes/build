@@ -68,7 +68,7 @@ class ThePackages(unittest.TestCase):
     def test_tests_arent_installed(self):
         names = [str(file) for file in versions.program()]
         self.assertIn("serve.py", names)
-        self.assertIn("profiles/standard.json", names)
+        self.assertIn("profiles/plain.json", names)
         self.assertFalse([name for name in names if "test_" in name or "stand_in" in name])
 
 

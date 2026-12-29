@@ -33,19 +33,19 @@ class Place:
         self.id = id
         self.unit_name = f"build-voice-{id}.service"
         self.unit = config_home() / "systemd/user" / self.unit_name
-        self.given = Path(root) if root else self.root_in_use(data_home() / "build-voice")
-        self.root = self.given.resolve()   # What is in it is compared by its real path.
+        self.usual = data_home() / "build-voice"
+        self.root = (Path(root) if root else self.root_in_use()).resolve()   # What is in it is compared by its real path.
         self.folder = self.root / id
         self.state, self.versions = self.folder / "state", self.folder / "versions"
         self.socket = runtime() / f"build-voice-{id}" / "service.sock"
 
-    def root_in_use(self, usual):
+    def root_in_use(self):
         """Where the service was installed, as its unit says. Whether the unit is ours is checked before anything is changed."""
         begins, ends = MADE_FOR.format(folder="\n", id=self.id).split("\n")
         first = os.fsdecode(read(self.unit) or b"").split("\n")[0]
         folder = Path(first.removeprefix(begins).removesuffix(ends))
         named = first == f"{begins}{folder}{ends}" and folder.is_absolute() and folder.name == self.id
-        return folder.parent if named and folder.parent != usual.resolve() else usual
+        return folder.parent if named else self.usual
 
     def check_folder(self):
         """Before anything in it is believed or deleted: a link leads to what may be another service's."""

@@ -1,17 +1,18 @@
 """Which profile Dory gets: the one that is chosen in a folder that a page in Build edits. The program writes only `status.json` there.
 
     active.json      {"format": 1, "profile": "standard"}
-    profiles/        <id>.json; "standard" is the one that came with the program
+    profiles/        <id>.json; "standard" stands for the one that came with the program
     status.json      what is in use, and why the chosen one isn't
-Whatever is wrong in the folder, there is always a profile: the last good one, or Standard.
+Whatever is wrong in the folder, there is always a profile: the last good one, or the one that came with the program.
 """
 import asyncio, json, os, re, stat, time
 from contextlib import contextmanager
 
-from prompts import FORMAT, MOST_BYTES, STANDARD, Broken, as_json, read
+from prompts import FORMAT, MOST_BYTES, PLAIN, Broken, as_json, read
 
 QUIET = 1.0      # Seconds between two looks. A file that didn't change between them isn't being written.
 LONGEST = 1.0    # Seconds to wait for the disk, and for Dory to count.
+BUILT_IN = "standard"
 ID = re.compile(r"[a-z0-9-]{1,64}")
 NEW_STATUS = "status.json.new"
 FOLDER = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -22,7 +23,8 @@ class Prompts:
     def __init__(self, folder, count, note):
         """`count(profile)` tells how many tokens it has for Dory."""
         self.folder, self.count, self.note = folder, count, note
-        self.profile, self.settled, self.trouble = STANDARD, None, None
+        self.profile = PLAIN
+        self.settled, self.trouble = None, None
         self.busy = asyncio.Lock()
 
     async def current(self):
@@ -52,12 +54,12 @@ class Prompts:
 
     def look(self):
         """What is chosen: its ID, the bytes of its file, and what is wrong with that."""
-        if not self.folder: return STANDARD.id, None, None
+        if not self.folder: return PLAIN.id, None, None
         try:
             with opened(self.folder, FOLDER, "folder with the profiles") as folder:
                 id = as_json(contents("active.json", folder, "file active.json"), "The file active.json").get("profile")
                 if not isinstance(id, str) or not ID.fullmatch(id): raise Broken("The file active.json has no profile ID of small letters, digits and hyphens.")
-                if id == STANDARD.id: return id, None, None
+                if id == BUILT_IN: return PLAIN.id, None, None
                 with opened("profiles", FOLDER, "folder of the profiles", folder) as profiles:
                     return id, contents(f"{id}.json", profiles, "file of the chosen profile"), None
         except Broken as e: return None, None, str(e)
@@ -66,7 +68,7 @@ class Prompts:
         self.settled, self.trouble = (id, data, trouble), trouble
         try:
             if trouble: raise Broken(trouble)
-            self.profile = await self.counted(STANDARD if data is None else read(id, data))
+            self.profile = await self.counted(PLAIN if data is None else read(id, data))
             self.note("profile_loaded", id=self.profile.id, hash=self.profile.hash, tokens=self.profile.tokens)
         except Exception as e:
             self.trouble = str(e) if isinstance(e, Broken) else "The chosen profile couldn't be read."

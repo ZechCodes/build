@@ -5,7 +5,7 @@ from unittest import mock
 
 import shared  # noqa: F401 (says where the kit is)
 import transcript as T
-from stand_ins import AGENT, MUTED, Conversation
+from stand_ins import AGENT, Conversation
 
 HERE = Path(__file__).parent
 
@@ -86,11 +86,10 @@ class KeptTest(Conversation):
         fixer = {**AGENT, "id": "agent-fixer", "name": "Relay fixer"}
         self.mode.known.agents = [fixer]
         self.answers |= {"list_agents": {"rows": [fixer], "total": 1}, "send_instruction": {"status": "queued", "sent_to": {"agent": "Relay fixer"}}}
-        self.replies["Tell"] = 'send("Relay fixer", "It is down.")'
+        self.replies |= {"Tell": 'send("Relay fixer", "It is down.")', "Result of send": "I've told Relay fixer."}
         await self.ask("Tell really fix her that it is down.")
-        heard, given = self.words("heard")[0], self.words("given")[0]["text"]
-        self.assertEqual((heard["heard"], heard["text"]), ("Tell really fix her that it is down.", "Tell Relay fixer that it is down."))
-        self.assertTrue(given.endswith("Tell Relay fixer that it is down."))
+        heard = self.words("heard")[0]
+        self.assertEqual((heard["heard"], heard["text"]), ("Tell really fix her that it is down.",) * 2)
         self.assertEqual(self.words("wrote")[0]["text"], 'send("Relay fixer", "It is down.")')
         self.assertEqual(self.words("called")[0]["arguments"], {"agent": "Relay fixer", "message": "It is down."})
         self.assertEqual([json.loads(e["arguments"])["text"] for e in self.words("build") if e["tool"] == "send_instruction"], ["It is down."])
@@ -111,7 +110,7 @@ class KeptTest(Conversation):
         await self.hear("you have three of them now who is working", True)
         await self.until(lambda: len(self.words("heard")) > 1)
         heard = self.words("heard")[-1]
-        self.assertEqual((heard["heard"], heard["own"], heard["text"]), ("you have three of them now who is working", "who is working", "Who is working?"))
+        self.assertEqual((heard["heard"], heard["text"]), ("you have three of them now who is working", "who is working"))
 
     async def test_a_reply_that_the_user_cuts_off_says_how_far_it_got(self):
         self.helpers.lasts = 100.0   # Still playing when it is cut off.
@@ -121,7 +120,7 @@ class KeptTest(Conversation):
         await self.hear("Wait, what about Pear?", True)
         await self.until(lambda: self.words("stopped"))
         cut = self.words("stopped")[0]
-        self.assertEqual((cut["why"], cut["muted"], cut["text"]), ("user", False, "You have three projects, Pear, Plum and Quince."))
+        self.assertEqual((cut["muted"], cut["text"]), (False, "You have three projects, Pear, Plum and Quince."))
         self.assertTrue(cut["text"].startswith(cut["heard"]) and cut["heard"] != cut["text"])
 
     async def test_a_reply_that_the_app_cuts_off_during_a_mute_says_that(self):
@@ -129,16 +128,10 @@ class KeptTest(Conversation):
         self.replies["projects"] = "You have three projects: Pear, Plum and Quince."
         await self.hear("What projects do I have?", True)
         await self.until(self.playing)
-        for _ in range(20): await self.mode.from_app(MUTED)
+        await self.mode.from_app({"type": "edgeinstant.input.gate", "open": False})
         await self.mode.from_app({"type": "response.cancel"})
         await self.until(lambda: self.words("stopped"))
-        self.assertEqual((self.words("stopped")[0]["why"], self.words("stopped")[0]["muted"]), ("app", True))
-
-    async def test_a_sentence_that_code_holds_back_is_there(self):
-        self.replies |= {"Tell": "I've told Paper Mill to run the tests.", "Nothing has been sent": "I haven't sent it yet."}
-        await self.ask("Tell Paper Mill to run the tests.")
-        self.assertEqual(self.words("held_back")[0], {"why": "claimed", "text": "I've told Paper Mill to run the tests."})
-        self.assertEqual(self.facts("corrected")[0]["why"], "claimed")
+        self.assertTrue(self.words("stopped")[0]["muted"])
 
 
 class PrintedTest(unittest.TestCase):

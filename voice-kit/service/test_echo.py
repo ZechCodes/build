@@ -160,10 +160,6 @@ class Users(unittest.TestCase):
     def test_unless_voice_said_it(self):
         self.assertEqual(Echo().users("shop builder does not add gift cards", "Shop builder does not add gift cards."), "")
 
-    def test_while_nothing_is_listened_to_it_may_be_theirs(self):
-        for heard, users in (("shop builder is don't gift cards", "don't"), ("shop builder is adding gift cards never", "never"), ("shop builder is adding gift cards", "")):
-            with self.subTest(heard): self.assertEqual(Echo().different(heard, self.PLAN), users)
-
     def test_a_misheard_word_is_ours_after_all_once_voice_is_heard_going_on(self):
         for more, ours in (("cards", "lift"), ("tell mira to stop", "")):
             with self.subTest(more):

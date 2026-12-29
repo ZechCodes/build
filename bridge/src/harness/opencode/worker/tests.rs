@@ -139,6 +139,17 @@ async fn inbox_receipt_survives_lost_events_and_identical_followups() {
         .with_priority(1)
         .mount_as_scoped(&http)
         .await;
+    Mock::given(method("PATCH"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(0)
+        .mount(&http)
+        .await;
+    assert!(worker
+        .server
+        .client
+        .input_in_inbox(SESSION, &first)
+        .await
+        .unwrap());
     let disconnected = worker.events.as_mut().unwrap().next().await;
     assert!(disconnected.is_err());
     worker.on_event(disconnected).await.unwrap();
@@ -234,7 +245,20 @@ async fn failed_current_compaction_preserves_context_despite_prior_success() {
             .mount(&http)
             .await;
     }
+    let input_id = input.id.clone();
+    input.mark_seen(&shared);
     worker.input = Some(input);
+    worker
+        .on_event(Ok(Event {
+            kind: "session.compaction.started".into(),
+            data: json!({"sessionID":SESSION,"reason":"manual","inputID":input_id}),
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        activity.try_recv().unwrap().activity,
+        AgentActivity::Compaction { completed: false }
+    );
     worker
         .on_event(Ok(Event {
             kind: "session.compaction.ended".into(),

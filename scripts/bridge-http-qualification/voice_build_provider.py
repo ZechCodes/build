@@ -148,6 +148,10 @@ class Permissions(Speech):
         self.control = control
         self.results = asyncio.Queue()
         self.voiced = 0
+        self.last_voice = None
+        self.last_gap = None
+        self.whole_utterance = False
+        self.capture_number = 0
         self.context = False
         self.update = asyncio.Event()
         self.voice_after_proposal = 0
@@ -156,8 +160,29 @@ class Permissions(Speech):
         assert type(opened) is bool and self.gate is not opened
         self.gate = opened
         self.record("input_open" if opened else "input_closed", samples=self.samples)
-        if not opened and self.reply is None and self.voiced >= 10:
-            self.reply = asyncio.create_task(self.offer_call())
+        if not opened and self.reply is None and self.capture_number:
+            if self.voiced >= 10:
+                self.reply = asyncio.create_task(self.offer_call())
+            else:
+                self.record("capture_discarded", capture=self.capture_number)
+
+    def observe_speech(self, event):
+        if level(base64.b64decode(event["audio"], validate=True)) <= SPEECH_LEVEL:
+            return
+        start_of_span = self.last_voice is None or self.samples - self.last_voice >= 12_000
+        if start_of_span:
+            self.whole_utterance = self.last_gap is None or self.samples - self.last_gap >= 24_000
+            self.voiced = 0
+        self.last_voice = self.samples
+        if self.reply is not None:
+            self.voice_after_proposal += 1
+            if self.voice_after_proposal == 7:
+                self.record("followup_captured")
+        elif self.whole_utterance:
+            self.voiced += 1
+            if self.voiced == 10:
+                self.capture_number += 1
+                self.record("request_captured", capture=self.capture_number)
 
     def receive(self, event):
         match event["type"]:
@@ -167,14 +192,12 @@ class Permissions(Speech):
                 self.record("context_received")
             case "input_audio_buffer.append":
                 super().receive(event)
-                if level(base64.b64decode(event["audio"], validate=True)) > SPEECH_LEVEL:
-                    self.voiced += 1
-                    if self.voiced == 10:
-                        self.record("request_captured")
-                    if self.reply is not None:
-                        self.voice_after_proposal += 1
-                        if self.voice_after_proposal == 7:
-                            self.record("followup_captured")
+                self.observe_speech(event)
+            case "input.gap":
+                super().receive(event)
+                self.last_gap = self.samples
+                self.last_voice = None
+                self.voiced = 0
             case "conversation.item.create":
                 item = event["item"]
                 assert item["type"] == "function_call_output"
@@ -199,7 +222,7 @@ class Permissions(Speech):
                     "arguments": {"title": f"Permission case {self.session}", "project": "Voice permissions"}}
         await self.socket.send_json(call)
         await self.socket.send_json(trace[6])
-        self.record("proposal_sent")
+        self.record("proposal_sent", capture=self.capture_number)
         if self.session == 6:
             while not self.control.exists():
                 await asyncio.sleep(0.04)

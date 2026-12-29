@@ -347,9 +347,22 @@ async function permissionRequest(session, choice) {
   await startVoice();
   await providerEvent("negotiated_permissions", { session, create: choice !== "never" });
   await providerEvent("context_received", { session });
-  await providerEvent("request_captured", { session });
-  await page.locator("#voice-desktop").getByRole("button", { name: "Mute microphone", exact: true }).click();
-  await providerEvent("proposal_sent", { session });
+  await finishCapturedRequest(session);
+}
+
+async function finishCapturedRequest(session) {
+  const controls = page.locator("#voice-desktop");
+  // The synthetic service discards any span that crosses a gap. Give it a
+  // fresh captured utterance if a gap crossed the browser's Mute gesture.
+  for (const capture of [1, 2, 3]) {
+    await providerEvent("request_captured", { session, capture });
+    await controls.getByRole("button", { name: "Mute microphone", exact: true }).click();
+    const result = await until("the captured request to finish", async () => (await providerEvents()).find(
+      (item) => item.session === session && item.capture === capture && ["proposal_sent", "capture_discarded"].includes(item.event)));
+    if (result.event === "proposal_sent") return;
+    await controls.getByRole("button", { name: "Unmute microphone", exact: true }).click();
+  }
+  throw new Error("Capture loss prevented a complete fixture request");
 }
 
 async function finishPermissionRequest(session) {

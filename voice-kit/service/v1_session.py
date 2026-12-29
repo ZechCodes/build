@@ -281,6 +281,8 @@ class Conversation:
             if self.voice.talking.done():
                 self.voice.talking.result()
             self.input.check_lag()
+            if self.job and self.job.cancelling():
+                continue  # stop_job owns cancellation cleanup and propagates any failure.
             if self.job and self.job.done():
                 self.job.result()
                 self.job = self.live = self.loss_job = None
@@ -367,7 +369,8 @@ class Conversation:
     def start(self, *, defer=False, missing_audio=False):
         self.runs += 1
         self.live = None
-        self.job = asyncio.create_task(self.generate(defer or missing_audio, missing_audio))
+        loss = self.input.loss if missing_audio else None
+        self.job = asyncio.create_task(self.generate(defer or missing_audio, missing_audio, loss))
         self.loss_job = self.job if missing_audio else None
 
     def release_old_history(self):
@@ -386,7 +389,7 @@ class Conversation:
         await self.wire.send("response.created", turn=turn.number)
         return turn
 
-    async def generate(self, defer, missing_audio):
+    async def generate(self, defer, missing_audio, loss):
         messages = self.model.memory.to_send()
         if missing_audio:
             # A superseded notice should not become part of the next request's history.
@@ -403,6 +406,8 @@ class Conversation:
                     await asyncio.sleep(.01)
                 await self.audio.flush(turn)
                 turn.remember()
+                if missing_audio and turn.samples and self.gate is True:
+                    self.input.repeat_emitted(loss)
                 await self.seal(turn, "completed")
                 if turn.calls and self.model.memory.profile.room <= 0:
                     await self.overflow(turn)

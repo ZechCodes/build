@@ -1,5 +1,5 @@
 """Which program hears, and what it is told."""
-import io, json, struct, tempfile, types, unittest
+import asyncio, io, json, struct, tempfile, types, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -76,6 +76,22 @@ class HelpersTest(unittest.IsolatedAsyncioTestCase):
         it.on_line(1, 10, "tell mira", scores=[1, .4])
         it.on_line(1, 20, "tell mira", end=True)
         self.assertEqual(told, [("tell mira", False, [1, .4]), ("tell mira", True, ())])
+
+    async def test_reset_drops_late_words_even_after_new_audio_arrives(self):
+        it, told = self.made(), []
+        it.listen(lambda *words: told.append(words))
+        earlier = it.conversation
+        it.start_again()
+        it.hear(bytes(1920))
+
+        async def lines():
+            yield b'{"ready": true}'
+            for generation, text in ((earlier, "delayed damaged words"), (it.conversation, "first intact request")):
+                yield json.dumps({"n": generation, "until": 960, "words": text, "end": True}).encode()
+
+        it.ears.stdout = lines()
+        await it.read_ears(asyncio.get_running_loop().create_future())
+        self.assertEqual(told, [("first intact request", True, ())])
 
 
 if __name__ == "__main__": unittest.main()

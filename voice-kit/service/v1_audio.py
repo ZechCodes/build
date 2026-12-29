@@ -14,7 +14,8 @@ class Input:
         self.hearing = Hearing(helpers)
         self.hearing.told_of_mutes()
         self.behind = 0.0
-        self.tainted = self.held = self.discard_flush = self.delivered = False
+        self.loss = None
+        self.held = self.discard_flush = self.delivered = False
         helpers.listen(self.words)
 
     def append(self, sound):
@@ -27,24 +28,24 @@ class Input:
         self.hearing.on_words(text, ended, scores)
         if ended:
             self.finish()
-        elif text and not self.held and not self.tainted:
+        elif text and not self.held and self.loss is None:
             self.partial(self.hearing.text)
 
     def finish(self):
         hearing = self.hearing
         unclear = hearing.unclear
         text = hearing.take()
-        if text and not (self.held or self.tainted or self.discard_flush):
+        if text and self.loss is None and not (self.held or self.discard_flush):
             self.utterance(text, unclear)
         if text:
-            self.tainted = False
+            self.loss = None
 
     async def gate(self, opened):
         self.hearing.gate(opened)
         if opened:
-            self.tainted = False
+            self.loss = None
             return
-        self.discard_flush = self.tainted
+        self.discard_flush = self.loss is not None
         try:
             await self.helpers.flush()
             self.finish()
@@ -59,14 +60,20 @@ class Input:
         self.hearing.heard, self.hearing.spent = [], 0
 
     def gap(self):
-        notify = not (self.tainted or self.held)
-        self.tainted = not self.held
+        notify = self.loss is None and not self.held
+        self.loss = None if self.held else object()
         self.reset()
         return notify
 
+    def repeat_emitted(self, loss):
+        if loss is not None and loss is self.loss:
+            # The recognizer drops both queued PCM and late results from its old generation.
+            self.reset()
+            self.loss = None
+
     def hold(self, held):
         self.held = held
-        self.tainted = False
+        self.loss = None
         self.reset()
 
     def check_lag(self):

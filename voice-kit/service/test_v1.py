@@ -4,11 +4,14 @@ import base64
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import aiohttp
 
 import serve
 import stand_ins
+from v1_audio import Input
+from v1_plain import MISSING_AUDIO
 from v1_wire import PROTOCOL, Fault, Rate, Wire
 
 BLOCK = base64.b64encode(b"\x00\x30" * 960).decode()
@@ -265,6 +268,44 @@ class V1(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(helper.spoken, ["Could you repeat that?", "Fresh reply."])
         self.assertFalse(any("damaged" in message["content"] for prompt in helper.read for message in prompt))
 
+    async def test_open_mic_accepts_the_first_answer_when_no_damaged_tail_finishes(self):
+        helper = Script([("damaged beginning", False), None, ("first intact request", True)], ["Fresh reply."])
+        helper.loss_reply = "Could you repeat that?"
+        helper.delay_loss = asyncio.Event()
+        helper.lasts = .04
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        await send(ws, "input.gap", at=960)
+        await asyncio.wait_for(helper.loss_started.wait(), 2)
+        await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+        await self.quiet(ws)
+        loss_generation = helper.starts
+        helper.delay_loss.set()
+
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+        _, done = await audible(ws)
+        self.assertEqual(done["status"], "completed")
+        await self.quiet(ws)
+        await send(ws, "input_audio_buffer.append", start=1920, audio=BLOCK)
+        self.assertEqual(await receive(ws), {"type": "response.created", "turn": 2})
+        await audible(ws)
+        self.assertEqual(helper.read[-1][-1]["content"], "first intact request")
+        self.assertEqual(helper.starts, loss_generation + 1)
+
+    def test_a_completed_repeat_does_not_reset_a_newer_gap(self):
+        helper = Script([], [])
+        heard = Input(helper, self.fail, self.fail)
+        heard.gap()
+        earlier_loss = heard.loss
+        heard.gap()
+        newer_loss, generation = heard.loss, helper.starts
+
+        heard.repeat_emitted(earlier_loss)
+        self.assertIs(heard.loss, newer_loss)
+        self.assertEqual(helper.starts, generation)
+
     async def test_muting_allows_the_loss_reply_to_finish(self):
         helper = Script([("damaged beginning", False)], [])
         helper.loss_reply = "Could you repeat that?"
@@ -310,6 +351,71 @@ class V1(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(helper.read[-1][-1]["content"], "clean request")
         self.assertEqual(helper.spoken, ["Fresh reply."])
         self.assertFalse(any("damaged" in message["content"] for prompt in helper.read for message in prompt))
+
+    async def test_fresh_press_keeps_the_socket_when_the_worker_wakes_during_cancellation(self):
+        model_active, model_finished, worker_waiting = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        original_sleep = asyncio.sleep
+
+        class WaitingModel(Script):
+            async def write(self, messages, **kwargs):
+                if messages[-1]["content"] == MISSING_AUDIO:
+                    asyncio.current_task().add_done_callback(lambda _: model_finished.set())
+                    model_active.set()
+                    await asyncio.Event().wait()
+                async for piece in super().write(messages, **kwargs):
+                    yield piece
+
+        async def wake_before_cleanup(delay, result=None):
+            worker = asyncio.current_task().get_coro().__qualname__ == "Conversation.work"
+            if worker and model_active.is_set() and not model_finished.is_set():
+                worker_waiting.set()
+                await model_finished.wait()
+                return result
+            return await original_sleep(delay, result)
+
+        helper = WaitingModel([("damaged beginning", False), ("fresh request", True)], ["Fresh reply."])
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        with patch.object(asyncio, "sleep", wake_before_cleanup):
+            await send(ws, "input.gate", open=True)
+            await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+            await send(ws, "input.gap", at=960)
+            await asyncio.wait_for(worker_waiting.wait(), 2)
+            await send(ws, "input.gate", open=False)
+            await send(ws, "input.gate", open=True)
+            await asyncio.wait_for(model_finished.wait(), 2)
+            await send(ws, "input_audio_buffer.append", start=960, audio=BLOCK)
+            self.assertEqual(await receive(ws), {"type": "response.created", "turn": 1})
+            samples, done = await audible(ws)
+            self.assertGreater(samples, 0)
+            self.assertEqual(done, {"type": "response.done", "turn": 1, "status": "completed"})
+        self.assertEqual(helper.spoken, ["Fresh reply."])
+        self.assertEqual(helper.read[-1][-1]["content"], "fresh request")
+        await self.quiet(ws)
+
+    async def test_cancelling_a_repeat_still_surfaces_a_backend_failure(self):
+        class FailingModel(Script):
+            async def write(self, messages, **kwargs):
+                if messages[-1]["content"] == MISSING_AUDIO:
+                    self.loss_started.set()
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError as error:
+                        raise RuntimeError("the backend failed during cleanup") from error
+                async for piece in super().write(messages, **kwargs):
+                    yield piece
+
+        helper = FailingModel([("damaged beginning", False)], [])
+        listener = await Listener(self, [helper]).start()
+        ws = await listener.connect()
+        await send(ws, "input.gate", open=True)
+        await send(ws, "input_audio_buffer.append", start=0, audio=BLOCK)
+        await send(ws, "input.gap", at=960)
+        await asyncio.wait_for(helper.loss_started.wait(), 2)
+        await send(ws, "input.gate", open=False)
+        await send(ws, "input.gate", open=True)
+        self.assertEqual(await receive(ws), {"type": "error", "code": "backend_unavailable"})
+        self.assertEqual((await ws.receive(timeout=2)).data, 1011)
 
     async def test_a_new_press_cuts_an_audible_loss_reply(self):
         helper = Script([("damaged beginning", False), ("clean request", True)], ["Fresh reply."])

@@ -15,6 +15,7 @@ import { createInboxHeader } from "./inboxHeader.js";
 import { bulkReadMessage, cachedReadSources, createInboxMarkAllRead } from "./inboxMarkAllRead.js";
 import { isBulkReadTarget } from "./inboxReadBounds.js";
 import { projectMenuModel } from "./toolbarModel.js";
+import { syncDiagnostics } from "./syncDiagnostics.js";
 
 const NOTICE_MS = 6000;
 
@@ -178,7 +179,9 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
       menu: { devices: deviceChoices(projects, devices, filters.deviceIds), projects, filters, matchCount: result.matchCount } });
     if (!visible || !list) return result.nextAt;
     const openRows = new Map(Object.values(result.groups).flat().map(row => [row.key, row]));
-    return drawGroups(list, { ...projection.options, headingAlerts }, result, metadata, openRows);
+    const deadline = drawGroups(list, { ...projection.options, headingAlerts }, result, metadata, openRows);
+    syncDiagnostics.inbox(result.totalUnread, everyAlert);
+    return deadline;
   }
 
   function closeMenus() {

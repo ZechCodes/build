@@ -1332,6 +1332,20 @@ describe("when a pass runs", () => {
     expect(calls("board.list")).toHaveLength(2);
   });
 
+  it("catches up on focus when a covered window never became hidden", async () => {
+    await boot([branchItem()]);
+    const clock = vi.spyOn(Date, "now");
+    try {
+      window.dispatchEvent(new Event("blur"));
+      clock.mockReturnValue(Date.now() + 10_000);
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+      expect(calls("board.list")).toHaveLength(2);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("leaves the whole job to the tab that holds the lock", async () => {
     vi.stubGlobal("navigator", { locks: { request: vi.fn(async () => undefined) } }); // never granted
     vi.resetModules();

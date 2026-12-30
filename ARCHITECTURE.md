@@ -10276,7 +10276,11 @@ Words written beside a staged secret are never sent without it.
   `local-cache`.
 - **The sync layer** is `spa/src/core/cacheSync.js`, the main reader of the
   wire. On a greeting, a reconnect or a tab return, `syncDevice()` makes one
-  ordered pass per device. `subscribeConnectionSync(listener)` immediately reports
+  ordered pass per device. A return includes a visible window regaining focus
+  after at least five seconds away, even if the browser never hid it.
+  `visibility.js` consumes the blur on a visibility change so the accompanying
+  focus event cannot start a second pass. Short window switches leave ongoing
+  reads and pushes alone. `subscribeConnectionSync(listener)` immediately reports
   a boolean and returns an unsubscribe function. Only the connection status
   ring consumes this signal. A connect/reconnect pass starts the active period;
   each device captures its pending/running push jobs and catch-up rounds after
@@ -10935,6 +10939,16 @@ Active request ages are computed only on report reads, using the mounted panel's
 existing refresh. Copy and Share include the timing record; Clear resets its
 history while preserving live counters and an active ring. Reload discards it.
 No new timer, persistent store or connection-state UI is introduced.
+
+**Copy sync timing** copies just the readable sync section, excluding connection
+events. It includes the latest eight open or return samples. Open starts at
+navigation time zero. Visibility and focus returns start at the accepted wake
+event and record the next animation frame. Each sample estimates the frame after
+the first Inbox draw and the first changes in aggregate unread and alert counts
+over 30 seconds. Counts come from the cache-backed Inbox renderer. A redraw can
+repeat cached data, local actions can move counts, and an edit that preserves
+both totals is invisible to this measure. The frame callback provides an
+estimate and cannot confirm display or arrival from the bridge.
 
 ### Connection state machine
 
@@ -11901,8 +11915,9 @@ keeps alerts at each greeting: `alerts.v1` in the capabilities and
 device keeps the earlier interface: the Watch switch, mentions, asks with
 Dismiss, and `needsYouRule.js`. Nothing mixes the two on one device.
 
-**One collection.** `alertSync.js` lists the open alerts when a bridge greets and
-applies each `alerts.changed`; `alertModel.js` merges by revision. The panel,
+**One collection.** `alertSync.js` lists open alerts on greeting and on the
+same foreground returns as cache sync. Each capable device refreshes
+independently. `alertModel.js` merges lists and `alerts.changed` pushes by revision. The panel,
 bubbles, Needs you and app icon are all computed from this record. The newest
 200 ended alerts are kept too, so a message can say how its alert ended
 (`alertOutcome.js`). A bridge that ends an alert while the app cannot hear it

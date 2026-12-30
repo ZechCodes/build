@@ -474,7 +474,7 @@ const sourceFingerprintParts = {
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
   // #425: alerts.list, by its literal name.
-  "core/alertSync.js": ["f53f5f3c", "f3b315a3", "abd6a822", "f34cac0f", "f700873e", "dd04cdaa", "2dfea143", "b795ba02"],
+  "core/alertSync.js": ["035cd17d", "bfd71c59", "5119a87f", "27b6970b", "f128fdec", "51f1578f", "f1c5f9d3", "6e30f55c"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
   // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
-  "core/cacheSync.js": ["89e44ec6", "fd6f293c", "00bff807", "3596d683", "b241940c", "82d9b618", "187e35a9", "4606fbd8"],
+  "core/cacheSync.js": ["0bea4d3c", "37bbe8b1", "53ed9de0", "bb6efb2d", "7905bb34", "647f898a", "43199b7e", "a02b44d9"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -825,7 +825,7 @@ const sourceFingerprintParts = {
   // #462: thread.user_messages takes a SQL read credit.
   "core/sqlReadCredits.js": ["b84a3bfc", "9b657f47", "e93e214b", "e18d99e3", "23adf4c3", "61e80a02", "c75d4a89", "34994e8f"],
   // #997 syncDiagnostics.js:14: the device label extends diagnostics only; RPC verb inventory is unchanged.
-  "core/syncDiagnostics.js": ["699d4595", "41400002", "6be4a4de", "45c68a8d", "f59ab913", "b68f7991", "936cad7b", "48ee7871"],
+  "core/syncDiagnostics.js": ["e584a4dd", "07479040", "d22c553a", "8f223b00", "e7661c3b", "13ab4bd8", "954b7da2", "29fd6e81"],
   "core/syncLists.js": ["3ec5f6bd", "8a60e37e", "19067862", "25306c63", "c4dbbc54", "c219e6a7", "2348f7b5", "faab500b"],
   "core/syncSuccessors.js": ["8f215712", "252114ce", "b5f282bf", "3b818ded", "2bfe5a52", "60ced14f", "965e228e", "9af31a83"],
   // #997 syncTaskPhases.js:25: task pages keep existing reads while session publication yields to the device owner.

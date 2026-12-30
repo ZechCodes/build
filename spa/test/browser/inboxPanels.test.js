@@ -1,3 +1,4 @@
+import { useWebKitButtonFocus } from "./webkitButtonFocus.mjs";
 import { describe, expect, it } from "vitest";
 import {
   clearInboxFilter, closeInboxFilters, groupInboxBy, inboxFilterPress, openInboxFilters, toggleInboxFilter,
@@ -64,6 +65,83 @@ const fieldFace = (locator) => locator.evaluate((element) => {
 
 const TWO_ROWS = [["project"], ["kind", "device"]];
 const ONE_ROW = [["project", "kind", "device"]];
+
+describe("WebKit button focus", () => {
+  const touch = { width: 390, height: 844, hasTouch: true };
+
+  it.each(["project", "device"])("opens the %s list on the first tap and accepts a choice", async (name) => {
+    await onInbox(async (page) => {
+      await useWebKitButtonFocus(page);
+      await opener(page).tap();
+      const press = inboxFilterPress(page, name);
+      await press.tap();
+      expect(await press.getAttribute("aria-expanded")).toBe("true");
+      const option = panel(page).locator(".fmenu-row:visible").first();
+      await option.tap();
+      await expect.poll(() => option.getAttribute("aria-selected")).toBe("true");
+      if (name === "device") {
+        await inboxFilterPress(page, "project").tap();
+        expect(await press.getAttribute("aria-expanded")).toBe("false");
+      }
+      await inboxFilterPress(page, "project").tap();
+      const type = panel(page).getByRole("combobox", { name: "Type" });
+      await type.tap();
+      await type.selectOption("task");
+      await expect.poll(() => type.inputValue()).toBe("task");
+      await panel(page).getByRole("button", { name: "Reset" }).tap();
+      await expect.poll(() => type.inputValue()).toBe("");
+      expect(await press.innerText()).toBe(name === "device" ? "All Devices" : "All Projects");
+      expect(await panel(page).isVisible()).toBe(true);
+    }, touch);
+  }, 40_000);
+
+  it.each(["filter", "search"])("toggles %s by touch and switches panels", async (name) => {
+    await onInbox(async (page) => {
+      await useWebKitButtonFocus(page);
+      const search = page.locator("[data-inbox-search]");
+      const [first, other] = name === "filter" ? [opener(page), search] : [search, opener(page)];
+      await first.tap();
+      expect(await first.getAttribute("aria-expanded")).toBe("true");
+      await first.tap();
+      expect(await first.getAttribute("aria-expanded")).toBe("false");
+      await first.tap();
+      await other.tap();
+      expect(await first.getAttribute("aria-expanded")).toBe("false");
+      expect(await other.getAttribute("aria-expanded")).toBe("true");
+    }, touch);
+  }, 40_000);
+
+  it("still dismisses on Tab, focus on the rail, and an outside press", async () => {
+    await onInbox(async (page) => {
+      await useWebKitButtonFocus(page);
+      await opener(page).tap();
+      await panel(page).getByRole("button", { name: "Reset" }).focus();
+      await page.keyboard.press("Tab");
+      expect(await panel(page).isVisible()).toBe(false);
+      await opener(page).tap();
+      await page.locator("#inbox-rail").focus();
+      expect(await panel(page).isVisible()).toBe(false);
+      await opener(page).tap();
+      await page.locator("#inbox-header h2").tap();
+      expect(await panel(page).isVisible()).toBe(false);
+    }, touch);
+  }, 40_000);
+
+  it("closes a split menu when tapping its caret with a row focused", async () => {
+    await onInbox(async (page) => {
+      await useWebKitButtonFocus(page);
+      for (const selector of ["#inbox-add .caret", ".inbox-view-button"]) {
+        const caret = page.locator(selector);
+        await caret.focus();
+        await page.keyboard.press("ArrowDown");
+        expect(await caret.getAttribute("aria-expanded")).toBe("true");
+        await caret.tap();
+        expect(await caret.getAttribute("aria-expanded")).toBe("false");
+      }
+    }, touch);
+  }, 40_000);
+});
+
 
 describe.each([
   { name: "a phone", width: 390, height: 844, hasTouch: true, rows: TWO_ROWS },

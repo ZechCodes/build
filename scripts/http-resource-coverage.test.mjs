@@ -781,7 +781,7 @@ const sourceFingerprintParts = {
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
   // #1202: device snapshot continuations use the existing sync.snapshot limit parameter.
-  "core/scopedSyncEngine.js": ["45f1d6ee", "dec0f3ed", "51488ef3", "ec05c8a7", "c4555477", "dae0e462", "37598a13", "403b7e8a"],
+  "core/scopedSyncEngine.js": ["e8390616", "e8016f6a", "49835e1a", "6151e17e", "9aa16059", "6c87b983", "0e3a5377", "cc7273df"],
   // #1005: staged-secret draft metadata and cache reads use explicit secrets.* methods.
   // #1006 stage/revoke are the two finite methods forwarded by agentRail's
   // reviewed secret draft dispatcher; unavailable live capability rejects.

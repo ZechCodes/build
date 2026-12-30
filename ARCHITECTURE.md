@@ -10418,7 +10418,9 @@ Words written beside a staged secret are never sent without it.
   can retry after 100, 200 and 400 ms before the normal backoff. These
   retries recapture and check the cursor again. Multipage snapshots,
   continuations, transport failures and bridge refusals retain their
-  ordinary retry schedule.
+  ordinary retry schedule. Recaptures and ordinary retries advance separate
+  counters. Committing a snapshot or changes page resets both, even if the
+  next read fails before catch-up finishes.
   Every changes continuation keeps that run's original request cursor; the latest
   committed cursor supplies only the transaction's comparison baseline.
   Historical upserts carry the current entity projection, so a null current

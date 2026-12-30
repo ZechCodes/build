@@ -1019,7 +1019,10 @@ fn ordinary_status_observer_records_a_complete_named_frame() {
             "the actual status guard participates in the whole-frame cohort"
         );
     }
-    assert_eq!(captured["agent.poll_status"]["entered.lock"]["count"], 2);
+    assert_eq!(
+        captured["agent.poll_status"]["entered.lock"]["count"], 3,
+        "one initial acquisition and one after each off-lock commit"
+    );
 }
 
 fn expected_request_samples() -> Vec<(String, usize)> {

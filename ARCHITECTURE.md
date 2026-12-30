@@ -10439,6 +10439,12 @@ Words written beside a staged secret are never sent without it.
   wait behind visible recovery on that device. Background jobs check again
   at admission when a new pane opens. A different device or replacement
   greeting has independent admission.
+  Automatic viewport reports with a thread and both sequence bounds can
+  invalidate all pending task and device captures. Let the visible reads
+  already running on that adapter settle first, for at most 500 ms or until
+  page hide. Keep the original sequence pair and check the greeting again
+  before dispatch. Explicit read actions stay immediate. All dispatched
+  reports still take the device mutation fence.
   Unpushed metadata reads send `if_diff_key` only when the held record has the
   complete diff shape; the lighter pushed summary requires a full shape read.
   Commit patches exceeding the warming cap leave only a `patch-over-cap`

@@ -621,7 +621,7 @@ async function prepareReads(context, turn, reason) {
   const early = lazyViewReadsEnabled(deviceId) && (turn.connection || reason === "visibility");
   if (early) {
     turn.visibleChat = startVisibleChat(context);
-    turn.scopedRecovery = recoverScopes(deviceId, reason).catch(() => []);
+    turn.scopedRecovery = trackVisibleRead(context.adapter, recoverScopes(deviceId, reason).catch(() => []));
   }
   await subscribeDevice(context);
   if (!context.active()) return;

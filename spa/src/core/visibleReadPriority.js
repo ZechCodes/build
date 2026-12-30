@@ -18,3 +18,21 @@ export async function visibleReadsSettled(adapter) {
   while (!ready()) await Promise.allSettled(pending.get(adapter));
   return ready;
 }
+
+// A viewport report is a device-wide mutation. Give the current reads a
+// chance to commit first, without letting slow or later reads strand a mark.
+// The exact sequence and generation were already fixed by the viewport.
+export function viewportReportDelay(adapter) {
+  const reads = pending.get(adapter);
+  if (!reads?.size) return null;
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      globalThis.removeEventListener?.("pagehide", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, 500);
+    globalThis.addEventListener?.("pagehide", finish);
+    void Promise.allSettled(reads).then(finish);
+  });
+}

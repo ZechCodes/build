@@ -5,6 +5,7 @@
 // already knows its device and supplies it explicitly, even before the inbox
 // has indexed that owner's row.
 
+import { viewportReportDelay } from "./visibleReadPriority.js";
 import { entityIdOf } from "./entityId.js";
 import { verbCall } from "./inboxDevices.js";
 import { contextFor, homeContext } from "./deviceContexts.js";
@@ -43,6 +44,11 @@ export async function markSeen(entityId, agentId, readFromSequence = null, readT
   const row = seenRow(entityId, deviceId);
   const call = verbCall(row);
   const context = readContext(seenDeviceId(row), call);
+  const wait = delayForViewport(context, agentId, threadId, readFromSequence, readThroughSequence);
+  if (wait) {
+    await wait;
+    if (!sameGreeting(context)) return false;
+  }
   try {
     await call("entity.seen", seenParams(entityId, agentId, readFromSequence, readThroughSequence, threadId));
   } catch {
@@ -51,6 +57,16 @@ export async function markSeen(entityId, agentId, readFromSequence = null, readT
   // The report was accepted even if this compatibility read cannot finish.
   await queueRosterRefresh(context, entityId).catch(() => null);
   return true;
+}
+
+const sameGreeting = (context) => context.active() && contextFor(context.deviceId)?.adapter === context.adapter;
+
+// Only the rail supplies both limits. A deliberate Mark all read and
+// unbounded legacy reports keep their immediate dispatch.
+function delayForViewport(context, agentId, threadId, floor, through) {
+  if (agentId && threadId && Number.isSafeInteger(floor) && Number.isSafeInteger(through)) {
+    return viewportReportDelay(context.adapter);
+  }
 }
 
 const seenRow = (entityId, deviceId) => deviceId ? { ...rowHolding(entityId), deviceId } : rowHolding(entityId);
@@ -83,7 +99,7 @@ function readContext(deviceId, call) {
   const context = contextFor(deviceId);
   const session = context?.session;
   const requestScope = context?.cacheScope;
-  return { deviceId, call, session, requestScope, capabilities: () => context?.adapter?.capabilities,
+  return { deviceId, call, session, requestScope, adapter: context?.adapter, capabilities: () => context?.adapter?.capabilities,
     active: () => !context || contextFor(deviceId) === context && context.session === session
       && context.cacheScope === requestScope && context.active() };
 }

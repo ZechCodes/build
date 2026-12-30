@@ -32,8 +32,8 @@ function wrapTab(dialog, event) {
 }
 
 export function openModal({
-  dialogHtml, scrimId = "", onClosing, onClose = null, canDismiss = () => true, dismissOnBackdrop,
-  host = document.body, initialFocus = "button", trap = false, restoreFocus = null, isCovered = () => false,
+  dialogHtml, scrimId, onClosing, onClose, canDismiss = () => true, dismissOnBackdrop,
+  host = document.body, initialFocus = "button", dialogAxis = "height", trap = false, restoreFocus, isCovered = () => false,
 }) {
   const scrim = newScrim(host, scrimId, dialogHtml);
   const dialog = scrim.firstElementChild;
@@ -43,7 +43,7 @@ export function openModal({
   openScrims.add(scrim);
   if (trap) dialog.tabIndex = -1;
 
-  const onScreen = Promise.all([reveal(scrim, { axis: "opacity" }), reveal(dialog, { axis: "height" })]);
+  const onScreen = Promise.all([reveal(scrim, { axis: "opacity" }), reveal(dialog, { axis: dialogAxis })]);
 
   let closing = null;
   let visible = true;
@@ -51,7 +51,7 @@ export function openModal({
   const close = () => {
     if (closing) return closing;
     document.removeEventListener("keydown", onKeydown, { capture: true });
-    closing = Promise.all([hide(dialog, { axis: "height" }), hide(scrim, { axis: "opacity" })]).then(() => {
+    closing = Promise.all([hide(dialog, { axis: dialogAxis }), hide(scrim, { axis: "opacity" })]).then(() => {
       scrim.remove();
       openScrims.delete(scrim);
       if (onClose) onClose();

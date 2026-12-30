@@ -1,12 +1,13 @@
 import { searchInputSelector, searchRowSelector } from "./globalSearchPage.mjs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { openLayoutSession } from "./layoutHarness.mjs";
+import { loadBrowserModules, openLayoutSession } from "./layoutHarness.mjs";
 import { navigationAppShim, mountNavigationBreadcrumbs, navigationFixtureModules, panelSearchSelector, showPanelSearch } from "./navigationBreadcrumbSeed.mjs";
+const consoleModules = { consoleFold: "src/core/consoleFold.js" };
 let session;
 beforeAll(async () => {
   session = await openLayoutSession({
     plugins: [navigationAppShim],
-    moduleGroups: [navigationFixtureModules(), navigationFixtureModules(true)].map(Object.values),
+    moduleGroups: [navigationFixtureModules(), navigationFixtureModules(true), consoleModules].map(Object.values),
   });
 }, 30_000);
 afterAll(async () => { await session?.close(); });
@@ -132,10 +133,13 @@ it.each(["workspace", "workspaceTask"])("B4 overlay offsets follow measured %s t
     expect(panel.overlayTop - panel.toolbarBottom, JSON.stringify(panel)).toBeLessThanOrEqual(8);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.body.classList.contains("panel-open"));
+    await loadBrowserModules(page, consoleModules, basePath);
     await page.evaluate(() => {
       const consoleRegion = document.querySelector("#console-region");
       consoleRegion.innerHTML = '<div class="console"><div class="console-head"></div><div class="console-body">Offline console geometry probe</div></div>';
       consoleRegion.dataset.size = "full";
+      // The phone drawer keeps its own open size when the region collapses.
+      window.__layoutModules.consoleFold.revealConsoleBody(consoleRegion.querySelector(".console-body"), "full");
     });
     const toolbarBottom = await page.locator("#toolbar").evaluate(node => node.getBoundingClientRect().bottom);
     const consoleRegion = page.locator("#console-region");

@@ -17,7 +17,7 @@ const boxesOf = (page) => page.evaluate(() => {
   return Object.fromEntries(Object.entries({
     dialog: ".thread-lightbox", close: ".thread-lightbox-close", download: ".thread-lightbox-download",
     count: ".thread-lightbox-count", previous: ".thread-lightbox-prev", next: ".thread-lightbox-next",
-    head: ".attachment-document-head", body: ".attachment-document-body",
+    head: ".attachment-document-title", body: ".attachment-document-body",
   }).map(([name, selector]) => [name, box(selector)]));
 });
 
@@ -32,10 +32,17 @@ async function expectReadable(page, { width, height, screen }) {
   }
   const drawn = Object.entries(controls).filter(([, box]) => box);
   drawn.forEach(([name, box], at) => {
-    expect(box.bottom, `${name} is above the document`).toBeLessThanOrEqual(head.top + 1);
+    expect(apart(box, head), `${name} is clear of the title`).toBe(true);
+    expect(box.bottom, `${name} is above the document`).toBeLessThanOrEqual(body.top);
+    expect(box.bottom, `${name} shares the title row`).toBeGreaterThan(head.top);
     expect(box.right, `${name} is on the screen`).toBeLessThanOrEqual(dialog.right);
     drawn.slice(at + 1).forEach(([other, its]) => expect(apart(box, its), `${name} is clear of ${other}`).toBe(true));
   });
+  expect(await page.locator(".thread-lightbox").evaluate((node) => [
+    getComputedStyle(node).borderWidth,
+    getComputedStyle(node.querySelector(".attachment-document-head")).borderBottomWidth,
+    getComputedStyle(node.querySelector(".thread-lightbox-stage")).borderTopWidth,
+  ])).toEqual(["0px", "0px", "0px"]);
   expect(body.height).toBeGreaterThan(height * 0.6);
   expect(await page.locator(".thread-lightbox").evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 }
@@ -49,6 +56,26 @@ const switchOf = (page) => page.locator(".attachment-document [role=tab]").evalu
 const chosenBorder = (tabs) => tabs.find((tab) => tab.chosen).border;
 
 const textSize = (locator) => locator.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
+
+for (const width of [320, 900]) {
+  for (const theme of ["light", "dark"]) {
+    it(`fits a document and its controls at ${width}px in ${theme}`, async () => {
+      const view = { width, height: 720, hasTouch: width === 320, screen: width === 320 ? "phone" : "desktop" };
+      await withPage(async ({ page, basePath }) => {
+        await mountPostedAttachments(page, basePath, "chat", FILES, { theme });
+        await wirePosted(page);
+        const { dialog, open, tab } = parts(page);
+        await open(PLAN.name).click();
+        await dialog.getByRole("heading", { name: "Release plan" }).waitFor();
+        await expectReadable(page, view);
+        await tab("Source").click();
+        await expectReadable(page, view);
+        const tools = await dialog.locator(".attachment-document-controls").boundingBox();
+        expect(tools.x + tools.width).toBeLessThanOrEqual(width);
+      }, view);
+    }, 30_000);
+  }
+}
 
 for (const surface of ["chat", "task comment"]) {
   for (const view of SCREENS) {

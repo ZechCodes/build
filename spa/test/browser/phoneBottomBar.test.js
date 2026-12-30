@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { settled } from "./chatMenuSeed.mjs";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { clearFlowPage, flowTerminalShim, openFlowAgent, showFlowChat } from "./projectWorkspaceFlowFixture.mjs";
@@ -84,6 +85,8 @@ async function openDeviceMenu(page) {
   await page.locator(status).tap();
   const menu = page.getByRole("group", { name: "Devices and settings" });
   await menu.waitFor();
+  // Even with reduced motion, a notice can keep its old z-index for the first frame.
+  await settled(page);
   expect(await menu.getByRole("button", { name: "App settings" }).evaluate(onTop)).toBe(true);
   return menu;
 }

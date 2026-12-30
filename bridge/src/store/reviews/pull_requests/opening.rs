@@ -59,32 +59,34 @@ impl Store {
         project_path: &str,
         request_id: &str,
     ) -> Result<Option<ReviewOpening>, StoreError> {
-        load_opening(&self.connection(), project_path, request_id)
+        self.with_read(|read| load_opening(read.connection(), project_path, request_id))?
     }
 
     /// Preparation survives restarts without requiring a client to remember
     /// its request ID. Store opens do not perform or replay recovery themselves.
     pub fn load_unfinished_review_openings(&self) -> Result<Vec<ReviewOpening>, StoreError> {
-        let conn = self.connection();
-        let mut statement = conn.prepare(
-            "SELECT opening.project_key, opening.request_id, opening.record
-             FROM review_openings AS opening
-             JOIN review_workspace_claims AS claim ON claim.task_id = opening.task_id
-             WHERE opening.state IN ('preparing', 'failed', 'interrupted')
-             ORDER BY opening.project_key, opening.number",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (project, request, raw) = row?;
-            decode(&raw, "review_openings", &format!("{project}/{request}"))
-        })
-        .collect()
+        self.with_read(|read| {
+            let conn = read.connection();
+            let mut statement = conn.prepare(
+                "SELECT opening.project_key, opening.request_id, opening.record
+                 FROM review_openings AS opening
+                 JOIN review_workspace_claims AS claim ON claim.task_id = opening.task_id
+                 WHERE opening.state IN ('preparing', 'failed', 'interrupted')
+                 ORDER BY opening.project_key, opening.number",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            rows.map(|row| {
+                let (project, request, raw) = row?;
+                decode(&raw, "review_openings", &format!("{project}/{request}"))
+            })
+            .collect()
+        })?
     }
 
     /// Save preparation/recovery progress with immutable request/task/binding
@@ -497,7 +499,7 @@ impl Store {
         project: &str,
         task_id: Option<&str>,
     ) -> Result<(), StoreError> {
-        validate_for_task(&self.connection(), project, task_id)
+        self.with_read(|read| validate_for_task(read.connection(), project, task_id))?
     }
 }
 

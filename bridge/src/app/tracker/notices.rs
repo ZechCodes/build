@@ -130,6 +130,16 @@ impl AppState {
         project: &str,
         write: &TaskWrite,
     ) -> Option<CommentAudience> {
+        AgentWrite::inline(self).notify_scoped_trackers(project, write)
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(super) fn notify_scoped_trackers(
+        &mut self,
+        project: &str,
+        write: &TaskWrite,
+    ) -> Option<CommentAudience> {
         let mut notices = self.prepare_tracker_notices(write)?;
         super::scoped::defer_inline_notices(self, project, write, &mut notices);
         for NoticeRecipient {
@@ -140,7 +150,7 @@ impl AppState {
                 .entity_of_agent(&agent_id)
                 .ok_or_else(|| format!("unknown agent_id: {agent_id}"))
                 .and_then(|entity| {
-                    AgentWrite::inline(self).deliver_tracker_notice(
+                    self.deliver_tracker_notice(
                         &entity,
                         &agent_id,
                         notices.envelope.clone(),
@@ -157,7 +167,9 @@ impl AppState {
         }
         notices.audience
     }
+}
 
+impl AppState {
     fn notice_assignee(
         &self,
         task: &Task,

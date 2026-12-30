@@ -10,7 +10,7 @@ impl Store {
     /// Defer comparison-base churn caused by our own partial integration.
     /// A different received head still publishes immediately.
     pub fn review_merge_holds_snapshot(&self, task_id: &str) -> Result<bool, StoreError> {
-        self.connection().query_row(
+        self.with_read(|read| read.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM review_merge_intents AS merge_intent
              JOIN reviews ON reviews.task_id = merge_intent.task_id
              WHERE merge_intent.task_id = ?1 AND merge_intent.state != 'succeeded'
@@ -22,14 +22,14 @@ impl Store {
                 AND json_extract(step.value, '$.kind') = 'merge'
                 AND json_extract(step.value, '$.status') = 'succeeded')))",
             [task_id], |row| row.get(0),
-        ).map_err(StoreError::from)
+        ).map_err(StoreError::from))?
     }
 
     pub fn review_merge_is_running(&self, task_id: &str) -> Result<bool, StoreError> {
-        self.connection().query_row(
+        self.with_read(|read| read.connection().query_row(
             "SELECT EXISTS(SELECT 1 FROM review_merge_intents WHERE task_id = ?1 AND state = 'running')",
             [task_id], |row| row.get(0),
-        ).map_err(StoreError::from)
+        ).map_err(StoreError::from))?
     }
 
     /// No snapshot/history reads in the reclaim check. Retain unsettled
@@ -38,7 +38,7 @@ impl Store {
         &self,
         workspace_id: &str,
     ) -> Result<bool, StoreError> {
-        publication_pending(&self.connection(), Some(workspace_id), None)
+        self.with_read(|read| publication_pending(read.connection(), Some(workspace_id), None))?
     }
 
     pub(crate) fn start_review_merge_actions(

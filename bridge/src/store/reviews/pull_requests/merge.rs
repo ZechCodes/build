@@ -45,7 +45,7 @@ impl Store {
         project_path: &str,
         request_id: &str,
     ) -> Result<Option<ReviewMergeIntent>, StoreError> {
-        load_intent(&self.connection(), project_path, request_id)
+        self.with_read(|read| load_intent(read.connection(), project_path, request_id))?
     }
 
     /// Review detail retains every admitted merge, including finished requests,
@@ -54,7 +54,7 @@ impl Store {
         &self,
         task_id: &str,
     ) -> Result<Vec<ReviewMergeIntent>, StoreError> {
-        crate::store::ReadTransaction::new(&self.connection()).load_review_merge_intents(task_id)
+        self.with_read(|read| read.load_review_merge_intents(task_id))?
     }
 
     /// Store references to durable per-source action results. Saving success
@@ -88,24 +88,26 @@ impl Store {
     /// Startup recovery enumerates uncertain admitted operations; opening the
     /// store itself never replays Git or changes their state.
     pub fn load_running_review_merge_intents(&self) -> Result<Vec<ReviewMergeIntent>, StoreError> {
-        let conn = self.connection();
-        let mut statement = conn.prepare("SELECT project_key, request_id, record FROM review_merge_intents WHERE state = 'running' ORDER BY project_key, request_id")?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (project, request, raw) = row?;
-            decode(
-                &raw,
-                "review_merge_intents",
-                &format!("{project}/{request}"),
-            )
-        })
-        .collect()
+        self.with_read(|read| {
+            let conn = read.connection();
+            let mut statement = conn.prepare("SELECT project_key, request_id, record FROM review_merge_intents WHERE state = 'running' ORDER BY project_key, request_id")?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?;
+            rows.map(|row| {
+                let (project, request, raw) = row?;
+                decode(
+                    &raw,
+                    "review_merge_intents",
+                    &format!("{project}/{request}"),
+                )
+            })
+            .collect()
+        })?
     }
 }
 

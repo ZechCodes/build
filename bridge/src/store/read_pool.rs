@@ -203,6 +203,26 @@ impl ReadConnection {
         &mut self,
         work: impl FnOnce(&ReadTransaction<'_>) -> T,
     ) -> Result<T, StoreError> {
+        self.read_with(|transaction, pool| {
+            work(&ReadTransaction {
+                connection: transaction,
+                secret_retries: Some(&pool.secret_retries),
+                secret_clock: Some(&pool.secret_clock),
+            })
+        })
+    }
+
+    pub(super) fn read_sqlite<T>(
+        &mut self,
+        work: impl FnOnce(&rusqlite::Transaction<'_>) -> T,
+    ) -> Result<T, StoreError> {
+        self.read_with(|transaction, _| work(transaction))
+    }
+
+    fn read_with<T>(
+        &mut self,
+        work: impl FnOnce(&rusqlite::Transaction<'_>, &Pool) -> T,
+    ) -> Result<T, StoreError> {
         let connection = self
             .connection
             .as_mut()
@@ -212,11 +232,7 @@ impl ReadConnection {
         let transaction = connection.transaction()?;
         #[cfg(test)]
         let began = std::time::Instant::now();
-        let result = work(&ReadTransaction {
-            connection: &transaction,
-            secret_retries: Some(&self.pool.secret_retries),
-            secret_clock: Some(&self.pool.secret_clock),
-        });
+        let result = work(&transaction, &self.pool);
         #[cfg(test)]
         let queried = std::time::Instant::now();
         transaction.commit()?;

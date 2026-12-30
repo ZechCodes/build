@@ -13,13 +13,15 @@ impl Store {
     /// Globally unique snapshot IDs protect published pins even if a candidate
     /// journal is altered to name a snapshot belonging to another task.
     pub fn review_snapshot_is_published(&self, snapshot_id: &str) -> Result<bool, StoreError> {
-        self.connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM review_snapshots WHERE id = ?1)",
-                [snapshot_id],
-                |row| row.get(0),
-            )
-            .map_err(StoreError::from)
+        self.with_read(|read| {
+            read.connection()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM review_snapshots WHERE id = ?1)",
+                    [snapshot_id],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })?
     }
 
     /// The snapshot the user last gave an opinion on: the baseline for
@@ -28,30 +30,33 @@ impl Store {
         &self,
         task_id: &str,
     ) -> Result<Option<ReviewSnapshot>, StoreError> {
-        let raw: Option<(String, String)> = self
-            .connection()
-            .query_row(
-                "SELECT s.id, s.record FROM tracker_comments c JOIN review_snapshots s
-                 ON s.task_id = c.task_id AND s.id = json_extract(c.record, '$.opinion.snapshot_id')
-                 WHERE c.task_id = ?1 AND json_extract(c.record, '$.author.kind') = 'user'
-                 ORDER BY c.created_at DESC, c.id DESC LIMIT 1",
-                [task_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        raw.map(|(id, raw)| decode(&raw, "review_snapshots", &id))
-            .transpose()
+        self.with_read(|read| {
+            let raw: Option<(String, String)> = read.connection()
+                .query_row(
+                    "SELECT s.id, s.record FROM tracker_comments c JOIN review_snapshots s
+                     ON s.task_id = c.task_id AND s.id = json_extract(c.record, '$.opinion.snapshot_id')
+                     WHERE c.task_id = ?1 AND json_extract(c.record, '$.author.kind') = 'user'
+                     ORDER BY c.created_at DESC, c.id DESC LIMIT 1",
+                    [task_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            raw.map(|(id, raw)| decode(&raw, "review_snapshots", &id))
+                .transpose()
+        })?
     }
 
     pub fn load_review_sync_candidate(&self, task_id: &str) -> Result<Option<String>, StoreError> {
-        self.connection()
-            .query_row(
-                "SELECT snapshot_id FROM review_sync_candidates WHERE task_id = ?1",
-                [task_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(StoreError::from)
+        self.with_read(|read| {
+            read.connection()
+                .query_row(
+                    "SELECT snapshot_id FROM review_sync_candidates WHERE task_id = ?1",
+                    [task_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(StoreError::from)
+        })?
     }
 
     /// Register before writing any receiver journal or candidate pin. A task
@@ -122,7 +127,7 @@ impl Store {
     /// Historical snapshots, actions and destinations are omitted; legacy
     /// snapshot-mode reviews have no sync state.
     pub fn load_review_sync_state(&self, task_id: &str) -> Result<Option<Review>, StoreError> {
-        load_sync_state(&self.connection(), task_id)
+        self.with_read(|read| load_sync_state(read.connection(), task_id))?
     }
 
     #[cfg(test)]
@@ -137,25 +142,27 @@ impl Store {
         after_task_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<String>, StoreError> {
-        #[cfg(test)]
-        SYNC_SCAN_STEPS.with(|steps| steps.set(0));
-        let conn = self.connection();
-        let after = after_task_id.unwrap_or("");
-        let bound = limit.min(i64::MAX as usize) as i64;
-        let active = sync_task_page(&conn,
-            "SELECT task_id FROM reviews WHERE json_extract(record, '$.mode') = 'pull_request'
-             AND json_extract(record, '$.pull_request.status') IN ('open', 'changes_requested', 'approved')
-             AND task_id > ?1 ORDER BY task_id LIMIT ?2", after, bound)?;
-        let pending = sync_task_page(&conn,
-            "SELECT task_id FROM review_sync_candidates WHERE task_id > ?1 ORDER BY task_id LIMIT ?2",
-            after, bound)?;
-        Ok(active
-            .into_iter()
-            .chain(pending)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .take(limit)
-            .collect())
+        self.with_read(|read| {
+            #[cfg(test)]
+            SYNC_SCAN_STEPS.with(|steps| steps.set(0));
+            let conn = read.connection();
+            let after = after_task_id.unwrap_or("");
+            let bound = limit.min(i64::MAX as usize) as i64;
+            let active = sync_task_page(conn,
+                "SELECT task_id FROM reviews WHERE json_extract(record, '$.mode') = 'pull_request'
+                 AND json_extract(record, '$.pull_request.status') IN ('open', 'changes_requested', 'approved')
+                 AND task_id > ?1 ORDER BY task_id LIMIT ?2", after, bound)?;
+            let pending = sync_task_page(conn,
+                "SELECT task_id FROM review_sync_candidates WHERE task_id > ?1 ORDER BY task_id LIMIT ?2",
+                after, bound)?;
+            Ok(active
+                .into_iter()
+                .chain(pending)
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .take(limit)
+                .collect())
+        })?
     }
 
     /// Append the receiver's pinned snapshot and advance all bindings in one
@@ -484,8 +491,7 @@ impl Store {
         &self,
         task_id: &str,
     ) -> Result<Vec<ReviewSyncObservation>, StoreError> {
-        crate::store::ReadTransaction::new(&self.connection())
-            .load_review_sync_observations(task_id)
+        self.with_read(|read| read.load_review_sync_observations(task_id))?
     }
 }
 

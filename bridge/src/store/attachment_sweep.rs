@@ -45,6 +45,8 @@ impl Store {
         older_than: SystemTime,
     ) -> Result<AttachmentSweep, StoreError> {
         let (observed_changes, observed_data_version) = {
+            // Both values are connection-local. Apply compares them on
+            // this same writer before unlinking any candidate.
             let writer = self.connection();
             (
                 writer.total_changes(),

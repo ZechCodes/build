@@ -13,21 +13,23 @@ const SOURCE_SYNC_KEY: &str = "source_sync";
 
 impl Store {
     pub fn load_source_syncs<T: DeserializeOwned>(&self) -> Result<HashMap<String, T>, StoreError> {
-        let raw: Option<String> = self
-            .connection()
-            .query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                [SOURCE_SYNC_KEY],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let Some(raw) = raw else {
-            return Ok(HashMap::new());
-        };
-        serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
-            path: PathBuf::from(format!("meta/{SOURCE_SYNC_KEY}")),
-            source,
-        })
+        self.with_read(|read| {
+            let raw: Option<String> = read
+                .connection()
+                .query_row(
+                    "SELECT value FROM meta WHERE key = ?1",
+                    [SOURCE_SYNC_KEY],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(raw) = raw else {
+                return Ok(HashMap::new());
+            };
+            serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
+                path: PathBuf::from(format!("meta/{SOURCE_SYNC_KEY}")),
+                source,
+            })
+        })?
     }
 
     pub fn save_source_syncs<T: Serialize>(

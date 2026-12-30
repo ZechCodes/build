@@ -67,7 +67,7 @@ impl TaskQueryOrder {
 }
 impl Store {
     pub fn task_query_markers_unsupported(&self, project: &str) -> Result<bool, StoreError> {
-        ReadTransaction::new(&self.connection()).task_query_markers_unsupported(project)
+        self.with_read(|read| read.task_query_markers_unsupported(project))?
     }
 
     pub fn task_query_unsupported_domain(
@@ -76,8 +76,7 @@ impl Store {
         order: TaskQueryOrder,
         done_since: bool,
     ) -> Result<Option<String>, StoreError> {
-        ReadTransaction::new(&self.connection())
-            .task_query_unsupported_domain(project, order, done_since)
+        self.with_read(|read| read.task_query_unsupported_domain(project, order, done_since))?
     }
 
     pub fn task_summary_by_number(
@@ -85,7 +84,7 @@ impl Store {
         project: &str,
         number: u64,
     ) -> Result<Option<TaskSummaryCandidate>, StoreError> {
-        ReadTransaction::new(&self.connection()).task_summary_by_number(project, number)
+        self.with_read(|read| read.task_summary_by_number(project, number))?
     }
 
     pub fn list_task_query_candidates(
@@ -95,22 +94,21 @@ impl Store {
         after: Option<TaskQueryPosition>,
         limit: usize,
     ) -> Result<Vec<(TaskSummaryCandidate, TaskQueryPosition)>, StoreError> {
-        ReadTransaction::new(&self.connection())
-            .list_task_query_candidates(project, order, after, limit)
+        self.with_read(|read| read.list_task_query_candidates(project, order, after, limit))?
     }
     pub fn task_query_matches(
         &self,
         id: &str,
         filter: &TaskQueryFilter,
     ) -> Result<bool, StoreError> {
-        ReadTransaction::new(&self.connection()).task_query_matches(id, filter)
+        self.with_read(|read| read.task_query_matches(id, filter))?
     }
     pub fn task_subtask_digest(
         &self,
         project: &str,
         id: &str,
     ) -> Result<SubtaskDigest, StoreError> {
-        ReadTransaction::new(&self.connection()).task_subtask_digest(project, id)
+        self.with_read(|read| read.task_subtask_digest(project, id))?
     }
 }
 impl ReadTransaction<'_> {

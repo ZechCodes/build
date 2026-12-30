@@ -231,45 +231,49 @@ impl Store {
         kind: AlertNoticeKind,
         after: i64,
     ) -> Result<Vec<AlertNotice>, StoreError> {
-        let connection = self.connection();
-        let mut statement = connection.prepare_cached(
-            "SELECT seq,alert_id,agent_id FROM alert_notices WHERE kind=?1 AND seq>?2 \
-             ORDER BY seq LIMIT 64",
-        )?;
-        let due = statement
-            .query_map(params![kind.as_str(), after], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })?
-            .collect::<Result<Vec<(i64, String, String)>, _>>()?;
-        let mut notices = Vec::with_capacity(due.len());
-        for (seq, alert_id, agent_id) in due {
-            if let Some(row) = load(&connection, &alert_id)? {
-                notices.push(AlertNotice {
-                    seq,
-                    agent_id,
-                    alert: row.alert,
-                    kind,
-                });
+        self.with_read(|read| {
+            let connection = read.connection();
+            let mut statement = connection.prepare_cached(
+                "SELECT seq,alert_id,agent_id FROM alert_notices WHERE kind=?1 AND seq>?2 \
+                 ORDER BY seq LIMIT 64",
+            )?;
+            let due = statement
+                .query_map(params![kind.as_str(), after], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<Result<Vec<(i64, String, String)>, _>>()?;
+            let mut notices = Vec::with_capacity(due.len());
+            for (seq, alert_id, agent_id) in due {
+                if let Some(row) = load(connection, &alert_id)? {
+                    notices.push(AlertNotice {
+                        seq,
+                        agent_id,
+                        alert: row.alert,
+                        kind,
+                    });
+                }
             }
-        }
-        Ok(notices)
+            Ok(notices)
+        })?
     }
 
     /// Every open alert this agent holds, oldest first.
     pub(crate) fn alerts_held_by(&self, agent_id: &str) -> Result<Vec<Alert>, StoreError> {
-        let connection = self.connection();
-        let held = connection
-            .prepare_cached(
-                "SELECT id FROM alerts WHERE holder_agent=?1 AND state='open' \
-                 ORDER BY created_at,id",
-            )?
-            .query_map([agent_id], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-        let mut alerts = Vec::with_capacity(held.len());
-        for id in held {
-            alerts.extend(load(&connection, &id)?.map(|row| row.alert));
-        }
-        Ok(alerts)
+        self.with_read(|read| {
+            let connection = read.connection();
+            let held = connection
+                .prepare_cached(
+                    "SELECT id FROM alerts WHERE holder_agent=?1 AND state='open' \
+                     ORDER BY created_at,id",
+                )?
+                .query_map([agent_id], |row| row.get(0))?
+                .collect::<Result<Vec<String>, _>>()?;
+            let mut alerts = Vec::with_capacity(held.len());
+            for id in held {
+                alerts.extend(load(connection, &id)?.map(|row| row.alert));
+            }
+            Ok(alerts)
+        })?
     }
 
     /// The notice needs no message: it was stored, or its reader is gone.

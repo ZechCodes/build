@@ -170,7 +170,7 @@ impl Store {
         limit: usize,
         excluded_projects: &[String],
     ) -> Result<Vec<DeliveryNotice>, StoreError> {
-        ready_notices(&self.connection(), limit, excluded_projects)
+        self.with_read(|read| ready_notices(read.connection(), limit, excluded_projects))?
     }
 
     pub fn checkpoint_delivery_notice(

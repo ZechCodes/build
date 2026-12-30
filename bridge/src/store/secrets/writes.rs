@@ -11,15 +11,16 @@ impl StoreWriter {
     /// Admission hint before encrypted file I/O. The final insert rechecks all
     /// limits and conflicts in its IMMEDIATE transaction.
     pub fn secrets_stage_preflight(&self, record: &SecretRecord) -> Result<()> {
-        validate_stage(record)?;
-        let connection = self.connection();
-        check_conflict(
-            &connection,
-            &record.context,
-            &record.upload_request_id,
-            "browser",
-        )?;
-        check_quota(&connection, &record.context, "browser")
+        self.with_read(|connection| {
+            validate_stage(record)?;
+            check_conflict(
+                connection,
+                &record.context,
+                &record.upload_request_id,
+                "browser",
+            )?;
+            check_quota(connection, &record.context, "browser")
+        })?
     }
 
     pub fn secrets_stage(&self, record: &SecretRecord) -> Result<()> {

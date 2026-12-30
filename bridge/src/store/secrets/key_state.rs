@@ -9,15 +9,15 @@ impl StoreWriter {
     /// Identifier of the active vault key, never key material. Both markers
     /// are validated together so malformed pending state cannot be ignored.
     pub fn secret_vault_key_id(&self) -> Result<Option<String>> {
-        Ok(key_state_in(&self.connection())?.0)
+        self.with_read(|snapshot| Ok(key_state_in(snapshot)?.0))?
     }
 
     pub fn secret_vault_pending_key_id(&self) -> Result<Option<String>> {
-        Ok(key_state_in(&self.connection())?.1)
+        self.with_read(|snapshot| Ok(key_state_in(snapshot)?.1))?
     }
 
     pub fn secrets_unretired_count(&self) -> Result<usize> {
-        unretired_in(&self.connection())
+        self.with_read(|snapshot| unretired_in(snapshot))?
     }
 
     /// A different or previously unknown key cannot acquire existing grants.

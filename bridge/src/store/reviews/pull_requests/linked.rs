@@ -12,7 +12,7 @@ impl Store {
         project: &str,
         parent: &str,
     ) -> Result<(Vec<ReviewSummary>, bool), StoreError> {
-        ReadTransaction::new(&self.connection()).load_linked_review_summaries(project, parent)
+        self.with_read(|read| read.load_linked_review_summaries(project, parent))?
     }
 }
 

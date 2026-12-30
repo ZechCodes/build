@@ -15,15 +15,15 @@ impl StoreWriter {
         caller: &SecretCaller,
         project_key: &str,
     ) -> Result<Option<TaskSecretRecord>> {
-        let mut connection = self.connection();
-        let tx = connection.transaction()?;
-        let saved = authorize_request(&tx, expected, caller, project_key)?;
-        if saved.is_none() {
-            let context = expected.secret_context(format!("sec_{}", uuid::Uuid::nil()));
-            writes::check_quota(&tx, &context, "private")?;
-            check_quota(&tx, &caller.device_id, &caller.agent_id, None)?;
-        }
-        Ok(saved)
+        self.with_read(|tx| {
+            let saved = authorize_request(tx, expected, caller, project_key)?;
+            if saved.is_none() {
+                let context = expected.secret_context(format!("sec_{}", uuid::Uuid::nil()));
+                writes::check_quota(tx, &context, "private")?;
+                check_quota(tx, &caller.device_id, &caller.agent_id, None)?;
+            }
+            Ok(saved)
+        })?
     }
 
     pub(crate) fn agent_task_stage_status(
@@ -32,15 +32,15 @@ impl StoreWriter {
         project_key: &str,
         request_id: &str,
     ) -> Result<TaskSecretRecord> {
-        let mut connection = self.connection();
-        let tx = connection.transaction()?;
-        check_member(&tx, caller)?;
-        task_upload::authorize_project(&tx, &caller.project_id, project_key, None)?;
-        let saved = find_request(&tx, caller, request_id)?
-            .filter(|saved| saved.record.context.stage.project_id() == caller.project_id)
-            .ok_or(SecretError::Unavailable)?;
-        task_upload::authorize(&tx, &saved.record.context.stage, project_key)?;
-        Ok(saved)
+        self.with_read(|tx| {
+            check_member(tx, caller)?;
+            task_upload::authorize_project(tx, &caller.project_id, project_key, None)?;
+            let saved = find_request(tx, caller, request_id)?
+                .filter(|saved| saved.record.context.stage.project_id() == caller.project_id)
+                .ok_or(SecretError::Unavailable)?;
+            task_upload::authorize(tx, &saved.record.context.stage, project_key)?;
+            Ok(saved)
+        })?
     }
 
     pub(crate) fn commit_agent_task_stage(

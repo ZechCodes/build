@@ -193,6 +193,8 @@ pub enum StoreError {
     TaskTimelineCursorInvalid,
     #[error("task stall read pool is busy")]
     TaskStallReadBusy,
+    #[error("busy: SQLite read pool is occupied")]
+    ReadPoolBusy,
     #[error("task custody changed since observation")]
     CustodyChanged,
     #[error("invalid retention policy: {0}")]
@@ -660,7 +662,7 @@ impl Store {
         // The daemon backfills the WAL on its own connection. Keep the
         // startup VACUUM checkpoint above and SQLite's final close behavior.
         conn.pragma_update(None, "wal_autocheckpoint", 0)?;
-        let writer = StoreWriter::new(conn);
+        let mut writer = StoreWriter::new(conn);
         writer.alerts.projects.initialize(&writer.connection())?;
         tracker::migrate_terminal_status(&writer)?;
         tracker_asks::migrate(&writer)?;
@@ -673,6 +675,7 @@ impl Store {
             writer.secret_read_retries.clone(),
             writer.secret_clock.clone(),
         )?;
+        writer.read_pool = Some(read_pool.clone());
         Ok(Store {
             dir: Arc::new(dir),
             read_pool,
@@ -707,6 +710,15 @@ impl Store {
     /// Independent read-only connections opened after startup migrations.
     pub fn read_pool(&self) -> ReadPool {
         self.read_pool.clone()
+    }
+
+    /// Synchronous store adapters must never wait for the writer or for a
+    /// read slot. Asynchronous readers have a separate admission path.
+    fn with_read<T>(&self, work: impl FnOnce(&ReadTransaction<'_>) -> T) -> Result<T, StoreError> {
+        self.read_pool
+            .try_acquire()
+            .ok_or(StoreError::ReadPoolBusy)?
+            .read(work)
     }
 
     /// Whether opening this store ran the task rename (#190).

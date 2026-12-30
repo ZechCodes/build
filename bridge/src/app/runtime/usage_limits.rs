@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
 
+use crate::app::transactions::AgentWrite;
 use crate::app::{AppState, PendingAgentTurn, TurnText};
 use crate::harness::usage_limit::UsageLimited;
 use crate::models::AgentProvider;
@@ -312,6 +313,19 @@ impl AppState {
             .map(|agent| agent.choice.provider)
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn record_usage_limit(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        snapshot: &crate::harness::SessionStatusSnapshot,
+        recorded: &mut UsageObservation,
+    ) -> bool {
+        AgentWrite::inline(self).record_usage_limit(owner, agent_id, snapshot, recorded)
+    }
+}
+
+impl AgentWrite<'_> {
     /// Record what one agent's status snapshot says about usage, against the
     /// device. `recorded` is what this agent's pump last recorded, so a limit
     /// carried on every later snapshot of an idle session is recorded once
@@ -361,11 +375,11 @@ impl AppState {
 
     /// The limit itself still counts when its alert could not be written.
     fn write_usage_alert(
-        &self,
+        &mut self,
         agent_id: &str,
         write: impl FnOnce(&crate::store::Store) -> Result<(), crate::store::StoreError>,
     ) {
-        if let Some(Err(why)) = self.store.as_ref().map(write) {
+        if let Some(Err(why)) = self.with_store(write) {
             eprintln!("usage alert not written: agent={agent_id} error={why}");
         }
     }
@@ -405,7 +419,9 @@ impl AppState {
         }
         true
     }
+}
 
+impl AppState {
     fn record_response_succeeded(
         &mut self,
         harness: AgentProvider,

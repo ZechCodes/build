@@ -14,11 +14,7 @@ impl StoreWriter {
         &self,
         check: impl FnOnce(&Transaction<'_>) -> Result<T>,
     ) -> Result<T> {
-        let conn = self.connection();
-        let tx = conn.unchecked_transaction()?;
-        let evidence = check(&tx)?;
-        tx.commit()?;
-        Ok(evidence)
+        self.with_read(check)?
     }
 }
 

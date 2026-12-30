@@ -109,20 +109,22 @@ impl Store {
         &self,
         limit: usize,
     ) -> Result<Vec<WebhookOutcomeRejection>, StoreError> {
-        let conn = self.connection();
-        let rows = conn
-            .prepare_cached(
-                "SELECT r.device_id, r.device_epoch, r.delivery_id, r.reason,
-                 r.first_rejected_at_ms, r.last_rejected_at_ms, r.attempts
-                 FROM webhook_outcome_rejections r JOIN webhook_inbox i
-                 USING (device_id, device_epoch, delivery_id)
-                 WHERE i.reported=0
-                 ORDER BY r.first_rejected_at_ms, r.device_id, r.device_epoch, r.delivery_id
-                 LIMIT ?1",
-            )?
-            .query_map([limit as i64], rejection_from_row)?
-            .collect::<Result<_, _>>()?;
-        Ok(rows)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let rows = conn
+                .prepare_cached(
+                    "SELECT r.device_id, r.device_epoch, r.delivery_id, r.reason,
+                     r.first_rejected_at_ms, r.last_rejected_at_ms, r.attempts
+                     FROM webhook_outcome_rejections r JOIN webhook_inbox i
+                     USING (device_id, device_epoch, delivery_id)
+                     WHERE i.reported=0
+                     ORDER BY r.first_rejected_at_ms, r.device_id, r.device_epoch, r.delivery_id
+                     LIMIT ?1",
+                )?
+                .query_map([limit as i64], rejection_from_row)?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })?
     }
 
     /// Unreported outcomes to offer the hosted service now, oldest first:
@@ -133,22 +135,24 @@ impl Store {
         now_ms: u64,
         limit: usize,
     ) -> Result<Vec<WebhookOutcome>, StoreError> {
-        let retry_before = sql_u64(now_ms.saturating_sub(REJECTED_OUTCOME_RETRY_MS))?;
-        let conn = self.connection();
-        let rows = conn
-            .prepare_cached(
-                "SELECT i.device_id, i.device_epoch, i.delivery_id, i.hook_id,
-                 i.handler_revision, i.state, i.failure_code, i.settled_at_ms, i.operation_id
-                 FROM webhook_inbox i LEFT JOIN webhook_outcome_rejections r
-                 USING (device_id, device_epoch, delivery_id)
-                 WHERE i.reported=0 AND i.state IN ('delivered','script_failed','refused')
-                 AND (r.last_rejected_at_ms IS NULL OR r.last_rejected_at_ms<=?1)
-                 ORDER BY i.settled_at_ms, i.device_id, i.device_epoch, i.delivery_id
-                 LIMIT ?2",
-            )?
-            .query_map(params![retry_before, limit as i64], outcome_from_row)?
-            .collect::<Result<_, _>>()?;
-        Ok(rows)
+        self.with_read(|read| {
+            let retry_before = sql_u64(now_ms.saturating_sub(REJECTED_OUTCOME_RETRY_MS))?;
+            let conn = read.connection();
+            let rows = conn
+                .prepare_cached(
+                    "SELECT i.device_id, i.device_epoch, i.delivery_id, i.hook_id,
+                     i.handler_revision, i.state, i.failure_code, i.settled_at_ms, i.operation_id
+                     FROM webhook_inbox i LEFT JOIN webhook_outcome_rejections r
+                     USING (device_id, device_epoch, delivery_id)
+                     WHERE i.reported=0 AND i.state IN ('delivered','script_failed','refused')
+                     AND (r.last_rejected_at_ms IS NULL OR r.last_rejected_at_ms<=?1)
+                     ORDER BY i.settled_at_ms, i.device_id, i.device_epoch, i.delivery_id
+                     LIMIT ?2",
+                )?
+                .query_map(params![retry_before, limit as i64], outcome_from_row)?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })?
     }
 }
 

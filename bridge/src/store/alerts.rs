@@ -668,12 +668,12 @@ impl Store {
     }
 
     pub(crate) fn load_alert(&self, id: &str) -> Result<Option<Alert>, StoreError> {
-        Ok(load(&self.connection(), id)?.map(|row| row.alert))
+        self.with_read(|read| Ok(load(read.connection(), id)?.map(|row| row.alert)))?
     }
 
     #[cfg(test)]
     pub(crate) fn alert_push(&self, id: &str) -> Result<Option<AlertPush>, StoreError> {
-        Ok(load(&self.connection(), id)?.and_then(|row| row.push))
+        self.with_read(|read| Ok(load(read.connection(), id)?.and_then(|row| row.push)))?
     }
 
     #[cfg(test)]
@@ -701,7 +701,7 @@ impl Store {
     /// Whether Build has an alert, or had one the user cleared, for a failure
     /// this agent has not come back from.
     pub(crate) fn failure_is_alerted(&self, agent_id: &str) -> Result<bool, StoreError> {
-        conditions::failure_stands(&self.connection(), agent_id)
+        self.with_read(|read| conditions::failure_stands(read.connection(), agent_id))?
     }
 
     /// The agent's last turn stopped at a usage limit.
@@ -717,7 +717,7 @@ impl Store {
 
     /// A turn succeeded, or the agent runs on another model or account now.
     pub(crate) fn usage_restored(&self, agent_id: &str) -> Result<(), StoreError> {
-        if !conditions::usage_is_exhausted(&self.connection(), agent_id)? {
+        if !self.with_read(|read| conditions::usage_is_exhausted(read.connection(), agent_id))?? {
             return Ok(());
         }
         let now = super::now_rfc3339();
@@ -730,35 +730,38 @@ impl Store {
         source_id: &str,
         items: &[&str],
     ) -> Result<CarriedAlerts, StoreError> {
-        ReadTransaction::new(&self.connection()).alerts_carried(source_id, items)
+        self.with_read(|read| read.alerts_carried(source_id, items))?
     }
 
     /// [`ReadTransaction::users_alerts_on_task`], outside a transaction.
     pub(crate) fn users_alerts_on_task(&self, task_id: &str) -> Result<u64, StoreError> {
-        ReadTransaction::new(&self.connection()).users_alerts_on_task(task_id)
+        self.with_read(|read| read.users_alerts_on_task(task_id))?
     }
 
     /// Whether an ask this agent raised, in its thread or on a task, is open.
     pub(crate) fn agent_has_open_ask(&self, agent_id: &str) -> Result<bool, StoreError> {
-        Ok(self
-            .connection()
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM alerts WHERE state='open'
-                 AND json_extract(record,'$.kind')='ask'
-                 AND json_extract(record,'$.raised_by.agent_id')=?1)",
-            )?
-            .query_row([agent_id], |row| row.get(0))?)
+        self.with_read(|read| {
+            Ok(read
+                .connection()
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM alerts WHERE state='open'
+                     AND json_extract(record,'$.kind')='ask'
+                     AND json_extract(record,'$.raised_by.agent_id')=?1)",
+                )?
+                .query_row([agent_id], |row| row.get(0))?)
+        })?
     }
 
     /// Whether the user has commented on this task after `at`.
     pub(crate) fn user_commented_since(&self, task_id: &str, at: &str) -> Result<bool, StoreError> {
-        Ok(self
-            .connection()
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM tracker_comments WHERE task_id=?1 AND created_at>?2
-                 AND CASE WHEN json_valid(record) THEN json_extract(record,'$.author.kind')='user' END)",
-            )?
-            .query_row([task_id, at], |row| row.get(0))?)
+        self.with_read(|read| {
+            Ok(read.connection()
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM tracker_comments WHERE task_id=?1 AND created_at>?2
+                     AND CASE WHEN json_valid(record) THEN json_extract(record,'$.author.kind')='user' END)",
+                )?
+                .query_row([task_id, at], |row| row.get(0))?)
+        })?
     }
 }
 

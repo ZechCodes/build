@@ -7,7 +7,7 @@ use serde_json::Value;
 
 impl StoreWriter {
     pub(crate) fn secret_membership_clean(&self) -> Result<bool> {
-        clean(&self.connection())
+        self.with_read(|snapshot| clean(snapshot))?
     }
     pub(crate) fn secrets_reconcile_config(&self, config: &Value) -> Result<()> {
         super::writes::durable(self, |tx| {

@@ -100,29 +100,33 @@ impl Store {
         &self,
         task_id: &str,
     ) -> Result<Option<String>, StoreError> {
-        Ok(load_header(&self.connection(), task_id)?
-            .and_then(|header| header.pull_request)
-            .and_then(|metadata| metadata.author))
+        self.with_read(|read| {
+            Ok(load_header(read.connection(), task_id)?
+                .and_then(|header| header.pull_request)
+                .and_then(|metadata| metadata.author))
+        })?
     }
     pub fn pending_review_verdict_deliveries(
         &self,
         limit: usize,
     ) -> Result<Vec<ReviewVerdictDelivery>, StoreError> {
-        let conn = self.connection();
-        // Receipt-less rows have never been accepted by a conversation. Keep
-        // their immutable journal acceptance order even if binding touched an
-        // older row before a crash. Already accepted rows rotate separately;
-        // a stopped author cannot block another review's first acceptance.
-        let mut query = conn.prepare("SELECT d.comment_id,d.record FROM review_verdict_deliveries d LEFT JOIN operations o ON o.operation_id=d.operation_id WHERE d.state='pending' ORDER BY (o.operation_id IS NOT NULL),CASE WHEN o.operation_id IS NULL THEN d.rowid END,d.updated_at,d.rowid LIMIT ?1")?;
-        let records = query.query_map([limit.min(100) as i64], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        records
-            .map(|row| {
-                let (id, raw) = row?;
-                decode(&raw, "review_verdict_deliveries", &id)
-            })
-            .collect()
+        self.with_read(|read| {
+            let conn = read.connection();
+            // Receipt-less rows have never been accepted by a conversation. Keep
+            // their immutable journal acceptance order even if binding touched an
+            // older row before a crash. Already accepted rows rotate separately;
+            // a stopped author cannot block another review's first acceptance.
+            let mut query = conn.prepare("SELECT d.comment_id,d.record FROM review_verdict_deliveries d LEFT JOIN operations o ON o.operation_id=d.operation_id WHERE d.state='pending' ORDER BY (o.operation_id IS NOT NULL),CASE WHEN o.operation_id IS NULL THEN d.rowid END,d.updated_at,d.rowid LIMIT ?1")?;
+            let records = query.query_map([limit.min(100) as i64], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            records
+                .map(|row| {
+                    let (id, raw) = row?;
+                    decode(&raw, "review_verdict_deliveries", &id)
+                })
+                .collect()
+        })?
     }
 
     /// First acceptance is FIFO. Existing receipts are polled in a separate
@@ -171,18 +175,20 @@ impl Store {
         &self,
         comment_id: &str,
     ) -> Result<Option<ReviewVerdictDelivery>, StoreError> {
-        load_delivery(&self.connection(), comment_id)
+        self.with_read(|read| load_delivery(read.connection(), comment_id))?
     }
 
     pub fn latest_review_verdict_delivery(
         &self,
         task_id: &str,
     ) -> Result<Option<ReviewVerdictDelivery>, StoreError> {
-        let conn = self.connection();
-        let id: Option<String> = conn.query_row("SELECT comment_id FROM review_verdict_deliveries WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1", [task_id], |row| row.get(0)).optional()?;
-        id.map(|id| load_delivery(&conn, &id))
-            .transpose()
-            .map(Option::flatten)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let id: Option<String> = conn.query_row("SELECT comment_id FROM review_verdict_deliveries WHERE task_id=?1 ORDER BY rowid DESC LIMIT 1", [task_id], |row| row.get(0)).optional()?;
+            id.map(|id| load_delivery(conn, &id))
+                .transpose()
+                .map(Option::flatten)
+        })?
     }
 
     /// Record a recipient before accepting a message. The delivery service
@@ -290,7 +296,7 @@ impl Store {
         &self,
         task: &str,
     ) -> Result<ReviewVerdictRetryContext, StoreError> {
-        current_retry_context(&self.connection(), task)
+        self.with_read(|read| current_retry_context(read.connection(), task))?
     }
 
     /// Retire an old target only when its durable operation proves the

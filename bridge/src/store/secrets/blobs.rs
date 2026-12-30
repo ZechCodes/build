@@ -55,25 +55,28 @@ impl StoreWriter {
     }
 
     pub(crate) fn retired_secret_blob(&self, id: &str) -> Result<Option<String>> {
-        Ok(self
-            .connection()
-            .query_row(
-                "SELECT COALESCE(active_blob_id,id) FROM secret_records
-             WHERE id=?1 AND blob_present=1 AND revoked_at IS NOT NULL",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?)
+        self.with_read(|snapshot| {
+            Ok(snapshot
+                .query_row(
+                    "SELECT COALESCE(active_blob_id,id) FROM secret_records
+                 WHERE id=?1 AND blob_present=1 AND revoked_at IS NOT NULL",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })?
     }
 
     pub(crate) fn secret_blob_collectible(&self, id: &str) -> Result<bool> {
-        Ok(self.connection().query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM secret_records
-             WHERE blob_present=1 AND revoked_at IS NULL
-             AND (active_blob_id=?1 OR (id=?1 AND active_blob_id IS NULL)))",
-            [id],
-            |row| row.get(0),
-        )?)
+        self.with_read(|snapshot| {
+            Ok(snapshot.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM secret_records
+                 WHERE blob_present=1 AND revoked_at IS NULL
+                 AND (active_blob_id=?1 OR (id=?1 AND active_blob_id IS NULL)))",
+                [id],
+                |row| row.get(0),
+            )?)
+        })?
     }
 
     /// Earlier bridge versions could leave a file without durable attribution.
@@ -131,16 +134,17 @@ impl StoreWriter {
     /// Read both sides under the same SQLite connection guard. The service
     /// serializes this snapshot and deletion with pointer publication.
     pub(crate) fn secret_blob_inventory(&self) -> Result<(Vec<String>, Vec<String>)> {
-        let connection = self.connection();
-        let selected = ids(
-            &connection,
-            "SELECT COALESCE(active_blob_id,id) FROM secret_records WHERE blob_present=1",
-        )?;
-        let allocated = ids(
-            &connection,
-            "SELECT physical_id FROM secret_blob_allocations",
-        )?;
-        Ok((selected, allocated))
+        self.with_read(|connection| {
+            let selected = ids(
+                connection,
+                "SELECT COALESCE(active_blob_id,id) FROM secret_records WHERE blob_present=1",
+            )?;
+            let allocated = ids(
+                connection,
+                "SELECT physical_id FROM secret_blob_allocations",
+            )?;
+            Ok((selected, allocated))
+        })?
     }
 }
 

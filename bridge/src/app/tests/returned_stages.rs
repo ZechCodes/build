@@ -219,7 +219,7 @@ fn an_agent_assignment_with_tracking_returns_its_delivery() {
     let id = task_id(&filed(&mut state, &project, "Track the hand-over"));
     let shared = state.shared();
     let mut state = shared.lock().unwrap();
-    let reply = state
+    let reply = crate::app::transactions::AgentWrite::inline(&mut state)
         .task_surface_action(
             &caller.0,
             &caller.1,

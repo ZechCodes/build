@@ -96,14 +96,14 @@ impl super::Store {
         &self,
         parent_id: &str,
     ) -> Result<bool, StoreError> {
-        has_unfinished_required_subtasks(&self.connection(), parent_id)
+        self.with_read(|read| has_unfinished_required_subtasks(read.connection(), parent_id))?
     }
 
     pub fn parent_with_all_required_done(
         &self,
         child_id: &str,
     ) -> Result<Option<String>, StoreError> {
-        parent_with_all_required_done(&self.connection(), child_id)
+        self.with_read(|read| parent_with_all_required_done(read.connection(), child_id))?
     }
 }
 

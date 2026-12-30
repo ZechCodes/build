@@ -32,17 +32,16 @@ impl StoreWriter {
         principal: &str,
         asked: &ManagementAuditParams,
     ) -> Result<AuditPage> {
-        let connection = self.connection();
-        let tx = connection.unchecked_transaction()?;
-        let page = read(
-            &tx,
-            Some(&self.secret_read_retries),
-            device,
-            principal,
-            asked,
-        )?;
-        tx.commit()?;
-        Ok(page)
+        self.with_read(|tx| {
+            let page = read(
+                tx,
+                Some(&self.secret_read_retries),
+                device,
+                principal,
+                asked,
+            )?;
+            Ok(page)
+        })?
     }
 }
 

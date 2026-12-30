@@ -205,8 +205,10 @@ pub(in crate::store) fn authorize_task_destination(
 
 impl crate::store::StoreWriter {
     pub fn task_secret_record(&self, id: &str) -> Result<Option<TaskSecretRecord>> {
-        crate::secrets::validate_id(id)?;
-        load(&self.connection(), id)
+        self.with_read(|snapshot| {
+            crate::secrets::validate_id(id)?;
+            load(snapshot, id)
+        })?
     }
 }
 

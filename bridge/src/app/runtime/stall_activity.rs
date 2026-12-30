@@ -1,6 +1,7 @@
 //! Exact agent evidence used by the stalled-task service.
 
 use crate::agent::{Agent, AgentLifecycle};
+use crate::app::transactions::AgentWrite;
 use crate::app::{AppState, TabKey};
 use crate::harness::{AgentSession, AgentStatus, SessionStatusSnapshot};
 use crate::session_summary::message_millis;
@@ -34,32 +35,13 @@ impl StallAgentActivity {
 }
 
 impl AppState {
-    /// Stall timing is private to the sweep. Keep it durable without changing
-    /// the owner clock or publishing the roster ahead of status attention.
     pub(super) fn record_agent_stall_activity_ms(
         &mut self,
         owner: &str,
         agent_id: &str,
         at_ms: i64,
     ) {
-        let Some((agent, store)) = self.agent_and_store_for_update(owner, agent_id) else {
-            return;
-        };
-        if agent.last_turn_activity_ms >= Some(at_ms) {
-            return;
-        }
-        if let Some(store) = store {
-            if let Err(error) = store.save_agent_stall_activity(owner, agent_id, at_ms) {
-                eprintln!("record agent activity {owner}/{agent_id}: {error}");
-                return;
-            }
-        }
-        agent.last_turn_activity_ms = Some(at_ms);
-        if store.is_some() {
-            self.committed_entities
-                .apply_agent_stall_activity(owner, agent_id, at_ms);
-        }
-        self.nudge_stall_sweep();
+        AgentWrite::inline(self).record_agent_stall_activity_ms(owner, agent_id, at_ms);
     }
 
     /// Read the current roster and runtime under the same app guard as the
@@ -225,6 +207,39 @@ impl AppState {
 
     pub(in crate::app) fn publish_work_after_stall_maintenance(&self, owner: &str) {
         self.publish_live_roster_for(owner);
+        self.nudge_stall_sweep();
+    }
+}
+
+impl AgentWrite<'_> {
+    /// Keep the private stall clock durable without publishing the roster
+    /// ahead of status attention.
+    pub(super) fn record_agent_stall_activity_ms(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        at_ms: i64,
+    ) {
+        let Some((agent, _)) = self.agent_and_store_for_update(owner, agent_id) else {
+            return;
+        };
+        if agent.last_turn_activity_ms >= Some(at_ms) {
+            return;
+        }
+        let saved =
+            self.with_store(|store| store.save_agent_stall_activity(owner, agent_id, at_ms));
+        if let Some(Err(error)) = saved {
+            eprintln!("record agent activity {owner}/{agent_id}: {error}");
+            return;
+        }
+        let Some((agent, _)) = self.agent_and_store_for_update(owner, agent_id) else {
+            return;
+        };
+        agent.last_turn_activity_ms = Some(at_ms);
+        if saved.is_some() {
+            self.committed_entities
+                .apply_agent_stall_activity(owner, agent_id, at_ms);
+        }
         self.nudge_stall_sweep();
     }
 }

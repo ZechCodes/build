@@ -10,18 +10,22 @@ impl StoreWriter {
     /// Resolve the immutable origin and effective recipient for a trusted
     /// settings writer preparing a new version of a live grant.
     pub fn secret_version_context(&self, id: &str) -> Result<VersionContext> {
-        validate_id(id)?;
-        context(&self.connection(), id)
+        self.with_read(|snapshot| {
+            validate_id(id)?;
+            context(snapshot, id)
+        })?
     }
 
     #[cfg(test)]
     pub(crate) fn secret_selected_version(&self, id: &str) -> Result<Option<SelectedVersion>> {
-        selected_version(&self.connection(), id)
+        self.with_read(|snapshot| selected_version(snapshot, id))?
     }
 
     pub(crate) fn secret_version_source(&self, id: &str) -> Result<VersionSource> {
-        validate_id(id)?;
-        VersionSource::load(&self.connection(), id)
+        self.with_read(|snapshot| {
+            validate_id(id)?;
+            VersionSource::load(snapshot, id)
+        })?
     }
 }
 
@@ -301,18 +305,19 @@ pub(crate) enum BlobOrigin {
 
 impl StoreWriter {
     pub(crate) fn selected_blob_statuses(&self) -> Result<Vec<BlobStatus>> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT id,device_id,created_at,attached_at,expires_at,revoked_at,revocation_reason,revision,
-                    blob_present,stage_kind,active_blob_id FROM secret_records WHERE blob_present=1",
-        )?;
-        let statuses = statement
-            .query_map([], |row| Ok((status_from_row(row)?, origin_from_row(row)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (status, origin) in &statuses {
-            validate_selected(&connection, status, *origin)?;
-        }
-        Ok(statuses.into_iter().map(|(status, _)| status).collect())
+        self.with_read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id,device_id,created_at,attached_at,expires_at,revoked_at,revocation_reason,revision,
+                        blob_present,stage_kind,active_blob_id FROM secret_records WHERE blob_present=1",
+            )?;
+            let statuses = statement
+                .query_map([], |row| Ok((status_from_row(row)?, origin_from_row(row)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for (status, origin) in &statuses {
+                validate_selected(connection, status, *origin)?;
+            }
+            Ok(statuses.into_iter().map(|(status, _)| status).collect())
+        })?
     }
 
     pub(crate) fn retire_blob_if_unchanged(

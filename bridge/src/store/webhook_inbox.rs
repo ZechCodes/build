@@ -155,20 +155,22 @@ impl Store {
         now_ms: u64,
         limit: usize,
     ) -> Result<Vec<PendingWebhookMessage>, StoreError> {
-        let sql = format!(
-            "SELECT {BINDING_COLUMNS}, agent_input, operation_id FROM webhook_inbox m
-             WHERE state='delivering' AND COALESCE(retry_at_ms, 0)<=?1 AND {IS_TARGET_HEAD}
-             ORDER BY queue_position LIMIT ?2"
-        );
-        let conn = self.connection();
-        let messages = conn
-            .prepare_cached(&sql)?
-            .query_map(
-                params![sql_u64(now_ms)?, limit as i64],
-                pending_message_from_row,
-            )?
-            .collect::<Result<_, _>>()?;
-        Ok(messages)
+        self.with_read(|read| {
+            let sql = format!(
+                "SELECT {BINDING_COLUMNS}, agent_input, operation_id FROM webhook_inbox m
+                 WHERE state='delivering' AND COALESCE(retry_at_ms, 0)<=?1 AND {IS_TARGET_HEAD}
+                 ORDER BY queue_position LIMIT ?2"
+            );
+            let conn = read.connection();
+            let messages = conn
+                .prepare_cached(&sql)?
+                .query_map(
+                    params![sql_u64(now_ms)?, limit as i64],
+                    pending_message_from_row,
+                )?
+                .collect::<Result<_, _>>()?;
+            Ok(messages)
+        })?
     }
 
     /// Record that the thread post for `operation_id` landed. Repeating it
@@ -281,18 +283,20 @@ impl Store {
         &self,
         limit: usize,
     ) -> Result<Vec<WebhookOutcome>, StoreError> {
-        let sql = format!(
-            "SELECT device_id, device_epoch, delivery_id, hook_id, handler_revision, state,
-             failure_code, settled_at_ms, operation_id FROM webhook_inbox
-             WHERE reported=0 AND state IN {TERMINAL_STATES}
-             ORDER BY settled_at_ms, device_id, device_epoch, delivery_id LIMIT ?1"
-        );
-        let conn = self.connection();
-        let outcomes = conn
-            .prepare_cached(&sql)?
-            .query_map([limit as i64], outcome_from_row)?
-            .collect::<Result<_, _>>()?;
-        Ok(outcomes)
+        self.with_read(|read| {
+            let sql = format!(
+                "SELECT device_id, device_epoch, delivery_id, hook_id, handler_revision, state,
+                 failure_code, settled_at_ms, operation_id FROM webhook_inbox
+                 WHERE reported=0 AND state IN {TERMINAL_STATES}
+                 ORDER BY settled_at_ms, device_id, device_epoch, delivery_id LIMIT ?1"
+            );
+            let conn = read.connection();
+            let outcomes = conn
+                .prepare_cached(&sql)?
+                .query_map([limit as i64], outcome_from_row)?
+                .collect::<Result<_, _>>()?;
+            Ok(outcomes)
+        })?
     }
 
     /// Record that a settled outcome was reported. Repeating it is harmless.
@@ -319,25 +323,27 @@ impl Store {
         device_id: &str,
         hook_id: &str,
     ) -> Result<WebhookPendingSummary, StoreError> {
-        let sql = format!(
-            "SELECT COUNT(*), MIN(received_at_ms) FROM webhook_inbox
-             WHERE device_id=?1 AND hook_id=?2 AND state IN {UNSETTLED_STATES}"
-        );
-        let conn = self.connection();
-        let (count, oldest): (i64, Option<i64>) = conn
-            .prepare_cached(&sql)?
-            .query_row(params![device_id, hook_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        Ok(WebhookPendingSummary {
-            count: count as u64,
-            oldest_received_at_ms: oldest.map(|value| value as u64),
-        })
+        self.with_read(|read| {
+            let sql = format!(
+                "SELECT COUNT(*), MIN(received_at_ms) FROM webhook_inbox
+                 WHERE device_id=?1 AND hook_id=?2 AND state IN {UNSETTLED_STATES}"
+            );
+            let conn = read.connection();
+            let (count, oldest): (i64, Option<i64>) = conn
+                .prepare_cached(&sql)?
+                .query_row(params![device_id, hook_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok(WebhookPendingSummary {
+                count: count as u64,
+                oldest_received_at_ms: oldest.map(|value| value as u64),
+            })
+        })?
     }
 
     /// Recipient key versions that calls still sealed under them need. A
     /// failed read is an error, never an empty set: an empty set would let
     /// the keyring delete keys a backlog still needs.
     pub fn webhook_retained_key_versions(&self) -> Result<BTreeSet<u64>, StoreError> {
-        retained_key_versions(&self.connection())
+        self.with_read(|read| retained_key_versions(read.connection()))?
     }
 
     /// Run `prune` with the retained key versions while still holding the
@@ -386,14 +392,17 @@ impl Store {
         id: &WebhookCallId,
         column: &str,
     ) -> Option<T> {
-        let (device, epoch, delivery) = id_params(id).unwrap();
-        self.connection()
-            .query_row(
-                &format!("SELECT {column} FROM webhook_inbox WHERE {KEY_MATCH}"),
-                params![device, epoch, delivery],
-                |r| r.get(0),
-            )
-            .unwrap()
+        self.with_read(|read| {
+            let (device, epoch, delivery) = id_params(id).unwrap();
+            read.connection()
+                .query_row(
+                    &format!("SELECT {column} FROM webhook_inbox WHERE {KEY_MATCH}"),
+                    params![device, epoch, delivery],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        })
+        .unwrap_or_default()
     }
 }
 

@@ -95,11 +95,7 @@ impl Store {
         after_sequence: u64,
         limit: usize,
     ) -> Result<UserMessagePage, StoreError> {
-        ReadTransaction::new(&self.connection()).user_messages_after(
-            agent_id,
-            after_sequence,
-            limit,
-        )
+        self.with_read(|read| read.user_messages_after(agent_id, after_sequence, limit))?
     }
 }
 

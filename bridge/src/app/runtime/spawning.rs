@@ -315,7 +315,7 @@ fn claim_available_spawn<'a>(
                 .session_registry
                 .spawn_may_retire_tabs(key, request.owner)
         {
-            let mut app = AgentWrite::guarded(state, timer, app);
+            let mut app = AgentWrite::reserved(state, timer, app);
             let reserved = reserve_agent_spawn_in(&mut app, key, request, scoped)?;
             return Ok(SpawnAdmission::Ready(SpawnDecision::Reserved(Box::new(
                 reserved,
@@ -470,13 +470,6 @@ fn reserve_agent_spawn_in(
     } else {
         retire_spawn_predecessors(s, key, owner)
     };
-    let secret_launch = s.mint_secret_launch(&issuer, &project_id);
-    let session_token = uuid::Uuid::new_v4().to_string();
-    // Before the child exists, because the child dials the done socket as soon
-    // as it is up and an unregistered token is an unauthorized report.
-    let session_token_lease =
-        s.session_registry
-            .install_mcp_token(agent_id.to_string(), session_token.clone(), issuer);
     let recorded_resume_id = (!force_fresh)
         .then(|| {
             if scoped {
@@ -493,6 +486,13 @@ fn reserve_agent_spawn_in(
     {
         s.record_agent_resume_id(owner, agent_id, None);
     }
+    let secret_launch = s.mint_secret_launch(&issuer, &project_id);
+    let session_token = uuid::Uuid::new_v4().to_string();
+    // Before the child exists, because the child dials the done socket as soon
+    // as it is up and an unregistered token is an unauthorized report.
+    let session_token_lease =
+        s.session_registry
+            .install_mcp_token(agent_id.to_string(), session_token.clone(), issuer);
     Ok(ReservedSpawn {
         plan: AgentSpawnPlan {
             launch,
@@ -803,19 +803,13 @@ pub(in crate::app) fn publish_agent_tab(
         } else {
             reported_effort.or_else(|| model_choice.effort.clone())
         };
-        // Forgetting a failed resume and changing the runtime model each
-        // need additional saves. Keep those and checkout-wide client handoff
-        // on the legacy path. An ordinary open only writes its lineage.
+        // A checkout-wide client handoff can touch another owner's tab.
+        // The normal open keeps its own tab private through the roster saves.
         let guard = state.lock_spawn(timer, key, &owner, &agent_id, |app| {
-            !recorded_name_is_gone
-                && !app.session_registry.has_other_waiting_screen(key)
-                && app.recorded_active_model(&owner, &agent_id) == running
-                && app.recorded_active_effort(&owner, &agent_id) == running_effort
+            !app.session_registry.has_other_waiting_screen(key)
         });
-        // Keep registration, the lineage save and the instance install
-        // atomic for registry readers. No tab without an instance escapes.
         let scoped = !spawn::device(&guard);
-        let mut s = AgentWrite::guarded(state, timer, guard);
+        let mut s = AgentWrite::reserved(state, timer, guard);
         spawn::assert_agent(&agent_id);
         let policy_current = tab
             .session
@@ -837,11 +831,18 @@ pub(in crate::app) fn publish_agent_tab(
             s.record_agent_resume_id(&owner, &agent_id, None);
             s.forget_agent_context(&owner, &agent_id);
         }
-        // The verified carrier can commit its native ID while the new tab
-        // is still private. A failed startup save never exposes a live tab.
-        let verified_instance = match verified_id
-            .as_deref()
-            .map(|id| {
+        if scoped && verified_id.is_none() {
+            s.record_agent_runtime_choice(
+                &owner,
+                &agent_id,
+                running.clone(),
+                running_effort.clone(),
+            );
+        }
+        // Scoped opens can save lineage off the mutex while the tab is still
+        // private. The unchanged legacy path can do this for verified IDs.
+        let early_instance = match (scoped || verified_id.is_some())
+            .then(|| {
                 s.record_agent_session_start_in(
                     &owner,
                     &agent_id,
@@ -850,7 +851,7 @@ pub(in crate::app) fn publish_agent_tab(
                     SessionOpening {
                         choice: model_choice,
                         phase,
-                        verified_id: Some(id),
+                        verified_id: verified_id.as_deref(),
                     },
                 )
             })
@@ -862,11 +863,19 @@ pub(in crate::app) fn publish_agent_tab(
                 return Err(StartFailure::Failed(error));
             }
         };
+        if scoped && verified_id.is_some() {
+            s.record_agent_runtime_choice(
+                &owner,
+                &agent_id,
+                running.clone(),
+                running_effort.clone(),
+            );
+        }
         inherited = inherit_waiting_clients(&mut s, key, &tab);
         let project = s.project_of(&owner).ok();
         s.session_registry.insert_opened(key.clone(), tab, project);
         claim.settle(&mut s);
-        if verified_id.is_none() {
+        if !scoped && verified_id.is_none() {
             s.record_agent_runtime_choice(
                 &owner,
                 &agent_id,
@@ -878,7 +887,7 @@ pub(in crate::app) fn publish_agent_tab(
             s.retire_tab(key, "closed");
             return Ok(None);
         }
-        let opened_instance = verified_instance.map_or_else(
+        let opened_instance = early_instance.map_or_else(
             || {
                 s.record_agent_session_start_in(
                     &owner,
@@ -907,7 +916,7 @@ pub(in crate::app) fn publish_agent_tab(
         pumps = s
             .session_registry
             .set_instance_and_take_pumps(key, instance, output);
-        if verified_id.is_some() {
+        if !scoped && verified_id.is_some() {
             s.record_agent_runtime_choice(&owner, &agent_id, running, running_effort);
         }
     }

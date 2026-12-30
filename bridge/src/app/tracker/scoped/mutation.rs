@@ -118,8 +118,13 @@ impl<'a> Mutation<'a> {
                 mutation.quiet = true;
                 task_id
             }
+            BridgeAction::TrackerReviewCommentTask {
+                task_id, opinion, ..
+            } => {
+                mutation.may_notify_parent = opinion.is_some();
+                task_id
+            }
             BridgeAction::TrackerCommentTask { task_id, .. }
-            | BridgeAction::TrackerReviewCommentTask { task_id, .. }
             | BridgeAction::TrackerLabelTask { task_id, .. }
             | BridgeAction::TrackerCloseTask { task_id, .. } => task_id,
             BridgeAction::TrackerTrackTask { task_id }

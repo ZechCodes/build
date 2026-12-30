@@ -14,9 +14,11 @@ use std::collections::HashSet;
 
 impl StoreWriter {
     pub fn secrets_post_preflight(&self, binding: &SecretPostBinding) -> Result<Vec<SecretRecord>> {
-        SecretReadClock::with(Some(&self.secret_clock), |clock| {
-            preflight(&self.connection(), binding, clock)
-        })
+        self.with_read(|snapshot| {
+            SecretReadClock::with(Some(&self.secret_clock), |clock| {
+                preflight(snapshot, binding, clock)
+            })
+        })?
     }
 }
 

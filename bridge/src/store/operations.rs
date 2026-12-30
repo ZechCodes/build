@@ -71,7 +71,7 @@ impl Store {
     /// Refuses to overwrite: a backup that silently replaced the previous one
     /// is a backup that can be lost twice.
     pub fn backup_to(&self, destination: &Path) -> Result<(), StoreError> {
-        backup_connection(&self.connection(), destination)
+        Self::backup_existing(&self.dir, destination)
     }
     /// Accept one reviewer post: its new transcript rows and immutable
     /// operation receipt land in the same transaction. A retry that presents
@@ -96,7 +96,7 @@ impl Store {
     }
     /// An immutable receipt by its client-generated id.
     pub fn operation(&self, operation_id: &str) -> Result<Option<OperationReceipt>, StoreError> {
-        ReadTransaction::new(&self.connection()).operation(operation_id)
+        self.with_read(|read| read.operation(operation_id))?
     }
     /// Mark one authorized operation's exact historical messages seen without
     /// loading the rest of the conversation. The agent skeleton and selected

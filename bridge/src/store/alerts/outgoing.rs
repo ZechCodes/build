@@ -62,27 +62,29 @@ impl Store {
     }
 
     pub(crate) fn alert_revision(&self) -> Result<u64, StoreError> {
-        current_revision(&self.connection())
+        self.with_read(|read| current_revision(read.connection()))?
     }
 
     /// The open alerts the phone is due, at most a page of them.
     pub(crate) fn alerts_unsent(&self) -> Result<Vec<UnsentAlert>, StoreError> {
-        let connection = self.connection();
-        let rows = connection
-            .prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM alerts WHERE push IS NOT NULL ORDER BY revision LIMIT 128"
-            ))?
-            .query_map([], AlertRow::decode)?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut unsent = Vec::with_capacity(rows.len());
-        for row in rows {
-            let row = read_row(row)?;
-            unsent.extend(row.push.map(|push| UnsentAlert {
-                alert: row.alert,
-                push,
-            }));
-        }
-        Ok(unsent)
+        self.with_read(|read| {
+            let connection = read.connection();
+            let rows = connection
+                .prepare_cached(&format!(
+                    "SELECT {COLUMNS} FROM alerts WHERE push IS NOT NULL ORDER BY revision LIMIT 128"
+                ))?
+                .query_map([], AlertRow::decode)?
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut unsent = Vec::with_capacity(rows.len());
+            for row in rows {
+                let row = read_row(row)?;
+                unsent.extend(row.push.map(|push| UnsentAlert {
+                    alert: row.alert,
+                    push,
+                }));
+            }
+            Ok(unsent)
+        })?
     }
 
     /// Claim these before sending them, so a crash loses a sound at worst and

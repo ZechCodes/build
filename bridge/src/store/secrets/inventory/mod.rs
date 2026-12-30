@@ -289,17 +289,16 @@ impl StoreWriter {
         query: &InventoryQuery,
         clock: Option<&ClockReadSource>,
     ) -> Result<InventoryPage> {
-        let connection = self.connection();
-        let transaction = connection.unchecked_transaction()?;
-        let page = read(
-            &transaction,
-            Some(&self.secret_read_retries),
-            device,
-            query,
-            clock,
-        )?;
-        transaction.commit()?;
-        Ok(page)
+        self.with_read(|transaction| {
+            let page = read(
+                transaction,
+                Some(&self.secret_read_retries),
+                device,
+                query,
+                clock,
+            )?;
+            Ok(page)
+        })?
     }
 }
 

@@ -239,8 +239,10 @@ impl Store {
     /// completed. The app separately restores message-seen cursors and any
     /// not-yet-resolved registry pools from its startup history replay.
     pub(crate) fn device_session_summaries(&self) -> Result<Vec<SessionFact>, StoreError> {
-        Ok(self.connection().prepare("SELECT kind,key,session_started_ms,last_activity_ms FROM device_pooled_sessions ORDER BY kind,key")?
-            .query_map([], |row| Ok((row.get(0)?,row.get(1)?,SessionSummary { session_started_ms:row.get(2)?,last_activity_ms:row.get(3)? })))?
-            .collect::<Result<Vec<_>,_>>()?)
+        self.with_read(|read| {
+            Ok(read.connection().prepare("SELECT kind,key,session_started_ms,last_activity_ms FROM device_pooled_sessions ORDER BY kind,key")?
+                .query_map([], |row| Ok((row.get(0)?,row.get(1)?,SessionSummary { session_started_ms:row.get(2)?,last_activity_ms:row.get(3)? })))?
+                .collect::<Result<Vec<_>,_>>()?)
+        })?
     }
 }

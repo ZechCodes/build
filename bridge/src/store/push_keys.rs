@@ -75,19 +75,21 @@ impl Store {
 
     /// Every registered key, newest first.
     pub fn list_push_keys(&self) -> Result<Vec<PushKey>, StoreError> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT subscription_id, public_key FROM push_keys \
-             ORDER BY registered_at DESC, rowid DESC",
-        )?;
-        let keys = statement
-            .query_map([], |row| {
-                Ok(PushKey {
-                    subscription_id: row.get(0)?,
-                    public_key: row.get(1)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(keys)
+        self.with_read(|read| {
+            let connection = read.connection();
+            let mut statement = connection.prepare(
+                "SELECT subscription_id, public_key FROM push_keys \
+                 ORDER BY registered_at DESC, rowid DESC",
+            )?;
+            let keys = statement
+                .query_map([], |row| {
+                    Ok(PushKey {
+                        subscription_id: row.get(0)?,
+                        public_key: row.get(1)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(keys)
+        })?
     }
 }

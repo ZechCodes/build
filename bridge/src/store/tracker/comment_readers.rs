@@ -36,16 +36,18 @@ impl Store {
         task: &str,
         rows: &[(String, String)],
     ) -> Result<Vec<String>, StoreError> {
-        let rows = serde_json::to_string(rows).expect("comment excerpts serialize");
-        let connection = self.connection();
-        let mut query = connection.prepare_cached(
-            "SELECT c.id FROM json_each(?1) AS excerpt
-             CROSS JOIN tracker_comments c ON c.id = json_extract(excerpt.value, '$[0]')
-             WHERE c.task_id = ?2 AND json_extract(c.record, '$.body') <> ''
-               AND json_extract(c.record, '$.body') = json_extract(excerpt.value, '$[1]')",
-        )?;
-        let ids = query.query_map(params![rows, task], |row| row.get(0))?;
-        Ok(ids.collect::<Result<_, _>>()?)
+        self.with_read(|read| {
+            let rows = serde_json::to_string(rows).expect("comment excerpts serialize");
+            let connection = read.connection();
+            let mut query = connection.prepare_cached(
+                "SELECT c.id FROM json_each(?1) AS excerpt
+                 CROSS JOIN tracker_comments c ON c.id = json_extract(excerpt.value, '$[0]')
+                 WHERE c.task_id = ?2 AND json_extract(c.record, '$.body') <> ''
+                   AND json_extract(c.record, '$.body') = json_extract(excerpt.value, '$[1]')",
+            )?;
+            let ids = query.query_map(params![rows, task], |row| row.get(0))?;
+            Ok(ids.collect::<Result<_, _>>()?)
+        })?
     }
 
     /// Returns exactly the IDs whose reader changed, after the commit.
@@ -72,7 +74,7 @@ impl Store {
     }
 
     pub(crate) fn comment_readers(&self, ids: &[&str]) -> Result<CommentReaders, StoreError> {
-        ReadTransaction::new(&self.connection()).comment_readers(ids)
+        self.with_read(|read| read.comment_readers(ids))?
     }
 }
 

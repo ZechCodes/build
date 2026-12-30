@@ -32,18 +32,21 @@ impl Store {
 
 impl StoreWriter {
     pub fn device_registry_generation(&self) -> Result<Option<i64>, SyncError> {
-        Ok(self
-            .connection()
-            .query_row(
-                "SELECT generation FROM sync_dirty WHERE kind='registry' AND key='lifecycle'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?)
+        self.with_read(|snapshot| {
+            Ok(snapshot
+                .query_row(
+                    "SELECT generation FROM sync_dirty WHERE kind='registry' AND key='lifecycle'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })?
     }
     pub fn device_registry_markers(&self) -> Result<Vec<(String, String, i64)>, SyncError> {
-        Ok(self.connection().prepare("SELECT kind,key,generation FROM sync_dirty WHERE kind IN ('registry','project','project_source','workspace','workspace_directory') ORDER BY kind,key")?
-            .query_map([],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<Vec<_>,_>>()?)
+        self.with_read(|snapshot| {
+            Ok(snapshot.prepare("SELECT kind,key,generation FROM sync_dirty WHERE kind IN ('registry','project','project_source','workspace','workspace_directory') ORDER BY kind,key")?
+                .query_map([],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<Result<Vec<_>,_>>()?)
+        })?
     }
     pub fn reconcile_device_registry(
         &self,

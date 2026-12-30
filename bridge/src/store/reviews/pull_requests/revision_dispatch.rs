@@ -113,26 +113,28 @@ impl Store {
         recipient_agent_id: &str,
         number: u64,
     ) -> Result<Option<(String, u64)>, StoreError> {
-        let conn = self.connection();
-        let delivered = conn.query_row(
-            "SELECT d.snapshot_id,d.number FROM review_revision_dispatches d WHERE d.task_id=?1 AND d.recipient_agent_id=?2 AND d.state='delivered' AND d.number<?3 AND EXISTS(SELECT 1 FROM operations o WHERE o.operation_id='review-revision-' || d.snapshot_id AND COALESCE(CASE WHEN json_valid(o.delivery) THEN json_extract(o.delivery,'$.agent_id') END,o.agent_id)=?2) ORDER BY d.number DESC LIMIT 1",
-            params![task_id,recipient_agent_id,number as i64],
-            |row| Ok((row.get(0)?, row.get::<_,i64>(1)? as u64)),
-        ).optional()?;
-        if delivered.is_some() {
-            return Ok(delivered);
-        }
-        let opening = ReadTransaction::new(&conn).operation(&format!("review-open-{task_id}"))?;
-        if !opening.is_some_and(|operation| operation.delivery_target().1 == recipient_agent_id) {
-            return Ok(None);
-        }
-        conn.query_row(
-            "SELECT id,number FROM review_snapshots WHERE task_id=?1 ORDER BY number LIMIT 1",
-            [task_id],
-            |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)),
-        )
-        .optional()
-        .map_err(StoreError::from)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let delivered = conn.query_row(
+                "SELECT d.snapshot_id,d.number FROM review_revision_dispatches d WHERE d.task_id=?1 AND d.recipient_agent_id=?2 AND d.state='delivered' AND d.number<?3 AND EXISTS(SELECT 1 FROM operations o WHERE o.operation_id='review-revision-' || d.snapshot_id AND COALESCE(CASE WHEN json_valid(o.delivery) THEN json_extract(o.delivery,'$.agent_id') END,o.agent_id)=?2) ORDER BY d.number DESC LIMIT 1",
+                params![task_id,recipient_agent_id,number as i64],
+                |row| Ok((row.get(0)?, row.get::<_,i64>(1)? as u64)),
+            ).optional()?;
+            if delivered.is_some() {
+                return Ok(delivered);
+            }
+            let opening = ReadTransaction::new(conn).operation(&format!("review-open-{task_id}"))?;
+            if !opening.is_some_and(|operation| operation.delivery_target().1 == recipient_agent_id) {
+                return Ok(None);
+            }
+            conn.query_row(
+                "SELECT id,number FROM review_snapshots WHERE task_id=?1 ORDER BY number LIMIT 1",
+                [task_id],
+                |row| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64)),
+            )
+            .optional()
+            .map_err(StoreError::from)
+        })?
     }
 
     #[cfg(test)]
@@ -222,7 +224,7 @@ impl Store {
         &self,
         snapshot_id: &str,
     ) -> Result<(i64, i64, Option<String>), StoreError> {
-        self.connection().query_row("SELECT attempts,retry_after_ms,failure_comment_id FROM review_revision_dispatches WHERE snapshot_id=?1",[snapshot_id],|row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(StoreError::from)
+        self.with_read(|read| read.connection().query_row("SELECT attempts,retry_after_ms,failure_comment_id FROM review_revision_dispatches WHERE snapshot_id=?1",[snapshot_id],|row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).map_err(StoreError::from))?
     }
 
     #[cfg(test)]
@@ -235,12 +237,14 @@ impl Store {
         &self,
         snapshot_id: &str,
     ) -> Result<(String, Option<String>), StoreError> {
-        self.connection()
-            .query_row(
-                "SELECT state,error FROM review_revision_dispatches WHERE snapshot_id=?1",
-                [snapshot_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .map_err(StoreError::from)
+        self.with_read(|read| {
+            read.connection()
+                .query_row(
+                    "SELECT state,error FROM review_revision_dispatches WHERE snapshot_id=?1",
+                    [snapshot_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(StoreError::from)
+        })?
     }
 }

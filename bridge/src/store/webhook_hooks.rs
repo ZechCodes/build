@@ -128,7 +128,7 @@ impl Store {
     /// never a missing hook or a damaged row: a row that was read but holds
     /// values this version cannot use is [`DeliveryHook::Unreadable`].
     pub fn webhook_hook_for_delivery(&self, hook_id: &str) -> Result<DeliveryHook, StoreError> {
-        select_for_delivery(&self.connection(), hook_id)
+        self.with_read(|read| select_for_delivery(read.connection(), hook_id))?
     }
 
     /// Activated hooks in creation order, optionally one project's.

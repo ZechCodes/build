@@ -2,6 +2,94 @@ use super::*;
 use crate::thread::{MessageDeliveryStatus, ThreadItem};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn occupied_writer_leaves_chat_task_and_delivery_admission_responsive() {
+    const OPERATION: &str = "occupied-writer-turn";
+    let fixture = Fixture::new();
+    let state = &fixture.state;
+    let agent = crate::agent::derived_agent_id(B);
+    let store = state.store().unwrap().clone();
+    let checked_store = store.clone();
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let task_id = {
+        let mut app = state.lock().unwrap();
+        let project = app.projects.project_id_of(A).unwrap().to_owned();
+        let task = crate::app::tests::tracker::filed(&mut app, &project, "open during a slow save");
+        insert_agent_tab(
+            &mut app,
+            &fixture.keys[1].root,
+            B,
+            &agent,
+            DictatedSession::reporting(AgentStatus::Waiting).before_each_send(move || {
+                let receipt = checked_store.operation(OPERATION).unwrap().unwrap();
+                assert_eq!(receipt.status, crate::operation::OperationStatus::Claimed);
+                let _ = sent.send(());
+            }),
+        );
+        let (reply, deferred) = app.dispatch_deferring(
+            "thread.post",
+            &json!({"entity_id":B,"body":"durable message","operation_id":OPERATION}),
+        );
+        assert!(reply.is_ok() && deferred.is_none(), "{reply:?}");
+        task["id"].as_str().unwrap().to_owned()
+    };
+    let (held, started) = tokio::sync::oneshot::channel();
+    let writer = std::thread::spawn(move || {
+        store
+            .writer()
+            .durable_transaction_with_barrier(
+                |tx| {
+                    tx.execute(
+                        "INSERT INTO meta (key, value) VALUES ('slow-writer-test', 'held')",
+                        [],
+                    )?;
+                    Ok::<_, crate::store::StoreError>(())
+                },
+                |_, _| {
+                    held.send(()).unwrap();
+                    std::thread::sleep(Duration::from_secs(3));
+                    Ok(())
+                },
+            )
+            .unwrap();
+    });
+    started.await.unwrap();
+
+    let timer = FrameClock::new().frame("agent.deliver");
+    let began = std::time::Instant::now();
+    DeliveryRunner::drain(state, &timer);
+    let admission = began.elapsed();
+    let handler = AppState::handler(Arc::clone(state));
+    let answers = tokio::task::spawn_blocking(move || {
+        let chat = call(&handler, "thread.page", json!({"entity_id": A}));
+        let task = call(&handler, "tasks.get", json!({"task_id": task_id}));
+        (chat, task)
+    });
+    let answers = tokio::time::timeout(Duration::from_millis(100), answers).await;
+    let early = received.try_recv().is_ok();
+    writer.join().unwrap();
+
+    assert!(
+        admission < Duration::from_millis(100),
+        "delivery admission took {admission:?}"
+    );
+    assert!(!early, "provider ran before the durable claim");
+    let (chat, task) = answers
+        .expect("chat and task reads waited for SQLite writer")
+        .unwrap();
+    assert_eq!(chat["ok"], true, "{chat}");
+    assert_eq!(
+        task["result"]["task"]["title"], "open during a slow save",
+        "{task}"
+    );
+    assert_eq!(
+        tokio::time::timeout(WATCHDOG, received.recv())
+            .await
+            .unwrap(),
+        Some(())
+    );
+}
+
 /// Like a terminal, this session has no turn-boundary pump. The process
 /// exits during the Sent roster save, before the EOF worker closes its tab.
 struct ExitDuringReceipt(Arc<AtomicBool>);

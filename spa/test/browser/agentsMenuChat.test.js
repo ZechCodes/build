@@ -416,6 +416,16 @@ const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.
 const isInert = (locator) => locator.evaluate((node) => node.inert);
 const voiceCalls = (page) => page.evaluate(() => window.__voice.calls);
 
+async function expectVoiceWhileMenuIsOpen(at, voice, control) {
+  if (at.host === "#voice-mobile") {
+    await expect.poll(() => voice.locator('[data-voice-action="more"]').isDisabled()).toBe(true);
+    expect(await seenOnTop(control)).toBe(true);
+  } else {
+    expect(await isInert(voice)).toBe(true);
+    await control.waitFor({ state: "hidden" });
+  }
+}
+
 it.each(VOICE_FORMS)("opens the menu beside live voice and gives voice back at $form", async (at) => {
   await onVoicePage(at, async (page, voice, control) => {
     const button = agentsButton(page);
@@ -430,13 +440,7 @@ it.each(VOICE_FORMS)("opens the menu beside live voice and gives voice back at $
 
     await button.click();
     await agentRow(page, "Checker").waitFor();
-    if (at.host === "#voice-mobile") {
-      await expect.poll(() => voice.locator('[data-voice-action="more"]').isDisabled()).toBe(true);
-      expect(await seenOnTop(control)).toBe(true);
-    } else {
-      expect(await isInert(voice)).toBe(true);
-      await control.waitFor({ state: "hidden" });
-    }
+    await expectVoiceWhileMenuIsOpen(at, voice, control);
     expect(await seenOnTop(agentRow(page, "Checker"))).toBe(true);
     await captureLayout(page, `agents-voice-${at.form}-menu.png`);
 
@@ -460,10 +464,10 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     await agentsButton(page).click();
     await page.keyboard.type("check");
     await agentRow(page, "Checker").waitFor();
-    await page.evaluate(() => {
+    await page.evaluate((host) => {
       window.__drawn = document.querySelector("#toolbar .toolbar > *");
-      window.__slot = document.querySelector("#voice-desktop");
-    });
+      window.__slot = document.querySelector(host);
+    }, at.host);
     await page.evaluate(renameStandingWorkspace, "Billing work");
     await page.waitForFunction(() => !window.__drawn.isConnected);
 
@@ -472,10 +476,8 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     expect(await filter.evaluate((node) => node === document.activeElement)).toBe(true);
     expect(await agentRow(page, "Checker").isVisible()).toBe(true);
     expect(await agentsButton(page).getAttribute("aria-expanded")).toBe("true");
-    // The voice controls stand outside the bar, and still wait for the menu.
-    expect(await page.evaluate(() => window.__slot.isConnected)).toBe(true);
-    expect(await isInert(voice)).toBe(true);
-    await control.waitFor({ state: "hidden" });
+    expect(await voice.evaluate(node => node === window.__slot)).toBe(true);
+    await expectVoiceWhileMenuIsOpen(at, voice, control);
     await captureLayout(page, `agents-voice-${at.form}-redrawn.png`);
 
     await page.keyboard.press("Escape");

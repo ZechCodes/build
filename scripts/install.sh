@@ -11,9 +11,9 @@
 # stdout carries the pairing result and, on macOS, the LaunchAgent report.
 # When stdout is redirected, success ends with `installed build-bridge <path>`.
 #
-# On Linux, the bridge enables lingering after the user service is active.
-# It skips the change if lingering is already enabled and warns if it cannot
-# enable it. Uninstalling the service leaves the lingering setting alone.
+# On Linux, the service keeps running after logout and starts at boot.
+# The installer checks this setting and warns if it cannot turn it on.
+# Uninstalling the service leaves the account setting alone.
 # BUILD_BRIDGE_SKIP_LINGER=1 passes `build-bridge install-service --skip-linger`.
 #
 # Environment:
@@ -21,8 +21,8 @@
 #   BUILD_BRIDGE_INSTALL_DIR   where the binary lands (default ~/.local/bin)
 #   BUILD_RELEASES_REPO        GitHub owner/name holding the release assets
 #   BUILD_BRIDGE_SKIP_SERVICE  `1` stops after installing the binary
-#   BUILD_BRIDGE_SKIP_LINGER   `1` installs the Linux service without changing
-#                              the user's lingering setting
+#   BUILD_BRIDGE_SKIP_LINGER   `1` leaves the Linux user's setting for
+#                              running after logout alone
 #   BRIDGE_WEB_URL, BRIDGE_API_URL  read as the bridge reads them, to name the
 #                              web app the last line sends the person to
 #
@@ -472,11 +472,11 @@ start_service() {
             # Older releases print unit paths and a hint, and leak symlink
             # messages on stderr. They never change the account setting.
             if [ "$SKIP_LINGER" = 1 ]; then
-                step "Skipped lingering (BUILD_BRIDGE_SKIP_LINGER=1)."
+                step "Keep running after logout: skipped, as you asked."
             else
-                step "Check lingering to keep this older bridge running after logout."
-                detail "Run loginctl show-user \"\$USER\" -p Linger. If off, run loginctl enable-linger."
-            fi ;;
+                step "Check whether the bridge will keep running after logout."
+            fi
+            detail "Run loginctl show-user \"\$USER\" -p Linger. If off, run loginctl enable-linger." ;;
         *)
             cat service.stderr >&2
             [ -z "$ss_report" ] || step "$ss_report" ;;

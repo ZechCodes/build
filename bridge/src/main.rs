@@ -1457,9 +1457,15 @@ async fn pair_device(
 
 const INSTALL_HELP: &str = "Usage: build-bridge install-service [--skip-linger]
 Install and start the paired bridge as a background service.
-On Linux, enable lingering so it runs after logout and starts at boot.
-  --skip-linger  Leave the account's lingering setting unchanged.
-                 With install.sh, use BUILD_BRIDGE_SKIP_LINGER=1 instead.";
+On Linux, keep the bridge running after logout and start it at boot.
+  --skip-linger  Leave this setting alone. If it's off, the bridge will stop
+                 when you log out.
+                 With install.sh, use BUILD_BRIDGE_SKIP_LINGER=1.
+To turn it on, run: loginctl enable-linger
+To turn it off, run: loginctl disable-linger
+If permission is denied, ask an administrator to run:
+    sudo loginctl enable-linger <username>
+Use the account name printed by id -un.";
 
 /// Install the platform's service unit — a launchd LaunchAgent on macOS, a
 /// systemd `--user` unit on Linux. Refuses unless this device is paired: the

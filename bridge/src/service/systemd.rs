@@ -157,42 +157,69 @@ impl ServiceManager for Systemd {
     }
 }
 
-// One deadline covers both reads and the change, even if logind never replies.
+// One deadline covers both reads, the change and any account lookup.
+// A timeout can leave the final state unknown, even after an initial "no".
 async fn linger_note(uid: &str, skip: bool) -> InstallNote {
-    let commands = format!("    On: loginctl enable-linger {uid}   Off: loginctl disable-linger");
-    if skip {
-        return InstallNote::Info(format!(
-            "Skipped lingering (--skip-linger). If it's off, the bridge stops at logout.\n{commands}"
-        ));
-    }
     let limit = std::time::Duration::from_secs(5);
-    let outcome = match tokio::time::timeout(limit, ensure_linger(uid)).await {
-        Ok(Some(outcome)) => outcome,
-        _ => {
-            return InstallNote::Warning(format!(
-                "Warning: couldn't confirm the bridge will keep running after logout.\n{commands}"
-            ))
-        }
-    };
-    InstallNote::Info(format!(
-        "Keep running after logout: {outcome}.\n    To turn it off, run loginctl disable-linger {uid}"
-    ))
+    match tokio::time::timeout(limit, check_linger(uid, skip)).await {
+        Ok(Some(note)) => note,
+        _ => InstallNote::Warning(
+            "Warning: couldn't check whether the bridge will keep running after logout.\n    Check with: loginctl show-user \"$USER\" -p Linger".into(),
+        ),
+    }
 }
 
-async fn ensure_linger(uid: &str) -> Option<&'static str> {
-    let show = ["show-user", uid, "-p", "Linger"];
-    match loginctl(&show).await?.trim() {
-        "Linger=yes" => return Some("already on"),
+async fn check_linger(uid: &str, skip: bool) -> Option<InstallNote> {
+    const TURN_OFF: &str = "    To turn it off, run: loginctl disable-linger";
+    let show = ["--no-ask-password", "show-user", uid, "-p", "Linger"];
+    match read_command("loginctl", &show).await?.trim() {
+        "Linger=yes" => {
+            let unchanged = if skip { " --skip-linger left it alone." } else { "" };
+            return Some(InstallNote::Info(format!(
+                "Keep running after logout: already on.{unchanged}\n{TURN_OFF}"
+            )));
+        }
+        "Linger=no" if skip => return Some(InstallNote::Info(
+            "Keep running after logout: skipped, as you asked.\n    The bridge will stop when you log out. To change that, run:\n    loginctl enable-linger".into(),
+        )),
         "Linger=no" => {}
         _ => return None,
     }
-    loginctl(&["enable-linger", uid]).await?;
-    (loginctl(&show).await?.trim() == "Linger=yes").then_some("turned on")
+
+    // Even a failed request can race another change. Report only the readback.
+    let _ = read_command("loginctl", &["--no-ask-password", "enable-linger"]).await;
+    match read_command("loginctl", &show).await?.trim() {
+        "Linger=yes" => Some(InstallNote::Info(format!(
+            "Keep running after logout: turned on.\n{TURN_OFF}"
+        ))),
+        "Linger=no" => Some(denied_note().await),
+        _ => None,
+    }
 }
 
-async fn loginctl(args: &[&str]) -> Option<String> {
-    let output = tokio::process::Command::from(crate::core_dump::command("loginctl"))
-        .arg("--no-ask-password")
+async fn denied_note() -> InstallNote {
+    // The command is advice only. Never run sudo, trust $USER, or interpolate
+    // shell metacharacters from a directory service into a pasteable command.
+    let name = read_command("id", &["-un"]).await.unwrap_or_default();
+    let username = name.trim();
+    let username = if !username.is_empty()
+        && !username.starts_with('-')
+        && username.len() <= 48
+        && username
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-@".contains(&b))
+    {
+        username
+    } else {
+        r#""$(id -un)""#
+    };
+    InstallNote::Warning(format!(
+        "Warning: couldn't keep the bridge running after logout.\n    The bridge will stop when you log out. To fix that, run:\n    sudo loginctl enable-linger {username}"
+    ))
+}
+
+async fn read_command(program: &str, args: &[&str]) -> Option<String> {
+    let output = tokio::process::Command::from(crate::core_dump::command(program))
         .args(args)
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

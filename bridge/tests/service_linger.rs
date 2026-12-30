@@ -16,7 +16,7 @@ fn fake(home: &Path, command: &str, script: &str) {
 }
 
 const SHOW: &str = "--no-ask-password show-user 1000 -p Linger";
-const ENABLE: &str = "--no-ask-password enable-linger 1000";
+const ENABLE: &str = "--no-ask-password enable-linger";
 
 async fn run(case: &str, args: &[&str]) -> (String, String, String) {
     let temp = tempfile::tempdir().unwrap();
@@ -32,7 +32,11 @@ async fn run(case: &str, args: &[&str]) -> (String, String, String) {
         )
         .mount(&server)
         .await;
-    fake(home, "id", "echo 1000");
+    fake(
+        home,
+        "id",
+        r#"case "$1" in -un) echo builder ;; -u) echo 1000 ;; *) exit 2 ;; esac"#,
+    );
     fake(
         home,
         "systemctl",
@@ -57,7 +61,9 @@ async fn run(case: &str, args: &[&str]) -> (String, String, String) {
             echo "$*" >> "$HOME/calls"
             case "$2" in
                 show-user)
-                    if [ "$CASE" = malformed ]; then
+                    if [ "$CASE" = unreadable ] && [ -e "$HOME/enabled" ]; then
+                        exit 1
+                    elif [ "$CASE" = malformed ]; then
                         echo Linger=unknown
                     elif [ "$CASE" = already ] || [ -e "$HOME/enabled" ]; then
                         echo Linger=yes
@@ -125,28 +131,47 @@ async fn checks_then_enables_and_verifies_after_activation() {
 
 #[tokio::test]
 async fn failures_warn_and_leave_the_install_successful() {
-    for case in ["denied", "missing", "malformed", "unchanged", "hang"] {
+    for case in ["denied", "unchanged"] {
         let (calls, stdout, stderr) = run(case, &["install-service"]).await;
-        if case == "malformed" {
-            assert!(!calls.contains(ENABLE));
-        }
-        assert!(stderr.contains("loginctl disable-linger"));
-        assert!(!stdout.contains("turned on"), "{case}: {stdout}");
-        assert!(
-            stderr.contains("Warning") && stderr.contains("loginctl enable-linger 1000"),
-            "{case}: {stderr}"
+        assert_eq!(
+            calls,
+            format!("activate\nactive\n{SHOW}\n{ENABLE}\n{SHOW}\n")
         );
+        assert!(!stdout.contains("turned on"), "{case}: {stdout}");
+        assert_eq!(stderr, "Warning: couldn't keep the bridge running after logout.\n    The bridge will stop when you log out. To fix that, run:\n    sudo loginctl enable-linger builder\n");
     }
 }
 
 #[tokio::test]
-async fn skip_and_uninstall_never_touch_lingering() {
-    let (calls, stdout, _) = run("skip", &["install-service", "--skip-linger"]).await;
-    assert_eq!(calls, "activate\nactive\n");
-    assert!(
-        stdout.contains("stops at logout") && stdout.contains("loginctl enable-linger 1000"),
-        "{stdout}"
-    );
+async fn unknown_state_never_claims_the_bridge_will_stop() {
+    for case in ["missing", "malformed", "unreadable", "hang"] {
+        let (calls, _, stderr) = run(case, &["install-service"]).await;
+        if case == "malformed" {
+            assert!(!calls.contains(ENABLE));
+        }
+        assert!(
+            stderr.contains("couldn't check") && stderr.contains("loginctl show-user"),
+            "{case}: {stderr}"
+        );
+        assert!(!stderr.contains("will stop"));
+    }
+}
+
+#[tokio::test]
+async fn skip_reports_existing_state_without_changing_it() {
+    let args = &["install-service", "--skip-linger"];
+    let (calls, stdout, _) = run("skip", args).await;
+    assert_eq!(calls, format!("activate\nactive\n{SHOW}\n"));
+    assert!(stdout.ends_with("Keep running after logout: skipped, as you asked.\n    The bridge will stop when you log out. To change that, run:\n    loginctl enable-linger\n"), "{stdout}");
+    let (calls, stdout, _) = run("already", args).await;
+    assert_eq!(calls, format!("activate\nactive\n{SHOW}\n"));
+    assert!(stdout.contains("already on") && stdout.contains("--skip-linger left it alone"));
+    let (_, _, stderr) = run("missing", args).await;
+    assert!(stderr.contains("couldn't check") && !stderr.contains("will stop"));
+}
+
+#[tokio::test]
+async fn uninstall_never_touches_lingering() {
     let (calls, stdout, _) = run("uninstall", &["uninstall-service"]).await;
     assert!(calls.is_empty());
     assert!(stdout.contains("lingering unchanged"), "{stdout}");
@@ -155,7 +180,10 @@ async fn skip_and_uninstall_never_touch_lingering() {
 #[tokio::test]
 async fn script_gets_one_step_without_a_second_install_summary() {
     let (_, stdout, stderr) = run("script", &["install-service"]).await;
-    assert_eq!(stdout, "Keep running after logout: turned on.\n    To turn it off, run loginctl disable-linger 1000\n");
+    assert_eq!(
+        stdout,
+        "Keep running after logout: turned on.\n    To turn it off, run: loginctl disable-linger\n"
+    );
     assert!(stderr.is_empty(), "{stderr}");
 }
 
@@ -164,6 +192,9 @@ async fn help_and_typos_do_not_install() {
     let (calls, stdout, _) = run("help", &["install-service", "--help"]).await;
     assert!(calls.is_empty());
     assert!(stdout.contains("--skip-linger") && stdout.contains("BUILD_BRIDGE_SKIP_LINGER=1"));
+    assert!(
+        stdout.contains("loginctl enable-linger") && stdout.contains("loginctl disable-linger")
+    );
     let (calls, _, _) = run("invalid", &["install-service", "--skip-lingering"]).await;
     assert!(calls.is_empty());
 }

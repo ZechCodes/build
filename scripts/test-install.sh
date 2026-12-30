@@ -195,13 +195,13 @@ case "${1:-}" in
                 printf 'Created symlink /example/path...\n' >&2
                 printf 'installed systemd user unit for account owner test-owner\n  run `loginctl enable-linger $USER` to keep the bridge running while logged out\n' ;;
             1:*:--skip-linger)
-                printf "%s\n" "Skipped lingering (--skip-linger). If it's off, the bridge stops at logout." \
-                    "    On: loginctl enable-linger 1000   Off: loginctl disable-linger" ;;
+                printf "%s\n" "Keep running after logout: skipped, as you asked." \
+                    "    The bridge will stop when you log out. To change that, run:" "    loginctl enable-linger" ;;
             1:denied:*)
-                printf "%s\n" "Warning: couldn't confirm the bridge will keep running after logout." \
-                    "    On: loginctl enable-linger 1000   Off: loginctl disable-linger" ;;
+                printf "%s\n" "Warning: couldn't keep the bridge running after logout." \
+                    "    The bridge will stop when you log out. To fix that, run:" "    sudo loginctl enable-linger builder" ;;
             1:*:*)
-                printf 'Keep running after logout: %s.\n    To turn it off, run loginctl disable-linger 1000\n' "${BUILD_TEST_LINGER:-turned on}" ;;
+                printf 'Keep running after logout: %s.\n    To turn it off, run: loginctl disable-linger\n' "${BUILD_TEST_LINGER:-turned on}" ;;
             *) printf 'installed test-manager for account owner test-owner\n' ;;
         esac
         ;;
@@ -657,7 +657,7 @@ pairs_then_starts_the_service() {
         "Done. The Build bridge is installed and running." \
         "Open https://getbuild.ing/app" || return 1
     assert_says "$name" "$root/stderr" "==> Keep running after logout: turned on." \
-        "    To turn it off, run loginctl disable-linger 1000" || return 1
+        "    To turn it off, run: loginctl disable-linger" || return 1
     assert_never_says "$name" "$root/stderr" "Device approved." || return 1
     assert_never_says "$name" "$root/stdout" "installed test-manager" || return 1
     if [ "$(grep -n 'Pairing with your Build account' "$root/stderr" | head -1 | cut -d: -f1)" -gt \
@@ -701,9 +701,9 @@ logout_steps_fit_a_terminal() {
     for outcome in 'turned on' 'already on' skip denied legacy; do
         skip=0
         case "$outcome" in
-            skip) skip=1; expected='Skipped lingering (--skip-linger)' ;;
+            skip) skip=1; expected='Keep running after logout: skipped, as you asked.' ;;
             denied) expected='Warning:' ;;
-            legacy) expected='Check lingering' ;;
+            legacy) expected='Check whether the bridge will keep running after logout.' ;;
             *) expected="Keep running after logout: $outcome" ;;
         esac
         for plain in 1 ''; do

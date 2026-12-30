@@ -638,7 +638,7 @@ describe("original-source project console", () => {
     await mount(projectContext());
     await open();
     manager.listTerminals.mockRejectedValue(new Error("list failed"));
-    await deleteCached(address("docs", "/docs"));
+    await deleteCached([address("docs", "/docs")]);
     await writeCached(address("code", "/code"), { tabs: [] });
     await flush();
     expect(size()).toBe("half");

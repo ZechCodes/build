@@ -10,6 +10,12 @@ const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverv
 async function removeFocusedShell(page) {
   await page.locator(".project-terminal-screen").evaluate(async (screen) => {
     // The fixture replaces the terminal emulator with a plain pre.
+    const body = screen.closest(".console-body");
+    const animate = body.animate.bind(body);
+    body.animate = (frames, options) => {
+      if (frames.at(-1).height === "0px") window.__closingHeight = body.getBoundingClientRect().height;
+      return animate(frames, options);
+    };
     screen.tabIndex = -1;
     screen.focus();
     const { app, cache, directory } = window.__layoutModules;
@@ -45,10 +51,12 @@ for (const kind of ["project", "workspace"]) {
       if (reopenSize === "full") await page.locator(".console-grow").click();
       await expect.poll(size).toBe(reopenSize);
 
+      await page.waitForFunction(() => !document.querySelector("#console-region").getAnimations({ subtree: true }).length);
       await removeFocusedShell(page);
       await expect.poll(() => savedFold(page)).toEqual({ size: "collapsed", reopenSize });
       await expect.poll(size).toBe("collapsed");
       await page.locator(".console-body").waitFor({ state: "hidden" });
+      if (width === 390) expect(await page.evaluate(() => window.__closingHeight)).toBeGreaterThan(100);
       expect(await page.locator("#console-toggle:focus, .phone-console-count:focus").isVisible()).toBe(true);
 
       await add.click();

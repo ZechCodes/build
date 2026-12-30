@@ -944,6 +944,13 @@ Device as a shared ancestor, so an exclusive Device waiter holds later scoped
 requests behind it even while the app mutex is free. A try refuses behind a
 conflicting waiter. Only bookkeeping holds the table mutex.
 
+The dependency worker checks for pending work on a reader. It tries the
+writer slot and starts SQLite before briefly trying shared Device and AppState
+to capture archived and deletion-pending projects. An independent lifecycle
+fence protects that capture through commit. Archive and deletion try the same
+fence and return a retryable response while reconciliation owns it. Other
+requests can keep using the app state and scope table during the transaction.
+
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. A plain run post or a coding message can claim the
 records, conversations and agents in `ReadContext::delivery_owners`.
@@ -7581,6 +7588,11 @@ it needs, then checks coverage before removing a turn. It issues the ticket
 under that same guard. The ticket covers the handoff to the provider, which
 runs after the guard and reservation are released. Unresolved targets and
 shared maintenance work retain exclusive Device.
+
+The local MCP socket wakes a background delivery drain after a tool result is
+ready. A bounded queue coalesces these wakes and retains update admission for
+accepted work. An unrelated recipient waiting for its scope can continue to wait
+while the socket returns the tool result.
 
 A workspace created with a missing or whitespace-only name gets a placeholder
 label using the first eight characters of its id and retains a defaulted

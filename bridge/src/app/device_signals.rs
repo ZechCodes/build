@@ -8,7 +8,10 @@ use crate::app::config::ConfigWrites;
 use crate::notify::NotifyThrottle;
 use crate::snooze::SnoozeGate;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+
+pub(in crate::app) const DEPENDENCY_RECONCILIATION_BUSY: &str =
+    "Task dependency changes are being saved. Retry shortly.";
 
 #[derive(Clone, Default)]
 pub(crate) struct DeviceSignals(Arc<Signals>);
@@ -18,6 +21,7 @@ struct Signals {
     notify_throttle: Mutex<NotifyThrottle>,
     stall_sweep_wakeup: Arc<tokio::sync::Notify>,
     review_verdict_poll_after: AtomicI64,
+    dependency_reconciliation: Mutex<()>,
     lifecycle_settle_deferred: AtomicBool,
     shutting_down: AtomicBool,
     config_writes: ConfigWrites,
@@ -59,6 +63,16 @@ impl DeviceSignals {
         self.0
             .review_verdict_poll_after
             .store(next, Ordering::Release);
+    }
+
+    /// Archive and deletion share this fence with a dependency transaction.
+    /// They try it under admission so they never park AppState behind SQLite.
+    pub(in crate::app) fn try_dependency_reconciliation(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.0.dependency_reconciliation.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 
     /// A narrow grant left the device lifecycle dirty for a Device settle.

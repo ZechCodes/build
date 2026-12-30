@@ -7,6 +7,7 @@
 //! handoff nobody confirmed is never sent again by itself.
 
 use super::failures::BuildComment;
+use crate::app::runtime::agents::endpoints::AddressedAgent;
 use crate::app::transactions::AgentWrite;
 use crate::app::AppState;
 use crate::harness::installed::{held_recording_refusal, recording_refusal};
@@ -117,24 +118,6 @@ impl AppState {
         )
     }
 
-    /// The agent's model changed: queue what was held, if the new one may take
-    /// it. Delivery asks again before anything is handed over.
-    pub(in crate::app) fn wake_held_recordings(&mut self, entity_id: &str, agent_id: &str) {
-        let may_listen = self
-            .entity_agents(entity_id)
-            .and_then(|agents| agents.turn_choice(agent_id))
-            .is_ok_and(|choice| held_recording_refusal(&self.cli_readings, &choice).is_none());
-        if !may_listen || self.held_recordings(entity_id, agent_id).is_empty() {
-            return;
-        }
-        match self.current_service_agent(entity_id, agent_id) {
-            Ok(addressed) => {
-                AgentWrite::inline(self).enqueue_build_notice(addressed, "task_notice", None);
-            }
-            Err(error) => eprintln!("wake held recordings {entity_id}/{agent_id}: {error}"),
-        }
-    }
-
     /// Why the agent a user comment is for could not be given a recording.
     /// `None` when it may, or when the comment is for no agent.
     pub(super) fn comment_recording_refusal(&self, write: &super::TaskWrite) -> Option<String> {
@@ -152,5 +135,55 @@ impl AppState {
             .and_then(|agents| agents.turn_choice(&addressee.agent_id))
             .ok()?;
         held_recording_refusal(&self.cli_readings, &choice)
+    }
+}
+
+impl AgentWrite<'_> {
+    /// Wake recordings only after the choice has committed. Delivery rechecks
+    /// the model against the queued recording before its handoff.
+    pub(in crate::app) fn wake_held_recordings(&mut self, entity_id: &str, agent_id: &str) {
+        let may_listen = self
+            .entity_agents(entity_id)
+            .and_then(|agents| agents.turn_choice(agent_id))
+            .is_ok_and(|choice| held_recording_refusal(&self.cli_readings, &choice).is_none());
+        if !may_listen {
+            return;
+        }
+        // The recording check does not need attachment paths. A nonresident
+        // history read goes through AgentWrite so a scoped choice drops the
+        // app mutex here as well as during the save.
+        let has_recording = self
+            .freeze_legacy_input(entity_id, agent_id)
+            .ok()
+            .flatten()
+            .is_some_and(|input| input.payload.messages.iter().any(must_be_heard));
+        if !has_recording {
+            return;
+        }
+        match self.held_recording_recipient(entity_id, agent_id) {
+            Ok(addressed) => self.enqueue_build_notice(addressed, "task_notice", None),
+            Err(error) => eprintln!("wake held recordings {entity_id}/{agent_id}: {error}"),
+        }
+    }
+
+    fn held_recording_recipient(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+    ) -> Result<AddressedAgent, String> {
+        if !self.uses_candidate() {
+            return self.current_service_agent(entity_id, agent_id);
+        }
+        self.refuse_archived_entity(entity_id)?;
+        self.refuse_run_recovery(entity_id)?;
+        let raw = self
+            .runs
+            .get(entity_id)
+            .ok_or("unknown run_id")?
+            .worktree
+            .path
+            .clone();
+        let root = self.delivery_root(&raw);
+        self.addressed_agent_at_root(entity_id.to_owned(), agent_id.to_owned(), root)
     }
 }

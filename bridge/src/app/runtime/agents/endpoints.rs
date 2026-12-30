@@ -724,6 +724,15 @@ impl AppState {
             self.set_agent_model_choice(&entity_id, &agent_id, chosen)?;
         }
         let root = self.entity_agent_root(&entity_id)?;
+        self.addressed_agent_at_root(entity_id, agent_id, root)
+    }
+
+    pub(in crate::app) fn addressed_agent_at_root(
+        &self,
+        entity_id: String,
+        agent_id: String,
+        root: std::path::PathBuf,
+    ) -> Result<AddressedAgent, String> {
         let has_unread = self
             .agent_conversation(&entity_id, Some(&agent_id))?
             .has_unread();
@@ -1317,15 +1326,16 @@ impl AppState {
     }
 
     /// `agent.choose` — set the model and reasoning effort one exact agent runs
-    /// on. The composer's model menu, and the only verb that persists an
-    /// agent-owned choice without spawning anything.
-    ///
-    /// The provider is not a question here: an agent is locked to the harness
-    /// it was created on, and a caller that names one is refused by that
-    /// harness's name. A live session is untouched —
-    /// the choice is what the NEXT start spends, which is exactly what the
-    /// menu offers.
+    /// on. A live session spends the persisted change when its harness next
+    /// reads the choice.
     pub(crate) fn agent_choose(&mut self, params: &Value) -> Result<Value, String> {
+        AgentWrite::inline(self).agent_choose(params)
+    }
+
+    fn prepare_agent_choice(
+        &self,
+        params: &Value,
+    ) -> Result<(String, String, ModelChoice), String> {
         let entity_id = require_str(params, "entity_id")?;
         if self.plans.contains_key(&entity_id) {
             return Err(crate::app::tasks::TASKS_RETIRED_ERROR.to_string());
@@ -1371,15 +1381,7 @@ impl AppState {
                 ));
             }
         }
-        let choice_revision = self.set_agent_model_choice(&entity_id, &agent_id, choice.clone())?;
-        Ok(json!({
-            "entity_id": entity_id,
-            "agent_id": agent_id,
-            "provider": choice.provider,
-            "model": choice.model,
-            "effort": choice.effort,
-            "choice_revision": choice_revision,
-        }))
+        Ok((entity_id, agent_id, choice))
     }
 
     pub(in crate::app) fn set_agent_model_choice(
@@ -1388,32 +1390,7 @@ impl AppState {
         agent_id: &str,
         choice: ModelChoice,
     ) -> Result<u64, String> {
-        self.cli_readings.admit_choice(&choice)?;
-        self.entity_agents(entity_id)?.resolve(Some(agent_id))?;
-        let revision = if self.plans.contains_key(entity_id) {
-            let mut active = self.take_plan(entity_id)?;
-            let revision = active
-                .agents
-                .resolve_mut(Some(agent_id))
-                .expect("the agent was validated before its task was taken")
-                .choose(choice);
-            self.finish_plan_mutation(entity_id.to_string(), active)?;
-            revision
-        } else if self.runs.contains_key(entity_id) {
-            let mut active = self.take_run(entity_id)?;
-            let revision = active
-                .agents
-                .resolve_mut(Some(agent_id))
-                .expect("the agent was validated before its run was taken")
-                .choose(choice);
-            self.finish_run_mutation(entity_id.to_string(), active)?;
-            revision
-        } else {
-            return Err("unknown id".to_string());
-        };
-        self.note_entity_changed(entity_id);
-        self.wake_held_recordings(entity_id, agent_id);
-        Ok(revision)
+        AgentWrite::inline(self).set_agent_model_choice(entity_id, agent_id, choice)
     }
 
     /// `agent.remove` — take an agent back off a branch's rail.
@@ -1640,6 +1617,35 @@ impl AppState {
 }
 
 impl AgentWrite<'_> {
+    pub(in crate::app) fn agent_choose(&mut self, params: &Value) -> Result<Value, String> {
+        let (entity_id, agent_id, choice) = self.prepare_agent_choice(params)?;
+        let choice_revision = self.set_agent_model_choice(&entity_id, &agent_id, choice.clone())?;
+        Ok(json!({
+            "entity_id": entity_id,
+            "agent_id": agent_id,
+            "provider": choice.provider,
+            "model": choice.model,
+            "effort": choice.effort,
+            "choice_revision": choice_revision,
+        }))
+    }
+
+    fn set_agent_model_choice(
+        &mut self,
+        entity_id: &str,
+        agent_id: &str,
+        choice: ModelChoice,
+    ) -> Result<u64, String> {
+        self.cli_readings.admit_choice(&choice)?;
+        self.entity_agents(entity_id)?.resolve(Some(agent_id))?;
+        let revision = self.edit_roster(entity_id, agent_id, |roster| {
+            Ok(roster.resolve_mut(Some(agent_id))?.choose(choice))
+        })?;
+        self.note_entity_changed(entity_id);
+        self.wake_held_recordings(entity_id, agent_id);
+        Ok(revision)
+    }
+
     /// Write down what a session said about itself.
     ///
     /// Compared before it is written, so a session that names its conversation

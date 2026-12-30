@@ -115,6 +115,14 @@ impl AppState {
         if params.get("confirm").and_then(Value::as_bool) != Some(true) {
             return Err("project.delete requires confirm: true".into());
         }
+        let signals = self.device_signals.clone();
+        let _reconciliation = signals.try_dependency_reconciliation().ok_or_else(|| {
+            crate::api::v1::reviews::errors::encode(
+                "busy",
+                crate::app::device_signals::DEPENDENCY_RECONCILIATION_BUSY,
+                Value::Null,
+            )
+        })?;
         if self.project_deletion_in_progress
             || self.project_filesystem_busy(&project_id)
             || self.session_registry.pending_shell_for_project(&project_id)

@@ -1,6 +1,9 @@
 //! Interleaving tests for scoped agent operations.
+mod choose;
 mod deferred_settlement;
 mod lineage;
+#[cfg(unix)]
+mod mcp_drain;
 mod physical;
 mod reset;
 mod seen;

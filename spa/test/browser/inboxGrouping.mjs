@@ -1,7 +1,8 @@
 /** Select a grouping through the shared Inbox header. */
 export async function groupInboxBy(page, grouping) {
-  const name = grouping === "projects" ? "Group by project" : "Group by status";
-  await page.getByRole("radio", { name }).click();
+  if (await page.locator("#inbox-list").getAttribute("data-view") === grouping) return;
+  const name = grouping === "projects" ? "Switch to Projects" : "Switch to Inbox";
+  await page.getByRole("button", { name, exact: true }).click();
   // The choice is saved first and painted from the cache after that.
   await page.locator(`#inbox-list[data-view="${grouping}"]`).waitFor({ state: "attached" });
 }

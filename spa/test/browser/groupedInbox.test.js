@@ -195,41 +195,31 @@ async function expectIconSizes(icons, count) {
   for (const { width, height, due } of sizes) expect([width, height]).toEqual([due, due]);
 }
 
-const headerBoxes = head => head.locator(".inbox-views label, .inbox-title, button:visible")
+const headerBoxes = head => head.locator("button:visible")
   .evaluateAll(controls => controls.map(el => el.getBoundingClientRect().toJSON()));
 
-async function expectNeutralSelection(views) {
-  const { thumb, track, icon } = await views.evaluate(el => ({
-    thumb: getComputedStyle(el, "::before").backgroundColor,
-    track: getComputedStyle(el).backgroundColor,
-    icon: getComputedStyle(el.querySelector("input:checked + svg")).color,
+async function expectGroupingControls(views, mobile) {
+  const { background, icon, inbox } = await views.evaluate(el => ({
+    background: getComputedStyle(el).backgroundColor,
+    icon: getComputedStyle(el.querySelector(".inbox-view-toggle svg")).color,
+    inbox: getComputedStyle(el).getPropertyValue("--inbox").trim(),
   }));
-  const hex = rgb => "#" + rgb.match(/\d+/g).map(n => Number(n).toString(16).padStart(2, "0")).join("");
-  expect(new Set(thumb.match(/\d+/g)).size, thumb).toBe(1);
-  expect(contrast(hex(thumb), hex(track))).toBeGreaterThanOrEqual(3);
-  expect(contrast(hex(thumb), hex(icon))).toBeGreaterThanOrEqual(3);
-}
-
-async function expectGroupingPill(views, mobile) {
-  const track = await views.boundingBox();
-  expect(track.height).toBe(mobile ? 26 : 22);
-  expect(track.width / 2).toBeGreaterThan(track.height);
-  const shape = await views.evaluate(el => {
-    const thumb = getComputedStyle(el, "::before");
-    return { trackRadius: parseFloat(getComputedStyle(el).borderRadius),
-      thumbRadius: parseFloat(thumb.borderRadius), inset: thumb.borderTopWidth };
-  });
-  expect(Math.min(shape.trackRadius, shape.thumbRadius)).toBeGreaterThanOrEqual(track.height / 2);
-  expect(shape.inset).toBe("2px");
-  for (const [index, label] of (await views.locator("label").all()).entries()) {
-    const icon = await label.locator("svg").boundingBox();
-    expect([icon.width, icon.height]).toEqual([14, 14]);
-    expect(icon.x + icon.width / 2).toBe(track.x + track.width * (index ? 0.75 : 0.25));
-    expect(icon.y + icon.height / 2).toBe(track.y + track.height / 2);
-    // The transparent area above and below the pill still takes a press.
-    expect(await label.evaluate(el => {
-      const { left, top, bottom, width } = el.getBoundingClientRect();
-      return [top + 1, bottom - 1].every(y => document.elementFromPoint(left + width / 2, y) === el.control);
+  expect(background).toBe("rgba(0, 0, 0, 0)");
+  const hex = "#" + icon.match(/\d+/g).map(n => Number(n).toString(16).padStart(2, "0")).join("");
+  expect(contrast(hex, inbox)).toBeGreaterThanOrEqual(3);
+  const size = await views.locator(".inbox-view-toggle svg").first().evaluate(el => [el.clientWidth, el.clientHeight]);
+  expect(size).toEqual([16, 16]);
+  const controls = await views.locator("button:visible").all();
+  expect(controls).toHaveLength(2);
+  for (const button of controls) {
+    const bounds = await button.boundingBox();
+    if (mobile) expect(Math.min(bounds.width, bounds.height)).toBeGreaterThanOrEqual(40);
+    // Check near the shared edge as well as above and below the glyphs.
+    expect(await button.evaluate(el => {
+      const { left, top, right, bottom, width, height } = el.getBoundingClientRect();
+      const owns = (x, y) => el.contains(document.elementFromPoint(x, y));
+      return [left + 1, right - 1].every(x => owns(x, top + height / 2))
+        && [top + 1, bottom - 1].every(y => owns(left + width / 2, y));
     })).toBe(true);
   }
 }
@@ -244,8 +234,8 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     const filter = head.locator("[data-inbox-filter-open]");
     const list = page.locator("#inbox-list");
     const rail = page.locator("#inbox-rail");
-    const status = head.getByRole("radio", { name: "Group by status" });
-    const project = head.getByRole("radio", { name: "Group by project" });
+    const toggle = head.locator(".inbox-view-toggle");
+    const menu = head.locator(".inbox-view-button");
     if (!mobile) {
       // The two-column layout docks its narrowest Inbox here.
       await page.evaluate(() => window.__layoutModules.layout.setLayoutPreference("two"));
@@ -257,26 +247,19 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     expect(await heading.isVisible()).toBe(true);
     expect(await heading.innerText()).toBe("Inbox");
     expect(await search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
-    expect(await status.isChecked()).toBe(true);
-    expect(await project.isChecked()).toBe(false);
+    expect(await toggle.getAttribute("aria-label")).toBe("Switch to Projects");
+    expect(await menu.getAttribute("aria-expanded")).toBe("false");
     expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const views = head.locator(".inbox-views");
-    const thumb = () => views.evaluate(el => {
-      const style = getComputedStyle(el, "::before");
-      return { property: style.transitionProperty, offset: new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).m41 };
-    });
-    expect(await thumb()).toEqual({ property: mobile ? "none" : "transform", offset: 0 });
     const before = await headerBoxes(head);
-    expect(before).toHaveLength(7); // two choices, title, filter, search, add, layout or close
-    const [byStatus, byProject, title, filterBox] = before;
-    expect(byStatus.height).toBe(filterBox.height);
-    expect(byProject.height).toBe(filterBox.height);
-    await expectGroupingPill(views, mobile);
-    await expectNeutralSelection(views);
+    expect(before).toHaveLength(6); // icon, menu, filter, search, add, layout or close
+    const [iconBox, menuBox, filterBox] = before;
+    expect(iconBox.height).toBe(filterBox.height);
+    expect(menuBox.height).toBe(filterBox.height);
+    await expectGroupingControls(views, mobile);
     const bounds = await head.boundingBox();
     const controlGap = bounds.width <= 350 ? 2 : 4;
-    expect(byStatus.left).toBe(bounds.x + 10);
-    if (bounds.width >= 360) expect(title.left - byProject.right).toBe(8);
+    expect(iconBox.left).toBe(bounds.x + 10);
     for (const [index, box] of before.entries()) {
       expect(box.right).toBeLessThanOrEqual(before[index + 1]?.left ?? bounds.x + bounds.width);
       expect(box.y + box.height / 2).toBeCloseTo(filterBox.y + filterBox.height / 2, 0);
@@ -285,17 +268,22 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     const captures = process.env.SHARED_HEADER_SCREENSHOTS;
     if (captures) await rail.screenshot({ path: `${captures}/${width}-status.png` });
 
-    await status.press("ArrowRight");
+    await toggle.press("Enter");
     await expect.poll(() => list.getAttribute("data-view")).toBe("projects");
     await build.locator(".conversation-heading").waitFor({ timeout: 5000 });
-    expect(await project.isChecked()).toBe(true);
-    expect(await project.evaluate(el => el === document.activeElement)).toBe(true);
-    expect(await views.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe("none");
-    await expect.poll(async () => (await thumb()).offset).toBe(byStatus.width);
-    await expectNeutralSelection(views);
+    expect(await toggle.getAttribute("aria-label")).toBe("Switch to Inbox");
+    expect(await toggle.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await toggle.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe("none");
+    await expectGroupingControls(views, mobile);
     expect(await heading.innerText()).toBe("Projects");
     expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");
-    expect(await headerBoxes(head)).toEqual(before);
+    const after = await headerBoxes(head);
+    expect(after[0]).toEqual(iconBox);
+    expect(after[1].left).toBe(menuBox.left);
+    expect(after[1].right).toBeLessThanOrEqual(filterBox.left);
+    expect(after.slice(2)).toEqual(before.slice(2));
+    await page.keyboard.press("Tab");
+    expect(await menu.evaluate(el => el === document.activeElement)).toBe(true);
     await page.keyboard.press("Tab");
     expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
     await filter.press("Space");
@@ -316,7 +304,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
 
     await dialog.getByRole("button", { name: "Reset" }).click();
     expect(await dialog.locator("[data-inbox-filter-count]").textContent()).toBe("7 conversations");
-    expect(await project.isChecked()).toBe(true);
+    expect(await toggle.getAttribute("aria-label")).toBe("Switch to Inbox");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     expect(await filter.evaluate(el => el === document.activeElement)).toBe(true);
@@ -355,10 +343,12 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     expect(await filter.locator(".inbox-filter-count").isVisible()).toBe(true);
     expect(await heading.innerText()).toBe("Projects");
     expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-    expect(await headerBoxes(head)).toEqual(before);
-    await project.press("ArrowLeft");
+    expect(await headerBoxes(head)).toEqual(after);
+    await menu.press("Enter");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
     await expect.poll(() => list.getAttribute("data-view")).toBe("inbox");
-    expect(await status.isChecked()).toBe(true);
+    expect(await toggle.getAttribute("aria-label")).toBe("Switch to Projects");
     expect(await heading.innerText()).toBe("Inbox");
     expect(await headerBoxes(head)).toEqual(before);
     await openAndCloseSearch(page, search);

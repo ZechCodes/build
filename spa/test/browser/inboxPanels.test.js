@@ -123,7 +123,7 @@ it("restores the selected grouping and list after a reload", async () => {
     await groupInboxBy(page, "projects");
     await page.reload();
     await mountInboxLayout(page, basePath);
-    expect(await page.getByRole("radio", { name: "Group by project" }).isChecked()).toBe(true);
+    expect(await page.getByRole("button", { name: "Switch to Inbox", exact: true }).isVisible()).toBe(true);
     expect(await page.locator("#inbox-header").getByRole("heading", { name: "Projects", level: 2 }).isVisible()).toBe(true);
     expect(await page.locator("#inbox-list").getAttribute("data-view")).toBe("projects");
     await disposeInboxLayout(page);
@@ -191,7 +191,7 @@ describe("a mouse", () => {
   it("shows one menu at a time across the row", async () => {
     await onInbox(async (page) => {
       const layoutButton = page.locator("#inbox-header [data-layout-menu]");
-      const addButton = page.locator("#inbox-header .caret");
+      const addButton = page.locator("#inbox-add .caret");
       await opener(page).click();
       await layoutButton.click();
       expect([await panel(page).isVisible(), await page.locator(".layout-menu").count()]).toEqual([false, 1]);
@@ -200,7 +200,7 @@ describe("a mouse", () => {
       await layoutButton.hover();
       await page.locator(".layout-menu").waitFor({ timeout: 2500 });
       await addButton.hover();
-      await page.locator("#inbox-header .splitmenu [data-inbox-create]").first().waitFor({ timeout: 2500 });
+      await page.locator("#inbox-add .splitmenu [data-inbox-create]").first().waitFor({ timeout: 2500 });
       expect(await page.locator(".layout-menu").count()).toBe(0);
     }, { width: 1440 });
   }, 40_000);

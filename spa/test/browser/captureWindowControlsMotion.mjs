@@ -58,7 +58,7 @@ function measure(page) {
       panel: rect("#side-panel"), rail: rect("#inbox-rail"), head: rect("#inbox-header"), creation: rect("#inbox-add button"),
       headerPadding: [head.paddingTop, head.paddingRight, head.paddingBottom, head.paddingLeft],
       creationGap: button.gap, creationPadding: [button.paddingLeft, button.paddingRight],
-      grouping: rect("#inbox-header .inbox-views"), label: title.textContent, heading: rect("#inbox-header .inbox-title"),
+      grouping: rect("#inbox-header .inbox-view-toggle"), label: title.textContent, heading: rect("#inbox-header .inbox-title"),
       labelLines: range.getClientRects().length, labelWhiteSpace: getComputedStyle(title).whiteSpace,
       toolbarPadding: getComputedStyle(document.querySelector(".toolbar")).paddingLeft,
     };

@@ -662,6 +662,16 @@ describe.each(SIZES)("an active arrival on %s", (name, size) => {
         return row.y + row.height - (await page.locator(".alert-panel").boundingBox()).y;
       }).toBeLessThanOrEqual(1);
       await captureLayout(page, `alert-arrival-${kind}-${name}.png`);
+      if (agent && name === "phone") {
+        // At keyboard height the question and answer buttons share a scroller.
+        const send = page.locator("[data-alert-send]");
+        await send.scrollIntoViewIfNeeded();
+        expect(await send.evaluate((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        })).toBe(true);
+        expect(await reply.evaluate((el) => el === document.activeElement)).toBe(true);
+      }
     }, { ...size, hasTouch: name === "phone" });
   }, 60_000);
 });

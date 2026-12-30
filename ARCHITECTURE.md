@@ -10622,6 +10622,11 @@ Words written beside a staged secret are never sent without it.
   membership and removes rows known only to the legacy writer. Change pages
   remain incremental. Snapshot cleanup preserves independent archive history
   and task bodies, and uses the same mutation and generation fences as updates.
+  A concurrent task detail or summary read can coexist with the snapshot
+  only when both versions explicitly name the same unwatched task and project,
+  with no previous device record, incoming membership or tombstone for it.
+  The transaction leaves that independent task untouched. Watch changes,
+  pushes, generation changes and device mutations still invalidate the capture.
   Pending lifecycle placeholders are a scoped display overlay, including while
   a workspace is being created; their keys and matching stay device/project
   scoped without adding inbox membership or unread authority.

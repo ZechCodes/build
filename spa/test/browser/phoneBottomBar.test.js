@@ -208,6 +208,7 @@ it.each([
     } else {
       await head.locator(".console-tab-name").tap();
     }
+    await consoleControl.waitFor();
     await terminal.waitFor();
     const nodes = await Promise.all([tab.elementHandle(), terminal.elementHandle()]);
     const original = await Promise.all([bar.boundingBox(), device.boundingBox()]);
@@ -220,10 +221,12 @@ it.each([
     if (voice) await showConsoles(page, names.length);
     // Opening via the layout also exercises dismissal when there is no outside pointer press.
     await page.evaluate(() => window.__layoutModules.layout.revealFace("list", { still: true }));
-    for (const face of ["Inbox", "Chat"]) {
-      expect(await head.isHidden()).toBe(true);
-      expect(await trigger.isHidden()).toBe(true);
+    for (const [panel, face] of [["inbox", "list"], ["chat", "detail"]]) {
+      await page.locator(`body[data-phone-panel][data-panel-face="${face}"].panel-open`).waitFor({ state: "attached" });
+      expect(await head.isHidden(), `console tabs with ${panel} open`).toBe(true);
+      expect(await trigger.isHidden(), `console menu button with ${panel} open`).toBe(true);
       expect(await bar.locator("#phone-console-menu").evaluate(menu => menu.hidden)).toBe(true);
+      expect(await trigger.getAttribute("aria-expanded")).toBe("false");
       expect(await Promise.all([bar.boundingBox(), device.boundingBox()])).toEqual(original);
       expect(await device.evaluate(onTop)).toBe(true);
       for (const action of ["Mute microphone", "Stop voice"]) {
@@ -231,13 +234,13 @@ it.each([
         if (voice) expect(await button.evaluate(onTop)).toBe(true);
         else expect(await button.count()).toBe(0);
       }
-      await captureLayout(page, `2158-${width}-${face.toLowerCase()}.png`);
+      await captureLayout(page, `2158-${width}-${panel}.png`);
       await clearFlowPage(page);
       await consoleControl.waitFor();
       for (const [index, locator] of [tab, terminal].entries()) {
         expect(await locator.evaluate((node, originalNode) => node === originalNode, nodes[index])).toBe(true);
       }
-      if (face === "Inbox") await openFlowAgent(page, "project-pin");
+      if (panel === "inbox") await openFlowAgent(page, "project-pin");
     }
     expect(await terminalCalls()).toEqual(calls);
     await captureLayout(page, `2158-${width}-restored.png`);

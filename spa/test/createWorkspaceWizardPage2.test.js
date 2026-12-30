@@ -17,12 +17,6 @@ const query=s=>document.querySelector(s);
 const click=s=>query(s).click();
 const input=(s,value)=>{query(s).value=value;query(s).dispatchEvent(new Event('input'));};
 const open=async(options={})=>{screen=openCreateWorkspaceWizard(options);await screen.ready;};
-// jsdom has no top layer. Chromium covers native Escape and backdrop gestures.
-HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
-HTMLDialogElement.prototype.close ??= function () {
- this.open = false;
- this.dispatchEvent(new Event('close'));
-};
 beforeEach(async()=>{
  globalThis.indexedDB=new IDBFactory();globalThis.IDBKeyRange=IDBKeyRange;await wipeUiRecords();await wipeCache();document.body.innerHTML='';vi.clearAllMocks();
  mocks.read.mockResolvedValue(snapshot());mocks.call.mockResolvedValue({path:'/code',parent:'/',entries:[{path:'/code/api',name:'api',is_git:true}]});
@@ -35,7 +29,8 @@ it('chooses a folder in a separate dialog and restores the wizard draft and focu
  click('[data-folder-add="remote"]');
  input('[data-folder-value]', 'https://github.com/org/api.git');
  click('[data-folder-add="path"]');
- const layer = query('dialog[open]');
+ const folderSheet = '.modal-scrim > .wizard-folder-browser[role="dialog"]';
+ const layer = query(folderSheet);
  expect(layer).not.toBeNull();
  expect(layer.closest('.create-workspace-sheet')).toBeNull();
  expect(layer.querySelector('h2').textContent).toBe('Choose folder');
@@ -43,7 +38,7 @@ it('chooses a folder in a separate dialog and restores the wizard draft and focu
  layer.querySelector('.use').click();
 
  const choose = '[data-folder-choose="1"]';
- expect(query('dialog[open]')).toBeNull();
+ await vi.waitFor(() => expect(query(folderSheet)).toBeNull());
  expect(query('[data-folder-drafts] fieldset:nth-child(2)').textContent).toContain('/code/api');
  expect(document.activeElement).toBe(query(choose));
  input('#create-folder-label-1', 'App');
@@ -60,27 +55,27 @@ it('chooses a folder in a separate dialog and restores the wizard draft and focu
  }));
  for (const dismiss of [
   picker => [...picker.querySelectorAll('button')].find(button => button.textContent === 'Cancel').click(),
-  picker => picker.dispatchEvent(new Event('cancel', { cancelable: true })),
+  picker => picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })),
  ]) {
   click(choose);
-  const picker = query('dialog[open]');
+  const picker = query(folderSheet);
   await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code/api'));
   picker.querySelector('.browse-nav').click();
   await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code'));
   expect(await draft()).toEqual(saved);
   dismiss(picker);
-  expect(query('dialog[open]')).toBeNull();
+  await vi.waitFor(() => expect(query(folderSheet)).toBeNull());
   expect(document.activeElement).toBe(query(choose));
   expect(await draft()).toEqual(saved);
  }
 
  click(choose);
- const picker = query('dialog[open]');
+ const picker = query(folderSheet);
  await vi.waitFor(() => expect(picker.querySelector('#choosecur')).not.toBeNull());
  picker.querySelector('.browse-nav').click();
  await vi.waitFor(() => expect(picker.querySelector('.browse-path')?.textContent).toBe('/code'));
  picker.querySelector('#choosecur').click();
- expect(query('dialog[open]')).toBeNull();
+ await vi.waitFor(() => expect(query(folderSheet)).toBeNull());
  expect(document.activeElement).toBe(query(choose));
  saved.environmentDraft.sources[1].path = '/code';
  expect(await draft()).toEqual(saved);

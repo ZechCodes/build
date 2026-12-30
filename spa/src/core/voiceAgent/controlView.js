@@ -77,17 +77,14 @@ function accessibleLabel(button, label) {
   if (button.title !== label) button.title = label;
 }
 
-function paintButtons(controls, state, phone, blocked) {
-  const { start, error, mute, press, hold, settings, answer } = controls;
+function paintButtons(controls, state, blocked) {
+  const { start, error, mute, hold, settings, answer } = controls;
   const active = running(state);
   start.hidden = active || state.connection === "failed";
   start.disabled = blocked || state.canStart === false;
   accessibleLabel(start, state.canStart === false ? "Voice provider unavailable" : "Start voice");
   error.hidden = state.connection !== "failed";
   error.disabled = blocked;
-  const showPress = !phone && state.mode === "ptt" && !blocked;
-  mute.hidden = showPress;
-  if (press) press.hidden = !showPress;
   const muted = micMuted(state);
   mute.setAttribute("aria-pressed", String(muted));
   accessibleLabel(mute, muted ? "Unmute microphone" : "Mute microphone");
@@ -109,6 +106,58 @@ function moveFocus(active, controls, fallbacks) {
   if (!active?.closest("[hidden]") || ![active, document.body].includes(document.activeElement)) return;
   const target = [controls.start, controls.error, ...fallbacks].find(button => button && !button.disabled && !button.closest("[hidden]"));
   target?.focus({ preventScroll: true });
+}
+
+/** A sheet can close on pointerdown. Keep the two buttons in this slot in
+ *  place until the click reaches the one that was pressed. */
+function mountInputChoice(group, controls) {
+  const { mute, press } = controls;
+  if (!press) return null;
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  const capture = { ...options, capture: true };
+  let showPress = false;
+  let pointer;
+  let afterUp;
+
+  function sync() {
+    if (pointer !== undefined) return;
+    mute.hidden = showPress;
+    press.hidden = !showPress;
+  }
+
+  function finish() {
+    if (pointer === undefined) return;
+    clearTimeout(afterUp);
+    afterUp = undefined;
+    pointer = undefined;
+    const focused = group.ownerDocument.activeElement;
+    sync();
+    if (group.contains(focused)) moveFocus(focused, controls, [controls.stop]);
+  }
+
+  window.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0 || !event.composedPath().includes(group)) return;
+    clearTimeout(afterUp);
+    afterUp = undefined;
+    pointer = event.pointerId;
+  }, capture);
+  window.addEventListener("pointerup", event => {
+    // A drag can end without a click. Give a click from this release its turn first.
+    if (pointer === event.pointerId) afterUp = setTimeout(finish, 0);
+  }, capture);
+  window.addEventListener("pointercancel", event => {
+    if (pointer === event.pointerId) finish();
+  }, capture);
+  window.addEventListener("blur", finish, options);
+  group.addEventListener("click", event => {
+    if (afterUp !== undefined && event.detail) finish();
+  }, options);
+
+  return {
+    paint({ mode }, blocked) { showPress = mode === "ptt" && !blocked; sync(); },
+    dispose() { listeners.abort(); clearTimeout(afterUp); },
+  };
 }
 
 /** Voice runs over the whole window: while it does, or says why it ended, its
@@ -153,6 +202,7 @@ export function mountControlView(host, controller, { phone = false, menu }) {
   const bars = [...host.querySelectorAll(".voice-wave span")];
   const press = controls.press || controls["press-large"];
   const cue = host.querySelector(".voice-talk-cue");
+  const inputChoice = mountInputChoice(group, controls);
   const pressBinding = mountPressControl(press, controller);
   const click = (name, action) => controls[name].addEventListener("click", action);
   const firstControl = () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]"));
@@ -173,7 +223,8 @@ export function mountControlView(host, controller, { phone = false, menu }) {
       active.hidden = !running(state);
       ignored.hidden = !state.ignored;
       active.dataset.connection = state.connection;
-      paintButtons(controls, state, phone, blocked);
+      paintButtons(controls, state, blocked);
+      inputChoice?.paint(state, blocked);
       if (details) paintPhoneControls(controls, details, cue, state, blocked);
       press.disabled = blocked || state.muted || state.connection !== "live";
       press.dataset.pressed = String(state.pressed && !state.opening);
@@ -188,6 +239,6 @@ export function mountControlView(host, controller, { phone = false, menu }) {
       // Last: the focus moved above is voice's own, and no turn to the page either.
       markOverPage(group, state);
     },
-    dispose() { details?.dispose(); pressBinding.dispose(); host.replaceChildren(); },
+    dispose() { details?.dispose(); inputChoice?.dispose(); pressBinding.dispose(); host.replaceChildren(); },
   };
 }

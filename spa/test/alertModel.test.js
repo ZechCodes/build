@@ -64,11 +64,22 @@ describe("where an alert shows", () => {
     expect(model.showsInPanel(both, { kind: "agent", agentId: "agent-1" })).toBe(false);
   });
 
-  it("leaves a sub-task's alert out of its parent's panel", () => {
+  it("shows the same task alert in each ancestor panel", () => {
     const ask = listed("al-41");
     const [, parent] = ask.place.task_ids;
     expect(model.showsInPanel(ask, { kind: "task", taskId: ask.source.task_id })).toBe(true);
-    expect(model.showsInPanel(ask, { kind: "task", taskId: parent })).toBe(false);
+    ask.place.task_ids.push("root");
+    expect(model.showsInPanel(ask, { kind: "task", taskId: parent })).toBe(true);
+    expect(model.showsInPanel(ask, { kind: "task", taskId: "root" })).toBe(true);
+    const stale = new Map([[ask.source.task_id, "old-parent"]]);
+    expect(model.showsInPanel(ask, { kind: "task", taskId: "old-parent" }, stale)).toBe(false);
+  });
+
+  it("uses cached links for task alerts placed on an agent, stopping at a cycle", () => {
+    const alert = alertOf({ source: { kind: "task", task_id: "child" } });
+    const links = new Map([["child", "middle"], ["middle", "root"], ["root", "middle"]]);
+    expect(model.showsInPanel(alert, { kind: "task", taskId: "root" }, links)).toBe(true);
+    expect(model.showsInPanel(alert, { kind: "task", taskId: "other" }, links)).toBe(false);
   });
 
   it.each(rules.snoozes)("$case", ({ kind, until, now, attention }) => {

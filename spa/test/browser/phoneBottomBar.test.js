@@ -181,6 +181,7 @@ it.each([[320, 568, 250], [390, 760, 286]])("keeps the last message, Send and vo
     await page.locator(input).fill("The phone layout looks good.");
     const message = page.locator("#agent-rail .thread-message:visible").last();
     await message.waitFor();
+    const messageBody = message.locator(".thread-body");
     const send = page.locator("#agent-rail").getByRole("button", { name: "Send message", exact: true });
     const visibleEnd = height - keyboard;
     await page.evaluate(visibleEnd => {
@@ -193,16 +194,17 @@ it.each([[320, 568, 250], [390, 760, 286]])("keeps the last message, Send and vo
       await expect.poll(() => page.locator(status).evaluate(node => node.getBoundingClientRect().bottom)).toBe(visibleEnd);
       const bar = await page.locator(status).boundingBox();
       expect(bar.x + bar.width).toBeLessThanOrEqual(width - 8);
-      for (const target of [page.locator(input), message, send, page.locator(status)]) {
+      for (const target of [page.locator(input), messageBody, send, page.locator(status)]) {
         expect(await target.evaluate(onTop)).toBe(true);
         const box = await target.boundingBox();
         expect(box.y + box.height).toBeLessThanOrEqual(visibleEnd);
       }
       const composer = page.locator("#rail-composer .composer");
       await expect.poll(async () => {
-        const box = await message.boundingBox();
+        const box = await messageBody.boundingBox();
         return (await composer.boundingBox()).y - box.y - box.height;
       }).toBeGreaterThanOrEqual(12);
+      if (width === 320) expect(await page.locator("#rail-body").evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
       await captureLayout(page, `phone-${width}-keyboard-${name}.png`);
     }
     await send.tap({ trial: true });
@@ -225,6 +227,9 @@ it("keeps the device menu above voice controls and a voice approval over the con
     expect(await controls.getByRole("button", { name: /Mute|shortcut/ }).count()).toBe(0);
     expect(await controls.getByRole("link", { name: "Voice settings" }).isVisible()).toBe(true);
     await captureLayout(page, "phone-390-voice-menu.png");
+    await controls.getByRole("button", { name: "Push to talk", exact: true }).tap();
+    await controls.getByRole("button", { name: "Hold to talk", exact: true }).waitFor();
+    await captureLayout(page, "phone-390-voice-ptt.png");
     await openDeviceMenu(page);
     await page.keyboard.press("Escape");
     await page.evaluate(async () => {

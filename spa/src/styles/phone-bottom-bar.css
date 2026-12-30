@@ -41,6 +41,13 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-panel {
   border-bottom-left-radius:0; border-bottom-right-radius:0;
 }
+/* Padding on both ends sets a minimum on the scrollport itself. On a short
+   phone the composer clearance belongs inside the scrollable content, so the
+   scrollport can still shrink to the conversation's height. */
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-body { padding-bottom:0; }
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-body::after {
+  content:""; display:block; height:var(--rail-composer-clearance, 0px);
+}
 
 #phone-bottom-bar #console-region {
   flex:1 1 auto; min-width:0; position:static; height:var(--phone-controls-height);

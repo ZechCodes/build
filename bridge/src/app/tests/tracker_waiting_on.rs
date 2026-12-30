@@ -1,6 +1,6 @@
 use super::tracker::tracked;
 use super::{req, AppState};
-use crate::tracker::{Actor, Task, TaskEventKind, TimelineEntry};
+use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, TimelineEntry};
 
 fn setup(app: &AppState, project: &str, title: &str) -> Task {
     app.tracker_store()
@@ -201,14 +201,27 @@ fn dependency_publication_renders_only_the_changed_tasks_on_a_large_board() {
     let project = app.tracker_project_path(&project_id).unwrap();
     let store = app.tracker_store().unwrap().clone();
     let now = crate::store::now_rfc3339();
-    let mut tasks = store
-        .seed_tracker_tasks_for_test((0..2_000).map(|number| {
+    let mut tasks: Vec<_> = (0..2_000)
+        .map(|number| {
             let mut task = Task::drafted(&project, &format!("Task {number}"), Actor::User, &now);
             task.watched = number < 150;
             task
+        })
+        .collect();
+    store
+        .seed_tracker_tasks_with_activity_for_test(tasks.iter().cloned().map(|task| {
+            // Dependency events alone do not give a task an inbox row.
+            let filed = TaskEvent::new(
+                &task.id,
+                Actor::User,
+                TaskEventKind::Created,
+                serde_json::Value::Null,
+                &now,
+            );
+            (task, vec![filed])
         }))
         .unwrap();
-    let mut blocker = tasks.pop().unwrap();
+    let blocker = tasks.pop().unwrap();
     for task in &tasks[..99] {
         store
             .edit_waiting_on(
@@ -226,6 +239,7 @@ fn dependency_publication_renders_only_the_changed_tasks_on_a_large_board() {
     let clock = std::sync::Arc::clone(&app.frame_clock);
     let shared = app.shared();
 
+    let mut blocker = store.load_tracker_task(&blocker.id).unwrap().unwrap();
     blocker.status = "done".into();
     store
         .save_tracker_task_activity(&blocker, &[], &[])

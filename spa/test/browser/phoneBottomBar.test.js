@@ -264,6 +264,10 @@ it("keeps terminal keyboard focus across phone widths without moveBefore", async
       await page.waitForFunction(phone => Boolean(document.querySelector("#phone-bottom-bar #console-region")) === phone, width === 520);
       expect(await screen.evaluate(element => document.activeElement === element)).toBe(true);
       await page.keyboard.press("A");
+      if (width === 520) {
+        await page.evaluate(() => window.__layoutModules.layout.revealFace("list", { still: true }));
+        expect(await page.locator("#view").evaluate(element => element.inert)).toBe(true);
+      }
     }
     expect(await page.evaluate(() => window.__terminalKeys)).toEqual(["A", "A"]);
   }, { width: 521, height: 780 });

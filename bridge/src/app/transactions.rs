@@ -53,11 +53,12 @@ fn save_run_record(
         RunMutationKind::Post(acceptance) => {
             acceptance.check_owner(&record.id)?;
             store
-                .save_run_accepting_operation_with_secrets(
+                .save_run_accepting_post(
                     record,
                     roster,
                     &acceptance.receipt,
                     acceptance.secrets.as_ref(),
+                    acceptance.webhook.as_ref(),
                 )
                 .map(|_| ())
         }

@@ -183,6 +183,8 @@ pub use tracker::{TaskFilter, TaskSeek, TaskStretch};
 pub enum StoreError {
     #[error(transparent)]
     Alert(#[from] alerts::AlertRefusal),
+    #[error("webhook post refused: {0}")]
+    WebhookPostRefused(webhook_inbox::WebhookFailureCode),
     #[error("legacy delivery target changed before submission")]
     LegacyDeliveryTargetChanged,
     #[error("sync journal: {0}")]

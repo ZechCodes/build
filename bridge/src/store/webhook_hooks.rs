@@ -15,10 +15,62 @@ mod rows;
 
 pub use model::*;
 
-use super::webhook_inbox::WebhookTarget;
+use super::webhook_inbox::{WebhookBinding, WebhookCallId, WebhookFailureCode, WebhookTarget};
 use super::{Store, StoreError};
 use rows::*;
 use rusqlite::{params, Connection, OptionalExtension};
+
+/// The inbox call and the local run chosen for it. Use the same binding
+/// checks at preflight and when accepting the post.
+#[derive(Debug, Clone)]
+pub(crate) struct WebhookPostAdmission {
+    pub(crate) call: WebhookCallId,
+    pub(crate) binding: WebhookBinding,
+    pub(crate) project_id: String,
+}
+
+impl WebhookPostAdmission {
+    pub(super) fn check(&self, tx: &rusqlite::Transaction<'_>) -> Result<(), StoreError> {
+        let hook = select_for_delivery(tx, &self.binding.hook_id)?;
+        let run = hook
+            .resolve(&self.call, &self.binding, &self.project_id)
+            .map_err(StoreError::WebhookPostRefused)?;
+        if run != self.binding.target {
+            return Err(StoreError::WebhookPostRefused(
+                WebhookFailureCode::TargetMismatch,
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl DeliveryHook {
+    pub(crate) fn resolve(
+        self,
+        id: &WebhookCallId,
+        binding: &WebhookBinding,
+        project_id: &str,
+    ) -> Result<WebhookTarget, WebhookFailureCode> {
+        let Self::Found(hook) = self else {
+            return Err(WebhookFailureCode::HookRevoked);
+        };
+        if hook.device_id != id.device_id || hook.device_epoch != id.device_epoch {
+            return Err(WebhookFailureCode::HookRevoked);
+        }
+        match hook.state {
+            WebhookHookState::Active => {}
+            WebhookHookState::TargetMissing => return Err(WebhookFailureCode::TargetMissing),
+            _ => return Err(WebhookFailureCode::HookRevoked),
+        }
+        if hook.project_id != project_id
+            || hook.target.agent_id != binding.target.agent_id
+            || hook.handler_revision != binding.handler_revision
+        {
+            return Err(WebhookFailureCode::TargetMismatch);
+        }
+        Ok(hook.target)
+    }
+}
 
 pub(super) fn install(conn: &Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
@@ -119,10 +171,8 @@ impl Store {
             .await
     }
 
-    /// The hook as last committed, for the runner's checks just before a
-    /// script starts and before a message is posted. Reads through the
-    /// writer, so a revocation committed before the read is always seen; the
-    /// runner calls it on a blocking thread.
+    /// The committed hook snapshot for the runner's preflight checks.
+    /// Post acceptance rechecks the hook inside the receipt transaction.
     ///
     /// An `Err` is a failure to prepare or run the query or read the store,
     /// never a missing hook or a damaged row: a row that was read but holds

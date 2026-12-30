@@ -93,10 +93,9 @@ impl<R: AgentRoster + ?Sized> WebhookTargets for ClaimTargets<'_, R> {
 }
 
 /// Post up to `limit` queued messages to the runs their hooks name. `gate`
-/// is checked before the registry and again after it, since the registry
-/// read can wait on the writer; the agents' final ownership check and
-/// the post happen together inside `agents`, under whatever lock its caller
-/// holds for the whole drain.
+/// is checked before and after the registry snapshot. The agents' final
+/// ownership check and post happen together inside `agents`, under whatever
+/// lock its caller holds for the whole drain.
 ///
 /// Once `stop` is signalled no further post starts: a stop that lands
 /// during the receipt or registry reads leaves that message queued,
@@ -154,8 +153,7 @@ impl WebhookTargets for ResolvingTargets<'_> {
             Ok(run) => run,
             Err(code) => return Ok(TargetCheck::Refuse(code)),
         };
-        // The registry read may have waited on the writer, long enough for
-        // the socket to drop or a new welcome to remove the hook.
+        // A socket can disconnect or receive a new hook list between reads.
         if let refused @ TargetCheck::Refuse(_) = self.gate.check(id, binding)? {
             return Ok(refused);
         }

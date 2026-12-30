@@ -7,7 +7,9 @@
 //! provenance, leaves the user's attention anchor where it was, and never
 //! answers a Blocked or Failed run.
 
+use super::conversations::WebhookPost;
 use super::AppState;
+use crate::store::webhook_hooks::WebhookPostAdmission;
 use crate::store::webhook_inbox::{PendingWebhookMessage, WebhookFailureCode, WebhookTarget};
 use crate::webhook_inbox::{EnqueueError, WebhookMessageSink};
 use crate::webhook_runner::AgentRoster;
@@ -36,9 +38,26 @@ impl WebhookMessageSink for AppState {
             "operation_id": message.operation_id,
             "body": message.agent_input,
         });
-        self.thread_post_from_webhook(&params, message.provenance())
+        let project_id = self
+            .projects
+            .project_id_of(&target.entity_id)
+            .ok_or(EnqueueError::Refused(WebhookFailureCode::TargetMismatch))?;
+        let webhook = WebhookPost {
+            provenance: message.provenance(),
+            admission: WebhookPostAdmission {
+                call: message.id.clone(),
+                binding: message.binding.clone(),
+                project_id: project_id.to_owned(),
+            },
+        };
+        self.thread_post_from_webhook(&params, webhook)
             .map(|_| ())
-            .map_err(EnqueueError::Retry)
+            .map_err(|error| {
+                let code = error
+                    .strip_prefix("run store: webhook post refused: ")
+                    .and_then(|code| code.parse().ok());
+                code.map_or(EnqueueError::Retry(error), EnqueueError::Refused)
+            })
     }
 }
 

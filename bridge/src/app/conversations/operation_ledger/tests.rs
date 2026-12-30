@@ -24,6 +24,7 @@ fn acceptance_is_consumed_only_by_its_canonical_owner() {
         conversation_owner_id: "owner".into(),
         receipt: receipt("operation", "alias", OperationStatus::Queued),
         secrets: None,
+        webhook: None,
     };
     assert!(acceptance.check_owner("alias").is_err());
     assert!(acceptance.check_owner("owner").is_ok());

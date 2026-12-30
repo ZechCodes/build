@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::admission::{drain_resolved, ClaimTargets, SharedAgents};
 use super::call::{prepare, Prepared};
 use super::keys::{prune_retired_keys, PruneError};
-use super::targets::{AllOf, LocalRegistry};
+use super::targets::LocalRegistry;
 use crate::store::webhook_inbox::{ClaimedWebhookCall, WebhookFailureCode, WebhookSettlement};
 use crate::store::{Store, StoreError};
 use crate::webhook_crypto::{KeyStoreError, RecipientKeyStore};
@@ -241,13 +241,16 @@ impl<A: SharedAgents> WebhookRunner<A> {
     /// keyring. With no hook list the claim goes back uncharged; a hook no
     /// longer in force refuses the call. `None` means the script may start.
     ///
-    /// The registry read may itself wait on the store's writer, so the hook
-    /// list and then the stop signal are read after it: a disconnect, a
-    /// fresh welcome or a stop during that wait still keeps the script from
-    /// starting.
+    /// Read the connection gate after the local registry snapshot, then
+    /// check for a stop before giving the claim to the handler.
     fn recheck_binding(&self, claimed: &ClaimedWebhookCall) -> Result<Option<Ran>, RunError> {
-        self.reached(Waypoint::Recheck);
-        let current = AllOf(&[&self.registry, &self.gate]).check(&claimed.id, &claimed.binding);
+        let current = match self.registry.check(&claimed.id, &claimed.binding) {
+            Ok(TargetCheck::Deliver) => {
+                self.reached(Waypoint::Recheck);
+                self.gate.check(&claimed.id, &claimed.binding)
+            }
+            refused => refused,
+        };
         if self.stop.is_stopped() {
             self.hand_back(claimed)?;
             return Ok(Some(Ran::Stopped));
@@ -404,8 +407,8 @@ pub(crate) enum Waypoint {
     AppLock,
     /// After the claim, about to read the keyring.
     Prepare,
-    /// After the stop check that follows the keyring, about to read the
-    /// registry again (which may wait on the store's writer).
+    /// The registry snapshot permits the script. The connection and the
+    /// stop signal are about to make their final decision.
     Recheck,
 }
 

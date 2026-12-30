@@ -253,10 +253,22 @@ it("switches lists by touch while the keyboard has lifted the panel", async () =
     const first = panel(page).locator(".fmenu-pop:visible .fmenu-row").first();
     expect((await box(first)).bottom).toBeLessThanOrEqual(160);
     await setKeyboard(page, 160, 56);
+    // Blurring search can lower the keyboard between mousedown and click.
+    await panel(page).evaluate((panel) => {
+      panel.addEventListener("focusout", (event) => {
+        if (!event.target.matches(".fmenu-search")) return;
+        delete visualViewport.height;
+        delete visualViewport.offsetTop;
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+    });
     await projects.tap();
     expect(await devices.getAttribute("aria-expanded")).toBe("false");
     expect(await projects.getAttribute("aria-expanded")).toBe("true");
     expect(await panel(page).locator(".fmenu-search:focus").count()).toBe(1);
+    await setKeyboard(page, 160, 56);
+    await projects.tap();
+    expect(await projects.getAttribute("aria-expanded")).toBe("false");
   }, { width: 844, height: 390, hasTouch: true });
 }, 40_000);
 

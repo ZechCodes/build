@@ -257,6 +257,13 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
     paintRows();
   };
 
+  // A tap also sends a mousedown. Keep the keyboard up until click has
+  // reached its target, even when switching between two lists in one panel.
+  const keepSearchFocus = (event) => {
+    if ((frame || root).querySelector(".fmenu-search:focus")) event.preventDefault();
+  };
+  press.onmousedown = keepSearchFocus;
+  clear.onmousedown = keepSearchFocus;
   press.onclick = () => (open ? shut({ focusPress: true }) : show());
   press.onkeydown = (event) => {
     if (event.key !== "ArrowDown") return;

@@ -105,7 +105,7 @@ async fn task_sql_lane_answers_while_app_is_held_and_observes_next_commit() {
     );
 }
 
-async fn final_answer(wire: &mut ChannelWire, key: &str) -> Value {
+pub(in crate::app::tests) async fn final_answer(wire: &mut ChannelWire, key: &str) -> Value {
     loop {
         let envelope = wire.outbound.recv().await.unwrap();
         let answer = SessionSender::decrypt_push(key, &envelope);

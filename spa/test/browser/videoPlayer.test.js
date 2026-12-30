@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
+import { contrast } from "../themeTokens.js";
 import { ATTACHMENT_DOWNLOAD_MODULES, mountPostedAttachments, wirePosted } from "./attachmentDownloadSeed.mjs";
 import { file } from "./attachmentPreviewSeed.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
@@ -119,6 +120,97 @@ it("keeps button and slider chrome clear on hover and press", async () => {
   }, { width: 1440, height: 900 });
 }, 30_000);
 
+// Sample the painted track and the cores of the glyphs. A white frame is
+// the brightest possible backing for the light controls in either theme.
+async function whiteFrameContrast(page) {
+  const png = await page.screenshot({ scale: "css", animations: "disabled" });
+  const samples = await controls(page).evaluate(async (bar, data) => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    const context = new OffscreenCanvas(image.width, image.height).getContext("2d", { willReadFrequently: true });
+    context.drawImage(image, 0, 0);
+    const hex = (rgb) => "#" + Array.from(rgb.slice(0, 3), (v) => v.toString(16).padStart(2, "0")).join("");
+    const bounds = (selector) => bar.querySelector(selector).getBoundingClientRect();
+    const colours = (selector) => {
+      const { x, y, width, height } = bounds(selector);
+      const pixels = context.getImageData(x, y, width, height).data;
+      const result = new Set();
+      for (let i = 0; i < pixels.length; i += 4) result.add(hex(pixels.subarray(i, i + 3)));
+      return [...result];
+    };
+    const { x, y, width, height } = bounds(".video-player-seek");
+    const at = (fraction, offset) => hex(context.getImageData(x + width * fraction, y + height / 2 + offset, 1, 1).data);
+    return {
+      glass: at(0.75, -8), filled: at(0.25, 0), empty: at(0.75, 0),
+      time: colours(".video-player-time"), unmute: colours(".video-player-unmute"),
+      loop: colours('[aria-pressed="true"] .video-player-icon'),
+    };
+  }, png.toString("base64"));
+  const ratio = (colour) => contrast(samples.glass, colour);
+  for (const label of ["time", "unmute", "loop"]) {
+    expect(Math.max(...samples[label].map(ratio)), label).toBeGreaterThanOrEqual(label === "loop" ? 3 : 4.5);
+  }
+  for (const track of ["filled", "empty"]) expect(ratio(samples[track]), track).toBeGreaterThanOrEqual(3);
+}
+
+it("keeps glass controls legible over white in both themes and fits one desktop row", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await mountGallery(page, basePath, { refusals: 1 });
+    const video = page.locator(attachmentVideo);
+    await expectPlaying(video, true);
+    await button(page, "Unmute").waitFor();
+    await video.evaluate((video) => {
+      video.pause();
+      video.currentTime = video.duration / 2;
+      video.style.visibility = "hidden";
+      video.parentElement.style.background = "white";
+    });
+    await button(page, "Loop").click();
+    const bar = controls(page);
+    expect((await bar.boundingBox()).height).toBeLessThan(60);
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((name) => { document.documentElement.dataset.theme = name; }, theme);
+      await whiteFrameContrast(page);
+      const filter = await bar.evaluate((node) => getComputedStyle(node).backdropFilter);
+      expect(filter).toContain("blur(");
+      expect(filter).toContain("saturate(");
+    }
+  }, { width: 1440, height: 900 });
+}, 30_000);
+
+it("uses a solid bar for forced colours, reduced transparency or no backdrop filter", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await mountGallery(page, basePath, { refusals: 2 });
+    const expectSolid = async () => {
+      const style = await controls(page).evaluate((node) => {
+        const { backgroundColor, backdropFilter } = getComputedStyle(node);
+        return { backgroundColor, backdropFilter };
+      });
+      expect(style.backgroundColor).toMatch(/^rgb\(/);
+      expect(style.backdropFilter).toBe("none");
+    };
+    await page.emulateMedia({ forcedColors: "active" });
+    await expectSolid();
+    await page.emulateMedia({ forcedColors: "none" });
+    const session = await page.context().newCDPSession(page);
+    await session.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
+    await expectSolid();
+    await session.send("Emulation.setEmulatedMedia", { features: [] });
+    expect(await controls(page).evaluate((node) => getComputedStyle(node).backgroundColor)).toMatch(/^rgba\(/);
+    // Simulate a browser that skips the progressive enhancement.
+    await page.evaluate(() => {
+      for (const sheet of document.styleSheets) {
+        for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+          const rule = sheet.cssRules[i];
+          if (rule instanceof CSSSupportsRule && rule.conditionText.includes("backdrop-filter")) sheet.deleteRule(i);
+        }
+      }
+    });
+    await expectSolid();
+  });
+}, 30_000);
+
 it("fits the floating bar inside a very short video with the Unmute prompt", async () => {
   await withPage(async ({ page, basePath }) => {
     await mountGallery(page, basePath, { refusals: 1 });
@@ -129,6 +221,8 @@ it("fits the floating bar inside a very short video with the Unmute prompt", asy
     expect(await unmute.locator(".video-player-icon").isVisible()).toBe(true);
     const bar = await controls(page).boundingBox();
     const bounds = await video.boundingBox();
+    expect(bar.height).toBeGreaterThanOrEqual(80);
+    expect(bar.height).toBeLessThan(100);
     expect(bar.x).toBeGreaterThan(bounds.x);
     expect(bar.y - bounds.y).toBeGreaterThanOrEqual(50);
     expect(bar.x + bar.width).toBeLessThan(bounds.x + bounds.width);

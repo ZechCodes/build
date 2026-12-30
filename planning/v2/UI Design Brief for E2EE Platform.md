@@ -194,12 +194,20 @@ Give documents a single reading surface. Put the name and controls in a
 slim title bar of the same colour. On narrow screens the document tools
 move below the name. A loading or error card stands on its own.
 
-In previews, Files and reviews, float the playback controls over the bottom
-of the video in a translucent rounded bar. Brighten icons on hover. Mark
-Loop with the accent colour and a dot while enabled. Reserve focus rings for
-the keyboard. The scrubber follows the video every frame until the viewer
-drags it. With reduced motion, wait for Play and step the scrubber with the
-video's time updates.
+In previews, Files, reviews and full screen, float the playback controls
+near the bottom of the video on smoky glass in both themes. Round the ends
+of a single row into a pill and keep the corners soft when the controls
+wrap. Give the glass a fine light edge, brightest at the top, and a soft
+shadow. Blur and saturate only the footage behind the bar. Fade the glass
+and controls together. Use a solid surface for reduced transparency,
+forced colours or browsers without backdrop blur.
+
+Keep the text and icons white and brighten icons on hover. Use translucent
+white for the empty tracks and mint for their fills, thumbs and the Loop
+icon and dot when enabled. Reserve focus rings for the keyboard. The
+scrubber follows the video every frame until the viewer drags it. With
+reduced motion, wait for Play and step the scrubber with the video's time
+updates.
 
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 

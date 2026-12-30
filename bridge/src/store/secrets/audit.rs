@@ -7,7 +7,7 @@ use crate::secrets::{
     Result, SecretAuditRecord, SecretAuditSummary, SecretCaller, SecretError, SecretRecord,
 };
 use crate::store::StoreWriter;
-use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Transaction};
 
 const DETAIL_RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
 
@@ -222,10 +222,9 @@ impl StoreWriter {
         for _ in 0..8 {
             // The sweep has already persisted `now`. Keep deletions durable
             // without forcing a clock write when there are no expired rows.
-            let removed = self.with_full_durability(|connection| -> Result<usize> {
-                let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-                super::revoke::prune_in(&tx, now)?;
-                super::management::edit::settlement::prune_expired(&tx, now)?;
+            let removed = self.full_transaction(|tx| -> Result<usize> {
+                super::revoke::prune_in(tx, now)?;
+                super::management::edit::settlement::prune_expired(tx, now)?;
                 let removed = tx.execute(
                     &format!(
                         "DELETE FROM secret_audit WHERE sequence IN (
@@ -237,7 +236,6 @@ impl StoreWriter {
                     ),
                     [now.saturating_sub(DETAIL_RETENTION_SECONDS)],
                 )?;
-                tx.commit()?;
                 Ok(removed)
             })?;
             total += removed;

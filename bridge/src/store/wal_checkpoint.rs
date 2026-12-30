@@ -2,8 +2,9 @@
 
 use super::{timing, StoreError};
 use rusqlite::{Connection, OpenFlags};
+use std::fs::File;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -40,6 +41,7 @@ struct WalFrames {
 }
 
 impl WalFrames {
+    #[track_caller]
     fn checkpoint(connection: &Connection, mode: Mode) -> rusqlite::Result<Self> {
         let (sql, phase) = mode.query();
         let started = Instant::now();
@@ -61,6 +63,52 @@ impl WalFrames {
     fn blocked(&self) -> bool {
         self.busy || self.pending() > 0
     }
+}
+
+fn wal_path(database: &Path) -> PathBuf {
+    let mut path = database.as_os_str().to_owned();
+    path.push("-wal");
+    path.into()
+}
+
+/// Confirm commits that completed before this call without backfilling the WAL.
+/// With the bundled default VFS, walFrames syncs a new WAL header (and Unix
+/// directory entry) before appending at NORMAL, and powersafe overwrite
+/// protects committed frames from later appends. If the WAL has been reused,
+/// truncated or replaced, walRestartLog, walCheckpoint and sqlite3WalClose
+/// require the previous generation to have been checkpointed and synced first.
+#[track_caller]
+pub(super) fn sync_committed(database: &Path) -> Result<(), &'static str> {
+    let started = Instant::now();
+    let result = File::options()
+        .write(true)
+        .open(wal_path(database))
+        .map_err(|_| "wal_open")
+        .and_then(|file| sync_data(&file).map_err(|_| "wal_sync"));
+    timing::Operation::named("secrets.sweep.wal_sync")
+        .report(&[("wal_sync", Some(started.elapsed()))]);
+    result
+}
+
+fn sync_data(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(sync) = NEXT_WAL_SYNC.with(std::cell::RefCell::take) {
+        return sync(file);
+    }
+    file.sync_data()
+}
+
+#[cfg(test)]
+type WalSyncProbe = Box<dyn FnOnce(&File) -> io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static NEXT_WAL_SYNC: std::cell::RefCell<Option<WalSyncProbe>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn on_next_wal_sync_for_test(sync: impl FnOnce(&File) -> io::Result<()> + 'static) {
+    NEXT_WAL_SYNC.with(|next| assert!(next.replace(Some(Box::new(sync))).is_none()));
 }
 
 enum Checkpoint {
@@ -92,11 +140,9 @@ struct Checkpointer {
 
 impl Checkpointer {
     fn new(database: PathBuf, writer_lifetime: Arc<Mutex<Connection>>) -> Self {
-        let mut wal = database.as_os_str().to_owned();
-        wal.push("-wal");
         Self {
+            wal: wal_path(&database),
             database,
-            wal: wal.into(),
             connection: None,
             frame_bytes: 0,
             passive_bytes: PASSIVE_BYTES,

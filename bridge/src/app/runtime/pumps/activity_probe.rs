@@ -41,6 +41,10 @@ impl ActivityProbe {
         self.0.consume_report(report, timer)
     }
 
+    pub(in crate::app) fn surfaces_moved(&self) -> bool {
+        self.0.surfaces_moved()
+    }
+
     pub(in crate::app) fn close(&self) {
         self.0.closed();
     }

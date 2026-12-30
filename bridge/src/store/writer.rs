@@ -6,6 +6,7 @@ use super::StoreError;
 use crate::secrets::clock::{ClockState, SecretReadClock};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 use std::ops::{Deref, DerefMut};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,7 @@ pub(super) struct MutationRuntime {
 #[derive(Clone)]
 pub struct StoreWriter {
     pub(super) connection: Arc<Mutex<Connection>>,
+    pub(super) checkpoint_database: Arc<PathBuf>,
     pub(super) read_pool: Option<super::ReadPool>,
     pub(super) mutations: Arc<MutationRuntime>,
     pub(super) custody_wakeup: Arc<tokio::sync::Notify>,
@@ -44,6 +46,14 @@ pub(super) struct WriterConnection<'a> {
     operation: Operation,
     waited: Duration,
     acquired: Instant,
+    full: FullTransactionTimings,
+}
+
+#[derive(Default)]
+struct FullTransactionTimings {
+    begin: Option<Duration>,
+    work: Option<Duration>,
+    commit: Option<Duration>,
 }
 
 impl Deref for WriterConnection<'_> {
@@ -69,14 +79,18 @@ impl Drop for WriterConnection<'_> {
         self.operation.report(&[
             ("writer_mutex", Some(self.waited)),
             ("writer_hold", Some(held)),
+            ("sqlite_begin", self.full.begin),
+            ("sqlite_statement_work", self.full.work),
+            ("sqlite_commit", self.full.commit),
         ]);
     }
 }
 
 impl StoreWriter {
-    pub(super) fn new(connection: Connection) -> Self {
+    pub(super) fn new(connection: Connection, checkpoint_database: PathBuf) -> Self {
         Self {
             connection: Arc::new(Mutex::new(connection)),
+            checkpoint_database: Arc::new(checkpoint_database),
             read_pool: None,
             mutations: Arc::default(),
             custody_wakeup: Arc::new(tokio::sync::Notify::new()),
@@ -116,6 +130,7 @@ impl StoreWriter {
             operation,
             waited: acquired.duration_since(started),
             acquired,
+            full: FullTransactionTimings::default(),
         }
     }
 
@@ -221,6 +236,7 @@ impl StoreWriter {
             operation: Operation::current(),
             waited: std::time::Duration::ZERO,
             acquired: Instant::now(),
+            full: FullTransactionTimings::default(),
         };
         #[cfg(test)]
         self.check_injected_write_failure()?;
@@ -364,21 +380,33 @@ impl StoreWriter {
     }
 
     #[track_caller]
-    pub(super) fn with_full_durability<T, E>(
+    pub(super) fn full_transaction<T, E>(
         &self,
-        work: impl FnOnce(&mut Connection) -> Result<T, E>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
     ) -> Result<T, E>
     where
         E: From<rusqlite::Error>,
     {
-        self.with_connection_durability(true, work)
+        self.with_connection_durability(true, |connection| {
+            let mut timings = FullTransactionTimings::default();
+            let result = (|| {
+                let transaction = measure(&mut timings.begin, || {
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate)
+                })?;
+                let value = measure(&mut timings.work, || work(&transaction))?;
+                measure(&mut timings.commit, || transaction.commit())?;
+                Ok(value)
+            })();
+            connection.full = timings;
+            result
+        })
     }
 
     #[track_caller]
     fn with_connection_durability<T, E>(
         &self,
         full: bool,
-        work: impl FnOnce(&mut Connection) -> Result<T, E>,
+        work: impl FnOnce(&mut WriterConnection<'_>) -> Result<T, E>,
     ) -> Result<T, E>
     where
         E: From<rusqlite::Error>,
@@ -441,6 +469,25 @@ mod tests {
         assert!(phases.contains(&"sqlite_begin"), "{phases:?}");
         assert!(phases.contains(&"sqlite_statement_work"), "{phases:?}");
         assert!(phases.contains(&"sqlite_commit"), "{phases:?}");
+    }
+
+    #[test]
+    fn full_secret_write_reports_its_commit_with_the_writer_hold() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::new(directory.path()).unwrap();
+        let phases = crate::store::timing::capture_phases(|| {
+            store.writer().secrets_flush().unwrap();
+        });
+        assert_eq!(
+            phases,
+            [
+                "writer_mutex",
+                "writer_hold",
+                "sqlite_begin",
+                "sqlite_statement_work",
+                "sqlite_commit"
+            ]
+        );
     }
 
     struct PragmaAuthorizer {

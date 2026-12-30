@@ -11,7 +11,7 @@ use super::{
 };
 use crate::api::v1::secrets::{ManagementRevokeParams, ManagementRevokeReceipt};
 use crate::store::{
-    secrets::{change::SecretChange, Payer},
+    secrets::{change::SecretChange, BlobStatus, Payer},
     StoreWriter,
 };
 use std::collections::HashSet;
@@ -475,25 +475,35 @@ impl SecretService {
 
     pub fn sweep(&self) -> Result<SweepReport> {
         let mut state = self.state();
-        let observation = state.observe(&self.inner.writer)?;
+        let vault = self.vault().ok();
+        // Capture existing tombstones before the barrier. Some lifecycle
+        // changes are committed at NORMAL, and no ciphertext can be unlinked
+        // until its denial is durable. New retirements below commit at FULL.
+        let statuses = match vault {
+            Some(_) => self.inner.writer.selected_blob_statuses()?,
+            None => Vec::new(),
+        };
+        let has_retired = statuses.iter().any(|status| status.revoked_at.is_some());
+        let observation = state.observe_for_sweep(&self.inner.writer, has_retired)?;
         self.flush_unauthenticated_failures(observation.effective_now, true);
         self.inner
             .writer
             .secrets_audit_maintain(observation.effective_now)?;
-        let Ok(vault) = self.vault() else {
+        let Some(vault) = vault else {
             return Ok(SweepReport::default());
         };
-        let retired = self.sweep_retirement(&mut state, &observation)?;
+        let retired = self.sweep_retirement(statuses, &mut state, &observation)?;
         self.sweep_files(vault, retired, &mut state)
     }
 
     fn sweep_retirement(
         &self,
+        statuses: Vec<BlobStatus>,
         state: &mut ClockState,
         observation: &Observation,
     ) -> Result<Vec<String>> {
         let mut retired = Vec::new();
-        for status in self.inner.writer.selected_blob_statuses()? {
+        for status in statuses {
             if status.revoked_at.is_some() {
                 retired.push(status.id);
                 continue;

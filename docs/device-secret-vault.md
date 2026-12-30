@@ -79,6 +79,17 @@ revocation uses `revoked`, and existing tombstones are preserved. No-expiry
 attached values remain usable during rollback. Restoring the entire disk and
 clock against an administrator is out of scope.
 
+The periodic sweep advances the stored wall clock even on an empty vault
+because a later secret admission checks that floor. An unchanged or backward
+clock adds no clock write on an idle sweep. The sweep appends an advancing
+sample on the ordinary SQLite writer, releases the writer, then syncs the WAL
+file directly. This leaves checkpoint scheduling to storage maintenance.
+Pinned readers can keep their snapshots while the WAL syncs. The sweep
+confirms both the clock sample and any existing tombstones in its cleanup
+snapshot before pruning or unlinking. An error opening or syncing the WAL
+prompts a logged FULL commit. Release, expiry and revocation commit their own
+records durably before success.
+
 Keeping an expiry preserves its process monotonic deadline through an edit,
 including a move that gives the successor a new public ID. Changing an expiry
 uses the earlier deadline derived from the current clock observation and the

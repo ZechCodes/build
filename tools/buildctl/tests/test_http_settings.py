@@ -86,7 +86,7 @@ def test_configured_environment_and_install(configured, monkeypatch):
     bridge.verify = Mock(return_value={"relay": "authenticated"})
     bridge.activate(SHA)
     install = runner.capture.call_args
-    assert install.args[0] == [str(binary), "install-service"]
+    assert install.args[0] == [str(binary), "install-service", "--skip-linger"]
     assert all(install.kwargs["env"][key] == value for key, value in expected.items())
 
 

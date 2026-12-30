@@ -9020,7 +9020,14 @@ binary, whose explicit release-replacement behavior below is unchanged.
   `build-bridge.service` / `ing.getbuild.bridge`. Both use their resolved log root.
   Set `BRIDGE_CHANNEL=dev` in the invoking shell for both `install-service`
   and `uninstall-service` to select the dev service; an absent channel selects
-  production. Service installation persists the selected channel in its environment.
+  production. On Linux, once the unit is active, `install-service` checks
+  lingering for the installing UID and enables it if off. The check, change
+  and verification share a five-second deadline. A failure only warns.
+  `--skip-linger` (or `BUILD_BRIDGE_SKIP_LINGER=1` with `install.sh`) leaves
+  this per-user setting alone, as does uninstall. The in-app updater restarts
+  the existing unit. Managed deploys and rollbacks via `buildctl` reinstall it
+  with `--skip-linger`.
+  Service installation persists the selected channel in its environment.
   It copies the shell's other `BRIDGE_*` settings too, but never the device's
   keys or an agent session's `BRIDGE_SECRET_*` and `BRIDGE_MCP_*` values;
   `BRIDGE_MCP_SOCKET` comes from the resolved configuration.

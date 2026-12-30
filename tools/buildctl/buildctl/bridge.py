@@ -406,7 +406,9 @@ class Bridge:
         return {**record, "environment": self.env.name, **evidence}
 
     def install_service(self, binary, child_env):
-        result = self.runner.capture([str(binary), "install-service"], env=child_env, text=False)
+        result = self.runner.capture(
+            [str(binary), "install-service", "--skip-linger"], env=child_env, text=False
+        )
         if not result.returncode:
             return
 

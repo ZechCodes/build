@@ -28,8 +28,10 @@ def isolated(tmp_path):
     binary = state / "builds" / TARGET / "build-bridge"
     binary.parent.mkdir(parents=True)
     shutil.copy("/bin/sh", binary)
-    for command in ("install-runtime-launcher", "install-service"):
-        (tmp_path / command).write_text('test "$BRIDGE_CHANNEL" = dev\n')
+    (tmp_path / "install-runtime-launcher").write_text('test "$BRIDGE_CHANNEL" = dev\n')
+    (tmp_path / "install-service").write_text(
+        'test "$BRIDGE_CHANNEL" = dev && test "$#" -eq 1 && test "$1" = --skip-linger\n'
+    )
     (state / "buildctl.json").write_text(json.dumps({"current": CURRENT, "previous": TARGET}))
     executable(tmp_path / "git", f"""
 import sys

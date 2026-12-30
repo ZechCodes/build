@@ -765,7 +765,9 @@ pub async fn ensure_paired(
     identity::save(identity_path, &stored).map_err(|e| PairingError::Identity(e.to_string()))?;
     // What happens next is the caller's business — `serve` connects to the
     // relay, `pair` exits — so pairing reports only the pairing it did.
-    eprintln!("{INDENT}Device approved.");
+    if !crate::service::from_installer() {
+        eprintln!("{INDENT}Device approved.");
+    }
     Ok(stored)
 }
 

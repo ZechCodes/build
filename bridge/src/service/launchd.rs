@@ -118,10 +118,6 @@ impl ServiceManager for Launchd {
             &["bootout", &gui_service(ctx, self.label())],
         )]
     }
-
-    fn after_install_hint(&self) -> Option<&'static str> {
-        None
-    }
 }
 
 fn gui_domain(ctx: &ServiceContext) -> String {
@@ -226,8 +222,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn launchd_asks_the_operator_for_nothing_after_install() {
-        assert_eq!(Launchd::default().after_install_hint(), None);
+    #[tokio::test]
+    async fn launchd_has_no_logout_steps() {
+        let manager = Launchd::default();
+        assert!(manager
+            .after_install(&context(HOME, "501"), false)
+            .await
+            .is_none());
+        assert!(manager.after_uninstall_note().is_none());
     }
 }

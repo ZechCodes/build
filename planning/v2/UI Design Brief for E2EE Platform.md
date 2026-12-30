@@ -32,17 +32,23 @@ the existing title and conversation details. When the list and chat share
 one panel again, restore Back and the chat Layout button, with Close in
 place of Layout on a phone.
 
-Place the grouping toggle at the left edge of the Inbox header, immediately
-before the heading. Use **Inbox** when grouping by status and **Projects**
-when grouping by project. The panel's accessible name stays **Inbox**.
-Keep one heading and update its accessible name immediately. Roll the
-title letter by letter when the user switches, reversing from the current
-position if they switch back. Skip the roll on first paint, preference
-restoration, cache redraws and when reduced motion is on.
-Align the other tools to the right.
-Keep both icons visible, with a filled thumb behind the selected icon. Label
-them **Group by status** (inbox) and **Group by project** (folders). Default
-to Status and remember the choice across sessions.
+Show the current icon, heading and a small down chevron at the left of
+the header. Use the inbox icon and **Inbox** for status grouping, the
+folders icon and **Projects** for project grouping. Start in **Inbox**
+and remember the choice. Keep the other tools on the right.
+
+Press the heading or chevron to open the view menu. Turn the chevron up
+and keep the current icon and label exactly in place as the first option.
+Show the other option below, over the list. Selecting either closes the
+menu. Escape or a press outside keeps the current view. When space is
+tight, keep the icon and chevron and show both names in the open menu.
+
+Pressing the icon switches directly. Give it a visible keyboard focus ring
+and an accessible name such as **Switch to Projects**. Leave the shortcut
+out of tooltips and the menu. Keep the panel named **Inbox** and update
+the single heading immediately. Roll the letters and icon together on a
+switch and reverse in place on a quick return. Skip motion on first paint,
+preference restoration, cache redraws and when reduced motion is on.
 
 Opening Filter focuses Projects. Show Projects, Type and Devices in one
 row when they fit. On narrow panels, put Projects above Type and Devices.

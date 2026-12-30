@@ -156,8 +156,11 @@ it.each(LOOKS)("fits a $name screen in $theme and scrolls within itself", async 
     await openFromMenu(page);
     const dialog = await box(page, ".device-dialog");
     const phone = viewport.width <= 760;
-    if (phone) expect(dialog).toMatchObject({ top: 0, left: 0, width: viewport.width, height: viewport.height });
-    else {
+    if (phone) {
+      const footer = page.locator("#phone-bottom-bar");
+      const bottom = await footer.isVisible() ? (await box(page, "#phone-bottom-bar")).top : viewport.height;
+      expect(dialog).toMatchObject({ top: 0, left: 0, width: viewport.width, bottom });
+    } else {
       expect(dialog.width).toBeLessThanOrEqual(960);
       expect(dialog.top).toBeGreaterThanOrEqual(15);
       expect(dialog.bottom).toBeLessThanOrEqual(viewport.height - 15);

@@ -99,7 +99,9 @@ function trackActivity(host) {
   const layer = host.querySelector(".floating-panels-layer");
   let pinned = null;
   function sync() {
-    const { speaker, room } = speakerAtEdge(scroller, host.hasAttribute("data-open"));
+    const { speaker, room } = scroller.hasAttribute("data-short-phone-chat")
+      ? { speaker: null, room: false }
+      : speakerAtEdge(scroller, host.hasAttribute("data-open"));
     if (speaker !== pinned) {
       pinned?.removeAttribute("data-pinned");
       pinned = speaker;

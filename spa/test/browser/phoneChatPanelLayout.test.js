@@ -86,7 +86,7 @@ for (const size of [PHONE, SMALL_PHONE]) {
       const panel = await page.evaluate(readPanel);
 
       expect(panel.open).toBe(true);
-      expect(panel.panel).toMatchObject({ top: 0, left: 0, width: size.width, height: size.height });
+      expect(panel.panel).toMatchObject({ top: 0, left: 0, width: size.width, height: size.height - 45 });
       expect(panel.openerCovered).toBe(true);
       expect(panel.toolbarCovered).toBe(true);
       expect(panel.back.shown).toBe(true);
@@ -97,7 +97,7 @@ for (const size of [PHONE, SMALL_PHONE]) {
       expect(panel.lastAction).toBe("close");
       expect(panel.close.right).toBeLessThanOrEqual(size.width);
       expect(panel.close.width).toBeGreaterThanOrEqual(28);
-      expect(panel.composerBottom).toBeLessThanOrEqual(size.height);
+      expect(panel.composerBottom).toBeLessThanOrEqual(panel.panel.bottom);
 
       // What the panel covers takes no focus, from the keyboard or a script.
       expect(panel.viewInert).toBe(true);

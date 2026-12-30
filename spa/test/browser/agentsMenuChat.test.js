@@ -11,7 +11,8 @@ import { sidePanelModules } from "./sidePanelSeed.mjs";
 
 const body = readFileSync(fileURLToPath(new URL("../../index.html", import.meta.url)), "utf8")
   .match(/<body>([\s\S]*)<\/body>/)[1];
-const modules = { ...sidePanelModules, conversation: "src/core/conversationHost.js", toolbar: "src/core/toolbar.js", voice: "src/core/voiceAgent/controls.js" };
+const modules = { ...sidePanelModules, conversation: "src/core/conversationHost.js", toolbar: "src/core/toolbar.js",
+  voice: "src/core/voiceAgent/controls.js", controller: "src/core/voiceAgent/controller.js", life: "src/core/voiceAgent/lifecycle.js" };
 const session = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 
 const PROJECT = "#/device/dev/project/build";
@@ -354,8 +355,7 @@ it.each([["phone-320", { width: 320, height: 640, hasTouch: true }], ["phone-390
     });
   });
 
-// Voice shares the bar on a desktop and keeps its own strip on a phone. The menu
-// is modal, so the voice controls step aside for it and the session keeps running.
+// Voice shares the bottom bar. Mute and Stop stay reachable over the Agents picker.
 
 /** Runs in the page: the real voice controls over a live session's state. */
 function mountLiveVoice() {
@@ -372,7 +372,7 @@ function mountLiveVoice() {
     state: () => state,
     subscribe(listen) { listeners.add(listen); return () => listeners.delete(listen); },
     start() { calls.push("start"); },
-    stop() { calls.push("stop"); },
+    stop() { calls.push("stop"); update({ connection: "off", mic: "released" }); },
     release() { calls.push("release"); },
     press() { calls.push("press"); return false; },
     setMode(mode) { update({ mode }); },
@@ -396,18 +396,21 @@ async function renameStandingWorkspace(name) {
 }
 
 const VOICE_FORMS = [
-  { form: "phone-320", width: 320, height: 640, host: "#voice-mobile", control: ".voice-strip" },
-  { form: "phone-390", ...PHONE, host: "#voice-mobile", control: ".voice-strip" },
-  { form: "desktop-901", width: 901, height: 760, host: "#voice-desktop", control: '[data-voice-action="stop"]' },
-  { form: "desktop", ...DESKTOP, host: "#voice-desktop", control: '[data-voice-action="stop"]' },
+  { form: "phone-320", width: 320, height: 640, host: "#voice-mobile" },
+  { form: "phone-390", ...PHONE, host: "#voice-mobile" },
+  { form: "desktop-901", width: 901, height: 760, host: "#voice-desktop" },
+  { form: "desktop", ...DESKTOP, host: "#voice-desktop" },
 ];
 
-async function onVoicePage({ width, height, host, control }, check) {
+const voiceAction = (voice, action) => voice.locator(`[data-voice-action="${action}"]`);
+
+async function onVoicePage({ width, height, host }, check) {
   await onPage({ width, height, hash: PAYMENTS }, async (page) => {
     await page.evaluate(mountLiveVoice);
     const voice = page.locator(host);
-    await voice.locator(control).waitFor();
-    await check(page, voice, voice.locator(control));
+    const stop = voiceAction(voice, "stop");
+    await stop.waitFor();
+    await check(page, voice, stop);
   });
 }
 
@@ -415,6 +418,13 @@ const box = (locator) => locator.boundingBox();
 const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
 const isInert = (locator) => locator.evaluate((node) => node.inert);
 const voiceCalls = (page) => page.evaluate(() => window.__voice.calls);
+
+async function expectVoiceWhileMenuIsOpen(at, voice) {
+  const secondary = at.host === "#voice-mobile" ? "more" : "settings";
+  await expect.poll(() => voiceAction(voice, secondary).isDisabled()).toBe(true);
+  expect(await seenOnTop(voiceAction(voice, "mute"))).toBe(true);
+  expect(await seenOnTop(voiceAction(voice, "stop"))).toBe(true);
+}
 
 it.each(VOICE_FORMS)("opens the menu beside live voice and gives voice back at $form", async (at) => {
   await onVoicePage(at, async (page, voice, control) => {
@@ -430,9 +440,7 @@ it.each(VOICE_FORMS)("opens the menu beside live voice and gives voice back at $
 
     await button.click();
     await agentRow(page, "Checker").waitFor();
-    expect(await isInert(voice)).toBe(true);
-    // Reduced motion gives every transition one frame, so hiding is waited for.
-    await control.waitFor({ state: "hidden" });
+    await expectVoiceWhileMenuIsOpen(at, voice);
     expect(await seenOnTop(agentRow(page, "Checker"))).toBe(true);
     await captureLayout(page, `agents-voice-${at.form}-menu.png`);
 
@@ -456,10 +464,10 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     await agentsButton(page).click();
     await page.keyboard.type("check");
     await agentRow(page, "Checker").waitFor();
-    await page.evaluate(() => {
+    await page.evaluate((host) => {
       window.__drawn = document.querySelector("#toolbar .toolbar > *");
-      window.__slot = document.querySelector("#voice-desktop");
-    });
+      window.__slot = document.querySelector(host);
+    }, at.host);
     await page.evaluate(renameStandingWorkspace, "Billing work");
     await page.waitForFunction(() => !window.__drawn.isConnected);
 
@@ -468,10 +476,8 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     expect(await filter.evaluate((node) => node === document.activeElement)).toBe(true);
     expect(await agentRow(page, "Checker").isVisible()).toBe(true);
     expect(await agentsButton(page).getAttribute("aria-expanded")).toBe("true");
-    // The voice controls stand outside the bar, and still wait for the menu.
-    expect(await page.evaluate(() => window.__slot.isConnected)).toBe(true);
-    expect(await isInert(voice)).toBe(true);
-    await control.waitFor({ state: "hidden" });
+    expect(await voice.evaluate(node => node === window.__slot)).toBe(true);
+    await expectVoiceWhileMenuIsOpen(at, voice);
     await captureLayout(page, `agents-voice-${at.form}-redrawn.png`);
 
     await page.keyboard.press("Escape");
@@ -481,5 +487,102 @@ it.each(VOICE_FORMS)("keeps the open menu when the bar redraws under live voice 
     expect(apart(await box(agentsButton(page)), await box(voice))).toBe(true);
     expect(await seenOnTop(control)).toBe(true);
     expect(await voiceCalls(page)).toEqual([]);
+  });
+}, 60_000);
+
+it.each(VOICE_FORMS)("mutes and stops voice from the open Agents menu at $form", async (at) => {
+  await onVoicePage(at, async (page, voice, stop) => {
+    await agentsButton(page).click();
+    await agentRow(page, "Checker").waitFor();
+    await expectVoiceWhileMenuIsOpen(at, voice);
+    await voiceAction(voice, "mute").click();
+    expect(await page.evaluate(() => window.__voice.state())).toMatchObject({ connection: "live", muted: true, mic: "muted" });
+
+    await agentsButton(page).click();
+    await agentRow(page, "Checker").waitFor();
+    await expectVoiceWhileMenuIsOpen(at, voice);
+    await stop.click();
+    expect(await page.evaluate(() => window.__voice.state())).toMatchObject({ connection: "off", mic: "released" });
+    expect(await voiceCalls(page)).toEqual(["mute", "stop"]);
+  });
+}, 60_000);
+
+async function startPushToTalk(page) {
+  await page.evaluate(async () => {
+    const { controller, life, voice } = window.__layoutModules;
+    const capture = [];
+    const session = { ready: Promise.resolve(), capture: enabled => capture.push(enabled),
+      chime() {}, setTalking() {}, close() {} };
+    const control = controller.createVoiceController({ connect: () => session });
+    window.__ptt = { state: control.state, capture };
+    control.configure({ enabled: true, providerDeviceId: "dev" });
+    life.mountVoiceLifecycle(control);
+    voice.mountVoiceControls(control);
+    control.setMode("ptt");
+    await control.start();
+  });
+}
+
+async function moveToCenter(page, control) {
+  await control.waitFor();
+  const { x, y, width, height } = await box(control);
+  await page.mouse.move(x + width / 2, y + height / 2);
+}
+
+const pttState = (page) => page.evaluate(() => ({
+  ...window.__ptt.state(), sentAudio: window.__ptt.capture.includes(true),
+}));
+
+it.each([0, 90])("mutes Push to talk when the Agents menu closes during a %i ms click", async (delay) => {
+  await onPage({ width: 1280, height: 780, hash: PAYMENTS }, async (page) => {
+    await startPushToTalk(page);
+    const voice = page.locator("#voice-desktop");
+    const mute = voiceAction(voice, "mute");
+    const press = voiceAction(voice, "press");
+    await agentsButton(page).click();
+    await agentRow(page, "Checker").waitFor();
+    await moveToCenter(page, mute);
+    await page.mouse.down();
+    if (delay) await page.waitForTimeout(delay);
+    await page.mouse.up();
+    await menu(page).waitFor({ state: "detached" });
+    expect(await pttState(page)).toMatchObject({ muted: true, mic: "muted", sentAudio: false });
+
+    await moveToCenter(page, press);
+    await page.mouse.down();
+    expect(await pttState(page)).toMatchObject({ muted: true, pressed: false, sentAudio: false });
+    await page.mouse.up();
+
+    await agentsButton(page).click();
+    await agentRow(page, "Checker").waitFor();
+    await moveToCenter(page, mute);
+    await page.mouse.down();
+    await page.mouse.up();
+    await menu(page).waitFor({ state: "detached" });
+    expect(await pttState(page)).toMatchObject({ muted: false, pressed: false, sentAudio: false });
+    await moveToCenter(page, press);
+    await page.mouse.down();
+    expect(await pttState(page)).toMatchObject({ muted: false, pressed: true, sentAudio: true });
+    await page.mouse.up();
+  });
+}, 60_000);
+
+it("repaints the Push to talk button when a touch on Mute is canceled", async () => {
+  await onPage({ width: 1280, height: 780, hasTouch: true, hash: PAYMENTS }, async (page) => {
+    await startPushToTalk(page);
+    const voice = page.locator("#voice-desktop");
+    const mute = voiceAction(voice, "mute");
+    await agentsButton(page).tap();
+    await agentRow(page, "Checker").waitFor();
+    await mute.waitFor();
+    const { x, y, width, height } = await box(mute);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
+    await menu(page).waitFor({ state: "detached" });
+    expect(await mute.isVisible()).toBe(true);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    await voiceAction(voice, "press").waitFor();
+    expect(await pttState(page)).toMatchObject({ muted: false, pressed: false, sentAudio: false });
+    await cdp.detach();
   });
 }, 60_000);

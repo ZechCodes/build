@@ -132,14 +132,20 @@ it.each(["workspace", "workspaceTask"])("B4 overlay offsets follow measured %s t
     expect(panel.overlayTop - panel.toolbarBottom, JSON.stringify(panel)).toBeLessThanOrEqual(8);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => !document.body.classList.contains("panel-open"));
-    await page.setViewportSize({ width: 320, height: 740 });
     await page.evaluate(() => {
       const consoleRegion = document.querySelector("#console-region");
-      consoleRegion.innerHTML = '<div class="console">Offline console geometry probe</div>';
+      consoleRegion.innerHTML = '<div class="console"><div class="console-head"></div><div class="console-body">Offline console geometry probe</div></div>';
       consoleRegion.dataset.size = "full";
     });
-    const consoleBounds = await page.evaluate(() => ({ toolbarBottom: document.querySelector("#toolbar").getBoundingClientRect().bottom, overlayTop: document.querySelector("#console-region").getBoundingClientRect().top }));
-    expect(Math.abs(consoleBounds.overlayTop - consoleBounds.toolbarBottom), JSON.stringify(consoleBounds)).toBeLessThanOrEqual(1);
+    const toolbarBottom = await page.locator("#toolbar").evaluate(node => node.getBoundingClientRect().bottom);
+    const consoleRegion = page.locator("#console-region");
+    expect((await consoleRegion.boundingBox()).y).toBeCloseTo(toolbarBottom, 0);
+    await page.setViewportSize({ width: 320, height: 740 });
+    const phoneConsole = page.locator("#phone-bottom-bar .console-body");
+    await phoneConsole.waitFor();
+    const { y, height } = await phoneConsole.boundingBox();
+    expect(y).toBe(0);
+    expect(y + height).toBe((await page.locator("#phone-bottom-bar").boundingBox()).y);
   }, { width: 320, height: 740, hasTouch: true });
 }, 30_000);
 

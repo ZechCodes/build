@@ -15,13 +15,14 @@ import { openFolderBrowserDialog } from "../sheets/folderBrowserDialog.js";
 function browseForFolder(overlay, host, project, options) {
   if (overlay.firstElementChild) return;
   const trigger = host.querySelector("#psaddfolder");
-  const { dialog, close } = openFolderBrowserDialog(overlay, {
+  const { dialog, close, isOpen } = openFolderBrowserDialog(overlay, {
     title: "Add folder", headingId: "psbrowse-heading", bodyHtml: folderBrowserHtml(project),
     restoreFocus: () => options.current() && trigger.isConnected ? trigger : null,
   });
   void mountFolderBrowser(dialog, project, {
-    ...options, current: () => options.current() && dialog.open, onReturn: close,
+    ...options, current: () => options.current() && isOpen(), onReturn: close,
   });
+  return close;
 }
 
 function currentSourceForm(host) {
@@ -74,6 +75,7 @@ export function mountProjectSettingsSources(host, overlay, { state, callRpc, cur
   const notices = Object.create(null);
   const paintConflicts = watchSourceDraftConflicts(host);
   let project, sourceSupport, openRemote;
+  let closeBrowser;
   let savedDraft, edited = false;
   const writesLocked = () => projectIsArchived(project);
   const send = (method, ...args) => {
@@ -136,7 +138,9 @@ export function mountProjectSettingsSources(host, overlay, { state, callRpc, cur
       onSaved: (sourceId, notice) => { notices[sourceId] = notice; },
       onSyncAccepted: source => { syncing.set(source.id, source.sync?.last_attempt_ms ?? null); },
       onSyncSettled: () => { void read(); },
-      onBrowse: () => browseForFolder(overlay, host, project, { callRpc: sourceRpc, deviceId, current }),
+      onBrowse: () => {
+        closeBrowser = browseForFolder(overlay, host, project, { callRpc: sourceRpc, deviceId, current }) || closeBrowser;
+      },
     });
     const environment = host.querySelector("[data-edit-environment]");
     if (environment) environment.onclick = () => openEnvironment(project.environment_id, environment);
@@ -147,6 +151,7 @@ export function mountProjectSettingsSources(host, overlay, { state, callRpc, cur
   return {
     paint,
     dispose() {
+      void closeBrowser?.();
       repoAsk.stop();
       draftRecord.dispose();
       support.dispose();

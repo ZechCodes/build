@@ -108,9 +108,6 @@ body[data-layout="workspace"][data-panel-fills] #conversation-host { --chat-top-
 /* The list's parts pad the left inset themselves; the bottom one is the rail's. */
 body[data-layout="workspace"][data-panel-fills] #inbox-rail { box-sizing:border-box; border-radius:0;
   padding:env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) 0; }
-/* The voice footer is below both panes and owns the bottom safe area while mounted. */
-body:has(> #voice-mobile:not([hidden])) :is(#conversation-host, #inbox-rail) { padding-bottom:0; }
-
 /* ---- the conversation ----
    One of three things stands here: an agent's chat, a task's discussion, or
    the word that nothing is chosen. All three keep their box (a hidden one is
@@ -202,6 +199,7 @@ body[data-phone-panel] :is(#inbox-header, #conversation-host) .layout-menu-butto
 #view:has(#console-region[data-size="half"]) #status-tools {
   bottom:calc(var(--console-half) - var(--console-bar)); }
 #view:has(#console-region[data-size="full"]) #status-tools { top:var(--toolbar-h); bottom:auto; }
+body:has(:is(#scrim.show, .modal-scrim:not([hidden]), .tb-picker[aria-modal="true"])) #view > #status-tools { z-index:160; }
 #view:has(#voice-desktop:not([hidden])) #status-tools { width:calc(var(--status-room) - 16px); }
 #view .console-head { padding-right:calc(var(--status-room) + 8px); }
 /* On a short bar the source picker narrows to its icon before the tabs lose

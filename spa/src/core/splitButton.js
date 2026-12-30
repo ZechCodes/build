@@ -4,6 +4,7 @@
 // string is escaped.
 
 import { watchAnchor } from "./anchorWatch.js";
+import { abovePhoneBar } from "./phoneBottomBar.js";
 import { hide, reveal } from "./motion.js";
 import { esc } from "./text.js";
 import { adjustsMenuSlider, commitMenuSlider, commitMenuSliders, menuSliderMarkup, MENU_SLIDER_SELECTOR, mountMenuSliders, resetMenuSliders } from "./menuSlider.js";
@@ -176,7 +177,8 @@ function scrollingAncestorOf(element) {
  *  box (one not laid out) says nothing, and the viewport stands. */
 function bottomBoundOf(region) {
   const edge = region ? region.getBoundingClientRect().bottom : 0;
-  return edge > 0 ? Math.min(window.innerHeight, edge) : window.innerHeight;
+  const bottom = abovePhoneBar(document, window.innerHeight);
+  return edge > 0 ? Math.min(bottom, edge) : bottom;
 }
 
 /** Which way a menu falls from its button: DOWN, the direction the stylesheet

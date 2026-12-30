@@ -38,7 +38,8 @@ function readInbox() {
   const inPanel = (x, y) => Boolean(document.elementFromPoint(x, y)?.closest("#side-panel"));
   const rail = getComputedStyle(document.querySelector("#inbox-rail"));
   const panel = getComputedStyle(document.querySelector("#side-panel"));
-  const [right, bottom] = [innerWidth - 1, innerHeight - 1];
+  const footer = document.querySelector("#phone-bottom-bar");
+  const [right, bottom] = [innerWidth - 1, (footer.hidden ? innerHeight : box("#phone-bottom-bar").top) - 1];
   const tools = [...document.querySelectorAll("#inbox-header button")].filter((node) => node.getClientRects().length);
   return {
     open: document.body.classList.contains("panel-open"),
@@ -72,8 +73,9 @@ for (const size of PHONES) for (const hasTouch of [true, false]) {
       await captureLayout(page, `phone-inbox-${size.width}-${hasTouch ? "touch" : "mouse"}.png`);
 
       expect(inbox).toMatchObject({ open: true, face: "list", ...FULL_SCREEN });
-      expect(inbox.panel).toMatchObject({ left: 0, top: 0, ...size });
-      expect(inbox.rail).toMatchObject({ left: 0, top: 0, ...size });
+      const panel = { left: 0, top: 0, width: size.width, height: size.height - 45 };
+      expect(inbox.panel).toMatchObject(panel);
+      expect(inbox.rail).toMatchObject(panel);
       expect(inbox.lastTool).toBe("close");
       expect(await page.locator(LAYOUT).isVisible()).toBe(false);
       const close = page.getByRole("button", { name: "Close Inbox" });
@@ -165,14 +167,14 @@ for (const size of PHONES) {
       const inbox = await page.evaluate(readInbox);
       await captureLayout(page, `phone-inbox-${size.width}-safe-area.png`);
       expect(inbox).toMatchObject(FULL_SCREEN);
-      expect(inbox.rail).toMatchObject({ left: 0, top: 0, ...size });
+      expect(inbox.rail).toMatchObject({ left: 0, top: 0, width: size.width, height: size.height - 45 - INSETS.bottom });
       for (const { top } of [inbox.grouping, inbox.title]) {
         expect(top).toBeGreaterThanOrEqual(INSETS.top);
         expect(top).toBeLessThanOrEqual(INSETS.top + 24);
       }
-      expect(size.height - INSETS.bottom - inbox.end).toBeGreaterThanOrEqual(0);
-      expect(size.height - INSETS.bottom - inbox.end).toBeLessThanOrEqual(10);
-      // The inset is cleared once, by the rail: the groups resting on it add none.
+      expect(inbox.rail.bottom - inbox.end).toBeGreaterThanOrEqual(0);
+      expect(inbox.rail.bottom - inbox.end).toBeLessThanOrEqual(10);
+      // The app bar clears the inset. The groups line up with the rail's foot.
       expect(await page.evaluate(() => {
         const resting = document.querySelector("#inbox-list .inbox-anchored");
         return resting ? getComputedStyle(resting).paddingBottom : "0px";

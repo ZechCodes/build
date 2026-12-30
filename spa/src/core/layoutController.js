@@ -14,6 +14,7 @@
 
 import { $ } from "../dom.js";
 import { GREYED_NAV } from "./focusedSide.js";
+import { mountPhoneBottomBar } from "./phoneBottomBar.js";
 import { initialUiState, uiAddress, updateUiState, writeTabUiState } from "./localUiState.js";
 import {
   initialLayout, isLayout, pageCovered, panelFillsScreen, paneVisibility, phonePanel,
@@ -88,7 +89,10 @@ function publish() {
   const covered = panelCoversPage();
   body.toggleAttribute("data-phone-panel", phonePanel(state));
   body.toggleAttribute("data-panel-fills", panelFillsScreen(state, chosen()));
-  setInert(page, covered);
+  // A focused terminal can return to the page as soon as the phone panel stops covering it.
+  if (!covered) setInert(page, false);
+  mount.bottomBar?.show(phonePanel(state));
+  if (covered) setInert(page, true);
   setInert(controls, covered);
   opener?.setAttribute("aria-expanded", String(shown.panel));
 }
@@ -213,6 +217,7 @@ export function initLayout() {
     opener: $("#inbox-open"),
     page: $("#view"),
     controls: $("#global-controls"),
+    bottomBar: mountPhoneBottomBar($("#phone-bottom-bar"), $("#console-region"), $("#status-tools")),
     ready: null, changed: false,
   };
   state = fresh();
@@ -230,6 +235,7 @@ export function disposeLayout() {
   window.removeEventListener("resize", onResize);
   document.removeEventListener("keydown", onEscape);
   document.removeEventListener("pointerdown", onOutsidePress);
+  mount.bottomBar?.dispose();
   mount = null;
   state = fresh();
   subscribers.clear();

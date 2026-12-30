@@ -432,7 +432,8 @@ it("takes the first press for itself, and only a press, typing or a tab turns to
 it("is walked by keyboard: the greyed side is out of reach and focus follows the switch", async () => {
   await onPage(LAPTOP, async (page) => {
     await openChat(page, "Builder");
-    const usable = await page.evaluate(() => [...document.querySelectorAll("#view > :not(.mismatch-shade, #status-tools), #status-tools > *")]
+    expect(await page.locator("#voice-mobile").isHidden()).toBe(true);
+    const usable = await page.evaluate(() => [...document.querySelectorAll("#view > :not(.mismatch-shade, #status-tools), #status-tools > :not(#voice-mobile[hidden])")]
       .filter((node) => !node.inert).map((node) => node.id));
     expect(usable.sort()).toEqual(["connection-status", "view-head", "voice-desktop"]);
     expect(await pageShade(page).getAttribute("role")).toBe("group");

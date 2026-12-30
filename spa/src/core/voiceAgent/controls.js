@@ -1,7 +1,6 @@
 import { PHONE_UP_TO } from "../layoutModel.js";
 import { createVoiceMenu } from "./controlMenu.js";
 import { voiceErrorMessage } from "./status.js";
-import { mountVoiceTray } from "./tray.js";
 import { mountControlView } from "./controlView.js";
 import "../../styles/voice-agent.css";
 
@@ -45,7 +44,7 @@ function mountViews(controller) {
   document.body.append(live);
   let announced = "";
   let desktop;
-  let tray;
+  let mobile;
   let hasModal = documentHasModal();
 
   function removeDesktop() {
@@ -54,26 +53,32 @@ function mountViews(controller) {
     desktop.dispose();
     desktop = null;
     desktopHost.hidden = true;
-    desktopHost.inert = false;
   }
 
   function paintDesktop(state, shown, blocked) {
     if (!shown || !desktopHost) { removeDesktop(); return; }
-    desktop ||= mountControlView(desktopHost, controller, { openMenu: menu.open });
+    desktop ||= mountControlView(desktopHost, controller, { menu });
     if (desktopHost.hidden) desktopHost.hidden = false;
-    if (desktopHost.inert !== blocked) desktopHost.inert = blocked;
-    desktop.paint(state);
+    desktop.paint(state, blocked);
   }
 
   function paintPhone(state, shown, blocked) {
     if (!shown || !phoneHost) {
-      tray?.dispose();
-      tray = null;
+      removePhone();
       return;
     }
-    tray ||= mountVoiceTray(phoneHost, controller, menu, allowed);
+    mobile ||= mountControlView(phoneHost, controller, { phone: true, menu });
     if (phoneHost.hidden) phoneHost.hidden = false;
-    tray.paint(state, blocked);
+    mobile.paint(state, blocked);
+  }
+
+  function removePhone() {
+    if (!mobile) return;
+    menu.close();
+    const previous = mobile;
+    mobile = null;
+    phoneHost.hidden = true;
+    previous.dispose();
   }
 
   function announce(state) {
@@ -108,14 +113,13 @@ function mountViews(controller) {
       phone.removeEventListener("change", paint);
       menu.close();
       removeDesktop();
-      tray?.dispose();
+      removePhone();
       live.remove();
     },
   };
 }
 
-/** One presentation binding. The bottom bar's controls and the phone's tray
- * always use the caller's one controller. */
+/** One presentation binding to the caller's controller at either width. */
 export function mountVoiceControls(controller) {
   let views;
   function update() {

@@ -81,8 +81,10 @@
      hanging off it is a menu under the thumb that opened it. */
   .filter-menu .fmenu-pop {
     position:fixed; inset:auto 0 0 0; z-index:60;
+    bottom:var(--phone-bottom-clearance, 0px);
+    max-height:calc(100dvh - var(--phone-bottom-clearance, 0px) - 12px); overflow:auto;
     min-width:0; max-width:none;
-    padding:12px 14px calc(14px + env(safe-area-inset-bottom));
+    padding:12px 14px max(14px, calc(14px + env(safe-area-inset-bottom, 0px) - var(--phone-bottom-clearance, 0px)));
     border-radius:14px 14px 0 0; border-left:0; border-right:0; border-bottom:0;
     box-shadow:0 -14px 34px -14px rgb(0 0 0 / .55);
   }

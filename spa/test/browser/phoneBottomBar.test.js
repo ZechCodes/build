@@ -6,7 +6,7 @@ import { deviceShim } from "./taskIdentityHarness.mjs";
 import { update, voiceFixture, voiceModules } from "./voiceControlsFixture.mjs";
 
 const modules = { ...voiceModules, ring: "src/connectionStatus.js", conversation: "src/core/conversationHost.js",
-  confirmations: "src/core/voiceAgent/toolPreview.js" };
+  confirmations: "src/core/voiceAgent/toolPreview.js", folder: "src/sheets/folderBrowserDialog.js" };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
 const footer = "#phone-bottom-bar";
 const input = "#agent-rail .thread-composer textarea";
@@ -153,10 +153,21 @@ it("opens the page's consoles from over a conversation and the Inbox without los
     expect((await source.boundingBox()).width).toBeGreaterThan(200);
     await captureLayout(page, "phone-390-console-menu.png");
     await menu.getByRole("button", { name: "Over the whole view" }).tap();
-    await page.locator('#console-region[data-size="full"] .console-body').waitFor();
+    const full = page.locator('#console-region[data-size="full"] .console-body');
+    await full.waitFor();
+    expect(await full.evaluate(onTop)).toBe(true);
+    await captureLayout(page, "phone-390-full-console-over-chat.png");
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("list"));
+    expect(await full.evaluate(onTop)).toBe(true);
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("detail"));
+    expect(await full.evaluate(onTop)).toBe(true);
     await openDeviceMenu(page);
     await page.keyboard.press("Escape");
     expect(await page.locator('[data-voice-action="stop"]:visible').evaluate(onTop)).toBe(true);
+    await showConsoles(page, 4);
+    await menu.getByRole("button", { name: "Half the view" }).tap();
+    await terminal.waitFor();
+    expect(await page.locator(input).evaluate(onTop)).toBe(true);
     await showConsoles(page, 4);
     await menu.getByRole("button", { name: "Shut the console" }).tap();
     await terminal.waitFor({ state: "hidden" });
@@ -169,6 +180,68 @@ it("opens the page's consoles from over a conversation and the Inbox without los
     await menu.getByRole("button", { name: "New console" }).tap();
     await expect.poll(() => page.evaluate(() => window.__flowCalls.some(call => call.method === "term.create" && call.params.source_id === "code"))).toBe(true);
     expect(await page.locator("body").getAttribute("data-panel-face")).toBe("list");
+  }, { width: 390, height: 780, hasTouch: true });
+}, 40_000);
+
+it("keeps terminal keyboard focus across phone widths without moveBefore", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath, modules);
+    await page.evaluate(() => window.__flowGreet());
+    await seedTerminals(page, ["Shell"]);
+    await page.locator(".console-tab-name").click();
+    const screen = page.locator(".project-terminal-screen");
+    await screen.waitFor();
+    await screen.evaluate(element => {
+      Element.prototype.moveBefore = undefined;
+      element.tabIndex = 0;
+      window.__terminalKeys = [];
+      element.addEventListener("keydown", event => window.__terminalKeys.push(event.key));
+      element.focus();
+    });
+    for (const width of [520, 521]) {
+      await page.setViewportSize({ width, height: 780 });
+      await page.waitForFunction(phone => Boolean(document.querySelector("#phone-bottom-bar #console-region")) === phone, width === 520);
+      expect(await screen.evaluate(element => document.activeElement === element)).toBe(true);
+      await page.keyboard.press("A");
+    }
+    expect(await page.evaluate(() => window.__terminalKeys)).toEqual(["A", "A"]);
+  }, { width: 521, height: 780 });
+}, 40_000);
+
+it("keeps Mute and device status tappable around a folder chooser with trapped Tab", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await update(page, LIVE);
+    await page.evaluate(() => {
+      const host = document.createElement("div");
+      document.querySelector("#root").append(host);
+      window.__layoutModules.folder.openFolderBrowserDialog(host, { title: "Add folder", headingId: "folder-title",
+        bodyHtml: '<input aria-label="Folder name"><button>Choose</button>', restoreFocus: () => null });
+    });
+    const dialog = page.getByRole("dialog", { name: "Add folder" });
+    await dialog.waitFor();
+    const mute = page.locator('#voice-mobile [data-voice-action="mute"]');
+    expect(await mute.evaluate(onTop)).toBe(true);
+    await mute.tap();
+    expect(await mute.getAttribute("aria-pressed")).toBe("true");
+    await openDeviceMenu(page);
+    expect(await dialog.isVisible()).toBe(true);
+    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: "Choose" }).focus();
+    await page.keyboard.press("Tab");
+    expect(await dialog.getByRole("textbox").evaluate(node => node === document.activeElement)).toBe(true);
+  }, { width: 390, height: 780, hasTouch: true });
+}, 40_000);
+
+it("keeps the device menu's settings row clickable above a persistent notice", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await update(page, { enabled: false });
+    await page.evaluate(() => window.__layoutModules.notify.notifyError("Test device needs attention"));
+    await page.getByText("Test device needs attention").waitFor();
+    const menu = await openDeviceMenu(page);
+    await menu.getByRole("button", { name: "App settings" }).tap();
+    await page.waitForFunction(() => window.__layoutModules.app.App.route.name === "account");
   }, { width: 390, height: 780, hasTouch: true });
 }, 40_000);
 

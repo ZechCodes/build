@@ -8,7 +8,8 @@ import { sidePanelAtRest } from "./hostedChatShell.mjs";
 import { action, coveredControls, update, voiceFixture, voiceModules } from "./voiceControlsFixture.mjs";
 import { task } from "../trackerWireFixture.js";
 
-const modules = { ...voiceModules, reviewBatch: "src/core/taskReviewBatch.js", reviewSupport: "src/core/taskReviewSupport.js" };
+const modules = { ...voiceModules, reviewBatch: "src/core/taskReviewBatch.js", reviewSupport: "src/core/taskReviewSupport.js",
+  confirm: "src/core/confirm.js" };
 const fixtureGroups = [...chatOverviewModuleGroups(voiceModules), ...chatOverviewModuleGroups(modules)];
 const session = await useLayoutSession([deviceShim, flowTerminalShim], fixtureGroups.map(Object.values));
 
@@ -513,6 +514,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   const mic = Promise.withResolvers();
   await cache.writeCached({ deviceId, entityId: "", kind: "voice-provider" }, support);
   const stats = { grants: 0, openings: 0, closed: 0, pcm: 0, rejected: 0 };
+  const inputGates = [];
   let syntheticAudio;
   let track;
   let gateOpen = false;
@@ -555,7 +557,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       stats.openings++;
       if (refusal) throw new Error(refusal);
       return {
-        setInputGate(open) { gateOpen = open; return true; },
+        setInputGate(open) { inputGates.push(open); gateOpen = open; return true; },
         sendAudio(_pcm, current) {
           const taken = gateOpen && current();
           stats[taken ? "pcm" : "rejected"]++;
@@ -602,7 +604,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
       } });
       return Boolean(contexts.captureDeviceGreeting(context));
     },
-    stats, announced, called,
+    stats, announced, called, inputGates,
     releaseMic: mic.resolve,
     async saveDuringStart(change, pending) {
       const transaction = IDBDatabase.prototype.transaction;
@@ -638,6 +640,69 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
 }
 
 const TURN_DISCLOSURE = "Voice audio and text are encrypted between this browser and that device.";
+
+async function hit(page, target, touch = false) {
+  const { x, y, width, height } = await target.boundingBox();
+  await (touch ? page.touchscreen.tap(x + width / 2, y + height / 2) : page.mouse.click(x + width / 2, y + height / 2));
+}
+
+it.each([375, 1280])("honors a coordinate tap on Mute before voice is ready at %i px", async width => {
+  const touch = width === 375;
+  await session.withPage(async ({ page, basePath }) => {
+    await mountProjectFlow(page, basePath, { modules, greeting: false, accountId: ACCOUNT });
+    await clearFlowPage(page);
+    await page.evaluate(mountRuntimeFixture, { holdMic: true });
+    const controls = controlsAt(page, width);
+    await action(controls, "start").click();
+    await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.grants === 1);
+    const mute = action(controls, "mute");
+    await hit(page, mute, touch);
+    expect(await page.evaluate(() => window.__voiceRuntimeEvidence.state())).toMatchObject({ connection: "opening", muted: true });
+    await page.evaluate(() => window.__voiceRuntimeEvidence.releaseMic());
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.state().connection === "live");
+    await page.waitForTimeout(350);
+    const evidence = await page.evaluate(() => {
+      const { state, inputGates, stats } = window.__voiceRuntimeEvidence;
+      return { ...state(), inputGates, pcm: stats.pcm };
+    });
+    expect(evidence).toMatchObject({ mic: "muted", muted: true, pcm: 0 });
+    expect(evidence.inputGates).not.toContain(true);
+    await hit(page, mute, touch);
+    await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm > 0);
+  }, { width, height: 800, hasTouch: touch });
+}, 40_000);
+
+it("keeps desktop Mute and Stop available over a confirmation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath, modules);
+    const controls = page.locator("#voice-desktop");
+    await action(controls, "start").click();
+    await page.evaluate(() => { void window.__layoutModules.confirm.confirmAction({ title: "Confirm review" }); });
+    const dialog = page.getByRole("dialog", { name: "Confirm review" });
+    await dialog.waitFor();
+    await hit(page, action(controls, "mute"));
+    expect(await action(controls, "mute").getAttribute("aria-pressed")).toBe("true");
+    await hit(page, action(controls, "stop"));
+    expect(await events(page)).toEqual(["start", "stop"]);
+    expect(await dialog.isVisible()).toBe(true);
+  }, { width: 1280, height: 800 });
+}, 40_000);
+
+it.each([375, 1280])("uses a plain microphone while waiting to talk at %i px", async width => {
+  await session.withPage(async ({ page, basePath }) => {
+    await voiceFixture(page, basePath);
+    const controls = controlsAt(page, width);
+    await action(controls, "start").click();
+    await update(page, { mode: "ptt", mic: "muted", muted: false });
+    const mic = action(controls, width === 375 ? "mute" : "press");
+    await expect.poll(() => mic.locator(".voice-mic-outline").isVisible()).toBe(true);
+    expect(await mic.locator(".voice-mic-off").isVisible()).toBe(false);
+    await captureLayout(page, `voice-ptt-waiting-${width}.png`);
+    await update(page, { muted: true });
+    await expect.poll(() => mic.locator(".voice-mic-off").isVisible()).toBe(true);
+  }, { width, height: 800, hasTouch: width === 375 });
+}, 40_000);
 
 it.each([
   ["http", 1280, "Cloudflare terminates hosted HTTPS"], ["http", 375, "Cloudflare terminates hosted HTTPS"],

@@ -9,6 +9,32 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
+it("keeps device status above the waiting screen's transport sheet", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const devices = [{ id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "offline" }];
+    await page.route("**/api/devices", route => route.fulfill({ json: { devices } }));
+    await mountLayout(page, body, { basePath });
+    await loadBrowserModules(page, { gate: "src/views/gate.js", ring: "src/connectionStatus.js" }, basePath);
+    await page.evaluate(async () => {
+      const { gate, ring } = window.__layoutModules;
+      ring.mountConnectionStatus();
+      await gate.boot();
+    });
+    const transport = page.getByRole("button", { name: "Transport", exact: true });
+    await transport.tap();
+    const dialog = page.getByRole("dialog", { name: "Connection transport" });
+    await dialog.waitFor();
+    const status = page.locator("#connection-status-button");
+    expect(await status.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    })).toBe(true);
+    await status.tap();
+    await page.getByRole("group", { name: "Devices and settings" }).waitFor();
+    expect(await dialog.isVisible()).toBe(true);
+  }, { width: 390, height: 700, hasTouch: true });
+}, 40_000);
+
 for (const width of [390, 1280]) {
   for (const theme of ["light", "dark"]) {
     it.each(["welcome", "settings"])(`keeps %s Sign out visible without scrolling at ${width}px in ${theme}`, async (surface) => {

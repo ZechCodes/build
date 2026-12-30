@@ -267,6 +267,8 @@ it("keeps terminal keyboard focus across phone widths without moveBefore", async
       if (width === 520) {
         await page.evaluate(() => window.__layoutModules.layout.revealFace("list", { still: true }));
         expect(await page.locator("#view").evaluate(element => element.inert)).toBe(true);
+        // Opening the Inbox moves focus into it. Focus the console above the Inbox before resizing back.
+        await screen.focus();
       }
     }
     expect(await page.evaluate(() => window.__terminalKeys)).toEqual(["A", "A"]);

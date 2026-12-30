@@ -1122,7 +1122,7 @@ const sourceFingerprintParts = {
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.
-  "views/projectSettingsSources.js": ["2dc24ce8", "968d3f10", "066cd416", "341efb66", "7dcdc4a7", "30fe136d", "0bf67f00", "39a46061"],
+  "views/projectSettingsSources.js": ["a9e7bbe0", "7c1ab165", "42acbd2f", "5ce64367", "622a4eb8", "f590595a", "5ecb8a92", "50dfb891"],
   "views/projectTaskStallSettings.js": ["0e4ad1b2", "dcdf3519", "7112f728", "503ed1bb", "c3d374d2", "2ddbfa3b", "a6c12eef", "1779c377"],
   // #324: link reads and writes go through the page's own hash; no RPC edge changed.
   // #403: the workspace list left for views/projectWorkspaces.js with its finish/reclaim dispatch and size asks. The Files and Changes callers are unchanged.

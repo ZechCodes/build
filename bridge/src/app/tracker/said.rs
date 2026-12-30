@@ -194,7 +194,7 @@ fn append_task_action(thread: &mut crate::thread::Thread, action: TaskAction) {
         action.number,
         action.title
     );
-    thread.post_agent_task_action(body, action, &crate::store::now_rfc3339());
+    thread.post_agent_task_action(body, action, crate::store::now_rfc3339());
 }
 
 fn action_to_post(write: &TaskWrite) -> Option<(&str, TaskAction)> {

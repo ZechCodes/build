@@ -18,9 +18,10 @@ impl AppState {
                 return Registration::Busy;
             };
             match &app.store {
-                Some(store) => {
-                    Registration::Ready(store.clone(), app.state_root.join("review-receivers"))
-                }
+                Some(store) => Registration::Ready(
+                    Box::new(store.clone()),
+                    app.state_root.join("review-receivers"),
+                ),
                 None => Registration::Unavailable,
             }
         });

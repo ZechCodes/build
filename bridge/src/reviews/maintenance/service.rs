@@ -16,7 +16,7 @@ impl Drop for MaintenanceHandle {
 }
 
 pub(crate) enum Registration {
-    Ready(Store, PathBuf),
+    Ready(Box<Store>, PathBuf),
     Busy,
     Unavailable,
 }
@@ -53,7 +53,7 @@ impl Service {
         let mut last_notice = Instant::now();
         while self.running() {
             match (self.capture)() {
-                Registration::Ready(store, root) => return Some(Worker::new(store, root)),
+                Registration::Ready(store, root) => return Some(Worker::new(*store, root)),
                 Registration::Unavailable => return None,
                 Registration::Busy => {
                     if last_notice.elapsed() >= Duration::from_secs(5) {

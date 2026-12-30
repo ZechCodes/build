@@ -29,6 +29,7 @@ pub(super) struct Observation {
     pub(super) summary: bool,
     pub(super) framed: bool,
     pub(super) tools: BTreeSet<String>,
+    pub(super) pi_creation_tools: BTreeSet<String>,
 }
 
 type Observations = Arc<Mutex<Vec<Observation>>>;
@@ -158,17 +159,29 @@ async fn chat(State(state): State<FixtureState>, Json(input): Json<Value>) -> Re
     let messages = input["messages"].as_array().unwrap();
     let (index, prompt, framed) = user_prompt(messages);
     let model = input["model"].as_str().unwrap();
-    let tools = input["tools"]
+    let functions = input["tools"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+        .map(|tool| &tool["function"]);
+    let tools = functions
+        .clone()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+        .collect();
+    let pi_creation_tools = functions
+        .filter(|tool| {
+            tool["parameters"]["properties"]["harness"]["enum"]
+                .as_array()
+                .is_some_and(|choices| choices.contains(&json!("pi_rpc")))
+        })
+        .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
         .collect();
     state.observations.lock().unwrap().push(Observation {
         prompt,
         model: model.to_owned(),
         framed,
         tools,
+        pi_creation_tools,
         effort: input["reasoning_effort"].as_str().map(str::to_owned),
         summary: messages[..index]
             .iter()

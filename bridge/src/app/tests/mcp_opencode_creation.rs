@@ -4,8 +4,10 @@ use super::*;
 use crate::app::AppMutex;
 use crate::harness::installed::Readings;
 use crate::mcp::DoneServer;
+use crate::models::AgentProvider;
 
 const MODEL: &str = "fixture/org/Fast:exact";
+const PI_MODEL: &str = "fixture/org/Pi:exact";
 const VARIANT: &str = "meditative";
 const TOKEN: &str = "synthetic-opencode-creation-session";
 const TOOLS: [&str; 2] = ["add_workspace_agent", "add_project_agent"];
@@ -27,9 +29,13 @@ struct Fixture {
 
 impl Fixture {
     async fn start(caller: Caller) -> Self {
+        Self::with_harnesses(caller, true, false).await
+    }
+
+    async fn with_harnesses(caller: Caller, opencode: bool, pi_rpc: bool) -> Self {
         let (repo_home, repo) = init_repo();
         let root = tempfile::tempdir().unwrap();
-        let readings = Readings::with_fixture_opencode(root.path());
+        let readings = Readings::with_creation_fixtures(root.path(), opencode, pi_rpc);
         let mut app = rooted(root.path())
             .with_config(root.path().join("config.json"))
             .unwrap()
@@ -65,6 +71,10 @@ impl Fixture {
     }
 
     async fn request(&self, method: &str, params: Value) -> Value {
+        self.request_with_token(method, params, TOKEN).await
+    }
+
+    async fn request_with_token(&self, method: &str, params: Value, token: &'static str) -> Value {
         let frame = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}).to_string();
         let agent = self.agent.clone();
         let socket = self.socket.clone();
@@ -76,7 +86,7 @@ impl Fixture {
                     &mut output,
                     |_| {},
                     Some(&socket),
-                    Some(TOKEN),
+                    Some(token),
                 )
                 .unwrap();
             let reply: Value = serde_json::from_slice(&output).unwrap();
@@ -99,6 +109,14 @@ impl Fixture {
             "id":"opencode", "label":"OpenCode", "discovery":{"state":"ready"}, "complete":complete,
             "providers":[{"id":"fixture","label":"Synthetic","availability":"available",
                 "auth":"not_required","models":[{"id":MODEL,"label":"Fast fixture","efforts":[VARIANT]}]}]
+        })).unwrap());
+    }
+
+    fn publish_pi(&self) {
+        self.readings.publish_dynamic_offer(serde_json::from_value(json!({
+            "id":"pi_rpc", "label":"Pi", "discovery":{"state":"ready"}, "complete":false,
+            "providers":[{"id":"fixture","label":"Synthetic","availability":"available",
+                "auth":"not_required","models":[{"id":PI_MODEL,"label":"Pi fixture","efforts":["low"]}]}]
         })).unwrap());
     }
 
@@ -326,4 +344,186 @@ async fn open_code_creation_preserves_the_cold_project_coordinator_default() {
     );
     assert_eq!(worker.choice.model.as_deref(), Some(MODEL));
     assert_eq!(worker.choice.effort.as_deref(), Some(VARIANT));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn creation_tools_follow_independent_device_opt_ins() {
+    let cases = [(false, false), (true, false), (false, true), (true, true)];
+    for (opencode, pi_rpc) in cases {
+        for caller in [Caller::Coordinator, Caller::Workspace] {
+            let f = Fixture::with_harnesses(caller, opencode, pi_rpc).await;
+            check_creation_matrix(&f, opencode, pi_rpc).await;
+        }
+    }
+}
+
+async fn check_creation_matrix(f: &Fixture, opencode: bool, pi_rpc: bool) {
+    let loading = f.request("tools/list", json!({})).await;
+    if opencode {
+        f.publish(false);
+    }
+    if pi_rpc {
+        f.publish_pi();
+    }
+    let ready = f.request("tools/list", json!({})).await;
+    assert_eq!(
+        loading, ready,
+        "clients can cache tools/list while models load"
+    );
+
+    let catalog = f.succeeds("list_harnesses", json!({})).await;
+    let dynamic = catalog["dynamic_harnesses_with_completeness"].as_array();
+    for (id, enabled) in [("opencode", opencode), ("pi_rpc", pi_rpc)] {
+        assert_eq!(
+            dynamic.is_some_and(|offers| offers.iter().any(|offer| offer["id"] == id)),
+            enabled,
+            "list_harnesses: {id}"
+        );
+    }
+
+    for tool in TOOLS {
+        assert_creation_schema(properties(&ready, tool), opencode, pi_rpc);
+        check_creation_call(f, tool, "opencode", MODEL, VARIANT, opencode).await;
+        check_creation_call(f, tool, "pi_rpc", PI_MODEL, "low", pi_rpc).await;
+        check_disallowed_choices(f, tool, opencode, pi_rpc).await;
+    }
+
+    check_independent_withdrawal(f, opencode, pi_rpc).await;
+}
+
+fn assert_creation_schema(schema: &Value, opencode: bool, pi_rpc: bool) {
+    let harnesses = schema["harness"]["enum"].as_array().unwrap();
+    assert_eq!(harnesses.contains(&json!("opencode")), opencode);
+    assert_eq!(harnesses.contains(&json!("pi_rpc")), pi_rpc);
+    assert!(harnesses.contains(&json!("pi")));
+    let label = schema["harness"]["description"].as_str().unwrap();
+    assert!(label.contains("pi — Pi TUI"));
+    assert_eq!(label.contains("pi_rpc — Pi"), pi_rpc);
+    assert_eq!(schema["effort"].get("enum").is_none(), opencode || pi_rpc);
+}
+
+async fn check_disallowed_choices(f: &Fixture, tool: &str, opencode: bool, pi_rpc: bool) {
+    f.refuses(
+        tool,
+        json!({"name":"Invalid static effort","harness":"codex_app_server","effort":VARIANT}),
+        "invalid effort",
+    )
+    .await;
+    if pi_rpc {
+        f.refuses(
+            tool,
+            json!({"name":"Unknown Pi model","harness":"pi_rpc","model":"fixture/missing"}),
+            "could not confirm this model",
+        )
+        .await;
+        f.refuses(
+            tool,
+            json!({"name":"Invalid Pi effort","harness":"pi_rpc","model":PI_MODEL,"effort":"high"}),
+            "does not offer this effort",
+        )
+        .await;
+    }
+    if opencode {
+        f.refuses(tool, json!({"name":"Invalid OpenCode variant","harness":"opencode","model":MODEL,"effort":"low"}),
+            "does not offer this effort").await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dynamic_creation_schema_requires_an_authenticated_session() {
+    let f = Fixture::with_harnesses(Caller::Coordinator, true, true).await;
+    let unauthorized = f
+        .request_with_token("tools/list", json!({}), "invalid-session-token")
+        .await;
+    for tool in TOOLS {
+        let schema = properties(&unauthorized, tool);
+        let harnesses = schema["harness"]["enum"].as_array().unwrap();
+        assert!(!harnesses.contains(&json!("pi_rpc")));
+        assert!(!harnesses.contains(&json!("opencode")));
+        assert!(harnesses.contains(&json!("pi")));
+    }
+}
+
+async fn check_independent_withdrawal(f: &Fixture, opencode: bool, pi_rpc: bool) {
+    let current = Readings::with_creation_fixtures(f.root.path(), false, pi_rpc);
+    f.state.lock().unwrap().cli_readings = current;
+    for tool in TOOLS {
+        check_creation_call(f, tool, "opencode", MODEL, VARIANT, false).await;
+        if pi_rpc {
+            let created = f
+                .succeeds(tool, json!({"name":"Pi after disable","harness":"pi_rpc"}))
+                .await;
+            assert_eq!(created["agent"]["provider"], "pi_rpc");
+        }
+    }
+
+    let current = Readings::with_creation_fixtures(f.root.path(), opencode, false);
+    f.state.lock().unwrap().cli_readings = current;
+    for tool in TOOLS {
+        check_creation_call(f, tool, "pi_rpc", PI_MODEL, "low", false).await;
+        if opencode {
+            let created = f
+                .succeeds(
+                    tool,
+                    json!({"name":"OpenCode after disable","harness":"opencode"}),
+                )
+                .await;
+            assert_eq!(created["agent"]["provider"], "opencode");
+        }
+    }
+}
+
+async fn check_creation_call(
+    f: &Fixture,
+    tool: &str,
+    harness: &str,
+    model: &str,
+    effort: &str,
+    enabled: bool,
+) {
+    let arguments =
+        json!({"name":format!("{harness} worker"),"harness":harness,"model":model,"effort":effort});
+    if enabled {
+        let result = f.succeeds(tool, arguments).await;
+        assert_eq!(result["agent"]["provider"], harness);
+        assert_eq!(result["agent"]["created_by"], f.agent);
+        assert_eq!(result["agent"]["model"], model);
+        assert_eq!(result["agent"]["effort"], effort);
+    } else {
+        f.refuses(tool, arguments, "unavailable on this device")
+            .await;
+        f.refuses(
+            tool,
+            json!({"name":"Disabled default","harness":harness}),
+            "unavailable on this device",
+        )
+        .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pi_creation_uses_the_ready_role_model_with_an_effort_override() {
+    let f = Fixture::with_harnesses(Caller::Coordinator, false, true).await;
+    f.publish_pi();
+    f.state.lock().unwrap().settings_set(&json!({"role_models":[{
+        "provider":AgentProvider::PiRpc,"model":PI_MODEL,"roles":["reviewer"],"capability":"generalist"
+    }]})).unwrap();
+    for tool in TOOLS {
+        f.refuses(
+            tool,
+            json!({"name":"Pi invalid override","role":"reviewer","effort":"high"}),
+            "does not offer this effort",
+        )
+        .await;
+        let result = f
+            .succeeds(
+                tool,
+                json!({"name":"Pi reviewer","role":"reviewer","effort":"low"}),
+            )
+            .await;
+        assert_eq!(result["agent"]["provider"], "pi_rpc");
+        assert_eq!(result["agent"]["model"], PI_MODEL);
+        assert_eq!(result["agent"]["effort"], "low");
+        assert_eq!(result["capability"], "generalist");
+    }
 }

@@ -303,9 +303,14 @@ pub trait Harness: Send + Sync {
     /// catalog when creation is based on discovery.
     fn validate_catalog_choice(
         &self,
-        _choice: &ModelChoice,
-        _catalog: &dynamic_catalog::DynamicCatalog,
+        choice: &ModelChoice,
+        catalog: &dynamic_catalog::DynamicCatalog,
     ) -> Result<(), String> {
+        if let (Some(harness), Some(model)) = (self.dynamic_catalog_id(), choice.model.as_deref()) {
+            catalog
+                .validate_selection(harness, model, choice.effort.as_deref())
+                .map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 

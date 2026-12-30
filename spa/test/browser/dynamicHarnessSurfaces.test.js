@@ -14,10 +14,10 @@ const wizardModules = {
 };
 const savedChoice = { provider: "claude_adk", model: "claude-demo", effort: "low" };
 
-async function openProjectWizard(page, basePath) {
+async function openProjectWizard(page, basePath, eligible = ["opencode", "pi_rpc"]) {
   await mountLayout(page, '<button id="wizard-opener">New project</button>', { basePath });
   await loadBrowserModules(page, wizardModules, basePath);
-  await page.evaluate(async ({ deviceId, savedChoice }) => {
+  await page.evaluate(async ({ deviceId, savedChoice, eligible }) => {
     const { app, cache, records, fixture, support, writes, wizard } = window.__layoutModules;
     const account = document.createElement("meta");
     account.name = "build-account-id";
@@ -26,6 +26,7 @@ async function openProjectWizard(page, basePath) {
     app.App.devices = [{ id: deviceId, name: "Fixture laptop", status: "online" }];
     await support.rememberEnvironmentSupport(deviceId, { environments: { list: true, createProject: true, projectOnly: true } });
     const catalog = fixture.dynamicModelReply();
+    catalog.dynamic_harnesses = catalog.dynamic_harnesses.filter(({ id }) => eligible.includes(id));
     catalog.providers[0].efforts = ["low"];
     catalog.providers[0].models[0].supports_effort = true;
     await cache.writeCached(records.deviceModelsAddress(deviceId), { ...catalog, dynamic_catalog_supported: true });
@@ -51,7 +52,7 @@ async function openProjectWizard(page, basePath) {
       active: () => true,
     });
     await wizard.openCreateWorkspaceWizard({ deviceId, environmentId: "target", projectOnly: true }).ready;
-  }, { deviceId, savedChoice });
+  }, { deviceId, savedChoice, eligible });
   await page.locator("#create-work-input").fill("Fixture project");
 }
 
@@ -162,5 +163,24 @@ it("loads workspace defaults from cache, saves exact values and withdraws dynami
     expect(await page.getByRole("combobox", { name: "Pi model", exact: true }).count()).toBe(0);
     expect(await page.getByLabel("Pi TUI model", { exact: true }).isVisible()).toBe(true);
     expect(await workspaceDefault()).toEqual(expected);
+  }, { width: 1100, height: 800 });
+}, 45_000);
+
+
+it.each([
+  [["pi_rpc"], ["Pi"]],
+  [["opencode"], ["OpenCode"]],
+  [["pi_rpc", "opencode"], ["Pi", "OpenCode"]],
+  [[], []],
+])("shows only the opted-in harnesses in the project picker (%j)", async (eligible, labels) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openProjectWizard(page, basePath, eligible);
+    await page.locator(".project-agent-picker-trigger").click();
+    await expectVisibleText(page.getByRole("button", { name: "Pi TUI", exact: true }), "Pi TUI");
+    for (const label of ["Pi", "OpenCode"]) {
+      const option = page.getByRole("button", { name: label, exact: true });
+      if (labels.includes(label)) await option.waitFor({ timeout: 4000 });
+      else expect(await option.count()).toBe(0);
+    }
   }, { width: 1100, height: 800 });
 }, 45_000);

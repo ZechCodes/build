@@ -42,3 +42,16 @@ bridge state, provider, project and workspace.
 ```text
 cargo test --locked --test pi_rpc_sessions native_pi_exercises_build_sessions_in_isolation -- --ignored --nocapture
 ```
+
+
+## Installed Linux dev enablement (#2141, #2070)
+
+| Control | Score | Evidence |
+| --- | --- | --- |
+| Load only the explicit dev `pi.toml` selection. Reject invalid binaries, keep it hidden without the setting, and keep production closed. | 20/20 | buildctl configuration and service tests and `dev_pi_setting_offers_pi_and_removal_withdraws_it`. |
+| Preserve the testing feature, offline flag and temporary home and state boundary. Confine the fixture schema to the scoped Pi server. | 20/20 | Native external-home refusal and `private_pi_rpc_changes_only_the_agent_creation_harness_choices`. |
+| Negotiate independently for authenticated Project and Coding sessions, including before catalog discovery finishes. Leave Router and legacy discovery unchanged. | 20/20 | `creation_tools_follow_independent_device_opt_ins` and the MCP negotiation tests. |
+| Check current device eligibility and the exact model and effort before either tool mutates a roster. Refuse stale and cross-harness requests. | 20/20 | The two-tool MCP matrix checks time-of-call disable and invalid effort with unchanged persisted state. |
+| Keep the legacy wire offer and Pi TUI identity. Preserve exact model IDs in enabled settings, roles and dispatch. | 20/20 | Native enabled and disabled bridge checks, shared API fixtures, role admission and Chromium picker tests. |
+
+**Total 100/100 for the Linux dev route.**

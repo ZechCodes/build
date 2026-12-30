@@ -9262,9 +9262,10 @@ as the inline controls. When the Inbox or a conversation is visible on a phone,
 the console menu closes and the controls in the bar hide. A half-height console
 takes space above the bar. A full-height console covers the chat and Inbox and
 keeps its controls available. Shrinking or closing it reveals the same conversation
-and its draft. Closing the panel brings the controls back with the same terminal
-selected. The terminal keeps keyboard focus across the breakpoint even when the
-browser lacks `moveBefore`.
+and its draft. When the console controls hide, focus moves from those controls to
+the visible panel itself. Closing the panel brings the controls back with the same
+terminal selected. The terminal keeps keyboard focus across the breakpoint even
+when the browser lacks `moveBefore`.
 
 On phones, `mountVoiceControls` places Start in the bar and gives a running
 session its shared wave, microphone and Stop controls. The wave opens one panel

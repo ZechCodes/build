@@ -51,7 +51,7 @@ export function mountPhoneConsoleMenu(bar, region) {
   const paint = retainMarkup(menu);
   let head;
   let tabs = [];
-  let panelOpen = false;
+  let panelFace = null;
   const surface = { element: () => menu, close: () => close() };
 
   function close(restoreFocus = false) {
@@ -63,13 +63,17 @@ export function mountPhoneConsoleMenu(bar, region) {
   }
 
   function syncPanel() {
-    const hidden = panelOpen && region.dataset.size !== "full";
+    const hidden = Boolean(panelFace && region.dataset.size !== "full");
+    if (hidden) {
+      const focused = bar.ownerDocument.activeElement;
+      if (head?.contains(focused) || overflow.contains(focused)) panelFace.focus({ preventScroll: true });
+      close();
+    }
     bar.toggleAttribute("data-console-controls-hidden", hidden);
-    if (hidden) close();
   }
 
-  function setPanelOpen(open) {
-    panelOpen = open;
+  function setPanelFace(face) {
+    panelFace = face;
     syncPanel();
   }
 
@@ -172,5 +176,5 @@ export function mountPhoneConsoleMenu(bar, region) {
     overflow.remove();
   }
 
-  return { setPanelOpen, dispose };
+  return { setPanelFace, dispose };
 }

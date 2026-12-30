@@ -54,5 +54,5 @@ export function mountPhoneBottomBar(bar, consoleRegion, statusTools) {
     }
   }
 
-  return { show, setPanelOpen: open => consoleMenu?.setPanelOpen(open), dispose: () => show(false) };
+  return { show, setPanelFace: face => consoleMenu?.setPanelFace(face), dispose: () => show(false) };
 }

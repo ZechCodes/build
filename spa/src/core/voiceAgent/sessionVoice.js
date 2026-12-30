@@ -24,6 +24,7 @@ export function createSessionVoice({ codec, deviceId, sessionId, bridgeEpoch }) 
   const voiceNeedsReconnect = () => Boolean(accepted && link && !available());
 
   return {
+    active: sole.active,
     voiceSupport,
     voiceOffered: () => accepted,
     voiceNeedsReconnect,

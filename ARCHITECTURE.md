@@ -10952,6 +10952,21 @@ estimate and cannot confirm display or arrival from the bridge.
 
 ### Connection state machine
 
+After both a minute away and a minute without peer traffic, a visible
+WebRTC return checks the old carrier with a 1.5 s ping and starts a fresh
+dial alongside it. An iframe taking focus inside the document counts as
+staying on the page. Active voice, file uploads, in-place ICE recovery
+and ordinary connection recovery keep their owners.
+
+The old session alone delivers application pushes until the candidate
+answers a strict greeting over its own encrypted app channel. The candidate
+has its own attempt and lease. It rechecks the original device, pairing,
+transport selection, session and silence before adoption. New traffic
+keeps the old path. On adoption the new owner uses that greeting once
+and runs the normal subscription and cache catch-up. A return to the
+background, sign-out, supersession or 12 s race limit cancels the candidate.
+Failure leaves the ordinary loss and recovery deadlines in charge.
+
 `spa/src/connection.js` tracks the current **application** session for each
 device. The WebRTC path uses the device's DataChannels. Its terminal session
 mints a separate E2EE session through the device's rendezvous

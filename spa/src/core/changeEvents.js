@@ -1166,7 +1166,7 @@ function clientDeclaration() {
  *  legacy greeting to start from and no second greeting to switch over. A
  *  bridge that does not advertise `changes.subscriptions` in its answer is
  *  asked for nothing. */
-async function hello(call, strict = false) {
+export async function requestSessionHello(call, strict = false) {
   try {
     return await call("session.hello", { client: clientDeclaration(), changes: "subscriptions" });
   } catch (error) {
@@ -1178,8 +1178,8 @@ async function hello(call, strict = false) {
 /** Greet once. A slower old device can answer after its session has been
  *  replaced: its features and gap belong to that old session, not to this
  *  device now. */
-async function negotiate(call, isCurrent, strict) {
-  const greeting = await hello(call, strict);
+async function negotiate(call, isCurrent, strict, receivedGreeting) {
+  const greeting = receivedGreeting ?? await requestSessionHello(call, strict);
   return { greeting, current: isCurrent() };
 }
 
@@ -1244,10 +1244,11 @@ export async function greetBridge(
     acceptGreeting = () => true,
     install = (selection) => (selection.unsupported ? null : selection.create(call)),
     strict = false,
+    receivedGreeting,
     beforeRefresh,
   } = {},
 ) {
-  const { greeting, current } = await negotiate(call, isCurrent, strict);
+  const { greeting, current } = await negotiate(call, isCurrent, strict, receivedGreeting);
   const accepted = acceptCurrentGreeting(current, isCurrent, acceptGreeting, greeting);
   const adapter = installAcceptedGreeting(accepted, install, greeting);
   rememberGreetingEvidence(deviceId, greeting, adapter, isCurrent, isHistoryCurrent);

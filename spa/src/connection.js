@@ -25,6 +25,7 @@ import { createRendezvousLifecycle } from "./core/rendezvousLifecycle.js";
 import { createDeviceConnectionAttempts } from "./core/deviceConnectionAttempts.js";
 import { createDeviceRecoverySupervisor } from "./core/deviceRecovery.js";
 import { openSession } from "./core/session.js";
+import { watchRtcWake } from "./core/rtcWake.js";
 import { openPeerLink } from "./core/peerLink.js";
 import { openRtcTerminalLink } from "./core/rtcTerminalLink.js";
 import { clearTerminalPeerLinks, configureTerminalPeerLinks, terminalPeerLink } from "./core/terminalPeerLinks.js";
@@ -173,6 +174,11 @@ function wakeRecovery(reason, { hint = false } = {}) {
  */
 export function watchForWake() {
   stopWatchingForWake();
+  const stopRtc = watchRtcWake((id) => {
+    const pairing = pairedTransportKey(id);
+    return () => !connectionAttempts.isConnecting(id) && !deviceRecovery.snapshot(id)
+      && deviceTransportFor(id).kind === "webrtc" && pairedTransportKey(id) === pairing;
+  }, connectOverChannels);
   const [visible] = WAKE_SIGNALS;
   const onVisible = () => {
     if (visible[1]()) wakeRecovery("visible");
@@ -188,6 +194,7 @@ export function watchForWake() {
   globalThis.addEventListener?.("focus", onFocus);
   radio?.addEventListener?.("change", onNetworkChange);
   stopWakeWatch = () => {
+    stopRtc();
     document.removeEventListener("visibilitychange", onVisible);
     globalThis.removeEventListener?.("online", onOnline);
     globalThis.removeEventListener?.("focus", onFocus);
@@ -279,7 +286,7 @@ async function mintAppSession(deviceId, rendezvous, authority) {
       // surfaces showing that device's state — except the signaling pushes,
       // which belong to the upgrade negotiating them.
       onPush: (payload) => {
-        if (authority.current() && !isSignaling(payload.type)) dispatchChangeEvent(payload, deviceId);
+        if (authority.adopted() && !isSignaling(payload.type)) dispatchChangeEvent(payload, deviceId);
       },
     });
     let regreeting = null;
@@ -305,9 +312,10 @@ async function mintAppSession(deviceId, rendezvous, authority) {
  * for it back
  * before it offers the restart.
  */
-function openDirectLink(deviceId, session, sessionLease, authority) {
+function openDirectLink(deviceId, session, sessionLease, authority, candidate) {
   let restartLease = null;
   return openPeerLink({
+    openingSignal: candidate?.signal,
     binding: session.peerBinding,
     clientId: () => rtcClientId(deviceId, pairedTransportKey(deviceId)),
     signal: (method, params, options) => failingAs("refused", session.call(method, params, options)),
@@ -323,7 +331,7 @@ function openDirectLink(deviceId, session, sessionLease, authority) {
       void Promise.resolve(signalingComplete).then(() => lease?.release());
     },
     onFailed: async () => {
-      if (!authority.current()) throw new Error(`stale rendezvous restart for ${deviceId}`);
+      if (!authority.adopted()) throw new Error(`stale rendezvous restart for ${deviceId}`);
       const lease = sessionLease.reacquire();
       if (!lease) throw new Error(`stale rendezvous restart for ${deviceId}`);
       restartLease = lease;
@@ -360,11 +368,12 @@ globalThis.buildCacheHealth = () => cacheHealth();
  * this dial's to close — and nothing else is, because by then the machine may
  * have been handed back and a newer dial may have landed a session at it.
  */
-async function connectOverChannels(deviceId, attempt) {
+async function connectOverChannels(deviceId, attempt, candidate) {
   if (!globalThis.RTCPeerConnection) {
     throw becauseOf(new Error("this browser cannot open a direct connection"), "no-webrtc");
   }
   const sessionLease = rendezvousLifecycle.forDevice(deviceId).acquire();
+  attempt.own(sessionLease, (lease) => lease.release());
   let session;
   let link;
   let lifetime = null;
@@ -374,6 +383,7 @@ async function connectOverChannels(deviceId, attempt) {
     current: () => deviceContextEra() === contextEra
       && deviceContextIdentity(deviceId) === contextIdentity
       && (lifetime?.current() ?? attempt.isCurrent()),
+    adopted: () => Boolean(lifetime) && authority.current(),
     lose: () => lifetime && loseEstablishedConnection(deviceId, lifetime),
   };
   try {
@@ -383,7 +393,7 @@ async function connectOverChannels(deviceId, attempt) {
       throw new Error(`connection attempt for ${deviceId} was cancelled`);
     }
     if (!attempt.own(session, closeQuietly)) throw new Error(`connection attempt for ${deviceId} was cancelled`);
-    link = await openDirectLink(deviceId, session, sessionLease, authority);
+    link = await openDirectLink(deviceId, session, sessionLease, authority, candidate);
     // The session's path probe stands down while the link is putting the path
     // right itself (#30): a restart keeps the channels open and owns its own
     // verdict, and two things judging one path reach it twice.
@@ -407,11 +417,12 @@ async function connectOverChannels(deviceId, attempt) {
       attempt.release(session);
       attempt.release(link);
       attempt.own(adopted, () => loseEstablishedConnection(deviceId, adopted));
-    });
+    }, candidate);
     if (!attempt.isCurrent()) throw new Error(`connection attempt for ${deviceId} was cancelled`);
     attempt.release(lifetime);
     return landed.context;
   } finally {
+    attempt.release(sessionLease);
     // A landed link owns the lease until its initial signaling settles.
     if (!lifetime?.current()) sessionLease.release();
   }
@@ -858,6 +869,7 @@ export function greetLiveBridge(context, {
   suppressFailure = true,
   isAuthoritative = () => true,
   lifetime = null,
+  receivedGreeting,
 } = {}) {
   if (!isAuthoritative()) return Promise.resolve(false);
   const session = context?.session;
@@ -866,6 +878,7 @@ export function greetLiveBridge(context, {
   const isCurrent = () => isAuthoritative() && greetingAuthority.current();
   const repository = context.chatRepository;
   const greeting = greetBridge(session.call, {
+    receivedGreeting,
     beforeRefresh: session.transport === "http" ? () => session.allowRefresh() : undefined,
     strict: !suppressFailure,
     deviceId: session.deviceId,
@@ -940,6 +953,19 @@ function releaseDeferredAttachments(deviceId, repository) {
   recordConnectionDiagnostic(`${deviceId}:attachments`, "attachments-released", released);
 }
 
+function watchSessionClose(deviceId, link, lifetime) {
+  // The app channel IS the connection: it goes, the connection goes. The
+  // terminal channel is one stream on the same path, and a path that died
+  // takes both channels with it — so a term channel that goes ALONE is a
+  // terminal stream to re-establish, not a device to drop. The one exception
+  // is the terminals' own liveness judgement that nothing is carrying
+  // anywhere, which says the path is dead in so many words.
+  link.app.onClose(() => loseEstablishedConnection(deviceId, lifetime));
+  const terminalClosed = (reason) => loseTerminalWire(deviceId, lifetime, reason);
+  if (link.onTerminalClose) link.onTerminalClose(terminalClosed);
+  else link.term?.onClose(terminalClosed);
+}
+
 /** Everything a device gets the moment it is live over its channels: the
  *  registry adopts it (a reconnect keeps that device's scope, drafts and
  *  controllers and only replaces its transport), it holds its connection, the
@@ -947,7 +973,12 @@ function releaseDeferredAttachments(deviceId, repository) {
  *
  *  Nothing is dispatched to the user's surfaces before both channels are open
  *  (rule 2), so this is the first moment anything is asked of the machine. */
-async function landSession(session, link, releaseInitialLease, attempt, authority, onAdopt) {
+async function landSession(session, link, releaseInitialLease, attempt, authority, onAdopt, candidate) {
+  let receivedGreeting;
+  if (candidate) {
+    receivedGreeting = await candidate.prepare(session, link);
+    candidate.commit(link);
+  }
   if (!authority.current()) throw new Error(`connection attempt for ${session.deviceId} was cancelled`);
   let context = knownDeviceContext(session.deviceId);
   let lifetime;
@@ -965,24 +996,17 @@ async function landSession(session, link, releaseInitialLease, attempt, authorit
   }
   onAdopt(lifetime);
   if (!lifetime.current()) throw new Error("session replaced during adoption");
-  // The app channel IS the connection: it goes, the connection goes. The
-  // terminal channel is one stream on the same path, and a path that died
-  // takes both channels with it — so a term channel that goes ALONE is a
-  // terminal stream to re-establish, not a device to drop. The one exception
-  // is the terminals' own liveness judgement that nothing is carrying
-  // anywhere, which says the path is dead in so many words.
-  link.app.onClose(() => loseEstablishedConnection(session.deviceId, lifetime));
-  const terminalClosed = (reason) => loseTerminalWire(session.deviceId, lifetime, reason);
-  if (link.onTerminalClose) link.onTerminalClose(terminalClosed);
-  else link.term?.onClose(terminalClosed);
+  watchSessionClose(session.deviceId, link, lifetime);
   // Every later carrier change re-establishes the session on the wire it took:
   // session.hello, and a read of every mounted surface.
   let initialGreeting = true;
-  session.onCarrier(() => greetLiveBridge(context, {
+  const greet = () => greetLiveBridge(context, {
+    receivedGreeting: initialGreeting ? receivedGreeting : undefined,
     suppressFailure: !initialGreeting,
     isAuthoritative: () => lifetime.current(),
     lifetime,
-  }));
+  });
+  session.onCarrier(greet);
   // A restart that put a failed path right may have landed on a bridge that
   // restarted under it: that process answered the offer and carries this
   // session's id and key, and holds nothing else — no greeting, so no
@@ -1000,7 +1024,8 @@ async function landSession(session, link, releaseInitialLease, attempt, authorit
   // the acknowledged session.hello, so the relay cannot disappear in the gap
   // between WebRTC opening and the application session becoming usable.
   try {
-    await session.peer(link.app);
+    if (receivedGreeting) await greet();
+    else await session.peer(link.app);
   } finally {
     initialGreeting = false;
   }

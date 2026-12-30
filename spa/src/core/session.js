@@ -293,6 +293,8 @@ export async function openSession({
       voice.greeted(greeting);
       return true;
     },
+    lastPeerAt: () => peerHeardAt(rpc, carrierSwitch.active()),
+    voiceActive: voice.active,
     voiceSupport: voice.voiceSupport,
     voiceOffered: voice.voiceOffered,
     voiceNeedsReconnect: voice.voiceNeedsReconnect,

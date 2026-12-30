@@ -46,16 +46,28 @@ function createRecoveryStatus() {
 const restartFailure = (error) =>
   (["timeout", "not-carried"].includes(error?.blockedReason) ? error.blockedReason : "failed");
 
+// Check after the asynchronous ICE fetch, before allocating any native peer.
+// After opening, cancellation belongs to the caller holding the link.
+function watchOpening(signal) {
+  signal?.throwIfAborted();
+  return (close) => {
+    const cancel = () => close("cancelled opening");
+    signal?.addEventListener("abort", cancel);
+    return () => signal?.removeEventListener("abort", cancel);
+  };
+}
+
 /**
  * `confirmCarried` answers whether the session is carried over this link once a
  * restart says `connected` (#123) — the session's own ping, since only an
  * answer that crossed the channels proves they reach the process holding it.
  */
 export async function openPeerLink({ signal, fetchIceServers, onPush, onConnected = () => {}, onFailed = () => {},
-  confirmCarried, clientId, binding,
+  confirmCarried, clientId, binding, openingSignal,
   RTCPeerConnectionImpl = globalThis.RTCPeerConnection, openTimeoutMs = OPEN_TIMEOUT_MS, diagnosticId = "peer" }) {
   const diagnostic = (event, detail = {}) => recordConnectionDiagnostic(diagnosticId, event, detail);
   const iceServers = await withinDeadline(openTimeoutMs, () => fetchIceServers());
+  const stopOnAbort = watchOpening(openingSignal);
   const selection = createPeerSelection(binding);
   const peer = new RTCPeerConnectionImpl({ iceServers });
   let voice = null;
@@ -516,6 +528,7 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
     }
   };
 
+  const stopOpeningWatch = stopOnAbort(tearDown);
   try {
     diagnostic("negotiating", { phase: "initial" });
     const initialDeadline = Date.now() + openTimeoutMs;
@@ -545,6 +558,8 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
   } catch (error) {
     tearDown(`the connection never opened: ${error?.blockedReason || "failed"}`);
     throw attemptFailure(error);
+  } finally {
+    stopOpeningWatch();
   }
 
   /**

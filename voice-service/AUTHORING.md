@@ -3,7 +3,7 @@
 This guide covers English speech with a Linux x86-64 bridge and service. Use an app and
 bridge that support [Build voice service v1](README.md). You can connect a service
 you already have, run the independent example below, or use the
-[voice kit 0.4.3 recipe](https://github.com/ZechCodes/build/blob/5902196304e980e2458f0cf7fe347ef121a30c8d/voice-kit/SETUP.md).
+[voice kit 0.4.3 recipe](https://github.com/ZechCodes/build-voice-kit/blob/v0.4.3/SETUP.md).
 The kit recipe includes its own install, doctor, model selection and removal commands.
 
 ## Know what the service can see
@@ -351,7 +351,7 @@ records. Keep text bounded and private, exclude audio, credentials, raw
 tool results and hidden reasoning, and document the service's retention and
 deletion. A debug log may contain words you dictated. Build shows the bridge's
 location in settings. The kit's
-[read, export and delete commands](https://github.com/ZechCodes/build/blob/5902196304e980e2458f0cf7fe347ef121a30c8d/voice-kit/SETUP.md#private-voice-diagnostics)
+[read, export and delete commands](https://github.com/ZechCodes/build-voice-kit/blob/v0.4.3/SETUP.md#private-voice-diagnostics)
 also work for bridge logs alone by omitting the kit ID and identifying the
 bridge with `--channel dev` or `--bridge-folder`. That scope includes all
 registrations and rotations at the selected bridge. Stop logging before

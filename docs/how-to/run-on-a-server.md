@@ -13,9 +13,13 @@ Build agents have full access to everything that user can read or change.
 Give the account access only to the repositories and credentials you want
 agents to use.
 
-You need a Build account, internet access from the server and `curl`, `tar`
-and Git. Build’s default connection needs no new inbound firewall ports.
-Use your normal SSH access for setup.
+You need a Build account and internet access from the server. Build’s
+default connection needs no new inbound firewall ports. Use your normal
+SSH access for setup.
+
+Check that the server has `curl`, `tar`, Git and either `sha256sum` or
+`shasum`. Minimal Linux images may also need the `ca-certificates` package
+so the installer and bridge can connect over HTTPS.
 
 ## Set up your coding agent and Git
 
@@ -36,7 +40,7 @@ it succeeds without asking for credentials.
 
 ## Install and pair the bridge
 
-1. In the same SSH session, run:
+1. Run the installer in the same SSH session.
 
    ```
    curl -fsSL https://getbuild.ing/install.sh | sh
@@ -53,7 +57,7 @@ it succeeds without asking for credentials.
 
 Systemd calls this *lingering*. It starts the user service manager at boot
 and keeps it running after the last login ends. Check the bridge and the
-account’s lingering setting over SSH:
+account’s lingering setting over SSH.
 
 ```
 systemctl --user is-enabled build-bridge.service
@@ -61,11 +65,11 @@ systemctl --user is-active build-bridge.service
 loginctl show-user "$USER" -p Linger
 ```
 
-Expect `enabled`, `active` and `Linger=yes`. Bridge 0.2.17 requires you to
-enable lingering yourself if it is off. Starting with the release after
-0.2.17, installing the service checks lingering after the service is active. It
-enables lingering if needed and warns if it can’t. If you see a warning
-or `Linger=no` and want the server to stay online, run:
+Expect `enabled`, `active` and `Linger=yes`. **Bridge 0.2.17 and earlier**
+leave lingering up to you. Starting with the next release, the installer
+turns it on after the service starts and warns if it can’t confirm the change.
+
+If you see a warning or `Linger=no`, enable lingering with this command.
 
 ```
 loginctl enable-linger "$USER"
@@ -74,8 +78,8 @@ loginctl enable-linger "$USER"
 If the host denies the command, ask your administrator to enable lingering
 for that account. Check for `Linger=yes` again.
 
-1. Close all SSH sessions for that user. From your phone or laptop, reopen
-   the project in Build and open a terminal or run an agent.
+1. Close all SSH sessions for that user and wait a minute. From your phone
+   or laptop, reopen the project in Build and open a terminal or run an agent.
 2. When you can safely reboot the server, finish your work and reboot it.
    After it comes back, check the project again from Build before logging
    in over SSH. This checks that the bridge starts at boot.
@@ -84,8 +88,9 @@ On releases with automatic lingering, use
 `curl -fsSL https://getbuild.ing/install.sh | BUILD_BRIDGE_SKIP_LINGER=1 sh`
 to skip enabling it during installation. When installing the unit directly,
 use `"$HOME/.local/bin/build-bridge" install-service --skip-linger`.
-The opt-out leaves existing lingering settings alone. Updates from the
-app preserve the account’s lingering setting.
+Use the opt-out each time you reinstall if you want to leave the setting
+alone. With lingering off, the bridge stops after the last session ends.
+Updates from the app preserve the account’s setting.
 
 ## Read the logs
 

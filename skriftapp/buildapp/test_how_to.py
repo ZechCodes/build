@@ -62,10 +62,12 @@ def test_server_guide_is_public_and_covers_headless_service_setup():
         assert "<h1>Run Build on a server</h1>" in html
         assert 'href="/docs#how-to"' in html
         assert "curl -fsSL https://getbuild.ing/install.sh | sh" in html
+        assert "ca-certificates" in html
         assert "0.2.17" in html
         assert "loginctl enable-linger" in html
         assert "journalctl --user -u build-bridge.service" in html
         assert "BUILD_BRIDGE_SKIP_LINGER=1 sh" in html
+        assert "install-service --skip-linger" in html
         assert "uninstall-service" in html
 
 

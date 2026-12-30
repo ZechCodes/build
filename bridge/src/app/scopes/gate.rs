@@ -265,7 +265,7 @@ impl AppState {
             // A borrowed record stays in the committed index. A narrower
             // grant must include every alias, even if its record ID is right.
             super::ENTERED.with_borrow(|active| {
-                let grant = active.current.as_ref().expect("record scope");
+                let grant = active.current.as_ref().expect("record scope").set.as_ref();
                 assert!(
                     grant.covers(&ScopeKey::Device, ScopeMode::Exclusive)
                         || self.record_ancestors_covered(&key, grant),

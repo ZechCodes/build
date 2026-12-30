@@ -3245,6 +3245,105 @@ const expectRuntimeBoard = (feed, observation) => {
   expect(feed.runs).toEqual(stampedRuntimeRows(observation.runs));
 };
 
+describe("scoped roster recovery overlaps the board", () => {
+  const [worker, pin] = expectedDeviceProjectRoster.agents;
+  const owner = expectedDeviceProjectRoster.entity_id;
+  const roster = async () => (await read(owner, "project-agents")).value;
+  const boardReply = { items: [{ kind: "project", entity_id: owner, agents: [{ ...pin, working: false }] }] };
+  let boardRead;
+
+  beforeEach(() => {
+    vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
+    deviceScopedSupported = projectWorkersSupported = scopedSupported = true;
+    script["sync.snapshot"] = () => scopedAnswer({ watermark: "1", cursor: "device-cursor", records: projectDeviceRecords() });
+    script["sync.changes"] = () => scopedAnswer({ head: "1", cursor: "device-cursor", changes: [] });
+    contexts.get("dev-1").adapter = {};
+    boardRead = Promise.withResolvers();
+    script["board.list"] = () => boardRead.promise;
+    script["agent.list"] = () => ({ ...expectedDeviceProjectRoster, agents: [
+      { ...worker, working: true }, { ...pin, working: true },
+    ] });
+    sync.startCacheSync();
+  });
+
+  afterEach(async () => {
+    boardRead.resolve(null);
+    await passesSettled(sync, "dev-1");
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps early replies private until board publication, then applies the complete digest once", async () => {
+    await vi.waitFor(() => expect(calls("agent.list")).toHaveLength(1));
+    expect(calls("board.list")).toHaveLength(1);
+    expect(calls("agent.list")[0][2]).toMatchObject({ priority: "background" });
+    expect((await roster()).agents[0].working).toBeUndefined();
+    boardRead.resolve(boardReply);
+    await passesSettled(sync, "dev-1");
+    expect((await roster()).agents.map((agent) => agent.working)).toEqual([true, true]);
+    expect(calls("agent.list")).toHaveLength(1);
+  });
+
+  it("lets a new pane publish before an in-flight board and roster take the cache", async () => {
+    const { trackVisibleRead } = await import("../src/core/visibleReadPriority.js");
+    await vi.waitFor(() => expect(calls("agent.list")).toHaveLength(1));
+    const visible = Promise.withResolvers();
+    trackVisibleRead(contexts.get("dev-1").adapter, visible.promise);
+    try {
+      boardRead.resolve(boardReply);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect((await roster()).agents[0].working).toBeUndefined();
+    } finally { visible.resolve(); }
+    await passesSettled(sync, "dev-1");
+    expect((await roster()).agents[0].working).toBe(true);
+  });
+
+  it.each(["board refusal", "session replacement", "owner removal"])("drops the early roster after %s", async (reason) => {
+    await vi.waitFor(() => expect(calls("agent.list")).toHaveLength(1));
+    if (reason === "session replacement") registerDevice("dev-1");
+    if (reason === "owner removal") await cache.writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" }, []);
+    boardRead.resolve(reason === "board refusal" ? null : boardReply);
+    await passesSettled(sync, "dev-1");
+    expect((await roster()).agents[0].working).toBeUndefined();
+  });
+
+  it("rechecks worker membership after the board before retiring absent workers", async () => {
+    await vi.waitFor(() => expect(calls("agent.list")).toHaveLength(1));
+    const extra = { ...worker, id: "new-worker", thread_id: "new-thread", working: true };
+    const updated = { ...expectedDeviceProjectRoster, agents: [worker, pin, extra] };
+    await cache.writeCached({ deviceId: "dev-1", entityId: owner, kind: "project-agents" }, updated);
+    script["agent.list"] = () => updated;
+    boardRead.resolve(boardReply);
+    await passesSettled(sync, "dev-1");
+    expect(calls("agent.list")).toHaveLength(2);
+    expect((await roster()).agents[2]).toMatchObject({ id: extra.id, working: true });
+  });
+
+  it("keeps a newer complete roster repaired by a thread-only push", async () => {
+    await vi.waitFor(() => expect(calls("agent.list")).toHaveLength(1));
+    script["agent.list"] = () => ({ ...expectedDeviceProjectRoster, agents: [
+      { ...worker, working: false }, { ...pin, working: true },
+    ] });
+    const inbox = registeredWatchers.find((watcher) => watcher.id === "s-inbox");
+    await inbox.onChanges([{ entity_id: owner, thread: [
+      { agent_id: worker.id, conversation_id: worker.conversation_id, last_sequence: 0 },
+    ] }]);
+    expect((await roster()).agents[0].working).toBe(false);
+    boardRead.resolve(boardReply);
+    await passesSettled(sync, "dev-1");
+    expect((await roster()).agents.map((agent) => agent.working)).toEqual([false, true]);
+  });
+
+  it("keeps a newer pushed observation while the board is outstanding", async () => {
+    await vi.waitFor(() => expect(calls("agent.list")).toHaveLength(1));
+    const { enrichDeviceRuntimeState } = await import("../src/core/scopedDeviceRuntime.js");
+    await enrichDeviceRuntimeState("dev-1", owner, { agents: [{ ...worker, working: false }] },
+      () => true, { pushed: true });
+    boardRead.resolve(boardReply);
+    await passesSettled(sync, "dev-1");
+    expect((await roster()).agents[0].working).toBe(false);
+  });
+});
+
 it("hydrates scoped inbox dates for a watched idle project worker missing from the board", async () => {
   vi.stubGlobal("navigator", { locks: { request: vi.fn((_name, grant) => Promise.resolve(grant())) } });
   deviceScopedSupported = true; projectWorkersSupported = true; inboxDatesSupported = true;

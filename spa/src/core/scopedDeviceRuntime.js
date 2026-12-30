@@ -97,13 +97,13 @@ function runtimeFeed(held, entityId, incoming, coverage) {
 
 const isProjectOwner = (row, roster) => row?.kind === "project" || Boolean(roster);
 
-export function enrichDeviceRuntimeState(deviceId, entityId, incoming, active, { pushed = false, fence, complete = false } = {}) {
+export function enrichDeviceRuntimeState(deviceId, entityId, incoming, active, { pushed = false, fence, complete = false, markPush = pushed } = {}) {
   const rowAddress = address(deviceId, "row", entityId);
   return mergeCachedRecordsTogether([rowAddress, address(deviceId, "feed"),
     address(deviceId, "project-agents", entityId)], ([row, feed, roster]) => {
-    if (!active() || fence !== undefined && pushedSince(rowAddress, fence)) return null;
-    if (pushed) notePush(rowAddress);
     const current = row?.value, projectRoster = roster?.value;
+    if (!active(projectRoster) || fence !== undefined && pushedSince(rowAddress, fence)) return null;
+    if (markPush) notePush(rowAddress);
     // The wire calls project state pushes "branch" and carries only the pin.
     const coverage = { completeDigests: complete, completeRoster: complete && !(pushed && isProjectOwner(current, projectRoster)) };
     return [runtimeRow(current, incoming, coverage), runtimeFeed(feed?.value, entityId, incoming, coverage),

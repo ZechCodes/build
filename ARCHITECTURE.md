@@ -10570,7 +10570,13 @@ Words written beside a staged secret are never sent without it.
   Wire 3.33 and older retain the legacy pass. Runtime observations and policy
   refreshes update only fields excluded from the durable projection.
   `board.list` remains live for pending lifecycle operations, external
-  worktrees, legacy plans and run bodies. Full reads replace these runtime
+  worktrees, legacy plans and run bodies. After visible recovery, scoped
+  worker reads share two background slots alongside the runtime board.
+  A complete roster only lands after the board succeeds. Membership and
+  thread generations are checked again at publication. A newer push or its
+  completed roster repair wins over the early reply. Newly mounted reads
+  also take priority before pending runtime replies enter the cache.
+  Full reads replace these runtime
   collections; partial board pushes replace only fields they carry. Device
   snapshots preserve them. Runtime run bodies exclude roster, read-state and
   session authority, so they cannot override device-owned inbox facts.

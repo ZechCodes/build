@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
-  "core/cacheSync.js": ["11d6f746", "97eb371a", "c2bda3b4", "22f48971", "e38d536a", "5519d65c", "e94db1a6", "e2602a32"],
+  "core/cacheSync.js": ["87defb37", "bf5ffb02", "13d8adc8", "4b10e34a", "cf4521ab", "b29f0d07", "270515d6", "820cbe19"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.

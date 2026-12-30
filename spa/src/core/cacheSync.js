@@ -91,6 +91,7 @@ import {
   mergeCachedRecordsTogether,
   mergeCachedTogether,
   readCached,
+  readCachedMany,
   recordWriteOf,
   subscribeCache,
   updateCachedFeed,
@@ -681,7 +682,7 @@ async function orderedSync(deviceId, turn, reason) {
 }
 
 async function passLists(context, turn, fence) {
-  const beforeLists = turn.groups ? await heldSyncLists(context) : null;
+  const beforeLists = turn.groups ? await heldSyncLists(context, { discovery: true }) : null;
   return { beforeLists, lists: readsGroup(turn, "lists") ? await readLists(context, fence) : beforeLists };
 }
 
@@ -782,10 +783,14 @@ function syncDiscovery(before, after) {
 
 /** Scoped repairs reuse authoritative ownership records; they never turn a
  * missing cached list into an authoritative empty remote response. */
-async function heldSyncLists(context) {
-  const [feed, projects, workspaces] = await Promise.all(["feed", "projects", "workspaces"].map((kind) => heldValue(context, "", kind)));
+async function heldSyncLists(context, { discovery = false } = {}) {
+  const [feed, projects, workspaces] = (await readCachedMany(["feed", "projects", "workspaces"]
+    .map((kind) => addressOf(context, "", kind)))).map((record) => record?.value);
   if (!feed || !projects) return null;
-  return { view: { ...feed, projects: await projectsWithAgentRosters(context.deviceId, projects), workspaces: workspaces || [] },
+  // Only the pre-pass snapshot needs its own roster projection. The planner
+  // hydrates the current view once, after all runtime observations land.
+  const rows = discovery ? await projectsWithAgentRosters(context.deviceId, projects) : projects;
+  return { view: { ...feed, projects: rows, workspaces: workspaces || [] },
     sourceTerminalReads: await projectTerminalReads(context) };
 }
 
@@ -826,28 +831,31 @@ async function readLists(context, fence) {
 // device recovery owns items, directories, rosters and pooled session facts.
 async function readDeviceRuntimeBoard(context, priority = "foreground") {
   const fence = pushFence();
+  const board = readRuntimeBoard(context, priority, fence);
   await Promise.all([
-    readRuntimeBoard(context, priority, fence),
+    board,
+    priority === "foreground" && recoverScopedWorkers(context, board),
     readSyncEnvironments(context, { ask, priority, landList: (_kind, rows, _before, admission) => writeEnvironmentList(context, rows, admission) }),
   ]);
 }
 
 async function readRuntimeBoard(context, priority, fence) {
   const board = await ask(context, "board.list", {}, priority, addressOf(context, "", "feed"));
+  // A new task, dashboard or chat may have opened during the request.
+  if (context.syncTurn) await visibleReadsSettled(context.adapter);
   if (!board || !context.active()) return;
   await writeUsageLimits(context.deviceId, board.usage_limits);
   await enrichDeviceRuntimeBoard(context.deviceId, { pending: [], external_worktrees: [], plans: [], runs: [], ...board },
     () => context.active() && deviceScopedSyncOwns(context.deviceId), { fence });
-  // A normal entity invalidation refreshes only that owner's complete roster.
-  // Recovery also verifies workers whose start or stop arrived while offline.
-  if (priority === "foreground") await refreshProjectAgents(context, null);
+  return true;
 }
 
 // No environment journal projection exists yet. Both sync paths share this
 // independent admission order rather than session-list semantics.
 const environmentListActive = (context) => context.active() && bridgeCapabilities(context.deviceId).environments?.list === true;
 
-function writeEnvironmentList(context, rows, admission) {
+async function writeEnvironmentList(context, rows, admission) {
+  if (context.syncTurn) await visibleReadsSettled(context.adapter);
   return writeCachedEnvironments(context.deviceId, rows, admission, () => environmentListActive(context));
 }
 
@@ -859,21 +867,60 @@ async function landOwnershipList(context, kind, rows, before, fence) {
   await writeSessionList(reading, kind, incoming, before);
 }
 
-/** A scoped project row only observes its pin. Confirm each project's worker
- * activity through the complete roster, keeping membership in the journal. */
-async function refreshScopedProjectRuntime(context, entityId) {
-  if (!entityId) return;
-  const address = projectAgentsAddress(context.deviceId, entityId);
-  const held = await heldValue(context, entityId, address.kind);
-  if (!held?.agents?.some((agent) => agent.id !== held.pinned_agent_id)) return;
-  const active = () => context.active() && deviceScopedSyncOwns(context.deviceId)
-    && bridgeCapabilities(context.deviceId).agents?.projectWorkers;
-  if (!active()) return;
-  const fence = pushFence();
+const scopedWorkersActive = (context) => context.active() && deviceScopedSyncOwns(context.deviceId)
+  && bridgeCapabilities(context.deviceId).agents?.projectWorkers;
+
+async function scopedWorkerRosters(context, projects) {
+  const owners = projects || await heldValue(context, "", "projects") || [];
+  const ids = owners.map((project) => project.entity_id || project.run_id).filter(Boolean);
+  const records = await readCachedMany(ids.map((id) => projectAgentsAddress(context.deviceId, id)));
+  const rosters = new Map();
+  records.forEach((record, index) => {
+    const held = record?.value;
+    if (held?.agents?.some((agent) => agent.id !== held.pinned_agent_id)) rosters.set(ids[index], held);
+  });
+  return rosters;
+}
+
+function requestScopedRoster(context, entityId, held) {
   const params = projectAgentListParams(entityId, bridgeCapabilities(context.deviceId));
-  const roster = await ask(context, "agent.list", params, "background", address);
+  return { held, params, fence: pushFence(),
+    reply: ask(context, "agent.list", params, "background", projectAgentsAddress(context.deviceId, entityId)) };
+}
+
+// A complete reply treats absent workers as stopped. It must describe the
+// same membership and thread generations, including at transaction time.
+const rosterIdentity = (held) => JSON.stringify([held?.pinned_agent_id,
+  held?.agents?.map((agent) => [agent.id, agent.thread_id, agent.thread_generation_revision])]);
+
+async function refreshScopedProjectRuntime(context, entityId, held, { early, repair = false } = {}) {
+  if (!scopedWorkersActive(context)) return;
+  const identity = rosterIdentity(held);
+  const request = early && rosterIdentity(early.held) === identity ? early : requestScopedRoster(context, entityId, held);
+  const roster = await request.reply;
+  if (context.syncTurn) await visibleReadsSettled(context.adapter);
   if (!validProjectRoster(roster, entityId)) return;
-  await enrichDeviceRuntimeState(context.deviceId, entityId, projectRosterObservation(roster, params), active, { fence, complete: true });
+  await enrichDeviceRuntimeState(context.deviceId, entityId, projectRosterObservation(roster, request.params),
+    (now) => scopedWorkersActive(context) && rosterIdentity(now) === identity,
+    { fence: request.fence, complete: true, markPush: repair });
+}
+
+// The board only sees a project's pin. Use the two shared background slots
+// while it loads, but publish complete digests after it. Recheck ownership
+// then so removed projects disappear and newly discovered workers are read.
+async function recoverScopedWorkers(context, board) {
+  if (!scopedWorkersActive(context)) return;
+  let open = true;
+  const reading = { ...context, active: () => open && scopedWorkersActive(context) };
+  try {
+    const candidates = await scopedWorkerRosters(reading);
+    const early = new Map([...candidates].map(([id, held]) => [id, requestScopedRoster(reading, id, held)]));
+    if (!await board || !reading.active()) return;
+    const current = await scopedWorkerRosters(reading);
+    await Promise.all([...current].map(([id, held]) => refreshScopedProjectRuntime(reading, id, held, { early: early.get(id) })));
+  } finally {
+    open = false;
+  }
 }
 
 /** Complete rosters have their own cache; board summaries remain pinned-only. */
@@ -883,7 +930,10 @@ async function refreshProjectAgents(context, projects, entityId = null, afterWri
   const owners = projects || await heldValue(context, "", "projects") || [];
   const targeted = owners.filter((project) => !entityId || (project.entity_id || project.run_id) === entityId);
   if (deviceScopedSyncOwns(context.deviceId)) {
-    await Promise.all(targeted.map((project) => refreshScopedProjectRuntime(context, project.entity_id || project.run_id)));
+    const rosters = await scopedWorkerRosters(context, targeted);
+    // Thread-only pushes have no state body to fence older in-flight reads.
+    // Mark their complete repair when it lands, including the pin it observes.
+    await Promise.all([...rosters].map(([id, held]) => refreshScopedProjectRuntime(context, id, held, { repair: true })));
     return;
   }
   const owner = context;

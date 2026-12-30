@@ -53,7 +53,9 @@ export function subtaskProgress(task, activeAsks) {
 
 export const parentIdOf = (task) => task?.links?.parent_task_id || null;
 
+export const byTaskNumber = (left, right) => (left.number ?? 0) - (right.number ?? 0);
+
 /** A parent's direct children, by number. */
 export const childrenOf = (tasks, parentId) =>
   (tasks || []).filter((task) => parentIdOf(task) === parentId)
-    .sort((left, right) => (left.number ?? 0) - (right.number ?? 0));
+    .sort(byTaskNumber);

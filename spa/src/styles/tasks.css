@@ -336,6 +336,10 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
   display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:4px 8px;
   padding:7px 0; border-bottom:1px solid var(--line2); font-size:13px;
 }
+.task-subtasks .task-subtask-row { display:block; padding:0; }
+.task-subtasks .task-subtask-actions { display:none; }
+.task-subtasks .task-subtask-link { align-items:center; padding:7px 0; }
+.task-subtasks .task-status { flex:none; margin-left:auto; cursor:inherit; }
 .task-subtask-row:last-child { border-bottom:0; }
 .task-subtask-row [data-subtask-rollup-unread], .task-subtask-row [data-subtask-own-unread] { flex:none; align-self:center; }
 .task-subtask-row .task-status { justify-self:end; }

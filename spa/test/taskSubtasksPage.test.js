@@ -24,6 +24,7 @@ vi.mock("../src/core/deviceContexts.js", async (original) => ({
 }));
 
 import { columns, task as wireTask } from "./trackerWireFixture.js";
+import { alertOf } from "./alertsFixture.js";
 import { called, painted } from "./waits.js";
 
 const task = (over = {}) => wireTask({ project_id: "proj-1", ...over });
@@ -174,6 +175,105 @@ describe("a cold paint", () => {
     expect(dialog().querySelector("[data-subtask-add]")).not.toBeNull();
   });
 
+});
+
+describe("alerts in the folded strip", () => {
+  const rows = () => [...host.querySelectorAll("[data-subtask-row]")];
+  const foldedIds = () => rows().map(row => row.dataset.subtaskRow);
+  const header = () => host.querySelector("[data-subtasks-unread] attention-pill:not([hidden])");
+  const alertOn = (child, fields = {}) => alertOf({
+    source: { kind: "task", task_id: child.id, number: child.number, comment_id: "comment" },
+    place: { project_id: "proj-1", task_ids: [child.id, parent.id] }, title: child.title, ...fields,
+  });
+  let writeAlerts;
+  beforeEach(async () => {
+    const alerts = await import("../src/core/alertCache.js");
+    await alerts.rememberAlertSupport("dev-1", { alerts: { v1: true } });
+    writeAlerts = (...changes) => alerts.writeAlerts("dev-1", changes);
+  });
+
+  it("lists every alerting task once in number order, with the sheet's cached titles and columns", async () => {
+    const renamed = { ...childOpen, title: "Choose a build", status: "in_review" };
+    await seed({ scopedChildren: [labelledOnly, childLater, renamed, childDone] });
+    await writeAlerts(alertOn(labelledOnly), alertOn(childLater, { kind: "update" }),
+      alertOn(childDone), alertOn(childOpen), alertOn(childOpen), alertOn(parent));
+    await mount({ open: false });
+    expect(foldedIds()).toEqual(["c-2", "c-3", "c-4", "c-6"]);
+    expect(header().title).toContain("4 questions");
+    const row = rows()[1];
+    expect(row.querySelector("a").getAttribute("href")).toContain("/tasks/c-3");
+    expect(row.querySelector(".task-subtask-title").textContent).toBe(renamed.title);
+    expect(row.querySelector(".task-status").textContent).toBe("In review");
+    expect(row.querySelector(".alert-ask").title).toBe("2 questions");
+    expect(rows()[2].querySelector(".alert-update")).not.toBeNull();
+    expect(host.querySelector("[data-subtask-place], [data-draws-alert]")).toBeNull();
+    expect(call).not.toHaveBeenCalled();
+    showAll().click();
+    expect(foldedIds()).toEqual([]);
+    expect(ids()).toEqual(["c-3", "c-6"]);
+    dialog().querySelector("[data-subtasks-close]").click();
+    await vi.waitFor(() => expect(foldedIds()).toEqual(["c-2", "c-3", "c-4", "c-6"]));
+  });
+
+  it("tracks the header through arrivals, answers, snoozes and dismissals without remounting", async () => {
+    await seed({ scopedChildren: null });
+    const ask = alertOn(childOpen);
+    const update = alertOn(childLater, { kind: "update" });
+    await writeAlerts(alertOn(labelledOnly, { holder: { kind: "agent", agent_id: "a" } }),
+      alertOn(childDone, { snooze: { until: null } }));
+    await mount({ open: false });
+    expect(foldedIds()).toEqual([]);
+    expect(header()).toBeNull();
+    await writeAlerts(ask, update);
+    await vi.waitFor(() => expect(foldedIds()).toEqual(["c-3", "c-4"]));
+    expect(header().textContent).toBe("?");
+    await writeAlerts({ ...ask, state: "answered", revision: ask.revision + 10 });
+    await vi.waitFor(() => expect(foldedIds()).toEqual(["c-4"]));
+    expect(header().textContent).toBe("!");
+    await writeAlerts({ ...update, snooze: { until: null }, revision: update.revision + 11 });
+    await vi.waitFor(() => expect(header()).toBeNull());
+    expect(foldedIds()).toEqual([]);
+    await writeAlerts({ ...update, revision: update.revision + 12 });
+    await vi.waitFor(() => expect(foldedIds()).toEqual(["c-4"]));
+    await writeAlerts({ ...update, state: "cleared", revision: update.revision + 13 });
+    await vi.waitFor(() => expect(header()).toBeNull());
+    expect(foldedIds()).toEqual([]);
+  });
+
+  it("shows only passed-up alerts from muted tasks and respects a task snooze", async () => {
+    await seed();
+    const muted = { ...childOpen, level: "muted" };
+    const writeList = (child) => cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([parent, child], columns()));
+    await writeList(muted);
+    const ask = alertOn(muted);
+    await writeAlerts(ask);
+    await mount({ open: false });
+    expect(header()).toBeNull();
+    expect(foldedIds()).toEqual([]);
+    await writeAlerts({ ...ask, surfaced: [{ agent_id: "a" }], revision: ask.revision + 1 });
+    await vi.waitFor(() => expect(foldedIds()).toEqual([muted.id]));
+    expect(header().textContent).toBe("?");
+    await writeList({ ...muted, snooze: { until: null } });
+    await vi.waitFor(() => expect(header()).toBeNull());
+    expect(foldedIds()).toEqual([]);
+  });
+
+  it("links a nested source even when the alert reaches the cache before its task", async () => {
+    await seed();
+    const nested = task({ id: "nested", number: 42, title: "Check the result" });
+    await writeAlerts(alertOn(nested, { place: { project_id: "proj-1", task_ids: [nested.id, childOpen.id, parent.id] } }));
+    await mount({ open: false });
+    expect(foldedIds()).toEqual([nested.id]);
+    expect(rows()[0].textContent).toContain(nested.title);
+    expect(rows()[0].querySelector("a").getAttribute("href")).toContain("/tasks/nested");
+    expect(rows()[0].querySelector(".alert-ask")).not.toBeNull();
+    const link = rows()[0].querySelector("a");
+    await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([parent, childOpen, { ...nested, status: "ready", links: { parent_task_id: childOpen.id } }], columns(), 200));
+    await vi.waitFor(() => expect(rows()[0].querySelector(".task-status")?.textContent).toBe("Ready"));
+    expect(rows()[0].querySelector("a")).toBe(link);
+  });
 });
 
 describe("an older bridge", () => {

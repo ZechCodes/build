@@ -10223,11 +10223,14 @@ Words written beside a staged secret are never sent without it.
   requested value when newer task fields already landed. If a later press is
   pending, the earlier success only updates its rollback baseline. A refusal
   restores the baseline on replicas still stamped with the refused owner.
-- **Sub-task asks** (#1229, #829). On devices with
+- **Sub-task asks** (#1229, #829, #840). On devices with
   [alerts](#alerts-and-levels-in-the-app), the parent's panel shows the
-  questions and updates. The Sub-tasks strip keeps the bubble without
-  repeating the text. Show all keeps the child rows and their alert details
-  (`taskSubtaskAlerts.js`). In task chat the expanded Sub-tasks list shows
+  questions and updates. The folded Sub-tasks strip lists each source task
+  counted by its bubble once, in task number order (`taskSubtaskAlerts.js`).
+  It uses the sheet's rows without actions or alert text. Until a task is
+  cached, its alert supplies the number and title. Show all replaces these
+  links with the full sheet and its alert details. Closing the sheet restores
+  the current alerting rows. In task chat the expanded Sub-tasks list shows
   each child's bubble, including alerts below that child. The collapsed
   control shows only the number of children.
   A sub-task's inbox row reads "#parent › #child"

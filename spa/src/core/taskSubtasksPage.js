@@ -3,7 +3,7 @@
 
 import { keepsAlerts, loadAlerts, onAlertsChanged } from "./alertStore.js";
 import { countAlerts, hasAlerts } from "./attentionBubble.js";
-import { alertsBeneath, subtaskAlertRows } from "./taskSubtaskAlerts.js";
+import { alertingSubtasks, alertsBeneath, subtaskAlertRows } from "./taskSubtaskAlerts.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { patchInnerHtml } from "./domPatch.js";
 import { messageOf } from "./text.js";
@@ -20,7 +20,7 @@ import { countsInTotals, taskUnreadCount, unreadBubbleHtml } from "./taskUnread.
 import { createTrackerTaskDetailsFeed } from "./trackerTaskDetailsFeed.js";
 import { askKey, subtaskAskRowHtml } from "./taskSubtaskAskRender.js";
 import { isFinished } from "./trackerModel.js";
-import { isDoneSubtask, subtaskFilter, subtaskHref, subtaskLists, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
+import { isDoneSubtask, subtaskFilter, subtaskHref, subtaskLists, subtaskRowHtml, subtaskStripHtml } from "./taskSubtaskSectionRender.js";
 import { openSubtaskAsksSheet, openSubtaskSheet } from "./taskSubtaskSheet.js";
 
 const PLACE_FAILURES = Object.freeze({
@@ -127,8 +127,10 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     reviewsHtml: "", readOnly: false, draft: "", message: "",
   };
   let releaseScope = null;
+  let followingLists = false;
   let sheet = null;
   const drawStrip = mountStrip(host, place, open, asksOnly, taskId);
+  const folded = host.querySelector("[data-subtask-strip-alerts]");
   const asks = createTaskSubtaskAsks({ ...place, taskId, callRpc: call, onChange: paint });
   const details = asksOnly ? null : createTrackerTaskDetailsFeed({ ...place, onChange: paint });
   let branches = new Map();
@@ -138,16 +140,27 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
   const children = () => childrenOf(state.scoped?.tasks || state.whole?.tasks || [], taskId);
   const countsRows = () => Boolean(state.scoped || (state.whole && state.support.listSubtasks !== true));
 
+  function paintFolded(beneath, unreadByChild) {
+    const rows = sheet ? [] : alertingSubtasks(beneath, state);
+    patchList(folded, rows, {
+      keyOf: ({ task }) => task.id,
+      render: ({ task, alerts }) => subtaskRowHtml(task, {
+        place, columns: columns(), list: "folded", alerts, unread: unreadByChild?.get(task.id),
+      }),
+    });
+    folded.hidden = !rows.length;
+  }
+
   function paint() {
     if (state.disposed) return;
     host.hidden = state.support.subtasks !== true;
     if (host.hidden) return;
     const beneath = alertsBeneath(deviceId, taskId);
-    // The panel shows the alerts' words. Only legacy asks need rows here.
     const rows = asks.read();
     const alerts = countAlerts(beneath);
     if (asksOnly) {
       drawStrip(NO_PROGRESS, rows, 0, alerts);
+      paintFolded(beneath);
       sheet?.sync({ asks: rows });
       return;
     }
@@ -156,13 +169,14 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     snoozes.follow([...branches.values()].flat());
     const unread = readSubtaskUnread(branches, details.read());
     drawStrip(progress.total ? progress : listProgress(lists), rows, unread.total, alerts);
+    paintFolded(beneath, unread.unreadByChild);
     sheet?.sync({ ...state, columns: columns(), lists, ...unread,
       asks: keepsAlerts(deviceId) ? subtaskAlertRows(deviceId, beneath) : rows });
   }
 
   function open(opener) {
     if (state.disposed || sheet || host.hidden || opener.hidden) return;
-    const onClose = () => { sheet = null; };
+    const onClose = () => { sheet = null; paint(); };
     sheet = asksOnly ? openSubtaskAsksSheet({ place, opener, onClose }) : openSubtaskSheet({
       place, opener, onClose, draft: state.draft,
       onPlace: (childId, action) => void placeChild(childId, action),
@@ -173,6 +187,9 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
   }
 
   function syncScope() {
+    if (state.disposed) return;
+    // Review pages need cached titles and columns only once a child alerts.
+    if (asksOnly && !followingLists && alertsBeneath(deviceId, taskId).length) void followLists().then(paint);
     const wantsList = !asksOnly && state.support.listSubtasks === true;
     if (wantsList && !releaseScope) {
       releaseScope = registerScopedSync({ deviceId, projectId,
@@ -199,6 +216,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     if (state.disposed) return;
     state.scoped = listedTasks(scoped);
     state.whole = listedTasks(whole);
+    if (asksOnly) return;
     const catalogue = state.whole?.tasks || [];
     const family = state.scoped
       ? [...catalogue.filter((task) => parentIdOf(task) !== taskId), ...children()]
@@ -212,7 +230,12 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     subscribeCache(subtaskSupportAddress(deviceId), reread(readSupport)),
     onAlertsChanged((changed) => { if (changed === deviceId) { syncScope(); paint(); } }),
   ];
-  if (!asksOnly) watchers.push(subscribeCache(scopedAddress, reread(readLists)), subscribeCache(wholeAddress, reread(readLists)));
+
+  function followLists() {
+    followingLists = true;
+    watchers.push(subscribeCache(scopedAddress, reread(readLists)), subscribeCache(wholeAddress, reread(readLists)));
+    return readLists();
+  }
 
   async function placeChild(childId, action) {
     state.pending.add(childId);
@@ -245,7 +268,7 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     }
   }
 
-  const reads = [loadAlerts([deviceId]).then(syncScope), readSupport(), ...(asksOnly ? [] : [readLists()])];
+  const reads = [loadAlerts([deviceId]).then(syncScope), readSupport(), ...(asksOnly ? [] : [followLists()])];
   const ready = Promise.all(reads).then(paint);
 
   return {

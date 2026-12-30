@@ -32,7 +32,7 @@ function wrapTab(dialog, event) {
 }
 
 export function openModal({
-  dialogHtml, scrimId = "", onClose = null, canDismiss = () => true,
+  dialogHtml, scrimId = "", onClose = null, canDismiss = () => true, dismissOnBackdrop = true,
   host = document.body, initialFocus = "button", trap = false, restoreFocus = null, isCovered = () => false,
 }) {
   const scrim = newScrim(host, scrimId, dialogHtml);
@@ -63,14 +63,16 @@ export function openModal({
   const onKeydown = (event) => {
     if (document.querySelector("dialog:modal") || isCovered()) return;
     if ([...openScrims].findLast((open) => open.isConnected) !== scrim) return;
-    if (trap && event.key === "Tab") wrapTab(dialog, event);
+    const deviceMenu = document.querySelector("#connection-status.is-open");
+    if (trap && event.key === "Tab") wrapTab(deviceMenu || dialog, event);
     if (event.key !== "Escape") return;
+    if (deviceMenu) return; // The frontmost menu handles Escape.
     event.stopPropagation();
     if (canDismiss()) close();
   };
   document.addEventListener("keydown", onKeydown, { capture: true });
   scrim.onclick = (event) => {
-    if (event.target === scrim && canDismiss()) close();
+    if (event.target === scrim && dismissOnBackdrop && canDismiss()) close();
   };
 
   onScreen.then(() => {

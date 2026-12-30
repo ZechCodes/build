@@ -49,6 +49,7 @@ import { restoreWriteOperations } from "../core/writeOperationRuntime.js";
 import { deviceTransportFor, usesHttp } from "../core/httpConnections.js";
 import { transportReasonText } from "../core/deviceTransportSelection.js";
 import { mountHttpTransportControls } from "../core/httpTransportControls.js";
+import { modalDialogHtml, openModal } from "../core/modal.js";
 
 /** Whether the cache's two readers are up. They are started once, before any
  *  session answers, and stood down when a gate screen takes the page (which is
@@ -564,13 +565,26 @@ function retryOneDevice(deviceId) {
   connectDevice(deviceId, { reason: "gate" }).catch(() => paintWaiting(App.devices));
 }
 
-function openWaitingTransport(deviceId) {
-  const dialog = document.querySelector("#wait-transport");
-  if (!dialog || dialog.open) return;
-  const dispose = mountHttpTransportControls(dialog.querySelector("section"), deviceId);
-  dialog.addEventListener("close", dispose, { once: true });
-  App.viewDispose = dispose;
-  dialog.showModal();
+function openWaitingTransport(trigger) {
+  if ($("#wait-transport")) return;
+  const modal = openModal({
+    scrimId: "wait-transport", trap: true, initialFocus: "h3", restoreFocus: () => trigger,
+    dialogHtml: modalDialogHtml(`<section></section>
+      <div class="row"><button type="button" class="btn" data-close-transport>Close</button></div>`,
+      { labelledBy: "wait-transport-title" }),
+    onClose() {
+      dispose();
+      if (App.viewDispose === teardown) App.viewDispose = null;
+    },
+  });
+  const controls = modal.body.querySelector("section");
+  const dispose = mountHttpTransportControls(controls, trigger.dataset.transportDevice);
+  const heading = controls.querySelector("h3");
+  heading.id = "wait-transport-title";
+  heading.tabIndex = -1;
+  const teardown = () => { modal.setVisible(false); void modal.close(); };
+  modal.body.querySelector("[data-close-transport]").onclick = modal.close;
+  App.viewDispose = teardown;
 }
 
 /** Why the page is waiting, one sentence per situation. A machine the account
@@ -640,14 +654,12 @@ function paintWaitingScreen(devices) {
         <button class="btn" id="retrybtn">Retry now</button>
         <button class="btn" id="addmore">Add another device…</button></div>
       <div class="adderr" id="oerr"></div>
-      <dialog id="wait-transport" aria-label="Connection transport"><section></section>
-        <form method="dialog"><button class="btn">Close</button></form></dialog>
     </div>`;
   paintWaiting(devices);
   $("#waitlist").onclick = (event) => {
     const asked = event.target.closest("[data-retry-device], [data-transport-device]");
     if (asked?.dataset.retryDevice) retryOneDevice(asked.dataset.retryDevice);
-    if (asked?.dataset.transportDevice) openWaitingTransport(asked.dataset.transportDevice);
+    if (asked?.dataset.transportDevice) openWaitingTransport(asked);
   };
   // A machine this client has stopped dialling — its key was not the key this
   // account pinned — is the one thing on this screen that waiting will not fix,

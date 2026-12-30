@@ -9234,8 +9234,12 @@ Phones through 520 px have one `#phone-bottom-bar` outside `#shell` (#2148).
 `core/phoneBottomBar.js` moves the existing console region and status tools at
 the phone breakpoint. The page, Inbox, agent chat, task discussion and
 settings keep those same elements as the reader moves between them. Device
-status stays at the right edge with its menu above the current surface. The
-bar's 44 px controls and bottom safe area take space in the layout. Where only
+status stays at the right edge with its menu above the current surface.
+Add folder and waiting-screen Transport use the app's focus trap while
+keeping device status and live voice controls reachable by pointer. Notices
+stack below open menus.
+
+The bar's 44 px controls and bottom safe area take space in the layout. Where only
 the visual viewport resizes, the footer also reserves the keyboard inset so
 the reading pane and composer fit above it. The phone chat lets the composer
 clearance scroll with the transcript. On a short scrollport the speaker line
@@ -9246,7 +9250,9 @@ records. `core/phoneConsoleMenu.js` compares the console head's intrinsic width
 with the actual space left by voice and device status. The overflow menu shows
 the selected terminal and calls the same open, close, create and size actions
 as the inline controls. A half-height console takes space above the bar. A
-full-height console overlays the reading pane. Neither requires navigation.
+full-height console covers the chat and Inbox. Shrinking or closing it
+reveals the same conversation and its draft. The terminal keeps keyboard
+focus across the breakpoint even when the browser lacks `moveBefore`.
 
 On phones, `mountVoiceControls` places Start in the bar and gives a running
 session its shared wave, microphone and Stop controls. The wave opens one panel
@@ -9254,6 +9260,10 @@ with the input mode, hold controls, the offer to answer what voice heard and a
 link to Voice settings. Voice approvals open over the conversation.
 Both presentations bind to the one voice controller. Of the bar's controls,
 only device status renders from the connection state machine.
+Mute takes effect during startup before microphone capture can begin.
+Mute and Stop stay available over app confirmations on either layout.
+Push to talk shows a plain microphone while waiting for a hold, and a
+shortcut hold ends when the viewport crosses the phone breakpoint.
 
 ### Project workspace surfaces
 

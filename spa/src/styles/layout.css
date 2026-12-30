@@ -199,6 +199,7 @@ body[data-phone-panel] :is(#inbox-header, #conversation-host) .layout-menu-butto
 #view:has(#console-region[data-size="half"]) #status-tools {
   bottom:calc(var(--console-half) - var(--console-bar)); }
 #view:has(#console-region[data-size="full"]) #status-tools { top:var(--toolbar-h); bottom:auto; }
+body:has(:is(#scrim.show, .modal-scrim:not([hidden]), .tb-picker[aria-modal="true"])) #view > #status-tools { z-index:160; }
 #view:has(#voice-desktop:not([hidden])) #status-tools { width:calc(var(--status-room) - 16px); }
 #view .console-head { padding-right:calc(var(--status-room) + 8px); }
 /* On a short bar the source picker narrows to its icon before the tabs lose

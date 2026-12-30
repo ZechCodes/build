@@ -55,7 +55,7 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 
 #phone-bottom-bar #console-region {
   flex:1 1 auto; min-width:0; position:static; height:var(--phone-controls-height);
-  margin:0; overflow:clip; border-radius:0; box-shadow:none; transition:none;
+  z-index:auto; margin:0; overflow:clip; border-radius:0; box-shadow:none; transition:none;
 }
 #phone-bottom-bar .console { display:block; }
 #phone-bottom-bar .console-head {
@@ -100,7 +100,7 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
   background:var(--panel); border-top:1px solid var(--line); box-shadow:0 -8px 24px var(--shadow-soft);
 }
 #phone-bottom-bar #console-region[data-size="half"] .console-body { height:var(--phone-half-console); }
-#phone-bottom-bar #console-region[data-size="full"] .console-body { top:max(var(--toolbar-h), env(safe-area-inset-top, 0px)); }
+#phone-bottom-bar #console-region[data-size="full"] .console-body { top:0; padding-top:env(safe-area-inset-top, 0px); }
 #phone-bottom-bar #console-region[data-size="collapsed"] .console-body { display:none; }
 body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not([hidden])) > #shell {
   margin-bottom:var(--phone-half-console);

@@ -4,7 +4,6 @@
 #voice-desktop { container:voice-bar / inline-size; flex:1 1 0; min-width:0; display:flex; justify-content:flex-end; }
 :is(#voice-desktop, #voice-mobile)[hidden],
 .voice-active[hidden], .voice-tray[hidden], .voice-ignored[hidden], :is(.voice-iconbtn, .voice-talk)[hidden] { display:none; }
-:is(#voice-desktop, #voice-mobile)[inert] { visibility:hidden; }
 #voice-desktop :is(.voice-controls, .voice-active, .voice-ignored) { min-width:0; }
 #voice-desktop .voice-iconbtn { height:var(--console-bar); }
 #voice-desktop .voice-answer { min-height:var(--console-bar); padding:0; }

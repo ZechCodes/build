@@ -68,6 +68,7 @@ function talkCue(state) {
 }
 
 const running = (state) => state.connection === "live" || state.connection === "opening";
+const micMuted = (state) => state.muted || state.mode === "open" && state.mic === "muted";
 const level = (value) => Math.max(0, Math.min(1, Number(value) || 0));
 const barShape = [0.45, 0.8, 0.63, 1, 0.87, 0.54, 0.71, 0.36];
 
@@ -76,22 +77,24 @@ function accessibleLabel(button, label) {
   if (button.title !== label) button.title = label;
 }
 
-function paintButtons(controls, state, phone) {
-  const { start, error, mute, press, hold, settings } = controls;
+function paintButtons(controls, state, phone, blocked) {
+  const { start, error, mute, press, hold, settings, answer } = controls;
   const active = running(state);
   start.hidden = active || state.connection === "failed";
-  start.disabled = state.canStart === false;
-  accessibleLabel(start, start.disabled ? "Voice provider unavailable" : "Start voice");
+  start.disabled = blocked || state.canStart === false;
+  accessibleLabel(start, state.canStart === false ? "Voice provider unavailable" : "Start voice");
   error.hidden = state.connection !== "failed";
-  mute.hidden = !phone && state.mode === "ptt";
-  if (press) press.hidden = state.mode !== "ptt";
-  const muted = state.muted || state.mode === "open" && state.mic === "muted";
+  error.disabled = blocked;
+  mute.hidden = !phone && state.mode === "ptt" && !blocked;
+  if (press) press.hidden = state.mode !== "ptt" || blocked;
+  const muted = micMuted(state);
   mute.setAttribute("aria-pressed", String(muted));
   accessibleLabel(mute, muted ? "Unmute microphone" : "Mute microphone");
   hold.setAttribute("aria-pressed", String(state.hold));
   hold.title = holdHelp;
-  mute.disabled = hold.disabled = state.connection === "opening";
-  if (settings) settings.disabled = mute.disabled;
+  hold.disabled = blocked || state.connection === "opening";
+  if (settings) settings.disabled = hold.disabled;
+  answer.disabled = blocked;
 }
 
 /** Where the focus goes when its control goes away. After Answer that is never
@@ -118,7 +121,8 @@ function statusLabel(state) {
   if (state.connection === "opening" || state.opening) return "starting";
   if (state.hold) return "held";
   if (state.playback === "playing") return "speaking";
-  return state.mic === "muted" ? "muted" : "listening";
+  if (micMuted(state)) return "muted";
+  return state.mode === "ptt" && !state.pressed ? "waiting to talk" : "listening";
 }
 
 function paintDetails(controls, state, blocked) {
@@ -127,8 +131,6 @@ function paintDetails(controls, state, blocked) {
   controls.more.toggleAttribute("data-ignored", Boolean(state.ignored));
   accessibleLabel(controls.more, `Voice ${status}. Open voice controls${state.ignored ? ". Review what voice heard" : ""}`);
   controls.more.disabled = blocked;
-  controls.start.disabled = blocked || state.canStart === false;
-  controls.error.disabled = blocked;
 }
 
 function paintPhoneControls(controls, details, cue, state, blocked) {
@@ -159,10 +161,7 @@ export function mountControlView(host, controller, { phone = false, menu }) {
   }
   click("stop", () => controller.stop({ deliberate: true }));
   click("hold", () => controller.setHold(!controller.state().hold));
-  click("mute", () => {
-    const state = controller.state();
-    controller.setMuted(!(state.muted || state.mode === "open" && state.mic === "muted"));
-  });
+  click("mute", () => controller.setMuted(!micMuted(controller.state())));
   click("answer", () => controller.answerIgnored());
 
   return {
@@ -173,12 +172,12 @@ export function mountControlView(host, controller, { phone = false, menu }) {
       active.hidden = !running(state);
       ignored.hidden = !state.ignored;
       active.dataset.connection = state.connection;
-      paintButtons(controls, state, phone);
+      paintButtons(controls, state, phone, blocked);
       if (details) paintPhoneControls(controls, details, cue, state, blocked);
-      press.disabled = state.muted || state.connection !== "live";
+      press.disabled = blocked || state.muted || state.connection !== "live";
       press.dataset.pressed = String(state.pressed && !state.opening);
       active.dataset.opening = String(Boolean(state.opening));
-      active.dataset.gated = String(state.mic === "muted");
+      active.dataset.gated = String(micMuted(state));
       active.dataset.playing = String(state.playback === "playing" && state.outputLevel > 0);
       active.style.setProperty("--voice-input", level(state.inputLevel));
       for (const [index, bar] of bars.entries()) {

@@ -53,15 +53,13 @@ function mountViews(controller) {
     desktop.dispose();
     desktop = null;
     desktopHost.hidden = true;
-    desktopHost.inert = false;
   }
 
   function paintDesktop(state, shown, blocked) {
     if (!shown || !desktopHost) { removeDesktop(); return; }
     desktop ||= mountControlView(desktopHost, controller, { menu });
     if (desktopHost.hidden) desktopHost.hidden = false;
-    if (desktopHost.inert !== blocked) desktopHost.inert = blocked;
-    desktop.paint(state);
+    desktop.paint(state, blocked);
   }
 
   function paintPhone(state, shown, blocked) {

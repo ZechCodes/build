@@ -109,7 +109,8 @@ it.each([
     await captureLayout(page, `folder-picker-${width}.png`);
     const picker = page.getByRole("dialog", { name: "Choose folder", exact: true });
     expect(await picker.count()).toBe(1);
-    expect(await picker.evaluate(element => element.matches(":modal"))).toBe(true);
+    expect(await picker.getAttribute("aria-modal")).toBe("true");
+    expect(await picker.evaluate(element => element.parentElement.classList.contains("modal-scrim"))).toBe(true);
     expect(await wizardGeometry(page)).toEqual(beforeOpen);
     const bounds = await picker.boundingBox();
     expect(bounds.x).toBeGreaterThanOrEqual(12);
@@ -163,7 +164,7 @@ it.each([
     expect.soft(await list.evaluate(element => element.scrollTop), "folder list scroll offset").toBe(scrollBeforePush);
 
     await press(useApp);
-    expect(await listPath.count()).toBe(0);
+    await listPath.waitFor({ state: "detached" });
     expect.soft(await chooseFolder.evaluate(element => element === document.activeElement), "focus on the chosen folder row").toBe(true);
     expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
     expect(await page.locator("#create-folder-label-0").inputValue()).toBe("Application");

@@ -417,13 +417,10 @@ const isInert = (locator) => locator.evaluate((node) => node.inert);
 const voiceCalls = (page) => page.evaluate(() => window.__voice.calls);
 
 async function expectVoiceWhileMenuIsOpen(at, voice, control) {
-  if (at.host === "#voice-mobile") {
-    await expect.poll(() => voice.locator('[data-voice-action="more"]').isDisabled()).toBe(true);
-    expect(await seenOnTop(control)).toBe(true);
-  } else {
-    expect(await isInert(voice)).toBe(true);
-    await control.waitFor({ state: "hidden" });
-  }
+  const secondary = at.host === "#voice-mobile" ? "more" : "settings";
+  await expect.poll(() => voice.locator(`[data-voice-action="${secondary}"]`).isDisabled()).toBe(true);
+  expect(await seenOnTop(control)).toBe(true);
+  expect(await seenOnTop(voice.locator('[data-voice-action="stop"]'))).toBe(true);
 }
 
 it.each(VOICE_FORMS)("opens the menu beside live voice and gives voice back at $form", async (at) => {

@@ -435,6 +435,33 @@ class ChangingChat(OneComputer):
         self.assertEqual(json.loads(self.entry.read_text())["adapter"], "build")
         self.assertEqual([request["model"] for request in self.chat.asked], ["first", "first", "second", "second"])
 
+    def test_voice_update_and_rollback_restore_the_installed_snapshot(self):
+        initial = self.settings.read_text().replace('adapter = "dory"\n', '').replace('model = "dory"', 'model = "first"')
+        self.set(initial)
+        self.chat.answer = self.native_server
+        self.works("doctor", "desk")
+        self.works("install", "desk")
+        registration = self.entry.read_bytes()
+
+        voice = self.base / "models/english/alternate.safetensors"
+        voice.write_text("synthetic embedding")
+        self.set(initial.replace('voice = "alba"', 'voice = "alternate"'))
+        self.works("doctor", "desk")
+        self.kit("1.1")
+        self.works("update", "desk")
+        self.assertEqual((self.running_version(), self.read_installed()["voice"]), ("1.1", "alternate"))
+        self.assertEqual(self.entry.read_bytes(), registration)
+
+        self.works("back", "desk")
+        self.assertEqual((self.running_version(), self.read_installed()["voice"]), ("1.0", "alba"))
+        self.assertEqual(self.entry.read_bytes(), registration)
+        self.assertIn('voice = "alternate"', self.settings.read_text())
+        self.set(initial)
+        self.works("doctor", "desk")
+        self.works("remove", "desk")
+        self.assertFalse(self.entry.exists())
+        self.assertTrue(self.settings.is_file() and voice.is_file())
+
     def test_rollback_to_old_dory_endpoint_does_not_invent_a_model(self):
         self.works("install", "desk")
         installed = self.folder / "current/settings.json"

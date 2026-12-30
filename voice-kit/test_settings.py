@@ -1,11 +1,12 @@
 """The user's settings file: what it can say, and what is refused with a sentence that helps."""
-import os, sys, tempfile, unittest
+import os, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parent / "service")]
 from installer import settings  # noqa: E402
 from installer.trouble import Trouble  # noqa: E402
+from test_setup_notes import CONFIG, NOTES  # noqa: E402
 
 GOOD = """version = 1
 [stt]
@@ -41,13 +42,30 @@ class TheSettingsFile(unittest.TestCase):
         self.assertIn(why, str(refused.exception))
 
     def test_the_example_in_the_setup_notes_is_right(self):
-        notes = (Path(__file__).parent / "SETUP.md").read_text()
-        example = notes.split("```toml\n")[1].split("```")[0]
-        with mock.patch.dict(os.environ, XDG_RUNTIME_DIR="/run/user/1000"):
-            self.assertEqual(self.read(example).chat, {"socket": "/run/user/1000/local-chat/server.sock"})
-            every_option = example.replace("# [", "[").replace("# name", "name").replace("# port", "port")
-            found = self.read(every_option)
-        self.assertEqual((found.name, found.port), ("Desk voice", 18741))
+        home, runtime = self.file.parent / "home", self.file.parent / "run"
+        subprocess.run(["bash", "-c", CONFIG], check=True, cwd=home.parent,
+                       env={"HOME": str(home), "CHAT_PORT": "21742", "PATH": "/usr/bin:/bin"})
+        config = home / ".config/build-voice/desk.toml"
+        qwen = settings.read(config, "desk")
+        self.assertEqual((qwen.model, qwen.chat, qwen.default_service_adapter),
+                         ("qwen3-4b", {"port": 21742}, "build"))
+        self.assertEqual(qwen.speech, home / "models/build-voice/nemotron-speech-streaming-en-0.6b.nemo")
+        self.assertEqual((qwen.name, qwen.port), ("Desk voice", None))
+
+        example = config.read_text()
+        chat_socket = runtime / "local-chat/server.sock"
+        with_socket = re.sub(r"(?m)^base_url = .+$", f'socket = "{chat_socket}"', example)
+        with_port = with_socket.replace("[service]\n", "[service]\nport = 18741\n")
+        dory_chat, = re.findall(r'^```toml\n(\[chat\]\nadapter = "dory"\n.*?)^```$', NOTES, re.M | re.S)
+        dory_chat = dory_chat.replace("/run/user/1000", str(runtime))
+        with_dory = re.sub(r"(?ms)^\[chat\]\n.*?(?=^\[)", lambda _: dory_chat, example)
+
+        with mock.patch.dict(os.environ, XDG_RUNTIME_DIR=str(runtime)):
+            native = self.read(with_port)
+            self.assertEqual((native.chat, native.port), ({"socket": str(chat_socket)}, 18741))
+            dory = self.read(with_dory)
+            self.assertEqual((dory.model, dory.chat, dory.default_service_adapter),
+                             ("dory", {"socket": str(runtime / "dory-for-build/server.sock")}, "edgeinstant"))
 
     def test_what_is_left_out_has_a_plain_value(self):
         found = self.read(GOOD)

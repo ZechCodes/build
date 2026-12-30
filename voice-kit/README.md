@@ -10,9 +10,10 @@ our own code and a list of the packages that it needs.
 
 - It takes one conversation at a time from Build's bridge on the same computer, over a private socket or a port of `127.0.0.1`.
   Native chat uses Build voice service v1. Dory also supports EdgeInstant. See [the settings](SETUP.md#the-settings-file).
-- It uses no network. The parts that hear and speak run in a sandbox with no network, no home folder and no graphics card. The program in front of
-  them sees its own files, yours that you named, and the chat server.
-- It keeps no sound and no words. Its log has times, tool names and outcomes.
+- The parts that hear and speak run in a sandbox with no network, no home folder and no graphics card. The program in front
+  of them connects to Build and the chat server locally. See the setup guide for the app-to-bridge audio path.
+- It saves no sound. The operational log has times, tool names and outcomes. Build can opt a registration into
+  [private text diagnostics](SETUP.md#private-voice-diagnostics).
 - It never decides what is allowed, and it passes through the model's reply text: Build checks each call, and shows you what needs your approval.
 - It never downloads or changes a model, the chat server, llama.cpp or CUDA.
 - It never changes, stops or deletes what it didn't make. The service says its name when it is asked, and the installer leaves everything
@@ -53,10 +54,8 @@ commands in SETUP.md for a made-up user.
 The service's tests need the packages in `locks/front.txt`. A few also need an environment of `locks/ears.txt` or `locks/speech.txt`, and are
 skipped without it. `test_plain_mode.py` holds whole conversations, and `test_talking.py` tries when a turn begins and ends.
 
-For the v1 connection check, use the shared contract and checker from Build at
-`d2eee10cdfb535ff6411d955a38fc6d10fe8a42e`. Export its `voice-service/` directory to a scratch folder, then run
-`VOICE_CHECK_PACKAGE=/path/to/voice-service python -B -m unittest -v test_v1_checker` from `service/`.
-The test verifies the pinned manifest and connects the checker to the kit's actual listener with scripted recognition, Dory replies and synthesis.
+For the v1 connection check, follow the [pinned checker procedure](SETUP.md#check-the-v1-connection-with-voice-check).
+The test verifies the pinned manifest and connects to the kit's actual listener with scripted recognition, Dory replies and synthesis.
 
 ## Changing a package
 

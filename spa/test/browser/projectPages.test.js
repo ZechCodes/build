@@ -67,6 +67,8 @@ it.each([1280, 390])("publishes, downloads, asks for a change and shows the next
   const [, second] = heroOf(library.after).versions;
   expect(await downloaded(page, () => assets.locator("#download").click()))
     .toEqual({ name: "hero-second.png", sha256: second.sha256 });
+  // The seed answers no task list. On a phone the notice about it lies over the foot of the page.
+  if (width === 390) await page.locator("#notices").getByRole("button", { name: "Dismiss" }).click();
   await assets.locator("#versions button", { hasText: "Version 1" }).click();
   expect(await downloaded(page, () => assets.locator("#download").click()))
     .toEqual({ name: "hero-first.png", sha256: first.sha256 });

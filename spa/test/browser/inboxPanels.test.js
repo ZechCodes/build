@@ -166,6 +166,82 @@ it("narrows by several projects, names them, and clears them all", async () => {
   }, { width: 1440 });
 }, 40_000);
 
+// Give both lists more choices than will fit above a phone keyboard.
+async function addDevices(page) {
+  await page.evaluate(async () => {
+    const { app, cache, feed } = window.__layoutModules;
+    for (let i = 1; i <= 8; i++) {
+      const deviceId = `computer-${i}`;
+      app.App.devices.push({ id: deviceId, name: `Laptop ${i}` });
+      const project = { id: "notes", project_id: "notes", name: `Notes ${i}`, deviceId, projectKey: `${deviceId}/notes` };
+      await cache.writeCached({ deviceId, entityId: "", kind: "projects" }, [project]);
+    }
+    await cache.writeCached(cache.DEVICES_ADDRESS, app.App.devices);
+    await feed.startFeed();
+  });
+}
+
+// WebKit can pan the visual viewport to the focused field without resizing
+// the layout viewport. The phone bar and the floating Inbox clip it further.
+async function setKeyboard(page, height, offsetTop) {
+  await page.evaluate(({ height, offsetTop }) => {
+    const viewport = window.visualViewport;
+    Object.defineProperty(viewport, "height", { configurable: true, value: height });
+    viewport.dispatchEvent(new Event("resize"));
+    Object.defineProperty(viewport, "offsetTop", { configurable: true, value: offsetTop });
+    viewport.dispatchEvent(new Event("scroll"));
+  }, { height, offsetTop });
+}
+
+for (const name of ["device", "project"]) {
+  it.each([
+    { width: 390, height: 844, seen: 350, offset: 10 },
+    { width: 844, height: 390, seen: 160, offset: 56 },
+    { width: 820, height: 1180, seen: 500, offset: 12 },
+    { width: 1180, height: 820, seen: 390, offset: 15 },
+  ])(`keeps the ${name} list tappable above the keyboard at $width×$height`, async ({ width, height, seen, offset }) => {
+    await onInbox(async (page) => {
+      await addDevices(page);
+      await opener(page).tap();
+      const press = inboxFilterPress(page, name);
+      const menu = panel(page).locator(`[data-filter-menu="${name}"]`);
+      const pop = menu.locator(".fmenu-pop");
+      const options = menu.getByRole("option");
+      const focused = () => menu.locator(".fmenu-search:focus").count();
+      await press.tap();
+      expect(await focused()).toBe(1);
+      await setKeyboard(page, seen, offset);
+      await page.evaluate(() => window.__layoutModules.feed.deliverFeed());
+      expect(await focused()).toBe(1);
+
+      const rail = await box(page.locator("#inbox-rail"));
+      const bottom = Math.min(rail.bottom, offset + seen);
+      const first = await box(options.first());
+      expect(first.bottom).toBeLessThanOrEqual(bottom);
+      expect((await box(menu.locator(".fmenu-rows"))).height).toBeGreaterThanOrEqual(first.height);
+      expect((await box(pop)).top).toBeGreaterThanOrEqual(Math.max(rail.top, offset));
+      expect((await box(pop)).bottom).toBeLessThanOrEqual(bottom);
+      expect((await box(press)).top).toBeGreaterThanOrEqual(Math.max(rail.top, offset));
+
+      await options.first().tap();
+      await options.nth(1).tap();
+      await expect.poll(() => menu.locator('[aria-selected="true"]').count()).toBe(2);
+      expect(await focused()).toBe(1);
+      await press.tap();
+      expect(await pop.isVisible()).toBe(false);
+
+      await setKeyboard(page, height, 0);
+      await press.tap();
+      await page.keyboard.press("Escape");
+      expect(await press.evaluate((button) => button === document.activeElement)).toBe(true);
+      await press.tap();
+      await opener(page).tap();
+      expect(await panel(page).isVisible()).toBe(false);
+      expect(await press.getAttribute("aria-expanded")).toBe("false");
+    }, { width, height, hasTouch: true });
+  }, 40_000);
+}
+
 describe("a mouse", () => {
   it("opens the panel only after resting a second, and can move into it", async () => {
     await onInbox(async (page) => {

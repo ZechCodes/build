@@ -13,10 +13,13 @@ import { readStateRows } from "./readStateRepair.js";
 import { snoozeActive } from "./snooze.js";
 import { createSnoozeClock } from "./snoozeClock.js";
 import { readTaskRecord, readTasksRecord, TRACKER_TASK_KIND, TRACKER_TASKS_KIND } from "./trackerCache.js";
+import { parentIdOf } from "./trackerSubtaskProgress.js";
 import { trailingRead } from "./trailingRead.js";
 
 const AGENT_KINDS = new Set(["row", "feed", "projects", "project-agents"]);
-const NOTHING = Object.freeze({ snoozed: Object.freeze(new Map()), muted: Object.freeze(new Set()) });
+const NOTHING = Object.freeze({
+  snoozed: Object.freeze(new Map()), muted: Object.freeze(new Set()), parents: Object.freeze(new Map()),
+});
 
 const NO_AGENTS = Object.freeze({ current: Object.freeze([]), listed: Object.freeze([]) });
 
@@ -44,7 +47,9 @@ const projectsOf = (alerts) => [...new Set(alerts.filter(onTask).map(({ place })
 const saysLevel = (record) => isLevel(record?.level) || typeof record?.watched === "boolean";
 
 /** All that a standing asks of a task: a list's titles and text stay on disk. */
-const standingOf = ({ id, level, watched, snooze }) => ({ id, level, watched, snooze });
+const standingOf = (task) => ({
+  id: task.id, level: task.level, watched: task.watched, snooze: task.snooze, parentId: parentIdOf(task),
+});
 
 async function readList(deviceId, projectId) {
   return ((await readTasksRecord(deviceId, projectId))?.tasks || []).map(standingOf);
@@ -93,8 +98,19 @@ async function readTasks(deviceId, alerts, parts) {
 
 const keyed = (kind, records) => records.map((record) => ({ key: `${kind}:${record.id}`, record }));
 
-/** `{ snoozed: [{ key, snooze }], levels: key → level }`. The first record
- *  that says a level says it. */
+/** A task alert placed on an agent carries no task ancestry. Keep the links
+ *  already read with its level for panels only. The list takes precedence. */
+function taskParents(alerts, { current, listed }) {
+  const parents = new Map();
+  if (!alerts.some((alert) => heldByUser(alert) && sourceTask(alert) && !alert.place?.task_ids?.length)) return parents;
+  for (const { id, parentId } of [...listed, ...current]) {
+    if (parentId) parents.set(id, parentId);
+    else parents.delete(id);
+  }
+  return parents;
+}
+
+/** The first record that says a level says it. */
 async function readStanding(deviceId, alerts, parts = createParts()) {
   const [agents, tasks] = await Promise.all([
     alerts.some(onAgent) ? parts.read(AGENTS, () => readAgents(deviceId)) : NO_AGENTS,
@@ -109,6 +125,7 @@ async function readStanding(deviceId, alerts, parts = createParts()) {
   }
   return {
     levels,
+    parents: taskParents(alerts, tasks),
     snoozed: [...sources].map(([key, snooze]) => ({ key, snooze })).filter((item) => snoozeActive(item)),
   };
 }
@@ -125,6 +142,8 @@ export async function placesWithoutLevel(deviceId) {
 
 const sameKeys = (left, right) => left.size === right.size && [...left].every((key) => right.has(key));
 const sameStanding = (left, right) => sameKeys(left.muted, right.muted)
+  && left.parents.size === right.parents.size
+  && [...left.parents].every(([id, parent]) => right.parents.get(id) === parent)
   && left.snoozed.size === right.snoozed.size
   && [...left.snoozed].every(([key, snooze]) => right.snoozed.get(key)?.until === snooze.until);
 
@@ -155,9 +174,10 @@ function followDevice(deviceId, onChange) {
   // A load and every busy agent announce changes faster than they can be read,
   // so changes heard during a read share the one read after it (#2026).
   const read = trailingRead(async () => {
-    const { snoozed, levels } = await readStanding(deviceId, alerts, parts);
+    const { snoozed, levels, parents } = await readStanding(deviceId, alerts, parts);
     clock.follow(snoozed);
     const next = {
+      parents,
       snoozed: new Map(snoozed.map(({ key, snooze }) => [key, snooze])),
       muted: new Set([...levels].filter(([, level]) => level === "muted").map(([key]) => key)),
     };
@@ -191,7 +211,7 @@ function followDevice(deviceId, onChange) {
   };
 }
 
-/** `onChange(deviceId)` when a device's snoozed sources or muted places change. */
+/** `onChange(deviceId)` when snoozes, muted places or task parents change. */
 export function followAlertStanding(onChange) {
   const devices = new Map();
   return {

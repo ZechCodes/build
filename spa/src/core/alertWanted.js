@@ -3,34 +3,35 @@
 // stands on that alert.
 //
 // The press also asks to land on the message the alert was raised with (#538).
-// A chat's address names no message, so its panel goes there; a comment's
-// address does, so that wish is only for a page already standing at it. This
+// A chat opens the message itself, including a comment in a sub-task chat.
+// A task page has a comment address and needs a jump only at that address. This
 // wish stays until a panel has landed and outlived the press: the chat open
 // now can take it and then be replaced by the one the link opens.
 
 import { isInPlace } from "./alertTarget.js";
 import { esc } from "./text.js";
 
-const wanted = new Map(); // deviceId → { alertId, commentId }
-const landings = new Map(); // deviceId → { target, until }
+const wanted = new Map(); // deviceId → { alertId, commentId, chat }
+const landings = new Map(); // deviceId → { target, chat, until }
 const LANDING_MS = 20_000;
 const listeners = new Set();
 
 const announce = (deviceId) => { for (const listener of [...listeners]) listener(deviceId); };
 
-export function wantAlert(deviceId, alertId, commentId) {
-  wanted.set(deviceId, { alertId, commentId });
+export function wantAlert(deviceId, alertId, commentId, chat = false) {
+  wanted.set(deviceId, { alertId, commentId, chat });
   announce(deviceId);
 }
 
-function wantLanding(deviceId, target) {
-  landings.set(deviceId, { target, until: Date.now() + LANDING_MS });
+function wantLanding(deviceId, target, chat) {
+  landings.set(deviceId, { target, chat, until: Date.now() + LANDING_MS });
   announce(deviceId);
 }
 
 /** The landing wanted in `place`, or null. The same one is the same object. */
-export function wantedLanding(deviceId, place) {
+export function wantedLanding(deviceId, place, inChat) {
   const landing = landings.get(deviceId);
+  if (landing?.chat && !inChat) return null;
   return landing && Date.now() < landing.until && isInPlace(landing.target, place) ? landing : null;
 }
 
@@ -38,11 +39,11 @@ export function landingDone(deviceId, landing) {
   if (landings.get(deviceId) === landing) landings.delete(deviceId);
 }
 
-/** A link to a comment belongs to the page opening there, even if another
- *  panel already shows the same task. */
+/** The chat and page can both show the task. Only the one the link opens
+ *  should take the wish. */
 export function takeWantedAlert(deviceId, holds) {
   const wish = wanted.get(deviceId);
-  if (!wish || !holds(wish.alertId, wish.commentId)) return null;
+  if (!wish || !holds(wish.alertId, wish.commentId, wish.chat)) return null;
   wanted.delete(deviceId);
   return wish.alertId;
 }
@@ -61,8 +62,8 @@ export const landsOn = (deviceId, target) => (target ? JSON.stringify({ deviceId
 
 const opensElsewhere = (event) => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
 
-function takeLanding(link, { deviceId, target }) {
-  if (target.kind === "agent" || link.hash === location.hash) wantLanding(deviceId, target);
+function takeLanding(link, { deviceId, target }, chat) {
+  if (chat || target.kind === "agent" || link.hash === location.hash) wantLanding(deviceId, target, chat);
 }
 
 /** Take the wishes off any pressed alert link, before it navigates. */
@@ -70,9 +71,10 @@ export function installAlertLinks(root = document) {
   const onClick = (event) => {
     const link = event.target.closest?.("[data-wants-alert], [data-lands-on]");
     if (!link || opensElsewhere(event)) return;
+    const chat = link.hasAttribute("data-alert-chat");
     const landing = link.dataset.landsOn && JSON.parse(link.dataset.landsOn);
-    if (link.dataset.wantsAlert) wantAlert(link.dataset.alertDevice, link.dataset.wantsAlert, landing?.target?.commentId);
-    if (landing) takeLanding(link, landing);
+    if (link.dataset.wantsAlert) wantAlert(link.dataset.alertDevice, link.dataset.wantsAlert, landing?.target?.commentId, chat);
+    if (landing) takeLanding(link, landing, chat);
   };
   root.addEventListener("click", onClick, true);
   return () => root.removeEventListener("click", onClick, true);

@@ -49,7 +49,7 @@ async function openParent(page, basePath, theme, chat) {
     await support.rememberSubtaskSupport(deviceId, { tasks: { subtasks: true, listSubtasks: true } });
     await tracker.writeTasksRecord(deviceId, projectId, tracker.tasksRecord(records.map(({ task }) => task), []));
     for (const record of records) await tracker.writeTaskRecord(deviceId, projectId, record.task.id, record);
-    await cache.rememberAlertSupport(deviceId, { alerts: { v1: true } });
+    await cache.rememberAlertSupport(deviceId, { alerts: { v1: true, snooze: true } });
     await cache.writeOpenAlerts(deviceId, { alerts, revision: alerts.at(-1).revision });
     await store.loadAlerts([deviceId]);
     const taskId = records[0].task.id;
@@ -103,12 +103,21 @@ for (const width of [1440, 390, 320]) for (const theme of ["light", "dark"]) {
       const box = await link.boundingBox();
       expect(box.x + box.width).toBeLessThanOrEqual(width);
       await captureLayout(page, `subtask-${surface}-${size}.png`);
+      if (!chat && width === 390 && theme === "light") {
+        await root.locator("[data-subtasks-show]").click();
+        const row = page.locator('[data-subtask-row="preview"]');
+        await row.locator("attention-pill.alert-ask").waitFor();
+        expect(await row.innerText()).toContain(question.text);
+        await page.locator("[data-subtasks-close]").click();
+      }
       await link.click();
       const target = root.locator('.task-comment-target[id$="-build-4"]');
       await target.waitFor();
       expect(await page.evaluate(() => location.hash)).toBe(chat ? "#/inbox" : href);
       await root.locator("[data-alert-go]").waitFor();
       expect(await root.locator("[data-alert-text]").innerText()).toBe(question.text);
+      // A late opening scroll must not pull the reader back to the newest comment.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       const landed = await target.boundingBox();
       expect(landed.y).toBeGreaterThanOrEqual(0);
       expect(landed.y + landed.height).toBeLessThanOrEqual((await root.locator(".alert-panel").boundingBox()).y);

@@ -8,6 +8,7 @@
 //     read(task)      → { rows, note, more }   rows are tasks or the edges
 //                       that name them; `more` reads further ones, or null
 //     dispose()
+import { alertsAt } from "./attentionBubble.js";
 import { ICON_HOURGLASS, ICON_LIST_TREE, ICON_LOCK } from "./icons.js";
 import { subscribeCache } from "./localCache.js";
 import { createTaskBlocksFeed } from "./taskBlocksFeed.js";
@@ -39,7 +40,9 @@ const subtasks = Object.freeze({
     });
     return {
       read() {
-        const rows = countedChildren(feed.children());
+        const rows = countedChildren(feed.children()).map((child) => ({
+          ...child, alerts: alertsAt(deviceId, "task", child.id),
+        }));
         return listing(rows, { note: read && !rows.length ? "Loading sub-tasks…" : "" });
       },
       dispose() { disposed = true; feed.dispose(); },

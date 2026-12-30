@@ -561,7 +561,7 @@ const sourceFingerprintParts = {
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
   // #724: The shared pill replaces rail count markup and amber canvas ink. No RPC or producer changes.
   // #736: omit the extra project chip when the bar links the project. No RPC or producer changes.
-  "core/agentRail.js": ["3f251d45", "a3052877", "3003ec5f", "1f67945a", "4bb30c22", "8d07b095", "5340f019", "63a4b1ae"],
+  "core/agentRail.js": ["df1b39d8", "39293996", "dd29b858", "31e8bcd2", "69c3a2c1", "7f5cd29f", "20615675", "4be32a63"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -931,7 +931,7 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["747a712f", "50cdb78f", "30b764ff", "f638a78f", "75a9416b", "7b80fdf8", "ac03f1bf", "e650252a"],
+  "core/trackerTaskPage.js": ["0435e634", "3e374f5f", "81e4fb3b", "fabda84b", "da56106c", "6d3cfb80", "20175075", "c22c3621"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.

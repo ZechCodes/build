@@ -2617,6 +2617,7 @@ function mountRailOnContext(host, context, swap) {
   };
 
   const alertPanel = createAlertPanelSlot({
+    visible: hostShown,
     deviceId: context.deviceId, nameOf: (agentId) => conversationAgentLabels()[agentId],
     goTo: (target) => goToAlertMessage(target),
   });

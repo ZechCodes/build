@@ -137,6 +137,7 @@ const TASK_AGENT = SIDE_PANEL_AGENTS[0];
 const TASK_URL = `#/device/${SIDE_PANEL_DEVICE}/project/${SIDE_PANEL_PROJECT}/tasks/${TASK_ID}`;
 const TASK_CASES = [
   { place: "with the task closed", target: "note-22" },
+  { place: "with a snoozed question on a different comment", target: "note-22", start: "note-50", snoozed: true, opened: true },
   { place: "with the task already on that comment", target: "note-22", opened: true },
   { place: "after scrolling away from that comment", target: "note-22", opened: true, scrolled: true },
   { place: "with the task closed and an older comment to load", target: "note-03", older: true },
@@ -223,20 +224,25 @@ it.each(LAYOUTS.flatMap(({ layout, size }) => TASK_CASES.map((scenario) => ({ la
   "follows On #612 on $layout $place", async ({ layout, size, ...scenario }) => {
     await session.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(5000);
-      const { target, opened, older } = scenario;
+      const { target, opened, older, snoozed, start = target } = scenario;
       const alert = alertOf({ source: { kind: "task", task_id: TASK_ID, number: 612, ...(target && { comment_id: target }) },
-        place: { project_id: SIDE_PANEL_PROJECT, agent_id: TASK_AGENT }, title: TASK_TITLE, text: "Is the release ready?" });
+        place: { project_id: SIDE_PANEL_PROJECT, agent_id: TASK_AGENT }, title: TASK_TITLE, text: "Is the release ready?",
+        ...(snoozed && { snooze: { until: null } }) });
       const route = { name: "trackerTask", deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT, taskId: TASK_ID,
-        ...(!older && target && { commentId: target }) };
+        ...(!older && start && { commentId: start }) };
       const destination = target ? `${TASK_URL}/c/${target}` : TASK_URL;
       await mountSidePanel(page, basePath, { motion: "reduce", modules: taskJumpModules });
       await page.evaluate(seedTaskJump, { ...taskJumpHistory(scenario), alert, deviceId: SIDE_PANEL_DEVICE });
-      if (opened) await openAgentOverTask(page, scenario, route);
+      if (opened) await openAgentOverTask(page, { ...scenario, target: start }, route);
       else await openInboxChat(page, TASK_AGENT);
+      if (snoozed) {
+        expect(await page.locator("#task-pane [data-alert-fold]").getAttribute("aria-expanded")).toBe("false");
+        await page.locator("#agent-rail").getByRole("button", { name: "Show alerts: 1 snoozed question" }).click();
+      }
 
       const link = page.locator("#agent-rail").getByRole("link", { name: "On #612", exact: true });
       expect(await link.getAttribute("href")).toBe(destination);
-      const origin = older ? TASK_URL : destination;
+      const origin = route.commentId ? `${TASK_URL}/c/${route.commentId}` : TASK_URL;
       expect(await page.evaluate(() => location.hash)).toBe(opened ? origin : "#/inbox");
       if (!opened) expect(await page.locator("#task-pane").count()).toBe(0);
       if (older) {
@@ -245,12 +251,13 @@ it.each(LAYOUTS.flatMap(({ layout, size }) => TASK_CASES.map((scenario) => ({ la
       }
       // A remount can land briefly, then restore focus to the author we
       // opened the chat from and pull the task back to that other comment.
-      const samePage = opened && !older ? await page.locator("#task-pane").elementHandle() : null;
+      const samePage = opened && origin === destination ? await page.locator("#task-pane").elementHandle() : null;
       if (layout === "phone") await link.tap();
       else await link.click();
 
       const content = target ? `${taskComment(target)}.task-comment-target .task-comment-body` : "#task-pane .task-page-title";
       await page.waitForFunction(taskContentExposed, content, { timeout: 5000 });
+      if (snoozed) expect(await page.locator("#task-pane [data-alert-text]").isVisible()).toBe(true);
       if (samePage) expect(await samePage.evaluate((pane) => pane.isConnected)).toBe(true);
       expect(await page.evaluate(() => location.hash)).toBe(destination);
       expect(await page.locator(content).innerText()).toContain(target ? commentText(target) : TASK_TITLE);

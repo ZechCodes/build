@@ -20,7 +20,7 @@ import { alertDraft, alertDrafts, loadAlertDrafts, onAlertDraftsChanged } from "
 import { isAsk, isOpen } from "./alertModel.js";
 import { hasSomethingToSay, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
 import { animateFold } from "./alertPanelMotion.js";
-import { alertSnoozes, heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn } from "./alertStore.js";
+import { afterAlertList, alertSnoozes, heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn, pendingAlertSources } from "./alertStore.js";
 import { alertLandsOn, alertSourceHref } from "./alertSource.js";
 import { alertTarget, isInPlace } from "./alertTarget.js";
 import { waitingText } from "./alertUnsent.js";
@@ -33,6 +33,10 @@ const REPLACED_WITHIN_MS = 1500;
 
 let panelsMounted = 0;
 const remembered = new Map(); // place → { id, index, folded, asked, noticed, waiting }
+// The Inbox can replace its rail without leaving a chat, or keep it mounted
+// while showing the list. A task page alongside it has its own route lifetime.
+const inbox = {};
+const visits = new WeakMap(); // surface → { key, seen } until the reader leaves
 
 const placeKey = (deviceId, place) => JSON.stringify([deviceId, place.kind, place.agentId || place.taskId]);
 
@@ -64,10 +68,11 @@ const GO_NAMES = { agent: "Go to message", task: "Go to comment" };
 
 const raisedHere = ({ source }, place) => (place.kind === "task" || source?.kind !== "task");
 
-function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
+function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible }) {
   const key = placeKey(deviceId, place);
+  const memoryKey = surface === inbox ? key : `page:${key}`;
   const cardId = `alert-panel-${++panelsMounted}`;
-  let state = remembered.get(key) || { id: null, index: 0, folded: false };
+  let state = remembered.get(memoryKey) || { id: null, index: 0, folded: false };
   let alerts = [];
   let snoozes = new Map();
   const sourcesOf = (alert) => {
@@ -108,7 +113,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
 
   const keep = (next) => {
     state = { ...state, ...next };
-    remembered.set(key, state);
+    remembered.set(memoryKey, state);
   };
 
   function paintFold(parts, alert) {
@@ -139,6 +144,8 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     if (elsewhere) {
       setProps(parts.source, { textContent: `On #${alert.source.number}`, title: alert.title || "" });
       setAttribute(parts.source, "href", alertSourceHref(deviceId, alert));
+      setAttribute(parts.source, "data-wants-alert", alert.id);
+      setAttribute(parts.source, "data-alert-device", deviceId);
       setAttribute(parts.source, "data-lands-on", alertLandsOn(deviceId, alert));
     }
     paintGo(parts.go, alert);
@@ -186,7 +193,11 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
   }
 
   function takeWanted() {
-    const wanted = takeWantedAlert(deviceId, (id) => alerts.some((alert) => alert.id === id));
+    // An agent can display a task's alert too. Leave its link for the task.
+    const wanted = takeWantedAlert(deviceId, (id, commentId) => {
+      if (commentId && surface.commentId !== commentId) return false;
+      return alerts.some((alert) => alert.id === id && raisedHere(alert, place));
+    });
     if (wanted) keep({ ...standOn(alerts, { id: wanted }), folded: false, asked: wanted });
   }
 
@@ -207,9 +218,9 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     if (document.activeElement === frame.parts.back) frame.parts.fold.focus();
   }
 
-  // Only an explicit press animates. Cache writes and restored panels paint in place.
+  // A press and a new active alert use the same motion.
   function toggleFold() {
-    keep({ folded: !state.folded });
+    keep({ folded: !state.folded, foldedOnOpen: false });
     const { parts } = frame;
     frame.card.closeMenu();
     if (motion) {
@@ -229,6 +240,54 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
     keep({ folded: true, asked: null });
     frame.card.closeMenu();
     if (host.contains(document.activeElement)) frame.parts.fold.focus({ preventScroll: true });
+  }
+
+  let waitingForSources = null;
+  const currentVisit = () => {
+    const visit = visits.get(surface);
+    return visit?.key === key ? visit : null;
+  };
+
+  function sourcesReady() {
+    const visit = currentVisit();
+    if (visit?.seen.size && !state.folded) return true;
+    // Even a conversation with no alerts ends the previous visit.
+    if (!visit) visits.delete(surface);
+    // A cached alert and the row it inherits its snooze from are separate
+    // reads. Don't show an active card between them, even for a new source.
+    const reading = pendingAlertSources(deviceId);
+    if (!reading) return true;
+    if (waitingForSources !== reading) reading.then(paint, paint);
+    waitingForSources = reading;
+    if (!visit) host.hidden = true;
+    return false;
+  }
+
+  function openOnce() {
+    if (!alerts.some(isOpen) || frame?.card.isInUse()) return;
+    if (!alerts.some(isActive)) keep({ folded: true, foldedOnOpen: true, asked: null });
+    else if (state.foldedOnOpen) keep({ folded: false, foldedOnOpen: false });
+  }
+
+  // Remember even the quiet arrivals and those the reader saw while expanded.
+  // A gap in the cache, an edit or a snooze ending cannot make them new again.
+  function newArrival() {
+    // The cold mirror has no support record yet. Once read, even an empty
+    // list is a baseline: the first later push arrived during this visit.
+    if (!keepsAlerts(deviceId)) return;
+    const visit = currentVisit();
+    const seen = visit?.seen ?? new Set();
+    if (!visit) visits.set(surface, { key, seen });
+    if (!seen.size) openOnce();
+    const fresh = alerts.filter((alert) => isOpen(alert) && !seen.has(alert.id));
+    for (const { id } of fresh) seen.add(id);
+    if (visit && state.folded) return fresh.find((alert) => isActive(alert) && afterAlertList(deviceId, alert));
+  }
+
+  function leave() {
+    if (currentVisit()) visits.delete(surface);
+    motion?.cancel();
+    motion = null;
   }
 
   function readAlerts() {
@@ -251,10 +310,22 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
 
   function paint() {
     if (disposed) return;
+    if (!visible()) return leave();
+    if (!sourcesReady()) return;
     const folded = state.folded;
     readAlerts();
+    const arrival = newArrival();
     takeWanted();
     void takeLanding();
+    if (arrival && state.folded) {
+      keep({ ...standOn(alerts, arrival), asked: null });
+      if (frame) return toggleFold();
+      keep({ folded: false, foldedOnOpen: false });
+    }
+    paintFrame(folded);
+  }
+
+  function paintFrame(folded) {
     if (alerts.length) keep(standOnUnsent(alerts, state, { drafts: alertDrafts(deviceId), busy: isBusy() }));
     setProps(host, { hidden: !alerts.length });
     const alert = alerts[state.index];
@@ -314,7 +385,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo }) {
  * `goTo(target)` goes to a message or comment of this place
  * (core/alertTarget.js), and settles once it is there or cannot be.
  */
-export function createAlertPanelSlot({ deviceId, nameOf = () => null, goTo = async () => {} }) {
+export function createAlertPanelSlot({ deviceId, nameOf = () => null, goTo = async () => {}, surface = inbox, visible = () => true }) {
   let shown = null; // { slot, key, panel }
 
   function dispose() {
@@ -328,8 +399,9 @@ export function createAlertPanelSlot({ deviceId, nameOf = () => null, goTo = asy
       const key = placeKey(deviceId, place);
       if (shown?.slot === slot && shown.key === key) return shown.panel.refresh();
       dispose();
-      shown = { slot, key, panel: mountAlertPanel(slot, { deviceId, place, nameOf, goTo }) };
+      shown = { slot, key, panel: mountAlertPanel(slot, { deviceId, place, nameOf, goTo, surface, visible }) };
     },
+    visibilityChanged: () => shown?.panel.refresh(),
     dispose,
   };
 }

@@ -214,4 +214,29 @@ describe("a link to an alert from elsewhere", () => {
     panel.show(slot, TASK);
     await vi.waitFor(() => expect(goTo).toHaveBeenCalledExactlyOnceWith(TO_COMMENT));
   });
+
+  it.each([false, true])("opens the snoozed question only in the tab following its task link (new tab: %s)", async (newTab) => {
+    const alert = onTask({ snooze: { until: null } });
+    await open([alert]);
+    const fold = () => slot.querySelector("[data-alert-fold]");
+    fold().click();
+    const link = sourceLink();
+    link.addEventListener("click", (event) => event.preventDefault());
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: newTab }));
+    panel.dispose();
+    panel = createAlertPanelSlot({ deviceId, surface: { taskId: TASK.taskId, commentId: TO_COMMENT.commentId } });
+    panel.show(slot, TASK);
+    expect(fold().getAttribute("aria-expanded")).toBe(String(!newTab));
+    if (!newTab) expect(slot.querySelector("[data-alert-text]").textContent).toBe(alert.text);
+  });
+
+  it("leaves a link to a snoozed comment for the task page replacing the current one", async () => {
+    const alert = onTask({ snooze: { until: null } });
+    await open([alert], TASK);
+    pressLink(alert);
+    panel.dispose();
+    panel = createAlertPanelSlot({ deviceId, surface: { taskId: TASK.taskId, commentId: TO_COMMENT.commentId } });
+    panel.show(slot, TASK);
+    expect(slot.querySelector("[data-alert-card]").hidden).toBe(false);
+  });
 });

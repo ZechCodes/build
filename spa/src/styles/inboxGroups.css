@@ -190,16 +190,17 @@
   .conversation-row { display:grid; grid-template: auto auto / minmax(0,1fr); row-gap:var(--row-line-gap); }
   .conversation-row > [data-conversation-key] { grid-row:1 / 3; grid-template-rows:subgrid; row-gap:normal; }
   .conversation-row:not([data-actions-shown=hold]) > .row-actions {
-    --row-action-width:40px;
-    --row-action-gap:2px;
-    --row-actions-indent:calc(var(--row-padding) + 11px);
-    --row-action-pair:calc(2 * var(--row-action-width) + var(--row-action-gap));
+    --row-action-width:28px;
+    --row-title-indent:calc(var(--row-padding) + 24px);
+    /* The first glyph's ink starts 7px left of its centre. */
+    --row-actions-indent:calc(var(--row-title-indent) + 7px - var(--row-action-width) / 2);
+    --row-action-pair:calc(2 * var(--row-action-width));
     grid-area:2 / 1 / 3 / 2;
     /* Keep the last pixel of a fractional-height title clickable. Chromium
        can hit an action if even part of that pixel falls inside its box. */
     inset:calc(1px - var(--row-line-gap)) var(--row-border) 0;
     padding-inline:var(--row-actions-indent) 0;
-    justify-content:flex-start; align-items:stretch; gap:var(--row-action-gap);
+    justify-content:flex-start; align-items:stretch;
     background:none; -webkit-mask-image:none; mask-image:none; pointer-events:none;
   }
   .conversation-row[data-actions-shown]:not([data-actions-shown=hold]) > [data-conversation-key] > .conversation-context { opacity:0; }
@@ -209,18 +210,23 @@
   .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-answer {
     width:var(--row-action-pair); min-width:var(--row-action-width); padding-inline:2px;
   }
-  /* Leave the pressed slot under Cancel when Done was the second icon. */
-  .conversation-row:not([data-actions-shown=hold]) > .row-actions:has(> .row-answer-compact) { padding-inline-start:0; }
+  /* Give the label the leading indent so Cancel starts at the third icon,
+     or at the second when Done is the second action. */
+  .conversation-row:not([data-actions-shown=hold]) > .row-actions:has(> .row-answer-act) { padding-inline-start:0; }
+  .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-answer-act {
+    width:calc(var(--row-actions-indent) + var(--row-action-pair));
+  }
   .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-answer-compact {
-    width:calc(var(--row-action-width) + var(--row-actions-indent)); padding-inline:0; font-size:11px;
+    width:calc(var(--row-actions-indent) + var(--row-action-width)); padding-inline:0;
+    font-size:11px; letter-spacing:-.04em; white-space:normal; line-height:1.1;
   }
   .conversation-row:not([data-actions-shown=hold]) > .row-actions:has(> .row-actions-reason) {
-    padding-inline-start:calc(var(--row-padding) + 24px);
+    padding-inline-start:var(--row-title-indent); gap:2px;
   }
   .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-actions-reason {
     align-self:center; line-height:1.1;
   }
-  .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-actions-reason + .row-answer { width:var(--row-action-width); }
+  .conversation-row:not([data-actions-shown=hold]) > .row-actions > .row-actions-reason + .row-answer { width:40px; }
 }
 @media (hover:hover) and (prefers-reduced-motion:no-preference) {
   /* Finish fading one line before showing the other. Only visible-state

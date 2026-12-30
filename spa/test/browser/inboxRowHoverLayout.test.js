@@ -147,8 +147,10 @@ it.each([
   { action: "close", label: "Close task", snooze: false },
   { action: "done", label: "Mark done", snooze: true },
   { action: "done", label: "Mark done", snooze: false },
-])("fits $label and Cancel in the narrow dock with Snooze=$snooze", ({ action, label, snooze }) => session.withPage(async ({ page, basePath }) => {
+  { action: "done", label: "Mark done", snooze: false, wide: true },
+])("fits $label and Cancel in the narrow dock with Snooze=$snooze (case %#)", ({ action, label, snooze, wide }) => session.withPage(async ({ page, basePath }) => {
   await mount(page, basePath, "light");
+  if (wide) await page.addStyleTag({ content: ".row-answer { font-family:monospace; }" });
   expect((await page.locator("#inbox-rail").boundingBox()).width).toBe(272);
   const row = rowNamed(page, "Fix inbox ordering on devices with long project names");
   if (!snooze) {
@@ -179,6 +181,8 @@ it.each([
   for (const { box, text } of boxes) {
     expect(text.left).toBeGreaterThanOrEqual(box.left);
     expect(text.right).toBeLessThanOrEqual(box.right);
+    expect(text.top).toBeGreaterThanOrEqual(box.top);
+    expect(text.bottom).toBeLessThanOrEqual(box.bottom);
     expect(box.left).toBeGreaterThanOrEqual(before.row.left);
     expect(box.right).toBeLessThanOrEqual(before.row.right);
     expect(box.top).toBeGreaterThanOrEqual(before.title.bottom);

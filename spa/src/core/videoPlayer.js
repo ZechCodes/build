@@ -27,7 +27,7 @@ const playing = (video) => !video.paused && !video.ended;
 const muted = (video) => video.muted || video.volume === 0;
 const durationOf = (video) => Number.isFinite(video.duration) ? video.duration : 0;
 
-function makeControls(player, phone) {
+function makeControls(player) {
   const controls = player.ownerDocument.createElement("div");
   controls.className = "video-player-controls";
   controls.setAttribute("role", "group");
@@ -41,7 +41,7 @@ function makeControls(player, phone) {
       <div class="video-player-actions">
         <button type="button" data-player-action="play" aria-keyshortcuts="Space K"></button>
         <button type="button" data-player-action="mute" aria-keyshortcuts="M"></button>
-        <input class="video-player-volume" type="range" min="0" max="1" step="0.05" aria-label="Volume"${phone ? " hidden" : ""}>
+        <input class="video-player-volume" type="range" min="0" max="1" step="0.05" aria-label="Volume">
         <button type="button" data-player-action="loop" aria-label="Loop" aria-keyshortcuts="L">${icon(ICON_REPEAT)}</button>
         <button type="button" data-player-action="fullscreen" aria-keyshortcuts="F"></button>
       </div>
@@ -141,9 +141,9 @@ function playback(video, showAutoplayMute) {
   };
 }
 
-function wireFullscreen(video, player, button, phone, on) {
+function wireFullscreen(video, player, button, on) {
   const doc = player.ownerDocument;
-  const native = phone && typeof video.webkitEnterFullscreen === "function";
+  const native = typeof player.requestFullscreen !== "function" && typeof video.webkitEnterFullscreen === "function";
   let nativeOpen = false;
   const open = () => native ? nativeOpen : doc.fullscreenElement === player;
   const sync = () => {
@@ -184,7 +184,18 @@ function wireShortcuts(player, actions, volume, on) {
   });
 }
 
+// Some browsers accept volume writes but leave volume under device control.
+function canSetVolume(doc) {
+  const probe = doc.createElement("video");
+  const target = probe.volume === 1 ? 0.5 : 1;
+  try {
+    probe.volume = target;
+    return probe.volume === target;
+  } catch { return false; }
+}
+
 function wireVolume(video, player, ui, visibility, on) {
+  ui.volume.hidden = !canSetVolume(video.ownerDocument);
   const syncMute = () => {
     const silent = muted(video);
     if (!silent) player.classList.remove("video-player-autoplay-muted");
@@ -220,8 +231,7 @@ function wireVolume(video, player, ui, visibility, on) {
 export function bindVideoPlayer(video) {
   const player = video.parentElement;
   const view = video.ownerDocument.defaultView;
-  const phone = /iPhone|iPod/.test(view.navigator.userAgent);
-  const ui = makeControls(player, phone);
+  const ui = makeControls(player);
   const listeners = new view.AbortController();
   const on = (element, event, handle) => element.addEventListener(event, handle, { signal: listeners.signal });
   const visibility = controlsVisibility(player, video);
@@ -238,7 +248,7 @@ export function bindVideoPlayer(video) {
     saveLoop(view, video.loop);
     syncLoop();
   };
-  const toggleFullscreen = wireFullscreen(video, player, ui.fullscreen, phone, on);
+  const toggleFullscreen = wireFullscreen(video, player, ui.fullscreen, on);
 
   video.controls = false;
   video.playsInline = true;

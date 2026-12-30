@@ -14,14 +14,32 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it("uses the iPhone video fullscreen API and leaves volume to the device", () => {
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (iPhone) Mobile Safari");
+it("hides an ignored volume slider but keeps mute and wrapper fullscreen on desktop-mode iPad", () => {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Macintosh) Safari");
+  vi.spyOn(HTMLMediaElement.prototype, "volume", "set").mockImplementation(() => {});
   const video = inlineVideo();
+  video.parentElement.requestFullscreen = vi.fn().mockResolvedValue();
   video.webkitEnterFullscreen = vi.fn();
   video.play = vi.fn().mockResolvedValue();
   const dispose = bindVideoPlayer(video);
   expect(document.querySelector('[aria-label="Volume"]').hidden).toBe(true);
-  expect(document.querySelector('[aria-label="Mute"]').hidden).toBe(false);
+  const mute = document.querySelector('[aria-label="Mute"]');
+  expect(mute.hidden).toBe(false);
+  mute.click();
+  expect(video.muted).toBe(true);
+  document.querySelector('[aria-label="Fullscreen"]').click();
+  expect(video.parentElement.requestFullscreen).toHaveBeenCalledOnce();
+  expect(video.webkitEnterFullscreen).not.toHaveBeenCalled();
+  dispose();
+});
+
+it("falls back to video fullscreen without requestFullscreen even when volume is writable", () => {
+  const video = inlineVideo();
+  video.parentElement.requestFullscreen = undefined;
+  video.webkitEnterFullscreen = vi.fn();
+  video.play = vi.fn().mockResolvedValue();
+  const dispose = bindVideoPlayer(video);
+  expect(document.querySelector('[aria-label="Volume"]').hidden).toBe(false);
   document.querySelector('[aria-label="Fullscreen"]').click();
   expect(video.webkitEnterFullscreen).toHaveBeenCalledOnce();
   dispose();

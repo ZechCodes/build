@@ -973,7 +973,7 @@ const sourceFingerprintParts = {
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
   // #846 uses a local preference and plays the preview's existing source.
-  "core/videoPlayer.js": ["9e787fe6", "fefab901", "b0cd3d02", "037319d6", "70a7b730", "05a0898f", "1a476ee6", "31afaff1"],
+  "core/videoPlayer.js": ["83f48d9f", "f7cc646e", "64b3335b", "53fe09e2", "8f55e0d8", "f6c33160", "65c3874d", "e451ac9c"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
   "core/voiceAgent/browserAccess.js": ["31cb0a94", "57a07283", "298a6266", "f12493ab", "5d25b592", "d6f4ec7a", "95ab2f02", "c7498181"],
   // #1909: reads the WebRTC greeting's voice marker; no method.

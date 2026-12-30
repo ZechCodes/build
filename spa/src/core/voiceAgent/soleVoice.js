@@ -6,6 +6,7 @@ export function createSoleVoice() {
   let running = null;
 
   return {
+    active: () => running !== null && !running.signal.aborted,
     retire: () => running?.end(),
     async open(options, start) {
       options.signal?.throwIfAborted();

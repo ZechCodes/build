@@ -127,6 +127,14 @@ async function carrying(overrides = {}) {
 // ---- minting -----------------------------------------------------------------
 
 describe("openSession", () => {
+  it("uses the newest whole or partial peer frame as wake evidence", async () => {
+    const { session, peer } = await carrying();
+    peer.frames.at = Date.now();
+    peer.frames.partAt = peer.frames.at + 100;
+    expect(session.lastPeerAt()).toBe(peer.frames.partAt);
+    session.close();
+  });
+
   it("holds application calls for the authoritative adapter while hello and signaling can run", async () => {
     const { session, peer, signaling } = await carrying({ greet: false });
     const mutation = session.call("tasks.comment", { task_id: "task", body: "preserved" });

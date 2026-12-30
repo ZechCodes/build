@@ -70,3 +70,29 @@ describe("whenVisible", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 });
+
+it("ignores a window blur into an iframe while the page retains focus", () => {
+  setHidden(false);
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  frame.focus();
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const back = vi.fn();
+  const stop = onSyncReturn(back);
+  vi.useFakeTimers();
+  try {
+    window.dispatchEvent(new Event("blur"));
+    vi.setSystemTime(Date.now() + 90_000);
+    window.dispatchEvent(new Event("focus"));
+    expect(back).not.toHaveBeenCalled();
+    focus.mockReturnValue(false);
+    window.dispatchEvent(new Event("blur"));
+    vi.setSystemTime(Date.now() + 90_000);
+    window.dispatchEvent(new Event("focus"));
+    expect(back).toHaveBeenCalledExactlyOnceWith("focus");
+  } finally {
+    stop();
+    vi.useRealTimers();
+    focus.mockRestore();
+    frame.remove();
+  }
+});

@@ -507,6 +507,199 @@ describe("dial failure diagnostics", () => {
   });
 });
 
+describe("racing a silent peer on a long wake", () => {
+  afterEach(() => { stopWatchingForWake(); vi.restoreAllMocks(); });
+  async function quietPeer() {
+    devices = [online("dev-a", "Laptop")];
+    App.devices = devices;
+    syncDeviceRecoveryPresence(devices);
+    await connectDevice("dev-a");
+    const old = lastSession("dev-a");
+    old.sessionId = "incumbent";
+    old.lastPeerAt = vi.fn(() => Date.now() - 90_000);
+    old.confirmCarried.mockImplementation(() => new Promise(() => {}));
+    watchForWake();
+    return old;
+  }
+  const resume = (away = 90_000) => {
+    window.dispatchEvent(new Event("blur"));
+    vi.setSystemTime(Date.now() + away);
+    window.dispatchEvent(new Event("focus"));
+  };
+
+  it("adopts only after a fresh hello, without waiting for the old ping or a sync deadline", async () => {
+    const old = await quietPeer();
+    const oldLink = linksFor.get("dev-a");
+    slowMs.set("dev-a", 180);
+    greetings.set("dev-a", () => new Promise((done) => setTimeout(() => done({}), 180)));
+    resume();
+    await vi.advanceTimersByTimeAsync(359);
+    expect(old.confirmCarried).toHaveBeenCalledOnce();
+    expect(openedFor("dev-a")).toHaveLength(2);
+    expect(contextFor("dev-a").session).toBe(old);
+    expect(old.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(contextFor("dev-a").session).toBe(lastSession("dev-a"));
+    expect(old.close).toHaveBeenCalledOnce();
+    expect(oldLink.close).toHaveBeenCalledOnce();
+    expect(lastSession("dev-a").call.mock.calls.filter(([verb]) => verb === "session.hello")).toHaveLength(1);
+    oldLink.app.drop();
+    await flush();
+    expect(openedFor("dev-a")).toHaveLength(2);
+    expect(canAnswer(contextFor("dev-a"))).toBe(true);
+  });
+
+  it("routes pushes only from the authoritative session before, during and after the race", async () => {
+    await quietPeer();
+    const events = await import("../src/core/changeEvents.js");
+    const dispatch = vi.spyOn(events, "dispatchChangeEvent").mockReturnValue(true);
+    // Drive push callbacks independently of frame timestamps (tested below).
+    const [old] = openedFor("dev-a");
+    old.onPush({ type: "state", revision: 1 });
+    const hello = Promise.withResolvers();
+    greetings.set("dev-a", () => hello.promise);
+    resume();
+    await flush();
+    const [, candidate] = openedFor("dev-a");
+    old.onPush({ type: "state", revision: 2 });
+    candidate.onPush({ type: "state", revision: 3 });
+    expect(dispatch.mock.calls.map(([event]) => event.revision)).toEqual([1, 2]);
+    hello.resolve({});
+    await flush();
+    old.onPush({ type: "state", revision: 4 });
+    candidate.onPush({ type: "state", revision: 5 });
+    expect(dispatch.mock.calls.map(([event]) => event.revision)).toEqual([1, 2, 5]);
+  });
+
+  it("releases just the losing lease when the old ping wins during hello", async () => {
+    const old = await quietPeer();
+    const terminal = await mints.provided("dev-a");
+    const socket = rendezvousFor.get("dev-a");
+    const closes = socket.close.mock.calls.length;
+    const check = Promise.withResolvers(), hello = Promise.withResolvers();
+    old.confirmCarried.mockReturnValue(check.promise);
+    greetings.set("dev-a", () => hello.promise);
+    resume();
+    await flush();
+    const candidate = lastSession("dev-a"), link = linksFor.get("dev-a");
+    expect(candidate).not.toBe(old);
+    check.resolve(true);
+    await flush();
+    expect(candidate.close).toHaveBeenCalledOnce();
+    expect(link.close).toHaveBeenCalledOnce();
+    expect(socket.close).toHaveBeenCalledTimes(closes);
+    terminal.release();
+    expect(socket.close).toHaveBeenCalledTimes(closes + 1);
+    hello.resolve({});
+    await flush();
+    expect(contextFor("dev-a").session).toBe(old);
+    expect(old.close).not.toHaveBeenCalled();
+  });
+
+  it.each(["timeout", "refused", "missing hello", "unsupported", "bad epoch", "late frame", "pairing change", "retired"])("does not promote a candidate after %s", async (cause) => {
+    const old = await quietPeer();
+    const hello = Promise.withResolvers();
+    greetings.set("dev-a", () => hello.promise);
+    resume();
+    await flush();
+    const candidate = lastSession("dev-a");
+    expect(candidate).not.toBe(old);
+    if (cause === "timeout") await vi.advanceTimersByTimeAsync(15_000);
+    if (cause === "late frame") old.lastPeerAt.mockReturnValue(Date.now());
+    if (cause === "pairing change") App.devices[0].transport_public_key_b64 = "replacement";
+    if (cause === "retired") retireDevice("dev-a");
+    if (cause === "refused") hello.reject(new Error("refused"));
+    else if (cause === "missing hello") hello.reject(new Error("unknown method"));
+    else if (cause === "bad epoch") hello.resolve({ capabilities: ["bridge.epoch"] });
+    else hello.resolve(cause === "unsupported" ? { api_version: "0.0.0" } : {});
+    await flush();
+    expect(candidate.close).toHaveBeenCalledOnce();
+    expect(contextFor("dev-a")?.session).toBe(cause === "retired" ? undefined : old);
+    expect(deviceRecoverySnapshot("dev-a")).toBeNull();
+  });
+
+  it("starts one dial after a freeze and disposes a late mint after sign-out", async () => {
+    const old = await quietPeer();
+    const mint = Promise.withResolvers();
+    wire.openSession.mockImplementationOnce(() => mint.promise);
+    document.dispatchEvent(new Event("freeze"));
+    vi.setSystemTime(Date.now() + 100_000);
+    document.dispatchEvent(new Event("resume"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(old.confirmCarried).toHaveBeenCalledOnce();
+    expect(wire.openSession).toHaveBeenCalledTimes(2);
+    resetApplication();
+    const late = fakeSession("dev-a");
+    mint.resolve(late);
+    await flush();
+    expect(late.close).toHaveBeenCalledOnce();
+    expect(contextFor("dev-a")).toBeNull();
+  });
+
+  it("lets normal recovery own an actual loss during the speculative dial", async () => {
+    const old = await quietPeer();
+    const link = linksFor.get("dev-a");
+    const hello = Promise.withResolvers();
+    greetings.set("dev-a", () => hello.promise);
+    resume();
+    await flush();
+    const candidate = lastSession("dev-a");
+    expect(candidate).not.toBe(old);
+    greetings.clear();
+    link.app.drop();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(candidate.close).toHaveBeenCalledOnce();
+    const recovered = contextFor("dev-a").session;
+    expect(recovered).not.toBe(candidate);
+    expect(recovered).not.toBeNull();
+    hello.resolve({});
+    await flush();
+    expect(contextFor("dev-a").session).toBe(recovered);
+    expect(openedFor("dev-a")).toHaveLength(3);
+  });
+
+  it("keeps the current link while a file is uploading", async () => {
+    const { uploadsFor } = await import("../src/core/fileUploads.js");
+    const old = await quietPeer();
+    const uploads = uploadsFor("dev-a", { callRpc: () => new Promise(() => {}) });
+    uploads.enqueue({ scope: {}, parent: "", files: [new File(["abc"], "data.txt")] });
+    expect(uploads.snapshot().active).toHaveLength(1);
+    resume();
+    await flush();
+    expect(old.confirmCarried).not.toHaveBeenCalled();
+    expect(openedFor("dev-a")).toHaveLength(1);
+  });
+
+  it("does not race after focus moved into a project iframe", async () => {
+    const old = await quietPeer();
+    const frame = document.body.appendChild(document.createElement("iframe"));
+    frame.focus();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    resume();
+    await flush();
+    frame.remove();
+    expect(old.confirmCarried).not.toHaveBeenCalled();
+    expect(openedFor("dev-a")).toHaveLength(1);
+  });
+
+  it("leaves short absences, recent traffic, voice and in-place recovery alone", async () => {
+    const old = await quietPeer();
+    resume(10_000);
+    old.lastPeerAt.mockImplementationOnce(() => Date.now() - 100);
+    resume();
+    old.voiceActive = () => true;
+    resume();
+    old.voiceActive = () => false;
+    linksFor.get("dev-a").restartInPlace(true);
+    resume();
+    await flush();
+    expect(old.confirmCarried).not.toHaveBeenCalled();
+    expect(openedFor("dev-a")).toHaveLength(1);
+  });
+});
+
 // Focusing a desktop window that was never hidden fires no visibilitychange.
 // Focus says nothing about whether the cause of the last failure has cleared
 // (the 2026-10-21 report shows at least 30 s of fast failures after a wake):

@@ -182,13 +182,19 @@ case "${1:-}" in
             0) ;;
             *) printf '    not paired: refused\n' >&2; exit "$BUILD_TEST_PAIR_STATUS" ;;
         esac
-        printf '    Device approved.\n' >&2
+        if [ "${BUILD_BRIDGE_INSTALLER:-}" != 1 ]; then
+            printf '    Device approved.\n' >&2
+        fi
         printf '    paired to account test-owner\n'
         ;;
     install-service)
         printf '%s\n' "$*" >> "$HOME/bridge-calls"
         [ "${BUILD_TEST_SERVICE_STATUS:-0}" = "0" ] || { printf 'install failed: refused\n' >&2; exit 1; }
-        printf 'installed test-manager for account owner test-owner\n'
+        if [ "${BUILD_BRIDGE_INSTALLER:-}" = 1 ]; then
+            printf 'Keep running after logout: turned on.\n    To turn it off, run loginctl disable-linger 1000\n'
+        else
+            printf 'installed test-manager for account owner test-owner\n'
+        fi
         ;;
     *) printf 'build-bridge 0.0.0-test\n' ;;
 esac
@@ -640,6 +646,10 @@ pairs_then_starts_the_service() {
         "Starting the background service" \
         "Done. The Build bridge is installed and running." \
         "Open https://getbuild.ing/app" || return 1
+    assert_says "$name" "$root/stderr" "==> Keep running after logout: turned on." \
+        "    To turn it off, run loginctl disable-linger 1000" || return 1
+    assert_never_says "$name" "$root/stderr" "Device approved." || return 1
+    assert_never_says "$name" "$root/stdout" "installed test-manager" || return 1
     if [ "$(grep -n 'Pairing with your Build account' "$root/stderr" | head -1 | cut -d: -f1)" -gt \
         "$(grep -n 'Starting the background service' "$root/stderr" | cut -d: -f1)" ]; then
         fail "$name" "service step came before pairing"

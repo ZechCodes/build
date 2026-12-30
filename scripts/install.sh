@@ -17,6 +17,7 @@
 # On Linux, the bridge enables lingering after the user service is active.
 # It skips the change if lingering is already enabled and warns if it cannot
 # enable it. Uninstalling the service leaves the lingering setting alone.
+# BUILD_BRIDGE_SKIP_LINGER=1 passes `build-bridge install-service --skip-linger`.
 #
 # Environment:
 #   BUILD_BRIDGE_VERSION       `latest` (default) or `X.Y.Z`
@@ -470,6 +471,10 @@ enable_service() {
             "  $es_install"
         return 0
     fi
+    # Let the Linux CLI leave the headings and final summary to this script.
+    if [ "$dp_os" = Linux ]; then
+        export BUILD_BRIDGE_INSTALLER=1
+    fi
     action_step "Pairing with your Build account"
     es_status=0
     "$1" pair || es_status=$?
@@ -488,11 +493,17 @@ enable_service() {
     esac
     say ""
     step "Starting the background service"
-    "$1" install-service ${es_linger_option:+"$es_linger_option"} || fail "the background service could not be installed." \
+    es_report="$("$1" install-service ${es_linger_option:+"$es_linger_option"})" || fail "the background service could not be installed." \
         "Run it again:" \
         "  $es_install" \
         "Meanwhile, this runs the bridge in this terminal:" \
         "  $es_run serve"
+    # Older releases and LaunchAgents print a full install report of their own.
+    case "$es_report" in
+        "") ;;
+        "installed "*) printf '%s\n' "$es_report" ;;
+        *) step "$es_report" ;;
+    esac
     finish "The Build bridge is installed and running." \
         "Open $(web_app_url) to start using it."
 }

@@ -1,6 +1,5 @@
 // Keeps each device's cached alerts current (#425): the open ones are listed
-// whenever its bridge greets, and `alerts.changed` carries every change after
-// that. Paints nothing.
+// on greeting and foreground return. Pushes carry changes in between.
 
 import { App } from "../appState.js";
 import { resumeAlertWrites } from "./alertActions.js";
@@ -9,6 +8,8 @@ import { onAlertsChangedPush } from "./alertEvents.js";
 import { readUnknownLevels } from "./alertLevelDemand.js";
 import { isOpen } from "./alertModel.js";
 import { bridgeAdapter, onBridgeGreeted } from "./changeEvents.js";
+import { liveContexts } from "./deviceContexts.js";
+import { onSyncReturn } from "./visibility.js";
 
 const PAGE_LIMIT = 200;
 const RETRY_DELAYS_MS = [2_000, 15_000, 60_000];
@@ -86,6 +87,12 @@ async function changed(deviceId, { project_id: projectId, alerts = [], truncated
 
 export function startAlertSync() {
   const stops = [
+    onSyncReturn(() => {
+      for (const { deviceId, adapter } of liveContexts()) {
+        const fence = sessionFence(deviceId);
+        if (adapter?.capabilities.alerts?.v1 && fence.adapter === adapter) void refresh(deviceId, fence);
+      }
+    }),
     onBridgeGreeted((deviceId) => void greeted(deviceId)),
     onAlertsChangedPush((deviceId, event) => void changed(deviceId, event)),
   ];

@@ -4,6 +4,7 @@ import { prepareStatusGroups } from "../src/core/inboxFolds.js";
 import { wipeUiRecords } from "../src/core/localUiStore.js";
 import { createConversationInbox } from "../src/core/conversationInbox.js";
 import { liveFeedSnapshot } from "../src/core/feedMerge.js";
+import { syncDiagnostics } from "../src/core/syncDiagnostics.js";
 import { chooseKind, chosenLabel, offered, toggleFilter } from "./fixtures/inboxFilterControls.js";
 
 const NOW = Date.parse("2026-12-14T12:00:00Z");
@@ -46,6 +47,17 @@ beforeEach(async () => {
   vi.setSystemTime(NOW);
 });
 afterEach(() => vi.useRealTimers());
+
+it("times rendered aggregate counts without forwarding conversation content", () => {
+  const record = vi.spyOn(syncDiagnostics, "inbox");
+  try {
+    mount();
+    update({ visible: false });
+    expect(record).not.toHaveBeenCalled();
+    update();
+    expect(record.mock.calls).toEqual([[3, { asks: 0, updates: 0 }]]);
+  } finally { record.mockRestore(); }
+});
 
 it("lists every device's conversations under one header and opens the row that was pressed", () => {
   mount();

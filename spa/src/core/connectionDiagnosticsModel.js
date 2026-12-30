@@ -182,10 +182,17 @@ function syncOldestText(sync) {
   return `${label}: ${sync.oldestUnsettledMs == null ? absent : `${sync.oldestUnsettledMs} ms`}`;
 }
 
+function returnText(record) {
+  const at = (value) => value == null ? "unobserved" : `+${Math.round(value)} ms`;
+  const start = record.reason === "open" ? "open" : `${record.reason} frame ${at(record.frame)}`;
+  return `${start}, Inbox draw ${at(record.inbox)}, changed unread count ${at(record.unreadChange)}, changed alert count ${at(record.alertChange)}`;
+}
+
 export function syncDiagnosticsText(sync) {
   if (!sync) return "";
   return [
     "Sync timing",
+    ...(sync.returns?.length ? ["Frame estimates within 30 s. Count changes can be local.", ...sync.returns.slice().reverse().map(returnText)] : []),
     `Live devices: ${sync.liveCount ?? 0}`,
     syncOldestText(sync),
     `SQL credits: ${syncCounts(sync.sql || { queued: 0, admitted: 0, timedOutHeld: 0 })}`,

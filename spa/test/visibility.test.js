@@ -1,9 +1,49 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from "vitest";
-import { whenVisible } from "../src/core/visibility.js";
+import { onSyncReturn, whenVisible } from "../src/core/visibility.js";
 
 const setHidden = (hidden) =>
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+
+it("counts one return per absence and ignores quick window switches and hidden focus", () => {
+  setHidden(false);
+  const back = vi.fn();
+  const stop = onSyncReturn(back);
+  vi.useFakeTimers();
+  try {
+    const away = (ms) => {
+      window.dispatchEvent(new Event("blur"));
+      vi.setSystemTime(Date.now() + ms);
+    };
+    const focus = () => window.dispatchEvent(new Event("focus"));
+    away(100);
+    focus();
+    setHidden(true);
+    away(10_000);
+    focus();
+    expect(back).not.toHaveBeenCalled();
+    setHidden(false);
+    document.dispatchEvent(new Event("visibilitychange"));
+    focus();
+    expect(back).toHaveBeenCalledTimes(1);
+    away(10_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    focus();
+    expect(back).toHaveBeenCalledTimes(2);
+    away(10_000);
+    focus();
+    focus();
+    expect(back).toHaveBeenCalledTimes(3);
+    stop();
+    away(10_000);
+    focus();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(back).toHaveBeenCalledTimes(3);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
 
 describe("whenVisible", () => {
   it("runs the wrapped function while the page is visible", () => {

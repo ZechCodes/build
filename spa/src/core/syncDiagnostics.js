@@ -61,7 +61,47 @@ function sqlSnapshot(providers) {
   return total;
 }
 
-export function createSyncDiagnostics({ now = () => performance.now() } = {}) {
+// A frame callback estimates when the cache draw can be seen. Only compare
+// aggregate badge counts. Never retain rows or infer a server change.
+function returnTiming(now, frame) {
+  const sample = (reason) => ({ reason, frame: null, inbox: null, unreadChange: null, alertChange: null });
+  let returns = [sample("open")], epoch = 0, latest = null, baseline = null;
+  let pending = false;
+  const inWindow = (record) => returns.at(-1) === record && !globalThis.document?.hidden && now() - epoch <= 30_000;
+  const unreadChanged = (record) => record.unreadChange === null && latest.unread !== baseline.unread;
+  const alertsChanged = (record) => record.alertChange === null && (latest.asks !== baseline.asks || latest.updates !== baseline.updates);
+
+  function returned(reason) {
+    if (reason !== "visible" && reason !== "focus") return;
+    const record = sample(reason);
+    returns = [...returns.slice(-7), record];
+    epoch = now();
+    baseline = latest;
+    pending = false;
+    frame(() => { if (inWindow(record)) record.frame = now() - epoch; });
+  }
+
+  function inbox(unread, { asks, updates }) {
+    latest = { unread: count(unread), asks: count(asks), updates: count(updates) };
+    const record = returns.at(-1);
+    if (!record || pending || !inWindow(record)) return;
+    baseline ??= latest;
+    if (record.inbox !== null && !unreadChanged(record) && !alertsChanged(record)) return;
+    pending = true;
+    frame(() => {
+      if (!inWindow(record)) return;
+      pending = false;
+      const elapsed = now() - epoch;
+      record.inbox ??= elapsed;
+      if (unreadChanged(record)) record.unreadChange = elapsed;
+      if (alertsChanged(record)) record.alertChange = elapsed;
+    });
+  }
+
+  return { returned, inbox, report: () => returns, clear: () => { returns = []; baseline = latest = null; } };
+}
+
+export function createSyncDiagnostics({ now = () => performance.now(), frame = (run) => globalThis.requestAnimationFrame?.(run) } = {}) {
   let periods = [], current = null, devices = [];
   let passes = new WeakMap(), requests = new WeakMap();
   const unsettled = new Set(), providers = new Set();
@@ -72,6 +112,7 @@ export function createSyncDiagnostics({ now = () => performance.now() } = {}) {
     if (Number.isFinite(value)) lastTime = Math.max(lastTime, value);
     return lastTime;
   };
+  const timing = returnTiming(time, frame);
 
   function dropPeriod(period) {
     period.tally.active = false;
@@ -200,12 +241,13 @@ export function createSyncDiagnostics({ now = () => performance.now() } = {}) {
   function report() {
     const at = time();
     const items = itemTotals(periods);
-    return structuredClone({ periods: periods.map((period) => reportPeriod(period, at)), devices,
+    return structuredClone({ returns: timing.report(), periods: periods.map((period) => reportPeriod(period, at)), devices,
       liveCount: devices.length, sql: sqlSnapshot(providers), items, oldestUnsettledMs: oldest([...unsettled], at),
       oldestUnsettledSampled: items.unsettled > items.retained });
   }
 
   function clear() {
+    timing.clear();
     const active = Boolean(current);
     for (const period of periods) dropPeriod(period);
     periods = [];
@@ -216,7 +258,7 @@ export function createSyncDiagnostics({ now = () => performance.now() } = {}) {
     if (active) ring(true);
   }
 
-  return { ring, passStart, passEnd, stageStart, snapshot, selected, successor, itemQueued,
+  return { returned: timing.returned, inbox: timing.inbox, ring, passStart, passEnd, stageStart, snapshot, selected, successor, itemQueued,
     itemStart: (token) => milestone(token, "start"), itemReceipt: (token) => milestone(token, "receipt"),
     itemSettled, deviceState, registerSqlCredits, report, clear };
 }

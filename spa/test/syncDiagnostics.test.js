@@ -7,6 +7,44 @@ function fixture() {
 }
 
 describe("sync timing recorder", () => {
+  it("times the first frame and later Inbox count changes separately on return", () => {
+    let time = 50;
+    const frames = [];
+    const d = createSyncDiagnostics({ now: () => time, frame: (next) => frames.push(next) });
+    const flush = () => frames.splice(0).forEach((run) => run());
+    d.inbox(1, { asks: 0, updates: 0 });
+    flush();
+    d.returned("focus");
+    time += 10;
+    flush();
+    d.inbox(1, { asks: 0, updates: 0 });
+    time += 5;
+    flush();
+    d.inbox(2, { asks: 0, updates: 0 });
+    time += 10;
+    flush();
+    d.inbox(3, { asks: 1, updates: 0 });
+    time += 10;
+    flush();
+    expect(d.report().returns).toEqual([
+      { reason: "open", frame: null, inbox: 50, unreadChange: null, alertChange: null },
+      { reason: "focus", frame: 10, inbox: 15, unreadChange: 25, alertChange: 35 },
+    ]);
+  });
+
+  it("bounds timing samples, omits private fields and retires queued frames on clear", () => {
+    const frames = [];
+    const d = createSyncDiagnostics({ frame: (next) => frames.push(next) });
+    for (let i = 0; i < 10; i++) d.returned("visible");
+    d.returned("private-id");
+    d.inbox(2, { asks: 1, updates: 2, secret: "private" });
+    expect(d.report().returns).toHaveLength(8);
+    expect(JSON.stringify(d.report())).not.toContain("private");
+    d.clear();
+    frames.forEach((run) => run());
+    expect(d.report().returns).toEqual([]);
+  });
+
   it("records monotonic period, pass, stage, snapshot and request milestones", () => {
     const { diagnostics: d, tick } = fixture();
     d.ring(true);

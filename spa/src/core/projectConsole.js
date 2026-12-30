@@ -2,7 +2,7 @@
 // the next shell; each standing tab keeps its captured location for life.
 import { el } from "../dom.js";
 import { esc } from "./text.js";
-import { consoleKey, consoleTakesKey, grownConsoleSize, toggledConsoleSize } from "./consoleModel.js";
+import { consoleKey, consoleTakesKey, grownConsoleSize } from "./consoleModel.js";
 import { consoleHeadHtml, consoleToggleHtml, consoleTabHtml, consoleNewTerminalHtml, consoleGrowHtml, mountUserTerminalPane } from "./console.js";
 import { hideConsoleBody, revealConsoleBody, watchConsoleFold } from "./consoleFold.js";
 import { terminalManager } from "../terminal/manager.js";
@@ -28,7 +28,7 @@ export function mountProjectConsole(host, context) {
   const address = (scope) => ({ deviceId: context.deviceId, entityId: directoryCacheId(scope), kind: "terminals" });
   const projectsAddress = { deviceId: context.deviceId, entityId: "", kind: "projects" };
   const state = { disposed: false, sources: [], tabs: [], selected: null, sourceId: null, supported: false,
-    empty: false, showEmpty: false, pane: null, paneKey: null, mountAbort: null, mounting: 0, listeners: new Set(), records: new Map() };
+    empty: false, pane: null, paneKey: null, mountAbort: null, mounting: 0, listeners: new Set(), records: new Map() };
   const collectingSources = new Map();
   let collecting = 0;
   let collected = 0;
@@ -44,10 +44,7 @@ export function mountProjectConsole(host, context) {
   });
   const remember = () => selections.write({ sourceId: state.sourceId, selected: state.selected });
   const emitSize = () => { for (const listener of state.listeners) listener(fold.size); };
-  const toggle = () => {
-    state.showEmpty = fold.size === "collapsed" && !state.tabs.length;
-    return fold.setSize(toggledConsoleSize(fold.size, fold.reopenSize));
-  };
+  const toggle = () => fold.toggle({ showEmpty: !state.tabs.length });
   const currentTab = () => state.tabs.find((tab) => tab.id === state.selected);
   const currentSource = () => state.sources.find((source) => source.id === state.sourceId);
 
@@ -124,7 +121,7 @@ export function mountProjectConsole(host, context) {
 
   function paint() {
     if (state.disposed || !uiReady) return;
-    if (fold.collapseIfEmpty(state.empty && !state.showEmpty)) return;
+    if (fold.collapseIfEmpty(!state.tabs.length, state.empty)) return;
     if (!host.querySelector(".console")) {
       host.innerHTML = `<div class="console"><div class="console-head">${consoleHeadHtml(fold.size)}</div><div class="console-body" hidden></div></div>`;
       host.querySelector("#console-toggle").onclick = toggle;
@@ -182,8 +179,8 @@ export function mountProjectConsole(host, context) {
     }));
     // A missing source roster is still unknown, even if every other
     // source is empty. An explicitly opened empty picker stays open.
-    state.empty = state.supported && records.length > 0 && records.every(({ record }) => Array.isArray(record?.value?.tabs) && record.value.tabs.length === 0);
-    if (state.tabs.length) state.showEmpty = false;
+    state.empty = state.supported && records.length > 0 && records.every(({ record }) =>
+      Array.isArray(record?.value?.tabs) && record.value.tabs.length === 0);
     reconcileSelections(sources);
     paint();
     listMissing(records);

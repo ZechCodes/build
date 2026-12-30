@@ -22,7 +22,6 @@ import {
   consoleTakesKey,
   grownConsoleSize,
   takeConsoleTerminal,
-  toggledConsoleSize,
 } from "./consoleModel.js";
 import { cachedTerminalTransport } from "./httpConnections.js";
 import { RECONNECTING_MESSAGE, attachConnectionOverlay, attachTransportLabel, whenTerminalReconnects } from "./surfaceTabs.js";
@@ -500,7 +499,7 @@ export function mountConsole(host, context) {
 
   const paint = () => {
     if (disposed || !sizeKnown) return;
-    if (fold.collapseIfEmpty(terms && tabsKnown && terms.empty())) return;
+    if (fold.collapseIfEmpty(terms?.empty(), tabsKnown)) return;
     if (!host.querySelector(".console")) {
       host.innerHTML = `<div class="console"><div class="console-head"></div><div class="console-body" hidden></div></div>`;
     }
@@ -683,7 +682,7 @@ export function mountConsole(host, context) {
 
   const toggleConsole = () => {
     if (fold.size === "collapsed" && !hasSomethingToShow()) return;
-    fold.setSize(toggledConsoleSize(fold.size, fold.reopenSize));
+    fold.toggle();
   };
 
   // ---- the keyboard ----------------------------------------------------------

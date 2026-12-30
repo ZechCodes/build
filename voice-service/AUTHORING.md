@@ -285,6 +285,10 @@ the same listener and session code.
 )
 ```
 
+The first-use trial ran only `voice-check --scenario finish_pre_mute` for the
+independent example. The real-model spoken results from that trial are for
+voice kit 0.4.1.
+
 A focused pass has `scope=scenario`. For a full run against your own adapter,
 schedule the backend scripts in [CHECKER.md](CHECKER.md) on admitted sockets
 in checker order, including the reset follow-ups. That document also has a

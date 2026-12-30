@@ -298,5 +298,12 @@ it("keeps an embedded preview from swallowing the page drop or opening the file"
     await expectGreyed(page, "chat");
     expect(await page.frameLocator("#preview").locator("p").innerText()).toBe("Sample preview");
     expect(await page.locator(".notice-summary").allTextContents()).toContain("You can’t drop files here.");
+
+    // The preview is now live. Cross straight from the greyed chat to it.
+    const back = await startDrag(page, await center(note(chatShade(page))));
+    await back.over(point);
+    await back.drop(point);
+    expect(await page.locator(".notice-summary").count()).toBe(2);
+    expect(await page.frameLocator("#preview").locator("p").innerText()).toBe("Sample preview");
   });
 }, 30_000);

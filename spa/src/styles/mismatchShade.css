@@ -15,7 +15,9 @@
 [data-file-preview] > .mismatch-shade { opacity:0 !important; pointer-events:none; }
 /* Keep dragleave addressed to the host even if a cache repaint replaces
    the child under the pointer before the user cancels. On the page this
-   also keeps a preview iframe from receiving the browser's native drop. */
+   also keeps a preview iframe from receiving the browser's native drop,
+   including the first event as the file crosses over from chat. */
+#side-panel:has(> #conversation-host[data-file-preview]) + #view::after,
 #view[data-file-preview]::after { content:""; position:absolute; inset:0; z-index:42; }
 #conversation-host[data-file-preview]::after { content:""; grid-area:1 / 1; z-index:42; }
 /* From the foot of the nav (core/shadeCover.js measures it), over the console,

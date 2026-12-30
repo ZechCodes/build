@@ -100,8 +100,8 @@ impl StoreWriter {
     ) -> Result<T, StoreError> {
         self.read_pool
             .as_ref()
-            .and_then(super::ReadPool::try_acquire)
-            .ok_or(StoreError::ReadPoolBusy)?
+            .expect("startup initializes the read pool before serving reads")
+            .acquire_for_sync_read()?
             .read_sqlite(work)
     }
 

@@ -1,15 +1,16 @@
-//! Bounded independent SQLite readers. Checkout waits asynchronously; SQL runs
-//! on the dedicated read workers, and every request gets one fresh snapshot.
+//! Independent SQLite snapshots. The worker pool bounds asynchronous reads.
+//! Synchronous adapters can open a read-only connection if that pool is full.
 mod classes;
 use super::StoreError;
 use crate::secrets::clock::SecretReadClock;
 pub(crate) use classes::ReadClass;
 use rusqlite::{Connection, OpenFlags};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 pub(crate) const READ_CONNECTIONS: usize = 8;
+const CACHED_OVERFLOW_READERS: usize = 2;
 
 #[derive(Clone)]
 pub struct ReadPool {
@@ -17,9 +18,11 @@ pub struct ReadPool {
 }
 
 struct Pool {
+    path: PathBuf,
     secret_retries: Arc<super::secrets::SecretReadRetries>,
     secret_clock: Arc<SecretReadClock>,
     available: Mutex<Vec<Connection>>,
+    overflow: Mutex<Vec<Connection>>,
     permits: Arc<Semaphore>,
     classes: classes::ReadQuotas,
     // Fields drop in declaration order: close every idle reader before the
@@ -92,7 +95,7 @@ impl ReadPool {
             }
             available.push(connection);
         }
-        let mut pool = Self::from_connections(available, writer);
+        let mut pool = Self::from_connections(path, available, writer);
         let inner = Arc::get_mut(&mut pool.inner).unwrap();
         inner.secret_retries = retries;
         inner.secret_clock = secret_clock;
@@ -108,12 +111,18 @@ impl ReadPool {
         Ok(pool)
     }
 
-    fn from_connections(available: Vec<Connection>, writer: Arc<Mutex<Connection>>) -> Self {
+    fn from_connections(
+        path: &Path,
+        available: Vec<Connection>,
+        writer: Arc<Mutex<Connection>>,
+    ) -> Self {
         Self {
             inner: Arc::new(Pool {
+                path: path.to_owned(),
                 secret_retries: Arc::new(super::secrets::SecretReadRetries::default()),
                 secret_clock: Arc::new(SecretReadClock::default()),
                 available: Mutex::new(available),
+                overflow: Mutex::new(Vec::with_capacity(CACHED_OVERFLOW_READERS)),
                 permits: Arc::new(Semaphore::new(READ_CONNECTIONS)),
                 classes: classes::ReadQuotas::new(),
                 _writer_lifetime: writer,
@@ -141,11 +150,29 @@ impl ReadPool {
         self.checkout(permit)
     }
 
-    /// Synchronous tracker preflights must never wait for capacity while
-    /// holding application state. A saturated pool returns a retryable error.
+    /// Bounded readers use this to defer work when no worker slot is free.
     pub(crate) fn try_acquire(&self) -> Option<ReadConnection> {
         let permit = self.inner.permits.clone().try_acquire_owned().ok()?;
         Some(self.checkout(permit))
+    }
+
+    /// Synchronous callers often hold application state, or make decisions
+    /// where an admission error could be mistaken for a missing record.
+    pub(super) fn acquire_for_sync_read(&self) -> Result<ReadConnection, StoreError> {
+        if let Some(reader) = self.try_acquire() {
+            return Ok(reader);
+        }
+        let cached = self
+            .inner
+            .overflow
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .pop();
+        let connection = match cached {
+            Some(connection) => connection,
+            None => open_read_connection(&self.inner.path)?,
+        };
+        Ok(self.borrow(connection, None))
     }
 
     fn checkout(&self, permit: OwnedSemaphorePermit) -> ReadConnection {
@@ -156,10 +183,18 @@ impl ReadPool {
             .unwrap_or_else(|poison| poison.into_inner())
             .pop()
             .expect("permit owns a read connection");
+        self.borrow(connection, Some(permit))
+    }
+
+    fn borrow(
+        &self,
+        connection: Connection,
+        permit: Option<OwnedSemaphorePermit>,
+    ) -> ReadConnection {
         ReadConnection {
             connection: Some(connection),
             pool: self.inner.clone(),
-            permit: Some(permit),
+            permit,
             class_permit: None,
             #[cfg(test)]
             observer: None,
@@ -247,11 +282,22 @@ impl ReadConnection {
 impl Drop for ReadConnection {
     fn drop(&mut self) {
         if let Some(connection) = self.connection.take() {
-            self.pool
-                .available
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .push(connection);
+            if self.permit.is_some() {
+                self.pool
+                    .available
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .push(connection);
+            } else {
+                let mut overflow = self
+                    .pool
+                    .overflow
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if overflow.len() < CACHED_OVERFLOW_READERS {
+                    overflow.push(connection);
+                }
+            }
         }
         // Return the connection before releasing its permit to the next waiter.
         self.permit.take();

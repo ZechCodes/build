@@ -193,8 +193,6 @@ pub enum StoreError {
     TaskTimelineCursorInvalid,
     #[error("task stall read pool is busy")]
     TaskStallReadBusy,
-    #[error("busy: SQLite read pool is occupied")]
-    ReadPoolBusy,
     #[error("task custody changed since observation")]
     CustodyChanged,
     #[error("invalid retention policy: {0}")]
@@ -715,10 +713,7 @@ impl Store {
     /// Synchronous store adapters must never wait for the writer or for a
     /// read slot. Asynchronous readers have a separate admission path.
     fn with_read<T>(&self, work: impl FnOnce(&ReadTransaction<'_>) -> T) -> Result<T, StoreError> {
-        self.read_pool
-            .try_acquire()
-            .ok_or(StoreError::ReadPoolBusy)?
-            .read(work)
+        self.read_pool.acquire_for_sync_read()?.read(work)
     }
 
     /// Whether opening this store ran the task rename (#190).

@@ -90,6 +90,11 @@ fn decode_summary_candidate(
 fn task_projection_reads_while_the_writer_is_held() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::new(root.path()).unwrap();
+    let pool = store.read_pool();
+    let _borrowers: Vec<_> = (0..super::read_pool::READ_CONNECTIONS)
+        .map(|_| pool.try_acquire().unwrap())
+        .collect();
+    assert!(pool.try_acquire().is_none());
     let writer = store.writer_for_test();
     let result = std::thread::scope(|workers| {
         let (send, receive) = std::sync::mpsc::channel();

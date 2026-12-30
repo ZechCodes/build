@@ -9,6 +9,7 @@ import { readUnknownLevels } from "./alertLevelDemand.js";
 import { isOpen } from "./alertModel.js";
 import { bridgeAdapter, onBridgeGreeted } from "./changeEvents.js";
 import { liveContexts } from "./deviceContexts.js";
+import { trackVisibleRead } from "./visibleReadPriority.js";
 import { onSyncReturn } from "./visibility.js";
 
 const PAGE_LIMIT = 200;
@@ -70,7 +71,7 @@ async function refresh(deviceId, fence, projectId = null, attempt = 0) {
 async function greeted(deviceId) {
   const fence = sessionFence(deviceId);
   if (!fence.adapter?.capabilities.alerts?.v1) return;
-  await refresh(deviceId, fence);
+  await trackVisibleRead(fence.adapter, refresh(deviceId, fence));
   if (fence.current()) await resumeAlertWrites(deviceId);
 }
 
@@ -90,7 +91,7 @@ export function startAlertSync() {
     onSyncReturn(() => {
       for (const { deviceId, adapter } of liveContexts()) {
         const fence = sessionFence(deviceId);
-        if (adapter?.capabilities.alerts?.v1 && fence.adapter === adapter) void refresh(deviceId, fence);
+        if (adapter?.capabilities.alerts?.v1 && fence.adapter === adapter) void trackVisibleRead(fence.adapter, refresh(deviceId, fence));
       }
     }),
     onBridgeGreeted((deviceId) => void greeted(deviceId)),

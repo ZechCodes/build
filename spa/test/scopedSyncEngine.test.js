@@ -233,6 +233,7 @@ it("resnapshots device leases and preserves large opaque page and change continu
   expect(await engine.catchUp(device)).toBe(true);
   expect(request.mock.calls.map(([method]) => method)).toEqual([
     "sync.snapshot", "sync.snapshot", "sync.snapshot", "sync.snapshot", "sync.changes", "sync.changes"]);
+  expect(request.mock.calls[0][1]).toEqual({ scope: device, limit: 500 });
   expect(request.mock.calls[1][1]).toEqual({ scope: device, page, limit: 500 });
   expect(request.mock.calls[3][1]).toEqual({ scope: device, page, limit: 500 });
   expect(request.mock.calls[5][1]).toEqual({ scope: device, cursor: "opaque-S", continuation });
@@ -419,4 +420,15 @@ it("keeps backing off when whole multipage snapshots are refused again and again
   await vi.advanceTimersByTimeAsync(1000); expect(store.publish).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(1999); expect(store.publish).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(1); expect(store.publish).toHaveBeenCalledTimes(3);
+});
+
+it("uses full-sized dashboard pages from the first request through the last", async () => {
+  const scope = { kind: "project_tasks", project_id: "project-1" };
+  const rpc = vi.fn().mockResolvedValueOnce(first()).mockResolvedValueOnce(second()).mockResolvedValue(changes());
+  const { engine } = await fixture(rpc);
+  engine.track(scope);
+  expect(await engine.catchUp(scope)).toBe(true);
+  expect(rpc.mock.calls.slice(0, 2).map(([, params]) => params)).toEqual([
+    { scope, limit: 500 }, { scope, limit: 500, page: "p2" },
+  ]);
 });

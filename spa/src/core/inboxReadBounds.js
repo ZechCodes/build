@@ -70,11 +70,11 @@ const signatureOf = (row) => JSON.stringify(isTask(row)
  * machine to bring that cache up to date. All four are asynchronous and may
  * fail; a failure only leaves the row unproven.
  */
-export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refreshTask }) {
+export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refreshTask, warmChat = refreshChat, watchChat }) {
   const held = new Map(); // row key -> { signature, bound }
   const sources = {
-    chat: { bound: async (row) => chatBound(row, await loadChat(row)), refresh: refreshChat, warmsOnPaint: true },
-    task: { bound: async (row) => taskBound(row, await loadTask(row)), refresh: refreshTask, warmsOnPaint: false },
+    chat: { bound: async (row) => chatBound(row, await loadChat(row)), refresh: refreshChat, warm: warmChat, watch: watchChat },
+    task: { bound: async (row) => taskBound(row, await loadTask(row)), refresh: refreshTask },
   };
   const sourceOf = (row) => isTask(row) ? sources.task : sources.chat;
   const quietly = (work) => Promise.resolve().then(work).catch(() => null);
@@ -82,21 +82,36 @@ export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refresh
   /** `demanded` asks the machine first; a paint asks only a source that warms. */
   async function prove(row, entry, { demanded = false } = {}) {
     const source = sourceOf(row);
-    const read = () => quietly(() => source.bound(row));
+    const wanted = () => held.get(row.key) === entry && !entry.bound;
     const ask = () => quietly(() => source.refresh(row));
+    const read = async () => {
+      const bound = await quietly(() => source.bound(row));
+      if (!bound || !wanted()) return;
+      entry.bound = bound;
+      entry.stop?.();
+      entry.stop = null;
+    };
+    // The sync owner may be a different tab. Listen before reading to cover
+    // a commit between the initial miss and the background request.
+    entry.stop = source.watch?.(row, read);
     if (demanded) await ask();
-    let bound = await read();
-    if (!bound && !demanded && source.warmsOnPaint) {
-      await ask();
-      bound = await read();
+    await read();
+    if (wanted() && !demanded && source.warm) {
+      await quietly(() => source.warm(row, wanted));
+      if (wanted()) await read();
     }
-    if (held.get(row.key) === entry) entry.bound = bound;
+  }
+
+  function drop(key) {
+    held.get(key)?.stop?.();
+    held.delete(key);
   }
 
   function entryFor(row) {
     const signature = signatureOf(row);
     const known = held.get(row.key);
     if (known?.signature === signature) return null;
+    drop(row.key);
     const entry = { signature, bound: null };
     held.set(row.key, entry);
     return entry;
@@ -106,7 +121,7 @@ export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refresh
   function prepare(rows) {
     const targets = rows.filter(isBulkReadTarget);
     const keys = new Set(targets.map((row) => row.key));
-    for (const key of held.keys()) if (!keys.has(key)) held.delete(key);
+    for (const key of held.keys()) if (!keys.has(key)) drop(key);
     for (const row of targets) {
       const entry = entryFor(row);
       if (entry) void prove(row, entry);
@@ -133,6 +148,7 @@ export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refresh
   /** Ask each row's machine again, for a later attempt. */
   function refresh(rows) {
     return Promise.all(rows.map((row) => {
+      drop(row.key);
       const entry = { signature: signatureOf(row), bound: null };
       held.set(row.key, entry);
       return prove(row, entry, { demanded: true });

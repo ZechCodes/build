@@ -474,7 +474,7 @@ const sourceFingerprintParts = {
   // #425: conversation.set_level and tasks.set_level, by their literal names.
   "core/levelChanges.js": ["23e82ba4", "fca8bf41", "8ab9796a", "487ba1d1", "50818cf1", "b2af79a8", "8138af7d", "1d12583b"],
   // #425: alerts.list, by its literal name.
-  "core/alertSync.js": ["035cd17d", "bfd71c59", "5119a87f", "27b6970b", "f128fdec", "51f1578f", "f1c5f9d3", "6e30f55c"],
+  "core/alertSync.js": ["90cc4f50", "3c29a5d0", "95dca9ea", "2c6c0893", "6f29144a", "a8e61786", "b7c8261e", "21483961"],
   // #425: one reviewed dispatch, whose method is one of the two in the frozen VERBS table: alerts.answer and alerts.clear.
   // #509: a failure is noted and announced in fixed words; the dispatch, its methods and params are unchanged.
   // #1978: voice answers through here too, and a refusal is told by refusedByBridge; methods and params are unchanged.
@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
-  "core/cacheSync.js": ["cff6a9c0", "29effad3", "a496aa1f", "822688b3", "2d03f447", "cb4e0c68", "1b568525", "d92ac42b"],
+  "core/cacheSync.js": ["11d6f746", "97eb371a", "c2bda3b4", "22f48971", "e38d536a", "5519d65c", "e94db1a6", "e2602a32"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -781,7 +781,7 @@ const sourceFingerprintParts = {
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
   // #1202: device snapshot continuations use the existing sync.snapshot limit parameter.
-  "core/scopedSyncEngine.js": ["e8390616", "e8016f6a", "49835e1a", "6151e17e", "9aa16059", "6c87b983", "0e3a5377", "cc7273df"],
+  "core/scopedSyncEngine.js": ["6b20fb08", "e0628a03", "b0a6cb4e", "471bb4ba", "61abbd3f", "c3182e74", "291079ca", "309994dc"],
   // #1005: staged-secret draft metadata and cache reads use explicit secrets.* methods.
   // #1006 stage/revoke are the two finite methods forwarded by agentRail's
   // reviewed secret draft dispatcher; unavailable live capability rejects.
@@ -847,8 +847,8 @@ const sourceFingerprintParts = {
   // #790: reveal an open task or follow the alert link through existing navigation. No RPC or producer changes.
   // #829 opens a sub-task alert in the existing task chat. No RPC, alias or producer changes.
   "core/conversationHost.js": ["7f0bf736", "d08e6b33", "2076a7d8", "2097fb67", "97e412fe", "b70a8e0d", "2794ad05", "a987805c"],
-  "core/inboxMarkAllRead.js": ["4a7717ed", "2de77969", "85edf6f6", "0b039ad6", "9f4ea791", "5e11b7f7", "462052db", "055e6a90"],
-  "core/inboxReadBounds.js": ["ba0e0a80", "2ee25586", "0ba06f85", "16d1ad43", "895d02a7", "85f1bb9e", "d7151801", "6bcfeba8"],
+  "core/inboxMarkAllRead.js": ["69a9715a", "0f9a64f5", "fb136312", "15c97738", "b24292f7", "681d55f2", "357cb805", "ff0e8d01"],
+  "core/inboxReadBounds.js": ["78ddcaa4", "9cca5e88", "81e3dc2d", "5ddcc55e", "4cd6ae80", "2ef2c151", "fb98bfd6", "2dfd239a"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
   "core/taskActionDispatch.js": ["eb30c0ef", "04f0c1e8", "287d55bb", "8a9daba1", "ee21a785", "5751b2cd", "60c85810", "7c20c33e"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.

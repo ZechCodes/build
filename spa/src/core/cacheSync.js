@@ -65,6 +65,7 @@ import { createTaskPhases, taskReadScope } from "./syncTaskPhases.js";
 import { createTaskReadQueue } from "./serialTaskReads.js";
 import { readSyncEnvironments, readSyncLists } from "./syncLists.js";
 import { admitEnvironmentListWrite, writeCachedEnvironments } from "./environmentCache.js";
+import { visibleReadsSettled, trackVisibleRead } from "./visibleReadPriority.js";
 import { App } from "../appState.js";
 import { contextFor, liveContexts, onDeviceStateChanged } from "./deviceContexts.js";
 import { bridgeCapabilities, onSubscriptionHeld, subscriptionsSettledFor, watchChanges } from "./changeEvents.js";
@@ -190,6 +191,9 @@ let stopCacheWatch = null;
 // otherwise hand work that predates it a fresh set of fences.
 let lifetime = 0;
 const syncedSessions = new Map(); // deviceId → the session its last pass ran on
+// Invalidate even queued warm-ups when a new pass starts, including a
+// short pass that finishes before their replies return.
+const warmWindows = new WeakMap();
 const passes = new Map(); // deviceId → the pass running on it, so triggers never stack
 const connectionPassRequests = new Map();
 const connectionSyncListeners = new Set();
@@ -317,6 +321,7 @@ const syncContext = (context, turn = null) => {
   return {
     deviceId: context.deviceId,
     call: context.rpc,
+    adapter: context.adapter,
     session,
     requestScope,
     syncTurn: turn,
@@ -340,7 +345,16 @@ const foregroundPlanner = (context) => {
 
 // A push can own the serialized task walk that a foreground job joins. It
 // follows foreground priority, but must not wait on that job's pass barrier.
-const beforeBackgroundRead = (context, scope) => context.syncTurn?.phases?.beforeBackgroundRead(scope);
+function beforeBackgroundRead(context, scope) {
+  if (!lazyViewReadsEnabled(context.deviceId)) return context.syncTurn?.phases?.beforeBackgroundRead(scope);
+  return afterVisibleReads(context, scope);
+}
+
+async function afterVisibleReads(context, scope) {
+  const ready = await visibleReadsSettled(context.adapter);
+  const planned = await context.syncTurn?.phases?.beforeBackgroundRead(scope);
+  return () => ready() && planned?.() !== false;
+}
 
 /** Recheck the record's visibility at admission and dispatch. All RPCs needed
  * to finish that record inherit its scope, including a thread's repairs. */
@@ -369,7 +383,10 @@ function threadReadIsVisible(context, scope) {
 function wakeThreadReads() {
   for (const deviceId of subscriptions.keys()) followVisibleThread(deviceId);
   for (const queues of pushQueues.values()) queues.scope.wake();
-  for (const pass of passes.values()) void pass.foreground?.();
+  for (const pass of passes.values()) {
+    pass.visibleChat?.follow();
+    void pass.foreground?.();
+  }
 }
 
 /** One read, written through by the caller. A failure is a cold record: the
@@ -555,6 +572,7 @@ const sessionOf = (deviceId) => contextFor(deviceId)?.session ?? null;
  *  question is only ever whether it got all the way through. */
 function startPass(deviceId, connection = null, groups = null, reason) {
   const turn = { groups, observed: new Set(), successorGroups: undefined, connection, session: sessionOf(deviceId), superseded: false, reading: false, again: false, next: null, done: null };
+  warmWindows.delete(turn.session);
   turn.done = (async () => {
     try {
       return await orderedSync(deviceId, turn, reason);
@@ -596,18 +614,31 @@ function diagnosticStage(turn, name) {
   turn.finishDiagnosticStage = syncDiagnostics.stageStart(turn.diagnostic, name);
 }
 
+async function prepareReads(context, turn, reason) {
+  const { deviceId } = context;
+  diagnosticStage(turn, "subscriptions");
+  const early = lazyViewReadsEnabled(deviceId) && (turn.connection || reason === "visibility");
+  if (early) {
+    turn.visibleChat = startVisibleChat(context);
+    turn.scopedRecovery = recoverScopes(deviceId, reason).catch(() => []);
+  }
+  await subscribeDevice(context);
+  if (!context.active()) return;
+  diagnosticStage(turn, "held");
+  await heldBeforeReading(context);
+  if (!context.active()) return;
+  turn.scopedRecovery ||= recoverScopes(deviceId, reason);
+  if (deviceScopedSyncOwns(deviceId)) await turn.scopedRecovery;
+  if (early) await visibleReadsSettled(context.adapter);
+}
+
 async function orderedSync(deviceId, turn, reason) {
   const context = await greetedContext(deviceId, turn);
   if (!context) return false;
-  diagnosticStage(turn, "subscriptions");
-  await subscribeDevice(context);
+  await prepareReads(context, turn, reason);
   if (!context.active()) return false;
-  diagnosticStage(turn, "held");
-  await heldBeforeReading(context);
-  if (!context.active()) return false;
-  const scopedRecovery = reason === "visibility" ? wakeScopedSync(deviceId) : captureScopedSync(deviceId);
-  if (deviceScopedSyncOwns(deviceId)) await scopedRecovery;
-  const readers = reason === "visibility" ? returnReaders(context) : workspaceReaders;
+  const scopedRecovery = turn.scopedRecovery;
+  const readers = turn.visibleChat?.readers || workspaceReaders;
   const recovery = fileRecoveryFor(context, turn.session);
   const recoveryRevision = recovery.revision;
   context.fileRecovery = recovery;
@@ -1713,6 +1744,28 @@ async function syncThread(context, entityId, agent, priority) {
   });
 }
 
+// Inbox can paint dozens of unproven Mark all read bounds at once.
+// Warm them only on the sync owner, behind its visible reads and through
+// the same two background slots. A click still uses the demand path.
+export async function warmInboxThread(row, wanted) {
+  const { deviceId, entityId, agentId, conversationId, threadId } = row;
+  const context = syncContext(contextFor(deviceId));
+  if (!holdingLock || !context?.session) return;
+  const target = addressOf(context, entityId, THREAD_RECORD_KIND, conversationId || agentId);
+  const active = () => context.active() && wanted() && !threadReadIsVisible(context, target);
+  const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
+  while (active()) {
+    const pass = passInFlight(deviceId);
+    if (pass) { await pass; continue; }
+    const window = warmWindows.get(context.session) || {};
+    warmWindows.set(context.session, window);
+    const idle = () => active() && warmWindows.get(context.session) === window;
+    await syncThread({ ...context, active: idle }, entityId, agent, "background").catch(() => false);
+    // Only an intervening pass gets a retry, never a network failure.
+    if (warmWindows.get(context.session) === window) return;
+  }
+}
+
 // ─── Step 0: the three subscriptions ─────────────────────────────────────────
 //
 // `s-inbox` carries every workspace's state and conversation in realtime —
@@ -1798,23 +1851,43 @@ function followVisibleThread(deviceId) {
   }) : null;
 }
 
-// A mounted chat has its own reader and push coverage. On return its
-// forward page can start alongside board.list after scoped publication.
-// Only the same visit and conversation can use it in the foreground phase.
-function returnReaders(context) {
-  const captured = captureVisibleSyncThread(context.deviceId);
-  if (!captured || !subscriptions.get(context.deviceId)?.lazyReads) return workspaceReaders;
-  const { entityId, agentId, conversationId, threadId } = captured.identity;
+const recoverScopes = (deviceId, reason) =>
+  reason === "visibility" ? wakeScopedSync(deviceId) : captureScopedSync(deviceId);
+
+// Start before subscription settlement. A subscription ACK still owns its
+// independent gap repair. Changing visits releases the wait on the old page
+// without granting its late answer permission to write.
+function startVisibleChat(context) {
+  const { deviceId } = context;
   const opening = context.session.bridgeEpoch?.current()?.opening;
-  const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
-  const early = syncThread({ ...context, active }, entityId, {
-    id: agentId, conversation_id: conversationId, thread_id: threadId,
-  }, "foreground").catch(() => false);
-  return { ...workspaceReaders, async thread(reader, entity, agent, priority) {
-    if (entity === entityId && agent.id === agentId && (agent.conversation_id || agent.id) === (conversationId || agentId)
-      && (!agent.thread_id || agent.thread_id === threadId) && await early && active()) return;
+  let current;
+  function follow(refresh = false) {
+    if ((!refresh && current?.active()) || !context.active()) return;
+    current?.release();
+    current = null;
+    const captured = captureVisibleSyncThread(deviceId);
+    if (!captured) return;
+    const { entityId, agentId, conversationId, threadId } = captured.identity;
+    const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
+    const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
+    const page = syncThread({ ...context, active }, entityId, agent, "foreground").catch(() => false);
+    let release;
+    const retired = new Promise((resolve) => { release = resolve; });
+    trackVisibleRead(context.adapter, Promise.race([page, retired]));
+    current = { active, entityId, agent, page, release };
+  }
+  async function thread(reader, entity, agent, priority) {
+    const visit = current;
+    if (visit && matchesVisit(visit, entity, agent) && await visit.page && visit.active()) return;
     return syncThread(reader, entity, agent, priority);
-  } };
+  }
+  follow();
+  return { follow, readers: { ...workspaceReaders, thread } };
+}
+
+function matchesVisit({ entityId, agent }, entity, next) {
+  return entity === entityId && next.id === agent.id && (next.conversation_id || next.id) === (agent.conversation_id || agent.id)
+    && (!next.thread_id || next.thread_id === agent.thread_id);
 }
 
 function catchUpVisibleThread(deviceId, entityId) {
@@ -1824,13 +1897,13 @@ function catchUpVisibleThread(deviceId, entityId) {
   acknowledgeThreadCoverage(context.session);
   const { agentId, conversationId, threadId } = captured.identity;
   const active = () => context.active() && captured.active();
-  return syncThread({ ...context, active }, entityId, {
+  return trackVisibleRead(context.adapter, syncThread({ ...context, active }, entityId, {
     id: agentId, conversation_id: conversationId, thread_id: threadId,
-  }, "foreground");
+  }, "foreground"));
 }
 
 /**
- * Held on the bridge before the pass reads a thing (#142) — where the reader
+ * Wait for coverage before runtime lists (#142) where the reader
  * has something cached to look at meanwhile. A device the cache holds nothing
  * for reads at once: its reader sees nothing until it does, and a subscribe
  * can take as long as any receipted call.
@@ -1853,6 +1926,15 @@ const PASS_SUBSCRIPTIONS = new Set(["s-inbox", "s-background"]);
 const readingSessions = new Map();
 const observedReadGroups = new Map();
 
+// If coverage arrived after an early read started, even an in-flight
+// snapshot might predate the ACK. Join a trailing read for that gap.
+function repairEarlyRead(deviceId, session, subscriptionId) {
+  if (subscriptionId !== "s-inbox") return;
+  const pass = passes.get(deviceId);
+  if (!pass?.visibleChat || pass.reading || pass.session !== session) return;
+  trackVisibleRead(contextFor(deviceId)?.adapter, wakeScopedSync(deviceId).catch(() => []));
+}
+
 /** The bridge now holds a subscription a pass on this session read without:
  *  whatever changed between that read and this answer was recorded for
  *  nobody. Read again once the pass that is out, if one is, has finished — or
@@ -1861,6 +1943,7 @@ const observedReadGroups = new Map();
 function subscriptionLanded(deviceId, subscriptionId) {
   if (!holdingLock || !PASS_SUBSCRIPTIONS.has(subscriptionId)) return;
   const session = sessionOf(deviceId);
+  repairEarlyRead(deviceId, session, subscriptionId);
   if (session === null || readingSessions.get(deviceId) !== session) return;
   // File bodies and held diffs read before coverage can have missed a change.
   // Invalidate even while a subsequent pass waits for coverage: that pass
@@ -2913,9 +2996,21 @@ function catchUpOnReturn(reason) {
   for (const { deviceId } of liveContexts()) {
     // A new visibility pass owns its wake. A follower or an already running
     // pass still has to deliver the hint now.
-    if (!holdingLock || passes.has(deviceId)) void wakeScopedSync(deviceId).catch(() => {});
+    const pass = passes.get(deviceId);
+    if (!holdingLock || pass) {
+      const wake = wakeScopedSync(deviceId).catch(() => {});
+      if (holdingLock && pass) refreshRunningPass(deviceId, pass, wake);
+    }
     if (holdingLock) void syncDevice(deviceId, "visibility");
   }
+}
+
+function refreshRunningPass(deviceId, pass, wake) {
+  const context = syncContext(contextFor(deviceId), pass);
+  if (!context?.active() || context.session !== pass.session || !lazyViewReadsEnabled(deviceId)) return;
+  trackVisibleRead(context.adapter, wake);
+  if (pass.visibleChat) pass.visibleChat.follow(true);
+  else pass.visibleChat = startVisibleChat(context);
 }
 
 export function startCacheSync() {

@@ -36,7 +36,7 @@ beforeEach(async () => {
     "thread.page": { items: [], has_more: false }, "git.status": { files: [] }, "fs.tree": { entries: [] },
     "term.list": { terminals: [] }, "git.log": { commits: [] }, "git.unpushed": { commits: [] },
   };
-  fake.context = { deviceId: "lazy-device", session: {}, greeted: Promise.resolve(), active: () => true,
+  fake.context = { deviceId: "lazy-device", adapter: {}, session: {}, greeted: Promise.resolve(), active: () => true,
     rpc: vi.fn(async (method) => answers[method] || {}) };
   fake.context.cacheScope = { deviceId: "lazy-device", active: () => true };
   sync = await import("../src/core/cacheSync.js");
@@ -123,7 +123,8 @@ it("repairs the conversation selected at ACK and retires the repair on reconnect
     await oldRepair;
     const target = { deviceId: selected.deviceId, entityId: selected.entityId, kind: "thread", sub: selected.conversationId };
     expect((await readCached(target)).value).toMatchObject({ items: page("from the replacement session", "generation-b", 1).items, deliveredSequence: 1 });
-    expect(previousRpc.mock.calls.filter(([method]) => method === "thread.page")).toHaveLength(1);
+    expect(previousRpc.mock.calls.filter(([method]) => method === "thread.page").map(([, params]) => params.agent_id))
+      .toEqual(["agent-a", "agent-b"]);
     expect(fake.context.rpc.mock.calls.filter(([method]) => method === "thread.page")).toHaveLength(1);
   } finally {
     oldReply.resolve(null);
@@ -179,4 +180,194 @@ it("discards a return page after the conversation is unmounted", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect((await readCached({ deviceId: "lazy-device", entityId: "lazy-run", kind: "thread",
     sub: "lazy-conversation" }))?.value).toBeUndefined();
+});
+
+const returns = ["webrtc", "http"].flatMap((transport) =>
+  ["connection", "visibility", "restore"].map((reason) => [reason, transport]));
+
+it.each(returns)("starts visible recovery before subscriptions settle on %s over %s, and keeps background behind it", async (reason, transport) => {
+  fake.context.session.transport = transport;
+  const events = await import("../src/core/changeEvents.js");
+  const runtime = await import("../src/core/scopedSyncRuntime.js");
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const { writeCached } = await import("../src/core/localCache.js");
+  const deviceId = "lazy-device";
+  const coverage = Promise.withResolvers(), scope = Promise.withResolvers(), page = Promise.withResolvers();
+  const rpc = fake.context.rpc, answer = rpc.getMockImplementation();
+  await writeCached({ deviceId, entityId: "", kind: "feed" }, { items: [row] });
+  if (reason !== "connection") {
+    sync.startCacheSync();
+    await passesSettled(sync, deviceId);
+    rpc.mockClear();
+  }
+  const stop = registerSyncThread(() => ({
+    deviceId, entityId: "lazy-run", agentId: "lazy-agent", conversationId: "lazy-conversation",
+  }));
+  const settle = vi.spyOn(events, "subscriptionsSettledFor").mockReturnValue(coverage.promise);
+  const owned = vi.spyOn(runtime, "deviceScopedSyncOwns").mockReturnValue(true);
+  const scoped = vi.spyOn(runtime, reason === "visibility" ? "wakeScopedSync" : "captureScopedSync").mockReturnValue(scope.promise);
+  rpc.mockImplementation((method) => method === "thread.page" ? page.promise : answer(method));
+  const calls = () => rpc.mock.calls.map(([method]) => method);
+  try {
+    if (reason === "connection") sync.startCacheSync();
+    else if (reason === "restore") void sync.syncRestoredDevice(deviceId, fake.context.session);
+    else void sync.syncDevice(deviceId, reason);
+    await vi.waitFor(() => expect(settle).toHaveBeenCalled());
+    expect(calls()).toContain("thread.page");
+    expect(scoped).toHaveBeenCalled();
+    coverage.resolve();
+    scope.resolve([]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls()).not.toContain("board.list");
+    page.resolve({ items: [] });
+    await passesSettled(sync, deviceId);
+    expect(calls()).toContain("board.list");
+    expect(calls().filter((method) => method === "thread.page")).toHaveLength(1);
+  } finally {
+    page.resolve(null); scope.resolve([]); coverage.resolve();
+    stop(); settle.mockRestore(); scoped.mockRestore(); owned.mockRestore();
+  }
+});
+
+it("lets a newly selected chat overtake a stalled pass and an abandoned conversation", async () => {
+  const { registerSyncThread, notifyThreadReaders } = await import("../src/core/syncVisibleScopes.js");
+  const { deviceId, rpc } = fake.context;
+  sync.startCacheSync();
+  await passesSettled(sync, deviceId);
+  const selected = { deviceId, entityId: "lazy-run", agentId: "one", conversationId: "one" };
+  const stop = registerSyncThread(() => ({ ...selected }));
+  const first = Promise.withResolvers(), board = Promise.withResolvers();
+  const reply = rpc.getMockImplementation();
+  rpc.mockClear().mockImplementation((method, params) => {
+    if (method === "thread.page" && params.agent_id === "one") return first.promise;
+    if (method === "board.list") return board.promise;
+    return reply(method, params);
+  });
+  try {
+    void sync.syncDevice(deviceId, "visibility");
+    const pages = () => rpc.mock.calls.filter(([name]) => name === "thread.page").map(([, p]) => p.agent_id);
+    await vi.waitFor(() => expect(pages()).toEqual(["one"]));
+    selected.agentId = selected.conversationId = "two";
+    notifyThreadReaders();
+    await vi.waitFor(() => expect(pages()).toEqual(["one", "two"]));
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([name]) => name === "board.list")).toBe(true));
+  } finally {
+    stop(); board.resolve({ items: [row] }); first.resolve({ items: [] });
+  }
+});
+
+it("keeps cold Mark all read transcripts behind the visible pass and uses only two slots", async () => {
+  const { deviceId, rpc } = fake.context;
+  const board = Promise.withResolvers(), pages = Promise.withResolvers();
+  const answer = rpc.getMockImplementation();
+  rpc.mockImplementation((method) => {
+    if (method === "board.list") return board.promise;
+    if (method === "thread.page") return pages.promise;
+    return answer(method);
+  });
+  sync.startCacheSync();
+  try {
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([name]) => name === "board.list")).toBe(true));
+    const jobs = [1, 2, 3].map((id) => sync.warmInboxThread({ deviceId, entityId: "lazy-run", agentId: "cold-" + id }, () => true));
+    const calls = () => rpc.mock.calls.filter(([name]) => name === "thread.page");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls()).toHaveLength(0);
+    board.resolve({ items: [row] });
+    await vi.waitFor(() => expect(calls()).toHaveLength(2));
+    pages.resolve({ items: [] });
+    await Promise.all(jobs);
+    expect(calls()).toHaveLength(3);
+  } finally {
+    board.resolve({ items: [row] }); pages.resolve(null);
+  }
+});
+
+it("holds runtime lists behind this greeting's alerts and a task selected during recovery", async () => {
+  const { trackVisibleRead } = await import("../src/core/visibleReadPriority.js");
+  const { deviceId, rpc } = fake.context;
+  const alerts = Promise.withResolvers(), task = Promise.withResolvers(), stale = Promise.withResolvers();
+  fake.context.adapter = {};
+  trackVisibleRead({}, stale.promise);
+  trackVisibleRead(fake.context.adapter, alerts.promise);
+  const methods = () => rpc.mock.calls.map(([method]) => method);
+  try {
+    sync.startCacheSync();
+    await vi.waitFor(() => expect(fake.watchers.length).toBeGreaterThan(0));
+    expect(methods()).not.toContain("board.list");
+    trackVisibleRead(fake.context.adapter, task.promise);
+    alerts.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(methods()).not.toContain("board.list");
+    task.resolve();
+    await vi.waitFor(() => expect(methods()).toContain("board.list"));
+  } finally {
+    alerts.resolve(); task.resolve(); stale.resolve();
+  }
+});
+
+it("refreshes the visible chat on return even while an older board read is stalled", async () => {
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const { deviceId, rpc } = fake.context;
+  const board = Promise.withResolvers();
+  const stop = registerSyncThread(() => ({ deviceId, entityId: "lazy-run", agentId: "lazy-agent", conversationId: "lazy-conversation" }));
+  const reply = rpc.getMockImplementation();
+  rpc.mockImplementation((method, params) => method === "board.list" ? board.promise : reply(method, params));
+  try {
+    sync.startCacheSync();
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([name]) => name === "board.list")).toBe(true));
+    rpc.mockClear();
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(rpc.mock.calls.map(([name]) => name)).toContain("thread.page"));
+  } finally { stop(); board.resolve({ items: [row] }); }
+});
+
+it("requeues an interrupted Inbox warm-up after the pass without retrying retired rows", async () => {
+  const { deviceId, rpc } = fake.context;
+  const board = Promise.withResolvers(), pending = Promise.withResolvers();
+  const answer = rpc.getMockImplementation();
+  sync.startCacheSync();
+  await passesSettled(sync, deviceId);
+  rpc.mockClear().mockImplementation((method) => {
+    if (method === "board.list") return board.promise;
+    if (method === "thread.page") return pending.promise;
+    return answer(method);
+  });
+  const pages = () => rpc.mock.calls.filter(([method]) => method === "thread.page").map(([, p]) => p.agent_id);
+  let removed = false;
+  try {
+    const jobs = ["keep", "drop", "queued"].map((agentId) => sync.warmInboxThread(
+      { deviceId, entityId: "lazy-run", agentId }, () => agentId !== "drop" || !removed));
+    await vi.waitFor(() => expect(pages()).toEqual(["keep", "drop"]));
+    void sync.syncDevice(deviceId, "visibility");
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([method]) => method === "board.list")).toBe(true));
+    removed = true;
+    pending.resolve({ items: [] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pages()).toHaveLength(2);
+    board.resolve({ items: [row] });
+    await Promise.all(jobs);
+    expect(pages().sort()).toEqual(["drop", "keep", "keep", "queued"]);
+  } finally { board.resolve({ items: [row] }); pending.resolve(null); }
+});
+
+it("uses the other tab's thread publication on the first click without a signature change", async () => {
+  const { cachedReadSources, createInboxMarkAllRead } = await import("../src/core/inboxMarkAllRead.js");
+  const { writeCached } = await import("../src/core/localCache.js");
+  const { deviceId, rpc } = fake.context;
+  const row = { key: "chat:c", deviceId, entityId: "lazy-run", agentId: "a", conversationId: "c", threadId: "t", unreadCount: 2 };
+  const io = cachedReadSources();
+  const send = vi.fn(async () => true);
+  const load = vi.spyOn(io, "loadChat");
+  const bulk = createInboxMarkAllRead({ io, senders: { chat: send } });
+  bulk.prepare([row]);
+  await vi.waitFor(() => expect(load.mock.calls.length).toBeGreaterThanOrEqual(2));
+  expect(rpc).not.toHaveBeenCalled();
+  const target = { deviceId, entityId: row.entityId, kind: "thread", sub: "c" };
+  await writeCached(target, { thread_id: "t", deliveredSequence: 11 });
+  await vi.waitFor(() => expect(load.mock.calls.length).toBeGreaterThanOrEqual(3));
+  await load.mock.results.at(-1).value;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(await bulk.run([row])).toEqual({ marked: 1, failed: 0, unproven: 0 });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ through: 11, threadId: "t" }));
+  expect(rpc).not.toHaveBeenCalled();
 });

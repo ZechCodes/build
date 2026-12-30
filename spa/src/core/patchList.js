@@ -42,6 +42,7 @@ import { patchElement } from "./domPatch.js";
 const KEY = "data-key";
 export const EXITING_ATTRIBUTE = "data-exiting";
 const ELEMENT_NODE = 1;
+const NO_TRANSFERS = new Map();
 const RENDER_SIGNATURE = Symbol("patchListRenderSignature");
 
 let exitsStarted = 0;
@@ -71,7 +72,7 @@ function renderEntry(render, entry, key, page) {
 /// it is missing the move is still a move — the element, and everything typed
 /// into it, is the same element on the other side.
 function place(container, element, anchor) {
-  const moves = element.parentNode === container && container.isConnected;
+  const moves = element.isConnected && container.isConnected && element.ownerDocument === container.ownerDocument;
   if (moves && typeof container.moveBefore === "function") {
     container.moveBefore(element, anchor);
     return;
@@ -137,11 +138,11 @@ function startExit(container, element, onExit) {
 /// Everything else keyed goes: the entries that left, and any second element
 /// claiming a key already spoken for — a ghost the paint would otherwise never
 /// be able to reach again, since a key only ever finds the first of them.
-function keptEntries(container, wanted, onExit) {
+function keptEntries(container, wanted, onExit, transfers) {
   const live = new Map();
   for (const child of [...container.children]) {
     const key = child.getAttribute(KEY);
-    if (key === null) continue;
+    if (key === null || transfers.get(key) === child) continue;
     const leaving = child.hasAttribute(EXITING_ATTRIBUTE);
     if (leaving && !wanted.has(key)) continue;
     if (leaving) child.removeAttribute(EXITING_ATTRIBUTE);
@@ -203,10 +204,14 @@ function reconcileEntry({ container, standing, entry, key, page, render, signatu
     placeChangedEntry(container, standing, anchor, stays);
     return { element: standing, made: null };
   }
-  if (standing) container.removeChild(standing);
+  if (standing) standing.remove();
   container.insertBefore(next, anchor);
   stampSignature(next, signatureOf, signature);
   return { element: next, made: { element: next, entry, arrived: !standing } };
+}
+
+function beforePlacement(standing, stays, onMove) {
+  if (standing && !stays) onMove?.(standing);
 }
 
 function placeChangedEntry(container, element, anchor, stays) {
@@ -222,10 +227,15 @@ function stampSignature(element, signatureOf, signature) {
 /// Returns the entry elements, in order. See the contract at the top of this
 /// module: identical entries come out of a paint untouched, kept entries keep
 /// their element, and `wire` runs only for the ones that had to be made.
-export function patchList(container, entries, { keyOf, render, signatureOf, wire, onEnter, onExit }) {
+///
+/// For lists painted together, `transfers` maps each key changing containers
+/// to its live element. Its old list leaves it for its new list to move, in
+/// either paint order. `onMove` sees the old face before a move or patch,
+/// including a reorder within this list. Neighbours pushed along stay put.
+export function patchList(container, entries, { keyOf, render, signatureOf, wire, onEnter, onExit, onMove, transfers = NO_TRANSFERS }) {
   const page = container.ownerDocument;
   const keys = keysWanted(entries, keyOf);
-  const live = keptEntries(container, new Set(keys), onExit);
+  const live = keptEntries(container, new Set(keys), onExit, transfers);
 
   const positions = new Map([...live.keys()].map((key, index) => [key, index]));
   const staying = alreadyInOrder(keys.map((key) => (positions.has(key) ? positions.get(key) : -1)));
@@ -238,7 +248,8 @@ export function patchList(container, entries, { keyOf, render, signatureOf, wire
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
     const key = keys[index];
-    const standing = live.get(key);
+    const standing = live.get(key) ?? transfers.get(key);
+    beforePlacement(standing, staying.has(index), onMove);
     const signature = signatureOf ? signatureOf(entry) : undefined;
     const result = reconcileEntry({
       container,

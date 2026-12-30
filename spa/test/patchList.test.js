@@ -775,3 +775,18 @@ describe("entries arriving and leaving under the caller's own motion", () => {
     expect(keysOf(list)).toEqual(["a"]);
   });
 });
+
+it.each([true, false])("transfers a row between lists before patching its old face (source first %s)", sourceFirst => {
+  const left = listIn(document), right = listIn(document);
+  const [a] = patchList(left, entriesFor("a", "b"), plan);
+  patchList(right, entriesFor("c"), plan);
+  const seen = [];
+  const hooks = { ...plan, transfers: new Map([["a", a]]), onMove: el => seen.push(el.textContent) };
+  const source = () => patchList(left, entriesFor("b"), hooks);
+  const target = () => patchList(right, [{ id: "a", label: "updated" }, ...entriesFor("c")], hooks);
+  for (const draw of sourceFirst ? [source, target] : [target, source]) draw();
+  expect(seen).toEqual(["Ago"]);
+  expect(right.firstElementChild).toBe(a);
+  expect(labelsOf(right)).toEqual(["updated", "C"]);
+  expect(keysOf(left)).toEqual(["b"]);
+});

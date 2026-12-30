@@ -28,7 +28,8 @@ const look = (row) => row.evaluate((node) => {
   const context = main.querySelector(".conversation-context");
   const bubble = main.querySelector(".conversation-count");
   const strip = node.querySelector(".row-actions");
-  const icon = strip.querySelector(".row-action svg");
+  const icons = [...strip.querySelectorAll(".row-action svg")];
+  const icon = icons[0];
   const drawing = icon.getBBox();
   const { x: inkLeft, y: inkTop } = new DOMPoint(drawing.x, drawing.y).matrixTransform(icon.getScreenCTM());
   const { y: inkBottom } = new DOMPoint(drawing.x, drawing.y + drawing.height).matrixTransform(icon.getScreenCTM());
@@ -37,9 +38,13 @@ const look = (row) => row.evaluate((node) => {
   const title = rect(name);
   const second = rect(context);
   const entry = rect(main);
+  const iconCenters = icons.map((glyph) => {
+    const { left, width } = rect(glyph);
+    return left + width / 2;
+  });
   const points = [title, second].map(({ top, height }) => ({ x: entry.right - 6, y: top + height / 2 }));
   return {
-    title, entry, row: rect(node), inkLeft, inkTop, inkBottom,
+    title, entry, row: rect(node), inkLeft, inkTop, inkBottom, iconCenters,
     titleShown: visible(name),
     bubble: bubble ? { box: rect(bubble), value: bubble.textContent.trim(), shown: visible(bubble) } : null,
     selected: main.hasAttribute("aria-current"),
@@ -79,6 +84,10 @@ it.each(["light", "dark"])("replaces the entire second line of chat and task row
       expect.soft(Math.abs(after.inkLeft - before.title.left), label).toBeLessThanOrEqual(2);
       expect.soft(after.inkTop, label).toBeGreaterThanOrEqual(before.title.bottom);
       expect.soft(after.inkBottom, label).toBeLessThanOrEqual(before.row.bottom);
+      expect.soft(after.iconCenters.length, label).toBeGreaterThan(1);
+      after.iconCenters.slice(1).forEach((center, index) => {
+        expect.soft(center - after.iconCenters[index], label).toBeCloseTo(28);
+      });
       expect.soft(after.rightHits, label).toEqual([true, true]);
       expect.soft(await actionsAreReachable(row), label).toBe(true);
 
@@ -135,6 +144,8 @@ it("opens each entry from the right end of either hovered line", () => session.w
 
 it.each([
   { action: "close", label: "Close task", snooze: true },
+  { action: "close", label: "Close task", snooze: false },
+  { action: "done", label: "Mark done", snooze: true },
   { action: "done", label: "Mark done", snooze: false },
 ])("fits $label and Cancel in the narrow dock with Snooze=$snooze", ({ action, label, snooze }) => session.withPage(async ({ page, basePath }) => {
   await mount(page, basePath, "light");
@@ -148,7 +159,9 @@ it.each([
   const before = await look(row);
   await revealActions(page, row, viewport);
   const pressed = await rowAction(row, action).boundingBox();
-  await rowAction(row, action).click();
+  const x = pressed.x + pressed.width / 2;
+  const y = pressed.y + pressed.height / 2;
+  await page.mouse.click(x, y);
   expect(await rowAction(row, "confirm").textContent()).toBe(label);
   expect(await rowAction(row, "cancel").textContent()).toBe("Cancel");
   expect(await actionsAreReachable(row)).toBe(true);
@@ -171,4 +184,7 @@ it.each([
     expect(box.top).toBeGreaterThanOrEqual(before.title.bottom);
     expect(box.bottom).toBeLessThanOrEqual(before.row.bottom);
   }
+  await page.mouse.click(x, y);
+  await rowAction(row, "confirm").waitFor({ state: "detached" });
+  expect(await rowAction(row, action).count()).toBe(1);
 }, viewport), 60_000);

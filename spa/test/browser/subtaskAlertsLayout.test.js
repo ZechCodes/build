@@ -68,7 +68,7 @@ for (const width of [1440, 390, 320]) for (const theme of ["light", "dark"]) {
 
   if (width !== 390) it(`opens an alerting child by keyboard from the folded card at ${size}`, async () => {
     await session.withPage(async ({ page, basePath }) => {
-      const title = "Publish the preview for the desktop and mobile release after checking all supported devices and confirming the release notes";
+      const title = "Publish the preview for the desktop and mobile release after checking all supported devices and confirming the release notes with the documentation and support teams";
       const tasks = records.map(record => record.task === child ? { ...record, task: { ...child, title } } : record);
       const root = await openParent(page, basePath, theme, false, tasks);
       const strip = root.locator("[data-subtasks-strip]");
@@ -82,6 +82,10 @@ for (const width of [1440, 390, 320]) for (const theme of ["light", "dark"]) {
       expect(await row.locator(".task-subtask-title").getAttribute("title")).toBe(title);
       expect(await row.locator(".task-subtask-title").evaluate(node =>
         node.clientWidth > 0 && node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === "ellipsis")).toBe(true);
+      expect(await row.locator(".task-subtask-title").evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return document.elementFromPoint(box.left + 5, box.top + 5) === node;
+      })).toBe(true);
       expect(await strip.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth)).toBe(true);
 
       await strip.locator("[data-subtasks-show]").press("Enter");
@@ -93,6 +97,16 @@ for (const width of [1440, 390, 320]) for (const theme of ["light", "dark"]) {
       await page.keyboard.press("Tab");
       expect(await row.locator(".task-subtask-link").evaluate(node => document.activeElement === node)).toBe(true);
       await page.keyboard.press("Enter");
+      await page.waitForURL(url => url.hash.endsWith("/tasks/preview"));
+    }, viewport);
+  }, 45_000);
+
+  if (width === 390 && theme === "light") it("opens the child from the status end of the folded row", async () => {
+    await session.withPage(async ({ page, basePath }) => {
+      const root = await openParent(page, basePath, theme, false);
+      const row = root.locator("[data-subtasks-strip] [data-subtask-row]");
+      const box = await row.boundingBox();
+      await row.click({ position: { x: box.width - 5, y: box.height / 2 } });
       await page.waitForURL(url => url.hash.endsWith("/tasks/preview"));
     }, viewport);
   }, 45_000);

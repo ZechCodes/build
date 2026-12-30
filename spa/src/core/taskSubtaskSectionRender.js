@@ -36,6 +36,7 @@ const PLACE_ACTIONS = Object.freeze({
   required: [["later", "Mark later"], ["detach", "Detach"]],
   later: [["promote", "Promote"], ["detach", "Detach"]],
   nested: [],
+  folded: [],
 });
 
 const actionHtml = (child, [action, label], pending) =>
@@ -64,11 +65,14 @@ function subtaskUnreadHtml(child, unread, ask, alerts) {
 }
 
 /** One child: its number and title open its page; its column; its actions. */
-export function subtaskRowHtml(child, { place, columns, list, pending = false, ask = null, unread }) {
-  const badges = subtaskUnreadHtml(child, unread, ask, alertsAt(place.deviceId, "task", child.id));
+export function subtaskRowHtml(child, { place, columns, list, pending = false, ask = null, unread, alerts }) {
+  const badges = subtaskUnreadHtml(child, unread, ask, alerts ?? alertsAt(place.deviceId, "task", child.id));
+  const status = taskStatus(child);
+  const chip = status ? statusChipHtml(columns, status) : "";
+  const folded = list === "folded";
   return `<li class="task-subtask-row" data-subtask-row="${esc(child.id)}">
-    <a class="task-subtask-link" href="${esc(subtaskHref(place, child.id))}">${numberHtml(child)}<span class="task-subtask-title" title="${esc(child.title)}">${esc(child.title)}</span>${badges.link}</a>
-    ${statusChipHtml(columns, taskStatus(child))}
+    <a class="task-subtask-link" href="${esc(subtaskHref(place, child.id))}">${numberHtml(child)}<span class="task-subtask-title" title="${esc(child.title)}">${esc(child.title)}</span>${badges.link}${folded ? chip : ""}</a>
+    ${folded ? "" : chip}
     <span class="task-subtask-actions">${PLACE_ACTIONS[list].map((action) => actionHtml(child, action, pending)).join("")}</span>
     <div class="task-subtask-ask-context"${ask ? "" : " hidden"}>${ask ? subtaskAskReasonHtml(ask) + badges.ask : ""}</div>
   </li>`;
@@ -85,6 +89,7 @@ export const subtaskStripHtml = () => `<section class="task-subtasks" data-subta
     <span class="task-subtasks-more" data-subtasks-more aria-live="polite" hidden></span>
     <button class="btn mini" type="button" data-subtasks-show aria-haspopup="dialog">Show all</button>
   </div>
+  <ul class="task-subtask-list" data-subtask-strip-alerts hidden></ul>
   <ul class="subtask-ask-list" data-subtask-strip-asks hidden></ul>
 </section>`;
 

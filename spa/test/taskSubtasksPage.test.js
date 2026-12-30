@@ -240,6 +240,25 @@ describe("alerts in the folded strip", () => {
     expect(foldedIds()).toEqual([]);
   });
 
+  it("shows only passed-up alerts from muted tasks and respects a task snooze", async () => {
+    await seed();
+    const muted = { ...childOpen, level: "muted" };
+    const writeList = (child) => cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([parent, child], columns()));
+    await writeList(muted);
+    const ask = alertOn(muted);
+    await writeAlerts(ask);
+    await mount({ open: false });
+    expect(header()).toBeNull();
+    expect(foldedIds()).toEqual([]);
+    await writeAlerts({ ...ask, surfaced: [{ agent_id: "a" }], revision: ask.revision + 1 });
+    await vi.waitFor(() => expect(foldedIds()).toEqual([muted.id]));
+    expect(header().textContent).toBe("?");
+    await writeList({ ...muted, snooze: { until: null } });
+    await vi.waitFor(() => expect(header()).toBeNull());
+    expect(foldedIds()).toEqual([]);
+  });
+
   it("links a nested source even when the alert reaches the cache before its task", async () => {
     await seed();
     const nested = task({ id: "nested", number: 42, title: "Check the result" });
@@ -249,6 +268,11 @@ describe("alerts in the folded strip", () => {
     expect(rows()[0].textContent).toContain(nested.title);
     expect(rows()[0].querySelector("a").getAttribute("href")).toContain("/tasks/nested");
     expect(rows()[0].querySelector(".alert-ask")).not.toBeNull();
+    const link = rows()[0].querySelector("a");
+    await cache.writeCached(trackerCache.tasksAddress("dev-1", "proj-1"),
+      trackerCache.tasksRecord([parent, childOpen, { ...nested, status: "ready", links: { parent_task_id: childOpen.id } }], columns(), 200));
+    await vi.waitFor(() => expect(rows()[0].querySelector(".task-status")?.textContent).toBe("Ready"));
+    expect(rows()[0].querySelector("a")).toBe(link);
   });
 });
 

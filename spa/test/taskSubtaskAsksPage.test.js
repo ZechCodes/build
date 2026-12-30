@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { columns, task as wireTask } from "./trackerWireFixture.js";
+import { alertOf } from "./alertsFixture.js";
 import { painted } from "./waits.js";
 
 vi.mock("../src/core/changeEvents.js", () => ({
@@ -101,6 +102,23 @@ it("keeps review task asks accessible without exposing child management", async 
   expect(sheet().querySelector('[role="tablist"], [data-subtask-add], [data-subtask-place]')).toBeNull();
 });
 
+it("uses a review's cached child title and status when an alert arrives", async () => {
+  const alerts = await import("../src/core/alertCache.js");
+  await alerts.rememberAlertSupport("dev-1", { alerts: { v1: true } });
+  const review = { ...parent, review_summary: { status: "open" } };
+  await trackerCache.writeTaskRecord("dev-1", "proj-1", parent.id, { task: review, timeline: [] });
+  mount("p-1");
+  await painted(() => strip()?.closest(".task-page-head"), host);
+  await alerts.writeAlerts("dev-1", [alertOf({
+    source: { kind: "task", task_id: asking.id, number: asking.number, comment_id: "comment" },
+    place: { project_id: "proj-1", task_ids: [asking.id, parent.id] }, title: "Previous title",
+  })]);
+  await vi.waitFor(() => expect(strip().querySelector(".task-subtask-title")?.textContent).toBe(asking.title));
+  expect(strip().querySelector(".task-status").textContent).toBe("Backlog");
+  expect(showAll().hidden).toBe(true);
+  expect(strip().querySelector("[data-subtask-place]")).toBeNull();
+});
+
 it("hides the strip on a child with no sub-tasks and opens an empty sheet from More task actions", async () => {
   mount("c-20");
   await vi.waitFor(() => expect(strip()?.hidden).toBe(true));
@@ -131,7 +149,7 @@ it("keeps the strip and its two ask rows while a 29-child task grows to five ask
   const count = standing.querySelector(".task-progress-count");
   const progress = standing.querySelector("progress");
   const firstRow = stripRows()[0];
-  expect(standing.children).toHaveLength(2);
+  expect(standing.querySelectorAll(":scope > :not([hidden])")).toHaveLength(2);
   expect(count.textContent).toBe("26/29");
   expect(progress.value).toBe(26);
   expect(standing.textContent).not.toContain("more need you");

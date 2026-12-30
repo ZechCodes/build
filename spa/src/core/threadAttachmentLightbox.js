@@ -15,7 +15,7 @@
 // path when a repaint replaced the one that was pressed.
 
 import { modalDialogHtml, openModal } from "./modal.js";
-import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_DOWNLOAD, ICON_TRASH_2 } from "./icons.js";
+import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_DOWNLOAD, ICON_TRASH_2, ICON_X } from "./icons.js";
 import { wirePreviewDownload } from "./attachmentDownload.js";
 import { wirePreviewFilename } from "./previewFilename.js";
 import { createMediaBody } from "./mediaBlob.js";
@@ -56,7 +56,7 @@ const REMOVE_HTML = `<button type="button" class="thread-lightbox-action thread-
 
 // Close comes first: the dialog opens with the focus on its first button.
 const lightboxHtml = (count, { downloadable, removable }) => modalDialogHtml(`
-  <button type="button" class="thread-lightbox-close" aria-label="Close preview">×</button>
+  <button type="button" class="thread-lightbox-close" aria-label="Close preview">${ICON_X}</button>
   <div class="thread-lightbox-toolbar">
     ${count > 1 ? COUNT_HTML : ""}
     ${downloadable ? DOWNLOAD_HTML : ""}
@@ -117,6 +117,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   };
   const modal = openModal({
     dialogHtml: lightboxHtml(items.length, { downloadable, removable: Boolean(onRemove) }),
+    dialogAxis: "opacity",
     onClosing: clearStage,
     onClose: () => {
       conversationLightboxes.delete(modal);
@@ -176,12 +177,14 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     if (!view?.element) return failed(view?.refusal);
     if (!awaited(turn)) return view.dispose();
     // Reading views already include the filename in their document header.
-    if (!wanted.reading) filename.show(item.name || "attachment");
+    if (wanted.reading) dialog.classList.add("thread-lightbox-reading");
+    else filename.show(item.name || "attachment");
     mount(view, failed);
   };
   const put = (item, state) => {
     const carryFocus = stage.contains(doc.activeElement);
     clearStage();
+    dialog.classList.remove("thread-lightbox-reading");
     filename.hide(); // The placeholder card carries its own name.
     const card = stageCard(doc, item, state, () => {
       show(current, { fresh: true });
@@ -206,8 +209,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     current = (at + items.length) % items.length;
     const item = items[current];
     const turn = ++showing;
-    const { reading, limit, largest, tooLarge } = attachmentView(item.kind);
-    dialog.classList.toggle("thread-lightbox-reading", Boolean(reading));
+    const { limit, largest, tooLarge } = attachmentView(item.kind);
     dialog.setAttribute("aria-label", dialogLabel(item));
     download.showing(item);
     remove?.setAttribute("aria-label", `Remove ${item.name || "attachment"}`);
@@ -240,7 +242,8 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   if (previous) previous.onclick = () => step(-1);
   if (next) next.onclick = () => step(1);
   unwireKeys = wireLightboxKeys(dialog, step);
-  wireSwipe(stage, step);
+  // Empty space around the media belongs to the scrim, but can still be swiped.
+  wireSwipe(dialog.parentElement, step);
   show(current);
   return { ...modal, show, current: () => current };
 }

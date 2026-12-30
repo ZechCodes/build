@@ -51,11 +51,3 @@ span.media-card { display:inline-flex; vertical-align:bottom; }
    the usual limits give up the border's 2px. */
 .thread-attachment-image[style] { box-sizing:content-box; max-width:calc(min(360px, 82vw) - 2px); height:auto;
   max-height:calc(320px - 2px); }
-
-/* In the full-screen viewer the steps ride the dialog's edges, so the words
-   keep clear of them. At phone width they are above the picture instead, and
-   the dialog has no padding of its own to keep the card off its edge. */
-.thread-lightbox-stage .media-card { width:min(360px, 80vw); padding-inline:56px; }
-@media (max-width: 720px) {
-  .thread-lightbox-stage .media-card { width:min(280px, 80vw); margin-bottom:12px; padding-inline:16px; }
-}

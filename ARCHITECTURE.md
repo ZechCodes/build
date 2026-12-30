@@ -9835,10 +9835,15 @@ file: the steps, Download, focus, the placeholder card and Back, which closes it
 another chat closes it too (`conversationHost.js`), and since a chat writes over
 the current entry's address, the entry is then kept, not gone back past. What a kind
 looks like in it is a view in `attachmentViews.js`, which `open`s a body and
-answers an element and how to dispose of it. Pictures and videos show their
-filename in the toolbar, with room reserved for the controls and extension.
-On phones the dialog fills the width and the actions use labeled icons.
-Reading views and placeholder cards carry the name on the stage.
+answers an element and how to dispose of it. The dialog fades in at its
+final size. Pictures, videos and placeholder cards float on the scrim
+(`styles/attachmentPreview.css`). Empty space passes presses through to the
+scrim, so `lightboxInput.js` listens there for swipes, excluding controls
+and content that scrolls sideways. Only a mounted reading view gets a window.
+Its title shares a grid row with the gallery actions. Pictures and videos
+keep the filename extension visible in the toolbar. On phones the preview
+uses the safe area of the full screen, with labelled icons for actions and
+the chevrons in the top row.
 `attachmentPreviewKinds.js` chooses
 the kind. The bridge sends HTML and anything it cannot vouch for as
 `application/octet-stream`, so the name decides where the type says nothing, and
@@ -9853,6 +9858,13 @@ on a policy refusal and offers Play if that also fails. Only the Loop
 preference is saved locally. Arrow keys seek inside the player (the volume
 slider keeps its own arrows) and step between attachments outside it. A drag
 on a control stays with the player. Escape still belongs to the dialog.
+The inset controls overlay the video. Pointer focus keeps shortcuts active
+without a ring, and keyboard focus reveals the controls. While playing, an
+animation frame reads the media clock for the seek thumb and fill. Labels
+change only on whole seconds. A pointer drag owns the scrubber until release.
+Buffering, seeking, pause, end, a hidden page or a faded bar stop the frame
+loop. Reduced motion keeps media-event updates only. The bar blurs the image
+beneath it, and the scrim skips the full-page blur during video playback.
 `mediaBlob.js` releases the player with the URL on replacement or removal.
 The lightbox disposes the current view as soon as dismissal starts, before
 the closing animation finishes.

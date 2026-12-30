@@ -8,7 +8,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); });
 afterAll(async () => { await session?.close(); });
 
-// openModal reveals the scrim's opacity and the dialog's height separately.
+// The scrim and the lightbox fade in separately.
 // motion.js returns its borrowed inline styles when each reveal is settled.
 function lightboxIsSettled() {
   const dialog = document.querySelector(".thread-lightbox");

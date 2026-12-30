@@ -193,3 +193,68 @@ fn dependency_edits_can_land_between_reconciliation_and_invalidation_batches() {
         .iter()
         .any(|edge| edge.task_id == second.id));
 }
+
+#[test]
+fn dependency_publication_renders_only_the_changed_tasks_on_a_large_board() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_home, app, project_id) = tracked(tmp.path());
+    let project = app.tracker_project_path(&project_id).unwrap();
+    let store = app.tracker_store().unwrap().clone();
+    let now = crate::store::now_rfc3339();
+    let mut tasks = store
+        .seed_tracker_tasks_for_test((0..2_000).map(|number| {
+            let mut task = Task::drafted(&project, &format!("Task {number}"), Actor::User, &now);
+            task.watched = number < 150;
+            task
+        }))
+        .unwrap();
+    let mut blocker = tasks.pop().unwrap();
+    for task in &tasks[..99] {
+        store
+            .edit_waiting_on(
+                &project,
+                &task.id,
+                std::slice::from_ref(&blocker.id),
+                &[],
+                &Actor::User,
+                &now,
+            )
+            .unwrap();
+    }
+    drain(&app);
+    while !store.take_waiting_on_changes(100).unwrap().is_empty() {}
+    let clock = std::sync::Arc::clone(&app.frame_clock);
+    let shared = app.shared();
+
+    blocker.status = "done".into();
+    store
+        .save_tracker_task_activity(&blocker, &[], &[])
+        .unwrap();
+    let (result, work) = crate::app::snapshot_projection::work_counts::measure(|| {
+        AppState::pump_waiting_on_changes_for_test(&shared)
+    });
+    result.unwrap();
+    assert!(
+        work.watched_tasks <= 100,
+        "one page should render at most one row per changed task: {work:?}"
+    );
+    let snapshot = clock.stats();
+    let held = &snapshot["methods"]["tasks.waiting_on.publish"]["lock_hold"]["max_ms"];
+    let held_ms = held.as_f64().expect("publication recorded a lock hold");
+    eprintln!(
+        "dependency publication rendered {} rows, max app lock hold {held_ms:.1} ms",
+        work.watched_tasks
+    );
+    assert!(
+        held_ms < 75.0,
+        "dependency publication app lock hold {held_ms:.1} ms"
+    );
+    let app = shared.lock().unwrap();
+    let view = app.read_view.load();
+    let board = view.get_owned("board.list", "").expect("published board");
+    let rows = board["items"].as_array().expect("board inbox rows");
+    for task in &tasks[..99] {
+        let row = rows.iter().find(|row| row["task_id"] == task.id).unwrap();
+        assert_eq!(row["dependencies"]["blocked"], false, "{row}");
+    }
+}

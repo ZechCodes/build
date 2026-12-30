@@ -212,6 +212,23 @@ impl ReadTransaction<'_> {
         })
     }
 
+    pub(crate) fn tracker_task_inbox_observation(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<Option<TrackerTaskObservation>, StoreError> {
+        let Some(task) = self
+            .load_tracker_task(id)?
+            .filter(|task| task.project_path == project)
+        else {
+            return Ok(None);
+        };
+        if !self.may_have_an_inbox_row(&task)? {
+            return Ok(None);
+        }
+        self.tracker_task_observation(task).map(Some)
+    }
+
     /// A project observation is all-or-nothing. A broken timeline or related
     /// summary cannot masquerade as a deliberately removed watched task.
     pub(crate) fn watched_tracker_task_observations(

@@ -1,17 +1,21 @@
 //! Client-independent dependency reconciliation. Slow SQLite work stays off
 //! tokio workers; each app-lock section processes at most one fan-out page.
-use super::StoredAnswer;
+use super::{PreparedWatchedTask, StoredAnswer};
+use crate::app::read_context::ReadContext;
 use crate::app::runtime::agents::scoped::drain::discover;
 use crate::app::scopes::{
     ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeSet,
 };
 use crate::app::{off_the_workers, AppMutex, AppState};
-use crate::store::{ReadTransaction, StoreError};
+use crate::store::{ReadConnection, ReadTransaction, StoreError};
 use crate::timing::{FrameClock, LoggedAppLock};
 use crate::tracker::Task;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+
+const PAGE_SIZE: usize = 100;
 
 impl AppState {
     #[cfg(test)]
@@ -197,37 +201,124 @@ fn reconcile_page(
         // Keep archive and deletion stable through the page transaction.
         let active = ActiveReservation::enter(Reservation::from(app));
         let page = store
-            .reconcile_waiting_on_excluding_projects(100, &excluded)
+            .reconcile_waiting_on_excluding_projects(PAGE_SIZE, &excluded)
             .stored()?;
         drop(active);
         between_batches();
 
-        let changes = store.take_waiting_on_changes(100).stored()?;
-        if changes.is_empty() {
-            return Ok(page.pending);
-        }
-        // Each notice claims its task, as a tracker write does.
-        let app = LoggedAppLock::lock_planned(&state, "tasks.waiting_on.publish", |app| {
-            publish_claims(app, &changes)
-        });
-        for (path, task_id) in &changes {
-            if let Some(project) = app.project_by_key(path) {
-                app.note_tasks_changed(&project.id, task_id);
+        // Borrow a reader before consuming durable invalidations. Under read
+        // pool pressure the next service tick can still publish the whole page.
+        let Some(mut reader) = store.read_pool().try_acquire() else {
+            return Ok(false);
+        };
+        let changes = store.take_waiting_on_changes(PAGE_SIZE).stored()?;
+        let pending = page.pending || changes.len() == PAGE_SIZE;
+        if !changes.is_empty() {
+            let targets = with_cleared_ancestors(&mut reader, changes);
+            let timer = clock.frame("tasks.waiting_on.publish");
+            for batch in targets.chunks(PAGE_SIZE) {
+                publish_batch(&state, &timer, &mut reader, batch);
             }
         }
-        Ok(page.pending || changes.len() == 100)
+        Ok(pending)
     })())
 }
 
 /// Shared Device and every changed task. A task with no resolvable owner
 /// falls back to the whole device.
-fn publish_claims(app: &AppState, changes: &[(String, String)]) -> Option<ScopeSet> {
+fn publish_claims(context: &ReadContext, changes: &[(String, String)]) -> Option<ScopeSet> {
     let mut set = ScopeSet::builder().shared(&OwnerChain::default(), ScopeLevel::Device);
     for (_, task) in changes {
-        let owner = app
+        let owner = context
             .resolve_scope_owner(Some(&ScopeKey::Task(task.clone())), None)
             .ok()?;
         set = set.exclusive(&owner, ScopeLevel::Task);
     }
     Some(set.build())
+}
+
+fn with_cleared_ancestors(
+    reader: &mut ReadConnection,
+    changes: Vec<(String, String)>,
+) -> Vec<(String, String)> {
+    let loaded = reader.read(|read| {
+        let mut affected = BTreeSet::new();
+        for (key, task) in &changes {
+            affected.insert((key.clone(), task.clone()));
+            for ancestor in read.task_stall_ancestor_ids(key, task)? {
+                affected.insert((key.clone(), ancestor));
+            }
+        }
+        Ok::<_, StoreError>(affected.into_iter().collect())
+    });
+    match loaded.and_then(std::convert::identity) {
+        Ok(affected) => affected,
+        Err(error) => {
+            eprintln!("dependency publication ancestors: {error}");
+            changes
+        }
+    }
+}
+
+fn publish_batch(
+    state: &AppMutex,
+    timer: &crate::timing::FrameTimer,
+    reader: &mut ReadConnection,
+    batch: &[(String, String)],
+) {
+    // Claim affected tasks before loading their rows, so a competing task
+    // writer cannot publish newer rows between this read and installation.
+    let app = state
+        .reserve_published(timer, |context| publish_claims(context, batch))
+        .unwrap_or_else(|_| timer.lock(state));
+    let targets: Vec<_> = batch
+        .iter()
+        .filter_map(|(key, task)| Some((key, app.project_by_key(key)?.id.clone(), task)))
+        .collect();
+    let initialized = app.snapshot_projection_initialized();
+    let grant = Reservation::from(app);
+    let watched = initialized.then(|| {
+        reader
+            .read(|read| {
+                targets
+                    .iter()
+                    .map(|(key, project, task)| {
+                        Ok(read
+                            .tracker_task_inbox_observation(key, task)?
+                            .as_ref()
+                            .and_then(|observation| {
+                                PreparedWatchedTask::render(project, observation, None)
+                            }))
+                    })
+                    .collect::<Result<Vec<_>, StoreError>>()
+            })
+            .and_then(std::convert::identity)
+    });
+    let app = timer.lock_reserved(state, grant);
+    app.note_task_admission_keys(
+        targets
+            .iter()
+            .map(|(key, _, task)| (task.as_str(), key.as_str())),
+    );
+    match watched {
+        Some(Ok(rows)) => {
+            for ((_, project, task), row) in targets.iter().zip(rows) {
+                app.install_snapshot_watched_task_row(
+                    project,
+                    task,
+                    row.map(|row| row.install(&app)),
+                );
+            }
+            app.publish_task_snapshot_projection();
+        }
+        Some(Err(error)) => eprintln!("dependency publication task observations: {error}"),
+        None => {}
+    }
+    let mut notices = BTreeMap::<_, Vec<_>>::new();
+    for (_, project, task) in targets {
+        notices.entry(project).or_default().push(task.clone());
+    }
+    for (project, tasks) in notices {
+        app.changes.note_tasks(&project, &tasks);
+    }
 }

@@ -14,11 +14,17 @@
 # not a terminal, ends on `installed build-bridge <path>` after a success; a
 # failure adds nothing to it.
 #
+# On Linux, the bridge enables lingering after the user service is active.
+# It skips the change if lingering is already enabled and warns if it cannot
+# enable it. Uninstalling the service leaves the lingering setting alone.
+#
 # Environment:
 #   BUILD_BRIDGE_VERSION       `latest` (default) or `X.Y.Z`
 #   BUILD_BRIDGE_INSTALL_DIR   where the binary lands (default ~/.local/bin)
 #   BUILD_RELEASES_REPO        GitHub owner/name holding the release assets
 #   BUILD_BRIDGE_SKIP_SERVICE  `1` stops after installing the binary
+#   BUILD_BRIDGE_SKIP_LINGER   `1` installs the Linux service without changing
+#                              the user's lingering setting
 #   BRIDGE_WEB_URL, BRIDGE_API_URL  read as the bridge reads them, to name the
 #                              web app the last line sends the person to
 #
@@ -36,6 +42,7 @@ REPO="${BUILD_RELEASES_REPO:-$DEFAULT_REPO}"
 VERSION="${BUILD_BRIDGE_VERSION:-latest}"
 INSTALL_DIR="${BUILD_BRIDGE_INSTALL_DIR:-$HOME/.local/bin}"
 SKIP_SERVICE="${BUILD_BRIDGE_SKIP_SERVICE:-0}"
+SKIP_LINGER="${BUILD_BRIDGE_SKIP_LINGER:-0}"
 
 say() {
     printf '%s\n' "$*" >&2
@@ -208,7 +215,6 @@ single_quoted() {
 
 # uname's answers, mapped to the four platform keys the release pipeline, the
 # api and the web client all name a build by, and to the words a person reads.
-# One table; nothing else in this script branches on the platform.
 detect_platform() {
     dp_os="$(uname -s)"
     dp_arch="$(uname -m)"
@@ -451,12 +457,17 @@ PAIR_STATUS_APPROVED_ELSEWHERE=3
 enable_service() {
     es_bridge="$(shown "$1")"
     es_run="$(api_prefix)$(pasteable "$1")"
+    es_linger_option=""
+    if [ "$dp_os" = "Linux" ] && [ "$SKIP_LINGER" = "1" ]; then
+        es_linger_option="--skip-linger"
+    fi
+    es_install="$es_run install-service${es_linger_option:+ $es_linger_option}"
     if [ "$SKIP_SERVICE" = "1" ]; then
         finish "The Build bridge is installed at $es_bridge." \
             "Pairing and the background service were skipped (BUILD_BRIDGE_SKIP_SERVICE=1)." \
             "When you are ready, run:" \
             "  $es_run pair" \
-            "  $es_run install-service"
+            "  $es_install"
         return 0
     fi
     action_step "Pairing with your Build account"
@@ -468,18 +479,18 @@ enable_service() {
             fail "pairing stopped: $(api_url) did not approve this machine's identity, so it was kept." \
                 "To set it aside and pair this machine with $(api_url), run:" \
                 "  $es_run pair --retire" \
-                "  $es_run install-service" ;;
+                "  $es_install" ;;
         *)
             fail "pairing did not finish. The bridge is installed." \
                 "When you can approve it in Build, run:" \
                 "  $es_run pair" \
-                "  $es_run install-service" ;;
+                "  $es_install" ;;
     esac
     say ""
     step "Starting the background service"
-    "$1" install-service || fail "the background service could not be installed." \
+    "$1" install-service ${es_linger_option:+"$es_linger_option"} || fail "the background service could not be installed." \
         "Run it again:" \
-        "  $es_run install-service" \
+        "  $es_install" \
         "Meanwhile, this runs the bridge in this terminal:" \
         "  $es_run serve"
     finish "The Build bridge is installed and running." \

@@ -186,7 +186,7 @@ case "${1:-}" in
         printf '    paired to account test-owner\n'
         ;;
     install-service)
-        printf 'install-service\n' >> "$HOME/bridge-calls"
+        printf '%s\n' "$*" >> "$HOME/bridge-calls"
         [ "${BUILD_TEST_SERVICE_STATUS:-0}" = "0" ] || { printf 'install failed: refused\n' >&2; exit 1; }
         printf 'installed test-manager for account owner test-owner\n'
         ;;
@@ -221,6 +221,7 @@ without_cosign() {
 # local: CASE_COSIGN_STATUS (the verdict the cosign shim returns),
 # CASE_ONLY_SHIMS_ON_PATH=1 (nothing but the shims is installed on this host),
 # CASE_SKIP_SERVICE=0 (go on to pair and install the service),
+# CASE_SKIP_LINGER=1 (opt out of lingering while installing the service),
 # CASE_PAIR_STATUS (how the fake bridge's pairing ends), CASE_RETIRED=1 (it
 # first sets an old identity aside), CASE_SERVICE_STATUS (how its
 # install-service ends), CASE_INSTALL_DIR (where the binary lands
@@ -245,6 +246,7 @@ run_install() {
         BUILD_TEST_COSIGN_STATUS="${CASE_COSIGN_STATUS:-0}"
         BUILD_BRIDGE_INSTALL_DIR="${CASE_INSTALL_DIR:-$ri_root/dest}"
         BUILD_BRIDGE_SKIP_SERVICE="${CASE_SKIP_SERVICE:-1}"
+        export BUILD_BRIDGE_SKIP_LINGER="${CASE_SKIP_LINGER:-}"
         BUILD_TEST_PAIR_STATUS="${CASE_PAIR_STATUS:-0}"
         BUILD_TEST_RETIRED="${CASE_RETIRED:-0}"
         BUILD_TEST_SERVICE_STATUS="${CASE_SERVICE_STATUS:-0}"
@@ -646,6 +648,30 @@ pairs_then_starts_the_service() {
     pass "$name"
 }
 
+skipping_linger_still_starts_the_linux_service() {
+    name="skipping_linger_still_starts_the_linux_service"
+    root="$(new_sandbox "$name")"
+    status="$(CASE_SKIP_SERVICE=0 CASE_SKIP_LINGER=1 run_install "$root")"
+    assert_exit "$name" "$root" "$status" 0 || return 1
+    [ "$(cat "$root/home/bridge-calls")" = "$(printf 'pair\ninstall-service --skip-linger')" ] || {
+        fail "$name" "bridge calls: $(cat "$root/home/bridge-calls")"
+        return 1
+    }
+    pass "$name"
+}
+
+skipping_linger_has_no_effect_on_macos() {
+    name="skipping_linger_has_no_effect_on_macos"
+    root="$(PINNED_TARBALL=build-bridge-macos-arm64.tar.gz new_sandbox "$name")"
+    status="$(CASE_SKIP_SERVICE=0 CASE_SKIP_LINGER=1 run_install "$root" Darwin arm64)"
+    assert_exit "$name" "$root" "$status" 0 || return 1
+    [ "$(cat "$root/home/bridge-calls")" = "$(printf 'pair\ninstall-service')" ] || {
+        fail "$name" "bridge calls: $(cat "$root/home/bridge-calls")"
+        return 1
+    }
+    assert_never_says "$name" "$root/stderr" "install-service --skip-linger" && pass "$name"
+}
+
 # Where to go follows the bridge's own web address setting.
 where_to_go_follows_the_bridge_web_url() {
     name="where_to_go_follows_the_bridge_web_url"
@@ -660,12 +686,13 @@ where_to_go_follows_the_bridge_web_url() {
 a_failed_pairing_says_how_to_resume() {
     name="a_failed_pairing_says_how_to_resume"
     root="$(new_sandbox "$name")"
-    status="$(CASE_SKIP_SERVICE=0 CASE_PAIR_STATUS=1 run_install "$root")"
+    status="$(CASE_SKIP_SERVICE=0 CASE_SKIP_LINGER=1 CASE_PAIR_STATUS=1 run_install "$root")"
     assert_exit "$name" "$root" "$status" 1 || return 1
     [ -x "$root/dest/build-bridge" ] || { fail "$name" "binary removed"; return 1; }
     assert_says "$name" "$root/stderr" \
         "Error: pairing did not finish" \
-        "$root/dest/build-bridge pair" || return 1
+        "$root/dest/build-bridge pair" \
+        "$root/dest/build-bridge install-service --skip-linger" || return 1
     assert_never_says "$name" "$root/stderr" "Starting the background service" && pass "$name"
 }
 
@@ -678,28 +705,28 @@ a_pairing_kept_for_another_api_offers_pair_retire() {
     name="a_pairing_kept_for_another_api_offers_pair_retire"
     root="$(new_sandbox "$name")"
     status="$(BRIDGE_API_URL=http://localhost:8090 CASE_INSTALL_DIR="$root/home/.local/bin" \
-        CASE_SKIP_SERVICE=0 CASE_PAIR_STATUS=3 run_install "$root")"
+        CASE_SKIP_SERVICE=0 CASE_SKIP_LINGER=1 CASE_PAIR_STATUS=3 run_install "$root")"
     assert_exit "$name" "$root" "$status" 1 || return 1
     pk_run="BRIDGE_API_URL='http://localhost:8090' ~/.local/bin/build-bridge"
     assert_says "$name" "$root/stderr" \
         "Error: pairing stopped: http://localhost:8090 did not approve this machine's" \
         "pair this machine with http://localhost:8090, run:" \
         "  $pk_run pair --retire" \
-        "  $pk_run install-service" || return 1
+        "  $pk_run install-service --skip-linger" || return 1
     assert_never_says "$name" "$root/stderr" "When you can approve it in Build" || return 1
     assert_never_says "$name" "$root/stderr" "Starting the background service" || return 1
     grep -v "^ *$pk_run " "$root/stderr" > "$root/said" || true
     assert_fits_80 "$name" "$root/said" || return 1
     : > "$root/home/bridge-apis"
     for pk_line in "$(grep -E '^ +.* pair --retire$' "$root/stderr")" \
-        "$(grep -E '^ +.* install-service$' "$root/stderr")"; do
+        "$(grep -E '^ +.* install-service --skip-linger$' "$root/stderr")"; do
         env -u BRIDGE_API_URL HOME="$root/home" BUILD_TEST_PAIR_STATUS=0 \
             sh -c "$pk_line" > /dev/null 2>&1 || {
             fail "$name" "pasted '$pk_line' did not run"
             return 1
         }
     done
-    pk_asked="$(printf 'http://localhost:8090 pair --retire\nhttp://localhost:8090 install-service')"
+    pk_asked="$(printf 'http://localhost:8090 pair --retire\nhttp://localhost:8090 install-service --skip-linger')"
     [ "$(cat "$root/home/bridge-apis")" = "$pk_asked" ] || {
         fail "$name" "pasted lines asked: $(cat "$root/home/bridge-apis")"
         return 1
@@ -713,17 +740,17 @@ a_failed_service_install_says_how_to_resume() {
     name="a_failed_service_install_says_how_to_resume"
     root="$(new_sandbox "$name")"
     fs_dir="$root/home/.local/bin"
-    status="$(CASE_INSTALL_DIR="$fs_dir" CASE_SKIP_SERVICE=0 CASE_SERVICE_STATUS=1 \
+    status="$(CASE_INSTALL_DIR="$fs_dir" CASE_SKIP_SERVICE=0 CASE_SKIP_LINGER=1 CASE_SERVICE_STATUS=1 \
         run_install "$root")"
     assert_exit "$name" "$root" "$status" 1 || return 1
-    [ "$(cat "$root/home/bridge-calls")" = "$(printf 'pair\ninstall-service')" ] || {
+    [ "$(cat "$root/home/bridge-calls")" = "$(printf 'pair\ninstall-service --skip-linger')" ] || {
         fail "$name" "bridge calls: $(cat "$root/home/bridge-calls")"
         return 1
     }
     assert_says "$name" "$root/stderr" \
         "Error: the background service could not be installed." \
         "Run it again:" \
-        "  ~/.local/bin/build-bridge install-service" \
+        "  ~/.local/bin/build-bridge install-service --skip-linger" \
         "Meanwhile, this runs the bridge in this terminal:" \
         "  ~/.local/bin/build-bridge serve" || return 1
     assert_never_says "$name" "$root/stderr" "installed and running" || return 1
@@ -735,13 +762,13 @@ a_failed_service_install_says_how_to_resume() {
 skipping_the_service_says_what_to_run_later() {
     name="skipping_the_service_says_what_to_run_later"
     root="$(new_sandbox "$name")"
-    status="$(run_install "$root")"
+    status="$(CASE_SKIP_LINGER=1 run_install "$root")"
     assert_exit "$name" "$root" "$status" 0 || return 1
     [ ! -e "$root/home/bridge-calls" ] || { fail "$name" "bridge was run"; return 1; }
     assert_says "$name" "$root/stderr" \
         "BUILD_BRIDGE_SKIP_SERVICE=1" \
         "$root/dest/build-bridge pair" \
-        "$root/dest/build-bridge install-service" && pass "$name"
+        "$root/dest/build-bridge install-service --skip-linger" && pass "$name"
 }
 
 # The installer says what is happening, not what might (#319): the pairing
@@ -879,6 +906,8 @@ for case_name in \
     a_dumb_terminal_stays_plain \
     a_failure_leaves_stdout_empty \
     pairs_then_starts_the_service \
+    skipping_linger_still_starts_the_linux_service \
+    skipping_linger_has_no_effect_on_macos \
     where_to_go_follows_the_bridge_web_url \
     a_failed_pairing_says_how_to_resume \
     a_failed_service_install_says_how_to_resume \

@@ -45,6 +45,9 @@ mirror.onChange((deviceId) => {
   refresh(deviceId);
 });
 
+/** The local lookup of the alerts' source rows, if still outstanding. */
+export const pendingAlertSources = standings.pending;
+
 // A row can be unsnoozed from its alert panel. Keep newer deadlines from
 // other devices even when an earlier Unsnooze is still in flight.
 function rowSnoozes(deviceId) {

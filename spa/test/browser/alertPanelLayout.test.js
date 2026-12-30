@@ -92,7 +92,7 @@ const SIZES = [["phone", { width: 390, height: 844 }], ["desktop", { width: 1100
 function observeOpening(selector) {
   const observer = new MutationObserver(() => {
     const panel = document.querySelector(`${selector} .alert-panel:not([hidden])`);
-    if (!panel?.getClientRects().length) return;
+    if (!panel?.getClientRects().length || panel.closest("[inert]")) return;
     observer.disconnect();
     window.__opening = {
       folded: panel.classList.contains("is-folded"),
@@ -128,11 +128,19 @@ it.each(SIZES)("starts folded each time a snoozed question opens in agent and ta
       const panel = page.locator(`${selector} .alert-panel`);
       await panel.waitFor();
       expect(await page.evaluate(() => window.__opening)).toEqual({ folded: true, animations: 0 });
-      await panel.getByRole("button", { name: "Show alerts: 1 snoozed question" }).click();
+      const pill = panel.getByRole("button", { name: "Show alerts: 1 snoozed question" });
+      await pill.click({ trial: true });
+      await captureLayout(page, `snoozed-${selector.slice(1)}-${name}.png`);
+      await pill.click();
       await panel.getByRole("button", { name: "Send answer" }).waitFor();
       expect(await panel.locator("[data-alert-text]").innerText()).toBe(choice.text);
       await page.getByRole("button", { name: /^Back to Inbox/ }).click();
     }
+    // Reload with the same IndexedDB records and no live bridge.
+    await page.reload();
+    const hash = `#/device/${SIDE_PANEL_DEVICE}/project/${SIDE_PANEL_PROJECT}?agent=${SIDE_PANEL_AGENTS[0]}`;
+    await mountSidePanel(page, basePath, { modules: inboxModules, hash });
+    await page.locator("#agent-rail").getByRole("button", { name: "Show alerts: 1 snoozed question" }).waitFor();
   }, size);
 }, 60_000);
 

@@ -171,6 +171,20 @@ describe("opening a conversation with snoozed alerts", () => {
     expect(expanded()).toBe(true);
   });
 
+  it("keeps a task chat's manual reopen when its page opens beside it and the chat remounts", async () => {
+    await open([free({ ...onTask, snooze })], { place: TASK });
+    part("fold").click();
+    const page = createAlertPanelSlot({ deviceId, surface: {} });
+    const other = document.createElement("div");
+    try {
+      page.show(other, TASK);
+      expect(other.querySelector("[data-alert-card]").hidden).toBe(true);
+      panel.dispose();
+      panel.show(slot, TASK);
+      expect(expanded()).toBe(true);
+    } finally { page.dispose(); }
+  });
+
   it("uses the task's snooze even when the alert has none of its own", async () => {
     const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12, snooze });
     await writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
@@ -183,8 +197,13 @@ describe("opening a conversation with snoozed alerts", () => {
     expect(part("fold").getAttribute("aria-label")).toContain("1 snoozed question");
   });
 
-  it("never expands while reading a cached source snooze on a cold start", async () => {
+  it.each([false, true])("never expands while reading a cached source snooze (alerts loaded: %s)", async (loaded) => {
     const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12, snooze });
+    if (loaded) {
+      await rememberAlertSupport(deviceId, { alerts: { v1: true } });
+      await writeAlerts(deviceId, [free(onTask)]);
+      await loadAlerts([deviceId]);
+    }
     await writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
     const paints = [];
     const watcher = new MutationObserver(() => {
@@ -192,8 +211,11 @@ describe("opening a conversation with snoozed alerts", () => {
     });
     watcher.observe(slot, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
     try {
-      await open([free(onTask)], { place: TASK });
-      await loadAlerts([deviceId]);
+      if (loaded) {
+        panel = createAlertPanelSlot({ deviceId });
+        panel.show(slot, TASK);
+      } else await open([free(onTask)], { place: TASK });
+      await vi.waitFor(() => expect(expanded()).toBe(false));
       expect(paints).toEqual([false]);
     } finally { watcher.disconnect(); }
   });

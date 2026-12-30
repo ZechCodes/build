@@ -205,6 +205,7 @@ export function mountTaskChat(host, options) {
   // of its words when their row is drawn.
   const outgoing = watchTaskCommentOutbox(state, () => paint());
   const alertPanel = createAlertPanelSlot({
+    visible: shown,
     deviceId: state.deviceId, nameOf: (agentId) => context().agentLabels[agentId],
     goTo: ({ commentId }) => comments.go(commentId),
   });
@@ -388,6 +389,7 @@ export function mountTaskChat(host, options) {
     focusComposer: () => composer.focus(),
     /** The shell showed or hid the chat without unmounting it. */
     visibilityChanged() {
+      alertPanel.visibilityChanged();
       transcript.visibilityChanged();
       if (!shown()) composer.hidden();
       openingHistory.advance();

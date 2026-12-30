@@ -11875,7 +11875,15 @@ greeting, trying a failed read again with the next read of the alerts.
   accessible name includes both counts when both are present. Only a press
   animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and blue
-  for an update. Snoozed alerts follow active ones. Snoozing the current alert
+  for an update. Snoozed alerts follow active ones.
+  On each visit, the first open alerts decide whether the panel starts as a
+  pill. It does when all are snoozed, including through a source. On a cold
+  read, `alertStore.js` exposes the pending lookup of those cached rows so
+  the card never flashes first. `alertPanel.js` tracks the visible Inbox
+  conversation separately from the task page beside it. Back can hide a
+  mounted chat and a redraw can replace its panel. A manual reopen lasts
+  through replacements until the reader leaves. A link to a specific alert
+  opens its card at the source, even when snoozed. Snoozing the current alert
   moves to the next active alert or folds the panel if none remain. A focused
   answer stays open. Reopening shows the saved draft, even before confirmation.
   The card and message mark turn grey and name the snooze. The pill shows

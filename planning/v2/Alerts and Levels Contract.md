@@ -456,6 +456,12 @@ Opening it does not remove it. Nothing else puts a row in Needs you.
   to that alert ID and survives a restart. It changes no holder, level, unread
   message or pending ask. An agent gets no notice, sees no snooze and can still
   withdraw the alert. Answering, clearing or withdrawing ends the snooze.
+- Each time an agent chat, task chat or task page opens, including on reload,
+  it starts as a pill without animation if every open alert is snoozed,
+  individually or through its source. The first open alerts in the cache
+  decide this, even if they arrive later. A link to a specific alert opens
+  that card. A saved draft stays behind the pill until the reader opens it.
+  The panel then stays open through redraws and remounts during that visit.
 - Active alerts come first. Snoozing the current alert shows the next active
   one or folds the panel if none remain. A snooze that arrives while an answer
   field has focus leaves it open. Reopening restores any draft and keeps the

@@ -509,6 +509,7 @@ export function mountTaskPage(host, options) {
   });
 
   const alertPanel = createAlertPanelSlot({
+    surface: options.route || host,
     deviceId: state.deviceId, nameOf: (agentId) => agentLabels(groups())[agentId],
     goTo: ({ commentId }) => replyNavigation.go(commentId),
   });

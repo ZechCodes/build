@@ -55,9 +55,8 @@ it succeeds without asking for credentials.
 
 ## Keep the bridge running after logout
 
-Systemd calls this *lingering*. It starts the user service manager at boot
-and keeps it running after the last login ends. Check the bridge and the
-account’s lingering setting over SSH.
+Systemd can start the bridge at boot and keep it running after the last
+login ends. Systemd calls this setting *lingering*. Check it over SSH.
 
 ```
 systemctl --user is-enabled build-bridge.service
@@ -65,18 +64,25 @@ systemctl --user is-active build-bridge.service
 loginctl show-user "$USER" -p Linger
 ```
 
-Expect `enabled`, `active` and `Linger=yes`. **Bridge 0.2.17 and earlier**
-leave lingering up to you. Starting with the next release, the installer
-turns it on after the service starts and warns if it can’t confirm the change.
+Expect `enabled`, `active` and `Linger=yes`. With **bridge 0.2.17 and
+earlier**, use the manual command below if the setting is off. Starting
+with the next release, the installer checks the setting after the service
+starts and turns it on if needed. It prints **Keep running after logout:
+turned on.** or **Keep running after logout: already on.**
 
-If you see a warning or `Linger=no`, enable lingering with this command.
+If you see `Linger=no` and want the bridge to stay online, run this over SSH
+as the user who installed the bridge.
 
 ```
-loginctl enable-linger "$USER"
+loginctl enable-linger
 ```
 
-If the host denies the command, ask your administrator to enable lingering
-for that account. Check for `Linger=yes` again.
+If the installer says **Warning: couldn't keep the bridge running after
+logout.** or the host denies the command, ask your administrator to run
+`sudo loginctl enable-linger <username>`. Replace `<username>` with the
+actual non-root account name printed by `id -un` in your bridge SSH session.
+If the installer says it couldn't check the setting, check it over SSH
+before relying on it. Confirm `Linger=yes` before testing logout and reboot.
 
 1. Close all SSH sessions for that user and wait a minute. From your phone
    or laptop, reopen the project in Build and open a terminal or run an agent.
@@ -84,13 +90,14 @@ for that account. Check for `Linger=yes` again.
    After it comes back, check the project again from Build before logging
    in over SSH. This checks that the bridge starts at boot.
 
-On releases with automatic lingering, use
+To leave this setting alone on releases that turn it on by default, use
 `curl -fsSL https://getbuild.ing/install.sh | BUILD_BRIDGE_SKIP_LINGER=1 sh`
-to skip enabling it during installation. When installing the unit directly,
-use `"$HOME/.local/bin/build-bridge" install-service --skip-linger`.
-Use the opt-out each time you reinstall if you want to leave the setting
-alone. With lingering off, the bridge stops after the last session ends.
-Updates from the app preserve the account’s setting.
+or run `"$HOME/.local/bin/build-bridge" install-service --skip-linger` if
+you install the unit directly. Use the same option each time you reinstall.
+If the setting is off, the installer prints **Keep running after logout:
+skipped, as you asked.** and the bridge stops after the last login ends.
+If the setting is already on, the installer tells you it left it alone.
+Updates from the app keep your current setting.
 
 ## Read the logs
 
@@ -115,6 +122,6 @@ tail -n 100 "$HOME/.build/log/bridge.log" "$HOME/.build/log/bridge.err.log"
   `"$HOME/.local/bin/build-bridge" uninstall-service` to stop and remove the
   user service. If you also want to delete the binary, run
   `rm "$HOME/.local/bin/build-bridge"`. The uninstall keeps your local Build
-  data, including the device identity, and leaves lingering as it was. If
-  this account no longer needs any services to run while logged out, run
-  `loginctl disable-linger "$USER"`.
+  data, including the device identity, and leaves the run-after-logout
+  setting as it was. If this account no longer needs any services to run
+  while logged out, run `loginctl disable-linger` as the bridge user.

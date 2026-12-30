@@ -166,6 +166,7 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
       "git.log": { commits: [{ ...recentCommit, hash: "c".repeat(40), short: "ccccccc", subject: "Child isolated commit" }] },
       "git.diff": { patch: childPatch, files: [{ ...childFile, patch: childPatch, truncated: false }] },
       "git.unpushed": { commits: [] }, "term.list": { tabs: [] },
+      "term.create": { term_id: "child-term" }, "term.attach": { snapshot: "Child shell", cursor: 0 },
     };
     if (!Object.hasOwn(replies, method)) throw new Error(`Unexpected child fixture RPC: ${method}`);
     return replies[method];

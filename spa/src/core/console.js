@@ -20,10 +20,8 @@ import {
   consoleKey,
   consoleScope,
   consoleTakesKey,
-  consoleSize,
   grownConsoleSize,
   takeConsoleTerminal,
-  toggledConsoleSize,
 } from "./consoleModel.js";
 import { cachedTerminalTransport } from "./httpConnections.js";
 import { RECONNECTING_MESSAGE, attachConnectionOverlay, attachTransportLabel, whenTerminalReconnects } from "./surfaceTabs.js";
@@ -43,7 +41,7 @@ import { mergeCached, readCached, subscribeCache, writeCached } from "./localCac
 import { isTerminalSocketLost } from "../terminal/session.js";
 import { mountTerminalPane } from "../terminal/pane.js";
 import { attachUserTerminal } from "../terminal/userAttachment.js";
-import { uiAddress, watchUiState } from "./localUiState.js";
+import { hideConsoleBody, revealConsoleBody, watchConsoleFold } from "./consoleFold.js";
 import { ICON_TERMINAL } from "./icons.js";
 import { newIcon } from "./newIcon.js";
 import "../styles/shell.css";
@@ -79,6 +77,7 @@ export function terminalTabsController() {
     return index < 0 ? "" : `Terminal ${index + 1}`;
   };
   return {
+    empty: () => terms.length === 0,
     ids: () => terms.map((t) => t.term_id),
     /** Stand the strip up from the record. */
     seed(tabs) {
@@ -172,11 +171,7 @@ export function mountConsole(host, context) {
   // this is, so a stale mark cannot open some later console on a stranger.
   const wanted = takeConsoleTerminal();
   const wantedHere = context && context.kind === "branch" ? wanted : null;
-  let requestedSize = "collapsed";
-  let reopenSize = DEFAULT_OPEN_SIZE;
   let sizeKnown = false;
-  let wantedApplied = false;
-  let sizeRecord;
   let entityId = null; // which entity's records this console is standing in
   let scope = null; // the checkout's terminal scope, once the row names one
   let terms = null; // the controller, once there is a scope to stand it on
@@ -186,6 +181,7 @@ export function mountConsole(host, context) {
   let unresolved = false; // the route named no checkout to stand in
   let tabsKnown = false; // whether anything has said what this checkout is holding
   let listing = false; // the one list of a checkout no record has answered for
+  let listError = "";
   let unreachable = false; // that list did not get through — not "no terminals"
   let terminalsAt; // write time of the terminal record the strip last read
   let scrollToTerminal = null; // a created tab to reveal after its record lands
@@ -287,6 +283,7 @@ export function mountConsole(host, context) {
     // Another checkout: nothing said yet about what THIS one is holding.
     tabsKnown = false;
     unreachable = false;
+    listError = "";
     terminalsAt = undefined;
   };
 
@@ -300,8 +297,13 @@ export function mountConsole(host, context) {
     if (disposed) return;
     terminalsAt = record?.at;
     const strip = record?.value;
-    if (strip) tabsKnown = true;
-    terms.seed(strip?.tabs || []);
+    tabsKnown = Array.isArray(strip?.tabs);
+    if (!tabsKnown) return;
+    listError = "";
+    unreachable = false;
+    terms.seed(strip.tabs);
+    pickSelected();
+    remember();
   };
 
   /** Read what the cache says and paint it: the checkout, the tab strip, and
@@ -322,8 +324,6 @@ export function mountConsole(host, context) {
     if (disposed) return;
     await seedFromRecord();
     if (disposed) return;
-    pickSelected();
-    remember();
     paint();
     if (scrollToTerminal && terms.has(scrollToTerminal)) {
       scrollToTerminal = null;
@@ -352,11 +352,10 @@ export function mountConsole(host, context) {
     try {
       tabs = (await manager.listTerminals(scope)).filter((tab) => tab && tab.term_id);
     } catch (error) {
-      if (isTerminalSocketLost(error)) {
-        listLost(asked);
+      if (context.kind !== "branch" || !/unknown worktree_id/.test(error.message)) {
+        listFailed(asked, error);
         return;
       }
-      // The machine answered but cannot list this scope: it holds no shells.
       tabs = [];
     }
     await listAnswered(asked, address, beforeAt, tabs);
@@ -365,9 +364,14 @@ export function mountConsole(host, context) {
   /** Still unknown. Say the machine is out of reach, keep the `+` back —
    *  creating a shell needs the socket anyway — and ask again when it is back,
    *  on the socket's own reconnect rather than a timer of this console's. */
-  const listLost = (asked) => {
+  const listFailed = (asked, error) => {
     listing = false;
-    if (disposed || terms !== asked) return;
+    if (disposed || terms !== asked || tabsKnown) return;
+    if (!isTerminalSocketLost(error)) {
+      listError = error.message || "Terminal list unavailable";
+      paint();
+      return;
+    }
     unreachable = true;
     paint();
     retryWhenReconnected(() => {
@@ -461,12 +465,11 @@ export function mountConsole(host, context) {
     if (disposed || terms !== asked || !created?.term_id) return;
     selected = created.term_id;
     scrollToTerminal = created.term_id;
-    if (requestedSize === "collapsed") {
-      await setSize(reopenSize);
-    }
     await changeTabs((tabs) =>
       tabs.some((tab) => tab.term_id === created.term_id) ? [...tabs] : [...tabs, { term_id: created.term_id }],
     );
+    await takeUpCache();
+    if (terms === asked) selectTerminal(created.term_id);
   };
 
   const closeTerminal = async (termId) => {
@@ -476,6 +479,10 @@ export function mountConsole(host, context) {
     } catch (error) {
       // An unanswered WSS close is reconciled with the authoritative roster.
       if (error.uncertain && error.terminalWebSocketEffect) return;
+      if (!/unknown term_id/.test(error.message)) {
+        notifyError("Could not close the terminal", error.message || "error");
+        return;
+      }
     }
     await afterTerminalGone(termId);
   };
@@ -492,10 +499,11 @@ export function mountConsole(host, context) {
 
   const paint = () => {
     if (disposed || !sizeKnown) return;
+    if (fold.collapseIfEmpty(terms?.empty(), tabsKnown)) return;
     if (!host.querySelector(".console")) {
       host.innerHTML = `<div class="console"><div class="console-head"></div><div class="console-body" hidden></div></div>`;
     }
-    const drawn = drawnSize();
+    const drawn = fold.size;
     host.dataset.size = drawn;
     paintHead(host.querySelector(".console-head"), drawn);
     paintBody(drawn);
@@ -541,7 +549,7 @@ export function mountConsole(host, context) {
     if (!standing) {
       const add = el(consoleNewTerminalHtml());
       add.hidden = true;
-      add.onclick = () => newTerminal();
+      add.onclick = () => fold.create(newTerminal);
       strip.appendChild(add);
       reveal(add, { axis: "width" });
       return;
@@ -569,6 +577,7 @@ export function mountConsole(host, context) {
   };
 
   const selectTerminal = (termId) => {
+    if (disposed || !terms?.has(termId)) return;
     if (termId !== selected) {
       selected = termId;
       remember();
@@ -588,17 +597,13 @@ export function mountConsole(host, context) {
     const region = body();
     if (!region) return;
     if (drawn === "collapsed") {
-      hide(region, { axis: "height" }).then(() => {
-        if (disposed || drawnSize() !== "collapsed") return;
-        disposePane();
-        region.innerHTML = "";
-      });
+      hideConsoleBody(region, () => !disposed && fold.size === "collapsed", disposePane);
       return;
     }
-    reveal(region, { axis: "height" });
+    revealConsoleBody(region, drawn);
     // Only once the checkout has answered: a terminal remembered from an
     // earlier visit is not known to still exist until the list says so.
-    if (terms && selected) {
+    if (terms?.has(selected)) {
       if (paneTermId !== selected) mountPane(region, selected);
       return;
     }
@@ -608,12 +613,10 @@ export function mountConsole(host, context) {
 
   const bodyMessage = () => {
     if (unresolved) return "There is no checkout here to open a terminal in.";
-    return unreachable ? RECONNECTING_MESSAGE : "";
+    return unreachable ? RECONNECTING_MESSAGE : listError;
   };
 
-  const hasSomethingToShow = () => !!((terms && selected) || bodyMessage());
-
-  const drawnSize = () => (hasSomethingToShow() ? requestedSize : "collapsed");
+  const hasSomethingToShow = () => !!(terms?.has(selected) || bodyMessage());
 
   const mountPane = (region, termId) => {
     disposePane();
@@ -643,7 +646,7 @@ export function mountConsole(host, context) {
           retryWhenReconnected(() => {
             if (paneTermId !== termId) return; // the console is showing something else now
             paneTermId = null; // …otherwise mount this terminal afresh
-            paintBody(drawnSize());
+            paintBody(fold.size);
           });
           return;
         }
@@ -670,20 +673,16 @@ export function mountConsole(host, context) {
 
   // ---- size ------------------------------------------------------------------
 
-  const setSize = (next) => {
-    return sizeRecord.write({ size: next, reopenSize: next === "collapsed" ? reopenSize : next });
-  };
-
   const openPanel = () => {
-    if (requestedSize === "collapsed") setSize(reopenSize);
+    if (fold.size === "collapsed") fold.setSize(fold.reopenSize);
     else paint();
   };
 
-  const growPanel = () => setSize(grownConsoleSize(drawnSize()));
+  const growPanel = () => fold.setSize(grownConsoleSize(fold.size));
 
   const toggleConsole = () => {
-    if (!hasSomethingToShow()) return;
-    setSize(toggledConsoleSize(drawnSize(), reopenSize));
+    if (fold.size === "collapsed" && !hasSomethingToShow()) return;
+    fold.toggle();
   };
 
   // ---- the keyboard ----------------------------------------------------------
@@ -699,35 +698,21 @@ export function mountConsole(host, context) {
   document.addEventListener("keydown", onKeydown);
   const releasePresses = keepPressOnMovedButton(host);
 
-  sizeRecord = watchUiState(uiAddress({
-    deviceId: context.deviceId || "",
-    entityId: key,
-    view: "console",
-    kind: "fold",
-  }), (saved) => {
-    requestedSize = consoleSize(saved?.size);
-    reopenSize = saved?.reopenSize === "full" ? "full" : DEFAULT_OPEN_SIZE;
-    sizeKnown = true;
-    if (!wantedHere || wantedApplied) paint();
-  });
-  void sizeRecord.ready.then(async () => {
+  const fold = watchConsoleFold(host, context, paint);
+  void fold.ready.then(async () => {
     if (disposed) return;
-    if (wantedHere) {
-      wantedApplied = true;
-      await sizeRecord.write({ size: DEFAULT_OPEN_SIZE, reopenSize: DEFAULT_OPEN_SIZE });
-    } else {
-      sizeKnown = true;
-      paint();
-    }
+    if (wantedHere) await fold.setSize(DEFAULT_OPEN_SIZE);
+    sizeKnown = true;
+    paint();
   });
   void takeUpCache();
 
   return {
-    size: () => drawnSize(),
+    size: () => fold.size,
     toggle: () => toggleConsole(),
     dispose() {
       disposed = true;
-      sizeRecord.dispose();
+      fold.dispose();
       document.removeEventListener("keydown", onKeydown);
       releasePresses();
       unwatchCache?.();

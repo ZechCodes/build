@@ -364,6 +364,25 @@ it.each([
   }, { width: 390, height: 844, hasTouch: true });
 }, 40_000);
 
+it("returns terminal focus to the Inbox when it hides the console controls", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await page.evaluate(() => window.__flowGreet());
+    await seedTerminals(page, ["Shell"]);
+    await page.locator(".console-tab-name").tap();
+    await page.locator(".project-terminal-screen").waitFor();
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("list", { still: true }));
+    await page.locator(`${footer}[data-console-controls-hidden]`).waitFor();
+    await page.locator(".project-terminal-screen").evaluate(screen => {
+      screen.tabIndex = -1;
+      screen.focus();
+    });
+    await seedTerminals(page, []);
+    await page.locator('#console-region[data-size="collapsed"]').waitFor();
+    expect(await page.locator("#inbox-rail:focus").count()).toBe(1);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 40_000);
+
 it("keeps terminal keyboard focus across phone widths without moveBefore", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath, modules);

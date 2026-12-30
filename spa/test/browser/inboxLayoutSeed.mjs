@@ -92,7 +92,7 @@ export async function mountInboxLayout(page, basePath, { captures = false, envir
 
 /** Show every row eligible in the selected grouping. */
 export async function showInboxLayoutFace(page, face) {
-  if (await page.locator("#inbox-list").getAttribute("data-view") !== face) await groupInboxBy(page, face);
+  await groupInboxBy(page, face);
   const groupIds = await page.locator('#inbox-list [data-inbox-group]:not([hidden])')
     .evaluateAll(groups => groups.map(group => group.dataset.inboxGroup));
   for (const id of groupIds) await expandInboxGroup(page.locator(`[data-inbox-group="${id}"]`));

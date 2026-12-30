@@ -11899,14 +11899,19 @@ Retry takes a new snapshot using the filters and cached details then in
 effect. It can include activity received between clicks. Switching filters
 clears the previous selection's retry notice.
 
-The Inbox header (`inboxHeader.js`) starts with the grouping toggle followed
-by an HTML heading. The inbox icon groups by status under **Inbox**. The
-folders icon groups by project under **Projects**. The panel's accessible
-name stays **Inbox** in both views. The other tools stay on the right.
-The single heading's accessible name updates immediately. The title rolls
-letter by letter only when the user switches grouping and reverses in place
-if they switch back. The roll skips first paint, preference restoration and
-cache redraws. Reduced motion disables it.
+The Inbox header (`inboxHeader.js`) shows the current grouping's icon, a
+heading and a down chevron. **Inbox** groups by status and **Projects** by
+project. Pressing the icon switches directly. The heading and chevron form
+one menu button. `mountSplitMenu` handles keyboard navigation and dismissal,
+and `openSurface.js` coordinates with the other header tools. The checked
+row covers the header controls in place, with the other option over the
+list. Both rows stay mounted across cache paints. The narrowest desktop
+header keeps the icon and the named chevron button.
+
+The panel's accessible name stays **Inbox**. The heading and shortcut names
+follow the cached view. A local request survives intervening paints until
+its view arrives. Only that change starts the reversible letter and icon
+roll in `inboxTitleMotion.js`. Reduced motion applies the final state at once.
 `chooseView` in `inboxShell.js` saves the choice as `inbox` (the default) or
 `projects` in the existing Inbox view preference.
 

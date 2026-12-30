@@ -29,10 +29,10 @@ function hosted(extra, firstPaint) {
 it("fills the shell's header in one row and leaves a slot for the layout menu", () => {
   const { host } = hosted();
   expect([...host.children].map((child) => child.id || child.className || Object.keys(child.dataset)[0]))
-    .toEqual(["inbox-views", "inbox-title", "inbox-tool", "inbox-panel inbox-filter-panel", "inbox-tool", "inbox-panel search-stub",
+    .toEqual(["inbox-views", "inbox-tool", "inbox-panel inbox-filter-panel", "inbox-tool", "inbox-panel search-stub",
       "inbox-add", "inbox-divider", "inboxLayoutSlot"]);
-  const heading = host.querySelector("h2.inbox-title");
-  expect(heading.textContent).toBe("Inbox");
+  const heading = host.querySelector("h2");
+  expect(heading.textContent.trim()).toBe("Inbox");
   expect(heading.closest("[aria-live], [role=status]")).toBeNull();
   const search = host.querySelector("[data-inbox-search]");
   expect(search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
@@ -174,41 +174,83 @@ it("closes its panels when the Inbox is no longer shown", () => {
   expect(calls.search.close).toHaveBeenCalledWith({ returnFocus: false });
 });
 
-it("switches grouping directly, keeping the title, focus and filters in place", () => {
+it("names the direct shortcut without advertising it and keeps focus through the saved change", () => {
   const { header, host } = hosted();
-  const button = host.querySelector("[data-inbox-filter-open]");
-  const views = host.firstElementChild;
-  const heading = views.nextElementSibling;
-  expect(heading.nextElementSibling).toBe(button);
-  expect(views.getAttribute("role")).toBe("radiogroup");
-  const radios = [...views.querySelectorAll('input[type="radio"]')];
-  expect(radios.map((radio) => radio.title)).toEqual(["Group by status", "Group by project"]);
-  for (const radio of radios) expect(radio.getAttribute("aria-label")).toBe(radio.title);
-  expect([...views.querySelectorAll("svg")].map((icon) => icon.getAttribute("class")))
-    .toEqual(["lucide lucide-inbox", "lucide lucide-folders"]);
-  const [status, project] = radios;
-  expect(status.checked).toBe(true);
-  project.focus();
-  project.click();
+  const toggle = host.querySelector(".inbox-view-toggle");
+  const button = host.querySelector(".inbox-view-button");
+  expect(toggle.getAttribute("aria-label")).toBe("Switch to Projects");
+  expect(toggle.hasAttribute("title")).toBe(false);
+  expect(toggle.querySelector("svg").classList.contains("lucide-inbox")).toBe(true);
+  toggle.focus();
+  toggle.click();
   expect(calls.group).toHaveBeenCalledWith("projects");
-  expect(calls.filter).not.toHaveBeenCalled();
-  header.paint({ face: "projects", visible: true, activeCount: 0, menu: { ...menu, matchCount: 2 } });
-  expect(document.activeElement).toBe(project);
+  expect(button.getAttribute("aria-expanded")).toBe("false");
+  header.paint({ face: "projects", visible: true, activeCount: 0, menu });
+  expect(document.activeElement).toBe(toggle);
+  expect(toggle.getAttribute("aria-label")).toBe("Switch to Inbox");
+  expect(toggle.querySelector("svg").classList.contains("lucide-folders")).toBe(true);
+  expect(button.textContent.trim()).toBe("Projects");
   expect(panel().hidden).toBe(true);
-  expect(project.checked).toBe(true);
-  expect(status.checked).toBe(false);
-  expect(heading.textContent).toBe("Projects");
-  expect(button.querySelector(".inbox-filter-count").hidden).toBe(true);
-  button.click();
+  host.querySelector("[data-inbox-filter-open]").click();
   panel().querySelector("[data-inbox-filter-reset]").click();
-  expect(project.checked).toBe(true);
+  expect(button.textContent.trim()).toBe("Projects");
   expect(calls.group).toHaveBeenCalledOnce();
+});
+
+it("reverses a second icon press even before the first preference write paints", () => {
+  const { header, host } = hosted();
+  const toggle = host.querySelector(".inbox-view-toggle");
+  toggle.click();
+  header.paint({ face: "inbox", visible: true, activeCount: 0, menu });
+  toggle.click();
+  expect(calls.group.mock.calls).toEqual([["projects"], ["inbox"]]);
+});
+
+it("focuses the current row on keyboard activation", () => {
+  const { host } = hosted();
+  const button = host.querySelector(".inbox-view-button");
+  button.focus();
+  button.click();
+  expect(document.activeElement).toBe(host.querySelector('[role="menuitemradio"][aria-checked=true]'));
+  document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(document.activeElement).toBe(button);
+});
+
+it("keeps the current view first and the menu mounted across paints", () => {
+  const { header, host } = hosted();
+  const button = host.querySelector(".inbox-view-button");
+  const popup = host.querySelector('.inbox-views [role="menu"]');
+  const rows = [...popup.querySelectorAll('[role="menuitemradio"]')];
+  expect(button.getAttribute("aria-haspopup")).toBe("menu");
+  button.click();
+  expect(rows.map(row => row.textContent.trim())).toEqual(["Inbox", "Projects"]);
+  expect(rows.map(row => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+  rows[1].focus();
+  for (const face of ["inbox", "projects"]) {
+    header.paint({ face, visible: true, activeCount: 0, menu });
+    expect(document.activeElement).toBe(rows[1]);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(popup.hidden).toBe(false);
+  }
+  expect(rows.map(row => row.textContent.trim())).toEqual(["Projects", "Inbox"]);
+  rows[0].click();
+  expect(calls.group).not.toHaveBeenCalled();
+  expect(popup.hidden).toBe(true);
+  expect(document.activeElement).toBe(button);
+  button.click();
+  rows[1].click();
+  expect(calls.group).toHaveBeenCalledExactlyOnceWith("inbox");
+  expect(popup.hidden).toBe(true);
+  expect(document.activeElement).toBe(button);
+  button.click();
+  header.paint({ face: "projects", visible: false, activeCount: 0, menu });
+  expect(popup.hidden).toBe(true);
 });
 
 it("offers New workspace on the first paint if grouping by Project supports it", () => {
   const { host } = hosted({}, { face: "projects", workspace: true });
-  expect(host.querySelector("h2.inbox-title").textContent).toBe("Projects");
-  expect(host.querySelector(".inbox-views :checked").value).toBe("projects");
+  expect(host.querySelector("h2").textContent.trim()).toBe("Projects");
+  expect(host.querySelector(".inbox-view-toggle").getAttribute("aria-label")).toBe("Switch to Inbox");
   const add = host.querySelector("#inbox-add button");
   const workspace = host.querySelector('[role="menu"] [data-inbox-create="workspace"]');
   expect(workspace?.textContent).toContain("New workspace");
@@ -227,22 +269,22 @@ it("rolls only a requested grouping change, leaving repaints and cache changes q
     const heading = host.querySelector("h2");
     const paint = face => header.paint({ visible: true, activeCount: 0, menu, face });
     paint("inbox");
-    expect(heading.textContent).toBe("Inbox");
+    expect(heading.textContent.trim()).toBe("Inbox");
     expect(animate).not.toHaveBeenCalled();
-    host.querySelector('[value="projects"]').click();
+    host.querySelector(".inbox-view-toggle").click();
     paint("inbox"); // an unrelated update while the saved choice is in flight
     expect(animate).not.toHaveBeenCalled();
     paint("projects");
-    expect(heading.textContent).toBe("Projects");
-    const roll = heading.querySelector('[aria-hidden="true"]');
+    expect(heading.textContent.trim()).toBe("Projects");
+    const roll = heading.querySelector(".inbox-title-roll");
     expect(roll).not.toBeNull();
     expect(animate).toHaveBeenCalled();
     animate.mockClear();
     paint("projects");
-    expect(heading.querySelector('[aria-hidden="true"]')).toBe(roll);
+    expect(heading.querySelector(".inbox-title-roll")).toBe(roll);
     paint("inbox"); // a change from a different tab
-    expect(heading.textContent).toBe("Inbox");
-    expect(heading.querySelector('[aria-hidden="true"]')).toBeNull();
+    expect(heading.textContent.trim()).toBe("Inbox");
+    expect(heading.querySelector(".inbox-title-roll")).toBeNull();
     expect(animate).not.toHaveBeenCalled();
   } finally {
     if (original) Element.prototype.animate = original;

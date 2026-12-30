@@ -45,7 +45,7 @@ function readInbox() {
     open: document.body.classList.contains("panel-open"),
     face: document.body.dataset.panelFace,
     panel: box("#side-panel"), rail: box("#inbox-rail"),
-    grouping: box("#inbox-header .inbox-views"),
+    grouping: box("#inbox-header .inbox-view-toggle"),
     title: box("#inbox-header .inbox-title"),
     end: Math.max(...[...document.querySelector("#inbox-rail").children].map((part) => part.getBoundingClientRect().bottom)),
     edges: [[0, 0], [right, 0], [0, bottom], [right, bottom], [right, bottom / 2], [right / 2, 0], [right / 2, bottom]]
@@ -87,8 +87,11 @@ for (const size of PHONES) for (const hasTouch of [true, false]) {
       expect(last.height).toBeGreaterThanOrEqual(hasTouch ? 40 : 28);
       for (const [index, tool] of inbox.tools.entries()) if (index) expect(tool.left).toBeGreaterThanOrEqual(inbox.tools[index - 1].right);
       expect(inbox.grouping.left).toBe(10);
-      expect(inbox.grouping.right).toBeLessThan(inbox.title.left);
-      expect(inbox.title.right).toBeLessThanOrEqual(inbox.tools[0].left);
+      expect(inbox.tools).toHaveLength(6);
+      const [toggle, menu] = inbox.tools;
+      expect(toggle.right).toBe(inbox.grouping.right);
+      expect(inbox.title.left).toBeGreaterThanOrEqual(menu.left);
+      expect(inbox.title.right).toBeLessThanOrEqual(menu.right);
       expect(inbox.title.width).toBeGreaterThan(30);
 
       // Resting on the X opens nothing; pressing it only closes.

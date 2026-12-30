@@ -1,6 +1,6 @@
 import { motionMs } from "./motionTokens.js";
 
-// The two words share one reversible timeline. Stagger the letters with
+// The words and icons share one reversible timeline. Stagger the letters with
 // keyframe offsets, not delays, so even the last letter can turn back now.
 function frames(start, incoming) {
   const sign = incoming ? -1 : 1;
@@ -27,25 +27,14 @@ function wordLayer(page, word) {
   return row;
 }
 
-function roll(title, groupings, timing, done) {
+function rollLetters(title, groupings, timing, animations) {
+  if (title.checkVisibility?.() === false) return null;
   const page = title.ownerDocument;
   const layer = page.createElement("span");
   layer.className = "inbox-title-roll";
   layer.setAttribute("aria-hidden", "true");
   layer.append(wordLayer(page, groupings.inbox.title), wordLayer(page, groupings.projects.title));
   title.append(layer);
-
-  const animations = [];
-  const preference = page.defaultView.matchMedia?.("(prefers-reduced-motion: reduce)");
-  function settle() {
-    preference?.removeEventListener?.("change", settle);
-    layer.remove();
-    for (const animation of animations) {
-      animation.onfinish = animation.oncancel = null;
-      animation.cancel();
-    }
-    done();
-  }
 
   for (const row of layer.children) {
     const cells = [...row.children];
@@ -54,6 +43,30 @@ function roll(title, groupings, timing, done) {
       animations.push(cell.animate(frames(start, row === layer.lastChild), timing));
     });
   }
+  return layer;
+}
+
+function roll(title, iconButton, groupings, timing, done) {
+  const page = title.ownerDocument;
+  const animations = [];
+  const layer = rollLetters(title, groupings, timing, animations);
+  // Keep the icon pair in step with the middle letters, even in a narrow
+  // header where only the icon and chevron fit.
+  iconButton.innerHTML = groupings.inbox.icon + groupings.projects.icon;
+  animations.push(iconButton.firstElementChild.animate(frames(0.14, false), timing),
+    iconButton.lastElementChild.animate(frames(0.14, true), timing));
+
+  const preference = page.defaultView.matchMedia?.("(prefers-reduced-motion: reduce)");
+  function settle() {
+    preference?.removeEventListener?.("change", settle);
+    layer?.remove();
+    for (const animation of animations) {
+      animation.onfinish = animation.oncancel = null;
+      animation.cancel();
+    }
+    done();
+  }
+
   preference?.addEventListener?.("change", settle);
   const first = animations[0];
   first.oncancel = settle;
@@ -70,27 +83,33 @@ function roll(title, groupings, timing, done) {
   return { settle, reverse };
 }
 
-function rollDuration(title) {
-  if (!title.animate || title.checkVisibility?.() === false) return 0;
-  return 2 * motionMs("panel", title.ownerDocument);
+function rollDuration(iconButton) {
+  if (!iconButton.animate || iconButton.checkVisibility?.() === false) return 0;
+  return 2 * motionMs("panel", iconButton.ownerDocument);
 }
 
-export function createInboxTitleMotion(title, groupings) {
+export function createInboxTitleMotion(title, groupings, iconButton) {
   const label = title.querySelector(".inbox-title-word");
   let running = null;
+  let current = null;
+  function finish() {
+    running = null;
+    iconButton.innerHTML = groupings[current].icon;
+  }
+
   return (face, switching) => {
-    const word = groupings[face].title;
-    const previous = label.textContent;
-    if (word === previous) return;
-    label.textContent = word;
-    const duration = switching && previous ? rollDuration(title) : 0;
+    if (current === face) return;
+    const duration = switching && current ? rollDuration(iconButton) : 0;
+    current = face;
+    label.textContent = groupings[face].title;
     if (!duration) {
-      running?.settle();
+      if (running) running.settle();
+      else finish();
     } else if (running) {
       running.reverse();
     } else {
       const direction = face === "projects" ? "normal" : "reverse";
-      running = roll(title, groupings, { duration, direction, fill: "both" }, () => { running = null; });
+      running = roll(title, iconButton, groupings, { duration, direction, fill: "both" }, finish);
     }
   };
 }

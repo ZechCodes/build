@@ -102,7 +102,13 @@ it("fits the grouping toggle and Layout beside native controls in the narrowest 
     const header = page.locator("#inbox-header");
     const bounds = await header.boundingBox();
     expect(bounds.width).toBe(272);
-    expect((await header.locator(".inbox-views").boundingBox()).x).toBe(84);
+    expect((await header.locator(".inbox-view-toggle").boundingBox()).x).toBe(84);
+    const menuButton = header.getByRole("button", { name: "Projects", exact: true });
+    expect(await menuButton.isVisible()).toBe(true);
+    await menuButton.click();
+    expect(await menuButton.getAttribute("aria-expanded")).toBe("true");
+    await page.keyboard.press("Escape");
+    expect(await menuButton.getAttribute("aria-expanded")).toBe("false");
     expect(await header.locator(".inbox-title").isVisible()).toBe(false);
     const layout = await header.locator("[data-layout-menu]").boundingBox();
     expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
@@ -282,12 +288,12 @@ it("keeps header controls clear of native buttons while the layout changes, and 
         do {
           await new Promise(requestAnimationFrame);
           paddingValues.push(parseFloat(getComputedStyle(document.querySelector(".toolbar")).paddingLeft));
-          for (const element of document.querySelectorAll('.inbox-views input, .inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
+          for (const element of document.querySelectorAll('.inbox-head button, .toolbar button, .toolbar a, #inbox-open, #conversation-host button')) {
             const rect = element.getBoundingClientRect();
             const style = getComputedStyle(element);
-            // Compare the pill's nearest pixel while the card scales back
+            // Compare the icon's nearest pixel while the card scales back
             // to its dock. Allow one pixel in motion and none at rest.
-            const overlaps = element.name === "inbox-view" ? Math.round(rect.left) < 83 : rect.left < 84;
+            const overlaps = element.matches(".inbox-view-toggle") ? Math.round(rect.left) < 83 : rect.left < 84;
             if (rect.width && rect.height && style.visibility === "visible" && overlaps && rect.right > 12 && rect.top < 28 && rect.bottom > 16) {
               hits.push(element.id || element.className || element.name);
             }
@@ -307,14 +313,14 @@ it("keeps grouping clear of native controls while entering and leaving a convers
   await session.withPage(async ({ page, basePath }) => {
     await mountWindowControls(page, basePath, { layout: "one" });
     const left = await page.evaluate(async () => {
-      const pill = document.querySelector(".inbox-views");
-      let min = pill.getBoundingClientRect().left;
+      const toggle = document.querySelector(".inbox-view-toggle");
+      let min = toggle.getBoundingClientRect().left;
       for (const face of ["detail", "list"]) {
         window.__layoutModules.layout.revealFace(face);
         const end = performance.now() + 300;
         do {
           await new Promise(requestAnimationFrame);
-          if (getComputedStyle(pill).visibility === "visible") min = Math.min(min, pill.getBoundingClientRect().left);
+          if (getComputedStyle(toggle).visibility === "visible") min = Math.min(min, toggle.getBoundingClientRect().left);
         } while (performance.now() < end);
       }
       return min;

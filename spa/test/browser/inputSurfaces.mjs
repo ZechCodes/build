@@ -103,7 +103,6 @@ export const INPUT_FILE_SOURCES = {
 export const INPUT_RADIO_SOURCES = {
   "core/composerSettingsOptions.js": "model and reasoning choices (covered by composerSettings)",
   "core/inboxCreateAgentForm.js": "agent placement (covered by groupedInbox)",
-  "core/inboxHeader.js": "Inbox grouping (covered by groupedInbox)",
   "core/secretComposer.js": "secret scope choices (covered by secretComposerLayout)",
   "core/webhookRotateDialog.js": "rotation revoke-now or overlap choices (covered by webhookSettings browser test)",
 };

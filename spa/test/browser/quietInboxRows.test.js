@@ -200,9 +200,12 @@ describe.each(TOUCH)("a finger at $label", (viewport) => {
     const current = await opened(page);
     await touchAt(page, rowNamed(page, AGENT));
     expect(await shownNames(page)).toEqual([`Actions for ${AGENT}`]);
-    await page.locator("#inbox-header").getByRole("heading", { name: "Projects", exact: true }).tap();
+    const grouping = page.locator("#inbox-header").getByRole("button", { name: "Projects", exact: true });
+    await grouping.tap();
     expect(await shownNames(page)).toEqual([]);
-    expect(await page.getByRole("radio", { name: "Group by project" }).isChecked()).toBe(true);
+    expect(await grouping.getAttribute("aria-expanded")).toBe("true");
+    await page.keyboard.press("Escape");
+    expect(await page.locator("#inbox-list").getAttribute("data-view")).toBe("projects");
     expect(await opened(page)).toBe(current);
     await touchAt(page, rowNamed(page, AGENT));
     expect(await shownNames(page)).toEqual([`Actions for ${AGENT}`]);

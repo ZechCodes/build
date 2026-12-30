@@ -746,7 +746,8 @@ const sourceFingerprintParts = {
   // #568: the heading draws the robot again; its reads and writes are unchanged.
   "core/projectAgentSetting.js": ["6ca6a5cf", "ca6f667a", "1e147c2c", "d7316775", "aa322f56", "352af7b8", "03f13d46", "27ef7ea5"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
-  "core/projectConsole.js": ["0fa4c64d", "37fc0269", "c7ad6375", "319a8233", "cd85e0f0", "7370e348", "880d723b", "8f2adcfa"],
+  // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
+  "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],
   // #697 reads project.delete_preview or the legacy workspace.list. The saved project.delete stays in settingsDeletion.
   "core/projectDeletion.js": ["90479e83", "b4b14277", "92c088df", "0bab5f30", "e23ed0aa", "7c404c5d", "38ea0112", "2e85346b"],
   // #277: calls the reading function its view hands it; names no method.

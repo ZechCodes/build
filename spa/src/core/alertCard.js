@@ -194,6 +194,8 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null, returnFocu
     customOpened = true;
     paint();
     parts.words.focus();
+    // Focus alone may reveal only the caret below a long list of choices.
+    parts.words.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   });
   parts.words.addEventListener("focus", () => { customOpened = true; });
   parts.words.addEventListener("blur", closeCustom);

@@ -191,14 +191,13 @@
   outline:2px solid var(--accent); outline-offset:1px;
 }
 .alert-card-words {
+  /* The scrolling body has only 2px below its last item. Leave room for
+     all 3px of the focus ring, including when focus scrolls the field in. */
+  margin-bottom:2px; scroll-margin-block:4px;
   box-sizing:border-box; width:100%; min-height:36px; max-height:112px; padding:7px 10px; resize:none; overflow-y:auto;
   border:1px solid var(--line3); border-radius:10px; background:var(--input, var(--panel)); color:var(--ink); font:inherit; font-size:14px; line-height:1.4;
 }
 .alert-card-words.is-set-aside { color:var(--dim); }
-/* Without suggested choices the field replaces the pill in the same spot.
-   Keep the caret aligned with the prompt after the pencil disappears. */
-:where([data-alert-choices][hidden]) + .alert-option-custom { min-height:36px; }
-.alert-card-options[hidden] + .alert-card-words { padding-inline-start:32px; }
 .alert-card-ending p { margin:0 0 4px; font-size:13px; overflow-wrap:anywhere; }
 .alert-card-ended { font-weight:600; }
 .alert-card-unsent { flex:none; margin:0; padding:0 var(--alert-side) 6px; font-weight:600; }
@@ -214,7 +213,6 @@
 .alert-card-actions [data-alert-send] svg { display:none; }
 @container (max-width:350px) {
   .alert-option { padding-inline:8px; }
-  .alert-card-options[hidden] + .alert-card-words { padding-inline-start:28px; }
   .alert-card-actions { gap:4px; }
   .alert-card-actions [data-alert-send] span { display:none; }
   .alert-card-actions [data-alert-send] svg { display:block; width:16px; height:16px; }
@@ -250,7 +248,6 @@
   .agent-observation-host:has(~ .alert-panel.is-folded) { z-index:1; }
   /* Smaller text makes a phone zoom the page when the box is focused. */
   .alert-card-words { font-size:16px; }
-  .alert-card-options[hidden] + .alert-card-words { padding-block:10px; }
 }
 /* The global .01ms reduced-motion rule otherwise starts a transition on
    every property, including the card padding, for one frame. */

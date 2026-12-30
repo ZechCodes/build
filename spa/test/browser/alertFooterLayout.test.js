@@ -16,7 +16,9 @@ const update = alertOf({
   created_at: "2026-12-23T08:00:00Z",
 });
 const fromChild = alertOf({
-  selection: "single", options: [{ id: "a", label: "The compact layout" }], snooze: { until: null },
+  selection: "single", snooze: { until: null },
+  // Enough choices to scroll even on desktop.
+  options: Array.from({ length: 30 }, (_, i) => ({ id: String(i), label: `Suggested layout number ${i + 1}` })),
   source: { ...source, task_id: "footer-child", number: 812 },
   place: { ...question.place, task_ids: ["footer-child", taskId] },
 });
@@ -105,24 +107,47 @@ async function checkArrow(page) {
   expect(focused.outlineWidth).toBeGreaterThan(0);
 }
 
+// A computed shadow can survive even when the scroll container clips its
+// last pixel. Compare all three painted pixels to the card just beyond them.
+async function checkFieldRing(page, field) {
+  const png = await page.screenshot({ animations: "disabled", scale: "css" });
+  const edges = await field.evaluate(async (node, data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(image, 0, 0);
+    const { left, right, top, bottom } = node.getBoundingClientRect();
+    const x = (left + right) / 2, y = (top + bottom) / 2;
+    function contrast(startX, startY, dx, dy) {
+      const pixel = (i) => ctx.getImageData(Math.round(startX) + i * dx, Math.round(startY) + i * dy, 1, 1).data;
+      const bg = pixel(3);
+      return [0, 1, 2].map((i) => {
+        const [r, g, b] = pixel(i);
+        return Math.hypot(r - bg[0], g - bg[1], b - bg[2]);
+      });
+    }
+    return {
+      top: contrast(x, top - 1, 0, -1), bottom: contrast(x, bottom, 0, 1),
+      left: contrast(left - 1, y, -1, 0), right: contrast(right, y, 1, 0),
+    };
+  }, png.toString("base64"));
+  for (const [side, contrasts] of Object.entries(edges)) {
+    expect(Math.min(...contrasts), `visible focus on the ${side} edge`).toBeGreaterThan(12);
+  }
+}
+
 async function checkPrompt(page) {
   const pill = page.getByRole("button", { name: "Say something" });
-  const label = await pill.evaluate((node) => {
-    const range = document.createRange();
-    range.selectNodeContents(node.lastChild);
-    const rect = range.getBoundingClientRect();
-    return { x: rect.x, middle: rect.y + rect.height / 2, cursor: getComputedStyle(node).cursor };
-  });
-  expect(label.cursor).toBe("text");
+  expect(await pill.evaluate((node) => getComputedStyle(node).cursor)).toBe("text");
   await pill.click();
   const field = page.getByRole("textbox", { name: "Say something" });
   expect(await field.getAttribute("placeholder")).toBe("Say something");
-  const position = await field.evaluate((node) => {
-    const rect = node.getBoundingClientRect();
-    return { x: rect.x + node.clientLeft + parseFloat(getComputedStyle(node).paddingLeft), middle: rect.y + rect.height / 2 };
-  });
-  expect(position.x).toBeCloseTo(label.x, 0);
-  expect(Math.abs(position.middle - label.middle)).toBeLessThan(2);
+  await checkFieldRing(page, field);
+  expect(await field.evaluate((node) => getComputedStyle(node).paddingInlineStart)).toBe("10px");
   await field.press("Escape");
 }
 
@@ -144,6 +169,7 @@ for (const width of [1100, 390, 320]) {
         await page.getByRole("link", { name: "On #812" }).waitFor();
         expect(await page.locator(".alert-panel.is-snoozed").isVisible()).toBe(true);
         expect(await page.locator("[data-alert-step='1']").isVisible()).toBe(true);
+        await checkPrompt(page);
         const sourceActions = ["source", "snooze", "clear", "send"];
         expect(await checkRow(page, sourceActions, hasTouch)).toBeCloseTo(arrowAt, 0);
 

@@ -485,7 +485,8 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
     expect(await page.locator("[data-alert-text]").innerText()).toBe(several.text);
     expect(await field.evaluate((element) => document.activeElement === element)).toBe(true);
     await fitsWith(page, notice(page));
-    const { x: noticeLeft } = await notice(page).boundingBox();
+    const { x: noticeLeft, width } = await notice(page).boundingBox();
+    expect(noticeLeft + width).toBeLessThanOrEqual((await page.locator("[data-alert-fold]").boundingBox()).x);
     expect(Math.abs(noticeLeft - (await look(page)).text.left)).toBeLessThanOrEqual(1);
     await captureLayout(page, `alert-unsent-busy-${name}.png`);
     await notice(page).click();
@@ -1076,6 +1077,16 @@ async function checkEdges(page, position) {
     expect(box.y + box.height / 2).toBeCloseTo((panel.top + panel.bottom) / 2, 0);
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+    // Hit-test both ends of the touch target, from the screen edge up
+    // to the inset where the text and options start.
+    if (page.viewportSize().width === 320) {
+      expect(await step.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const centre = rect.top + rect.height / 2;
+        const x = button.dataset.alertStep === "-1" ? [1, 29] : [innerWidth - 2, innerWidth - 29];
+        return x.every((at) => [-19, 19].every((dy) => button.contains(document.elementFromPoint(at, centre + dy))));
+      })).toBe(true);
+    }
     expect(await step.evaluate((button) => {
       const rect = button.getBoundingClientRect();
       const avoids = [...document.querySelectorAll("[data-alert-mark], [data-alert-fold], [data-alert-send], .alert-option")];

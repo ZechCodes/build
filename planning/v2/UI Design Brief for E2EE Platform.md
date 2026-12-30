@@ -156,6 +156,8 @@ to the right. Use a send icon with the same accessible name on narrow cards.
 With multiple alerts, centre round previous and next chevrons vertically on
 the left and right borders. Keep both visible and let them wrap at either end.
 Give screen readers the current position and total without a visible count.
+On touch screens, extend the tap area to 40 px tall across the available
+gutter, keeping the choices and links clear.
 
 Show a small collapse button over the top-right of the text on hover or focus
 within. On devices without hover, keep the button visible and wrap the text

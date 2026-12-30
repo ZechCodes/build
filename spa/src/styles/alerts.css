@@ -41,12 +41,12 @@
 @media (hover:hover) {
   .alert-panel:not(.is-folded, .is-changing, :hover, :focus-within) .alert-panel-fold { opacity:0; }
 }
+/* The fold button may overlay text, but must leave Show and Unsnooze clear. */
+.alert-panel:not(.is-folded) .alert-panel-notice { margin-right:36px; }
+.alert-panel .alert-snooze-status { padding-right:24px; }
 @media (hover:none) {
-  /* Only the lines alongside the button need to be shorter. A notice
-     or snooze status above the text takes that space instead. */
-  .alert-panel:not(.is-folded) .alert-panel-notice { margin-right:36px; }
+  /* A notice or snooze status above the text already clears the button. */
   .alert-panel .alert-card-unsent { padding-right:36px; }
-  .alert-panel .alert-snooze-status { padding-right:24px; }
   .alert-panel:not(:has(.alert-panel-notice:not([hidden]), .alert-card-unsent:not([hidden]), .alert-snooze-status:not([hidden])))
     .alert-card-text::before {
     content:""; float:right; width:24px; height:20px;
@@ -211,7 +211,18 @@
   .alert-panel-source { font-size:12px; }
 }
 @media (any-pointer: coarse) {
-  .alert-panel:has(.alert-panel-steps:not([hidden])) .alert-card-body { min-height:24px; }
+  /* Centre a 40px tap target on each border. Extend it across the outer
+     gutter and stop at the inner inset, before the choices and links. */
+  .alert-panel:has(.alert-panel-steps:not([hidden])) .alert-card-body { min-height:36px; }
+  .alert-panel-steps { --step-gutter:var(--task-chat-side, 14px); }
+  .task-comment-bar .alert-panel-steps { --step-gutter:var(--pane-gutter); }
+  .alert-panel-steps button { position:relative; }
+  .alert-panel-steps button::before {
+    content:""; position:absolute; top:calc(50% - 20px); height:40px;
+    width:calc(var(--step-gutter) + var(--alert-side));
+  }
+  [data-alert-step="-1"]::before { left:calc(50% - var(--step-gutter)); }
+  [data-alert-step="1"]::before { right:calc(50% - var(--step-gutter)); }
   .alert-panel-nav .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
   .alert-snooze-action { min-height:44px; }
   .alert-panel-nav .btn.mini { width:44px; }

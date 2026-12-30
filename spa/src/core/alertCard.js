@@ -25,8 +25,11 @@ const frameHtml = (id) => `<p class="alert-card-unsent" data-alert-unsent hidden
     <div class="alert-snooze-status" data-alert-snooze-status hidden></div>
     <div class="alert-card-text markdown" id="${id}-text" data-alert-text></div>
     <div class="alert-card-notes" data-alert-notes hidden></div>
-    <div class="alert-card-options" data-alert-options aria-labelledby="${id}-text" hidden></div>
-    <textarea class="alert-card-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" hidden></textarea>
+    <div class="alert-card-options" data-alert-options hidden>
+      <div data-alert-choices aria-labelledby="${id}-text" hidden></div>
+      <button type="button" class="alert-option alert-option-custom" data-alert-custom aria-controls="${id}-words" hidden>Your own answer</button>
+    </div>
+    <textarea class="alert-card-words" id="${id}-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" placeholder="Write an answer…" hidden></textarea>
     <div class="alert-card-ending" data-alert-ending role="status" hidden></div>
     <p class="alert-card-error" data-alert-error role="alert" hidden></p>
   </div>
@@ -64,18 +67,17 @@ function fit(field) {
   if (field.scrollHeight) field.style.height = `${field.scrollHeight + 2}px`;
 }
 
-const placeholderFor = (alert) => (alert.options?.length ? "Or write your own answer…" : "Write an answer…");
-
 /** `nameOf(agentId)` names an agent as this surface does, or answers nothing. */
 export function mountAlertCard(host, { deviceId, nameOf = () => null, returnFocus }) {
   const id = `alert-card-${++cardsMounted}`;
   host.classList.add("alert-card");
   host.innerHTML = frameHtml(id);
   const part = (name) => host.querySelector(`[data-alert-${name}]`);
-  const parts = Object.fromEntries(["unsent", "body", "text", "notes", "options", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
+  const parts = Object.fromEntries(["unsent", "body", "text", "notes", "options", "choices", "custom", "words", "ending", "error", "clear", "send", "done"].map((name) => [name, part(name)]));
   const snooze = returnFocus ? mountAlertSnoozeControl(host, { id, deviceId, returnFocus }) : null;
   let alert = null;
   let shownId = null;
+  let customOpened = false;
   let fitted = null; // the words and width the box was last sized for
 
   const draft = () => alertDraft(deviceId, alert.id);
@@ -88,20 +90,22 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null, returnFocu
 
   function paintOptions(open, chosen) {
     const shown = open && Boolean(alert.options?.length);
-    setProps(parts.options, { hidden: !shown });
-    setAttribute(parts.options, "role", alert.selection === "multi" ? "group" : "radiogroup");
+    const choices = parts.choices;
+    setProps(choices, { hidden: !shown });
+    setAttribute(choices, "role", alert.selection === "multi" ? "group" : "radiogroup");
     const name = `${id}-${alert.id}`;
-    if (parts.options.dataset.alertId !== alert.id) {
-      parts.options.innerHTML = "";
-      parts.options.dataset.alertId = alert.id;
-    }
-    patchInnerHtml(parts.options, shown ? alert.options.map(optionHtml(alert, name, chosen)).join("") : "");
-    for (const input of parts.options.querySelectorAll("input")) input.checked = chosen.includes(input.value);
+    if (shownId !== alert.id) choices.innerHTML = "";
+    patchInnerHtml(choices, shown ? alert.options.map(optionHtml(alert, name, chosen)).join("") : "");
+    for (const input of choices.querySelectorAll("input")) input.checked = chosen.includes(input.value);
   }
 
   function paintWords(open, words, setAside) {
     const field = parts.words;
-    setProps(field, { hidden: !(open && isAsk(alert)), placeholder: placeholderFor(alert), value: words });
+    const ask = open && isAsk(alert);
+    const showField = ask && (customOpened || Boolean(words.trim()));
+    setProps(field, { hidden: !showField, value: words });
+    setProps(parts.custom, { hidden: !ask || showField });
+    setProps(parts.options, { hidden: parts.choices.hidden && parts.custom.hidden });
     setAttribute(field, "aria-label", alert.options?.length ? "Your own answer" : "Answer");
     field.classList.toggle("is-set-aside", setAside);
     const fits = `${field.clientWidth} ${words}`;
@@ -169,11 +173,31 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null, returnFocu
   }
 
   function onKeydown(event) {
-    if (event.isComposing || event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
-    event.preventDefault();
-    send();
+    if (event.isComposing) return;
+    if (event.key === "Escape" && !parts.words.value.trim()) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeCustom();
+      parts.custom.focus();
+    } else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      send();
+    }
   }
 
+  function closeCustom() {
+    if (!customOpened) return;
+    customOpened = false;
+    paint();
+  }
+
+  parts.custom.addEventListener("click", () => {
+    customOpened = true;
+    paint();
+    parts.words.focus();
+  });
+  parts.words.addEventListener("focus", () => { customOpened = true; });
+  parts.words.addEventListener("blur", closeCustom);
   parts.words.addEventListener("input", onInput);
   parts.words.addEventListener("keydown", onKeydown);
   parts.options.addEventListener("change", onChange);
@@ -187,6 +211,10 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null, returnFocu
 
   return {
     show(next, sources) {
+      if (shownId !== next.id) {
+        customOpened = false;
+        parts.words.blur();
+      }
       alert = next;
       snooze?.show(next, sources);
       paint();

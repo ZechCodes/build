@@ -6,8 +6,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { alertOf } from "../alertsFixture.js";
 import { comment, event, task as wireTask } from "../trackerWireFixture.js";
+import { inboxTaskSelector } from "./inboxGrouping.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
 import { longChatModules, mountLongChat } from "./longChatSeed.mjs";
+import { inboxChatRow, mountSidePanel, SIDE_PANEL_AGENTS, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 const modules = {
   chat: "src/core/taskChat.js", tracker: "src/core/trackerCache.js", cache: "src/core/alertCache.js",
@@ -42,8 +44,12 @@ const timeline = Array.from({ length: 24 }, (_, index) => comment({
 const task = (over = {}) => wireTask({ id: TASK, project_id: PROJECT, number: 425, title: "Build the alerts panel", status: "in_progress",
   read_through: "tc-023", unread_count: 0, ...over });
 
+const inboxModules = { tracker: modules.tracker, alerts: modules.cache };
 let session;
-beforeAll(async () => { session = await openLayoutSession({ moduleGroups: [Object.values(modules), Object.values(longChatModules)] }); }, 60_000);
+beforeAll(async () => {
+  const groups = [Object.values(modules), Object.values(longChatModules), ...sidePanelModuleGroups(inboxModules)];
+  session = await openLayoutSession({ moduleGroups: groups });
+}, 60_000);
 afterAll(() => session?.close());
 
 async function open(page, basePath, { alerts = FEW, taskFields = {}, theme = "dark", rows = timeline, snooze = false } = {}) {
@@ -80,6 +86,55 @@ const seen = (page) => page.evaluate(() => {
 });
 
 const SIZES = [["phone", { width: 390, height: 844 }], ["desktop", { width: 1100, height: 800 }]];
+
+// Read the first visible panel before Chromium paints it. Waiting for the
+// pill alone would also pass if an expanded card flashed before folding.
+function observeOpening(selector) {
+  const observer = new MutationObserver(() => {
+    const panel = document.querySelector(`${selector} .alert-panel:not([hidden])`);
+    if (!panel?.getClientRects().length) return;
+    observer.disconnect();
+    window.__opening = {
+      folded: panel.classList.contains("is-folded"),
+      animations: panel.getAnimations({ subtree: true }).length,
+    };
+  });
+  window.__opening = null;
+  observer.observe(document.querySelector("#conversation-host"), { subtree: true, attributes: true, childList: true });
+}
+
+it.each(SIZES)("starts folded each time a snoozed question opens in agent and task chats on %s", async (name, size) => {
+  await session.withPage(async ({ page, basePath }) => {
+    page.setDefaultTimeout(5000);
+    await mountSidePanel(page, basePath, { modules: inboxModules });
+    const record = task({ project_id: SIDE_PANEL_PROJECT, watched: true, level: "messages" });
+    // This question was raised on the task and also appears on its agent.
+    const alert = { ...choice, place: { project_id: SIDE_PANEL_PROJECT, agent_id: SIDE_PANEL_AGENTS[0] }, snooze: { until: null } };
+    await page.evaluate(async ({ deviceId, record, alert }) => {
+      const { alerts, tracker, layout } = window.__layoutModules;
+      await alerts.rememberAlertSupport(deviceId, { alerts: { v1: true, snooze: true } });
+      await alerts.writeOpenAlerts(deviceId, { alerts: [alert], revision: alert.revision });
+      await tracker.writeTaskRecord(deviceId, record.project_id, record.id, tracker.taskRecord(record, []));
+      await tracker.writeTasksRecord(deviceId, record.project_id, tracker.tasksRecord([record], []));
+      layout.revealFace("list", { still: true });
+    }, { deviceId: SIDE_PANEL_DEVICE, record, alert });
+    const agentChat = [await inboxChatRow(page), "#agent-rail"];
+    const taskChat = [page.locator(`#inbox-list ${inboxTaskSelector(TASK)} button[data-conversation-key]`), "#task-chat"];
+    const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
+    while (!(await taskChat[0].count()) && await folded.count()) await folded.first().click();
+    for (const [row, selector] of [agentChat, agentChat, taskChat, taskChat, agentChat]) {
+      await page.evaluate(observeOpening, selector);
+      await row.click();
+      const panel = page.locator(`${selector} .alert-panel`);
+      await panel.waitFor();
+      expect(await page.evaluate(() => window.__opening)).toEqual({ folded: true, animations: 0 });
+      await panel.getByRole("button", { name: "Show alerts: 1 snoozed question" }).click();
+      await panel.getByRole("button", { name: "Send answer" }).waitFor();
+      expect(await panel.locator("[data-alert-text]").innerText()).toBe(choice.text);
+      await page.getByRole("button", { name: /^Back to Inbox/ }).click();
+    }
+  }, size);
+}, 60_000);
 
 function luminance(rgb) {
   const weights = [0.2126, 0.7152, 0.0722];
@@ -143,6 +198,8 @@ describe.each(SIZES)("on a %s", (name, size) => {
     await session.withPage(async ({ page, basePath }) => {
       const snooze = { until: null };
       await open(page, basePath, { alerts: [{ ...choice, snooze }], taskFields: { snooze }, snooze: true });
+      expect(await page.locator("[data-alert-fold]").getAttribute("aria-expanded")).toBe("false");
+      await page.getByRole("button", { name: "Show alerts: 1 snoozed question" }).click();
       await page.getByRole("button", { name: "Unsnooze task" }).waitFor();
       expect(await page.locator("[data-alert-snooze-status]").innerText()).toContain("Entire task");
       expect(await page.getByRole("button", { name: "Unsnooze alert" }).isVisible()).toBe(true);
@@ -548,6 +605,9 @@ it.each([[320, true], [320, false], [375, true], [390, true]])("fits a snoozed t
     const snooze = { until: new Date(Date.now() + 3_600_000).toISOString() };
     const alerts = [8612, 8613, 8614].map((number, i) => ({ ...fromTask(number), created_at: at(30 - i), snooze }));
     await mountLongChat(page, basePath, { total: 31, every: 5, alerts });
+    expect(await page.locator("[data-alert-fold]").getAttribute("aria-expanded")).toBe("false");
+    await page.getByRole("button", { name: "Show alerts: 3 snoozed questions" }).click();
+    await page.waitForFunction(() => !document.querySelector(".alert-panel").getAnimations().length);
     await page.getByText("On #8612", { exact: true }).waitFor();
     for (const weight of [400, 600]) await page.addStyleTag({ url: `${basePath}node_modules/@fontsource/inter/${weight}.css` });
     await page.evaluate(() => document.fonts.ready);

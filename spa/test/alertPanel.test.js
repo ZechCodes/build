@@ -11,7 +11,8 @@ vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(
 
 const { readAlertRecord, rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
 const { resumeAlertWrites } = await import("../src/core/alertActions.js");
-const { alertDrafts } = await import("../src/core/alertDrafts.js");
+const { alertDrafts, editAlertDraft } = await import("../src/core/alertDrafts.js");
+const { loadAlerts } = await import("../src/core/alertStore.js");
 const { createAlertPanelSlot } = await import("../src/core/alertPanel.js");
 const { panelAlerts, panelSummary, standOn, stepFrom } = await import("../src/core/alertPanelModel.js");
 const { wantAlert } = await import("../src/core/alertWanted.js");
@@ -123,6 +124,75 @@ describe("the folded alert panel", () => {
     part("fold").click();
     expect(part("title").textContent).toBe("Update");
     expect(text()).toBe("It is live.");
+  });
+});
+
+describe("opening a conversation with snoozed alerts", () => {
+  const snooze = { until: null };
+  const onTask = { source: { kind: "task", task_id: TASK.taskId, number: 12 },
+    place: { project_id: "proj-1", task_ids: [TASK.taskId] } };
+  const expanded = () => part("fold").getAttribute("aria-expanded") === "true";
+
+  it.each([[AGENT, {}], [TASK, onTask]])("starts $kind folded on the first cached paint, once per visit", async (place, fields) => {
+    const question = free({ ...fields, snooze });
+    await rememberAlertSupport(deviceId, { alerts: { v1: true } });
+    await writeAlerts(deviceId, [question]);
+    await loadAlerts([deviceId]);
+    await editAlertDraft(deviceId, question.id, { optionIds: [], text: "Saved answer" });
+    panel = createAlertPanelSlot({ deviceId });
+    panel.show(slot, place);
+    expect(expanded()).toBe(false);
+    expect(part("card").hidden).toBe(true);
+    part("fold").click();
+    expect(part("words").value).toBe("Saved answer");
+    await writeAlerts(deviceId, [{ ...question, revision: question.revision + 1, text: "Changed elsewhere" }]);
+    await vi.waitFor(() => expect(text()).toBe("Changed elsewhere"));
+    panel.dispose();
+    panel = createAlertPanelSlot({ deviceId });
+    panel.show(slot, place);
+    expect(expanded()).toBe(true);
+    panel.show(slot, place === AGENT ? TASK : AGENT);
+    panel.show(slot, place);
+    expect(expanded()).toBe(false);
+    part("fold").click();
+    expect(part("words").value).toBe("Saved answer");
+  });
+
+  it("waits for the first open alerts and keeps a manual reopen through later reads", async () => {
+    await open([]);
+    await loadAlerts([deviceId]);
+    expect(slot.hidden).toBe(true);
+    await writeAlerts(deviceId, [single({ snooze }), update({ snooze })]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    expect(expanded()).toBe(false);
+    expect(part("count").textContent).toBe("2");
+    part("fold").click();
+    panel.show(slot, AGENT);
+    expect(expanded()).toBe(true);
+  });
+
+  it("uses the task's snooze even when the alert has none of its own", async () => {
+    const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12, snooze });
+    await writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
+    await rememberAlertSupport(deviceId, { alerts: { v1: true } });
+    await writeAlerts(deviceId, [free(onTask)]);
+    await loadAlerts([deviceId]);
+    panel = createAlertPanelSlot({ deviceId });
+    panel.show(slot, TASK);
+    expect(expanded()).toBe(false);
+    expect(part("fold").getAttribute("aria-label")).toContain("1 snoozed question");
+  });
+
+  it("opens the specific snoozed alert requested before the cache arrives", async () => {
+    wantAlert(deviceId, "al-free");
+    await open([single({ snooze }), free({ snooze })]);
+    expect(expanded()).toBe(true);
+    expect(text()).toBe("What name?");
+    panel.show(slot, AGENT);
+    expect(expanded()).toBe(true);
+    panel.show(slot, TASK);
+    panel.show(slot, AGENT);
+    expect(expanded()).toBe(false);
   });
 });
 
@@ -247,6 +317,8 @@ describe("snoozing in the panel", () => {
       ? Promise.resolve({ alert: { ...alert, revision: alert.revision + 1 }, applied: true })
       : Promise.resolve({ task }));
     await open([{ ...alert, snooze }], { place: TASK, snooze: true });
+    expect(part("fold").getAttribute("aria-expanded")).toBe("false");
+    part("fold").click();
     const control = part("snooze");
     await vi.waitFor(() => expect(part("unsnooze").textContent).toBe("Unsnooze task"));
     expect(control.getAttribute("aria-label")).toBe("Unsnooze alert");

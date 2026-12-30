@@ -109,22 +109,39 @@ it("opens each entry from the right end of either hovered line", () => session.w
   }
 }, viewport), 60_000);
 
-it("fits both Close confirmation buttons in the narrow docked Inbox", () => session.withPage(async ({ page, basePath }) => {
+it.each([
+  { action: "close", label: "Close task", snooze: true },
+  { action: "done", label: "Mark done", snooze: false },
+])("fits $label and Cancel in the narrow dock with Snooze=$snooze", ({ action, label, snooze }) => session.withPage(async ({ page, basePath }) => {
   await mount(page, basePath, "light");
   expect((await page.locator("#inbox-rail").boundingBox()).width).toBe(272);
   const row = rowNamed(page, "Fix inbox ordering on devices with long project names");
+  if (!snooze) {
+    await page.evaluate(() => window.__layoutModules.cache.writeCached(
+      { kind: "device-method-support", deviceId: "device", entityId: "" }, { methods: [] }));
+    await rowAction(row, "snooze").waitFor({ state: "detached" });
+  }
   const before = await look(row);
   await revealActions(page, row, viewport);
-  await rowAction(row, "close").click();
-  expect(await rowAction(row, "confirm").textContent()).toBe("Close task");
+  const pressed = await rowAction(row, action).boundingBox();
+  await rowAction(row, action).click();
+  expect(await rowAction(row, "confirm").textContent()).toBe(label);
   expect(await rowAction(row, "cancel").textContent()).toBe("Cancel");
   expect(await actionsAreReachable(row)).toBe(true);
 
-  const boxes = await row.locator(".row-answer").evaluateAll((buttons) =>
-    buttons.map((button) => button.getBoundingClientRect().toJSON()));
+  const boxes = await row.locator(".row-answer").evaluateAll((buttons) => buttons.map((button) => {
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    return { box: button.getBoundingClientRect().toJSON(), text: label.getBoundingClientRect().toJSON() };
+  }));
   const after = await row.boundingBox();
   expect(after.height).toBe(before.row.height);
-  for (const box of boxes) {
+  const cancel = boxes[1].box;
+  expect(cancel.left).toBeLessThanOrEqual(pressed.x);
+  expect(cancel.right).toBeGreaterThanOrEqual(pressed.x + pressed.width);
+  for (const { box, text } of boxes) {
+    expect(text.left).toBeGreaterThanOrEqual(box.left);
+    expect(text.right).toBeLessThanOrEqual(box.right);
     expect(box.left).toBeGreaterThanOrEqual(before.row.left);
     expect(box.right).toBeLessThanOrEqual(before.row.right);
     expect(box.top).toBeGreaterThanOrEqual(before.title.bottom);

@@ -79,8 +79,11 @@ async function expectRowsReachable(page, viewport) {
 
 /** The list hangs from its button: its right edge lines up unless the window's edge is in the way. */
 const listGap = (page) => page.evaluate(() => {
-  const right = (selector) => document.querySelector(selector).getBoundingClientRect().right;
-  return Math.abs(right(".inbox-row-menu") - right('[data-row-action][aria-expanded="true"]'));
+  const menu = document.querySelector(".inbox-row-menu").getBoundingClientRect();
+  const trigger = document.querySelector('[data-row-action][aria-expanded="true"]').getBoundingClientRect();
+  // The desktop trigger now sits close enough to the left edge that the
+  // popup's 8px viewport margin can take precedence over right alignment.
+  return Math.abs(menu.left - Math.max(8, trigger.right - menu.width));
 });
 
 async function expectSnoozed(page, row, label) {

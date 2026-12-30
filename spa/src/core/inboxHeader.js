@@ -6,8 +6,9 @@
 // own header and creation anchor, and the tools stand in a row of
 // their own above the list.
 
-import { ICON_FOLDERS, ICON_INBOX, ICON_PROJECT, ICON_SEARCH, ICON_WORKSPACE } from "./icons.js";
-import { RAIL_VIEWS } from "./railMode.js";
+import { ICON_CHEVRON_DOWN, ICON_FOLDERS, ICON_INBOX, ICON_PROJECT, ICON_SEARCH, ICON_WORKSPACE } from "./icons.js";
+import { claimSurface, releaseSurface } from "./openSurface.js";
+import { mountSplitMenu } from "./splitButton.js";
 import { createInboxFilterPanel } from "./inboxFilterPanel.js";
 import { newIcon } from "./newIcon.js";
 import { mountInboxAdd } from "./inboxGroupView.js";
@@ -15,17 +16,20 @@ import { ICON_FILTER } from "./inboxIcons.js";
 import { createInboxTitleMotion } from "./inboxTitleMotion.js";
 import { inboxMotion } from "./inboxMotion.js";
 
-const TITLE = '<h2 class="inbox-title"><span class="inbox-title-word"></span></h2>';
 const GROUPINGS = {
-  inbox: { title: "Inbox", label: "Group by status", icon: ICON_INBOX },
-  projects: { title: "Projects", label: "Group by project", icon: ICON_FOLDERS },
+  inbox: { title: "Inbox", icon: ICON_INBOX, other: "projects" },
+  projects: { title: "Projects", icon: ICON_FOLDERS, other: "inbox" },
 };
-const VIEWS = `<div class="inbox-views" role="radiogroup" aria-label="Group inbox by">
-  ${RAIL_VIEWS.map((view) => {
-    const { label, icon } = GROUPINGS[view];
-    return `<label><input type="radio" name="inbox-view" value="${view}"
-      title="${label}" aria-label="${label}">${icon}</label>`;
-  }).join("")}
+const VIEWS = `<div class="inbox-views">
+  <div class="splitbtn">
+    <button type="button" class="inbox-view-toggle"></button>
+    <h2><button type="button" class="inbox-view-button caret" aria-haspopup="menu" aria-expanded="false"><span
+      class="inbox-title"><span class="inbox-title-word"></span></span>${ICON_CHEVRON_DOWN}</button></h2>
+    <div class="splitmenu" role="menu" aria-label="Inbox view" hidden>
+      <div class="mi" role="menuitemradio" aria-checked="true" tabindex="-1"></div>
+      <div class="mi" role="menuitemradio" aria-checked="false" tabindex="-1"></div>
+    </div>
+  </div>
 </div>`;
 const FILTER = `<button type="button" class="inbox-tool" data-inbox-filter-open title="Filter inbox">
     ${ICON_FILTER}<span class="inbox-filter-count" hidden></span>
@@ -37,6 +41,59 @@ function build(page, html) {
   const holder = page.createElement("template");
   holder.innerHTML = html;
   return holder.content;
+}
+
+function paintOption(row, face) {
+  const { icon, title } = GROUPINGS[face];
+  row.dataset.action = face;
+  row.innerHTML = `${icon}<span class="inbox-view-label">${title}</span>`;
+}
+
+function mountViews(host, onGrouping) {
+  const toggle = host.querySelector(".inbox-view-toggle");
+  const button = host.querySelector(".inbox-view-button");
+  const menu = host.querySelector(".splitmenu");
+  const paintTitle = createInboxTitleMotion(host.querySelector(".inbox-title"), GROUPINGS, toggle);
+  let current = null;
+  let requested = null;
+
+  function choose(face) {
+    if (face === (requested ?? current)) return;
+    requested = face === current ? null : face;
+    onGrouping?.(face);
+  }
+
+  const surface = { element: () => menu, close: () => control.closeMenu() };
+  const control = mountSplitMenu(host, {
+    liftFromScroller: false,
+    onChoose: choose,
+    onOpenChange: open => (open ? claimSurface : releaseSurface)(surface),
+  });
+  toggle.addEventListener("click", () => choose(GROUPINGS[requested ?? current].other));
+  // Enter and Space produce a keyboard click. Like ArrowDown, focus the
+  // first option immediately, even while the shared reveal is queued.
+  button.addEventListener("click", event => {
+    if (event.detail || !control.isOpen()) return;
+    menu.hidden = false;
+    menu.firstElementChild.focus({ preventScroll: true });
+  });
+
+  function paint(face) {
+    // A cache repaint can precede the write for a local press. Leave the
+    // request and any open menu (including its focused row) in place.
+    if (current === face) return;
+    current = face;
+    const switching = requested === face;
+    if (switching) requested = null;
+    const { title, other } = GROUPINGS[face];
+    toggle.setAttribute("aria-label", `Switch to ${GROUPINGS[other].title}`);
+    button.setAttribute("aria-label", title);
+    paintTitle(face, switching);
+    paintOption(menu.firstElementChild, face);
+    paintOption(menu.lastElementChild, other);
+  }
+
+  return { paint, isOpen: control.isOpen, closeMenu: control.closeMenu };
 }
 
 function addAnchor(page) {
@@ -86,15 +143,9 @@ function mountCreation(add, host, create) {
 export function createInboxHeader({ host, page = document, create, mountSearch = null, onFilter, onReset, onGrouping }) {
   const row = host || Object.assign(page.createElement("div"), { className: "inbox-toolbar" });
   const add = addAnchor(page);
-  row.replaceChildren(build(page, VIEWS + TITLE + FILTER + (mountSearch ? SEARCH : "")));
+  row.replaceChildren(build(page, VIEWS + FILTER + (mountSearch ? SEARCH : "")));
   if (host) row.append(add, build(page, SLOT));
-  const paintTitle = createInboxTitleMotion(row.querySelector(".inbox-title"), GROUPINGS);
-  let requested = null;
-  const views = row.querySelectorAll(".inbox-views input");
-  for (const view of views) view.addEventListener("change", () => {
-    requested = view.value;
-    onGrouping?.(view.value);
-  });
+  const views = mountViews(row.querySelector(".inbox-views"), onGrouping);
   const filterButton = row.querySelector("[data-inbox-filter-open]");
   const badge = filterButton.querySelector(".inbox-filter-count");
   const filters = createInboxFilterPanel({ button: filterButton, onChange: onFilter, onReset });
@@ -129,16 +180,13 @@ export function createInboxHeader({ host, page = document, create, mountSearch =
     stand(list, visible);
     if (!visible) closeMenus();
     paintCount(activeCount);
-    // A cache repaint can precede the write for a local press.
-    const switching = requested === face;
-    if (switching) requested = null;
-    paintTitle(face, switching);
-    for (const view of views) view.checked = view.value === face;
+    views.paint(face);
     filters.paint(menu);
     paintCreation?.(face, workspace);
   }
 
   function closeMenus() {
+    if (views.isOpen()) views.closeMenu();
     filters.close({ returnFocus: false });
     search?.close({ returnFocus: false });
     if (addMenu?.isOpen()) addMenu.closeMenu();

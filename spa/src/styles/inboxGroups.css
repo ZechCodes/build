@@ -14,33 +14,42 @@
 #inbox-add[hidden], .conversation-banner[hidden], .conversation-group-count[hidden], .conversation-heading-bubble[hidden], .conversation-notice[hidden],
 .conversation-mark-read[hidden], .inbox-toolbar[hidden], .inbox-filter-count[hidden] { display:none; }
 
-/* The title takes the space before the tools. */
+/* The menu's first row shares the two buttons' dimensions. Its border and
+   padding sit outside the row so opening it leaves the icon and word still. */
 #inbox-header { container:inbox-head / inline-size; }
-.inbox-title { flex:1; min-width:0; margin:0 0 0 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
-  font-size:14px; font-weight:650; color:var(--text, var(--ink)); }
+.inbox-views { --view-height:30px; --view-icon-width:var(--view-height);
+  display:flex; flex:none; margin-right:auto; color:var(--text); }
+.inbox-views h2 { margin:0; font:inherit; }
+.inbox-views button, .inbox-views .splitmenu .mi { display:flex; align-items:center; flex-direction:row;
+  height:var(--view-height); gap:4px; padding:0; border:0; border-radius:6px; background:none; color:inherit;
+  font:650 14px/20px var(--sans); white-space:nowrap; cursor:pointer; }
+.inbox-views button:hover { background:var(--hover); }
+.inbox-views button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.inbox-views .inbox-view-toggle { display:grid; place-items:center; width:var(--view-icon-width); }
+.inbox-view-toggle > svg { grid-area:1/1; pointer-events:none; }
+.inbox-view-toggle > svg, .inbox-views .mi > svg { width:16px; height:16px; }
+.inbox-views .inbox-view-button { padding:0 4px 0 0; border:0; border-radius:6px; }
+.inbox-title { display:grid; margin:0; text-align:left; font:inherit; color:inherit; }
+.inbox-view-button > svg { flex:none; width:13px; height:13px; stroke-width:2.5; opacity:.75; }
+.inbox-view-button[aria-expanded=true] > svg { transform:rotate(180deg); position:relative; z-index:26; pointer-events:none; }
+.inbox-views .splitmenu { inset:-4px auto auto -4px; width:max-content; min-width:0; padding:3px; }
+.inbox-views .splitmenu .mi { gap:0; padding-right:22px; }
+.inbox-views .mi > svg { margin-inline:calc((var(--view-icon-width) - 16px) / 2); }
+.inbox-views .mi[aria-checked=false] { font-weight:500; color:var(--secondary); }
+.inbox-views .mi:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
+.inbox-views .mi:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+/* A closing menu must not intercept the next press or cover a new roll. */
+.inbox-views h2:has([aria-expanded=false]) + .splitmenu { visibility:hidden; }
 /* The plain word sizes and names the heading even while the two rows roll.
    Leave room for the descender and the soft edge at the top and bottom. */
-.inbox-title:has(.inbox-title-roll) { position:relative; overflow:clip; overflow-clip-margin:4px; }
-.inbox-title-word:not(:only-child) { opacity:0; }
-.inbox-title-roll { position:absolute; inset:0; display:grid; pointer-events:none; user-select:none; }
+.inbox-title:has(.inbox-title-roll) { overflow:clip; overflow-clip-margin:4px; }
+.inbox-title-word:not(:only-child) { grid-area:1/1; opacity:0; }
+.inbox-title-roll { grid-area:1/1; display:grid; pointer-events:none; user-select:none; }
 .inbox-title-roll > span { grid-area:1/1; }
 .inbox-title-roll [data-letter] { display:inline-block; }
 .inbox-title-roll [data-letter]::before { content:attr(data-letter); }
 .inbox-toolbar { flex:none; display:flex; align-items:center; gap:4px;
   padding:8px 10px 0 calc(10px + env(safe-area-inset-left, 0px)); }
-
-/* Centre the full-height radio targets across the slimmer track. */
-.inbox-views { position:relative; display:flex; align-items:center; flex:none; height:22px;
-  border-radius:999px; background:var(--hover); -webkit-tap-highlight-color:transparent; }
-.inbox-views::before { content:""; position:absolute; inset:0 50% 0 0; transition-property:none;
-  border:2px solid transparent; border-radius:inherit; background:var(--secondary) padding-box; }
-.inbox-views:has([value="projects"]:checked)::before { transform:translateX(100%); }
-.inbox-views label { position:relative; display:grid; place-items:center; width:32px; height:30px; }
-.inbox-views input[type=radio] { position:absolute; inset:0; width:100%; height:100%; margin:0; opacity:0; cursor:pointer; }
-.inbox-views svg { width:14px; height:14px; color:var(--secondary); pointer-events:none; }
-.inbox-views input[type=radio]:hover + svg { color:var(--text); }
-.inbox-views input[type=radio]:checked + svg { color:var(--inbox); }
-.inbox-views:has(:focus-visible) { outline:2px solid var(--accent); outline-offset:1px; }
 
 .inbox-tool { position:relative; display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0;
   border:0; border-radius:8px; background:none; color:var(--secondary, var(--ink2)); cursor:pointer; }
@@ -272,7 +281,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
 /* Control changes only. Group travel is measured in core/inboxMotion.js, and
    nothing here plays at first paint or on a cache update. */
 @media (prefers-reduced-motion:no-preference) {
-  .inbox-views::before { transition:transform calc(var(--motion-panel) + var(--motion-fast)) cubic-bezier(.38,.1,.32,1.12); }
+  .inbox-view-button > svg { transition:transform var(--motion-fast) var(--motion-ease); }
   .conversation-heading-label > svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
   :is(.conversation-row, .conversation-snapshot) > button, [data-inbox-group]::before, .conversation-mark-read, .inbox-tool {
     transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
@@ -280,8 +289,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
       color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 }
 @media (pointer:coarse) {
-  .inbox-views { height:26px; }
-  .inbox-views label { width:40px; height:40px; }
+  .inbox-views { --view-height:40px; }
   .conversation-heading, .conversation-mark-read, #inbox-add .caret, .inbox-tool,
   [data-inbox-filter-reset] { min-height:40px; }
   .inbox-jump { height:44px; min-width:64px; padding-inline:13px; }
@@ -299,7 +307,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
    desktop window controls reserve part of the header. Keep the full height. */
 @media (pointer:coarse) and (width > 900px) {
   @container inbox-head (width < 310px) {
-    .inbox-views label { width:32px; }
+    .inbox-views { --view-icon-width:32px; }
   }
   @container inbox-head (width < 320px) {
     #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:32px; min-width:32px; }
@@ -310,18 +318,19 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
    queries its own content width, so halve its 4px gaps on the tools. */
 @container inbox-head (250px <= width < 280px) {
   .inbox-divider { display:none; }
-  .inbox-title { margin-left:2px; }
   #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:28px; min-width:28px; }
   #inbox-header :is(.inbox-tool, #inbox-add, [data-inbox-layout-slot]) { margin-left:-2px; }
 }
 @container inbox-head (width < 250px) {
-  /* Keep the thumb wider than tall inside each 24px target. */
-  .inbox-views { height:20px; }
-  #inbox-header :is(.inbox-views label, .inbox-tool, #inbox-add .caret) { width:24px; min-width:24px; }
+  .inbox-views { --view-icon-width:24px; }
+  #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:24px; min-width:24px; }
   .inbox-divider { display:none; }
 }
-/* Reserve 64px for either word after the compact controls and gaps. */
+/* The name still fits inside the overlay, even when only the chevron
+   fits beside the icon in the header. Keep both buttons in the row. */
 @container inbox-head (width < 236px) {
+  .inbox-views .inbox-view-button { width:24px; justify-content:center; padding:0; }
   #inbox-header .inbox-title { display:none; }
-  .inbox-views { margin-right:auto; }
+  .inbox-views .inbox-view-button[aria-expanded=true] { justify-content:flex-start; }
+  #inbox-header [aria-expanded=true] .inbox-title { display:block; flex:none; }
 }

@@ -40,6 +40,11 @@ export function mountVoiceLifecycle(controller, { windowRef = window, documentRe
     updateTitle();
   }
 
+  function widthChanged() {
+    if (shortcutPress) endPress();
+    hidden();
+  }
+
   function freeze() {
     endPress();
     if (isPhone()) controller.interrupt("audio_interrupted");
@@ -76,7 +81,7 @@ export function mountVoiceLifecycle(controller, { windowRef = window, documentRe
     [documentRef, "visibilitychange", hidden, false],
     [documentRef, "freeze", freeze, false],
     [documentRef, "focusout", focusout, false],
-    [phone, "change", hidden, false],
+    [phone, "change", widthChanged, false],
   ];
   for (const [target, event, listener, capture] of listeners) target.addEventListener(event, listener, capture);
   const unsubscribe = controller.subscribe((state) => {

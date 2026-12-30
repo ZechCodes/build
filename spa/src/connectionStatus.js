@@ -142,9 +142,12 @@ function positionOpenMenu() {
   if (!menu) return;
   const anchor = host.querySelector(".connection-status").getBoundingClientRect();
   const { clientWidth, clientHeight } = document.documentElement;
+  const visual = host.closest("#phone-bottom-bar") ? window.visualViewport : null;
+  const top = visual?.offsetTop ?? 0;
+  const bottom = visual ? top + visual.height : clientHeight;
   const edge = 8;
-  const above = anchor.top - 2 * edge;
-  const below = clientHeight - anchor.bottom - 2 * edge;
+  const above = anchor.top - top - 2 * edge;
+  const below = bottom - anchor.bottom - 2 * edge;
   const opensBelow = menu.scrollHeight + 2 > above && below > above;
   menu.style.maxHeight = `${Math.max(0, opensBelow ? below : above)}px`;
 
@@ -167,6 +170,12 @@ function setMenuOpen(host, open, { restoreFocus = false } = {}) {
   return Promise.resolve();
 }
 
+function followMenuViewport(method) {
+  window[method]("resize", positionOpenMenu);
+  window.visualViewport?.[method]("resize", positionOpenMenu);
+  window.visualViewport?.[method]("scroll", positionOpenMenu);
+}
+
 function paintMenuOpen(host, open, restoreFocus = false) {
   // Asked of the DOM as it stands rather than built: shutting a menu is also
   // what teardown does, and teardown must not stand an icon back up to do it.
@@ -178,13 +187,13 @@ function paintMenuOpen(host, open, restoreFocus = false) {
   keepReadings(open);
   if (open) {
     positionOpenMenu();
-    window.addEventListener("resize", positionOpenMenu);
+    followMenuViewport("addEventListener");
     host.ownerDocument.addEventListener("keydown", onMenuKey, true);
     host.ownerDocument.addEventListener("pointerdown", onOutsidePress, true);
     host.ownerDocument.addEventListener("focusin", onOutsidePress, true);
     return;
   }
-  window.removeEventListener("resize", positionOpenMenu);
+  followMenuViewport("removeEventListener");
   host.ownerDocument.removeEventListener("keydown", onMenuKey, true);
   host.ownerDocument.removeEventListener("pointerdown", onOutsidePress, true);
   host.ownerDocument.removeEventListener("focusin", onOutsidePress, true);

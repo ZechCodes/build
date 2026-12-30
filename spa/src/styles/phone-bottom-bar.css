@@ -1,0 +1,135 @@
+/* The footer consumes a row of the app. The page and both panel faces end
+   above it, including when only the visual viewport clears the keyboard. */
+body:where(:not(.gated), .gate-settings):has(> #phone-bottom-bar:not([hidden])) {
+  --phone-controls-height:44px;
+  --phone-bar-height:calc(var(--phone-controls-height) + 1px);
+  --phone-bottom-floor:max(var(--phone-keyboard-inset, 0px), env(safe-area-inset-bottom, 0px));
+  --phone-bottom-clearance:calc(var(--phone-bar-height) + var(--phone-bottom-floor));
+  --phone-half-console:max(0px, min(38dvh, calc((100dvh - var(--phone-bottom-clearance)) * .55)));
+}
+
+#phone-bottom-bar {
+  position:relative; display:flex; flex:none; align-items:flex-start; gap:4px;
+  min-height:var(--phone-bottom-clearance);
+  padding:1px max(8px, env(safe-area-inset-right, 0px)) var(--phone-bottom-floor)
+    max(8px, env(safe-area-inset-left, 0px));
+  background:var(--panel);
+  box-shadow:inset 0 1px var(--line);
+}
+
+#phone-bottom-bar[hidden], body.gated:not(.gate-settings) #phone-bottom-bar { display:none; }
+
+#phone-bottom-bar #status-tools {
+  position:relative; z-index:160; inset:auto; flex:none; height:var(--phone-controls-height); margin-inline-start:auto;
+}
+
+#phone-bottom-bar #connection-status { flex:none; width:44px; height:var(--phone-controls-height); }
+#phone-bottom-bar .connection-status {
+  display:grid; place-items:center; width:44px; height:var(--phone-controls-height);
+}
+#phone-bottom-bar .connection-build-channel { top:4px; right:4px; }
+#phone-bottom-bar .connection-status > .bridge-update-dot { bottom:6px; right:6px; }
+
+/* The empty conversation still opens as a card. Its lower edge follows the
+   shell, just like the filled panel, when the keyboard or console takes space. */
+body[data-phone-panel]:not([data-panel-fills]) #side-panel {
+  height:min(780px, calc(100% - var(--global-head) - 12px));
+}
+
+/* A phone panel meets the straight edge of the footer. The footer already
+   accounts for the bottom inset on the page and on both faces of the panel. */
+body[data-layout="workspace"][data-phone-panel]:has(> #phone-bottom-bar:not([hidden])) :is(#conversation-host, #inbox-rail) {
+  padding-bottom:0; border-bottom-left-radius:0; border-bottom-right-radius:0;
+}
+/* The host parks focus on touch devices before a field is tapped. Its outline
+   is clipped by the full-screen panel, leaving fragments at the lower corners. */
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host:focus { outline:none; }
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-panel {
+  border-bottom-left-radius:0; border-bottom-right-radius:0;
+}
+/* Padding on both ends sets a minimum on the scrollport itself. On a short
+   phone the composer clearance belongs inside the scrollable content, so the
+   scrollport can still shrink to the conversation's height. */
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-body { padding-bottom:0; }
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-body::after {
+  content:""; display:block; height:var(--rail-composer-clearance, 0px);
+}
+/* A pinned speaker can cover the last line when the keyboard leaves room for
+   one short message. At that height the speaker scrolls with its message. */
+#conversation-host .rail-body[data-short-phone-chat] .thread-speaker { position:static; z-index:auto; }
+#conversation-host .rail-body[data-short-phone-chat] .thread-speaker::before { display:none; }
+
+#phone-bottom-bar #console-region {
+  flex:1 1 auto; min-width:0; position:static; height:var(--phone-controls-height);
+  z-index:auto; margin:0; overflow:clip; border-radius:0; box-shadow:none; transition:none;
+}
+#phone-bottom-bar .console { display:block; }
+#phone-bottom-bar .console-head {
+  position:relative; z-index:160; width:max-content; height:var(--phone-controls-height); padding:0; overflow:visible;
+}
+#phone-bottom-bar .console-head button { min-height:var(--phone-controls-height); }
+#phone-bottom-bar .console-head :focus-visible { outline-offset:-2px; }
+#phone-bottom-bar .console-tabs { flex:none; overflow:visible; }
+#phone-bottom-bar .console-controls { margin-inline-start:0; }
+#phone-bottom-bar .console-bar { width:40px; justify-content:center; padding:0; }
+#phone-bottom-bar .console-label { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+#phone-bottom-bar .console-phone-icon { display:grid; }
+#phone-bottom-bar .console-phone-icon svg { width:18px; height:18px; }
+#phone-bottom-bar .console-source-control { width:52px; }
+
+/* The head keeps its natural width for measurement while its menu is in use. */
+#phone-bottom-bar[data-consoles-folded] .console-head { visibility:hidden; pointer-events:none; }
+.phone-console-overflow { position:absolute; z-index:159; top:1px; left:max(8px, env(safe-area-inset-left, 0px)); }
+.phone-console-count { display:flex; align-items:center; gap:6px; min-width:44px; padding:0 8px; }
+.phone-console-count svg { width:18px; height:18px; }
+#phone-console-menu {
+  position:absolute; left:0; bottom:calc(100% + 6px); overflow:auto; overscroll-behavior:contain;
+  width:min(290px, calc(100vw - 16px)); max-height:calc(100dvh - var(--phone-bottom-clearance) - 12px);
+  padding:4px; background:var(--raised); border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px var(--shadow);
+}
+.phone-console-overflow button { color:var(--text); background:none; border:0; border-radius:6px; font:inherit; min-height:44px; cursor:pointer; }
+.phone-console-overflow button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.phone-console-overflow button:disabled { color:var(--dim); cursor:default; }
+#phone-console-menu > button, .phone-console-row > button:first-child {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+  width:100%; padding:6px 10px; text-align:start; overflow-wrap:anywhere; min-width:0;
+}
+.phone-console-row { display:flex; }
+.phone-console-row:has([aria-current]) { background:var(--selected); border-radius:6px; }
+.phone-console-row [aria-current] { color:var(--selected-text); }
+.phone-console-row [data-console-action="close"] { flex:none; width:44px; color:var(--dim); }
+.phone-console-source { display:grid; gap:4px; padding:6px 10px; }
+.phone-console-source select { width:100%; }
+
+#phone-bottom-bar .console-body {
+  position:fixed; z-index:50; inset-inline:0; bottom:var(--phone-bottom-clearance);
+  background:var(--panel); border-top:1px solid var(--line); box-shadow:0 -8px 24px var(--shadow-soft);
+}
+#phone-bottom-bar #console-region[data-size="half"] .console-body { height:var(--phone-half-console); }
+#phone-bottom-bar #console-region[data-size="full"] .console-body { top:0; padding-top:env(safe-area-inset-top, 0px); }
+#phone-bottom-bar #console-region[data-size="collapsed"] .console-body { display:none; }
+body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not([hidden])) > #shell {
+  margin-bottom:var(--phone-half-console);
+}
+
+/* Sheets and fixed notices reserve the same row as the in-flow app panes. */
+body:has(> #phone-bottom-bar:not([hidden])) > :is(#scrim, .modal-scrim) { bottom:var(--phone-bottom-clearance); }
+body:has(> #phone-bottom-bar:not([hidden])) > #scrim { z-index:60; }
+body:has(> #phone-bottom-bar:not([hidden])) > .modal-scrim > .create-workspace-sheet { height:100%; max-height:100%; }
+body:has(> #phone-bottom-bar:not([hidden])) :is(.task-compose, [data-settings-overlay] .modal-scrim.modal-scrim-local) {
+  bottom:var(--phone-bottom-clearance);
+}
+body:has(> #phone-bottom-bar:not([hidden])) .task-compose {
+  padding-bottom:14px; max-height:calc(100dvh - var(--phone-bottom-clearance) - 12px); overflow:auto;
+}
+body:has(> #phone-bottom-bar:not([hidden])) .task-review-sheet-open .task-review-navigation { bottom:calc(var(--phone-bottom-clearance) + 12px); }
+body:has(> #phone-bottom-bar:not([hidden])) > .splitmenu.popup-menu { max-height:calc(100dvh - var(--phone-bottom-clearance) - 16px); }
+body:has(> #phone-bottom-bar:not([hidden])) > :is(#notices, #hosted-transport-notice) {
+  bottom:calc(var(--phone-bottom-clearance) + 8px);
+}
+body:has(> #phone-bottom-bar:not([hidden])) > #notices {
+  overflow:auto; max-height:calc(100dvh - var(--phone-bottom-clearance) - 16px);
+}
+body:has(> #phone-bottom-bar #voice-mobile:not([hidden])) > #notices {
+  top:calc(64px + env(safe-area-inset-top, 0px)); bottom:auto; max-height:calc(100dvh - var(--phone-bottom-clearance) - 72px);
+}

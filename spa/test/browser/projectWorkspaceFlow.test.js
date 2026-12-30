@@ -226,7 +226,13 @@ for (const width of [390, 1280]) {
       expect(await page.locator('.thread-items').textContent()).toContain("Cached Build: Docs worker");
       expect(await page.locator('[data-surface="docs"] .csinput').inputValue()).toBe("Keep the Docs commit draft");
       await clearFlowPage(page);
-      await page.locator('.console-tab').filter({ hasText: "Assets · Source shell" }).locator('[data-close]').click();
+      if (width === 390) {
+        await page.getByRole("button", { name: "Consoles (2)", exact: true }).click();
+        await page.getByRole("group", { name: "Consoles", exact: true })
+          .getByRole("button", { name: "Close Assets · Source shell", exact: true }).click();
+      } else {
+        await page.locator('.console-tab').filter({ hasText: "Assets · Source shell" }).locator('[data-close]').click();
+      }
       await page.waitForFunction(() => !document.querySelector(".console-tabs")?.textContent.includes("Assets · Source shell"));
       expect((await callsTo(page, "term.close"))[0].params).toEqual({ project_id: "p", source_id: "assets", source_path: "/fixture/assets", term_id: "term-assets" });
       await page.evaluate(() => { window.__layoutModules.app.App.viewDispose?.(); window.__layoutModules.shell.stopShell(); });

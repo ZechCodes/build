@@ -41,19 +41,18 @@ export function closeFolderBrowser(host) {
 async function browseForFolder(host, source, { deviceId, sources, onChoose, fail }) {
   if (!deviceId) return fail('Choose a device.');
   if (activeBrowsers.has(host)) return;
-  const current = () => dialog.open && dialog.isConnected && activeBrowsers.get(host) === opening;
+  const current = () => isOpen() && activeBrowsers.get(host) === opening;
   const restoreFocus = () => {
     if (activeBrowsers.get(host) !== opening) return null;
     activeBrowsers.delete(host);
     return host.querySelector(`[data-folder-choose="${sources.indexOf(source)}"]`);
   };
-  const { dialog, close } = openFolderBrowserDialog(host.parentElement, {
+  const { dialog, close, isOpen } = openFolderBrowserDialog(host.parentElement, {
     title: 'Choose folder', headingId: 'create-folder-browser-title', bodyHtml: '<div data-folder-listing></div>',
     className: 'wizard-folder-browser', dismissOnBackdrop: true, restoreFocus,
   });
   const opening = { deviceId, sources, source, close };
   activeBrowsers.set(host, opening);
-  dialog.querySelector('h2').focus({ preventScroll: true });
   try {
     await openBrowser({
       container: dialog.querySelector('[data-folder-listing]'), deviceId, callRpc: deviceCall(deviceId, 'browse folders'),

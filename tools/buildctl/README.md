@@ -260,10 +260,15 @@ or start anything.
 ## Optional dev OpenCode harness
 
 To opt a dev device in, create `~/.local/state/build-dev/opencode.toml` as a
-mode `0600` file owned by the bridge service user. Give it one key, `binary`,
-whose value is the absolute path to the installed native Linux OpenCode
-executable. Use a native binary so the bridge can verify OpenCode 2.6.7 or a
-compatible newer 2.x version. Keep the device-specific file out of Git.
+mode `0600` file owned by the bridge service user. Give it one key, `binary`.
+Use the absolute path to select a specific native Linux OpenCode executable,
+or use `binary = "auto"` to discover an existing installation. The bridge
+checks absolute `PATH` directories and their npm installations, the native
+OpenCode user install, `~/.local/bin`, and mise's `opencode/latest` install.
+An absolute selection always takes precedence. Build skips shims and wrapper
+scripts, then checks the first native candidate for stable OpenCode 2.x
+starting at 2.6.7. Use an absolute path to select a different installation.
+Discovery runs once per bridge startup. Keep the device-specific file out of Git.
 
 The next authorized dev `bridge deploy` sets `BRIDGE_OPENCODE_BIN` in the
 installed service. buildctl refuses malformed settings before deployment work

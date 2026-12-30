@@ -1,4 +1,4 @@
-// #574: the Inbox ends at its own last part, with no bar of controls under it.
+// The Inbox ends at its last part, above the shared app bar on phones.
 // App settings and the mark for a waiting bridge update are the connection
 // button's. Measured in Chromium on the production page and sheet.
 
@@ -74,7 +74,7 @@ function readEnd() {
 }
 
 for (const size of LAYOUTS) {
-  it(`ends the ${size.layout} Inbox at its last part, with no bar under it`, async () => {
+  it(`ends the ${size.layout} Inbox at its last part`, async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mount(page, basePath, size);
       await captureLayout(page, `inbox-end-${size.layout}.png`);
@@ -103,17 +103,18 @@ for (const size of LAYOUTS) {
       await settle(page);
       ends.push(await page.evaluate(readEnd));
       expect(ends.map(({ last }) => last)).toEqual(["push-prompt", "compose-recovery", "inbox-list"]);
+      const clearance = HOME_BAR + (size.layout === "phone" ? 45 : 0);
       for (const { last, toWindow } of ends) {
-        expect(toWindow, last).toBeGreaterThanOrEqual(HOME_BAR);
-        expect(toWindow, last).toBeLessThanOrEqual(HOME_BAR + 14);
+        expect(toWindow, last).toBeGreaterThanOrEqual(clearance);
+        expect(toWindow, last).toBeLessThanOrEqual(clearance + 14);
       }
       // The last group keeps the same clearance, not a second one of its own.
       expect(ends[2].heading).toBeCloseTo(ends[2].toWindow, 0);
 
-      // The voice footer stands under both and clears the home bar itself.
-      await page.evaluate(() => { document.querySelector("#voice-mobile").hidden = false; });
-      const under = await page.evaluate(readEnd);
-      expect(under.toRail).toBeCloseTo(0, 0);
+      if (size.layout === "phone") {
+        expect(ends[2].toRail).toBeCloseTo(0, 0);
+        expect(ends[2].toWindow).toBeCloseTo(clearance, 0);
+      }
     }, size);
   });
 }
@@ -185,7 +186,7 @@ it.each(["light", "dark"].flatMap((theme) => [PHONE, DOCKED].map((size) => ({ ..
       // On the ring's lower corner: off the count, and off the Dev bubble's corner above it.
       expect(marks.dot.left).toBeGreaterThanOrEqual(marks.count.right);
       expect(marks.dot.top).toBeGreaterThanOrEqual(marks.ring.top + marks.ring.height / 2);
-      expect(marks.dot.bottom + 2).toBeLessThanOrEqual(marks.view.bottom);
+      expect(marks.dot.bottom + 2).toBeLessThanOrEqual(size.layout === "phone" ? size.height : marks.view.bottom);
       expect(marks.dot.right).toBeLessThanOrEqual(marks.ring.right);
     }, size);
   });

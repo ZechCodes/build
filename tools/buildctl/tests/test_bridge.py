@@ -238,9 +238,10 @@ def test_activation_installs_runtime_launcher_before_service(setup):
     assert commands.index("install-runtime-launcher") < commands.index("install-service")
 
 
-def test_same_sha_deploy_reinstalls_and_restarts_for_opencode_setting(setup, monkeypatch):
+@pytest.mark.parametrize("discover", [False, True])
+def test_same_sha_deploy_reinstalls_and_restarts_for_opencode_setting(setup, monkeypatch, discover):
     bridge, runner, env = setup
-    monkeypatch.setenv("BRIDGE_OPENCODE_BIN", "/inherited/opencode")
+    monkeypatch.setenv("BRIDGE_OPENCODE_BIN", "auto" if discover else "/inherited/opencode")
     bridge.deploy(A)
     runner.sha = B
     bridge.deploy(B)
@@ -248,10 +249,11 @@ def test_same_sha_deploy_reinstalls_and_restarts_for_opencode_setting(setup, mon
     binary = env.home / "native opencode"
     binary.touch(mode=0o700)
     config = env.state_root / "opencode.toml"
-    config.write_text(f"binary = {json.dumps(str(binary))}\n")
+    selection = "auto" if discover else str(binary)
+    config.write_text(f"binary = {json.dumps(selection)}\n")
     config.chmod(0o600)
 
-    for configured_binary in [str(binary), None]:
+    for configured_binary in [selection, None]:
         if configured_binary is None:
             config.rename(config.with_suffix(".disabled"))
         runner.calls.clear()

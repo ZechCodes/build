@@ -90,8 +90,8 @@ export function mountKeyBar(host, { send, sticky, applicationCursor = () => fals
   // bar is only visible when the keyboard is down.
   const lift = () => {
     const inset = keyboardInset(win);
-    // The phone voice footer already reserves the keyboard's inset in the shell.
-    bar.style.transform = inset > 0 ? `translateY(calc(var(--voice-keyboard-inset, 0px) - ${inset}px))` : "";
+    // The phone footer already reserves the keyboard's inset in the shell.
+    bar.style.transform = inset > 0 ? `translateY(calc(var(--phone-keyboard-inset, 0px) - ${inset}px))` : "";
   };
   lift();
   const viewport = win.visualViewport;

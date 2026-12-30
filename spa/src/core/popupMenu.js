@@ -1,4 +1,5 @@
 import { watchAnchor } from "./anchorWatch.js";
+import { abovePhoneBar } from "./phoneBottomBar.js";
 import { menuButtonMarkup } from "./splitButton.js";
 import "../styles/popupMenu.css";
 
@@ -61,7 +62,7 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
     const size = popup.getBoundingClientRect();
     const { x, y } = place(size);
     popup.style.left = `${clamp(x, size.width, window.innerWidth)}px`;
-    popup.style.top = `${clamp(y, size.height, window.innerHeight)}px`;
+    popup.style.top = `${clamp(y, size.height, abovePhoneBar(document, window.innerHeight))}px`;
     anchor = watchAnchor(owner);
   }
 

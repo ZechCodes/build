@@ -1,3 +1,5 @@
+import { abovePhoneBar } from "./phoneBottomBar.js";
+
 function popupViewport() {
   const viewport = window.visualViewport;
   return { offset: viewport?.offsetTop || 0, height: viewport?.height || window.innerHeight };
@@ -8,7 +10,7 @@ export function positionToolbarPopup(element, anchor) {
   const box = anchor?.getBoundingClientRect() || { left: 0, bottom: 0 };
   const { offset, height } = popupViewport();
   const width = element.offsetWidth;
-  const bottom = offset + height;
+  const bottom = abovePhoneBar(element.ownerDocument, offset + height);
   const minimumHeight = Math.min(180, element.scrollHeight || 180);
   const top = element.classList.contains("tb-picker") && height < 380
     ? offset + 8 : Math.max(offset + 8, Math.min(box.bottom + 4, bottom - minimumHeight));

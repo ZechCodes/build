@@ -6,6 +6,7 @@ const modifierCodes = /^(Alt|Control|Meta|Shift)(Left|Right)$/u;
 const modifiers = [
   ["ctrlKey", "Ctrl"], ["altKey", "Alt"], ["shiftKey", "Shift"], ["metaKey", "⌘"],
 ];
+export const OPEN_MIC_PROMPT = "Switch to open mic? Your microphone can send audio whenever this session is live.";
 
 function shortcutName(shortcut) {
   if (!shortcut) return "Set shortcut";
@@ -58,7 +59,7 @@ function place(element, trigger) {
 }
 
 function changeOpenMode(panel, controller, close) {
-  panel.replaceChildren(description("Switch to open mic? Your microphone can send audio whenever this session is live."),
+  panel.replaceChildren(description(OPEN_MIC_PROMPT),
     menuButton("Switch to open mic", () => {
       controller.setMode("open");
       close(true);

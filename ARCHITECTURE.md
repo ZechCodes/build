@@ -7381,10 +7381,17 @@ unavailability and catalog overflow have their own messages. The app displays
 #### OpenCode on the dev bridge (#2065)
 
 On Linux dev, `buildctl` reads `opencode.toml` from the environment's state
-directory and passes its absolute `binary` path as `BRIDGE_OPENCODE_BIN`.
-Startup checks the ELF and stable version before advertising the device
+directory and passes its `binary` selection as `BRIDGE_OPENCODE_BIN`. An
+absolute path selects that executable. Set `binary = "auto"` to opt in to
+discovery at startup. Build checks absolute `PATH` entries and their npm
+installations, the native OpenCode user install, `~/.local/bin`, and mise's
+`opencode/latest` installation. It resolves files directly and skips wrapper
+scripts and version-manager shims, including hard links to known managers in
+the candidate's directory or on `PATH`. An explicit path is authoritative.
+Startup checks the first native candidate's stable version before advertising the device
 capability. The version probe is bounded and its output stays private. Build
-uses the resolved path directly for the version probe, catalog and sessions.
+uses the same resolved path directly for the version probe, catalog and
+sessions. Restarting with `auto` picks up a changed installation target.
 Each native server verifies authentication and version. Discovery
 checks the MCP and model API before publishing selectable models. The supported
 version range is stable 2.x starting at 2.6.7.
@@ -9227,6 +9234,45 @@ opening, closing on a choice, Escape, an outside press or a wider head, and
 where focus goes. The list column's toggle stands at the navigation's end and
 hides where that column is a drawer. The shapes and widths are held by
 `spa/test/browser/headerNavigationLayout.test.js`.
+
+### Phone bottom bar
+
+Phones through 520 px have one `#phone-bottom-bar` outside `#shell` (#2148).
+`core/phoneBottomBar.js` moves the existing console region and status tools at
+the phone breakpoint. The page, Inbox, agent chat, task discussion and
+settings keep those same elements as the reader moves between them. Device
+status stays at the right edge with its menu above the current surface.
+Add folder and waiting-screen Transport use the app's focus trap while
+keeping device status and live voice controls reachable by pointer. Notices
+stack below open menus.
+
+The initial stylesheet reserves space in the shell for the bar's 44 px
+controls and the bottom safe area. The empty conversation card sizes to
+that shell too, so it can open while a chat is still loading. Where only
+the visual viewport resizes, the footer also reserves the keyboard inset so
+the reading pane and composer fit above it. The phone chat lets the composer
+clearance scroll with the transcript. On a short scrollport the speaker line
+scrolls with its message to keep that last line in view.
+
+The console on the left still follows the page's cached project or workspace
+records. `core/phoneConsoleMenu.js` compares the console head's intrinsic width
+with the actual space left by voice and device status. The overflow menu shows
+the selected terminal and calls the same open, close, create and size actions
+as the inline controls. A half-height console takes space above the bar. A
+full-height console covers the chat and Inbox. Shrinking or closing it
+reveals the same conversation and its draft. The terminal keeps keyboard
+focus across the breakpoint even when the browser lacks `moveBefore`.
+
+On phones, `mountVoiceControls` places Start in the bar and gives a running
+session its shared wave, microphone and Stop controls. The wave opens one panel
+with the input mode, hold controls, the offer to answer what voice heard and a
+link to Voice settings. Voice approvals open over the conversation.
+Both presentations bind to the one voice controller. Of the bar's controls,
+only device status renders from the connection state machine.
+Mute takes effect during startup before microphone capture can begin.
+Mute and Stop stay available over app confirmations on either layout.
+Push to talk shows a plain microphone while waiting for a hold, and a
+shortcut hold ends when the viewport crosses the phone breakpoint.
 
 ### Project workspace surfaces
 

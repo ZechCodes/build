@@ -39,6 +39,8 @@ export const hostedLayoutModule = { layout: "src/core/layoutController.js" };
 export async function standHostedLayout(face = "detail") {
   const { layout } = window.__layoutModules;
   layout.disposeLayout();
+  const conversation = document.querySelector("#conversation-host")?.dataset.conversation;
+  layout.setConversationShown(conversation === "agent" || conversation === "task");
   await layout.initLayout();
   if (face === "detail") layout.revealFace("detail", { still: true });
 }

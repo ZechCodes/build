@@ -19,6 +19,7 @@
 @import "./styles/attachmentPreview.css";
 /* Last of the shell's sheets: the layout places what the others dress. */
 @import "./styles/layout.css";
+@import "./styles/phone-bottom-bar.css";
 
 /* ---- the connection icon ----------------------------------------------------
    How many machines are connected, and what is being done about one that is
@@ -389,6 +390,14 @@ select.console-source { font-size:inherit; padding-left:calc(10px + 1em + 4px); 
   color:var(--ink); pointer-events:none; }
 .console-source-icon svg { display:block; width:1em; height:1em; }
 .console-source-control:has(select:disabled) .console-source-icon { color:var(--dim); opacity:.7; }
+/* The phone's inline source control leaves a slot for the folder and a
+   separate slot for the native chevron. The overflow menu prints the name. */
+#phone-bottom-bar select.console-source {
+  --select-arrow-room:24px; --select-chevron-inset:6px;
+  min-height:var(--phone-controls-height); color:transparent; padding-inline:0;
+}
+#phone-bottom-bar select.console-source option:not(:disabled) { color:var(--ink); }
+#phone-bottom-bar .phone-console-source select { min-height:var(--phone-controls-height); }
 :is(select, button.select-face):hover:not(:disabled) { border-color:var(--line3); }
 select.filtered:not(:disabled), button.select-face.is-set:not(:disabled) { border-color:var(--accent); color:var(--accent); }
 select:focus-visible, button.select-face:focus-visible {
@@ -417,6 +426,7 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
     background-image:var(--select-chevron); background-position:var(--select-chevron-at);
     background-size:6px 6px; background-repeat:no-repeat; pointer-events:none;
   }
+  #phone-bottom-bar select.console-source::after { display:none; }
   select:disabled::picker-icon { color:var(--dim); }
   select::picker(select) {
     box-sizing:border-box; font:14px/1.4 var(--sans); color:var(--ink);
@@ -1592,25 +1602,16 @@ tr.hunk td { background:var(--hunk-bg); color:var(--accent); }
 .browse-row .bgit { font-size:9px; font-weight:700; color:var(--accent); background:var(--accent-soft); padding:1px 5px; border-radius:4px; }
 .browse-create { flex-wrap:wrap; }
 .browse-create input { flex:1 1 180px; min-width:0; }
-.folder-browser-dialog {
-  box-sizing:border-box; width:min(38rem, calc(100% - 2rem)); max-height:calc(100dvh - 2rem);
-  padding:1rem; border:1px solid var(--line); border-radius:10px; background:var(--panel);
-  color:var(--ink); overflow:auto;
+.modal-scrim.modal-scrim-local:has(> .folder-browser-dialog) {
+  position:fixed; z-index:150; bottom:var(--phone-bottom-clearance, 0px);
+  padding:calc(1rem + env(safe-area-inset-top, 0px)) calc(1rem + env(safe-area-inset-right, 0px))
+    1rem calc(1rem + env(safe-area-inset-left, 0px));
 }
-.folder-browser-dialog::backdrop { background:rgb(0 0 0 / 55%); }
+.modal.folder-browser-dialog { max-width:38rem; max-height:100%; padding:1rem; overflow:auto; }
 .folder-browser-dialog h2 { margin:0; font-size:1.1rem; }
-.folder-browser-dialog .row { margin-top:.75rem; }
+.modal.folder-browser-dialog .row { justify-content:flex-start; margin-top:.75rem; }
 .folder-browser-dialog .row:not(:empty) { display:flex; align-items:center; flex-wrap:wrap; gap:.625rem; }
-.wizard-folder-browser {
-  --folder-top:calc(1rem + env(safe-area-inset-top, 0px));
-  --folder-right:calc(1rem + env(safe-area-inset-right, 0px));
-  --folder-bottom:calc(1rem + env(safe-area-inset-bottom, 0px));
-  --folder-left:calc(1rem + env(safe-area-inset-left, 0px));
-  inset:var(--folder-top) var(--folder-right) var(--folder-bottom) var(--folder-left);
-  width:min(38rem, calc(100% - var(--folder-left) - var(--folder-right)));
-  max-height:calc(100dvh - var(--folder-top) - var(--folder-bottom));
-}
-.wizard-folder-browser[open], .wizard-folder-browser [data-folder-listing] { display:flex; flex-direction:column; }
+.wizard-folder-browser, .wizard-folder-browser [data-folder-listing] { display:flex; flex-direction:column; }
 .wizard-folder-browser [data-folder-listing] { min-height:0; }
 .wizard-folder-browser .browse-list { max-height:52dvh; min-height:0; overscroll-behavior:contain; }
 .wizard-folder-browser [data-folder-listing] > :not(.browse-list) { flex:none; }
@@ -2880,11 +2881,9 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   bottom:calc(14px + env(safe-area-inset-bottom, 0px)); z-index:200;
   display:flex; flex-direction:column; gap:8px; max-width:380px; width:calc(100vw - 28px); }
 #notices:has(.notice-actions) { max-height:45dvh; overflow:auto; }
-@media (max-width:760px) {
-  body:has(#voice-mobile:not([hidden])) #notices {
-    top:calc(64px + env(safe-area-inset-top, 0px)); bottom:auto;
-  }
-}
+body:has(:is(.connection-menu, .splitmenu, .fmenu-pop, .tbmenu, .voice-popup, .repo-picker-list,
+  #phone-console-menu, #voice-tray, [role="menu"], [role="listbox"]):not([hidden], [hidden] *))
+  > :is(#notices, #hosted-transport-notice, .task-completion-toast) { z-index:0; }
 .notice, .hosted-transport-notice { background:var(--panel); border:1px solid var(--line); border-left:3px solid var(--dim); border-radius:10px; padding:9px 11px; font-size:12.5px; box-shadow:0 6px 24px var(--shadow); }
 .notice.error { border-left-color:var(--red); }
 .notice.success { border-left-color:var(--green); }

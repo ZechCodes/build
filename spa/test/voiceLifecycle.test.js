@@ -18,15 +18,16 @@ async function fixture(phone = false) {
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
   const close = vi.fn();
+  const capture = vi.fn();
   const voice = createVoiceController({ connect: () => ({
-    ready: Promise.resolve(), capture: vi.fn(), chime: vi.fn(), hold: vi.fn(), setTalking: vi.fn(), close,
+    ready: Promise.resolve(), capture, chime: vi.fn(), hold: vi.fn(), setTalking: vi.fn(), close,
   }) });
   voice.configure({ enabled: true, providerDeviceId: "provider" });
   voice.setShortcut({ code: "KeyB", altKey: true });
   const stop = mountVoiceLifecycle(voice);
   dispose = () => { voice.stop(); stop(); };
   await voice.start();
-  return { voice, close, hide: () => {
+  return { voice, close, capture, viewport, hide: () => {
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
   } };
@@ -73,4 +74,18 @@ it("releases the phone slot when hidden and requires an explicit resume", async 
   hide();
   expect(close).toHaveBeenCalledOnce();
   expect(voice.state()).toMatchObject({ connection: "failed", error: "audio_interrupted" });
+});
+
+it("ends a shortcut hold on a visible page at each crossing of the phone breakpoint", async () => {
+  const { voice, capture, viewport } = await fixture();
+  voice.setMode("ptt");
+  for (const matches of [true, false]) {
+    key(window, "keydown");
+    expect(capture).toHaveBeenLastCalledWith(true);
+    viewport.matches = matches;
+    viewport.dispatchEvent(new Event("change"));
+    expect(voice.state()).toMatchObject({ pressed: false, connection: "live" });
+    expect(capture).toHaveBeenLastCalledWith(false);
+    key(window, "keyup");
+  }
 });

@@ -30,6 +30,12 @@ body:where(:not(.gated), .gate-settings):has(> #phone-bottom-bar:not([hidden])) 
 #phone-bottom-bar .connection-build-channel { top:4px; right:4px; }
 #phone-bottom-bar .connection-status > .bridge-update-dot { bottom:6px; right:6px; }
 
+/* The empty conversation still opens as a card. Its lower edge follows the
+   shell, just like the filled panel, when the keyboard or console takes space. */
+body[data-phone-panel]:not([data-panel-fills]) #side-panel {
+  height:min(780px, calc(100% - var(--global-head) - 12px));
+}
+
 /* A phone panel meets the straight edge of the footer. The footer already
    accounts for the bottom inset on the page and on both faces of the panel. */
 body[data-layout="workspace"][data-phone-panel]:has(> #phone-bottom-bar:not([hidden])) :is(#conversation-host, #inbox-rail) {
@@ -110,10 +116,10 @@ body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not
 body:has(> #phone-bottom-bar:not([hidden])) > :is(#scrim, .modal-scrim) { bottom:var(--phone-bottom-clearance); }
 body:has(> #phone-bottom-bar:not([hidden])) > #scrim { z-index:60; }
 body:has(> #phone-bottom-bar:not([hidden])) > .modal-scrim > .create-workspace-sheet { height:100%; max-height:100%; }
-body:has(> #phone-bottom-bar:not([hidden])) :is(.filter-menu .fmenu-pop, .task-compose, [data-settings-overlay] .modal-scrim.modal-scrim-local) {
+body:has(> #phone-bottom-bar:not([hidden])) :is(.task-compose, [data-settings-overlay] .modal-scrim.modal-scrim-local) {
   bottom:var(--phone-bottom-clearance);
 }
-body:has(> #phone-bottom-bar:not([hidden])) :is(.filter-menu .fmenu-pop, .task-compose) {
+body:has(> #phone-bottom-bar:not([hidden])) .task-compose {
   padding-bottom:14px; max-height:calc(100dvh - var(--phone-bottom-clearance) - 12px); overflow:auto;
 }
 body:has(> #phone-bottom-bar:not([hidden])) .task-review-sheet-open .task-review-navigation { bottom:calc(var(--phone-bottom-clearance) + 12px); }

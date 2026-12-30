@@ -90,20 +90,20 @@ export function mountPhoneConsoleMenu(bar, region) {
     render();
   }
 
-  const size = new ResizeObserver(fit);
-  size.observe(region);
+  const size = globalThis.ResizeObserver ? new ResizeObserver(fit) : null;
+  size?.observe(region);
   const changes = new MutationObserver(syncTabs);
   function syncHead() {
     const next = region.querySelector(".console-head");
     if (next === head) { syncTabs(); return; }
     close();
     changes.disconnect();
-    if (head) size.unobserve(head);
+    if (head) size?.unobserve(head);
     head = next;
     if (head) {
       changes.observe(head, { subtree: true, childList: true, attributes: true,
         attributeFilter: ["hidden", "class", "disabled", "aria-expanded", "title"] });
-      size.observe(head);
+      size?.observe(head);
     }
     syncTabs();
   }
@@ -148,7 +148,7 @@ export function mountPhoneConsoleMenu(bar, region) {
 
   return () => {
     close();
-    size.disconnect();
+    size?.disconnect();
     changes.disconnect();
     children.disconnect();
     listeners.abort();

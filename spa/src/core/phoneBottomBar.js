@@ -1,6 +1,5 @@
 import { keyboardInset } from "../terminal/touchKeys.js";
 import { mountPhoneConsoleMenu } from "./phoneConsoleMenu.js";
-import "../styles/phone-bottom-bar.css";
 
 /** Fixed app menus use the same lower edge as the in-flow reading panes. */
 export function abovePhoneBar(document, bottom) {

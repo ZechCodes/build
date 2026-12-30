@@ -177,15 +177,31 @@ describe("the lightbox on a task", () => {
 
     await openedOn(webm);
     const video = lightbox().querySelector(".thread-lightbox-stage video");
-    expect(video.hasAttribute("controls")).toBe(true);
+    expect(video.controls).toBe(false);
+    expect(video.closest(".video-player").querySelector("button[aria-pressed]")).toBeTruthy();
     expect(video.hasAttribute("playsinline")).toBe(true);
     expect(video.getAttribute("src")).toMatch(/^blob:/);
     expect(lightbox().getAttribute("aria-label")).toBe("Video: rail.webm");
 
     // The arrows belong to the video while it has focus: they seek, not step.
-    video.focus();
-    press("ArrowLeft", video);
+    const player = video.closest(".video-player");
+    player.focus();
+    press("ArrowLeft", player);
     expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("2 of 2");
+
+    // A horizontal drag on a slider scrubs rather than changing attachment.
+    const slider = player.querySelector('input[type="range"]');
+    for (const [type, clientX] of [["touchstart", 60], ["touchend", 220]]) {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, "changedTouches", { value: [{ clientX, clientY: 100 }] });
+      slider.dispatchEvent(event);
+    }
+    expect(lightbox().querySelector(".thread-lightbox-count").textContent).toBe("2 of 2");
+
+    video.dispatchEvent(new Event("error"));
+    expect(document.activeElement).toBe(lightbox().querySelector(".media-card"));
+    press("Escape");
+    await vi.waitFor(() => expect(lightbox()).toBeNull());
   });
 
   it("closes on a press on the backdrop, and focus goes back to the thumbnail", async () => {

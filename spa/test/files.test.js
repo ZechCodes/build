@@ -140,9 +140,10 @@ describe("sourcePreviewHtml", () => {
 });
 
 describe("mediaPreviewHtml", () => {
-  it("renders native audio and video controls", () => {
+  it("keeps native audio controls and gives videos an inline player", () => {
     expect(mediaPreviewHtml("audio", "audio/mpeg", "SUQz")).toContain('<audio class="fmedia faudio" controls');
-    expect(mediaPreviewHtml("video", "video/mp4", "AAAA")).toContain('<video class="fmedia fvideo" controls');
+    expect(mediaPreviewHtml("video")).toContain('<div class="video-player"><video class="fmedia fvideo" playsinline');
+    expect(mediaPreviewHtml("video")).not.toContain("controls");
     expect(mediaPreviewHtml("video", "video/mp4", "AAAA")).not.toContain("data:");
   });
 

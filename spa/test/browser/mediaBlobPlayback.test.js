@@ -21,14 +21,14 @@ async function assertPlayback(page, selector) {
   const result = await page.locator(selector).evaluate(async (video) => {
     const source = video.src;
     const bytes = (await (await fetch(source)).arrayBuffer()).byteLength;
-    video.muted = true;
-    await video.play();
-    return { source, bytes, duration: video.duration, playing: !video.paused };
+    const nativeControls = video.controls;
+    return { source, bytes, duration: video.duration, playing: !video.paused, nativeControls };
   });
   expect(result.source).toMatch(/^blob:/);
   expect(result.bytes).toBe(recording.length);
   expect(result.duration).toBeGreaterThan(1);
   expect(result.playing).toBe(true);
+  expect(result.nativeControls).toBe(false);
   await page.waitForFunction((wanted) => document.querySelector(wanted)?.currentTime > 0.1, selector);
 }
 
@@ -72,11 +72,39 @@ it("plays cached byte pages through the production lightbox and Files viewer", a
 
     await page.locator("#open-clip").click();
     await assertPlayback(page, ".thread-lightbox-stage video");
+    await page.locator(".video-player").press("l");
     await page.locator(".thread-lightbox-close").click();
     await page.waitForFunction(() => !document.querySelector(".thread-lightbox"));
 
     await page.locator('.frow[data-path="recording.webm"]').dblclick();
     await assertPlayback(page, "video.fmedia");
-    await page.evaluate(() => window.__playbackFiles.dispose());
+    expect(await page.locator("video.fmedia").evaluate((video) => video.loop)).toBe(true);
+    expect(await page.locator(".video-player").getByRole("slider", { name: "Seek" }).isVisible()).toBe(true);
+    expect(await page.evaluate(() => {
+      const video = document.querySelector("video.fmedia");
+      window.__playbackFiles.dispose();
+      return video.paused;
+    })).toBe(true);
   }, { width: 1200, height: 800 });
 }, 90_000);
+
+it("leaves only the failure card and Retry accessible for an undecodable file video", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountLayout(page, "<main></main>", { basePath });
+    await loadBrowserModules(page, { preview: "src/core/filePreview.js", media: "src/core/previewMedia.js" }, basePath);
+    await page.evaluate(() => {
+      const { preview, media } = window.__layoutModules;
+      document.querySelector("main").innerHTML = preview.mediaPreviewHtml("video");
+      media.attachPreviewMedia(document.querySelector("video"), [btoa("junk")], {
+        path: "bad.webm", file: { mime: "video/webm", size: 4 }, onRetry() {},
+      });
+      document.querySelector(".video-player")?.focus();
+    });
+    await page.getByRole("button", { name: "Retry bad.webm" }).waitFor();
+    expect(await page.locator(".media-card:focus").count()).toBe(1);
+    expect(await page.locator(".video-player[tabindex]").count()).toBe(0);
+    expect(await page.getByRole("button").count()).toBe(1);
+    expect(await page.getByRole("slider").count()).toBe(0);
+    expect(await page.locator(".video-player video + .media-card").isVisible()).toBe(true);
+  }, { width: 320, height: 720 });
+});

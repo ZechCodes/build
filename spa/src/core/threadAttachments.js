@@ -197,11 +197,11 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     });
   };
   root.querySelectorAll(OPENS_PREVIEW).forEach((preview) => {
+    preview.onfocus = revealForKeyboard;
     preview.onclick = () => openFrom(preview);
   });
 
   root.querySelectorAll("button.thread-attachment").forEach((chip) => {
-    if (chip.matches(OPENS_PREVIEW)) chip.onfocus = revealForKeyboard;
-    else wireDownloadChip(chip, downloads);
+    if (!chip.matches(OPENS_PREVIEW)) wireDownloadChip(chip, downloads);
   });
 }

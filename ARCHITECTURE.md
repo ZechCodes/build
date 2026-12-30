@@ -9845,6 +9845,18 @@ the kind. The bridge sends HTML and anything it cannot vouch for as
 null means the chip downloads. That covers `.env` files, an SVG not typed as a
 picture, and every binary format without a view.
 
+The lightbox, Files and review file previews use `videoPlayer.js` (#846).
+It binds to a mounted video with the existing Blob source. It makes no file
+requests. Thumbnails stay still, and audio keeps native controls. Unless
+reduced motion is set, the player tries to start with sound, retries muted
+on a policy refusal and offers Play if that also fails. Only the Loop
+preference is saved locally. Arrow keys seek inside the player (the volume
+slider keeps its own arrows) and step between attachments outside it. A drag
+on a control stays with the player. Escape still belongs to the dialog.
+`mediaBlob.js` releases the player with the URL on replacement or removal.
+The lightbox disposes the current view as soon as dismissal starts, before
+the closing animation finishes.
+
 Markdown, HTML, code and text share `documentPreview.js` (#582). It decodes the
 bytes as strict UTF-8, and a file that is not text gets the failed card and
 Download, whatever its name says. Rendering is what Files and reviews use:

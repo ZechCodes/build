@@ -13,7 +13,7 @@ const END = "thread-lightbox-end";
  *  frame never reach the document, so Tab out of one lands here, not outside. */
 export const LIGHTBOX_END_HTML = `<span class="${END}" tabindex="0"></span>`;
 
-const FOCUSABLE = `:is(button, input, select, textarea):not(:disabled), a[href], summary, video[controls], iframe, [tabindex="0"]:not(.${END})`;
+const FOCUSABLE = `:is(button, input, select, textarea):not(:disabled), a[href], summary, iframe, [tabindex="0"]:not(.${END})`;
 
 const reachable = (element) => !element.closest("[hidden]") && (element.checkVisibility?.() ?? true);
 
@@ -33,7 +33,7 @@ const STEPS = { ArrowLeft: -1, ArrowRight: 1 };
 /** A playing video seeks with the arrows, a document scrolls with them, and
  *  Alt with one is the browser's Back. */
 const arrowIsTaken = ({ target, altKey, ctrlKey, metaKey }) => altKey || ctrlKey || metaKey
-  || Boolean(target?.closest?.(`video, ${DOCUMENT_BODY}`));
+  || Boolean(target?.closest?.(`.video-player, ${DOCUMENT_BODY}`));
 
 /** Answers a function that stops listening. */
 export function wireLightboxKeys(dialog, step) {
@@ -67,6 +67,11 @@ function scrollsSideways(from, stage) {
 export function wireSwipe(stage, step) {
   let start = null;
   stage.addEventListener("touchstart", (event) => {
+    // A horizontal drag on a player slider belongs to that control.
+    if (event.target.closest(".video-player-controls")) {
+      start = null;
+      return;
+    }
     // A second finger makes it a pinch, which steps nowhere.
     const touch = event.touches?.length > 1 ? null : event.changedTouches?.[0];
     start = touch && !scrollsSideways(event.target, stage) ? { x: touch.clientX, y: touch.clientY } : null;

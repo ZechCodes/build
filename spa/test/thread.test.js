@@ -730,7 +730,8 @@ describe("attachments on the record", () => {
     await vi.waitFor(() => expect(document.querySelector(".thread-lightbox video")).toBeTruthy());
     const video = document.querySelector(".thread-lightbox video");
     const videoUrl = video.getAttribute("src");
-    expect(video.hasAttribute("controls")).toBe(true);
+    expect(video.controls).toBe(false);
+    expect(video.closest(".video-player").querySelector("button[aria-pressed]")).toBeTruthy();
     expect(video.getAttribute("src")).toMatch(/^blob:/);
     expect(document.querySelector(".thread-lightbox-count").textContent).toBe("2 of 2");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));

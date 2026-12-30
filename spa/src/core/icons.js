@@ -49,6 +49,11 @@ export { default as ICON_COPY } from "lucide-static/icons/copy.svg?raw";
 export { default as ICON_WRAP_TEXT } from "lucide-static/icons/wrap-text.svg?raw";
 export { default as ICON_REPLY } from "lucide-static/icons/reply.svg?raw";
 export { default as ICON_PLAY } from "lucide-static/icons/play.svg?raw";
+export { default as ICON_VOLUME } from "lucide-static/icons/volume-2.svg?raw";
+export { default as ICON_VOLUME_MUTED } from "lucide-static/icons/volume-x.svg?raw";
+export { default as ICON_REPEAT } from "lucide-static/icons/repeat.svg?raw";
+export { default as ICON_FULLSCREEN } from "lucide-static/icons/maximize.svg?raw";
+export { default as ICON_EXIT_FULLSCREEN } from "lucide-static/icons/minimize.svg?raw";
 export { default as ICON_X } from "lucide-static/icons/x.svg?raw";
 export { default as ICON_SQUARE } from "lucide-static/icons/square.svg?raw";
 // A done task's status mark. A task itself is ICON_TASK.

@@ -6,12 +6,13 @@
 // answers `{ element, dispose }`, or a promise of it, or null when the bytes are
 // not what they claim, or `{ refusal }`, the card that says why not. `failed()`
 // says so of an element already given. `signal` fires when the reader leaves
-// before it is open. `reading` fills the screen with the view, for one that is
-// read rather than looked at.
+// before it is open. An optional `mounted()` runs only on the live stage.
+// `reading` fills the screen with the view, for one that is read.
 // A file over `limit` bytes is asked for its first part only, which arrives as
 // `partial`; a view without a limit always gets the whole file. One over
 // `largest` is not asked for at all, and `tooLarge` stands in its place.
 
+import { bindVideoPlayer, videoPlayerHtml } from "./videoPlayer.js";
 import { openDocument } from "./documentPreview.js";
 import { ICON_FILE_CODE, ICON_FILE_TEXT, ICON_IMAGE } from "./icons.js";
 import { loadChunk } from "./loadChunk.js";
@@ -31,14 +32,28 @@ const openPdf = (opening) => loadChunk("pdfPreview", () => import("./pdfPreview.
   .then(({ openPdfPreview }) => openPdfPreview(opening))
   .catch(() => ({ refusal: PDF_NOT_LOADED }));
 
-const openMedia = (tag, className, attributesOf) => ({ doc, item, body, failed }) => {
-  const element = doc.createElement(tag);
-  element.className = className;
-  Object.entries(attributesOf(item)).forEach(([name, value]) => element.setAttribute(name, value));
+function openImage({ doc, item, body, failed }) {
+  const element = doc.createElement("img");
+  element.className = "thread-lightbox-image";
+  element.alt = item.name || "";
   element.onerror = () => failed();
   attachMediaSource(element, body);
   return { element, dispose: () => releaseMediaSource(element) };
-};
+}
+
+function openVideo({ doc, item, body, failed }) {
+  const template = doc.createElement("template");
+  template.innerHTML = videoPlayerHtml("thread-lightbox-video");
+  const element = template.content.firstElementChild;
+  const video = element.querySelector("video");
+  video.setAttribute("aria-label", item.name || "Video");
+  video.onerror = () => failed();
+  return {
+    element,
+    mounted: () => attachMediaSource(video, body, body.mime, bindVideoPlayer),
+    dispose: () => releaseMediaSource(video),
+  };
+}
 
 const documentView = (label, icon) => ({
   label, icon, reading: true, limit: PREVIEW_MAX_BYTES, undecodable: undecodableMedia("document"), open: openDocument,
@@ -49,15 +64,13 @@ const VIEWS = {
     label: "Image preview",
     icon: ICON_IMAGE,
     undecodable: undecodableMedia("image"),
-    open: openMedia("img", "thread-lightbox-image", (item) => ({ alt: item.name || "" })),
+    open: openImage,
   },
   video: {
     label: "Video",
     icon: ICON_IMAGE,
     undecodable: undecodableMedia("video"),
-    open: openMedia("video", "thread-lightbox-video", (item) => ({
-      controls: "", playsinline: "", preload: "metadata", "aria-label": item.name || "video",
-    })),
+    open: openVideo,
   },
   markdown: documentView("Markdown preview", ICON_FILE_TEXT),
   html: documentView("HTML preview", ICON_FILE_CODE),

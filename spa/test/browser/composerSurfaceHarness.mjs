@@ -3,7 +3,7 @@ import { loadBrowserModules, mountLayout } from "./layoutHarness.mjs";
 
 /** Mount the real composer of one surface: "task comment", "new task" or
  *  "agent thread". `timeline` is what the task page already holds. */
-export async function mountComposer(page, basePath, surface, timeline = []) {
+export async function mountComposer(page, basePath, surface, timeline = [], taskFields = {}) {
   page.setDefaultTimeout(5000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await mountLayout(page, '<button id="outside">Outside</button><div id="tabbody"><main id="composer-host" class="task-surface"></main></div>', {
@@ -56,6 +56,6 @@ export async function mountComposer(page, basePath, surface, timeline = []) {
         secretComposer: secretUi.createSecretComposer({ service: { entries: () => [], stage() {}, remove() {} } }),
       });
     }
-  }, { surface, task: answer.result.task, timeline });
+  }, { surface, task: { ...answer.result.task, ...taskFields }, timeline });
   await page.locator('.composer-attach [data-action="secret"]').waitFor({ state: "attached" });
 }

@@ -32,7 +32,7 @@ function wrapTab(dialog, event) {
 }
 
 export function openModal({
-  dialogHtml, scrimId = "", onClose = null, canDismiss = () => true, dismissOnBackdrop,
+  dialogHtml, scrimId = "", onClosing, onClose = null, canDismiss = () => true, dismissOnBackdrop,
   host = document.body, initialFocus = "button", trap = false, restoreFocus = null, isCovered = () => false,
 }) {
   const scrim = newScrim(host, scrimId, dialogHtml);
@@ -58,6 +58,7 @@ export function openModal({
       const origin = restoreFocus?.();
       if (origin?.isConnected) origin.focus({ preventScroll: true });
     });
+    onClosing?.();
     return closing;
   };
   const onKeydown = (event) => {

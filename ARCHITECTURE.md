@@ -11839,7 +11839,11 @@ choice intact. Other tabs pick it up when they next load the Inbox.
 **Mark all read** (`inboxMarkAllRead.js`) takes a snapshot of matching unread
 rows and their cached thread sequences or task timeline cursors at each click.
 The sync owner warms missing chat bounds after the visible pass, through
-the two shared background slots. An explicit retry can still ask directly.
+the two shared background slots. A new pass invalidates even queued requests.
+Still-needed rows wait and retry behind that pass. Each unproven chat listens
+to its own cache address for a matching thread and generation, including a
+write from another tab. Proof, removal, replacement or disposal removes that
+listener. An explicit retry can still ask directly.
 Hidden rows and messages beyond those cursors stay unread. When a task lacks
 a current detail, the click leaves it unread. `inboxTaskDetailDemand.js`
 wakes the open task's sync or requests `tasks.get` without mounting a view.

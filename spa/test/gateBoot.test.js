@@ -65,6 +65,7 @@ vi.mock("../src/connection.js", () => ({
 vi.mock("../src/core/cacheSync.js", () => ({
   startCacheSync: (...args) => account.startCacheSync(...args),
   stopCacheSync: () => {},
+  warmInboxThread: vi.fn(),
   subscribeConnectionSync: () => () => {},
   routeChanged: () => {},
 }));

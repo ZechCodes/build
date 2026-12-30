@@ -320,3 +320,54 @@ it("refreshes the visible chat on return even while an older board read is stall
     await vi.waitFor(() => expect(rpc.mock.calls.map(([name]) => name)).toContain("thread.page"));
   } finally { stop(); board.resolve({ items: [row] }); }
 });
+
+it("requeues an interrupted Inbox warm-up after the pass without retrying retired rows", async () => {
+  const { deviceId, rpc } = fake.context;
+  const board = Promise.withResolvers(), pending = Promise.withResolvers();
+  const answer = rpc.getMockImplementation();
+  sync.startCacheSync();
+  await passesSettled(sync, deviceId);
+  rpc.mockClear().mockImplementation((method) => {
+    if (method === "board.list") return board.promise;
+    if (method === "thread.page") return pending.promise;
+    return answer(method);
+  });
+  const pages = () => rpc.mock.calls.filter(([method]) => method === "thread.page").map(([, p]) => p.agent_id);
+  let removed = false;
+  try {
+    const jobs = ["keep", "drop", "queued"].map((agentId) => sync.warmInboxThread(
+      { deviceId, entityId: "lazy-run", agentId }, () => agentId !== "drop" || !removed));
+    await vi.waitFor(() => expect(pages()).toEqual(["keep", "drop"]));
+    void sync.syncDevice(deviceId, "visibility");
+    await vi.waitFor(() => expect(rpc.mock.calls.some(([method]) => method === "board.list")).toBe(true));
+    removed = true;
+    pending.resolve({ items: [] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pages()).toHaveLength(2);
+    board.resolve({ items: [row] });
+    await Promise.all(jobs);
+    expect(pages().sort()).toEqual(["drop", "keep", "keep", "queued"]);
+  } finally { board.resolve({ items: [row] }); pending.resolve(null); }
+});
+
+it("uses the other tab's thread publication on the first click without a signature change", async () => {
+  const { cachedReadSources, createInboxMarkAllRead } = await import("../src/core/inboxMarkAllRead.js");
+  const { writeCached } = await import("../src/core/localCache.js");
+  const { deviceId, rpc } = fake.context;
+  const row = { key: "chat:c", deviceId, entityId: "lazy-run", agentId: "a", conversationId: "c", threadId: "t", unreadCount: 2 };
+  const io = cachedReadSources();
+  const send = vi.fn(async () => true);
+  const load = vi.spyOn(io, "loadChat");
+  const bulk = createInboxMarkAllRead({ io, senders: { chat: send } });
+  bulk.prepare([row]);
+  await vi.waitFor(() => expect(load.mock.calls.length).toBeGreaterThanOrEqual(2));
+  expect(rpc).not.toHaveBeenCalled();
+  const target = { deviceId, entityId: row.entityId, kind: "thread", sub: "c" };
+  await writeCached(target, { thread_id: "t", deliveredSequence: 11 });
+  await vi.waitFor(() => expect(load.mock.calls.length).toBeGreaterThanOrEqual(3));
+  await load.mock.results.at(-1).value;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(await bulk.run([row])).toEqual({ marked: 1, failed: 0, unproven: 0 });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ through: 11, threadId: "t" }));
+  expect(rpc).not.toHaveBeenCalled();
+});

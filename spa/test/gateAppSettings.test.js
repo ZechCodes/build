@@ -20,6 +20,7 @@ vi.mock("../src/connection.js", async (original) => ({
   openDeviceSessions: () => ({ first: account.open(), settled: Promise.resolve([]) }),
 }));
 vi.mock("../src/core/cacheSync.js", () => ({
+  warmInboxThread: vi.fn(),
   startCacheSync: () => {}, stopCacheSync: () => {}, routeChanged: () => {}, subscribeConnectionSync: () => () => {},
 }));
 

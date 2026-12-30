@@ -191,6 +191,9 @@ let stopCacheWatch = null;
 // otherwise hand work that predates it a fresh set of fences.
 let lifetime = 0;
 const syncedSessions = new Map(); // deviceId → the session its last pass ran on
+// Invalidate even queued warm-ups when a new pass starts, including a
+// short pass that finishes before their replies return.
+const warmWindows = new WeakMap();
 const passes = new Map(); // deviceId → the pass running on it, so triggers never stack
 const connectionPassRequests = new Map();
 const connectionSyncListeners = new Set();
@@ -569,6 +572,7 @@ const sessionOf = (deviceId) => contextFor(deviceId)?.session ?? null;
  *  question is only ever whether it got all the way through. */
 function startPass(deviceId, connection = null, groups = null, reason) {
   const turn = { groups, observed: new Set(), successorGroups: undefined, connection, session: sessionOf(deviceId), superseded: false, reading: false, again: false, next: null, done: null };
+  warmWindows.delete(turn.session);
   turn.done = (async () => {
     try {
       return await orderedSync(deviceId, turn, reason);
@@ -1749,11 +1753,17 @@ export async function warmInboxThread(row, wanted) {
   if (!holdingLock || !context?.session) return;
   const target = addressOf(context, entityId, THREAD_RECORD_KIND, conversationId || agentId);
   const active = () => context.active() && wanted() && !threadReadIsVisible(context, target);
-  while (active() && passes.has(deviceId)) await passInFlight(deviceId);
-  if (!active()) return;
-  const idle = () => active() && !passes.has(deviceId);
-  return syncThread({ ...context, active: idle }, entityId,
-    { id: agentId, conversation_id: conversationId, thread_id: threadId }, "background");
+  const agent = { id: agentId, conversation_id: conversationId, thread_id: threadId };
+  while (active()) {
+    const pass = passInFlight(deviceId);
+    if (pass) { await pass; continue; }
+    const window = warmWindows.get(context.session) || {};
+    warmWindows.set(context.session, window);
+    const idle = () => active() && warmWindows.get(context.session) === window;
+    await syncThread({ ...context, active: idle }, entityId, agent, "background").catch(() => false);
+    // Only an intervening pass gets a retry, never a network failure.
+    if (warmWindows.get(context.session) === window) return;
+  }
 }
 
 // ─── Step 0: the three subscriptions ─────────────────────────────────────────

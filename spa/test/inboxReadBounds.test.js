@@ -113,6 +113,38 @@ describe("createInboxReadBounds", () => {
     expect(source.loadChat).toHaveBeenCalledTimes(2);
   });
 
+  it("retires the exact cache watch on replacement, proof or removal", async () => {
+    const listeners = new Set();
+    let value;
+    const source = io({ loadChat: async () => value, watchChat: (_, read) => {
+      listeners.add(read);
+      return () => listeners.delete(read);
+    } });
+    const bounds = createInboxReadBounds(source);
+    bounds.prepare([chat()]);
+    await settle();
+    const [old] = listeners;
+    const changed = chat({ threadId: "replacement", unreadCount: 3 });
+    bounds.prepare([changed]);
+    await settle();
+    expect(listeners.size).toBe(1);
+    expect(listeners.has(old)).toBe(false);
+    value = windowOf();
+    await old();
+    const [read] = listeners;
+    await read();
+    expect(bounds.freeze([changed]).unproven).toEqual([changed]);
+    value = windowOf({ thread_id: "replacement" });
+    await read();
+    expect(listeners.size).toBe(0);
+    expect(bounds.freeze([changed]).ready[0].bound.through).toBe(41);
+    bounds.prepare([chat()]);
+    await settle();
+    expect(listeners.size).toBe(1);
+    bounds.prepare([]);
+    expect(listeners.size).toBe(0);
+  });
+
   it("refreshes a cold conversation once, then reads the bound it wrote", async () => {
     const held = [undefined, windowOf({ deliveredSequence: 7 })];
     const source = io({ loadChat: vi.fn(async () => held.shift()) });

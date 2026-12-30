@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
-  "core/cacheSync.js": ["e02fb3bd", "b81156fe", "d6af46bd", "e547c2c8", "6aab2eb8", "317db3b7", "280e00cf", "a68eebfc"],
+  "core/cacheSync.js": ["11d6f746", "97eb371a", "c2bda3b4", "22f48971", "e38d536a", "5519d65c", "e94db1a6", "e2602a32"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -847,8 +847,8 @@ const sourceFingerprintParts = {
   // #790: reveal an open task or follow the alert link through existing navigation. No RPC or producer changes.
   // #829 opens a sub-task alert in the existing task chat. No RPC, alias or producer changes.
   "core/conversationHost.js": ["7f0bf736", "d08e6b33", "2076a7d8", "2097fb67", "97e412fe", "b70a8e0d", "2794ad05", "a987805c"],
-  "core/inboxMarkAllRead.js": ["df9f66cb", "413c7b98", "8a3c2a23", "772c5da4", "75188e2c", "128773b3", "17c5aa1f", "f3ca2c78"],
-  "core/inboxReadBounds.js": ["2dea94e7", "bcb0c7b4", "0f7fc1f6", "305534fe", "dc3f1483", "73f93b74", "d42af478", "c3ceed66"],
+  "core/inboxMarkAllRead.js": ["69a9715a", "0f9a64f5", "fb136312", "15c97738", "b24292f7", "681d55f2", "357cb805", "ff0e8d01"],
+  "core/inboxReadBounds.js": ["78ddcaa4", "9cca5e88", "81e3dc2d", "5ddcc55e", "4cd6ae80", "2ef2c151", "fb98bfd6", "2dfd239a"],
   // #683: ordinary comments can bind their first session. The captured callRpc, methods and parameters are unchanged.
   "core/taskActionDispatch.js": ["eb30c0ef", "04f0c1e8", "287d55bb", "8a9daba1", "ee21a785", "5751b2cd", "60c85810", "7c20c33e"],
   // #261: a recording is sent through the same attach and comment calls; methods and params are unchanged.

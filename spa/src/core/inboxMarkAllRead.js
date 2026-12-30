@@ -11,7 +11,7 @@ import { verbCall, deviceCall } from "./inboxDevices.js";
 import { createInboxReadBounds, isBulkReadTarget } from "./inboxReadBounds.js";
 import { markSeen } from "./inboxSeen.js";
 import { createInboxTaskDetailDemand } from "./inboxTaskDetailDemand.js";
-import { readCached } from "./localCache.js";
+import { readCached, subscribeCache } from "./localCache.js";
 import { captureTaskContentRead } from "./taskContentAuthority.js";
 import { wrapTaskMutationCall } from "./taskMutationFence.js";
 import { THREAD_RECORD_KIND } from "./thread.js";
@@ -25,6 +25,7 @@ const threadAddress = (row) => ({ deviceId: row.deviceId, entityId: row.entityId
  *  A task's detail is read on demand unless the caller brings its own read. */
 export const cachedReadSources = ({ refreshTask = createInboxTaskDetailDemand().refresh } = {}) => ({
   warmChat: warmInboxThread,
+  watchChat: (row, read) => subscribeCache(threadAddress(row), read),
   loadChat: async (row) => (await readCached(threadAddress(row)))?.value,
   loadTask: (row) => readTaskRecord(row.deviceId, row.projectId, row.taskId),
   refreshChat: (row) => syncThreadWindow({ deviceId: row.deviceId, call: verbCall(row), entityId: row.entityId,
@@ -66,7 +67,7 @@ export function bulkReadMessage({ marked, failed, unproven }) {
  */
 export function createInboxMarkAllRead({ io = cachedReadSources(), senders = READ_REPORTS } = {}) {
   const bounds = createInboxReadBounds(io);
-  let running = false;
+  let running = false, disposed = false;
 
   const report = ({ bound }) => Promise.resolve().then(() => senders[bound.kind](bound)).then(Boolean, () => false);
 
@@ -76,12 +77,12 @@ export function createInboxMarkAllRead({ io = cachedReadSources(), senders = REA
     running = true;
     try {
       const accepted = (await Promise.all(ready.map(report))).filter(Boolean).length;
-      await bounds.refresh(unproven);
+      if (!disposed) await bounds.refresh(unproven);
       return { marked: accepted, failed: ready.length - accepted, unproven: unproven.length };
     } finally {
       running = false;
     }
   }
 
-  return { prepare: bounds.prepare, run, isRunning: () => running };
+  return { prepare: bounds.prepare, run, isRunning: () => running, dispose() { disposed = true; bounds.prepare([]); } };
 }

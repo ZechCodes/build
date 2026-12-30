@@ -194,7 +194,7 @@ export function createConversationInbox({ redraw, open, create, renderTask, moun
     redraw();
   }
 
-  return { update, closeMenus, showIdle, dispose: closeMenus };
+  return { update, closeMenus, showIdle, dispose() { closeMenus(); bulk.dispose?.(); } };
 }
 
 /** A folded status group shows what its rows would (#422). */

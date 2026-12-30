@@ -1,12 +1,11 @@
 /* One scroller. Only the tab strip sticks, and the task author bar starts
    below its measured bottom, including when the title wraps. */
-.task-page.review-task-template {
-  max-width:1220px; grid-template-columns:minmax(0, 1fr) minmax(210px, 22%); column-gap:32px;
+.review-task-template > .task-page-main {
+  display:grid; align-items:start; max-width:1220px; grid-template-columns:minmax(0, 1fr) minmax(210px, 22%); column-gap:32px;
 }
-.review-task-template > .task-page-main, .review-task-template .task-review:not([hidden]) { display:contents; }
+.review-task-template .task-review:not([hidden]) { display:contents; }
 .review-task-template .task-page-head {
-  grid-area:1 / 1 / 2 / -1; position:relative; top:auto; z-index:10; margin:0;
-  background:none; backdrop-filter:none; -webkit-backdrop-filter:none;
+  grid-area:1 / 1 / 2 / -1; position:relative; z-index:10;
 }
 .review-task-template .task-head-content {
   display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:8px; align-items:start; padding:0;
@@ -45,6 +44,7 @@
 .review-task-template .task-review-actions details[open] > summary::after { transform:rotate(180deg); }
 .review-task-template .task-review-views {
   grid-area:3 / 1 / 4 / -1; display:flex; align-self:start; gap:8px; position:sticky; z-index:5;
+  margin-inline:calc(0px - var(--task-page-inset)); padding-inline:var(--task-page-inset);
   top:calc(0px - var(--pane-top, 0px)); background:var(--panel); border-bottom:1px solid var(--line); margin-bottom:20px;
 }
 .review-task-template .task-review-views button {
@@ -100,7 +100,7 @@
 .review-task-template [data-review-open-feedback] { margin-left:6px; }
 .review-task-template[data-review-view="commits"] :is([data-review-comparison], [data-review-open-feedback], [data-review-stat]) { display:none; }
 .review-task-template .task-review-more-body [data-review-sidebar] { display:block; }
-.task-page.task-review-reading { grid-template-columns:minmax(0,1fr); max-width:var(--task-review-reading-width); }
+.task-review-reading > .task-page-main { grid-template-columns:minmax(0,1fr); max-width:var(--task-review-reading-width); }
 .task-review-reading .task-review > [data-review-sidebar] { display:none; }
 .review-branch .copy-button.commit-copy { width:26px; height:28px; min-height:0; min-width:0; }
 .review-task-template .review-tools :is([data-review-directories],[data-review-stat]):empty,
@@ -124,7 +124,7 @@
 }
 
 @container (max-width:799px) {
-  .task-page.review-task-template { grid-template-columns:minmax(0,1fr); }
+  .review-task-template > .task-page-main { grid-template-columns:minmax(0,1fr); }
   .review-task-template .task-page-title { font-size:21px; }
   .review-task-template .task-review-header { font-size:13px; gap:6px; padding-block:8px; }
   .review-task-template .task-review-views { margin-bottom:14px; }

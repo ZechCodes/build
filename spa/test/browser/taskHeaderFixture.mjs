@@ -44,7 +44,7 @@ function headerRecord({ longTimeline = false, parent = null, status } = {}) {
 }
 
 export async function mountTaskHeaderFixture(page, basePath, options = {}) {
-  await mountLayout(page, '<div id="tabbody" class="flush"><main id="task-header-fixture" class="task-surface"></main></div>', {
+  await mountLayout(page, '<main id="root" class="surface"><div id="tabbody" class="flush"><div id="task-header-fixture" class="task-surface"></div></div></main>', {
     basePath, styles: `@import url("${basePath}src/styles/tasks.css");
       @import url("${basePath}src/styles/surfaces.css");
       html,body{height:100%;margin:0} body{display:block} #tabbody{height:100%}`,

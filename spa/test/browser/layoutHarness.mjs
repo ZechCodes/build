@@ -28,8 +28,10 @@ async function chromiumOptions() {
   return { executablePath: await chromiumExecutable(), headless: true, args: ["--no-sandbox"], env };
 }
 
-async function launchChromium() {
-  return chromium.launch(await chromiumOptions());
+async function launchChromium(nativeScrollbars = false) {
+  const options = await chromiumOptions();
+  if (nativeScrollbars) options.ignoreDefaultArgs = ["--hide-scrollbars"];
+  return chromium.launch(options);
 }
 
 let fileFixtures;
@@ -58,7 +60,7 @@ export function retainLayoutFixturesForFile() {
 
 /** Run a real Chromium layout check with a fresh browser context. */
 export async function withLayoutPage(check, options = {}) {
-  if (fileFixtures && !options.plugins?.length && !options.moduleGroups?.length) {
+  if (fileFixtures && !options.nativeScrollbars && !options.plugins?.length && !options.moduleGroups?.length) {
     const session = await fileFixtures.session();
     return session.withPage(check, options);
   }
@@ -99,8 +101,8 @@ function serveFixtureAssets(bundle) {
 /** Reuse transformed modules across checks in a file. Each page still has
  * its own context, storage and instances of the client modules. Standalone
  * sessions own their browser. Vitest keeps one local browser per test file. */
-export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}) {
-  const borrowBrowser = fileFixtures?.browser;
+export async function openLayoutSession({ plugins = [], moduleGroups = [], nativeScrollbars = false } = {}) {
+  const borrowBrowser = !nativeScrollbars && fileFixtures?.browser;
   // Browser suites start Vite servers in parallel. Each optimizer must own its
   // cache or another server can replace dependency files mid-import.
   const cacheDir = await mkdtemp(join(tmpdir(), "build-layout-vite-"));
@@ -153,7 +155,7 @@ export async function openLayoutSession({ plugins = [], moduleGroups = [] } = {}
     });
     await server.listen();
     if (moduleGroups.length) bundle = await buildLayoutFixture(spaRoot, server.config, plugins, moduleGroups);
-    browser = await (borrowBrowser || launchChromium)();
+    browser = await (borrowBrowser ? borrowBrowser() : launchChromium(nativeScrollbars));
   } catch (error) {
     await close();
     throw error;

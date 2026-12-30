@@ -403,22 +403,43 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
    all — on a phone, not even by touch. */
 .task-surface {
   height:100%; box-sizing:border-box; overflow:auto; container-type:size;
+  --task-page-inset:var(--pane-gutter);
   padding:var(--pane-top) var(--pane-gutter) calc(var(--pane-bottom) + var(--task-comment-clearance, 0px) + var(--task-timeline-landing-space, 0px));
   scroll-padding-top:var(--task-page-head-height, 0px);
   scroll-padding-bottom:var(--task-comment-clearance, 0px);
   transition-property:none;
 }
+/* When the mismatch shade returns focus to the page, its native outline
+   would paint behind the sticky task header or review tabs. */
+#root.surface:focus-visible:has(> #tabbody > .task-surface) { position:relative; }
+#root.surface:focus-visible:has(> #tabbody > .task-surface)::after {
+  content:""; position:absolute; inset:0; z-index:11; outline:inherit; pointer-events:none;
+}
 /* The opening controller holds the divider or tail through reflow. Once the
    reader takes over, native anchoring can preserve their reading position. */
 .task-surface.task-opening-position { overflow-anchor:none; }
-.task-page { display:grid; grid-template-columns:minmax(0,1fr); max-width:880px; margin-inline:auto; align-items:start; }
-.task-page-main { min-width:0; }
+/* Measure the page inside the scroller. The scroller's own cqw can include
+   an automatic scrollbar. On the sticky bars, % is the centered column. */
+.task-page {
+  container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr); align-items:start;
+  --task-page-inset:calc(var(--pane-gutter) + 50cqw - 50%);
+}
+/* When the column already fills the page, keep branch labels and menus
+   sized against their original container. An incoming review can hold a
+   narrower reading width until the reader switches tabs. */
+@container (width <= 880px) {
+  .task-page:not(.task-review-reading) { container-type:normal; --task-page-inset:inherit; }
+}
+.task-page-main { min-width:0; width:100%; max-width:880px; margin-inline:auto; }
 /* Keep the task header with the reader as its timeline scrolls. */
-.task-page-head { position:sticky; z-index:4; top:calc(0px - var(--pane-top));
-  margin:calc(0px - var(--pane-top)) calc(0px - var(--pane-gutter)) 0;
+.task-page-head:not(.review-task-template *) { position:sticky; z-index:4; top:calc(0px - var(--pane-top));
+  margin:calc(0px - var(--pane-top)) calc(0px - var(--task-page-inset)) 0;
+  padding-inline:var(--task-page-inset);
+  /* Draw the chat divider inside the measured height, even during collapse. */
+  box-shadow:inset 0 -1px var(--line);
   background:var(--panel); background:color-mix(in srgb, var(--panel) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur)); }
-.task-head-content { padding:var(--pane-top) var(--pane-gutter) 10px; }
+.task-head-content { padding:var(--pane-top) 0 10px; }
 .task-head-row { position:relative; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; margin-bottom:6px; }
 .task-page-marks { display:flex; align-items:center; gap:8px; white-space:nowrap; }
 .task-head-row .task-page-marks { flex-wrap:nowrap; }

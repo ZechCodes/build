@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { ATTACHMENT_DOWNLOAD_MODULES, mountPostedAttachments, wirePosted } from "./attachmentDownloadSeed.mjs";
 import { file } from "./attachmentPreviewSeed.mjs";
-import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 
 // The existing VP8 recording lets Chromium decode and seek real frames.
 const clip = await readFile(new URL("../../../design/landing-review/devices-2025/desktop-animatic.webm", import.meta.url));
@@ -12,11 +12,15 @@ const files = [
 ];
 const lightbox = ".thread-lightbox";
 const attachmentVideo = lightbox + " video";
-const { withPage } = await useLayoutSession([], [ATTACHMENT_DOWNLOAD_MODULES]);
+const FILE_VIDEO_MODULES = {
+  filePreview: "src/core/filePreview.js",
+  media: "src/core/previewMedia.js",
+};
+const { withPage } = await useLayoutSession([], [ATTACHMENT_DOWNLOAD_MODULES, Object.values(FILE_VIDEO_MODULES)]);
 
-async function mountGallery(page, basePath, { refusals, touch = false } = {}) {
+async function mountGallery(page, basePath, { refusals, touch = false, theme } = {}) {
   page.setDefaultTimeout(8000);
-  await mountPostedAttachments(page, basePath, "chat", files);
+  await mountPostedAttachments(page, basePath, "chat", files, { theme });
   if (refusals !== undefined) await watchAutoplay(page, refusals);
   await wirePosted(page);
   const open = page.getByRole("button", { name: "Play recording.webm" });
@@ -46,6 +50,121 @@ const state = (video) => video.evaluate(({ paused, muted, volume, currentTime, d
   paused, muted, volume, currentTime, duration, ended, loop, error: error?.code ?? null,
 }));
 const expectPlaying = (video, playing) => expect.poll(async () => !(await state(video)).paused).toBe(playing);
+
+const hasFocusRing = (locator) => locator.evaluate((node) => {
+  const style = getComputedStyle(node);
+  return style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
+});
+
+it("keeps pointer focus quiet and shows a keyboard ring on every player control", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountGallery(page, basePath);
+    const video = page.locator(attachmentVideo);
+    await expect.poll(async () => Number.isFinite((await state(video)).duration)).toBe(true);
+    expect(await hasFocusRing(player(page))).toBe(false);
+
+    await player(page).focus();
+    await page.keyboard.press("Tab");
+    expect(await hasFocusRing(slider(page, "Seek"))).toBe(true);
+    await video.click();
+    expect(await hasFocusRing(player(page))).toBe(false);
+    await expectPlaying(video, true);
+    await button(page, "Pause").click();
+    expect(await hasFocusRing(button(page, "Play"))).toBe(false);
+    const seek = slider(page, "Seek");
+    await seek.click();
+    expect(await hasFocusRing(seek)).toBe(false);
+
+    await page.emulateMedia({ forcedColors: "active" });
+    for (const control of [button(page, "Play"), button(page, "Mute"), slider(page, "Volume"),
+      button(page, "Loop"), button(page, "Fullscreen")]) {
+      await page.keyboard.press("Tab");
+      expect(await control.evaluate((node) => node === document.activeElement)).toBe(true);
+      expect(await hasFocusRing(control)).toBe(true);
+    }
+  }, { width: 1440, height: 900 });
+}, 30_000);
+
+it("keeps button and slider chrome clear on hover and press", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountGallery(page, basePath);
+    await expect.poll(async () => Number.isFinite((await state(page.locator(attachmentVideo))).duration)).toBe(true);
+    const loop = button(page, "Loop");
+    const expectPlain = async (control) => {
+      expect(await control.evaluate((node) => {
+        const { backgroundColor, borderWidth, boxShadow } = getComputedStyle(node);
+        return { backgroundColor, borderWidth, boxShadow };
+      })).toEqual({ backgroundColor: "rgba(0, 0, 0, 0)", borderWidth: "0px", boxShadow: "none" });
+    };
+    for (const control of [loop, slider(page, "Seek"), slider(page, "Volume")]) {
+      await control.hover();
+      expect(await control.evaluate((node) => node.matches(":hover"))).toBe(true);
+      await expectPlain(control);
+      await page.mouse.down();
+      await expectPlain(control);
+      await page.mouse.up();
+    }
+    expect(await loop.getAttribute("aria-pressed")).toBe("true");
+    await loop.hover();
+    await expectPlain(loop);
+  }, { width: 1440, height: 900 });
+}, 30_000);
+
+it("fits the floating bar inside a very short video with the Unmute prompt", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await mountGallery(page, basePath, { refusals: 1 });
+    const video = page.locator(attachmentVideo);
+    await video.evaluate((node) => { node.style.height = "48px"; });
+    const unmute = button(page, "Unmute");
+    await unmute.waitFor();
+    expect(await unmute.locator(".video-player-icon").isVisible()).toBe(true);
+    const bar = await controls(page).boundingBox();
+    const bounds = await video.boundingBox();
+    expect(bar.x).toBeGreaterThan(bounds.x);
+    expect(bar.y - bounds.y).toBeGreaterThanOrEqual(50);
+    expect(bar.x + bar.width).toBeLessThan(bounds.x + bounds.width);
+    expect(bar.y + bar.height).toBeLessThan(bounds.y + bounds.height);
+    const layout = await controls(page).evaluate((node) => ({
+      available: node.clientWidth,
+      used: node.scrollWidth,
+      targets: Array.from(node.querySelectorAll("button, input"), (control) =>
+        [control.getAttribute("aria-label"), control.getBoundingClientRect().width]),
+    }));
+    expect(layout.used, JSON.stringify(layout)).toBeLessThanOrEqual(layout.available);
+  }, { width: 320, height: 844, hasTouch: true });
+}, 30_000);
+
+it("keeps the shared Files and review player usable in a narrow pane", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await mountLayout(page, '<main id="file-preview"></main>', {
+      basePath, styles: "#file-preview { width:245px; }",
+    });
+    await loadBrowserModules(page, FILE_VIDEO_MODULES, basePath);
+    await watchAutoplay(page, 1);
+    await page.evaluate(({ mime, size, content }) => {
+      const { filePreview, media } = window.__layoutModules;
+      document.documentElement.dataset.theme = "light";
+      const host = document.querySelector("#file-preview");
+      host.innerHTML = filePreview.mediaPreviewHtml("video");
+      const video = host.querySelector("video");
+      video.style.height = "48px";
+      media.attachPreviewMedia(video, [content], {
+        path: "recording.webm", file: { mime, size }, onRetry() {},
+      });
+    }, files[0]);
+    await expectPlaying(page.locator(".fvideo"), true);
+    await button(page, "Unmute").waitFor();
+    const bar = await controls(page).boundingBox();
+    const video = await page.locator(".fvideo").boundingBox();
+    expect(bar.y).toBeGreaterThan(video.y);
+    expect(bar.y + bar.height).toBeLessThan(video.y + video.height);
+    expect(await controls(page).evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await button(page, "Unmute").click();
+    expect((await state(page.locator(".fvideo"))).muted).toBe(false);
+  }, { width: 900, height: 720 });
+}, 30_000);
 
 async function watchAutoplay(page, refusals) {
   await page.evaluate((count) => {
@@ -207,12 +326,14 @@ it("fades controls during playback and brings them back on pointer movement, foc
 for (const width of [390, 320]) {
   it(`has usable controls and video taps at ${width}px`, async () => {
     await withPage(async ({ page, basePath }) => {
-      await mountGallery(page, basePath, { touch: true });
+      await mountGallery(page, basePath, { touch: true, theme: width === 320 ? "light" : "dark" });
       const video = page.locator(attachmentVideo);
       const shown = () => controls(page).evaluate((node) => Number(getComputedStyle(node).opacity));
       await expectPlaying(video, true);
       await expect.poll(shown, { timeout: 6000 }).toBe(0);
+      expect(await hasFocusRing(player(page))).toBe(false);
       await video.tap();
+      expect(await hasFocusRing(player(page))).toBe(false);
       await expectPlaying(video, false);
       await expect.poll(shown).toBe(1);
 
@@ -236,6 +357,12 @@ for (const width of [390, 320]) {
       expect((await state(video)).currentTime).toBeGreaterThan(10);
       await button(page, "Loop").tap();
       expect((await state(video)).loop).toBe(true);
+      const loop = button(page, "Loop");
+      expect(await hasFocusRing(loop)).toBe(false);
+      expect(await loop.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.backgroundColor, style.borderWidth, getComputedStyle(node, "::after").content];
+      })).toEqual(["rgba(0, 0, 0, 0)", "0px", '""']);
       await captureLayout(page, `846-video-loop-${width}.png`);
       await button(page, "Mute").tap();
       expect((await state(video)).muted).toBe(true);

@@ -30,7 +30,8 @@ async function openConsoleUnderPress(page) {
   await page.evaluate(() => document.querySelector("#console-toggle").click());
   await page.waitForFunction(() => {
     const region = document.querySelector("#console-region");
-    return region.dataset.size === "half" && region.getBoundingClientRect().height > 100 && !region.getAnimations().length;
+    const drawer = region.closest("#phone-bottom-bar") ? region.querySelector(".console-body") : region;
+    return region.dataset.size === "half" && drawer.getBoundingClientRect().height > 100 && !drawer.getAnimations().length;
   });
 }
 

@@ -433,8 +433,10 @@ viewport. Wider screens use a centered dialog. Focus stays in Task info
 until dismissal and then returns to the opener.
 
 The ordinary task page uses a single centered column capped at about 880px.
-Review pages share the header and keep the diff and commit rail alongside
-the timeline on wide screens.
+The glass and bottom line run across the panel as the header collapses
+and expands. The title and actions stay aligned with the reading column.
+On review pages the title scrolls away and the tabs stick across the panel.
+The diff and commit rail stay alongside the timeline on wide screens.
 
 #### Plan tab
 

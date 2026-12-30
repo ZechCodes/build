@@ -142,7 +142,7 @@ async function assertStickyTabs(tabs) {
     return {
       frame: { x: x + pane.clientLeft, y: y + pane.clientTop, width: pane.clientWidth },
       strip: nav.getBoundingClientRect().toJSON(),
-      column: nav.closest(".task-page").getBoundingClientRect().left,
+      column: nav.closest(".task-page-main").getBoundingClientRect().left,
       first: nav.querySelector("button").getBoundingClientRect().left,
     };
   });

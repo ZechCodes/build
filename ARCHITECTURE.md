@@ -11632,8 +11632,10 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Project activity and disk usage | `projectActivity.js`, `projectWork.js`, `activityCalendar.js`, `activityDay.js`, `activityMarkup.js`, `projectDisk.js` and `diskMarkup.js` in `spa/src/views/deviceDashboard/`; `spa/src/core/projectDetails/`; `bridge/src/project_details/` |
 
 Ordinary task pages center their content in one column, capped at about
-880px. Review pages use the same task header and retain the diff and commit
-rail beside the timeline at wide widths. Task info is a centered dialog
+880px. The sticky header spans the task panel up to the scrollbar while
+its controls stay aligned with that column. On review pages the title
+scrolls away and the full-width tab strip sticks. The diff and commit
+rail remain beside the timeline at wide widths. Task info is a centered dialog
 above 640px and a full-width, internally scrolling bottom sheet at smaller
 widths. Its fields cover status, priority, assignee, labels, prerequisites,
 dependents and linked workspace or conversation. The task's close or reopen

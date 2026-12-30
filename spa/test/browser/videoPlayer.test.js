@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { contrast } from "../themeTokens.js";
 import { expect, it } from "vitest";
+import { contrast } from "../themeTokens.js";
 import { ATTACHMENT_DOWNLOAD_MODULES, mountPostedAttachments, wirePosted } from "./attachmentDownloadSeed.mjs";
 import { file } from "./attachmentPreviewSeed.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
@@ -157,8 +157,10 @@ async function whiteFrameContrast(page) {
 it("keeps glass controls legible over white in both themes and fits one desktop row", async () => {
   await withPage(async ({ page, basePath }) => {
     await mountGallery(page, basePath, { refusals: 1 });
+    const video = page.locator(attachmentVideo);
+    await expectPlaying(video, true);
     await button(page, "Unmute").waitFor();
-    await page.locator(attachmentVideo).evaluate((video) => {
+    await video.evaluate((video) => {
       video.pause();
       video.currentTime = video.duration / 2;
       video.style.visibility = "hidden";
@@ -195,13 +197,13 @@ it("uses a solid bar for forced colours, reduced transparency or no backdrop fil
     await session.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
     await expectSolid();
     await session.send("Emulation.setEmulatedMedia", { features: [] });
+    expect(await controls(page).evaluate((node) => getComputedStyle(node).backgroundColor)).toMatch(/^rgba\(/);
     // Simulate a browser that skips the progressive enhancement.
     await page.evaluate(() => {
       for (const sheet of document.styleSheets) {
-        for (const rule of [...sheet.cssRules]) {
-          if (rule instanceof CSSSupportsRule && rule.conditionText.includes("backdrop-filter")) {
-            sheet.deleteRule([...sheet.cssRules].indexOf(rule));
-          }
+        for (let i = sheet.cssRules.length - 1; i >= 0; i--) {
+          const rule = sheet.cssRules[i];
+          if (rule instanceof CSSSupportsRule && rule.conditionText.includes("backdrop-filter")) sheet.deleteRule(i);
         }
       }
     });

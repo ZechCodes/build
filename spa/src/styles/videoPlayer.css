@@ -33,18 +33,33 @@
   max-width:680px;
   margin-inline:auto;
   container-type:inline-size;
-  padding:0 6px;
-  border-radius:12px;
-  background:color-mix(in srgb, var(--raised) 88%, transparent);
-  -webkit-backdrop-filter:blur(10px);
-  backdrop-filter:blur(10px);
-  box-shadow:0 2px 12px var(--shadow);
-  color:var(--text);
+  padding:2px 6px;
+  border-radius:22px;
+  background:rgb(32 34 38);
+  box-shadow:inset 0 1px rgb(255 255 255 / 32%), inset 0 0 0 1px rgb(255 255 255 / 18%),
+    inset 0 2px 5px rgb(255 255 255 / 8%), 0 4px 16px rgb(0 0 0 / 28%);
+  color:white;
   transition:opacity var(--motion-fast) var(--motion-ease);
+}
+/* Fade the filtered surface itself. An ancestor with opacity would cut
+   the glass off from the video during the transition. */
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
+  .video-player-controls {
+    background:rgb(12 14 18 / 60%);
+    -webkit-backdrop-filter:blur(20px) saturate(170%);
+    backdrop-filter:blur(20px) saturate(170%);
+  }
+}
+@media (prefers-reduced-transparency:reduce), (forced-colors:active) {
+  .video-player-controls {
+    background:rgb(32 34 38);
+    -webkit-backdrop-filter:none;
+    backdrop-filter:none;
+  }
 }
 .video-player-controls-hidden > .video-player-controls { opacity:0; pointer-events:none; }
 .video-player-scrub, .video-player-actions { display:flex; align-items:center; }
-.video-player-scrub { gap:8px; padding-inline:4px; }
+.video-player-scrub { gap:8px; padding-inline:8px 4px; }
 .video-player-actions { flex-wrap:wrap; }
 @container (min-width:260px) {
   .video-player-controls input.video-player-volume[type="range"] { margin-inline:6px; }
@@ -64,12 +79,12 @@
   min-height:40px;
   padding:0 6px;
   border:0;
-  border-radius:7px;
+  border-radius:20px;
   background:none;
-  color:var(--secondary);
+  color:rgb(255 255 255 / 92%);
   cursor:pointer;
 }
-.video-player-controls button[aria-pressed="true"] { color:var(--accent); }
+.video-player-controls button[aria-pressed="true"] { color:var(--mint); }
 .video-player-controls button[aria-pressed="true"]::after {
   content:"";
   position:absolute;
@@ -81,19 +96,19 @@
 }
 .video-player-controls [data-player-action="fullscreen"] { margin-inline-start:auto; }
 .video-player-unmute { display:none; font:600 12px var(--sans); }
-.video-player-autoplay-muted [data-player-action="mute"] { color:var(--accent); }
+.video-player-autoplay-muted [data-player-action="mute"] { color:white; }
 .video-player-autoplay-muted .video-player-unmute { display:inline; }
 .video-player-icon, .video-player-icon svg { display:block; width:18px; height:18px; }
 
 .video-player-controls input[type="range"] {
-  --video-track:linear-gradient(to right, var(--accent) var(--video-range-position, 0%),
-    color-mix(in srgb, var(--text) 45%, transparent) var(--video-range-position, 0%));
+  --video-track:linear-gradient(to right, var(--mint) var(--video-range-position, 0%),
+    rgb(255 255 255 / 68%) var(--video-range-position, 0%));
   appearance:none;
   box-sizing:border-box;
   height:40px;
   margin:0;
   border:0;
-  border-radius:7px;
+  border-radius:20px;
   background:transparent;
   cursor:pointer;
 }
@@ -104,16 +119,15 @@
   height:4px; border-radius:4px; background:var(--video-track);
 }
 .video-player-controls input[type="range"]::-webkit-slider-thumb {
-  appearance:none; margin-top:-5px; width:14px; height:14px; border:0; border-radius:50%; background:var(--accent);
+  appearance:none; margin-top:-5px; width:14px; height:14px; border:0; border-radius:50%; background:var(--mint);
 }
 .video-player-controls input[type="range"]::-moz-range-thumb {
-  width:14px; height:14px; border:0; border-radius:50%; background:var(--accent);
+  width:14px; height:14px; border:0; border-radius:50%; background:var(--mint);
 }
 @media (hover:hover) {
-  .video-player-controls button:hover { color:var(--text); }
-  .video-player-controls button[aria-pressed="true"]:hover,
-  .video-player-autoplay-muted [data-player-action="mute"]:hover {
-    color:color-mix(in srgb, var(--accent) 75%, var(--text));
+  .video-player-controls button:hover { color:white; }
+  .video-player-controls button[aria-pressed="true"]:hover {
+    color:color-mix(in srgb, var(--mint) 75%, white);
   }
 }
 @media (forced-colors:active) {
@@ -124,6 +138,15 @@
 .video-player-volume { flex:1 1 40px; min-width:40px; max-width:80px; }
 .video-player-time { font:12px var(--mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .video-player:focus-visible,
-.video-player-controls :is(button, input):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+.video-player-controls :is(button, input):focus-visible { outline:2px solid var(--mint); outline-offset:-2px; }
+/* The outer ring sits directly on footage. Give it a dark inner edge. */
+.video-player:focus-visible:not(.video-player-pointer-focus)::after {
+  content:"";
+  position:absolute;
+  inset:2px;
+  border-radius:inherit;
+  border:2px solid black;
+  pointer-events:none;
+}
 .video-player-pointer-focus:focus-visible,
 .video-player-pointer-focus .video-player-controls :is(button, input):focus-visible { outline:none; }

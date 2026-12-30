@@ -146,7 +146,7 @@ export function mountPhoneConsoleMenu(bar, region) {
     close(true);
   }, options);
 
-  return () => {
+  function dispose() {
     close();
     size?.disconnect();
     changes.disconnect();
@@ -154,5 +154,7 @@ export function mountPhoneConsoleMenu(bar, region) {
     listeners.abort();
     delete bar.dataset.consolesFolded;
     overflow.remove();
-  };
+  }
+
+  return { close, dispose };
 }

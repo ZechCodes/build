@@ -77,8 +77,11 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 #phone-bottom-bar .console-phone-icon svg { width:18px; height:18px; }
 #phone-bottom-bar .console-source-control { width:52px; }
 
-/* The head keeps its natural width for measurement while its menu is in use. */
-#phone-bottom-bar[data-consoles-folded] .console-head { visibility:hidden; pointer-events:none; }
+/* Keep the console head measurable while its menu or a phone panel is open. */
+#phone-bottom-bar[data-consoles-folded] .console-head,
+body[data-phone-panel].panel-open #phone-bottom-bar :is(.console-head, .phone-console-overflow) {
+  visibility:hidden; pointer-events:none;
+}
 .phone-console-overflow { position:absolute; z-index:159; top:1px; left:max(8px, env(safe-area-inset-left, 0px)); }
 .phone-console-count { display:flex; align-items:center; gap:6px; min-width:44px; padding:0 8px; }
 .phone-console-count svg { width:18px; height:18px; }

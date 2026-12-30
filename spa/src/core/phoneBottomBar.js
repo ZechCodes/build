@@ -27,7 +27,7 @@ export function mountPhoneBottomBar(bar, consoleRegion, statusTools) {
   const viewport = window.visualViewport;
   const body = bar.ownerDocument.body;
   let phone = false;
-  let stopConsoleMenu;
+  let consoleMenu;
 
   const fit = () => {
     const inset = viewport?.scale > 1 ? 0 : keyboardInset(window);
@@ -46,13 +46,13 @@ export function mountPhoneBottomBar(bar, consoleRegion, statusTools) {
     const parent = phone ? bar : page;
     if (phone) bar.hidden = false;
     moveControls(parent, consoleRegion, statusTools, bar);
-    if (phone) stopConsoleMenu = mountPhoneConsoleMenu(bar, consoleRegion);
+    if (phone) consoleMenu = mountPhoneConsoleMenu(bar, consoleRegion);
     else {
       bar.hidden = true;
-      stopConsoleMenu?.();
-      stopConsoleMenu = undefined;
+      consoleMenu?.dispose();
+      consoleMenu = undefined;
     }
   }
 
-  return { show, dispose: () => show(false) };
+  return { show, closeConsoleMenu: () => consoleMenu?.close(), dispose: () => show(false) };
 }

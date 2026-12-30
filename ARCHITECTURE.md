@@ -9258,10 +9258,12 @@ The console on the left still follows the page's cached project or workspace
 records. `core/phoneConsoleMenu.js` compares the console head's intrinsic width
 with the actual space left by voice and device status. The overflow menu shows
 the selected terminal and calls the same open, close, create and size actions
-as the inline controls. A half-height console takes space above the bar. A
-full-height console covers the chat and Inbox. Shrinking or closing it
-reveals the same conversation and its draft. The terminal keeps keyboard
-focus across the breakpoint even when the browser lacks `moveBefore`.
+as the inline controls. Opening the Inbox or a conversation on a phone closes
+the console menu and hides the console controls in the bar. Closing the panel
+brings the controls back with the same terminal selected. A half-height console
+takes space above the bar. A full-height console covers the chat and Inbox.
+Shrinking or closing it reveals the same conversation and its draft. The terminal
+keeps keyboard focus across the breakpoint even when the browser lacks `moveBefore`.
 
 On phones, `mountVoiceControls` places Start in the bar and gives a running
 session its shared wave, microphone and Stop controls. The wave opens one panel

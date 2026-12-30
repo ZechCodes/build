@@ -11894,9 +11894,12 @@ greeting, trying a failed read again with the next read of the alerts.
   when only the row is snoozed. Overlapping snoozes have separate actions.
 - **New alerts during a visit.** A folded panel expands to show a new active
   ask or update without moving focus. An expanded panel keeps its selection.
-  The visit remembers every alert ID it has seen, including snoozed alerts,
-  through remounts and gaps in the cache. The last complete list's revision
-  separates a cache refill from later arrivals. A folded panel checks the
+  A visit starts as soon as the cached alert record is available, even
+  if the conversation has no alerts. A first live alert can then open a
+  panel folded on a previous visit. The visit remembers open alert IDs,
+  including snoozed alerts, through remounts and gaps in the cache.
+  The last complete list's revision separates a cache refill from later
+  arrivals. A folded panel checks the
   source's cached snooze before expanding. If several alerts arrive together
   it opens once on the first active arrival in panel order.
 - **To its message.** The card has a button to the message or comment the alert

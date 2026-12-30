@@ -250,7 +250,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
 
   function sourcesReady() {
     const visit = currentVisit();
-    if (visit && !state.folded) return true;
+    if (visit?.seen.size && !state.folded) return true;
     // Even a conversation with no alerts ends the previous visit.
     if (!visit) visits.delete(surface);
     // A cached alert and the row it inherits its snooze from are separate
@@ -264,9 +264,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   }
 
   function openOnce() {
-    if (!alerts.some(isOpen)) return;
-    visits.set(surface, { key, seen: new Set(alerts.map(({ id }) => id)) });
-    if (frame?.card.isInUse()) return;
+    if (!alerts.some(isOpen) || frame?.card.isInUse()) return;
     if (!alerts.some(isActive)) keep({ folded: true, foldedOnOpen: true, asked: null });
     else if (state.foldedOnOpen) keep({ folded: false, foldedOnOpen: false });
   }
@@ -275,12 +273,17 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   // A gap in the cache, an edit or a snooze ending cannot make them new again.
   function newArrival() {
     const visit = currentVisit();
-    if (!visit) return openOnce();
+    // The cold mirror has no support record yet. Once read, even an empty
+    // list is a baseline: the first later push arrived during this visit.
+    if (!visit && !keepsAlerts(deviceId)) return;
+    const seen = visit?.seen ?? new Set();
+    if (!visit) visits.set(surface, { key, seen });
+    if (!seen.size) openOnce();
     let arrival = null;
     for (const alert of alerts) {
-      if (visit.seen.has(alert.id)) continue;
-      visit.seen.add(alert.id);
-      if (!arrival && state.folded && isActive(alert) && afterAlertList(deviceId, alert)) arrival = alert;
+      if (!isOpen(alert) || seen.has(alert.id)) continue;
+      seen.add(alert.id);
+      if (visit && !arrival && state.folded && isActive(alert) && afterAlertList(deviceId, alert)) arrival = alert;
     }
     return arrival;
   }

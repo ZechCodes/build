@@ -202,7 +202,7 @@ async fn dispatch(command: &str) {
         }
         other => {
             eprintln!(
-                "unknown command: {other}\nusage: build-bridge [serve|pair [--retire]|backup <path>|provision|install-service|uninstall-service|update-helper <job-path>|--version]"
+                "unknown command: {other}\nusage: build-bridge [serve|pair [--retire]|backup <path>|provision|install-service [--skip-linger]|uninstall-service|update-helper <job-path>|--version]"
             );
             std::process::exit(2);
         }
@@ -1455,11 +1455,30 @@ async fn pair_device(
     Ok(loaded.outcome.paired_to(&owner))
 }
 
+const INSTALL_HELP: &str = "Usage: build-bridge install-service [--skip-linger]
+Install and start the paired bridge as a background service.
+On Linux, enable lingering so it runs after logout and starts at boot.
+  --skip-linger  Leave the account's lingering setting unchanged.
+                 With install.sh, use BUILD_BRIDGE_SKIP_LINGER=1 instead.";
+
 /// Install the platform's service unit — a launchd LaunchAgent on macOS, a
 /// systemd `--user` unit on Linux. Refuses unless this device is paired: the
 /// api must report it approved and owned by an account. The gate runs BEFORE
 /// anything is written.
 async fn install_service() {
+    let args: Vec<_> = std::env::args_os().skip(2).collect();
+    let skip_linger = match args.as_slice() {
+        [] => false,
+        [arg] if arg == "--skip-linger" => true,
+        [arg] if arg == "--help" || arg == "-h" => {
+            println!("{INSTALL_HELP}");
+            return;
+        }
+        _ => {
+            eprintln!("Invalid install-service arguments.\n{INSTALL_HELP}");
+            std::process::exit(2);
+        }
+    };
     let cfg = bridge_config();
     let owner = match approved_owner(&cfg, PairingStatusCheck::RetryTransient).await {
         Ok(owner) => owner,
@@ -1479,22 +1498,29 @@ async fn install_service() {
         env: daemon_environment(&cfg),
     };
 
-    match service::install(&*manager, &service_context(home), &config, &mut run_shell) {
-        Ok(unit_path) => {
-            println!(
-                "installed {} for account owner {owner}\n  unit: {}\n  logs: {}/bridge.log",
-                manager.name(),
-                unit_path.display(),
-                log_dir.display()
-            );
-            if let Some(hint) = manager.after_install_hint() {
-                println!("  {hint}");
-            }
-        }
-        Err(error) => {
+    let ctx = service_context(home);
+    let unit_path =
+        service::install(&*manager, &ctx, &config, &mut run_shell).unwrap_or_else(|error| {
             eprintln!("install failed: {error}");
             std::process::exit(1);
+        });
+
+    // install.sh has already named the account and prints its own verdict.
+    let scripted = service::from_installer();
+    if !scripted {
+        println!(
+            "installed {} for account owner {owner}\n  unit: {}\n  logs: {}/bridge.log",
+            manager.name(),
+            unit_path.display(),
+            log_dir.display()
+        );
+    }
+    match manager.after_install(&ctx, skip_linger).await {
+        Some(service::InstallNote::Warning(note)) if !scripted => eprintln!("{note}"),
+        Some(service::InstallNote::Info(note) | service::InstallNote::Warning(note)) => {
+            println!("{note}")
         }
+        None => {}
     }
 }
 
@@ -1512,7 +1538,10 @@ fn uninstall_service() {
             std::process::exit(1);
         }
     }
-    if let Some(note) = kept_identity_note(&bridge_config().identity_file) {
+    if let Some(note) = manager.after_uninstall_note() {
+        println!("{note}");
+    }
+    if let Some(note) = kept_identity_note(&cfg.identity_file) {
         println!("{note}");
     }
 }
@@ -1686,7 +1715,15 @@ fn current_uid() -> String {
 /// The one place the bridge spawns a service-manager command. `Ok(false)` is
 /// "it ran and said no"; `Err` is "it could not be run at all".
 fn run_shell(command: &service::ShellCommand) -> std::io::Result<bool> {
-    build_bridge::core_dump::command(command.program)
+    let mut child = build_bridge::core_dump::command(command.program);
+    if command.program == "systemctl" {
+        use std::process::Stdio;
+        child
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+    }
+    child
         .args(&command.args)
         .status()
         .map(|status| status.success())

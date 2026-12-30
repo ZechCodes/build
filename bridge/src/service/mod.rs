@@ -12,9 +12,9 @@
 //! [`manager_for_channel`] selects the platform and isolated service identity; everything
 //! above it — install, uninstall, `main.rs` — is platform-blind.
 //!
-//! Nothing here spawns a process: [`install`] and [`uninstall`] take the command
-//! runner as a closure, so the whole orchestration is testable against a
-//! recorder and a temp dir.
+//! [`install`] and [`uninstall`] take a command runner for unit operations.
+//! The CLI awaits the platform's best-effort post-install work separately,
+//! only once activation has succeeded.
 
 pub mod launchd;
 pub mod systemd;
@@ -32,6 +32,11 @@ use crate::identity::StoredIdentity;
 use crate::pairing::{Lapse, PairingError, StatusResponse};
 
 pub const SERVICE_LABEL: &str = "ing.getbuild.bridge";
+
+/// The Linux shell installer groups CLI output under its own step headings.
+pub fn from_installer() -> bool {
+    cfg!(target_os = "linux") && std::env::var("BUILD_BRIDGE_INSTALLER").as_deref() == Ok("1")
+}
 
 /// Why the daemon may not be installed yet, with operator instructions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,8 +254,15 @@ pub enum Uninstalled {
     NothingInstalled(PathBuf),
 }
 
+/// An optional follow-up to a successful install. A warning never rolls it back.
+pub enum InstallNote {
+    Info(String),
+    Warning(String),
+}
+
 /// One platform's idea of "keep this daemon running". Everything above this
 /// trait is platform-blind.
+#[async_trait::async_trait(?Send)]
 pub trait ServiceManager {
     /// What to call it in operator-facing output.
     fn name(&self) -> &'static str;
@@ -262,8 +274,17 @@ pub trait ServiceManager {
     fn activate(&self, ctx: &ServiceContext, unit_path: &Path) -> Vec<ShellCommand>;
     /// Run in order, before the unit file is removed.
     fn deactivate(&self, ctx: &ServiceContext, unit_path: &Path) -> Vec<ShellCommand>;
-    /// One sentence the operator still has to act on, if any.
-    fn after_install_hint(&self) -> Option<&'static str>;
+    /// Optional work after activation. A failure here leaves the service running.
+    async fn after_install(
+        &self,
+        _ctx: &ServiceContext,
+        _skip_linger: bool,
+    ) -> Option<InstallNote> {
+        None
+    }
+    fn after_uninstall_note(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// The production service manager for callers that do not select a channel.
@@ -398,19 +419,10 @@ fn run_command(
     }
 }
 
-/// The stderr line for a best-effort command that did not take: the command as
-/// it ran, then its note. `None` for a success, and for a plain tolerated
-/// command, whose failure is routine.
+/// A best-effort failure gets one explanation under the current step.
 fn failure_report(command: &ShellCommand, outcome: &io::Result<bool>) -> Option<String> {
     let note = command.failure_note?;
-    if matches!(outcome, Ok(true)) {
-        return None;
-    }
-    Some(format!(
-        "`{} {}` failed; {note}",
-        command.program,
-        command.args.join(" ")
-    ))
+    (!matches!(outcome, Ok(true))).then(|| format!("    Warning: {note}"))
 }
 
 /// Pin the installing shell's PATH into the daemon environment. Both launchd
@@ -806,9 +818,6 @@ mod tests {
         fn deactivate(&self, _ctx: &ServiceContext, _unit_path: &Path) -> Vec<ShellCommand> {
             self.deactivate.clone()
         }
-        fn after_install_hint(&self) -> Option<&'static str> {
-            None
-        }
     }
 
     #[test]
@@ -928,8 +937,7 @@ mod tests {
         );
     }
 
-    /// The operator hears about a best-effort command that did not take — the
-    /// command as it ran, then what that leaves them with.
+    /// Report what a best-effort failure means without dumping command lines.
     #[test]
     fn a_failed_best_effort_command_is_reported_with_its_note() {
         let command = ShellCommand::best_effort(
@@ -940,10 +948,7 @@ mod tests {
 
         assert_eq!(
             failure_report(&command, &Ok(false)).as_deref(),
-            Some(
-                "`systemctl --user set-property x.slice CPUWeight=20` failed; \
-                 the agents keep the default priority."
-            )
+            Some("    Warning: the agents keep the default priority.")
         );
         assert!(failure_report(&command, &Err(io::Error::other("no systemctl"))).is_some());
         assert_eq!(failure_report(&command, &Ok(true)), None);

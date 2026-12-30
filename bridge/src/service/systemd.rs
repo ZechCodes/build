@@ -1,15 +1,15 @@
 //! Linux: a systemd `--user` unit under `~/.config/systemd/user`.
 //!
 //! `enable --now` starts it and wires it to `default.target` so it comes back on
-//! the next login. A user unit stops when the last session ends unless lingering
-//! is on, which is a per-user decision the daemon cannot make for the operator —
-//! hence [`ServiceManager::after_install_hint`].
+//! the next login. After activation the installer enables lingering by default
+//! so the user manager also runs at boot and after logout. The daemon never
+//! changes this account-wide setting, and uninstall leaves it alone.
 
 use std::path::{Path, PathBuf};
 
 use crate::config::Channel;
 
-use super::{ServiceConfig, ServiceContext, ServiceManager, ShellCommand};
+use super::{InstallNote, ServiceConfig, ServiceContext, ServiceManager, ShellCommand};
 
 /// The unit's name — how the operator addresses it with `systemctl --user`.
 pub const UNIT_NAME: &str = "build-bridge.service";
@@ -17,8 +17,7 @@ pub const UNIT_NAME: &str = "build-bridge.service";
 use crate::priority::slice_property_arguments;
 
 /// Said on stderr when a slice property does not take.
-const AGENTS_SLICE_NOT_SET: &str =
-    "the bridge is installed, but its agents run at systemd's default priority.";
+const AGENTS_SLICE_NOT_SET: &str = "agents will run at systemd's default priority.";
 
 /// One MiB in bytes.
 const MIB: u64 = 1024 * 1024;
@@ -57,6 +56,7 @@ fn systemd_quote(value: &str) -> String {
     )
 }
 
+#[async_trait::async_trait(?Send)]
 impl ServiceManager for Systemd {
     fn name(&self) -> &'static str {
         "systemd user unit"
@@ -148,9 +148,60 @@ impl ServiceManager for Systemd {
         ]
     }
 
-    fn after_install_hint(&self) -> Option<&'static str> {
-        Some("run `loginctl enable-linger $USER` to keep the bridge running while logged out")
+    async fn after_install(&self, ctx: &ServiceContext, skip_linger: bool) -> Option<InstallNote> {
+        Some(linger_note(&ctx.uid, skip_linger).await)
     }
+
+    fn after_uninstall_note(&self) -> Option<&'static str> {
+        Some("Left lingering unchanged because other user services may rely on it.")
+    }
+}
+
+// One deadline covers both reads and the change, even if logind never replies.
+async fn linger_note(uid: &str, skip: bool) -> InstallNote {
+    let commands = format!("    On: loginctl enable-linger {uid}   Off: loginctl disable-linger");
+    if skip {
+        return InstallNote::Info(format!(
+            "Skipped lingering (--skip-linger). If it's off, the bridge stops at logout.\n{commands}"
+        ));
+    }
+    let limit = std::time::Duration::from_secs(5);
+    let outcome = match tokio::time::timeout(limit, ensure_linger(uid)).await {
+        Ok(Some(outcome)) => outcome,
+        _ => {
+            return InstallNote::Warning(format!(
+                "Warning: couldn't confirm the bridge will keep running after logout.\n{commands}"
+            ))
+        }
+    };
+    InstallNote::Info(format!(
+        "Keep running after logout: {outcome}.\n    To turn it off, run loginctl disable-linger {uid}"
+    ))
+}
+
+async fn ensure_linger(uid: &str) -> Option<&'static str> {
+    let show = ["show-user", uid, "-p", "Linger"];
+    match loginctl(&show).await?.trim() {
+        "Linger=yes" => return Some("already on"),
+        "Linger=no" => {}
+        _ => return None,
+    }
+    loginctl(&["enable-linger", uid]).await?;
+    (loginctl(&show).await?.trim() == "Linger=yes").then_some("turned on")
+}
+
+async fn loginctl(args: &[&str]) -> Option<String> {
+    let output = tokio::process::Command::from(crate::core_dump::command("loginctl"))
+        .arg("--no-ask-password")
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .ok()?;
+    output.status.success().then_some(())?;
+    String::from_utf8(output.stdout).ok()
 }
 
 /// `activate`, given the machine's `MemTotal` in KiB (`None` when unknown).
@@ -162,6 +213,7 @@ fn activation_commands(unit_name: &str, mem_total_bytes: Option<u64>) -> Vec<She
         ShellCommand::required("systemctl", &["--user", "daemon-reload"]),
         agents_slice_priority(mem_total_bytes),
         ShellCommand::required("systemctl", &["--user", "enable", "--now", unit_name]),
+        ShellCommand::required("systemctl", &["--user", "is-active", "--quiet", unit_name]),
     ]
 }
 
@@ -354,6 +406,10 @@ mod tests {
                     "systemctl",
                     &["--user", "enable", "--now", "build-bridge.service"]
                 ),
+                ShellCommand::required(
+                    "systemctl",
+                    &["--user", "is-active", "--quiet", "build-bridge.service"]
+                ),
             ]
         );
     }
@@ -436,13 +492,5 @@ mod tests {
                 ShellCommand::tolerated("systemctl", &["--user", "daemon-reload"]),
             ]
         );
-    }
-
-    #[test]
-    fn after_install_hint_names_enable_linger() {
-        let hint = Systemd::default()
-            .after_install_hint()
-            .expect("systemd has a hint");
-        assert!(hint.contains("enable-linger"));
     }
 }

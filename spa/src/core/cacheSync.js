@@ -607,6 +607,7 @@ async function orderedSync(deviceId, turn, reason) {
   if (!context.active()) return false;
   const scopedRecovery = reason === "visibility" ? wakeScopedSync(deviceId) : captureScopedSync(deviceId);
   if (deviceScopedSyncOwns(deviceId)) await scopedRecovery;
+  const readers = reason === "visibility" ? returnReaders(context) : workspaceReaders;
   const recovery = fileRecoveryFor(context, turn.session);
   const recoveryRevision = recovery.revision;
   context.fileRecovery = recovery;
@@ -631,7 +632,7 @@ async function orderedSync(deviceId, turn, reason) {
     projectRosterReads: projectRosterReads(context, view, pass, discovery),
     sourceTerminalReads: lists.sourceTerminalReads,
     entityContext: (id) => whileOnBoard(context, id, fence),
-    readers: workspaceReaders,
+    readers,
     tasks: createTaskPhases(context, { ask, scopedRecovery, readReviews: (context, projectId) => readReviews(context, projectId),
       serialize: (projectId, operation) => serializeTasks(context, projectId, operation) }),
   });
@@ -1698,7 +1699,7 @@ async function syncThread(context, entityId, agent, priority) {
   const mounted = threadReadIsVisible(context, target);
   const opening = context.session?.bridgeEpoch?.current()?.opening;
   const reader = { ...context, active: () => context.active() && context.session?.bridgeEpoch?.current()?.opening === opening };
-  await syncThreadWindow({
+  return syncThreadWindow({
     deviceId: context.deviceId,
     session: mounted ? context.session : null,
     opening,
@@ -1795,6 +1796,25 @@ function followVisibleThread(deviceId) {
     catchUpOnHold: true,
     catchUp: () => catchUpVisibleThread(deviceId, wanted),
   }) : null;
+}
+
+// A mounted chat has its own reader and push coverage. On return its
+// forward page can start alongside board.list after scoped publication.
+// Only the same visit and conversation can use it in the foreground phase.
+function returnReaders(context) {
+  const captured = captureVisibleSyncThread(context.deviceId);
+  if (!captured || !subscriptions.get(context.deviceId)?.lazyReads) return workspaceReaders;
+  const { entityId, agentId, conversationId, threadId } = captured.identity;
+  const opening = context.session.bridgeEpoch?.current()?.opening;
+  const active = () => context.active() && captured.active() && context.session.bridgeEpoch?.current()?.opening === opening;
+  const early = syncThread({ ...context, active }, entityId, {
+    id: agentId, conversation_id: conversationId, thread_id: threadId,
+  }, "foreground").catch(() => false);
+  return { ...workspaceReaders, async thread(reader, entity, agent, priority) {
+    if (entity === entityId && agent.id === agentId && (agent.conversation_id || agent.id) === (conversationId || agentId)
+      && (!agent.thread_id || agent.thread_id === threadId) && await early && active()) return;
+    return syncThread(reader, entity, agent, priority);
+  } };
 }
 
 function catchUpVisibleThread(deviceId, entityId) {

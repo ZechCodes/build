@@ -405,6 +405,34 @@ describe("dial failure diagnostics", () => {
     expect(wire.openPeerLink.mock.calls.at(-1)[0].binding).toBe(peerBinding);
   });
 
+  it("overlaps the first ICE credential request with minting and gets fresh credentials on restart", async () => {
+    slowMs.set("dev-a", 180);
+    account.fetchIceServers.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 180));
+      return ["first"];
+    });
+    wire.openPeerLink.mockImplementationOnce(async ({ fetchIceServers }) => {
+      expect(await fetchIceServers()).toEqual(["first"]);
+      return fakePeerLink("dev-a");
+    });
+    const pending = connectDevice("dev-a");
+    await vi.advanceTimersByTimeAsync(179);
+    expect(account.fetchIceServers).toHaveBeenCalledExactlyOnceWith("dev-a");
+    expect(wire.openPeerLink).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(contextFor("dev-a").session).toBeDefined();
+    await pending;
+    account.fetchIceServers.mockResolvedValueOnce(["fresh"]);
+    expect(await wire.openPeerLink.mock.calls[0][0].fetchIceServers()).toEqual(["fresh"]);
+  });
+
+  it("keeps a security refusal authoritative if an overlapping ICE request also fails", async () => {
+    impostors.add("dev-a");
+    account.fetchIceServers.mockRejectedValueOnce(new Error("ICE failed"));
+    await expect(connectDevice("dev-a")).rejects.toMatchObject({ securityCritical: true });
+    expect(wire.openPeerLink).not.toHaveBeenCalled();
+  });
+
   it("forwards the exact ICE round cancellation signal to the session call", async () => {
     await connectDevice("dev-a");
     const options = { signal: new AbortController().signal };

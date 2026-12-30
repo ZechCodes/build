@@ -85,8 +85,9 @@ function paintButtons(controls, state, phone, blocked) {
   accessibleLabel(start, state.canStart === false ? "Voice provider unavailable" : "Start voice");
   error.hidden = state.connection !== "failed";
   error.disabled = blocked;
-  mute.hidden = !phone && state.mode === "ptt" && !blocked;
-  if (press) press.hidden = state.mode !== "ptt" || blocked;
+  const showPress = !phone && state.mode === "ptt" && !blocked;
+  mute.hidden = showPress;
+  if (press) press.hidden = !showPress;
   const muted = micMuted(state);
   mute.setAttribute("aria-pressed", String(muted));
   accessibleLabel(mute, muted ? "Unmute microphone" : "Mute microphone");

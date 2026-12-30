@@ -375,7 +375,7 @@ function desiredSubscriptions(deviceId) {
 
 function subscriptionOrder({ spec, watcher }) {
   if (spec.subscription_id === MOUNTED_THREAD_SUBSCRIPTION) return 0;
-  if (["s-inbox", "s-background"].includes(spec.subscription_id)) return 1;
+  if (CORE_WATCHES.includes(spec.subscription_id)) return 1;
   if (!watcher?.optional) return 2;
   return spec.priority === "foreground" ? 3 : 4;
 }
@@ -705,8 +705,26 @@ async function syncSubscriptions(state) {
   if (!await dropStale(state, admitted)) return;
   // A pending mounted thread can retry if the unsubscribe freed a slot.
   if (!state.refusalRetries.has(MOUNTED_THREAD_SUBSCRIPTION)) admitted.delete(MOUNTED_THREAD_SUBSCRIPTION);
+  await addAdmitted(state, admitted);
+}
+
+// These independent all-scope subscriptions can share one round trip.
+// A refused unsubscribe could still occupy a needed HTTP slot. In that
+// case count slots after each answer as usual.
+const CORE_WATCHES = ["s-inbox", "s-background"];
+function canPairWatches(state, admitted) {
+  return CORE_WATCHES.every((id) => admitted.has(id))
+    && (!state.http || [...state.live.keys()].every((id) => admitted.has(id) || id === MOUNTED_THREAD_SUBSCRIPTION));
+}
+
+async function addAdmitted(state, admitted) {
+  const together = canPairWatches(state, admitted);
   for (const [id, entry] of admitted) {
-    if (!await addSubscription(state, id, entry)) return;
+    if (together && CORE_WATCHES.includes(id)) {
+      const answers = await Promise.all(CORE_WATCHES.map((key) => addSubscription(state, key, admitted.get(key))));
+      if (answers.includes(false)) return;
+      for (const key of CORE_WATCHES) admitted.delete(key);
+    } else if (!await addSubscription(state, id, entry)) return;
   }
 }
 

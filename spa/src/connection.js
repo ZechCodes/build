@@ -303,6 +303,19 @@ async function mintAppSession(deviceId, rendezvous, authority) {
   }
 }
 
+// The account authorizes ICE independently of the relay. Wait for
+// the pinned session before creating a peer or signaling anything.
+function iceForLink(deviceId, preload) {
+  let initial = preload ? fetchIceServers(deviceId) : null;
+  // A failed or cancelled mint may leave nobody to consume this result.
+  initial?.catch(() => {});
+  return () => {
+    const servers = initial ?? fetchIceServers(deviceId);
+    initial = null; // a restart always mints its own fresh credentials
+    return failingAs("ice-servers", servers);
+  };
+}
+
 /**
  * This device's direct connection: the one carrier it will have.
  *
@@ -312,14 +325,14 @@ async function mintAppSession(deviceId, rendezvous, authority) {
  * for it back
  * before it offers the restart.
  */
-function openDirectLink(deviceId, session, sessionLease, authority, candidate) {
+function openDirectLink(deviceId, session, sessionLease, authority, candidate, getIceServers) {
   let restartLease = null;
   return openPeerLink({
     openingSignal: candidate?.signal,
     binding: session.peerBinding,
     clientId: () => rtcClientId(deviceId, pairedTransportKey(deviceId)),
     signal: (method, params, options) => failingAs("refused", session.call(method, params, options)),
-    fetchIceServers: () => failingAs("ice-servers", fetchIceServers(deviceId)),
+    fetchIceServers: getIceServers,
     onPush: session.onPush,
     confirmCarried: () => session.confirmCarried(),
     diagnosticId: `${deviceId}:${session.sessionId}`,
@@ -368,7 +381,7 @@ globalThis.buildCacheHealth = () => cacheHealth();
  * this dial's to close — and nothing else is, because by then the machine may
  * have been handed back and a newer dial may have landed a session at it.
  */
-async function connectOverChannels(deviceId, attempt, candidate) {
+async function connectOverChannels(deviceId, attempt, candidate, preloadIce) {
   if (!globalThis.RTCPeerConnection) {
     throw becauseOf(new Error("this browser cannot open a direct connection"), "no-webrtc");
   }
@@ -387,13 +400,14 @@ async function connectOverChannels(deviceId, attempt, candidate) {
     lose: () => lifetime && loseEstablishedConnection(deviceId, lifetime),
   };
   try {
+    const getIceServers = iceForLink(deviceId, preloadIce);
     session = await mintAppSession(deviceId, sessionLease.rendezvous, authority);
     if (!authority.current()) {
       closeQuietly(session);
       throw new Error(`connection attempt for ${deviceId} was cancelled`);
     }
     if (!attempt.own(session, closeQuietly)) throw new Error(`connection attempt for ${deviceId} was cancelled`);
-    link = await openDirectLink(deviceId, session, sessionLease, authority, candidate);
+    link = await openDirectLink(deviceId, session, sessionLease, authority, candidate, getIceServers);
     // The session's path probe stands down while the link is putting the path
     // right itself (#30): a restart keeps the channels open and owns its own
     // verdict, and two things judging one path reach it twice.
@@ -491,13 +505,14 @@ async function connectOnce(deviceId, attempt) {
   const securityStop = existingDeviceLifecycle(deviceId)?.snapshot().securityStop;
   if (securityStop) throw new Error(securityStop);
   const selection = deviceTransportFor(deviceId);
+  const firstDial = !attemptedSelections.has(deviceId);
   attemptedSelections.set(deviceId, selection.key);
   if (selection.kind === "blocked") {
     if (selection.reason === "policy_unknown") void refreshDevices().catch(() => {});
     throw becauseOf(new Error(transportReasonText(selection.reason)), "http-setup");
   }
   if (selection.kind === "http") return connectOverHttp(deviceId, attempt, selection);
-  return connectOverChannels(deviceId, attempt);
+  return connectOverChannels(deviceId, attempt, null, firstDial);
 }
 
 async function connectOverHttp(deviceId, attempt, selection) {

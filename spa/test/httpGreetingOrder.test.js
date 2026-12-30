@@ -230,3 +230,28 @@ describe("HTTP greeting subscribes before refresh", () => {
     watcher.dispose();
   });
 });
+
+it("opens both core watches in one round trip and gates HTTP reads on both replies", async () => {
+  const inbox = Promise.withResolvers(), background = Promise.withResolvers();
+  const refresh = vi.fn(), ready = vi.fn();
+  const deviceId = "device";
+  const asked = [];
+  for (const id of ["s-inbox", "s-background"]) {
+    watchChanges({ id, deviceId, scope: "all", kinds: [id === "s-inbox" ? "state" : "git"], refresh });
+  }
+  const pending = greetBridge(async (method, spec) => {
+    if (method === "session.hello") return greeting;
+    asked.push(spec.subscription_id);
+    return spec.subscription_id === "s-inbox" ? inbox.promise : background.promise;
+  }, { deviceId, beforeRefresh: ready });
+  await flush();
+  expect(asked).toEqual(["s-inbox", "s-background"]);
+  background.resolve({});
+  await flush();
+  expect(ready).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+  inbox.resolve({});
+  await pending;
+  expect(ready).toHaveBeenCalledOnce();
+  expect(refresh).toHaveBeenCalledTimes(2);
+});

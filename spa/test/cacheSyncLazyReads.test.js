@@ -130,3 +130,53 @@ it("repairs the conversation selected at ACK and retires the repair on reconnect
     stop();
   }
 });
+
+it("reads the mounted conversation on return without waiting for board.list or asking twice", async () => {
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const stop = registerSyncThread(() => ({
+    deviceId: "lazy-device", entityId: "lazy-run", agentId: "lazy-agent", conversationId: "lazy-conversation",
+  }));
+  const board = Promise.withResolvers();
+  try {
+    sync.startCacheSync();
+    await passesSettled(sync, "lazy-device");
+    const rpc = fake.context.rpc;
+    const reply = rpc.getMockImplementation();
+    rpc.mockClear().mockImplementation((method) => method === "board.list" ? board.promise : reply(method));
+    const returned = sync.syncDevice("lazy-device", "visibility");
+    const pages = () => rpc.mock.calls.filter(([method]) => method === "thread.page");
+    await vi.waitFor(() => expect(pages()).toHaveLength(1));
+    board.resolve({ items: [row] });
+    await returned;
+    expect(pages()).toHaveLength(1);
+  } finally {
+    board.resolve({ items: [row] });
+    stop();
+  }
+});
+
+it("discards a return page after the conversation is unmounted", async () => {
+  const { registerSyncThread } = await import("../src/core/syncVisibleScopes.js");
+  const { readCached } = await import("../src/core/localCache.js");
+  sync.startCacheSync();
+  await passesSettled(sync, "lazy-device");
+  const stop = registerSyncThread(() => ({
+    deviceId: "lazy-device", entityId: "lazy-run", agentId: "lazy-agent", conversationId: "lazy-conversation",
+  }));
+  const sent = Promise.withResolvers(), page = Promise.withResolvers();
+  const reply = fake.context.rpc.getMockImplementation();
+  fake.context.rpc.mockImplementation((method) => {
+    if (method !== "thread.page") return reply(method);
+    sent.resolve();
+    return page.promise;
+  });
+  const returned = sync.syncDevice("lazy-device", "visibility");
+  await sent.promise;
+  stop();
+  page.resolve({ thread_id: "gone", thread_last_sequence: 1,
+    items: [{ type: "message", data: { role: "agent", sequence: 1, body: "gone" } }] });
+  await returned;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect((await readCached({ deviceId: "lazy-device", entityId: "lazy-run", kind: "thread",
+    sub: "lazy-conversation" }))?.value).toBeUndefined();
+});

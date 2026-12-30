@@ -682,24 +682,28 @@ describe("a pass racing the wire", () => {
     expect(await headOf("run-1")).toBe("after");
   });
 
-  it("reads again when a subscribe answer outlasts the wait", async () => {
+  it.each(["s-inbox", "s-background"])("reads the missed change when %s outlasts the wait", async (id) => {
     await cacheSomething();
     const wire = subscribingBridge();
     const head = movingHead(wire);
     await greet();
-    board = [branchItem()];
-    const answerInbox = wire.hold("changes.subscribe", (params) => params.subscription_id === "s-inbox");
+    board = [withAgents("ag-1")];
+    const answer = wire.hold("changes.subscribe", (params) => params.subscription_id === id);
     await startWithExpiredSubscriptionWait(() => expect(calls("board.list")).toHaveLength(0));
     await called(bridge.call, () => calls("board.list").length > 0);
     await passesSettled(sync, "dev-1");
     expect(calls("board.list")).toHaveLength(1);
     expect(await headOf("run-1")).toBe("before");
-    // The git subscription is still queued behind the inbox's: nobody records this.
-    head.now = "after";
-    answerInbox();
+    expect(await agentsOf("run-1")).toEqual(["ag-1"]);
+    // The other watch can already be live. Miss a change covered by
+    // precisely the watch that has yet to acknowledge its subscription.
+    if (id === "s-background") head.now = "after";
+    else board = [withAgents("ag-1", "ag-2")];
+    answer();
     await recoverySettled();
 
-    expect(await headOf("run-1")).toBe("after");
+    if (id === "s-background") expect(await headOf("run-1")).toBe("after");
+    else expect(await agentsOf("run-1")).toEqual(["ag-1", "ag-2"]);
   }, 30000);
 
   it("does not let the board it read overwrite a row pushed while the lists were out", async () => {

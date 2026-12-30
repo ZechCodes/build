@@ -538,6 +538,26 @@ describe("a bridge that refuses one subscription", () => {
     changeEvents.watchChanges({ refresh: () => {}, id: "s-active", entity: "run-7", kinds: ["git", "files"], mode: "realtime" });
   };
 
+  it("starts both all-scope subscriptions without waiting for the Inbox reply", async () => {
+    threeWatchers();
+    const inbox = Promise.withResolvers();
+    const bridge = subscribingBridge();
+    const asked = [];
+    await changeEvents.greetBridge((verb, params) => {
+      if (verb === "changes.subscribe") {
+        asked.push(params.subscription_id);
+        if (params.subscription_id === "s-inbox") return inbox.promise;
+      }
+      return bridge(verb, params);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const beforeReply = [...asked];
+    inbox.resolve({});
+    await settle();
+    expect(beforeReply).toEqual(["s-inbox", "s-background"]);
+    expect(asked).toEqual(["s-inbox", "s-background", "s-active:run-7"]);
+  });
+
   it("still takes out every other one", async () => {
     threeWatchers();
     await changeEvents.greetBridge(pickyBridge("tasks"));

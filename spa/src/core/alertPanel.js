@@ -55,7 +55,7 @@ const frameHtml = (cardId) => `<div class="alert-panel-content" data-alert-conte
     <span class="alert-mark" data-alert-mark aria-hidden="true"></span>
     <span class="sr-only" data-alert-title></span>
     <a class="alert-panel-source" data-alert-source hidden></a>
-    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
+    <button type="button" class="alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
   </div>
 </div>
 <div class="alert-panel-steps" data-alert-steps>

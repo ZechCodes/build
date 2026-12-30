@@ -149,9 +149,13 @@ At the flush bottom-left corner, “?” marks a question and “!” marks an u
 Round only the badge's top-right and bottom-left corners and give screen
 readers the kind in words.
 
-Use a jump arrow for a source in the current conversation or a label such as
-“On #812” for a source on another task. Align Snooze, Clear and Send answer
-to the right. Use a send icon with the same accessible name on narrow cards.
+Centre the source control, kind badge, Snooze, Clear and Send answer on the
+same horizontal line and keep the row compact. Show a plain jump arrow for a
+source in the current conversation, with a hover background and a keyboard
+focus ring. Use a label such as “On #812” for a source on another task. Keep
+Snooze, Clear and Send answer at the right and give the footer controls 44 px
+targets on touch screens. Use a send icon with the same accessible name on
+narrow cards.
 
 With multiple alerts, centre round previous and next chevrons vertically on
 the left and right borders. Keep both visible and let them wrap at either end.
@@ -163,10 +167,12 @@ Show a small collapse button over the top-right of the text on hover or focus
 within. On devices without hover, keep the button visible and wrap the text
 around it.
 
-Put “Your own answer” last among the answer pills and show it by itself if an
-ask has no suggested choices. Clicking it or pressing Enter or Space opens and
-focuses the answer field. Blur or Escape closes an empty field. A field with
-text stays open. Restore saved drafts in the open field without moving focus.
+Put “Say something” after the suggested answer pills. Show it by itself if an
+ask has no suggestions. Give the prompt a muted pencil icon and a text
+cursor. Clicking it or pressing Enter or Space opens and focuses the answer
+field, where “Say something” appears as a text-only placeholder. Blur or Escape
+closes an empty field. A field with text stays open. Restore saved drafts in
+the open field without moving focus.
 
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 

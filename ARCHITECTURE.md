@@ -12124,12 +12124,15 @@ greeting, trying a failed read again with the next read of the alerts.
   answer choices above a single bottom row. A kind badge sits flush with the
   bottom-left corner, with only its top-right and bottom-left corners rounded.
   The raised card uses orange and “?” for a question or blue and “!” for an
-  update. The badge gives screen readers the kind in words. The source control
-  uses a jump arrow here or a label such as “On #812” for another task. When
-  several alerts are open, round chevrons straddle the left and right edges
+  update. The badge gives screen readers the kind in words. Its centre line
+  aligns with the source and actions. The local source uses a plain jump arrow
+  with a hover background and a keyboard focus ring. A source on another task
+  uses a label such as “On #812”. When several alerts are open, round
+  chevrons straddle the left and right edges
   at mid-height. Both buttons refer to the same screen-reader-only position.
-  Snooze, Clear and Send answer sit at the right. In narrow cards the send
-  icon keeps its accessible name.
+  Snooze, Clear and Send answer sit at the right. The footer stays compact with
+  44 px action targets on touch screens. In narrow cards the send icon keeps
+  its accessible name.
   A small collapse button overlays the text at the top right on hover or focus
   within. On devices without hover, it stays visible and the text wraps around
   it. It folds the card to a pill counting open questions, or updates when
@@ -12188,11 +12191,12 @@ greeting, trying a failed read again with the next read of the alerts.
   HTML and to a row as plain words. The bridge cuts a line it takes from the
   message at 200 characters, so this file also ends a cut line at a whole word
   with "…" and closes or drops the markdown left open.
-- **Answer composer.** “Your own answer” is the last choice pill, and the
-  only choice for an ask with no suggested options. Click, Enter or Space
-  opens and focuses the answer field. An empty field closes on blur or Escape.
-  A field with a draft stays open. Saved drafts reopen the field without
-  moving focus.
+- **Answer composer.** The “Say something” prompt follows the suggested
+  choices and stands alone for an ask with no suggestions. It has a muted
+  pencil icon and a text cursor. Click, Enter or Space opens and focuses the
+  answer field. The field shows “Say something” as its text-only placeholder.
+  An empty field closes on blur or Escape. A field with a draft stays open.
+  Saved drafts reopen the field without moving focus.
 - **Answers.** The alert leaves every surface at once. A failure brings it back
   with the draft and says it was not sent. After a refusal the next try is a new
   operation; without a reply, a retry of the same answer reuses its operation

@@ -15,7 +15,7 @@ import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { unsentText } from "./alertUnsent.js";
 import { esc } from "./text.js";
-import { ICON_CHECK, ICON_CHEVRON_DOWN, ICON_SEND } from "./icons.js";
+import { ICON_CHECK, ICON_CHEVRON_DOWN, ICON_PENCIL, ICON_SEND } from "./icons.js";
 import "../styles/alerts.css";
 
 let cardsMounted = 0;
@@ -27,9 +27,9 @@ const frameHtml = (id) => `<p class="alert-card-unsent" data-alert-unsent hidden
     <div class="alert-card-notes" data-alert-notes hidden></div>
     <div class="alert-card-options" data-alert-options hidden>
       <div data-alert-choices aria-labelledby="${id}-text" hidden></div>
-      <button type="button" class="alert-option alert-option-custom" data-alert-custom aria-controls="${id}-words" hidden>Your own answer</button>
+      <button type="button" class="alert-option alert-option-custom" data-alert-custom aria-controls="${id}-words" hidden><span aria-hidden="true">${ICON_PENCIL}</span>Say something</button>
     </div>
-    <textarea class="alert-card-words" id="${id}-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" placeholder="Write an answer…" hidden></textarea>
+    <textarea class="alert-card-words" id="${id}-words" data-alert-words rows="1" ${fieldTraits("prose")} aria-describedby="${id}-text" aria-label="Say something" placeholder="Say something" hidden></textarea>
     <div class="alert-card-ending" data-alert-ending role="status" hidden></div>
     <p class="alert-card-error" data-alert-error role="alert" hidden></p>
   </div>
@@ -106,7 +106,6 @@ export function mountAlertCard(host, { deviceId, nameOf = () => null, returnFocu
     setProps(field, { hidden: !showField, value: words });
     setProps(parts.custom, { hidden: !ask || showField });
     setProps(parts.options, { hidden: parts.choices.hidden && parts.custom.hidden });
-    setAttribute(field, "aria-label", alert.options?.length ? "Your own answer" : "Answer");
     field.classList.toggle("is-set-aside", setAside);
     const fits = `${field.clientWidth} ${words}`;
     if (fits !== fitted) fit(field);

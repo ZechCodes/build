@@ -403,6 +403,90 @@ async function startUpload(entry, upload) {
   });
 }
 
+const mountedFileDrops = new WeakMap();
+
+export const isFileDrag = (transfer) =>
+  Boolean(transfer?.files?.length) || Array.from(transfer?.types || []).includes("Files");
+
+function visibleFileDrop(node) {
+  const target = mountedFileDrops.get(node)?.target;
+  const element = target?.element;
+  if (!element?.isConnected || element.closest("[hidden], [inert]")) return null;
+  if (element.checkVisibility?.({ visibilityProperty: true }) === false) return null;
+  return target;
+}
+
+/** The mounted file drop target beneath a panel or other scoped container. */
+export function fileDropTargetWithin(root) {
+  if (!root) return null;
+  const direct = visibleFileDrop(root);
+  if (direct) return direct;
+  for (const element of root.querySelectorAll(".composer")) {
+    const target = visibleFileDrop(element);
+    if (target) return target;
+  }
+  return null;
+}
+
+/** The mounted composer that already handles drops bubbling from this node. */
+export function fileDropTargetAt(node) {
+  for (let element = node; element; element = element.parentElement) {
+    const target = visibleFileDrop(element);
+    if (target) return target;
+  }
+  return null;
+}
+
+function fileDropRefusal(input, accepting) {
+  if (input.closest('[data-project-archive-state="archived"]')) return "Restore this project to attach files.";
+  if (input.matches(":disabled, [readonly]")) return "This composer is read-only. Files cannot be attached here.";
+  return accepting() ? "" : "This composer is temporarily unable to accept attachments.";
+}
+
+function mountComposerFileDrop(root, element, input, { accepting, addFiles, onError }) {
+  mountedFileDrops.get(root)?.dispose();
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  const setHighlight = (active) => element.classList.toggle("is-dropping", active && !fileDropRefusal(input, accepting));
+  const drop = (files) => {
+    setHighlight(false);
+    if (!files?.length) return;
+    const refusal = fileDropRefusal(input, accepting);
+    if (refusal) onError(refusal);
+    else if (addFiles(files)) input.focus({ preventScroll: true });
+  };
+  const showDrop = (event) => {
+    if (!isFileDrag(event.dataTransfer)) return;
+    // Cancel both events so the browser hands us the file on drop.
+    event.preventDefault();
+    setHighlight(true);
+  };
+  root.addEventListener("dragenter", showDrop, options);
+  root.addEventListener("dragover", showDrop, options);
+  root.addEventListener("dragleave", (event) => {
+    // Moving between children fires dragleave as well.
+    if (event.relatedTarget && root.contains(event.relatedTarget)) return;
+    setHighlight(false);
+  }, options);
+  root.addEventListener("drop", (event) => {
+    if (!isFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    drop(event.dataTransfer.files);
+  }, options);
+
+  const dispose = () => {
+    listeners.abort();
+    if (mountedFileDrops.get(root) !== binding) return;
+    setHighlight(false);
+    mountedFileDrops.delete(root);
+    mountedFileDrops.delete(element);
+  };
+  const binding = { target: { element, setHighlight, drop }, dispose };
+  mountedFileDrops.set(root, binding);
+  mountedFileDrops.set(element, binding);
+  return dispose;
+}
+
 /// Wire the attachment half of a composer: the paperclip, paste, and drop.
 ///
 /// `upload(file, contentBase64, transfer)` receives either inline bytes or
@@ -411,9 +495,8 @@ async function startUpload(entry, upload) {
 /// `writeAttachments` are the view's draft: without them the tray is emptied by
 /// the next repaint, which on a polling surface is about a second away.
 ///
-/// `accepting()` says whether paste and drop take files right now. A surface
-/// that temporarily pauses attachments can leave its composer mounted while
-/// the box takes a paste or a drop the way a plain one would.
+/// `accepting()` says whether paste and drop take files right now. A paused
+/// composer still takes plain paste and explains refused file drops.
 ///
 /// Returns a controller: `attachments()` for ready descriptors, `busy()` for
 /// an upload in flight, `hasFailed()` for a chip the reader must remove before
@@ -568,6 +651,7 @@ export function mountComposerAttachments(root, {
   const addFiles = (files) => {
     const room = ATTACHMENTS_PER_MESSAGE_MAX - entries.length;
     const accepted = [...files].filter(Boolean).slice(0, Math.max(0, room));
+    let added = false;
     if (accepted.length < [...files].length) {
       onError(`A message carries at most ${ATTACHMENTS_PER_MESSAGE_MAX} files.`);
     }
@@ -588,7 +672,9 @@ export function mountComposerAttachments(root, {
       };
       entries = [...entries, entry];
       send(entry);
+      added = true;
     }
+    return added;
   };
 
   let secretEnabled = secretAttachable === true;
@@ -626,34 +712,12 @@ export function mountComposerAttachments(root, {
     }
   });
 
-  // dragenter/dragover must both be cancelled or the browser navigates to the
-  // dropped file instead of handing it over.
-  const showDrop = (event) => {
-    if (!accepting()) return;
-    event.preventDefault();
-    composer.classList.add("is-dropping");
-  };
-  root.addEventListener("dragenter", showDrop);
-  root.addEventListener("dragover", showDrop);
-  root.addEventListener("dragleave", (event) => {
-    // Only the drag actually leaving the composer clears it — moving between
-    // children fires dragleave constantly.
-    if (event.relatedTarget && root.contains(event.relatedTarget)) return;
-    composer.classList.remove("is-dropping");
-  });
-  root.addEventListener("drop", (event) => {
-    if (!accepting()) return;
-    event.preventDefault();
-    composer.classList.remove("is-dropping");
-    const transfer = event.dataTransfer;
-    if (!transfer) return;
-    const files = [...(transfer.files || [])];
-    if (files.length) addFiles(files);
-  });
+  const dispose = mountComposerFileDrop(root, composer, input, { accepting, addFiles, onError });
 
   render();
 
   return {
+    dispose,
     /// Ready descriptors in tray order. A failed or in-flight chip contributes
     /// no descriptor; callers can use `hasFailed()` to block a partial send.
     attachments() {

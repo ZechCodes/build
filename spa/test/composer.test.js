@@ -4,6 +4,8 @@ import {
   ATTACHMENT_MAX_BYTES,
   LARGE_PASTE_CHARS,
   composerHtml,
+  fileDropTargetAt,
+  fileDropTargetWithin,
   formatAttachmentSize,
   mountComposerAttachments,
   paintPrimaryButton,
@@ -47,11 +49,13 @@ const pasteOf = (data) => {
 
 const fileItem = (file) => ({ kind: "file", type: file.type, getAsFile: () => file });
 
-const dropOf = (files) => {
-  const event = new Event("drop", { bubbles: true, cancelable: true });
-  event.dataTransfer = { files, items: [], types: ["Files"] };
+const dragOf = (kind, { files = [], types = ["Files"] } = {}) => {
+  const event = new Event(kind, { bubbles: true, cancelable: true });
+  event.dataTransfer = { files, items: [], types };
   return event;
 };
+
+const dropOf = (files) => dragOf("drop", { files });
 
 /** Resolve every microtask the FileReader + upload chain queues. */
 const settle = async () => {
@@ -165,7 +169,7 @@ describe("attaching", () => {
     const { host, controller } = mount();
     const png = new File(["binary"], "diagram.png", { type: "image/png" });
 
-    host.dispatchEvent(new Event("dragover", { bubbles: true, cancelable: true }));
+    host.dispatchEvent(dragOf("dragover"));
     expect(host.querySelector(".composer").classList.contains("is-dropping")).toBe(true);
 
     host.dispatchEvent(dropOf([png]));
@@ -173,6 +177,79 @@ describe("attaching", () => {
 
     expect(host.querySelector(".composer").classList.contains("is-dropping")).toBe(false);
     expect(controller.attachments().map((a) => a.name)).toEqual(["diagram.png"]);
+  });
+
+  it("finds a mounted drop target in the conversation or at a composer control", () => {
+    const { host } = mount();
+    const composer = host.querySelector(".composer");
+    const target = fileDropTargetWithin(document.body);
+
+    expect(target.element).toBe(composer);
+    expect(fileDropTargetAt(host.querySelector("#tiattach button"))).toBe(target);
+    expect(fileDropTargetAt(document.body)).toBeNull();
+    host.hidden = true;
+    expect(fileDropTargetWithin(document.body)).toBeNull();
+    expect(fileDropTargetAt(composer)).toBeNull();
+    host.hidden = false;
+    host.remove();
+    expect(fileDropTargetAt(composer)).toBeNull();
+  });
+
+  it("puts a handled drop in the existing tray once and focuses the draft at its original selection", async () => {
+    const { host, controller, uploads } = mount();
+    const input = host.querySelector("#ti");
+    input.value = "Keep my draft";
+    input.setSelectionRange(1, 5);
+    const target = fileDropTargetWithin(host);
+    expect(target.setHighlight(true)).toBe(true);
+    expect(target.element.classList.contains("is-dropping")).toBe(true);
+    host.addEventListener("drop", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      target.drop(event.dataTransfer.files);
+    }, { capture: true, once: true });
+
+    input.dispatchEvent(dropOf([new File(["saved"], "saved.txt")]));
+
+    expect(target.element.classList.contains("is-dropping")).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Keep my draft");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 5]);
+    await vi.waitFor(() => expect(controller.attachments()).toHaveLength(1));
+    expect(uploads).toHaveLength(1);
+  });
+
+  it.each(["paused", "read-only", "disabled"])("reports a file drop refused by a %s composer", async (mode) => {
+    const onError = vi.fn();
+    const { host, controller, uploads } = mount({ onError, accepting: () => mode !== "paused" });
+    const input = host.querySelector("#ti");
+    input.readOnly = mode === "read-only";
+    input.disabled = mode === "disabled";
+    const target = fileDropTargetWithin(host);
+    const event = dropOf([new File(["file"], "file.txt")]);
+
+    expect(target.setHighlight(true)).toBe(false);
+    input.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(onError.mock.lastCall[0]).toMatch(/attach/i);
+    expect(document.activeElement).not.toBe(input);
+    expect(controller.isEmpty()).toBe(true);
+    await settle();
+    expect(uploads).toHaveLength(0);
+  });
+
+  it("leaves a non-file drag and drop over the composer to the browser", () => {
+    const { host, controller } = mount();
+    const transfer = { types: ["text/plain"] };
+    for (const kind of ["dragenter", "dragover", "drop"]) {
+      const event = dragOf(kind, transfer);
+      host.querySelector("#ti").dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      expect(host.querySelector(".composer").classList.contains("is-dropping")).toBe(false);
+    }
+    expect(controller.isEmpty()).toBe(true);
   });
 
   it("refuses a file past the limit before spending time reading it", async () => {

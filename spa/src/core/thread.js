@@ -3204,6 +3204,7 @@ export function wireThreadComposer(root, {
   let canInterrupt = send.dataset.action === "stop-agent";
   let submitting = false;
   let blocked = false;
+  let blockingNote = "";
   let tray = null;
   let voice = null;
   const hasText = () => input.value.trim() !== "";
@@ -3348,7 +3349,10 @@ export function wireThreadComposer(root, {
   const setBlocked = (wanted, message = "") => {
     blocked = !!wanted;
     paintAction();
-    if (!submitting) say(blocked ? message : "");
+    if (submitting) return;
+    const next = blocked ? message : "";
+    if (next !== blockingNote && (blocked || hint?.textContent === blockingNote)) say(next);
+    blockingNote = next;
   };
 
   return {
@@ -3382,6 +3386,7 @@ export function wireThreadComposer(root, {
     },
     dispose: () => {
       unsubscribeContext?.();
+      tray?.dispose();
       voice?.dispose();
       expansion.dispose();
     },

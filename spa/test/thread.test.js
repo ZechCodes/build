@@ -1133,6 +1133,19 @@ describe("sending a message that carries files", () => {
     expect(host.querySelector("#ts").dataset.action).toBe("send");
   });
 
+  it("keeps an attachment refusal visible when the composer syncs", async () => {
+    const { host, control } = mountWithTray({
+      upload: async () => { throw new Error("This machine disconnected"); },
+    });
+    const hint = host.querySelector("#th");
+    drop(host, [new File(["a"], "shot.png", { type: "image/png" })]);
+    await vi.waitFor(() => expect(hint.textContent).toBe("shot.png: This machine disconnected"));
+
+    control.setBlocked(false, "Applying model…");
+
+    expect(hint.textContent).toBe("shot.png: This machine disconnected");
+  });
+
   it("names the uploaded files on the send and empties the tray after", async () => {
     const { host, sent } = mountWithTray();
     drop(host, [new File(["a"], "shot.png", { type: "image/png" })]);

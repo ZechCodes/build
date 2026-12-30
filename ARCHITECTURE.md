@@ -7386,7 +7386,8 @@ absolute path selects that executable. Set `binary = "auto"` to opt in to
 discovery at startup. Build checks absolute `PATH` entries and their npm
 installations, the native OpenCode user install, `~/.local/bin`, and mise's
 `opencode/latest` installation. It resolves files directly and skips wrapper
-scripts and version-manager shims. An explicit path is authoritative.
+scripts and version-manager shims, including hard links to known managers in
+the candidate's directory or on `PATH`. An explicit path is authoritative.
 Startup checks the first native candidate's stable version before advertising the device
 capability. The version probe is bounded and its output stays private. Build
 uses the same resolved path directly for the version probe, catalog and

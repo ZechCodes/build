@@ -348,22 +348,29 @@ pub(super) fn inline_configured() -> bool {
 }
 
 pub(super) fn resolve_native(binary: &Path) -> Result<PathBuf, Error> {
+    resolve_native_on_path(binary, &installation::search_path())
+}
+
+fn resolve_native_on_path(candidate: &Path, path: &OsStr) -> Result<PathBuf, Error> {
     // A hard-linked shim can keep the name of the managed executable.
     let in_shims = |path: &Path| path.parent().is_some_and(|dir| dir.ends_with("shims"));
-    if !binary.is_absolute() || in_shims(binary) {
+    if !candidate.is_absolute() || in_shims(candidate) {
         return Err(Error::Unavailable);
     }
-    let binary = binary.canonicalize().map_err(|_| Error::Unavailable)?;
+    let binary = candidate.canonicalize().map_err(|_| Error::Unavailable)?;
     // A manager shim may be a symlink to the manager's own native binary.
     if in_shims(&binary)
-        || matches!(
-            binary.file_name().and_then(OsStr::to_str),
-            Some("mise" | "rtx" | "asdf" | "node" | "bun" | "npm" | "npx")
-        )
+        || binary
+            .file_name()
+            .and_then(OsStr::to_str)
+            .is_some_and(|name| installation::MANAGER_PROGRAMS.contains(&name))
     {
         return Err(Error::Unavailable);
     }
     native_executable(&binary)?;
+    if installation::aliases_manager(candidate, &binary, path).map_err(|_| Error::Unavailable)? {
+        return Err(Error::Unavailable);
+    }
     Ok(binary)
 }
 

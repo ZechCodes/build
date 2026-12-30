@@ -1,18 +1,42 @@
 //! Locate existing native binaries using files alone. Package and version
 //! managers may install or update as a side effect of invoking their shims.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const NPM_EXECUTABLE: &str = "@opencode/cli/bin/opencode.exe";
+pub(super) const MANAGER_PROGRAMS: [&str; 7] = ["mise", "rtx", "asdf", "node", "bun", "npm", "npx"];
+
+pub(super) fn search_path() -> OsString {
+    std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into())
+}
 
 pub(super) fn discover(home: &Path) -> Option<PathBuf> {
     find_native(
         home,
-        &std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+        &search_path(),
         std::env::var_os("MISE_DATA_DIR").as_deref().map(Path::new),
         std::env::var_os("XDG_DATA_HOME").as_deref().map(Path::new),
     )
+}
+
+pub(super) fn aliases_manager(candidate: &Path, resolved: &Path, path: &OsStr) -> io::Result<bool> {
+    let native = fs::metadata(resolved)?;
+    let mut directories = candidate
+        .parent()
+        .into_iter()
+        .chain(resolved.parent())
+        .map(Path::to_owned)
+        .chain(std::env::split_paths(path).filter(|dir| dir.is_absolute()));
+    Ok(directories.any(|dir| {
+        MANAGER_PROGRAMS
+            .iter()
+            .filter_map(|name| fs::metadata(dir.join(name)).ok())
+            .any(|manager| (manager.dev(), manager.ino()) == (native.dev(), native.ino()))
+    }))
 }
 
 fn find_native(
@@ -24,23 +48,28 @@ fn find_native(
     std::env::split_paths(path)
         .filter(|directory| directory.is_absolute())
         .chain([home.join(".opencode/bin"), home.join(".local/bin")])
-        .find_map(|directory| in_bin_directory(&directory))
-        .or_else(|| in_mise(home, mise_data, xdg_data))
+        .find_map(|directory| in_bin_directory(&directory, path))
+        .or_else(|| in_mise(home, mise_data, xdg_data, path))
 }
 
-fn in_bin_directory(bin: &Path) -> Option<PathBuf> {
-    candidate(&bin.join("opencode")).or_else(|| {
+fn in_bin_directory(bin: &Path, path: &OsStr) -> Option<PathBuf> {
+    candidate(&bin.join("opencode"), path).or_else(|| {
         let parent = bin.parent()?;
         let modules = match bin.file_name()?.to_str()? {
             ".bin" if parent.ends_with("node_modules") => parent.to_owned(),
             "bin" => parent.join("lib/node_modules"),
             _ => return None,
         };
-        candidate(&modules.join(NPM_EXECUTABLE))
+        candidate(&modules.join(NPM_EXECUTABLE), path)
     })
 }
 
-fn in_mise(home: &Path, mise_data: Option<&Path>, xdg_data: Option<&Path>) -> Option<PathBuf> {
+fn in_mise(
+    home: &Path,
+    mise_data: Option<&Path>,
+    xdg_data: Option<&Path>,
+    path: &OsStr,
+) -> Option<PathBuf> {
     let data = mise_data.filter(|path| path.is_absolute()).map_or_else(
         || {
             xdg_data
@@ -56,11 +85,11 @@ fn in_mise(home: &Path, mise_data: Option<&Path>, xdg_data: Option<&Path>) -> Op
         latest.join("node_modules").join(NPM_EXECUTABLE),
     ]
     .iter()
-    .find_map(|path| candidate(path))
+    .find_map(|executable| candidate(executable, path))
 }
 
-fn candidate(path: &Path) -> Option<PathBuf> {
-    let binary = super::resolve_native(path).ok()?;
+fn candidate(binary: &Path, path: &OsStr) -> Option<PathBuf> {
+    let binary = super::resolve_native_on_path(binary, path).ok()?;
     let name = binary.file_name()?.to_str()?;
     let native_name = matches!(name, "opencode" | "opencode.exe")
         || name.strip_prefix("opencode-").is_some_and(|suffix| {
@@ -115,6 +144,26 @@ mod tests {
         let native = executable(home.join("native/opencode-2.6.7"), b"\x7fELF");
         std::fs::create_dir(home.join("selected")).unwrap();
         symlink(&native, home.join("selected/opencode")).unwrap();
+        assert_eq!(find_native(home, &path, None, None), Some(native));
+    }
+
+    #[test]
+    fn a_manager_hard_link_is_skipped_before_a_later_native_install() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let manager = executable(home.join("managers/mise"), b"\x7fELF");
+        let bin = home.join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::hard_link(&manager, bin.join("mise")).unwrap();
+        std::fs::hard_link(&manager, bin.join("opencode")).unwrap();
+        assert!(
+            super::super::resolve_native_on_path(&bin.join("opencode"), OsStr::new("")).is_err()
+        );
+        assert_eq!(find_native(home, OsStr::new(""), None, None), None);
+
+        std::fs::remove_file(bin.join("mise")).unwrap();
+        let native = executable(home.join("native/opencode"), b"\x7fELF");
+        let path = std::env::join_paths([bin, home.join("native"), home.join("managers")]).unwrap();
         assert_eq!(find_native(home, &path, None, None), Some(native));
     }
 

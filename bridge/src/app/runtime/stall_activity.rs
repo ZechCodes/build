@@ -220,20 +220,45 @@ impl AgentWrite<'_> {
         agent_id: &str,
         at_ms: i64,
     ) {
+        self.save_agent_stall_activity_ms(owner, agent_id, at_ms, false);
+    }
+
+    /// Returns false only if the writer is occupied and the observation can be retried.
+    pub(super) fn try_record_agent_stall_activity_ms(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        at_ms: i64,
+    ) -> bool {
+        self.save_agent_stall_activity_ms(owner, agent_id, at_ms, true)
+    }
+
+    fn save_agent_stall_activity_ms(
+        &mut self,
+        owner: &str,
+        agent_id: &str,
+        at_ms: i64,
+        skip_busy_writer: bool,
+    ) -> bool {
         let Some((agent, _)) = self.agent_and_store_for_update(owner, agent_id) else {
-            return;
+            return true;
         };
         if agent.last_turn_activity_ms >= Some(at_ms) {
-            return;
+            return true;
         }
-        let saved =
-            self.with_store(|store| store.save_agent_stall_activity(owner, agent_id, at_ms));
-        if let Some(Err(error)) = saved {
-            eprintln!("record agent activity {owner}/{agent_id}: {error}");
-            return;
+        let saved = self.with_store(|store| {
+            store.save_agent_stall_activity(owner, agent_id, at_ms, skip_busy_writer)
+        });
+        match saved {
+            Some(Ok(false)) => return false,
+            Some(Err(error)) => {
+                eprintln!("record agent activity {owner}/{agent_id}: {error}");
+                return true;
+            }
+            Some(Ok(true)) | None => {}
         }
         let Some((agent, _)) = self.agent_and_store_for_update(owner, agent_id) else {
-            return;
+            return true;
         };
         agent.last_turn_activity_ms = Some(at_ms);
         if saved.is_some() {
@@ -241,6 +266,7 @@ impl AgentWrite<'_> {
                 .apply_agent_stall_activity(owner, agent_id, at_ms);
         }
         self.nudge_stall_sweep();
+        true
     }
 }
 

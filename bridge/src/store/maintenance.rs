@@ -140,7 +140,7 @@ impl Store {
     pub fn spawn_storage_maintenance(&self) -> StorageMaintenanceHandle {
         let writer = self.writer();
         let writer_lifetime = writer.connection.clone();
-        let database = self.checkpoint_database.to_path_buf();
+        let database = writer.checkpoint_database.to_path_buf();
         let (stop, stopped) = watch::channel(());
         let task = tokio::spawn(async move {
             tokio::join!(

@@ -412,7 +412,6 @@ pub(crate) const DB_FILE: &str = "build.db";
 pub struct Store {
     dir: Arc<PathBuf>,
     writer: StoreWriter,
-    checkpoint_database: Arc<PathBuf>,
     journal_incarnation: Arc<str>,
     read_pool: ReadPool,
     attention_map_epoch: Arc<std::sync::atomic::AtomicU64>,
@@ -662,7 +661,7 @@ impl Store {
         // The daemon backfills the WAL on its own connection. Keep the
         // startup VACUUM checkpoint above and SQLite's final close behavior.
         conn.pragma_update(None, "wal_autocheckpoint", 0)?;
-        let mut writer = StoreWriter::new(conn);
+        let mut writer = StoreWriter::new(conn, checkpoint_database);
         writer.alerts.projects.initialize(&writer.connection())?;
         tracker::migrate_terminal_status(&writer)?;
         tracker_asks::migrate(&writer)?;
@@ -679,7 +678,6 @@ impl Store {
         Ok(Store {
             dir: Arc::new(dir),
             read_pool,
-            checkpoint_database: Arc::new(checkpoint_database),
             attention_map_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             #[cfg(test)]
             fail_next_write: writer.fail_next_write.clone(),

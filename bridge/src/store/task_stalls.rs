@@ -34,13 +34,15 @@ pub(crate) struct TaskStallChange {
 impl Store {
     /// An activity-only observation changes one private field on the agent.
     /// Device and owner projections do not expose the stall clock.
+    /// With skip_busy_writer, false leaves the clock to the next attempt.
     pub(crate) fn save_agent_stall_activity(
         &self,
         owner: &str,
         agent_id: &str,
         at_ms: i64,
-    ) -> Result<(), StoreError> {
-        self.in_transaction(|tx| {
+        skip_busy_writer: bool,
+    ) -> Result<bool, StoreError> {
+        let save = |tx: &Transaction<'_>| {
             let written = tx.execute(
                 "UPDATE agents SET record=json_set(record, '$.last_turn_activity_ms', ?3)
                  WHERE owner_id=?1 AND id=?2",
@@ -50,7 +52,20 @@ impl Store {
                 return Err(rusqlite::Error::QueryReturnedNoRows.into());
             }
             Ok(())
-        })
+        };
+        if skip_busy_writer {
+            self.writer
+                .try_transaction(save)
+                .map(|saved| saved.is_some())
+        } else {
+            self.in_transaction(save).map(|()| true)
+        }
+    }
+
+    /// Called without AppState or an owner reservation. Release the writer
+    /// before validating the observation for another attempt.
+    pub(crate) fn wait_for_stall_activity_writer(&self) {
+        drop(self.connection());
     }
 
     pub(crate) fn task_stall_facts(

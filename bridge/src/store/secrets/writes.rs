@@ -5,7 +5,8 @@ use crate::secrets::{
     MAX_STAGED_PER_CREATOR,
 };
 use crate::store::StoreWriter;
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, Transaction};
+use std::time::Instant;
 
 impl StoreWriter {
     /// Admission hint before encrypted file I/O. The final insert rechecks all
@@ -114,6 +115,7 @@ impl StoreWriter {
     }
 
     /// FULL commit also flushes earlier lifecycle tombstones before unlink.
+    #[track_caller]
     pub fn secret_clock_observe(&self, now: i64) -> Result<bool> {
         if now < 0 {
             return Err(SecretError::Invalid);
@@ -123,6 +125,38 @@ impl StoreWriter {
             observe_in(tx, now)?;
             Ok(valid)
         })
+    }
+
+    pub(crate) fn advance_sweep_clock(&self, now: i64) -> Result<i64> {
+        let connection = self.connection();
+        // Append on the ordinary writer. A separate checkpoint confirms the
+        // commit before sweep uses the clock for cleanup.
+        connection.execute(
+            "INSERT INTO secret_clock(singleton,high_water,revision) VALUES (1,?1,1)
+             ON CONFLICT(singleton) DO UPDATE
+             SET high_water=excluded.high_water,revision=revision+1
+             WHERE high_water<excluded.high_water",
+            [now],
+        )?;
+        records::highwater(&connection)
+    }
+
+    pub(crate) fn confirm_sweep_durability(&self, allow_fallback: bool) -> Result<bool> {
+        let Some(cause) = crate::store::wal_checkpoint::sync_committed(&self.checkpoint_database)?
+        else {
+            return Ok(true);
+        };
+        if !allow_fallback {
+            return Ok(false);
+        }
+        let started = Instant::now();
+        let result = self.secrets_flush();
+        crate::logline::say(format_args!(
+            "store_timing operation=secrets.sweep.clock_fallback cause={cause} fallback_ms={:.1} result={}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            if result.is_ok() { "committed" } else { "failed" },
+        ));
+        result.map(|()| true)
     }
 
     /// Retire project grants before committing removal of its external config.
@@ -159,8 +193,9 @@ impl StoreWriter {
         Ok(())
     }
 
+    #[track_caller]
     pub fn secrets_flush(&self) -> Result<()> {
-        durable(self, |tx| observe_in(tx, 0))
+        durable(self, |_| Ok(()))
     }
 }
 
@@ -206,16 +241,14 @@ pub(super) fn observe_in(tx: &Transaction<'_>, now: i64) -> Result<()> {
     Ok(())
 }
 
+#[track_caller]
 pub(super) fn durable<T>(
     writer: &StoreWriter,
     work: impl FnOnce(&Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
-    writer.with_full_durability(|connection| {
-        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        observe_in(&tx, 0)?;
-        let result = work(&tx)?;
-        tx.commit()?;
-        Ok(result)
+    writer.full_transaction(|tx| {
+        observe_in(tx, 0)?;
+        work(tx)
     })
 }
 

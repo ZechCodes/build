@@ -255,6 +255,86 @@ fn activity_admission_is_timed_and_named() {
 }
 
 #[test]
+fn activity_surfaces_leaves_app_state_available_while_the_writer_is_occupied() {
+    let fixture = fixture_with_background_work();
+    let before = fixture.durable_agent().last_turn_activity_ms;
+    let (current, app_available) =
+        with_surface_write_waiting(&fixture, || fixture.state.try_lock().is_ok());
+    assert!(current, "the surface session is still current");
+    assert!(
+        app_available,
+        "an unrelated AppState request could not enter"
+    );
+    let saved = fixture.durable_agent().last_turn_activity_ms;
+    let app = fixture.state.lock().unwrap();
+    let live = app.runs[OWNER].agents.by_id(&fixture.agent).unwrap();
+    assert!(saved > before);
+    assert_eq!(live.last_turn_activity_ms, saved);
+}
+
+#[test]
+fn activity_surfaces_drops_a_stale_stamp_after_waiting_for_the_writer() {
+    let fixture = fixture_with_background_work();
+    let before = fixture.durable_agent().last_turn_activity_ms;
+    // Without published ownership, the pump enters through exclusive Device.
+    fixture.state.lock().unwrap().read_context.store(None);
+    let (current, removed) = with_surface_write_waiting(&fixture, || {
+        fixture
+            .state
+            .try_lock()
+            .ok()
+            .and_then(|mut app| app.session_registry.test_remove_tab(&fixture.key))
+            .is_some()
+    });
+    assert!(
+        removed,
+        "the tab can be removed while the writer is occupied"
+    );
+    assert!(!current, "the deferred observation outlived its tab");
+    assert_eq!(fixture.durable_agent().last_turn_activity_ms, before);
+    let app = fixture.state.lock().unwrap();
+    let live = app.runs[OWNER].agents.by_id(&fixture.agent).unwrap();
+    assert_eq!(live.last_turn_activity_ms, before);
+}
+
+fn fixture_with_background_work() -> Fixture {
+    use crate::harness::stream_fixtures::recorded_workflow_surfaces;
+
+    Fixture::with_session(
+        DictatedSession::reporting(AgentStatus::Waiting)
+            .showing_surfaces(recorded_workflow_surfaces()),
+    )
+}
+
+fn with_surface_write_waiting<T>(
+    fixture: &Fixture,
+    while_waiting: impl FnOnce() -> T,
+) -> (bool, T) {
+    use crate::app::scopes::state_guard_held;
+    use crate::app::transactions::save_probe;
+    use std::sync::mpsc;
+
+    let store = fixture.state.store().unwrap();
+    std::thread::scope(|scope| {
+        let occupied = store.writer_for_test();
+        let (saving, at_writer) = mpsc::channel();
+        let surfaces = scope.spawn(move || {
+            save_probe::on_next_save(move || saving.send(state_guard_held()).unwrap());
+            fixture.pump.surfaces_moved()
+        });
+        let reached = at_writer.recv_timeout(Duration::from_secs(10));
+        let overlap = while_waiting();
+        drop(occupied);
+        let current = surfaces.join().unwrap();
+        assert!(
+            !reached.expect("the surface update waited on the writer"),
+            "agent.activity_surfaces held AppState while waiting for SQLite"
+        );
+        (current, overlap)
+    })
+}
+
+#[test]
 fn activity_replacement_refuses_the_old_session_before_persisting() {
     let fixture = Fixture::new();
     let before = {

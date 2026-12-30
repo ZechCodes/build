@@ -3,7 +3,7 @@
 use super::{timing, StoreError};
 use rusqlite::{Connection, OpenFlags};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
@@ -40,6 +40,7 @@ struct WalFrames {
 }
 
 impl WalFrames {
+    #[track_caller]
     fn checkpoint(connection: &Connection, mode: Mode) -> rusqlite::Result<Self> {
         let (sql, phase) = mode.query();
         let started = Instant::now();
@@ -61,6 +62,32 @@ impl WalFrames {
     fn blocked(&self) -> bool {
         self.busy || self.pending() > 0
     }
+}
+
+fn open_connection(database: &Path) -> rusqlite::Result<Connection> {
+    // Do not create a database during shutdown or after an external move.
+    let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    connection.busy_timeout(Duration::ZERO)?;
+    connection.pragma_update(None, "synchronous", "NORMAL")?;
+    Ok(connection)
+}
+
+/// Confirm durability through a commit completed before this call. PASSIVE
+/// runs SQLite's WAL sync without acquiring the SQLite writer lock. A partial
+/// backfill may have skipped the sync altogether, so it cannot confirm it.
+#[track_caller]
+pub(super) fn sync_committed(database: &Path) -> rusqlite::Result<Option<&'static str>> {
+    let connection = open_connection(database)?;
+    let frames = WalFrames::checkpoint(&connection, Mode::Passive)?;
+    Ok(if frames.busy {
+        Some("checkpoint_busy")
+    } else if frames.logged < 0 {
+        Some("wal_unavailable")
+    } else if frames.logged != frames.backfilled {
+        Some("incomplete_backfill")
+    } else {
+        None
+    })
 }
 
 enum Checkpoint {
@@ -106,11 +133,7 @@ impl Checkpointer {
     }
 
     fn open(&mut self) -> Result<(), StoreError> {
-        // Never create a database during shutdown or after an external move.
-        let connection =
-            Connection::open_with_flags(&self.database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        connection.busy_timeout(Duration::ZERO)?;
-        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        let connection = open_connection(&self.database)?;
         let page_bytes: u32 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
         self.frame_bytes = u64::from(page_bytes) + WAL_FRAME_HEADER_BYTES;
         self.connection = Some(connection);

@@ -11,13 +11,17 @@ use super::{
 };
 use crate::api::v1::secrets::{ManagementRevokeParams, ManagementRevokeReceipt};
 use crate::store::{
-    secrets::{change::SecretChange, Payer},
+    secrets::{change::SecretChange, BlobStatus, Payer},
     StoreWriter,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+const SWEEP_SYNC_RETRY: Duration = Duration::from_millis(100);
+const SWEEP_SYNC_RETRY_LIMIT: Duration = Duration::from_secs(1);
 
 struct Inner {
     device_id: String,
@@ -474,26 +478,57 @@ impl SecretService {
     }
 
     pub fn sweep(&self) -> Result<SweepReport> {
+        let mut retry_until = None;
+        loop {
+            let allow_fallback = retry_until.is_some_and(|deadline| Instant::now() >= deadline);
+            if let Some(report) = self.sweep_attempt(allow_fallback)? {
+                return Ok(report);
+            }
+            // The store and vault locks have both been released. Short-lived
+            // read snapshots can finish before we fall back to a FULL commit.
+            let deadline =
+                *retry_until.get_or_insert_with(|| Instant::now() + SWEEP_SYNC_RETRY_LIMIT);
+            std::thread::sleep(
+                SWEEP_SYNC_RETRY.min(deadline.saturating_duration_since(Instant::now())),
+            );
+        }
+    }
+
+    fn sweep_attempt(&self, allow_fallback: bool) -> Result<Option<SweepReport>> {
         let mut state = self.state();
-        let observation = state.observe(&self.inner.writer)?;
+        let vault = self.vault().ok();
+        // Capture existing tombstones before the barrier. Some lifecycle
+        // changes are committed at NORMAL, and no ciphertext can be unlinked
+        // until its denial is durable. New retirements below commit at FULL.
+        let statuses = match vault {
+            Some(_) => self.inner.writer.selected_blob_statuses()?,
+            None => Vec::new(),
+        };
+        let has_retired = statuses.iter().any(|status| status.revoked_at.is_some());
+        let Some(observation) =
+            state.observe_for_sweep(&self.inner.writer, has_retired, allow_fallback)?
+        else {
+            return Ok(None);
+        };
         self.flush_unauthenticated_failures(observation.effective_now, true);
         self.inner
             .writer
             .secrets_audit_maintain(observation.effective_now)?;
-        let Ok(vault) = self.vault() else {
-            return Ok(SweepReport::default());
+        let Some(vault) = vault else {
+            return Ok(Some(SweepReport::default()));
         };
-        let retired = self.sweep_retirement(&mut state, &observation)?;
-        self.sweep_files(vault, retired, &mut state)
+        let retired = self.sweep_retirement(statuses, &mut state, &observation)?;
+        self.sweep_files(vault, retired, &mut state).map(Some)
     }
 
     fn sweep_retirement(
         &self,
+        statuses: Vec<BlobStatus>,
         state: &mut ClockState,
         observation: &Observation,
     ) -> Result<Vec<String>> {
         let mut retired = Vec::new();
-        for status in self.inner.writer.selected_blob_statuses()? {
+        for status in statuses {
             if status.revoked_at.is_some() {
                 retired.push(status.id);
                 continue;

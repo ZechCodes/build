@@ -278,6 +278,189 @@ async fn periodic_sweep_needs_no_app_lock_or_client() {
 }
 
 #[test]
+fn idle_sweep_with_unchanged_clock_does_not_append_wal_frames() {
+    let (dir, _store, clock, service) = fixture();
+    let connection =
+        rusqlite::Connection::open(dir.path().join("tasks").join(crate::store::DB_FILE)).unwrap();
+    let frames = |mode: &str| {
+        connection
+            .query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(frames("TRUNCATE"), (0, 0));
+
+    let report = service.sweep().unwrap();
+
+    assert_eq!((report.deleted, report.failed), (0, 0));
+    assert_eq!(frames("NOOP"), (0, 0), "the idle sweep appended WAL frames");
+
+    clock.wall.store(990, Ordering::SeqCst);
+    service.sweep().unwrap();
+    assert_eq!(frames("NOOP"), (0, 0), "rollback appended WAL frames");
+}
+
+fn record_sweep_clock_write_modes(store: &Store) {
+    store
+        .writer_for_test()
+        .execute_batch(
+            "CREATE TABLE sweep_clock_write_modes(mode INTEGER NOT NULL);
+         CREATE TRIGGER sweep_clock_write_mode AFTER UPDATE OF high_water ON secret_clock
+         BEGIN
+             INSERT INTO sweep_clock_write_modes SELECT synchronous FROM pragma_synchronous;
+         END;
+         PRAGMA wal_checkpoint(TRUNCATE);",
+        )
+        .unwrap();
+}
+
+fn sweep_clock_write_modes(store: &Store) -> Vec<i64> {
+    let writer = store.writer_for_test();
+    let mut statement = writer
+        .prepare("SELECT mode FROM sweep_clock_write_modes ORDER BY rowid")
+        .unwrap();
+    statement
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+#[test]
+fn idle_sweep_checkpoints_clock_advance_for_future_secrets() {
+    let (dir, store, clock, service) = fixture();
+    record_sweep_clock_write_modes(&store);
+    clock.wall.store(1040, Ordering::SeqCst);
+    service.sweep().unwrap();
+    assert_eq!(
+        sweep_clock_write_modes(&store),
+        [1],
+        "clock append must be NORMAL"
+    );
+    let frames = store
+        .writer_for_test()
+        .query_row("PRAGMA wal_checkpoint(NOOP)", [], |row| {
+            Ok((row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
+        })
+        .unwrap();
+    assert!(frames.0 > 0);
+    assert_eq!(frames.0, frames.1, "the clock WAL frame was not backfilled");
+
+    drop(service);
+    drop(store);
+    clock.wall.store(1030, Ordering::SeqCst);
+    let store = Store::new(dir.path().join("tasks")).unwrap();
+    let service =
+        SecretService::open_with_clock(dir.path(), "synthetic-device", store.writer(), clock)
+            .unwrap();
+    assert!(matches!(
+        service.stage(
+            context(Some(100)),
+            SecretValue::new(b"synthetic-value-only".to_vec()).unwrap(),
+            uuid::Uuid::new_v4().to_string(),
+            "a".repeat(64),
+        ),
+        Err(SecretError::ClockRollback),
+    ));
+}
+
+#[test]
+fn pinned_snapshot_leaves_writer_available_until_bounded_clock_fallback() {
+    let (dir, store, clock, service) = fixture();
+    record_sweep_clock_write_modes(&store);
+    let mut reader =
+        rusqlite::Connection::open(dir.path().join("tasks").join(crate::store::DB_FILE)).unwrap();
+    let snapshot = reader.transaction().unwrap();
+    let read_floor = || {
+        snapshot
+            .query_row("SELECT high_water FROM secret_clock", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(read_floor(), 1000);
+    clock.wall.store(1040, Ordering::SeqCst);
+    for index in 0..3 {
+        assert!(service.sweep_attempt(false).unwrap().is_none());
+        store
+            .writer_for_test()
+            .execute(
+                "INSERT INTO meta(key,value) VALUES (?1,'synthetic')",
+                [format!("sweep-writer-probe-{index}")],
+            )
+            .unwrap();
+        assert_eq!(read_floor(), 1000);
+    }
+    assert_eq!(sweep_clock_write_modes(&store), [1]);
+
+    let (done, completion) = std::sync::mpsc::channel();
+    let sweep = std::thread::spawn(move || {
+        let starting = Instant::now();
+        let report = service.sweep();
+        done.send((report, starting.elapsed())).unwrap();
+    });
+    let (report, elapsed) = completion.recv_timeout(Duration::from_secs(10)).unwrap();
+    sweep.join().unwrap();
+    assert!(report.is_ok());
+    assert!(elapsed >= SWEEP_SYNC_RETRY_LIMIT);
+    assert_eq!(read_floor(), 1000, "the original snapshot stayed pinned");
+    assert_eq!(
+        sweep_clock_write_modes(&store),
+        [1, 2],
+        "one FULL fallback must sync the clock"
+    );
+    assert_eq!(store.writer().secret_clock_highwater().unwrap(), 1040);
+}
+
+#[test]
+fn sweep_waits_for_existing_tombstone_durability_before_unlink() {
+    let (dir, store, _clock, service) = fixture();
+    let record = stage(&service, None);
+    let path = dir.path().join("secrets").join(&record.context.id);
+    store
+        .writer_for_test()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+        .unwrap();
+    let mut reader =
+        rusqlite::Connection::open(dir.path().join("tasks").join(crate::store::DB_FILE)).unwrap();
+    let snapshot = reader.transaction().unwrap();
+    let retired_at: Option<i64> = snapshot
+        .query_row(
+            "SELECT revoked_at FROM secret_records WHERE id=?1",
+            [&record.context.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(retired_at, None);
+    // Emulate a lifecycle tombstone committed by the ordinary writer.
+    let writer = store.writer_for_test();
+    assert_eq!(
+        writer
+            .pragma_query_value(None, "synchronous", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    writer.execute(
+        "UPDATE secret_records SET revoked_at=1000,revocation_reason='revoked',revision=revision+1
+         WHERE id=?1",
+        [&record.context.id],
+    ).unwrap();
+    drop(writer);
+
+    assert!(service.sweep_attempt(false).unwrap().is_none());
+    assert!(path.exists());
+
+    drop(snapshot);
+    let report = service
+        .sweep_attempt(false)
+        .unwrap()
+        .expect("checkpoint can now finish");
+    assert_eq!(report.deleted, 1);
+    assert!(!path.exists());
+}
+
+#[test]
 fn monotonic_expiry_is_durable_across_restart_with_frozen_utc() {
     let (dir, store, clock, service) = fixture();
     let record = stage(&service, Some(10));

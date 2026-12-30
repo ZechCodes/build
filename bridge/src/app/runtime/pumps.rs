@@ -872,28 +872,50 @@ impl ActivityPump {
             return false;
         };
         let timer = self.frame_clock.frame("agent.activity_surfaces");
-        let mut state = state.lock_agent(&timer, &self.instance.entity_id, &self.instance.agent_id);
-        if !still_pumping_instance(&state, &self.key, &session, &self.instance) {
+        let owner = &self.instance.entity_id;
+        let agent = &self.instance.agent_id;
+        let mut app = state.lock_agent(&timer, owner, agent);
+        if !still_pumping_instance(&app, &self.key, &session, &self.instance) {
             return false;
         }
-        self.observe_background_work(
-            &mut state,
-            super::stall_activity::session_has_background_work(session.as_ref()),
-        );
-        state.note_entity_changed(&self.instance.entity_id);
-        true
+        let running = super::stall_activity::session_has_background_work(session.as_ref());
+        let observed_at = if self.background_work_changed(running) {
+            crate::session_summary::message_millis(&crate::store::now_rfc3339())
+        } else {
+            None
+        };
+
+        loop {
+            let stamp = observed_at.filter(|_| {
+                app.session_registry.owns_execution(&self.instance)
+                    && !app.session_registry.stall_nudge_only(owner, agent, None)
+            });
+            let mut write = AgentWrite::reserved_with_device_io(&state, &timer, app);
+            if stamp
+                .is_none_or(|at_ms| write.try_record_agent_stall_activity_ms(owner, agent, at_ms))
+            {
+                write.note_entity_changed(owner);
+                return true;
+            }
+            // A queued Device request can block later scopes behind even a
+            // narrow grant. Leave admission entirely before waiting to retry.
+            drop(write);
+            #[cfg(test)]
+            crate::app::transactions::save_probe::at_save_boundary();
+            state
+                .store()
+                .expect("a busy writer has a store")
+                .wait_for_stall_activity_writer();
+
+            app = state.lock_agent(&timer, owner, agent);
+            if !still_pumping_instance(&app, &self.key, &session, &self.instance) {
+                return false;
+            }
+        }
     }
 
-    fn observe_background_work(&self, state: &mut AppState, running: bool) {
-        if self.background_work.swap(running, Ordering::Relaxed) != running
-            && state.session_registry.owns_execution(&self.instance)
-        {
-            state.record_agent_stall_activity_at(
-                &self.instance.entity_id,
-                &self.instance.agent_id,
-                &crate::store::now_rfc3339(),
-            );
-        }
+    fn background_work_changed(&self, running: bool) -> bool {
+        self.background_work.swap(running, Ordering::Relaxed) != running
     }
 
     fn consume_report(
@@ -1048,7 +1070,13 @@ impl ActivityPump {
         {
             s.record_agent_status_snapshot(&instance.entity_id, &instance.agent_id, snapshot);
         }
-        self.observe_background_work(&mut s, false);
+        if self.background_work_changed(false) && s.session_registry.owns_execution(instance) {
+            s.record_agent_stall_activity_at(
+                &instance.entity_id,
+                &instance.agent_id,
+                &crate::store::now_rfc3339(),
+            );
+        }
         let wake = finish_output_end(&mut s, &self.key, instance, observed_session_loss(&state));
         drop(s);
         drop(timer);

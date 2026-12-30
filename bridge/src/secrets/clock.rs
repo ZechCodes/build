@@ -143,6 +143,7 @@ pub(crate) struct ClockSnapshot {
 
 pub(crate) struct ClockState {
     read_source: Arc<ClockReadSource>,
+    sweep_sync_pending: bool,
 }
 
 impl ClockState {
@@ -155,6 +156,9 @@ impl ClockState {
                     deadlines: HashMap::new(),
                 }),
             }),
+            // A previous process may have stopped between the normal append
+            // and its sync. Confirm any recovered WAL before startup cleanup.
+            sweep_sync_pending: true,
         }
     }
 
@@ -166,13 +170,15 @@ impl ClockState {
         self.read_source.snapshot()
     }
 
-    /// A FULL-sync metadata write precedes every read and physical deletion.
+    /// Authority operations persist their clock sample at FULL durability.
+    #[track_caller]
     pub fn observe(&mut self, writer: &StoreWriter) -> Result<Observation> {
         let now = self.wall_now();
         if now < 0 {
             return Err(SecretError::Unavailable);
         }
         let rollback = !writer.secret_clock_observe(now)?;
+        self.sweep_sync_pending = false;
         let effective_now = self.advance_highwater(writer.secret_clock_highwater()?);
         Ok(Observation {
             now,
@@ -180,6 +186,37 @@ impl ClockState {
             monotonic: self.read_source.clock.monotonic_seconds(),
             rollback,
         })
+    }
+
+    pub(super) fn observe_for_sweep(
+        &mut self,
+        writer: &StoreWriter,
+        has_retired: bool,
+        allow_fallback: bool,
+    ) -> Result<Option<Observation>> {
+        let now = self.wall_now();
+        if now < 0 {
+            return Err(SecretError::Unavailable);
+        }
+        let mut highwater = writer.secret_clock_highwater()?;
+        if now > highwater {
+            // Preserve the rollback floor even when the vault is empty. A
+            // later stage or attach checks this floor against its own clock.
+            self.sweep_sync_pending = true;
+            highwater = writer.advance_sweep_clock(now)?;
+        }
+        if self.sweep_sync_pending || has_retired {
+            if !writer.confirm_sweep_durability(allow_fallback)? {
+                return Ok(None);
+            }
+            self.sweep_sync_pending = false;
+        }
+        Ok(Some(Observation {
+            now,
+            effective_now: self.advance_highwater(highwater),
+            monotonic: self.read_source.clock.monotonic_seconds(),
+            rollback: now < highwater,
+        }))
     }
 
     pub(super) fn clock(&self) -> Arc<dyn Clock> {

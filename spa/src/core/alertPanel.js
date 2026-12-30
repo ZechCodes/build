@@ -272,20 +272,16 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   // Remember even the quiet arrivals and those the reader saw while expanded.
   // A gap in the cache, an edit or a snooze ending cannot make them new again.
   function newArrival() {
-    const visit = currentVisit();
     // The cold mirror has no support record yet. Once read, even an empty
     // list is a baseline: the first later push arrived during this visit.
-    if (!visit && !keepsAlerts(deviceId)) return;
+    if (!keepsAlerts(deviceId)) return;
+    const visit = currentVisit();
     const seen = visit?.seen ?? new Set();
     if (!visit) visits.set(surface, { key, seen });
     if (!seen.size) openOnce();
-    let arrival = null;
-    for (const alert of alerts) {
-      if (!isOpen(alert) || seen.has(alert.id)) continue;
-      seen.add(alert.id);
-      if (visit && !arrival && state.folded && isActive(alert) && afterAlertList(deviceId, alert)) arrival = alert;
-    }
-    return arrival;
+    const fresh = alerts.filter((alert) => isOpen(alert) && !seen.has(alert.id));
+    for (const { id } of fresh) seen.add(id);
+    if (visit && state.folded) return fresh.find((alert) => isActive(alert) && afterAlertList(deviceId, alert));
   }
 
   function leave() {

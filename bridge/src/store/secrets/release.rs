@@ -118,10 +118,11 @@ impl StoreWriter {
         id: &str,
         clock: &ClockState,
     ) -> Result<Option<ReleaseRecord>> {
-        let connection = self.connection();
-        let observation = clock.inspect(records::highwater(&connection)?);
-        let time = eligibility::ReadTime::observed(clock, observation);
-        ReleaseRecord::authorized(&connection, caller, id, &time)
+        self.with_read(|connection| {
+            let observation = clock.inspect(records::highwater(connection)?);
+            let time = eligibility::ReadTime::observed(clock, observation);
+            ReleaseRecord::authorized(connection, caller, id, &time)
+        })?
     }
 
     /// The writer/IMMEDIATE transaction is the shared linearization boundary

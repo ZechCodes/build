@@ -89,10 +89,10 @@ impl StoreWriter {
         principal: &str,
         id: &str,
     ) -> Result<Option<MutationRecord>, StoreError> {
-        load(&self.connection(), principal, id)
+        self.with_read(|snapshot| load(snapshot, principal, id))?
     }
     pub fn pending_creations(&self) -> Result<Vec<MutationRecord>, StoreError> {
-        pending_creations(&self.connection())
+        self.with_read(|snapshot| pending_creations(snapshot))?
     }
 
     /// Retain the evidence and fence so a later boot cannot retry this effect.

@@ -54,20 +54,20 @@ pub struct TaskCounts {
 
 impl Store {
     pub fn task_query_basis(&self) -> Result<String, StoreError> {
-        ReadTransaction::new(&self.connection()).task_query_basis()
+        self.with_read(|read| read.task_query_basis())?
     }
     pub fn task_counts(
         &self,
         project: &str,
         agents: &[String],
     ) -> Result<Vec<TaskCounts>, StoreError> {
-        ReadTransaction::new(&self.connection()).task_counts(project, agents)
+        self.with_read(|read| read.task_counts(project, agents))?
     }
     pub fn task_snoozed_unread(
         &self,
         project: &str,
     ) -> Result<Vec<(Option<String>, u64)>, StoreError> {
-        ReadTransaction::new(&self.connection()).task_snoozed_unread(project)
+        self.with_read(|read| read.task_snoozed_unread(project))?
     }
 }
 impl ReadTransaction<'_> {

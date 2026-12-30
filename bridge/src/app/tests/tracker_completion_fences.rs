@@ -804,6 +804,27 @@ fn delivered_receipt_reconstructs_completion_authority_without_payload() {
 }
 
 #[test]
+fn completed_turn_settles_the_task_with_all_standard_readers_borrowed() {
+    let mut task = DispatchedTask::new();
+    task.consume_turn();
+    let store = task.app.tracker_store().unwrap().clone();
+    let pool = store.read_pool();
+    let borrowers: Vec<_> = (0..8).map(|_| pool.try_acquire().unwrap()).collect();
+    assert!(pool.try_acquire().is_none());
+
+    let read = store.load_tracker_task(&task.task_id);
+    let registry = store.writer().device_registry_markers();
+    task.app
+        .move_held_task_on_complete(&task.entity_id, &task.agent_id);
+    drop(borrowers);
+
+    let settled = store.load_tracker_task(&task.task_id).unwrap().unwrap();
+    assert_eq!(settled.status, "in_review");
+    assert_eq!(read.unwrap().unwrap().status, "in_progress");
+    registry.unwrap();
+}
+
+#[test]
 fn completion_rechecks_assignment_generation_inside_the_status_write() {
     let mut task = DispatchedTask::new();
     task.consume_turn();

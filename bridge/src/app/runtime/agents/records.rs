@@ -1269,7 +1269,14 @@ impl AgentWrite<'_> {
         if !self.update_agent_status_snapshot(owner, agent_id, snapshot, carried_clock) {
             return false;
         }
-        let refresh_metadata = self.persist_status_attention_before_final_publication(owner);
+        let refresh_metadata = if self.uses_candidate() {
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("finisher.attention");
+            self.note_status_attention_before_final_publication(owner);
+            true
+        } else {
+            self.persist_status_attention_before_final_publication(owner)
+        };
         self.changes.note_entity(owner);
         refresh_metadata
     }
@@ -1312,12 +1319,29 @@ impl AgentWrite<'_> {
         let working = self.entity_agents_working(owner);
         // A repeated working interval can advance attention without a roster save.
         self.assert_owner_record_scope(owner);
-        self.board.attention_mut().observe_status(
+        let changed = self.board.attention_mut().observe_status(
             owner,
             working,
             &snapshot.changed_at,
             snapshot.last_worked_at.as_deref(),
-        )
+        );
+        if changed && self.uses_candidate() {
+            // Install the observation before dropping the lock. A disjoint
+            // writer can still save the whole attention map and must carry
+            // this owner's new clock. The pump publishes after the save.
+            let observed = self
+                .board
+                .attention()
+                .attention(owner)
+                .expect("status observation changed this owner's attention")
+                .clone();
+            if let Some(Err(error)) =
+                self.with_store(|store| store.save_status_attention(owner, &observed))
+            {
+                eprintln!("attention: {error}");
+            }
+        }
+        changed
     }
 
     /// Post one thing the agent reported doing into the conversation it speaks

@@ -33,9 +33,18 @@ fn task_secret_detail_batches_bounded_seeks_and_charges_descriptors_to_page_byte
     // bytes force the eighth row onto the next page.
     let legacy = store.task_timeline_page(&task.id, None, 8).unwrap();
     assert_eq!(legacy.timeline.len(), 8);
+    // The pool returns its last borrowed connection first. Instrument the
+    // reader used by both timeline page requests.
     store
-        .writer_for_test()
-        .trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(trace));
+        .read_pool()
+        .try_acquire()
+        .unwrap()
+        .read(|reader| {
+            reader
+                .connection()
+                .trace_v2(TraceEventCodes::SQLITE_TRACE_PROFILE, Some(trace));
+        })
+        .unwrap();
     let page = store
         .timeline_page(&task.id, None, None, 8, Some("proj-1"))
         .unwrap();

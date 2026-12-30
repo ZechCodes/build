@@ -1,6 +1,7 @@
 //! The webhook inbox draining into real thread posts: the operation ledger
 //! is the downstream dedupe, so a lost reply never becomes a second message.
 use super::*;
+use crate::store::webhook_hooks::NewWebhookHook;
 use crate::store::webhook_inbox::*;
 use crate::webhook_inbox::{TargetCheck, WebhookInbox, WebhookMessageSink, WebhookTargets};
 
@@ -12,8 +13,36 @@ impl WebhookTargets for OpenHooks {
     }
 }
 
+fn register_webhook(state: &AppState, store: &Store, hook_id: &str, run: &str, agent: &str) {
+    store
+        .webhook_hook_reserve(&NewWebhookHook {
+            registration_key: format!("reg-{hook_id}"),
+            device_id: "dev-1".into(),
+            device_epoch: 0,
+            project_id: state.projects.project_id_of(run).unwrap().to_owned(),
+            target: WebhookTarget {
+                entity_id: run.into(),
+                agent_id: agent.into(),
+            },
+            handler_revision: revision(),
+            label: hook_id.into(),
+            reserved_at_ms: 10,
+        })
+        .unwrap();
+    store
+        .webhook_hook_activate(&format!("reg-{hook_id}"), hook_id, 20)
+        .unwrap();
+}
+
+fn revision() -> String {
+    format!("sha256:{}", "00".repeat(32))
+}
+
 fn queued_webhook_message(state: &AppState, run_id: &str, agent_id: &str) -> Store {
     let store = state.require_store().unwrap().clone();
+    if state.resolve_agent(run_id, Some(agent_id)).is_ok() {
+        register_webhook(state, &store, "hook-1", run_id, agent_id);
+    }
     let call = SealedWebhookCall {
         id: WebhookCallId {
             device_id: "dev-1".into(),
@@ -22,7 +51,7 @@ fn queued_webhook_message(state: &AppState, run_id: &str, agent_id: &str) -> Sto
         },
         binding: WebhookBinding {
             hook_id: "hook-1".into(),
-            handler_revision: "sha256:00".into(),
+            handler_revision: revision(),
             key_version: 1,
             target: WebhookTarget {
                 entity_id: run_id.into(),
@@ -127,7 +156,15 @@ fn a_deleted_target_agent_is_refused_instead_of_posted() {
 
 /// Accept one call for `run_id`/`agent_id`, run its handler to `output` and
 /// leave its message queued. The reviewer's probe helper.
-fn accept_webhook(store: &Store, delivery: &str, run_id: &str, agent_id: &str, at: u64) {
+fn accept_webhook(
+    state: &AppState,
+    store: &Store,
+    delivery: &str,
+    run_id: &str,
+    agent_id: &str,
+    at: u64,
+) {
+    register_webhook(state, store, delivery, run_id, agent_id);
     let call = SealedWebhookCall {
         id: WebhookCallId {
             device_id: "dev-1".into(),
@@ -135,8 +172,8 @@ fn accept_webhook(store: &Store, delivery: &str, run_id: &str, agent_id: &str, a
             delivery_id: delivery.into(),
         },
         binding: WebhookBinding {
-            hook_id: "hook-1".into(),
-            handler_revision: "sha256:00".into(),
+            hook_id: delivery.into(),
+            handler_revision: revision(),
             key_version: 1,
             target: WebhookTarget {
                 entity_id: run_id.into(),
@@ -218,7 +255,7 @@ fn a_webhook_post_reaches_the_agent_as_the_webhook_not_as_the_user() {
     let provenance = stored.from_webhook.expect("webhook provenance persisted");
     assert_eq!(provenance.hook_id, "hook-1");
     assert_eq!(provenance.delivery_id, "d1");
-    assert_eq!(provenance.handler_revision, "sha256:00");
+    assert_eq!(provenance.handler_revision, revision());
     assert_eq!(provenance.received_at, "2025-12-06T05:46:40Z");
     assert!(stored.from_agent.is_none());
     assert!(stored.metadata.commits.is_empty(), "{:?}", stored.metadata);
@@ -268,8 +305,8 @@ fn a_post_to_a_closed_run_is_refused_at_once_and_the_live_target_still_delivers(
         let closed_agent = primary_agent(&state, &closed);
         let live_agent = primary_agent(&state, &live);
         let store = state.require_store().unwrap().clone();
-        accept_webhook(&store, "old", &closed, &closed_agent, 1_000);
-        accept_webhook(&store, "new", &live, &live_agent, 2_000);
+        accept_webhook(&state, &store, "old", &closed, &closed_agent, 1_000);
+        accept_webhook(&state, &store, "new", &live, &live_agent, 2_000);
         state.runs.get_mut(&closed).unwrap().run.state = closed_state;
 
         let inbox = WebhookInbox::new(&store);

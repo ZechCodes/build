@@ -384,11 +384,11 @@ impl Store {
 
     /// One task, or `None` for an id nothing answers to.
     pub fn load_tracker_task(&self, task_id: &str) -> Result<Option<Task>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_tracker_task(task_id)
+        self.with_read(|read| read.load_tracker_task(task_id))?
     }
 
     pub fn load_tracker_task_bounded(&self, task_id: &str) -> Result<Option<Task>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_tracker_task_bounded(task_id)
+        self.with_read(|read| read.load_tracker_task_bounded(task_id))?
     }
 
     /// Boot-owned admission projection, before AppState is shared. Task keys
@@ -396,24 +396,28 @@ impl Store {
     pub(crate) fn task_admission_snapshot(
         &self,
     ) -> Result<imbl::HashMap<String, String>, StoreError> {
-        let connection = self.connection();
-        let mut statement = connection.prepare("SELECT id,project_key FROM tracker_tasks")?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        self.with_read(|read| {
+            let connection = read.connection();
+            let mut statement = connection.prepare("SELECT id,project_key FROM tracker_tasks")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })?
     }
 
     pub fn task_project_authority(
         &self,
         task_id: &str,
     ) -> Result<Option<(String, Option<String>)>, StoreError> {
-        #[cfg(test)]
-        self.task_authority_queries
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        ReadTransaction::new(&self.connection()).task_project_authority(task_id)
+        self.with_read(|read| {
+            #[cfg(test)]
+            self.task_authority_queries
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            read.task_project_authority(task_id)
+        })?
     }
 
     pub fn tracker_project_counts(&self, project_key: &str) -> Result<(u64, u64), StoreError> {
-        ReadTransaction::new(&self.connection()).tracker_project_counts(project_key)
+        self.with_read(|read| read.tracker_project_counts(project_key))?
     }
 
     /// One project's tasks, newest first, in descending number order.
@@ -422,7 +426,7 @@ impl Store {
         project_path: &str,
         filter: TaskFilter<'_>,
     ) -> Result<Vec<Task>, StoreError> {
-        ReadTransaction::new(&self.connection()).list_tracker_tasks(project_path, filter)
+        self.with_read(|read| read.list_tracker_tasks(project_path, filter))?
     }
 
     /// One stretch of a project's list, newest first: the tasks numbered
@@ -443,12 +447,7 @@ impl Store {
         seek: TaskSeek,
         keep: impl FnMut(&Task) -> bool,
     ) -> Result<TaskStretch, StoreError> {
-        ReadTransaction::new(&self.connection()).list_tracker_tasks_below(
-            project_path,
-            filter,
-            seek,
-            keep,
-        )
+        self.with_read(|read| read.list_tracker_tasks_below(project_path, filter, seek, keep))?
     }
 
     /// The saved target participates in filtering before the bounded page is
@@ -461,18 +460,15 @@ impl Store {
         seek: TaskSeek,
         keep: impl FnMut(&Task, Option<&serde_json::Value>) -> bool,
     ) -> Result<TaskStretch, StoreError> {
-        ReadTransaction::new(&self.connection()).list_tracker_tasks_with_assignment_below(
-            project_path,
-            filter,
-            seek,
-            keep,
-        )
+        self.with_read(|read| {
+            read.list_tracker_tasks_with_assignment_below(project_path, filter, seek, keep)
+        })?
     }
 
     /// The key this store's list cursors are made under, minted at startup
     /// and kept for the life of the store (#85).
     pub fn tracker_list_key(&self) -> Result<String, StoreError> {
-        ReadTransaction::new(&self.connection()).tracker_list_key()
+        self.with_read(|read| read.tracker_list_key())?
     }
 
     /// One comment by its id, and the task it is on.
@@ -484,7 +480,7 @@ impl Store {
         &self,
         comment_id: &str,
     ) -> Result<Option<TaskComment>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_tracker_comment(comment_id)
+        self.with_read(|read| read.load_tracker_comment(comment_id))?
     }
 
     /// One task's comments and events as a single ascending timeline.
@@ -494,7 +490,7 @@ impl Store {
     /// time-ordered itself so two things stamped in the same second still have
     /// one order every reader agrees on.
     pub fn load_tracker_timeline(&self, task_id: &str) -> Result<Vec<TimelineEntry>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_tracker_timeline(task_id)
+        self.with_read(|read| read.load_tracker_timeline(task_id))?
     }
 
     /// Many tasks' timelines, each exactly what [`Store::load_tracker_timeline`]
@@ -508,7 +504,7 @@ impl Store {
         &self,
         task_ids: &[String],
     ) -> Result<HashMap<String, Vec<TimelineEntry>>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_tracker_timelines(task_ids)
+        self.with_read(|read| read.load_tracker_timelines(task_ids))?
     }
 
     /// Pure pin planning is allowed in this transaction; releases run only

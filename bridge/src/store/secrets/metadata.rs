@@ -58,9 +58,11 @@ impl StoreWriter {
         &self,
         record: &crate::secrets::SecretRecord,
     ) -> Result<crate::secrets::SecretRecord> {
-        let mut record = record.clone();
-        resolve_binding(&self.connection(), &mut record, None)?;
-        Ok(record)
+        self.with_read(|snapshot| {
+            let mut record = record.clone();
+            resolve_binding(snapshot, &mut record, None)?;
+            Ok(record)
+        })?
     }
     pub fn secret_metadata_page(
         &self,
@@ -68,28 +70,16 @@ impl StoreWriter {
         creator: &str,
         params: &ListParams,
     ) -> Result<MetadataPage> {
-        // Lock calibration before the writer, just as private release does.
+        // Keep one clock calibration across the read snapshot.
         let clock = params
             .include_environment
             .then_some(self.secret_clock.as_ref());
         SecretReadClock::with(clock, |clock| {
-            let connection = self.connection();
             let retries = Some(self.secret_read_retries.as_ref());
-            if !params.include_environment {
-                return read_page(&connection, retries, device, creator, params, None);
-            }
-            let transaction = connection.unchecked_transaction()?;
             let clock = clock.map(ClockState::read_source);
-            let page = read_page(
-                &transaction,
-                retries,
-                device,
-                creator,
-                params,
-                clock.as_deref(),
-            );
-            transaction.commit()?;
-            page
+            self.with_read(|snapshot| {
+                read_page(snapshot, retries, device, creator, params, clock.as_deref())
+            })?
         })
     }
     pub fn secret_metadata_audit(
@@ -98,14 +88,15 @@ impl StoreWriter {
         creator: &str,
         params: &AuditParams,
     ) -> Result<AuditPage> {
-        let connection = self.connection();
-        remember_refusal(
-            &connection,
-            Some(&self.secret_read_retries),
-            &params.scope,
-            params.scope.environment_id.is_some(),
-            audit(&connection, device, creator, params),
-        )
+        self.with_read(|connection| {
+            remember_refusal(
+                connection,
+                Some(&self.secret_read_retries),
+                &params.scope,
+                params.scope.environment_id.is_some(),
+                audit(connection, device, creator, params),
+            )
+        })?
     }
 }
 

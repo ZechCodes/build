@@ -14,6 +14,7 @@
 
 use super::TaskWrite;
 use crate::app::mcp::McpConversationGeneration;
+use crate::app::transactions::AgentWrite;
 use crate::app::AppState;
 use crate::changes::{BoardLists, Kind};
 use crate::thread::TaskAction;
@@ -21,6 +22,49 @@ use crate::timing::LoggedAppLock;
 use crate::tracker::TaskEventKind;
 
 const TASK_PUBLICATION_REBUILDS: usize = 2;
+
+impl AgentWrite<'_> {
+    pub(super) fn publish_task_action_reserved(
+        &mut self,
+        project: &str,
+        write: &TaskWrite,
+        observation: &crate::store::TrackerTaskPublication,
+    ) {
+        if !self.uses_candidate() {
+            self.publish_observed_task_action(project, write, observation);
+            return;
+        }
+        let mut installed = None;
+        let saved = action_to_post(write).map(|(agent, action)| {
+            let sender = self
+                .entity_of_agent(agent)
+                .ok_or("task filer disappeared")?;
+            let address = self.resolve_conversation_address(&sender, Some(agent))?;
+            self.guard_conversation_reservation(&address)?;
+            let mut roster = self.roster_copy(&address.conversation_entity_id)?;
+            let thread = &mut roster.resolve_mut(Some(&address.conversation_id))?.thread;
+            append_task_action(thread, action);
+            self.save_roster_with_publication(
+                &address.conversation_entity_id,
+                &address.conversation_id,
+                roster,
+                |app| installed = Some(app.install_observed_task_changes(project, observation)),
+            )
+        });
+        if let Some(Err(error)) = saved {
+            eprintln!("say what the filer did to #{}: {error}", write.task.number);
+        }
+        if let Some((changed, counts_changed)) = installed {
+            if !self.snapshot_observations.pending_owners.is_empty() {
+                self.rebuild_task_snapshot(counts_changed, write.actor.agent_id());
+            }
+            self.changes.note_tasks(project, &changed);
+            self.note_project_list_counts(counts_changed);
+        } else {
+            self.note_observed_tasks_changed(project, observation);
+        }
+    }
+}
 
 impl AppState {
     /// Post one message per write into the acting agent's own conversation.
@@ -133,21 +177,24 @@ impl AppState {
         let entity_id = self
             .entity_of_agent(agent_id)
             .ok_or_else(|| format!("unknown agent_id: {agent_id}"))?;
-        let body = format!(
-            "{} #{} {}",
-            label(&action.action),
-            action.number,
-            action.title
-        );
-        let now = crate::store::now_rfc3339();
         self.edit_agent_conversation(&entity_id, agent_id, |thread, _| {
-            thread.post_agent_task_action(body, action, &now);
+            append_task_action(thread, action);
             Ok(serde_json::Value::Null)
         })?;
         // No queued turn: the agent is already in the turn that did this, and
         // waking it to read its own sentence would be waking it to hear itself.
         Ok(())
     }
+}
+
+fn append_task_action(thread: &mut crate::thread::Thread, action: TaskAction) {
+    let body = format!(
+        "{} #{} {}",
+        label(&action.action),
+        action.number,
+        action.title
+    );
+    thread.post_agent_task_action(body, action, &crate::store::now_rfc3339());
 }
 
 fn action_to_post(write: &TaskWrite) -> Option<(&str, TaskAction)> {

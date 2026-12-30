@@ -187,7 +187,7 @@ fn reopened_cursor(fixture: Fixture, owner: &str) -> u64 {
 }
 
 #[test]
-fn named_seen_survives_an_older_status_writers_full_attention_save() {
+fn named_seen_survives_an_older_status_writers_owner_attention_save() {
     let fixture = Fixture::new();
     let params = seed_unread(&fixture, B);
     let sequence = params["read_through_sequence"].as_u64().unwrap();
@@ -201,7 +201,8 @@ fn named_seen_survives_an_older_status_writers_full_attention_save() {
         );
     });
     assert!(!blocked);
-    assert!(store.terminal_attention_epoch() > epoch);
+    assert_eq!(store.terminal_attention_epoch(), epoch);
+    assert!(store.load_attention()[A].working_observed_at.is_some());
     drop(store);
     assert_eq!(reopened_cursor(fixture, B), sequence);
 }

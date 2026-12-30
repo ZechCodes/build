@@ -75,7 +75,7 @@ impl Store {
         before_sequence: Option<u64>,
         limit: usize,
     ) -> Result<Vec<ThreadItem>, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_page(agent_id, before_sequence, limit)
+        self.with_read(|read| read.thread_page(agent_id, before_sequence, limit))?
     }
     /// One FORWARD page of a conversation: the oldest `limit` items strictly
     /// after `after_sequence`, in the order they happened.
@@ -90,7 +90,7 @@ impl Store {
         after_sequence: u64,
         limit: usize,
     ) -> Result<Vec<ThreadItem>, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_page_after(agent_id, after_sequence, limit)
+        self.with_read(|read| read.thread_page_after(agent_id, after_sequence, limit))?
     }
     /// One page of a conversation, measured in messages: the items down to and
     /// including the `limit`-th message below `before_sequence`, cut the way
@@ -108,11 +108,7 @@ impl Store {
         before_sequence: Option<u64>,
         limit: usize,
     ) -> Result<(PageCut<ThreadItem>, bool), StoreError> {
-        ReadTransaction::new(&self.connection()).thread_conversation_page(
-            agent_id,
-            before_sequence,
-            limit,
-        )
+        self.with_read(|read| read.thread_conversation_page(agent_id, before_sequence, limit))?
     }
     /// The newest activity strictly between two sequences, oldest-first and
     /// bounded by `limit` — what an opened run renders, read out of the
@@ -129,12 +125,9 @@ impl Store {
         before_sequence: u64,
         limit: usize,
     ) -> Result<Vec<ThreadItem>, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_activity_range(
-            agent_id,
-            after_sequence,
-            before_sequence,
-            limit,
-        )
+        self.with_read(|read| {
+            read.thread_activity_range(agent_id, after_sequence, before_sequence, limit)
+        })?
     }
     /// The newest `limit` **messages** of a conversation, oldest-first — what
     /// a resumed agent's catch-up packet carries.
@@ -149,10 +142,10 @@ impl Store {
         agent_id: &str,
         limit: usize,
     ) -> Result<Vec<ThreadItem>, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_message_page(agent_id, limit)
+        self.with_read(|read| read.thread_message_page(agent_id, limit))?
     }
     pub fn thread_item_count(&self, agent_id: &str) -> Result<u64, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_item_count(agent_id)
+        self.with_read(|read| read.thread_item_count(agent_id))?
     }
 
     /// Find one durable notice even when it has left the resident tail. SQL
@@ -162,23 +155,25 @@ impl Store {
         agent_id: &str,
         message_id: &str,
     ) -> Result<Option<ThreadMessage>, StoreError> {
-        let raw: Option<String> = self
-            .connection()
-            .query_row(
-                "SELECT item FROM thread_items WHERE agent_id = ?1 AND message = 1 \
-             AND json_extract(item, '$.data.id') = ?2 LIMIT 1",
-                rusqlite::params![agent_id, message_id],
-                |row| row.get(0),
+        self.with_read(|read| {
+            let raw: Option<String> = read
+                .connection()
+                .query_row(
+                    "SELECT item FROM thread_items WHERE agent_id = ?1 AND message = 1 \
+                 AND json_extract(item, '$.data.id') = ?2 LIMIT 1",
+                    rusqlite::params![agent_id, message_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(
+                decode_thread_item_text(agent_id, raw.into_iter().collect())?
+                    .into_iter()
+                    .find_map(|item| match item {
+                        ThreadItem::Message(message) => Some(message),
+                        _ => None,
+                    }),
             )
-            .optional()?;
-        Ok(
-            decode_thread_item_text(agent_id, raw.into_iter().collect())?
-                .into_iter()
-                .find_map(|item| match item {
-                    ThreadItem::Message(message) => Some(message),
-                    _ => None,
-                }),
-        )
+        })?
     }
 
     /// A delayed failure must preserve a newer consumed operation. This seeks
@@ -189,15 +184,17 @@ impl Store {
         after_sequence: u64,
         excluding_operation_id: &str,
     ) -> Result<bool, StoreError> {
-        let after = i64::try_from(after_sequence).unwrap_or(i64::MAX);
-        Ok(self.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM thread_items \
-             WHERE agent_id = ?1 AND message = 1 AND sequence > ?2 \
-             AND json_extract(item, '$.data.operation_id') != ?3 \
-             AND json_extract(item, '$.data.seen_at') IS NOT NULL)",
-            rusqlite::params![agent_id, after, excluding_operation_id],
-            |row| row.get(0),
-        )?)
+        self.with_read(|read| {
+            let after = i64::try_from(after_sequence).unwrap_or(i64::MAX);
+            Ok(read.connection().query_row(
+                "SELECT EXISTS(SELECT 1 FROM thread_items \
+                 WHERE agent_id = ?1 AND message = 1 AND sequence > ?2 \
+                 AND json_extract(item, '$.data.operation_id') != ?3 \
+                 AND json_extract(item, '$.data.seen_at') IS NOT NULL)",
+                rusqlite::params![agent_id, after, excluding_operation_id],
+                |row| row.get(0),
+            )?)
+        })?
     }
     /// The forward cursor: everything that has happened on a conversation
     /// since `after_sequence`, oldest-first.
@@ -212,7 +209,7 @@ impl Store {
         agent_id: &str,
         after_sequence: u64,
     ) -> Result<Vec<ThreadItem>, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_items_after(agent_id, after_sequence)
+        self.with_read(|read| read.thread_items_after(agent_id, after_sequence))?
     }
 
     pub(crate) fn thread_dismissals(
@@ -220,7 +217,7 @@ impl Store {
         agent_id: &str,
         range: DismissalRange,
     ) -> Result<Vec<ThreadItem>, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_dismissals(agent_id, range)
+        self.with_read(|read| read.thread_dismissals(agent_id, range))?
     }
 
     pub(crate) fn previous_visible_thread_sequence(
@@ -228,7 +225,7 @@ impl Store {
         agent_id: &str,
         before: u64,
     ) -> Result<Option<u64>, StoreError> {
-        ReadTransaction::new(&self.connection()).previous_visible_thread_sequence(agent_id, before)
+        self.with_read(|read| read.previous_visible_thread_sequence(agent_id, before))?
     }
     /// The whole of one conversation, history included — the deliberate
     /// exception to paging.
@@ -238,7 +235,7 @@ impl Store {
     /// migration replays out of everything the user ever said. Both are wrong
     /// if they only see the tail, and neither runs on a poll.
     pub fn thread_items(&self, agent_id: &str) -> Result<Vec<ThreadItem>, StoreError> {
-        ReadTransaction::new(&self.connection()).thread_items(agent_id)
+        self.with_read(|read| read.thread_items(agent_id))?
     }
     /// The human's messages a legacy delivery still owes the agent, across the
     /// whole conversation, oldest first: what
@@ -251,16 +248,20 @@ impl Store {
         &self,
         agent_id: &str,
     ) -> Result<Vec<ThreadMessage>, StoreError> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(WAITING_LEGACY_MESSAGES_SQL)?;
-        let rows = statement.query_map([agent_id], |row| row.get::<_, String>(0))?;
-        Ok(decode_thread_items(agent_id, rows)?
-            .into_iter()
-            .filter_map(|item| match item {
-                ThreadItem::Message(message) if message.awaits_legacy_delivery() => Some(message),
-                _ => None,
-            })
-            .collect())
+        self.with_read(|read| {
+            let connection = read.connection();
+            let mut statement = connection.prepare(WAITING_LEGACY_MESSAGES_SQL)?;
+            let rows = statement.query_map([agent_id], |row| row.get::<_, String>(0))?;
+            Ok(decode_thread_items(agent_id, rows)?
+                .into_iter()
+                .filter_map(|item| match item {
+                    ThreadItem::Message(message) if message.awaits_legacy_delivery() => {
+                        Some(message)
+                    }
+                    _ => None,
+                })
+                .collect())
+        })?
     }
 }
 
@@ -271,18 +272,20 @@ impl Store {
         &self,
         conversation_id: Option<&str>,
     ) -> Result<Vec<ThreadMessage>, StoreError> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(UNCONFIRMED_TASK_NOTICES_SQL)?;
-        let rows = statement.query_map([conversation_id], |row| row.get::<_, String>(0))?;
-        Ok(
-            decode_thread_items(conversation_id.unwrap_or("every conversation"), rows)?
-                .into_iter()
-                .filter_map(|item| match item {
-                    ThreadItem::Message(message) => Some(message),
-                    _ => None,
-                })
-                .collect(),
-        )
+        self.with_read(|read| {
+            let connection = read.connection();
+            let mut statement = connection.prepare(UNCONFIRMED_TASK_NOTICES_SQL)?;
+            let rows = statement.query_map([conversation_id], |row| row.get::<_, String>(0))?;
+            Ok(
+                decode_thread_items(conversation_id.unwrap_or("every conversation"), rows)?
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        ThreadItem::Message(message) => Some(message),
+                        _ => None,
+                    })
+                    .collect(),
+            )
+        })?
     }
 }
 
@@ -602,47 +605,49 @@ impl Store {
     /// message index excludes tool/event rows before JSON is touched. Sorting
     /// parsed milliseconds in Rust handles valid RFC 3339 offsets correctly.
     pub fn session_message_times(&self) -> Result<Vec<SessionMessageTime>, StoreError> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT a.owner_id, t.agent_id, t.sequence, json_extract(t.item, '$.data.created_at') \
-             FROM thread_items t JOIN agents a ON a.id = t.agent_id \
-             WHERE t.message = 1 AND COALESCE(json_extract(t.item, '$.data.from_build'), 0) = 0",
-        )?;
-        let mut rows = statement.query([])?;
-        let mut messages = Vec::new();
-        while let Some(row) = rows.next()? {
-            let at: Option<String> = row.get(3)?;
-            if let Some(ts) = at
-                .as_deref()
-                .and_then(crate::session_summary::message_millis)
-            {
-                let sequence: i64 = row.get(2)?;
-                messages.push((Some(row.get(0)?), None, row.get(1)?, sequence as u64, ts));
+        self.with_read(|read| {
+            let connection = read.connection();
+            let mut statement = connection.prepare(
+                "SELECT a.owner_id, t.agent_id, t.sequence, json_extract(t.item, '$.data.created_at') \
+                 FROM thread_items t JOIN agents a ON a.id = t.agent_id \
+                 WHERE t.message = 1 AND COALESCE(json_extract(t.item, '$.data.from_build'), 0) = 0",
+            )?;
+            let mut rows = statement.query([])?;
+            let mut messages = Vec::new();
+            while let Some(row) = rows.next()? {
+                let at: Option<String> = row.get(3)?;
+                if let Some(ts) = at
+                    .as_deref()
+                    .and_then(crate::session_summary::message_millis)
+                {
+                    let sequence: i64 = row.get(2)?;
+                    messages.push((Some(row.get(0)?), None, row.get(1)?, sequence as u64, ts));
+                }
             }
-        }
-        drop(rows);
-        drop(statement);
-        let mut retained_runs =
-            connection.prepare("SELECT run_id, ts_ms FROM inbox_retained_run_messages")?;
-        let run_rows = retained_runs.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        for row in run_rows {
-            let (run_id, ts) = row?;
-            messages.push((Some(run_id), None, String::new(), 0, ts));
-        }
-        drop(retained_runs);
-        let mut retained =
-            connection.prepare("SELECT project_id, ts_ms FROM inbox_retained_messages")?;
-        let retained_rows = retained.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?;
-        for row in retained_rows {
-            let (project_id, ts) = row?;
-            messages.push((None, Some(project_id), String::new(), 0, ts));
-        }
-        messages.sort_by_key(|row| row.4);
-        Ok(messages)
+            drop(rows);
+            drop(statement);
+            let mut retained_runs =
+                connection.prepare("SELECT run_id, ts_ms FROM inbox_retained_run_messages")?;
+            let run_rows = retained_runs.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in run_rows {
+                let (run_id, ts) = row?;
+                messages.push((Some(run_id), None, String::new(), 0, ts));
+            }
+            drop(retained_runs);
+            let mut retained =
+                connection.prepare("SELECT project_id, ts_ms FROM inbox_retained_messages")?;
+            let retained_rows = retained.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in retained_rows {
+                let (project_id, ts) = row?;
+                messages.push((None, Some(project_id), String::new(), 0, ts));
+            }
+            messages.sort_by_key(|row| row.4);
+            Ok(messages)
+        })?
     }
 }
 

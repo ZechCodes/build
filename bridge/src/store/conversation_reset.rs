@@ -75,13 +75,15 @@ impl Store {
     }
 
     fn reset_conversation_ids(&self, canonical: &str) -> Result<HashSet<String>, StoreError> {
-        let conn = self.connection();
-        let mut statement = conn.prepare(
-            "SELECT id FROM agents WHERE id = ?1 OR json_extract(record, '$.conversation_id') = ?1",
-        )?;
-        let rows = statement.query_map([canonical], |row| row.get::<_, String>(0))?;
-        rows.collect::<Result<HashSet<_>, _>>()
-            .map_err(StoreError::from)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let mut statement = conn.prepare(
+                "SELECT id FROM agents WHERE id = ?1 OR json_extract(record, '$.conversation_id') = ?1",
+            )?;
+            let rows = statement.query_map([canonical], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<HashSet<_>, _>>()
+                .map_err(StoreError::from)
+        })?
     }
 
     fn reset_message_attachment_leaves(
@@ -110,37 +112,39 @@ impl Store {
         &self,
         conversation_id: &str,
     ) -> Result<HashSet<String>, StoreError> {
-        let erased = self.reset_conversation_ids(conversation_id)?;
-        let mut removed = self.reset_message_attachment_leaves(&erased)?;
-        let conn = self.connection();
-        let mut uploads =
-            conn.prepare("SELECT conversation_id, path FROM conversation_attachment_uploads")?;
-        let rows = uploads.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut retained = HashSet::new();
-        for row in rows {
-            let (owner, path) = row?;
-            if let Some(name) = leaf(&path) {
-                if erased.contains(&owner) {
-                    removed.insert(name);
-                } else {
+        self.with_read(|read| {
+            let erased = self.reset_conversation_ids(conversation_id)?;
+            let mut removed = self.reset_message_attachment_leaves(&erased)?;
+            let conn = read.connection();
+            let mut uploads =
+                conn.prepare("SELECT conversation_id, path FROM conversation_attachment_uploads")?;
+            let rows = uploads.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut retained = HashSet::new();
+            for row in rows {
+                let (owner, path) = row?;
+                if let Some(name) = leaf(&path) {
+                    if erased.contains(&owner) {
+                        removed.insert(name);
+                    } else {
+                        retained.insert(name);
+                    }
+                }
+            }
+            let sql = "SELECT json_extract(a.value, '$.path') FROM thread_items t, json_each(t.item, '$.data.attachments') a WHERE t.agent_id NOT IN (SELECT id FROM agents WHERE id = ?1 OR json_extract(record, '$.conversation_id') = ?1)
+                UNION ALL SELECT json_extract(a.value, '$.path') FROM tracker_tasks t, json_each(t.record, '$.attachments') a
+                UNION ALL SELECT json_extract(a.value, '$.path') FROM tracker_comments t, json_each(t.record, '$.attachments') a
+                UNION ALL SELECT json_extract(a.value, '$.path') FROM operations o, json_each(o.delivery, '$.payload.messages') m, json_each(m.value, '$.attachments') a WHERE o.conversation_id NOT IN (SELECT id FROM agents WHERE id = ?1 OR json_extract(record, '$.conversation_id') = ?1)";
+            let mut paths = conn.prepare(sql)?;
+            for row in paths.query_map([conversation_id], |row| row.get::<_, String>(0))? {
+                if let Some(name) = leaf(&row?) {
                     retained.insert(name);
                 }
             }
-        }
-        let sql = "SELECT json_extract(a.value, '$.path') FROM thread_items t, json_each(t.item, '$.data.attachments') a WHERE t.agent_id NOT IN (SELECT id FROM agents WHERE id = ?1 OR json_extract(record, '$.conversation_id') = ?1)
-            UNION ALL SELECT json_extract(a.value, '$.path') FROM tracker_tasks t, json_each(t.record, '$.attachments') a
-            UNION ALL SELECT json_extract(a.value, '$.path') FROM tracker_comments t, json_each(t.record, '$.attachments') a
-            UNION ALL SELECT json_extract(a.value, '$.path') FROM operations o, json_each(o.delivery, '$.payload.messages') m, json_each(m.value, '$.attachments') a WHERE o.conversation_id NOT IN (SELECT id FROM agents WHERE id = ?1 OR json_extract(record, '$.conversation_id') = ?1)";
-        let mut paths = conn.prepare(sql)?;
-        for row in paths.query_map([conversation_id], |row| row.get::<_, String>(0))? {
-            if let Some(name) = leaf(&row?) {
-                retained.insert(name);
-            }
-        }
-        removed.retain(|name| !retained.contains(name));
-        Ok(removed)
+            removed.retain(|name| !retained.contains(name));
+            Ok(removed)
+        })?
     }
 }
 

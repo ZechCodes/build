@@ -15,47 +15,53 @@ impl StoreWriter {
         creator: &str,
         request: &str,
     ) -> Result<Option<SecretRecord>> {
-        let connection = self.connection();
-        let id: Option<String> = connection.query_row(
-            "SELECT id FROM secret_records WHERE stage_kind='thread' AND origin='browser' AND device_id=?1 AND creator=?2 AND upload_request_id=?3",
-            rusqlite::params![device, creator, request], |row| row.get(0),
-        ).optional()?;
-        id.map(|id| original_acceptance(&connection, required(&connection, &id)?))
-            .transpose()
+        self.with_read(|connection| {
+            let id: Option<String> = connection.query_row(
+                "SELECT id FROM secret_records WHERE stage_kind='thread' AND origin='browser' AND device_id=?1 AND creator=?2 AND upload_request_id=?3",
+                rusqlite::params![device, creator, request], |row| row.get(0),
+            ).optional()?;
+            id.map(|id| original_acceptance(connection, required(connection, &id)?))
+                .transpose()
+        })?
     }
 
     pub fn secret_record(&self, id: &str) -> Result<Option<SecretRecord>> {
-        validate_id(id)?;
-        load(&self.connection(), id)
+        self.with_read(|snapshot| {
+            validate_id(id)?;
+            load(snapshot, id)
+        })?
     }
 
     /// Live and pending-deletion blobs only; retained tombstones are not scanned.
     pub fn secret_records(&self) -> Result<Vec<SecretRecord>> {
-        let connection = self.connection();
-        let mut query = connection.prepare(&format!(
-            "SELECT {COLUMNS} FROM secret_records WHERE stage_kind='thread' AND blob_present=1 ORDER BY id"
-        ))?;
-        let records = query
-            .query_map([], from_row)?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        for record in &records {
-            validate_loaded(record)?;
-        }
-        Ok(records)
+        self.with_read(|connection| {
+            let mut query = connection.prepare(&format!(
+                "SELECT {COLUMNS} FROM secret_records WHERE stage_kind='thread' AND blob_present=1 ORDER BY id"
+            ))?;
+            let records = query
+                .query_map([], from_row)?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            for record in &records {
+                validate_loaded(record)?;
+            }
+            Ok(records)
+        })?
     }
 
     /// Includes retained tombstones. Recovery authority instead comes from the
     /// unretired-grant barrier and persisted active key identity.
     pub fn secrets_have_records(&self) -> Result<bool> {
-        Ok(self.connection().query_row(
-            "SELECT EXISTS(SELECT 1 FROM secret_records)",
-            [],
-            |row| row.get(0),
-        )?)
+        self.with_read(|snapshot| {
+            Ok(
+                snapshot.query_row("SELECT EXISTS(SELECT 1 FROM secret_records)", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })?
     }
 
     pub fn secret_clock_highwater(&self) -> Result<i64> {
-        highwater(&self.connection())
+        self.with_read(|snapshot| highwater(snapshot))?
     }
 }
 

@@ -419,18 +419,21 @@ impl Store {
     /// fatal: this is ordering and colour, never correctness, and losing one
     /// costs a badly sorted rail rather than a task.
     pub fn load_attention(&self) -> HashMap<String, Attention> {
-        let conn = self.connection();
-        let Ok(mut statement) = conn.prepare("SELECT entity_id, record FROM attention") else {
-            return HashMap::new();
-        };
-        let Ok(rows) = statement.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        }) else {
-            return HashMap::new();
-        };
-        rows.flatten()
-            .filter_map(|(id, raw)| serde_json::from_str(&raw).ok().map(|value| (id, value)))
-            .collect()
+        self.with_read(|read| {
+            let conn = read.connection();
+            let Ok(mut statement) = conn.prepare("SELECT entity_id, record FROM attention") else {
+                return HashMap::new();
+            };
+            let Ok(rows) = statement.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            }) else {
+                return HashMap::new();
+            };
+            rows.flatten()
+                .filter_map(|(id, raw)| serde_json::from_str(&raw).ok().map(|value| (id, value)))
+                .collect()
+        })
+        .unwrap_or_default()
     }
 
     /// Commit a scoped read without replacing timestamps from the off-lock
@@ -440,6 +443,35 @@ impl Store {
         owner: &str,
         seen: &Attention,
         reader: Option<&str>,
+    ) -> Result<Attention, StoreError> {
+        self.edit_owner_attention(owner, seen, |next| {
+            next.seen_state_at.clone_from(&seen.seen_state_at);
+            if let Some(agent) = reader {
+                next.read_through(agent, seen.cursor_for(agent));
+            }
+        })
+    }
+
+    /// A status pump holds this owner's reservation. Terminal activity may
+    /// still commit concurrently, so merge only the fields the pump observes.
+    pub(crate) fn save_status_attention(
+        &self,
+        owner: &str,
+        observed: &Attention,
+    ) -> Result<(), StoreError> {
+        self.edit_owner_attention(owner, observed, |next| {
+            next.working_observed_at
+                .clone_from(&observed.working_observed_at);
+            next.last_worked_at.clone_from(&observed.last_worked_at);
+        })?;
+        Ok(())
+    }
+
+    fn edit_owner_attention(
+        &self,
+        owner: &str,
+        fallback: &Attention,
+        edit: impl FnOnce(&mut Attention),
     ) -> Result<Attention, StoreError> {
         self.in_transaction(|tx| {
             let raw: Option<String> = tx
@@ -452,11 +484,8 @@ impl Store {
             let previous: Option<Attention> = raw
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok());
-            let mut next = previous.as_ref().unwrap_or(seen).clone();
-            next.seen_state_at.clone_from(&seen.seen_state_at);
-            if let Some(agent) = reader {
-                next.read_through(agent, seen.cursor_for(agent));
-            }
+            let mut next = previous.as_ref().unwrap_or(fallback).clone();
+            edit(&mut next);
             if previous.as_ref() != Some(&next) {
                 super::sync::touch_device_owner(tx, owner)?;
                 tx.execute(
@@ -765,11 +794,7 @@ impl Store {
         from_sequence: u64,
         through_sequence: u64,
     ) -> Result<RunCensus, StoreError> {
-        ReadTransaction::new(&self.connection()).run_census(
-            agent_id,
-            from_sequence,
-            through_sequence,
-        )
+        self.with_read(|read| read.run_census(agent_id, from_sequence, through_sequence))?
     }
     /// How many items a conversation holds. A `COUNT(*)`, never a load — the
     /// client needs the total to know whether its cache is whole, and reading
@@ -788,25 +813,30 @@ impl Store {
         cursor: u64,
         floor: u64,
     ) -> Result<u64, StoreError> {
-        if floor == 0 || floor <= cursor {
-            return Ok(0);
-        }
-        let count: i64 = self.connection().query_row(
-            "SELECT COUNT(*) FROM thread_items
-             WHERE agent_id = ?1 AND attention = 1 AND sequence > ?2 AND sequence < ?3",
-            rusqlite::params![agent_id, cursor as i64, floor as i64],
-            |row| row.get(0),
-        )?;
-        Ok(count as u64)
+        self.with_read(|read| {
+            if floor == 0 || floor <= cursor {
+                return Ok(0);
+            }
+            let count: i64 = read.connection().query_row(
+                "SELECT COUNT(*) FROM thread_items
+                 WHERE agent_id = ?1 AND attention = 1 AND sequence > ?2 AND sequence < ?3",
+                rusqlite::params![agent_id, cursor as i64, floor as i64],
+                |row| row.get(0),
+            )?;
+            Ok(count as u64)
+        })?
     }
     /// Whether a Task exists. The question `task_record_path(..).is_file()`
     /// used to answer.
     pub fn task_exists(&self, task_id: &str) -> bool {
-        self.connection()
-            .query_row("SELECT 1 FROM tasks WHERE id = ?1", [task_id], |_| Ok(()))
-            .optional()
-            .map(|found| found.is_some())
-            .unwrap_or(false)
+        self.with_read(|read| {
+            read.connection()
+                .query_row("SELECT 1 FROM tasks WHERE id = ?1", [task_id], |_| Ok(()))
+                .optional()
+                .map(|found| found.is_some())
+                .unwrap_or(false)
+        })
+        .unwrap_or_default()
     }
     /// Write a Task's own record and agents. Its implementations are separate
     /// rows and are not touched here — which is the point: saving a Task no
@@ -830,16 +860,18 @@ impl Store {
     }
     /// Every Task with its implementations, oldest first.
     pub fn load_all_tasks(&self) -> Result<Vec<PersistedTask>, StoreError> {
-        let conn = self.connection();
-        let mut tasks = Vec::new();
-        for task in Store::read_task_records(&conn, Store::read_agents)? {
-            let implementations = Store::read_runs(&conn, Some(&task.id))?;
-            tasks.push(PersistedTask {
-                task,
-                implementations,
-            });
-        }
-        Ok(tasks)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let mut tasks = Vec::new();
+            for task in Store::read_task_records(conn, Store::read_agents)? {
+                let implementations = Store::read_runs(conn, Some(&task.id))?;
+                tasks.push(PersistedTask {
+                    task,
+                    implementations,
+                });
+            }
+            Ok(tasks)
+        })?
     }
     /// Every Task's own record, oldest first, its agents read by `read_agents`.
     fn read_task_records(
@@ -991,20 +1023,22 @@ impl Store {
     /// Every run, oldest first — a Task's implementations and the planless
     /// adopted ones alike. Boot reattaches from this one list.
     pub fn load_all_runs(&self) -> Result<Vec<PersistedRun>, StoreError> {
-        let conn = self.connection();
-        Store::read_runs(&conn, None)
+        self.with_read(|read| {
+            let conn = read.connection();
+            Store::read_runs(conn, None)
+        })?
     }
     /// Every run as [`load_all_runs`](Self::load_all_runs) reads it, less its
     /// agents' conversations: who ran where, for a caller that only names
     /// agents — whose cost is then the agent rows, not their conversations.
     pub fn load_all_run_rosters(&self) -> Result<Vec<PersistedRun>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_all_run_rosters()
+        self.with_read(|read| read.load_all_run_rosters())?
     }
     /// Every Task's own record with its agents but not their conversations,
     /// and without its implementations — the
     /// [`load_all_run_rosters`](Self::load_all_run_rosters) of Tasks.
     pub fn load_all_plan_rosters(&self) -> Result<Vec<PersistedPlan>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_all_plan_rosters()
+        self.with_read(|read| read.load_all_plan_rosters())?
     }
     /// Every Task's own record, oldest first, without its implementations.
     pub fn load_all_plans(&self) -> Result<Vec<PersistedPlan>, StoreError> {
@@ -1146,24 +1180,26 @@ impl Store {
         })
     }
     pub fn load_all_captures(&self) -> Result<Vec<crate::capture::Capture>, StoreError> {
-        let conn = self.connection();
-        let mut statement = conn.prepare("SELECT id, record FROM captures")?;
-        let rows: Vec<(String, String)> = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<Result<_, _>>()?;
-        let mut captures = Vec::with_capacity(rows.len());
-        for (id, raw) in rows {
-            captures.push(
-                serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
-                    path: PathBuf::from(format!("captures/{id}")),
-                    source,
-                })?,
-            );
-        }
-        captures.sort_by(|a: &crate::capture::Capture, b| a.created_at.cmp(&b.created_at));
-        Ok(captures)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let mut statement = conn.prepare("SELECT id, record FROM captures")?;
+            let rows: Vec<(String, String)> = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            let mut captures = Vec::with_capacity(rows.len());
+            for (id, raw) in rows {
+                captures.push(serde_json::from_str(&raw).map_err(|source| {
+                    StoreError::Corrupt {
+                        path: PathBuf::from(format!("captures/{id}")),
+                        source,
+                    }
+                })?);
+            }
+            captures.sort_by(|a: &crate::capture::Capture, b| a.created_at.cmp(&b.created_at));
+            Ok(captures)
+        })?
     }
     pub fn save_archived_worktree(
         &self,
@@ -1185,28 +1221,30 @@ impl Store {
     pub fn load_all_archived_worktrees(
         &self,
     ) -> Result<Vec<PersistedArchivedWorktree>, StoreError> {
-        let conn = self.connection();
-        let mut statement = conn.prepare("SELECT id, record FROM archived_worktrees")?;
-        let rows: Vec<(String, String)> = statement
-            .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })?
-            .collect::<Result<_, _>>()?;
-        let mut archived = Vec::with_capacity(rows.len());
-        for (id, raw) in rows {
-            archived.push(
-                serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
-                    path: PathBuf::from(format!("archived_worktrees/{id}")),
-                    source,
-                })?,
-            );
-        }
-        archived.sort_by(|a: &PersistedArchivedWorktree, b| {
-            a.archived_at
-                .cmp(&b.archived_at)
-                .then(a.worktree_id.cmp(&b.worktree_id))
-        });
-        Ok(archived)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let mut statement = conn.prepare("SELECT id, record FROM archived_worktrees")?;
+            let rows: Vec<(String, String)> = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<_, _>>()?;
+            let mut archived = Vec::with_capacity(rows.len());
+            for (id, raw) in rows {
+                archived.push(serde_json::from_str(&raw).map_err(|source| {
+                    StoreError::Corrupt {
+                        path: PathBuf::from(format!("archived_worktrees/{id}")),
+                        source,
+                    }
+                })?);
+            }
+            archived.sort_by(|a: &PersistedArchivedWorktree, b| {
+                a.archived_at
+                    .cmp(&b.archived_at)
+                    .then(a.worktree_id.cmp(&b.worktree_id))
+            });
+            Ok(archived)
+        })?
     }
     /// Read one canonical plan doc by its worktree-relative path. `None` when
     /// the doc does not exist (or the path tries to escape the docs dir).

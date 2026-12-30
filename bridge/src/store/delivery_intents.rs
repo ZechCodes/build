@@ -47,31 +47,33 @@ impl Store {
     }
 
     pub fn load_delivery_intent(&self, id: &str) -> Result<Option<DeliveryIntent>, StoreError> {
-        load(&self.connection(), id)
+        self.with_read(|read| load(read.connection(), id))?
     }
 
     pub fn delivery_intent_for_operation(
         &self,
         operation_id: &str,
     ) -> Result<Option<DeliveryIntent>, StoreError> {
-        let conn = self.connection();
-        let id: Option<String> = conn
-            .query_row(
-                "SELECT id FROM tracker_delivery_intents WHERE operation_id=?1",
-                [operation_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        id.map(|id| load(&conn, &id))
-            .transpose()
-            .map(Option::flatten)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let id: Option<String> = conn
+                .query_row(
+                    "SELECT id FROM tracker_delivery_intents WHERE operation_id=?1",
+                    [operation_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            id.map(|id| load(conn, &id))
+                .transpose()
+                .map(Option::flatten)
+        })?
     }
 
     pub fn current_delivery_intent(
         &self,
         task_id: &str,
     ) -> Result<Option<DeliveryIntent>, StoreError> {
-        ReadTransaction::new(&self.connection()).current_delivery_intent(task_id)
+        self.with_read(|read| read.current_delivery_intent(task_id))?
     }
 
     /// Saved intents only. Admitted work remains discoverable when reblocked,
@@ -117,14 +119,7 @@ impl Store {
         &self,
         read: impl FnOnce(&Connection) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        if let Some(mut connection) = self.read_pool().try_acquire() {
-            return connection.read(|tx| read(tx.connection()))?;
-        }
-        let mut conn = self.connection();
-        let tx = conn.transaction()?;
-        let result = read(&tx)?;
-        tx.commit()?;
-        Ok(result)
+        self.with_read(|tx| read(tx.connection()))?
     }
 
     pub fn delivery_authority_current(
@@ -132,11 +127,13 @@ impl Store {
         id: &str,
         generation: u64,
     ) -> Result<bool, StoreError> {
-        let conn = self.connection();
-        let Some(intent) = load(&conn, id)? else {
-            return Ok(false);
-        };
-        Ok(intent.generation == generation && authority(&conn, &intent)?)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let Some(intent) = load(conn, id)? else {
+                return Ok(false);
+            };
+            Ok(intent.generation == generation && authority(conn, &intent)?)
+        })?
     }
 
     pub fn delivery_intent_is_current(
@@ -144,14 +141,16 @@ impl Store {
         id: &str,
         generation: u64,
     ) -> Result<bool, StoreError> {
-        let conn = self.connection();
-        let Some(intent) = load(&conn, id)? else {
-            return Ok(false);
-        };
-        Ok(intent.generation == generation
-            && matches!(intent.state.as_str(), "queued" | "provisioning")
-            && authority(&conn, &intent)?
-            && is_ready(&conn, &intent)?)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let Some(intent) = load(conn, id)? else {
+                return Ok(false);
+            };
+            Ok(intent.generation == generation
+                && matches!(intent.state.as_str(), "queued" | "provisioning")
+                && authority(conn, &intent)?
+                && is_ready(conn, &intent)?)
+        })?
     }
 }
 

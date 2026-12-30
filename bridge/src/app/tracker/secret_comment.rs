@@ -10,6 +10,7 @@ use crate::api::{
     ApiError,
 };
 use crate::app::conversations::AttachmentAuthor;
+use crate::app::transactions::AgentWrite;
 use crate::app::AppState;
 use crate::app::VerbReply;
 use crate::execution::CallContext;
@@ -162,31 +163,7 @@ impl AppState {
                 .replay_secret_comment(request)?
                 .ok_or_else(|| task_secret_store_message(StoreError::TaskSecretUnavailable));
         };
-        let saved = observation
-            .current
-            .timeline
-            .iter()
-            .find_map(|entry| match entry {
-                crate::tracker::TimelineEntry::Comment(comment)
-                    if comment.id == write.comments[0].id =>
-                {
-                    Some(comment)
-                }
-                _ => None,
-            })
-            .expect("accepted comment appears in the observed timeline");
-        let advisory = is_advisory_opinion(saved, &observation.current.task);
-        // The alert is not part of the stored record, and who is told of the
-        // comment depends on it.
-        let raises = write.comments[0].raises.take();
-        write.comments[0] = TaskComment {
-            raises,
-            ..saved.clone()
-        };
-        let mut comment = json!(saved);
-        if let Some(readers) = observation.current.posted_comment_readers.get(&saved.id) {
-            comment["readers"] = json!(readers);
-        }
+        let (comment, advisory) = apply_saved_comment(&mut write, &observation);
         let (mut reply, audience) =
             self.finish_comment_write(project_id, write, observation, events);
         if let Some(audience) = audience {
@@ -199,6 +176,142 @@ impl AppState {
         }
         Ok(with_opinion_guidance(reply, advisory))
     }
+}
+
+impl AgentWrite<'_> {
+    pub(super) fn commit_reserved_comment(
+        &mut self,
+        project: &str,
+        mut write: TaskWrite,
+        now: &str,
+    ) -> Result<Value, String> {
+        self.prepare_task_write(&mut write, now)?;
+        let coordinator = self.comment_coordinator(project);
+        let result = self
+            .with_store(|store| {
+                store.save_review_task_activity_with_receipt(
+                    None,
+                    |snapshot| {
+                        recheck_reply(snapshot, &write.comments[0])?;
+                        Ok(ObservedTaskActivity {
+                            task: std::borrow::Cow::Borrowed(&write.task),
+                            comments: write.comments.as_slice().into(),
+                            coordinator,
+                            events: write.events.as_slice().into(),
+                            actor: &write.actor,
+                            expected_review_version: write.expected_review_version,
+                            now,
+                        })
+                    },
+                    |_, _, _| unreachable!("ordinary comments have no secret bindings"),
+                )
+            })
+            .ok_or("tasks need a durable store")?
+            .map_err(|error| error.to_string())?;
+        let TaskSecretMutation::Applied {
+            observed: (observation, events),
+            ..
+        } = result
+        else {
+            unreachable!("ordinary comments have no secret receipt to replay");
+        };
+        let (comment, advisory) = apply_saved_comment(&mut write, &observation);
+        write.apply_publication(&observation, events);
+        let audience = self.publish_mcp_task_write(project, &write, &observation);
+        let task = self.observed_task_json(project, &observation.current);
+        let mut reply = json!({"task": task, "comment": comment});
+        if let Some(audience) = audience {
+            reply["already_notified"] = audience.reply();
+        }
+        Ok(with_opinion_guidance(reply, advisory))
+    }
+
+    fn publish_mcp_task_write(
+        &mut self,
+        project: &str,
+        write: &TaskWrite,
+        observation: &crate::store::TrackerTaskPublication,
+    ) -> Option<CommentAudience> {
+        let review_workspace = observation
+            .current
+            .review
+            .as_ref()
+            .filter(|summary| self.install_workspace_review_parent(summary));
+        self.publish_task_action_reserved(project, write, observation);
+        self.invalidate_task_parents(project, write);
+        if let Some(summary) = review_workspace {
+            self.changes
+                .note_kind(&summary.workspace_id, crate::changes::Kind::State);
+            self.changes
+                .note_board_lists(crate::changes::BoardLists::WORKSPACES);
+        }
+        if write.finishes_a_workspace_task() {
+            self.nudge_workspace_reclaim();
+        }
+        let audience = self.notify_scoped_trackers(project, write);
+        self.tell_parent_when_required_done_reserved(write);
+        self.push_task_news(write);
+        audience
+    }
+
+    pub(super) fn commit_mcp_task_write(
+        &mut self,
+        project: &str,
+        mut write: TaskWrite,
+        now: &str,
+    ) -> Result<Value, String> {
+        if !self.uses_candidate() {
+            return self.commit_task_write(project, write, now);
+        }
+        self.prepare_task_write(&mut write, now)?;
+        let (observation, events) = self
+            .with_store(|store| {
+                store.save_review_task_activity_observed(
+                    &write.task,
+                    &write.comments,
+                    &write.events,
+                    &write.actor,
+                    write.expected_review_version,
+                    now,
+                )
+            })
+            .ok_or("tasks need a durable store")?
+            .map_err(|error| error.to_string())?;
+        write.apply_publication(&observation, events);
+        self.publish_mcp_task_write(project, &write, &observation);
+        Ok(json!({"task": self.observed_task_json(project, &observation.current)}))
+    }
+}
+
+fn apply_saved_comment(
+    write: &mut TaskWrite,
+    observation: &crate::store::TrackerTaskPublication,
+) -> (Value, bool) {
+    let saved = observation
+        .current
+        .timeline
+        .iter()
+        .find_map(|entry| match entry {
+            crate::tracker::TimelineEntry::Comment(comment)
+                if comment.id == write.comments[0].id =>
+            {
+                Some(comment)
+            }
+            _ => None,
+        })
+        .expect("accepted comment appears in the observed timeline");
+    let advisory = is_advisory_opinion(saved, &observation.current.task);
+    // The alert is absent from the saved record but still routes its notice.
+    let raises = write.comments[0].raises.take();
+    write.comments[0] = TaskComment {
+        raises,
+        ..saved.clone()
+    };
+    let mut comment = json!(saved);
+    if let Some(readers) = observation.current.posted_comment_readers.get(&saved.id) {
+        comment["readers"] = json!(readers);
+    }
+    (comment, advisory)
 }
 
 /// A voice message is not saved for an agent that could not be given it.

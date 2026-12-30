@@ -91,8 +91,7 @@ impl Store {
         project_key: &str,
         task_id: &str,
     ) -> Result<Vec<String>, StoreError> {
-        let conn = self.connection();
-        super::ReadTransaction::new(&conn).task_stall_ancestor_ids(project_key, task_id)
+        self.with_read(|read| read.task_stall_ancestor_ids(project_key, task_id))?
     }
 }
 

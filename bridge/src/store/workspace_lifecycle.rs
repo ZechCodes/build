@@ -65,19 +65,21 @@ impl Store {
         &self,
         key: &str,
     ) -> Result<T, StoreError> {
-        let raw: Option<String> = self
-            .connection()
-            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
-                row.get(0)
+        self.with_read(|read| {
+            let raw: Option<String> = read
+                .connection()
+                .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                    row.get(0)
+                })
+                .optional()?;
+            let Some(raw) = raw else {
+                return Ok(T::default());
+            };
+            serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
+                path: PathBuf::from(format!("meta/{key}")),
+                source,
             })
-            .optional()?;
-        let Some(raw) = raw else {
-            return Ok(T::default());
-        };
-        serde_json::from_str(&raw).map_err(|source| StoreError::Corrupt {
-            path: PathBuf::from(format!("meta/{key}")),
-            source,
-        })
+        })?
     }
 
     fn save_meta_json(&self, key: &str, value: &str) -> Result<(), StoreError> {

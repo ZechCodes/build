@@ -46,6 +46,19 @@ pub(in crate::app) fn conversation_write(verb: &str, params: &Value) -> bool {
             .is_none_or(|files| files.as_array().is_some_and(Vec::is_empty))
 }
 
+pub(in crate::app) fn plain_task_write(action: &BridgeAction) -> bool {
+    match action {
+        BridgeAction::TrackerCommentTask { .. }
+        | BridgeAction::TrackerMoveTask { .. }
+        | BridgeAction::TrackerLabelTask { .. }
+        | BridgeAction::TrackerCloseTask { .. } => true,
+        BridgeAction::TrackerReviewCommentTask { anchor, .. } => {
+            anchor.as_ref().is_none_or(|anchor| anchor.commit.is_none())
+        }
+        _ => false,
+    }
+}
+
 pub(in crate::app) fn lock_action<'a>(
     state: &'a AppMutex,
     timer: &'a FrameTimer,

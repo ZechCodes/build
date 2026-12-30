@@ -23,6 +23,7 @@ pub(super) struct MutationRuntime {
 #[derive(Clone)]
 pub struct StoreWriter {
     pub(super) connection: Arc<Mutex<Connection>>,
+    pub(super) read_pool: Option<super::ReadPool>,
     pub(super) mutations: Arc<MutationRuntime>,
     pub(super) custody_wakeup: Arc<tokio::sync::Notify>,
     /// Counts committed transactions that touched a task, so work screened
@@ -76,6 +77,7 @@ impl StoreWriter {
     pub(super) fn new(connection: Connection) -> Self {
         Self {
             connection: Arc::new(Mutex::new(connection)),
+            read_pool: None,
             mutations: Arc::default(),
             custody_wakeup: Arc::new(tokio::sync::Notify::new()),
             task_commits: Arc::default(),
@@ -88,6 +90,19 @@ impl StoreWriter {
             #[cfg(test)]
             fail_next_write: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
+    }
+
+    /// Some callers share a writer for lifecycle operations and preflights.
+    /// Preflights use a fresh snapshot on the same reader pool as the Store.
+    pub(super) fn with_read<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> T,
+    ) -> Result<T, StoreError> {
+        self.read_pool
+            .as_ref()
+            .expect("startup initializes the read pool before serving reads")
+            .acquire_for_sync_read()?
+            .read_sqlite(work)
     }
 
     #[track_caller]

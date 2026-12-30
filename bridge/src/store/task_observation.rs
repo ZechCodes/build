@@ -253,43 +253,45 @@ impl Store {
         agent: &str,
         move_event: &str,
     ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let read = ReadTransaction::new(&transaction);
-        let Some(current) = read.load_tracker_task(&child.id)? else {
-            return Ok(None);
-        };
-        if current.project_path != child.project_path
-            || current.status != DONE_STATUS
-            || current.links.parent_task_id.as_deref() != Some(parent)
-        {
-            return Ok(None);
-        }
-        let Some(holder) = read.load_tracker_task(parent)? else {
-            return Ok(None);
-        };
-        if holder.project_path != child.project_path
-            || holder.assignee.as_ref().and_then(Assignee::agent_id) != Some(agent)
-            || super::subtask_events::parent_with_all_required_done(&transaction, &child.id)?
+        self.with_read(|read| {
+            let Some(current) = read.load_tracker_task(&child.id)? else {
+                return Ok(None);
+            };
+            if current.project_path != child.project_path
+                || current.status != DONE_STATUS
+                || current.links.parent_task_id.as_deref() != Some(parent)
+            {
+                return Ok(None);
+            }
+            let Some(holder) = read.load_tracker_task(parent)? else {
+                return Ok(None);
+            };
+            if holder.project_path != child.project_path
+                || holder.assignee.as_ref().and_then(Assignee::agent_id) != Some(agent)
+                || super::subtask_events::parent_with_all_required_done(
+                    read.connection(),
+                    &child.id,
+                )?
                 .as_deref()
-                != Some(parent)
-        {
-            return Ok(None);
-        }
-        let latest: Option<String> = transaction
-            .query_row(
-                "SELECT event_id FROM tracker_notice_events WHERE task_id = ?1
-                 AND kind = 'moved' ORDER BY sequence DESC LIMIT 1",
-                [&child.id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if latest.as_deref() != Some(move_event) {
-            return Ok(None);
-        }
-        let pending = pending_notice_intent(&read, &holder.id)?;
-        transaction.commit()?;
-        Ok(Some((holder, pending)))
+                    != Some(parent)
+            {
+                return Ok(None);
+            }
+            let latest: Option<String> = read
+                .connection()
+                .query_row(
+                    "SELECT event_id FROM tracker_notice_events WHERE task_id = ?1
+                     AND kind = 'moved' ORDER BY sequence DESC LIMIT 1",
+                    [&child.id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if latest.as_deref() != Some(move_event) {
+                return Ok(None);
+            }
+            let pending = pending_notice_intent(read, &holder.id)?;
+            Ok(Some((holder, pending)))
+        })?
     }
 
     /// Explicit untracking retires earlier notices even after re-tracking.
@@ -301,52 +303,50 @@ impl Store {
         agent: &str,
         told_as: ToldAs,
     ) -> Result<Option<(Task, Option<DeliveryIntent>)>, StoreError> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let read = ReadTransaction::new(&transaction);
-        let Some(current) = read.load_tracker_task(&task.id)? else {
-            return Ok(None);
-        };
-        if current.project_path != task.project_path {
-            return Ok(None);
-        }
-        let owner = told_as == ToldAs::Owner;
-        let still_tracking =
-            told_as != ToldAs::Tracker || current.trackers.iter().any(|tracker| tracker == agent);
-        let (id, comment) = match anchor {
-            TrackerNoticeAnchor::Event(id) => (id, false),
-            TrackerNoticeAnchor::Comment(id) => (id, true),
-        };
-        let eligible: bool = transaction
-            .query_row(
-                "WITH planned(sequence) AS (
-                     SELECT sequence FROM tracker_notice_events
-                     WHERE task_id = ?1 AND event_id = ?2 AND NOT ?5
-                     UNION ALL
-                     SELECT preceding_event_sequence FROM tracker_notice_comments
-                     WHERE task_id = ?1 AND comment_id = ?2 AND ?5
-                 )
-                 SELECT (?6 OR NOT EXISTS (
-                     SELECT 1 FROM tracker_notice_events AS newer
-                     WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
-                       AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 0
-                 )) AND (?4 OR EXISTS (
-                     SELECT 1 FROM tracker_notice_events AS newer
-                     WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
-                       AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 1
-                 ))
-                 FROM planned",
-                params![task.id, id, agent, still_tracking, comment, owner],
-                |row| row.get(0),
-            )
-            .optional()?
-            .unwrap_or(false);
-        if !eligible {
-            return Ok(None);
-        }
-        let pending = pending_notice_intent(&read, &task.id)?;
-        transaction.commit()?;
-        Ok(Some((current, pending)))
+        self.with_read(|read| {
+            let Some(current) = read.load_tracker_task(&task.id)? else {
+                return Ok(None);
+            };
+            if current.project_path != task.project_path {
+                return Ok(None);
+            }
+            let owner = told_as == ToldAs::Owner;
+            let still_tracking =
+                told_as != ToldAs::Tracker || current.trackers.iter().any(|tracker| tracker == agent);
+            let (id, comment) = match anchor {
+                TrackerNoticeAnchor::Event(id) => (id, false),
+                TrackerNoticeAnchor::Comment(id) => (id, true),
+            };
+            let eligible: bool = read.connection()
+                .query_row(
+                    "WITH planned(sequence) AS (
+                         SELECT sequence FROM tracker_notice_events
+                         WHERE task_id = ?1 AND event_id = ?2 AND NOT ?5
+                         UNION ALL
+                         SELECT preceding_event_sequence FROM tracker_notice_comments
+                         WHERE task_id = ?1 AND comment_id = ?2 AND ?5
+                     )
+                     SELECT (?6 OR NOT EXISTS (
+                         SELECT 1 FROM tracker_notice_events AS newer
+                         WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
+                           AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 0
+                     )) AND (?4 OR EXISTS (
+                         SELECT 1 FROM tracker_notice_events AS newer
+                         WHERE newer.task_id = ?1 AND newer.sequence > planned.sequence
+                           AND newer.kind = 'untracked' AND newer.agent_id = ?3 AND newer.finished = 1
+                     ))
+                     FROM planned",
+                    params![task.id, id, agent, still_tracking, comment, owner],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            if !eligible {
+                return Ok(None);
+            }
+            let pending = pending_notice_intent(read, &task.id)?;
+            Ok(Some((current, pending)))
+        })?
     }
 
     pub(crate) fn load_review_sync_task_publication(
@@ -355,43 +355,39 @@ impl Store {
         task_id: &str,
         ancestors: &[String],
     ) -> Result<Option<TrackerTaskPublication>, StoreError> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let read = ReadTransaction::new(&transaction);
-        let Some(task) = read
-            .load_tracker_task(task_id)?
-            .filter(|task| task.project_path == project)
-        else {
-            return Ok(None);
-        };
-        let current = read.tracker_task_observation(task)?;
-        let mut related = Vec::new();
-        for id in ancestors {
-            if let Some(ancestor) = read
-                .load_tracker_task(id)?
+        self.with_read(|read| {
+            let Some(task) = read
+                .load_tracker_task(task_id)?
                 .filter(|task| task.project_path == project)
-            {
-                related.push(read.tracker_task_observation(ancestor)?);
+            else {
+                return Ok(None);
+            };
+            let current = read.tracker_task_observation(task)?;
+            let mut related = Vec::new();
+            for id in ancestors {
+                if let Some(ancestor) = read
+                    .load_tracker_task(id)?
+                    .filter(|task| task.project_path == project)
+                {
+                    related.push(read.tracker_task_observation(ancestor)?);
+                }
             }
-        }
-        transaction.commit()?;
-        Ok(Some(TrackerTaskPublication {
-            current,
-            related,
-            stall_cleared_ancestors: Vec::new(),
-        }))
+            Ok(Some(TrackerTaskPublication {
+                current,
+                related,
+                stall_cleared_ancestors: Vec::new(),
+            }))
+        })?
     }
 
     pub(crate) fn watched_tracker_task_observations(
         &self,
         project: &str,
     ) -> Result<Vec<TrackerTaskObservation>, StoreError> {
-        let mut connection = self.connection();
-        let transaction = connection.transaction()?;
-        let observations =
-            ReadTransaction::new(&transaction).watched_tracker_task_observations(project)?;
-        transaction.commit()?;
-        Ok(observations)
+        self.with_read(|read| {
+            let observations = read.watched_tracker_task_observations(project)?;
+            Ok(observations)
+        })?
     }
 }
 

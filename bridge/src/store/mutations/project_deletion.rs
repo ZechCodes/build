@@ -211,7 +211,7 @@ fn history_preview(tx: &Connection, key: &str) -> Result<HistoryPreview, StoreEr
 
 impl StoreWriter {
     pub fn project_deletions(&self) -> Result<Vec<ProjectDeletion>, StoreError> {
-        records(&self.connection())
+        self.with_read(|snapshot| records(snapshot))?
     }
 
     pub fn begin_project_deletion(
@@ -273,7 +273,9 @@ impl StoreWriter {
         &self,
         deletion: &ProjectDeletion,
     ) -> Result<bool, StoreError> {
-        Ok(history(&self.connection(), &deletion.plan.project_key)? == deletion.history)
+        self.with_read(|snapshot| {
+            Ok(history(snapshot, &deletion.plan.project_key)? == deletion.history)
+        })?
     }
 
     /// Eagerly bound internal tombstones to 256 and thirty days. Pending plans
@@ -289,7 +291,7 @@ impl StoreWriter {
 
 impl super::super::Store {
     pub fn project_deletion_pending(&self, identity: &str) -> Result<bool, StoreError> {
-        ReadTransaction::new(&self.connection()).project_deletion_pending(identity)
+        self.with_read(|read| read.project_deletion_pending(identity))?
     }
 }
 impl ReadTransaction<'_> {

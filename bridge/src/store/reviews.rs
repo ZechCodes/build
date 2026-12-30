@@ -100,20 +100,22 @@ impl Store {
     /// The review on a task, if one was created. Its metadata remains after
     /// completion and ordinary task closure.
     pub fn load_review(&self, task_id: &str) -> Result<Option<Review>, StoreError> {
-        load_review(&self.connection(), task_id)
+        self.with_read(|read| load_review(read.connection(), task_id))?
     }
 
     /// Retained legacy identity belongs to the saved review's workspace,
     /// independently of optional work-task links or completion state.
     pub fn workspace_has_legacy_review(&self, workspace_id: &str) -> Result<bool, StoreError> {
-        self.connection()
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM reviews WHERE workspace_id=?1
+        self.with_read(|read| {
+            read.connection()
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM reviews WHERE workspace_id=?1
                 AND COALESCE(json_extract(record,'$.mode'),'snapshot')='snapshot')",
-                [workspace_id],
-                |row| row.get(0),
-            )
-            .map_err(StoreError::from)
+                    [workspace_id],
+                    |row| row.get(0),
+                )
+                .map_err(StoreError::from)
+        })?
     }
 
     /// Append one already-captured snapshot. The caller minted its unique ID
@@ -272,7 +274,7 @@ impl Store {
     /// Histories belonging to tasks of one project, for an explicit future
     /// history-deletion flow to release their Git refs before deleting rows.
     pub fn load_reviews_of_project(&self, project_path: &str) -> Result<Vec<Review>, StoreError> {
-        load_reviews_of_project(&self.connection(), project_path)
+        self.with_read(|read| load_reviews_of_project(read.connection(), project_path))?
     }
 }
 

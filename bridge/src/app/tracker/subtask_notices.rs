@@ -14,6 +14,12 @@ use crate::tracker::{Actor, Task, TaskEventKind, DONE_STATUS};
 
 impl AppState {
     pub(in crate::app) fn tell_parent_when_required_done(&mut self, write: &TaskWrite) {
+        AgentWrite::inline(self).tell_parent_when_required_done_reserved(write);
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(super) fn tell_parent_when_required_done_reserved(&mut self, write: &TaskWrite) {
         let parent_id = match self
             .tracker_store()
             .and_then(|store| parent_with_finished_children(store, write))
@@ -42,8 +48,7 @@ impl AppState {
         let Some(entity_id) = self.entity_of_agent(agent_id) else {
             return;
         };
-        if let Err(why) = AgentWrite::inline(self).post_parent_notice(&entity_id, agent_id, &parent)
-        {
+        if let Err(why) = self.post_parent_notice(&entity_id, agent_id, &parent) {
             eprintln!(
                 "tell {agent_id} sub-tasks of #{} are done: {why}",
                 parent.number

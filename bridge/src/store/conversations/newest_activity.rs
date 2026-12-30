@@ -23,13 +23,15 @@ impl Store {
         limit: usize,
         newest: bool,
     ) -> Result<(PageCut<ThreadItem>, bool), StoreError> {
-        ReadTransaction::new(&self.connection()).thread_conversation_page_newest_activity(
-            agent_id,
-            after_sequence,
-            before_sequence,
-            limit,
-            newest,
-        )
+        self.with_read(|read| {
+            read.thread_conversation_page_newest_activity(
+                agent_id,
+                after_sequence,
+                before_sequence,
+                limit,
+                newest,
+            )
+        })?
     }
 }
 

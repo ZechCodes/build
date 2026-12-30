@@ -932,67 +932,44 @@ fn a_registry_outage_at_admission_posts_nothing_and_keeps_it_queued() {
     assert_eq!(call_state(&fx, "d1"), "delivering");
 }
 
-/// Hold the store's writer from another thread as the recheck starts, so
-/// its registry read waits; `during` lands while it waits, then the writer
-/// is released. Returns the helper thread to join.
-fn while_the_recheck_waits_on_the_writer(
-    fx: &mut Fixture,
-    during: impl Fn(&RevocationGate, &StopSignal) + Send + Sync + 'static,
-) -> Arc<Mutex<Option<std::thread::JoinHandle<()>>>> {
-    let store = fx.store.clone();
-    let gate = fx.gate.clone();
-    let stop = fx.runner.stop_signal();
-    let helper = Arc::new(Mutex::new(None));
-    let slot = helper.clone();
-    let during = Arc::new(during);
-    let runner = std::mem::replace(&mut fx.runner, fixture(Ok(String::new())).runner);
-    fx.runner = runner.with_probe(move |at| {
-        if at != Waypoint::Recheck {
-            return;
+/// Pause after the registry snapshot, before the connection and stop
+/// signals can admit the script.
+fn run_paused_at_the_recheck(
+    mut fx: Fixture,
+    during: impl FnOnce(&Fixture),
+) -> (Fixture, Result<Ran, RunError>) {
+    let (pause, recheck) = crate::test_support::off_lock::OffLockGate::new();
+    fx.runner = fx.runner.with_probe(move |at| {
+        if at == Waypoint::Recheck {
+            pause.arrive();
         }
-        let (held, holding) = mpsc::channel();
-        let (store, gate, stop, during) =
-            (store.clone(), gate.clone(), stop.clone(), during.clone());
-        *slot.lock().unwrap() = Some(std::thread::spawn(move || {
-            let guard = store.writer_for_test();
-            held.send(()).unwrap();
-            std::thread::sleep(Duration::from_millis(300));
-            during(&gate, &stop);
-            drop(guard);
-        }));
-        holding.recv().unwrap();
     });
-    helper
-}
-
-fn join(helper: &Mutex<Option<std::thread::JoinHandle<()>>>) {
-    helper
-        .lock()
-        .unwrap()
-        .take()
-        .expect("the recheck was reached")
-        .join()
-        .unwrap();
+    let result = std::thread::scope(|threads| {
+        let run = threads.spawn(|| fx.runner.run_one());
+        recheck.wait_for_arrival();
+        during(&fx);
+        recheck.release();
+        run.join().unwrap()
+    });
+    (fx, result)
 }
 
 #[test]
-fn a_stop_while_the_recheck_waits_on_the_writer_starts_no_script() {
-    let mut fx = fixture(Ok("x".into()));
+fn a_stop_while_paused_at_the_recheck_starts_no_script() {
+    let fx = fixture(Ok("x".into()));
     fx.accept();
-    let helper = while_the_recheck_waits_on_the_writer(&mut fx, |_, stop| stop.stop());
-    assert_eq!(fx.runner.run_one().unwrap(), Ran::Stopped);
-    join(&helper);
+    let (fx, result) = run_paused_at_the_recheck(fx, |fx| fx.runner.stop_signal().stop());
+    assert_eq!(result.unwrap(), Ran::Stopped);
     assert_eq!(fx.script_runs(), 0);
     assert_uncharged_and_pending(&fx);
 }
 
 #[test]
-fn a_disconnect_while_the_recheck_waits_on_the_writer_starts_no_script() {
-    let mut fx = fixture(Ok("x".into()));
+fn a_disconnect_while_paused_at_the_recheck_starts_no_script() {
+    let fx = fixture(Ok("x".into()));
     fx.accept();
-    let helper = while_the_recheck_waits_on_the_writer(&mut fx, |gate, _| gate.invalidate());
-    assert!(matches!(fx.runner.run_one(), Err(RunError::Claim(_))));
-    join(&helper);
+    let (fx, result) = run_paused_at_the_recheck(fx, |fx| fx.gate.invalidate());
+    assert!(matches!(result, Err(RunError::Claim(_))));
     assert_eq!(fx.script_runs(), 0);
     assert_uncharged_and_pending(&fx);
 }

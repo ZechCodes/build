@@ -10,13 +10,15 @@ impl Store {
     /// The agent a comment on this task would be handed to, if the level keeps
     /// it from the user. Nobody until agents can be handed anything.
     pub(crate) fn comment_owner(&self, task_id: &str) -> Result<Option<String>, StoreError> {
-        if !self.writer.alerts.rerouting() {
-            return Ok(None);
-        }
-        let venue = venue::venue_of(&self.connection(), task_id)?;
-        Ok(venue
-            .filter(|venue| venue.level != AttentionLevel::Messages)
-            .and_then(|venue| venue.owner))
+        self.with_read(|read| {
+            if !self.writer.alerts.rerouting() {
+                return Ok(None);
+            }
+            let venue = venue::venue_of(read.connection(), task_id)?;
+            Ok(venue
+                .filter(|venue| venue.level != AttentionLevel::Messages)
+                .and_then(|venue| venue.owner))
+        })?
     }
 
     /// Who a stored comment goes to, given the agents told at any level.
@@ -26,28 +28,30 @@ impl Store {
         comment: &TaskComment,
         audience: Vec<String>,
     ) -> Result<Option<CommentDelivery>, StoreError> {
-        if !self.writer.alerts.rerouting() {
-            return Ok(None);
-        }
-        let connection = self.connection();
-        let Some(task) = venue::venue_of(&connection, &comment.task_id)? else {
-            return Ok(None);
-        };
-        let row = load(&connection, &comment_alert_id(&comment.id))?;
-        let alert_announced = row.as_ref().is_some_and(AlertRow::announced_to_the_user);
-        let alert_holder = match row.map(|row| row.alert) {
-            Some(alert) if alert.state == AlertState::Open => Some(alert.holder),
-            // One that has ended is with nobody, and is still no plain comment.
-            Some(_) => Some(AlertHolder::User),
-            None => comment.raises_an_alert().then_some(AlertHolder::User),
-        };
-        Ok(Some(CommentDelivery {
-            task,
-            author: comment.author.clone(),
-            audience,
-            alert_holder,
-            alert_announced,
-        }))
+        self.with_read(|read| {
+            if !self.writer.alerts.rerouting() {
+                return Ok(None);
+            }
+            let connection = read.connection();
+            let Some(task) = venue::venue_of(connection, &comment.task_id)? else {
+                return Ok(None);
+            };
+            let row = load(connection, &comment_alert_id(&comment.id))?;
+            let alert_announced = row.as_ref().is_some_and(AlertRow::announced_to_the_user);
+            let alert_holder = match row.map(|row| row.alert) {
+                Some(alert) if alert.state == AlertState::Open => Some(alert.holder),
+                // One that has ended is with nobody, and is still no plain comment.
+                Some(_) => Some(AlertHolder::User),
+                None => comment.raises_an_alert().then_some(AlertHolder::User),
+            };
+            Ok(Some(CommentDelivery {
+                task,
+                author: comment.author.clone(),
+                audience,
+                alert_holder,
+                alert_announced,
+            }))
+        })?
     }
 }
 

@@ -166,16 +166,17 @@ impl StoreWriter {
         after: i64,
         limit: usize,
     ) -> Result<Vec<SecretAuditRecord>> {
-        crate::secrets::validate_id(id)?;
-        if after < 0 || !(1..=100).contains(&limit) {
-            return Err(SecretError::Invalid);
-        }
-        let connection = self.connection();
-        let mut query=connection.prepare(&format!("SELECT sequence,secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,outcome,attempt_count,last_occurred_at,environment_id FROM secret_audit WHERE secret_id=?1 AND sequence>?2 AND stage_kind='thread' AND (outcome='released' OR outcome IN {}) ORDER BY sequence LIMIT ?3", denial_outcomes_sql()))?;
-        let records = query
-            .query_map(params![id, after, limit as i64], audit_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(records)
+        self.with_read(|connection| {
+            crate::secrets::validate_id(id)?;
+            if after < 0 || !(1..=100).contains(&limit) {
+                return Err(SecretError::Invalid);
+            }
+            let mut query=connection.prepare(&format!("SELECT sequence,secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,outcome,attempt_count,last_occurred_at,environment_id FROM secret_audit WHERE secret_id=?1 AND sequence>?2 AND stage_kind='thread' AND (outcome='released' OR outcome IN {}) ORDER BY sequence LIMIT ?3", denial_outcomes_sql()))?;
+            let records = query
+                .query_map(params![id, after, limit as i64], audit_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(records)
+        })?
     }
 
     /// Includes fixed `unavailable` targets without accepting caller-supplied
@@ -186,25 +187,28 @@ impl StoreWriter {
         after: i64,
         limit: usize,
     ) -> Result<Vec<SecretAuditRecord>> {
-        if agent_id.is_empty()
-            || agent_id.len() > 128
-            || agent_id.contains('\0')
-            || after < 0
-            || !(1..=100).contains(&limit)
-        {
-            return Err(SecretError::Invalid);
-        }
-        let connection = self.connection();
-        let mut query = connection.prepare(&format!("SELECT sequence,secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,outcome,attempt_count,last_occurred_at,environment_id FROM secret_audit WHERE agent_id=?1 AND sequence>?2 AND (outcome='released' OR outcome IN {}) ORDER BY sequence LIMIT ?3", denial_outcomes_sql()))?;
-        let records = query
-            .query_map(params![agent_id, after, limit as i64], audit_row)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(records)
+        self.with_read(|connection| {
+            if agent_id.is_empty()
+                || agent_id.len() > 128
+                || agent_id.contains('\0')
+                || after < 0
+                || !(1..=100).contains(&limit)
+            {
+                return Err(SecretError::Invalid);
+            }
+            let mut query = connection.prepare(&format!("SELECT sequence,secret_id,creator,project_id,owner_id,agent_id,conversation_id,generation,session_incarnation,request_id,occurred_at,outcome,attempt_count,last_occurred_at,environment_id FROM secret_audit WHERE agent_id=?1 AND sequence>?2 AND (outcome='released' OR outcome IN {}) ORDER BY sequence LIMIT ?3", denial_outcomes_sql()))?;
+            let records = query
+                .query_map(params![agent_id, after, limit as i64], audit_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(records)
+        })?
     }
 
     pub fn secret_audit_summary(&self, id: &str) -> Result<Option<SecretAuditSummary>> {
-        crate::secrets::validate_id(id)?;
-        Ok(self.connection().query_row("SELECT release_count,denial_count,last_released_at,last_outcome FROM secret_audit_summaries WHERE secret_id=?1",[id],|row|Ok(SecretAuditSummary {release_count:row.get(0)?,denial_count:row.get(1)?,last_released_at:row.get(2)?,last_outcome:row.get(3)?})).optional()?)
+        self.with_read(|snapshot| {
+            crate::secrets::validate_id(id)?;
+            Ok(snapshot.query_row("SELECT release_count,denial_count,last_released_at,last_outcome FROM secret_audit_summaries WHERE secret_id=?1",[id],|row|Ok(SecretAuditSummary {release_count:row.get(0)?,denial_count:row.get(1)?,last_released_at:row.get(2)?,last_outcome:row.get(3)?})).optional()?)
+        })?
     }
 
     /// At most eight 1,000-row transactions per sweep, releasing the writer

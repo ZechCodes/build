@@ -31,16 +31,15 @@ impl Store {
     /// Returns how many records were imported.
     pub fn import_json_store(&self) -> Result<usize, StoreError> {
         const MARKER: &str = "json_import";
-        {
-            let conn = self.connection();
-            let done: Option<String> = conn
+        let done: Option<String> = self.with_read(|read| {
+            read.connection()
                 .query_row("SELECT value FROM meta WHERE key = ?1", [MARKER], |row| {
                     row.get(0)
                 })
-                .optional()?;
-            if done.is_some() {
-                return Ok(0);
-            }
+                .optional()
+        })??;
+        if done.is_some() {
+            return Ok(0);
         }
 
         let mut imported = 0usize;

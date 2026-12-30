@@ -882,8 +882,14 @@ impl AgentWrite<'_> {
         let (action, secret) = task_secret_capability::prepare_write(self, frame, action, session)?;
         if self.uses_candidate()
             && secret.is_none()
-            && scoped::conversation_write(action.tool_name(), &frame["request"])
+            && files.is_empty()
+            && (scoped::conversation_write(action.tool_name(), &frame["request"])
+                || task_admission.filing_id().is_some()
+                || (task_admission.footprint().is_some() && scoped::plain_task_write(&action)))
         {
+            // A reset of a different owner may delete an attachment that
+            // this task is about to reference. File-bearing posts keep the
+            // app lock from attachment validation through the commit.
             // No registry reconciliation, deferred job or rollback checkpoint
             // may span a detached save. A send queues only an accepted receipt.
             let tool = action.tool_name();
@@ -892,10 +898,17 @@ impl AgentWrite<'_> {
                     &generation.entity_id,
                     &generation.agent_id,
                     action,
-                    &TaskAdmission::Unscoped,
+                    task_admission,
                     files,
                 )
                 .map(|reply| reply.expect_answered(tool));
+            #[cfg(test)]
+            if let Some(work) = self.returned_or_probe(None) {
+                return Ok((
+                    answer,
+                    Some(self.claim_deferred(work, None).under_entered_grant()),
+                ));
+            }
             return Ok((answer, None));
         }
         Ok(self.agent_action_with_secret_deferring(
@@ -950,7 +963,7 @@ impl AppState {
             action => action,
         };
         let answered = match secret {
-            Some(request) => self
+            Some(request) => AgentWrite::inline(self)
                 .task_surface_action(
                     entity_id,
                     agent_id,

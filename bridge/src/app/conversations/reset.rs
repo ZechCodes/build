@@ -142,6 +142,8 @@ impl AppState {
                 .reset_attachment_leaves(&address.conversation_id)
                 .map_err(|error| error.to_string())?;
             artifacts.files.retain_only(&exclusive)?;
+            #[cfg(test)]
+            crate::app::transactions::save_probe::at_save_boundary();
             store
                 .reset_conversation(
                     &address.conversation_id,

@@ -20,7 +20,6 @@ pub(in crate::app) enum AgentWrite<'a> {
         state: &'a AppMutex,
         timer: &'a FrameTimer,
         guard: Option<LockedFor<'a, AppState>>,
-        keep_locked: bool,
     },
 }
 
@@ -57,22 +56,6 @@ impl<'a> AgentWrite<'a> {
             state,
             timer,
             guard: Some(guard),
-            keep_locked: false,
-        }
-    }
-
-    /// Installing a tab and its first session instance is one transition.
-    /// Use the scoped save without exposing an incomplete tab to readers.
-    pub(in crate::app) fn guarded(
-        state: &'a AppMutex,
-        timer: &'a FrameTimer,
-        guard: LockedFor<'a, AppState>,
-    ) -> Self {
-        Self::Reserved {
-            state,
-            timer,
-            guard: Some(guard),
-            keep_locked: true,
         }
     }
 
@@ -250,7 +233,6 @@ impl<'a> AgentWrite<'a> {
             state,
             timer,
             guard,
-            keep_locked: false,
         } = self
         else {
             return work();
@@ -274,8 +256,30 @@ impl<'a> AgentWrite<'a> {
 
     fn commit_candidate(
         &mut self,
+        candidate: Candidate,
+        kind: RunMutationKind<'_>,
+    ) -> Result<(), String> {
+        self.commit_candidate_with_publication(candidate, kind, |_| {})
+    }
+
+    /// Stage accompanying projection inputs only after the roster commit
+    /// succeeds. Another owner publishing during SQLite must see neither.
+    pub(in crate::app) fn save_roster_with_publication(
+        &mut self,
+        owner: &str,
+        agent: &str,
+        roster: AgentRoster,
+        before_publish: impl FnOnce(&mut AppState),
+    ) -> Result<(), String> {
+        let candidate = Candidate::prepare(self, owner, agent, roster, false)?;
+        self.commit_candidate_with_publication(candidate, RunMutationKind::Existing, before_publish)
+    }
+
+    fn commit_candidate_with_publication(
+        &mut self,
         mut candidate: Candidate,
         kind: RunMutationKind<'_>,
+        before_publish: impl FnOnce(&mut AppState),
     ) -> Result<(), String> {
         let Self::Reserved {
             timer,
@@ -304,6 +308,7 @@ impl<'a> AgentWrite<'a> {
         }
         candidate.validate(locked)?;
         locked.notify_bound_post_secrets(acceptance.and_then(|a| a.secrets.as_ref()));
+        before_publish(locked);
         candidate.install(locked);
         Ok(())
     }

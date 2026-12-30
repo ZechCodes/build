@@ -51,6 +51,12 @@ impl ReviewerMessage {
     }
 }
 
+#[derive(Debug, Clone)]
+pub(in crate::app) struct WebhookPost {
+    pub(in crate::app) provenance: crate::thread::WebhookProvenance,
+    pub(in crate::app) admission: crate::store::webhook_hooks::WebhookPostAdmission,
+}
+
 /// What a post is recorded as beyond its words: the operation it is, who wrote
 /// it, and who asked for it.
 ///
@@ -75,7 +81,7 @@ pub(in crate::app) struct PostOrigin {
     /// The webhook this post relays, when the webhook inbox is what sent it.
     /// Neither the human nor an agent: it does not move the user's attention
     /// and does not answer a parked run.
-    pub from_webhook: Option<crate::thread::WebhookProvenance>,
+    pub from_webhook: Option<WebhookPost>,
 }
 
 impl PostOrigin {
@@ -114,9 +120,9 @@ impl PostOrigin {
     }
 
     /// A post the webhook inbox relays for one hook's call.
-    pub(in crate::app) fn relaying_webhook(provenance: crate::thread::WebhookProvenance) -> Self {
+    pub(in crate::app) fn relaying_webhook(webhook: WebhookPost) -> Self {
         PostOrigin {
-            from_webhook: Some(provenance),
+            from_webhook: Some(webhook),
             ..PostOrigin::default()
         }
     }
@@ -153,7 +159,7 @@ impl PostOrigin {
                 message
                     .sent_by(sender.as_ref())
                     .about_task(handed_over.as_ref())
-                    .relaying(self.from_webhook.as_ref())
+                    .relaying(self.from_webhook.as_ref().map(|hook| &hook.provenance))
             })
             .collect()
     }

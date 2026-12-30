@@ -217,29 +217,31 @@ impl Store {
         project: &str,
         edge: &WaitingOnEdge,
     ) -> Result<Option<DependencyDigest>, StoreError> {
-        static SQL: OnceLock<String> = OnceLock::new();
-        let sql = SQL.get_or_init(|| {
-            let review = approval::review_id("t");
-            let state = approval::state(&review);
-            let resolved = approval::resolution_sql("?3", "t", &state);
-            format!(
-                "SELECT {DIGEST_COLUMNS}, ?3, {state}, {resolved}, {review}
-                FROM tracker_tasks t WHERE t.project_key=?1 AND t.id=?2"
-            )
-        });
-        let conn = self.connection();
-        let row = conn
-            .prepare_cached(sql)?
-            .query_row(
-                params![project, edge.task_id(), edge.condition().as_str()],
-                |row| Ok((forward_digest(row)?, row.get::<_, Option<String>>(8)?)),
-            )
-            .optional()?;
-        let Some((mut digest, review_id)) = row else {
-            return Ok(None);
-        };
-        responsible_actor(&conn, project, &mut digest, review_id.as_deref())?;
-        Ok(Some(digest))
+        self.with_read(|read| {
+            static SQL: OnceLock<String> = OnceLock::new();
+            let sql = SQL.get_or_init(|| {
+                let review = approval::review_id("t");
+                let state = approval::state(&review);
+                let resolved = approval::resolution_sql("?3", "t", &state);
+                format!(
+                    "SELECT {DIGEST_COLUMNS}, ?3, {state}, {resolved}, {review}
+                    FROM tracker_tasks t WHERE t.project_key=?1 AND t.id=?2"
+                )
+            });
+            let conn = read.connection();
+            let row = conn
+                .prepare_cached(sql)?
+                .query_row(
+                    params![project, edge.task_id(), edge.condition().as_str()],
+                    |row| Ok((forward_digest(row)?, row.get::<_, Option<String>>(8)?)),
+                )
+                .optional()?;
+            let Some((mut digest, review_id)) = row else {
+                return Ok(None);
+            };
+            responsible_actor(conn, project, &mut digest, review_id.as_deref())?;
+            Ok(Some(digest))
+        })?
     }
 
     pub fn waiting_on_summary(
@@ -247,7 +249,7 @@ impl Store {
         project: &str,
         id: &str,
     ) -> Result<DependencySummary, StoreError> {
-        ReadTransaction::new(&self.connection()).waiting_on_summary(project, id)
+        self.with_read(|read| read.waiting_on_summary(project, id))?
     }
 
     /// Batch forward facts and reverse counts, without timeline reads or
@@ -257,7 +259,7 @@ impl Store {
         project: &str,
         ids: &[String],
     ) -> Result<HashMap<String, DependencySummary>, StoreError> {
-        ReadTransaction::new(&self.connection()).waiting_on_summaries(project, ids)
+        self.with_read(|read| read.waiting_on_summaries(project, ids))?
     }
 
     pub fn waiting_on_blocks(
@@ -267,7 +269,7 @@ impl Store {
         limit: usize,
         cursor: Option<&str>,
     ) -> Result<DependentsPage, StoreError> {
-        ReadTransaction::new(&self.connection()).waiting_on_blocks(project, id, limit, cursor)
+        self.with_read(|read| read.waiting_on_blocks(project, id, limit, cursor))?
     }
 }
 

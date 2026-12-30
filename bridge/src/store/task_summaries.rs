@@ -86,6 +86,32 @@ fn decode_summary_candidate(
     })
 }
 
+#[test]
+fn task_projection_reads_while_the_writer_is_held() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(root.path()).unwrap();
+    let pool = store.read_pool();
+    let _borrowers: Vec<_> = (0..super::read_pool::READ_CONNECTIONS)
+        .map(|_| pool.try_acquire().unwrap())
+        .collect();
+    assert!(pool.try_acquire().is_none());
+    let writer = store.writer_for_test();
+    let result = std::thread::scope(|workers| {
+        let (send, receive) = std::sync::mpsc::channel();
+        let store = &store;
+        workers.spawn(move || {
+            let result = store.read_task_projection(|read| {
+                read.waiting_on_work().map_err(|error| error.to_string())
+            });
+            let _ = send.send(result);
+        });
+        let result = receive.recv_timeout(std::time::Duration::from_millis(100));
+        drop(writer);
+        result
+    });
+    assert_eq!(result.unwrap(), Ok((false, false)));
+}
+
 impl Store {
     /// Keep aggregate facts, memberships and revision in one read snapshot for
     /// synchronous adapters, just as the SQL read lane does for RPC requests.
@@ -93,11 +119,7 @@ impl Store {
         &self,
         work: impl FnOnce(&ReadTransaction<'_>) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut conn = self.connection();
-        let tx = conn.transaction().map_err(|error| error.to_string())?;
-        let result = work(&ReadTransaction::new(&tx))?;
-        tx.commit().map_err(|error| error.to_string())?;
-        Ok(result)
+        self.with_read(work).map_err(|error| error.to_string())?
     }
 
     /// Reconcile explicitly imported or repaired task endpoints in one commit.
@@ -123,14 +145,14 @@ impl Store {
         &self,
         agent: &str,
     ) -> Result<Option<crate::tracker::TaskAgentIdentity>, StoreError> {
-        ReadTransaction::new(&self.connection()).task_summary_identity(agent)
+        self.with_read(|read| read.task_summary_identity(agent))?
     }
 
     pub fn task_summary_identity_with_owner(
         &self,
         agent: &str,
     ) -> Result<Option<(crate::tracker::TaskAgentIdentity, Option<String>)>, StoreError> {
-        ReadTransaction::new(&self.connection()).task_summary_identity_with_owner(agent)
+        self.with_read(|read| read.task_summary_identity_with_owner(agent))?
     }
 
     pub fn list_task_summary_candidates(
@@ -139,7 +161,7 @@ impl Store {
         below: Option<u64>,
         limit: usize,
     ) -> Result<Vec<TaskSummaryCandidate>, StoreError> {
-        ReadTransaction::new(&self.connection()).list_task_summary_candidates(project, below, limit)
+        self.with_read(|read| read.list_task_summary_candidates(project, below, limit))?
     }
 
     pub fn list_task_filter_choices(
@@ -149,8 +171,7 @@ impl Store {
         after: Option<&str>,
         limit: usize,
     ) -> Result<Vec<TaskFilterChoice>, StoreError> {
-        ReadTransaction::new(&self.connection())
-            .list_task_filter_choices(project, dimension, after, limit)
+        self.with_read(|read| read.list_task_filter_choices(project, dimension, after, limit))?
     }
 }
 

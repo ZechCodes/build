@@ -789,12 +789,16 @@ impl AppState {
         }
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.attention");
+        self.note_status_attention_before_final_publication(owner);
+        self.save_attention_map();
+        true
+    }
+
+    pub(in crate::app) fn note_status_attention_before_final_publication(&mut self, owner: &str) {
         self.mark_deferred_attention_notice(owner);
         self.changes
             .note_board_lists(crate::changes::BoardLists::default());
         self.watchers.board_moved(self.worktree_roots());
-        self.save_attention_map();
-        true
     }
 
     fn save_attention_map(&self) {

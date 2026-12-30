@@ -2,7 +2,7 @@ use super::attachment_types::AttachmentAuthor;
 use super::inputs::{
     append_operation_reviewer_messages, normalize_post_viewing_contexts, optional_choice_revision,
     optional_operation_id, parse_option_choice, parse_thread_post_messages, parse_viewing_context,
-    required_operation_id, with_post_receipt, PostOrigin, ReviewerMessage,
+    required_operation_id, with_post_receipt, PostOrigin, ReviewerMessage, WebhookPost,
 };
 use super::operation_ledger::PendingOperationAcceptance;
 use super::read::thread_detail;
@@ -91,9 +91,9 @@ impl AppState {
     pub(in crate::app) fn thread_post_from_webhook(
         &mut self,
         params: &Value,
-        provenance: crate::thread::WebhookProvenance,
+        webhook: WebhookPost,
     ) -> Result<Value, String> {
-        self.post_to_thread(params, PostOrigin::relaying_webhook(provenance))
+        self.post_to_thread(params, PostOrigin::relaying_webhook(webhook))
     }
 
     /// Admit a deferred task using its persisted conversation generation and origin.
@@ -867,6 +867,7 @@ impl AppState {
             conversation_owner_id: address.conversation_entity_id.clone(),
             receipt,
             secrets: origin.secret_claim,
+            webhook: origin.from_webhook.map(|post| post.admission),
         }))
     }
 

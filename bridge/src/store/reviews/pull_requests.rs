@@ -26,16 +26,16 @@ impl Store {
         repository_id: &str,
         branch_ref: &str,
     ) -> Result<Option<String>, StoreError> {
-        self.connection().query_row(
+        self.with_read(|read| read.connection().query_row(
             "SELECT task_id FROM review_branch_bindings WHERE repository_id = ?1 AND dedicated_ref = ?2",
             params![repository_id, branch_ref],
             |row| row.get(0),
-        ).optional().map_err(StoreError::from)
+        ).optional().map_err(StoreError::from))?
     }
 
     /// Lightweight projection for task rows, without reading snapshots/actions.
     pub fn load_review_summary(&self, task_id: &str) -> Result<Option<ReviewSummary>, StoreError> {
-        ReadTransaction::new(&self.connection()).load_review_summary(task_id)
+        self.with_read(|read| read.load_review_summary(task_id))?
     }
 
     /// Prefer the workspace's active owner; otherwise retain its latest PR link.
@@ -44,20 +44,22 @@ impl Store {
         &self,
         workspace_id: &str,
     ) -> Result<Option<ReviewSummary>, StoreError> {
-        let conn = self.connection();
-        let task_id: Option<String> = conn.query_row(
-            "SELECT COALESCE(
-                (SELECT task_id FROM review_workspace_claims WHERE workspace_id = ?1),
-                (SELECT reviews.task_id FROM reviews
-                 JOIN tracker_tasks ON tracker_tasks.id = reviews.task_id
-                 WHERE reviews.workspace_id = ?1 AND json_extract(reviews.record, '$.mode') = 'pull_request'
-                 ORDER BY tracker_tasks.created_at DESC, tracker_tasks.number DESC LIMIT 1))",
-            [workspace_id], |row| row.get(0),
-        )?;
-        match task_id {
-            Some(id) => load_summary(&conn, &id),
-            None => Ok(None),
-        }
+        self.with_read(|read| {
+            let conn = read.connection();
+            let task_id: Option<String> = conn.query_row(
+                "SELECT COALESCE(
+                    (SELECT task_id FROM review_workspace_claims WHERE workspace_id = ?1),
+                    (SELECT reviews.task_id FROM reviews
+                     JOIN tracker_tasks ON tracker_tasks.id = reviews.task_id
+                     WHERE reviews.workspace_id = ?1 AND json_extract(reviews.record, '$.mode') = 'pull_request'
+                     ORDER BY tracker_tasks.created_at DESC, tracker_tasks.number DESC LIMIT 1))",
+                [workspace_id], |row| row.get(0),
+            )?;
+            match task_id {
+                Some(id) => load_summary(conn, &id),
+                None => Ok(None),
+            }
+        })?
     }
 }
 

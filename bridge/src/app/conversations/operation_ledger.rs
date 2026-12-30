@@ -10,6 +10,7 @@ pub(in crate::app) struct PendingOperationAcceptance {
     pub(in crate::app) conversation_owner_id: String,
     pub(in crate::app) receipt: OperationReceipt,
     pub(in crate::app) secrets: Option<crate::secrets::SecretPostBinding>,
+    pub(in crate::app) webhook: Option<crate::store::webhook_hooks::WebhookPostAdmission>,
 }
 
 impl PendingOperationAcceptance {

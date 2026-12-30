@@ -1944,19 +1944,19 @@ fn review6_hold_rechecks_after_reconcile_wins() {
 #[test]
 fn review6_pool_busy_preserves_then_retries() {
     let mut f = Review6::saved(true);
+    let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
     let pool = f.store.read_pool();
     let mut guards = vec![];
     while let Some(conn) = pool.try_acquire() {
         guards.push(conn);
     }
-    let notice = f.store.delivery_notices_ready(1).unwrap().pop().unwrap();
     assert!(matches!(
         f.store.screen_next_release(&[]),
         Err(crate::store::StoreError::TaskStallReadBusy)
     ));
     assert!(f.app.round3_pump_one_notice().is_err());
-    assert_eq!(f.store.delivery_notices_ready(1).unwrap()[0].id, notice.id);
     drop(guards);
+    assert_eq!(f.store.delivery_notices_ready(1).unwrap()[0].id, notice.id);
     pump(&mut f.app);
     pump(&mut f.app);
     assert_eq!(

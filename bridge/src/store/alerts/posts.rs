@@ -253,19 +253,21 @@ pub(crate) struct HandedPost {
 impl Store {
     /// Every post an owner has yet to be told of, oldest first.
     pub(crate) fn handed_posts(&self) -> Result<Vec<HandedPost>, StoreError> {
-        let connection = self.connection();
-        let queued = read(&connection, "WHERE owner_id IS NOT NULL", [])?;
-        let handed = queued.into_iter().map(|queued| {
-            let path = venue::project_path(&connection, &queued.post.entity_id)?;
-            Ok(HandedPost {
-                seq: queued.seq,
-                project_id: venue::project_id(&connection, &path)?,
-                author_id: queued.post.agent_id,
-                owner_id: queued.owner_id.unwrap_or_default(),
-                body: queued.post.body,
-                blocked: queued.blocked,
-            })
-        });
-        handed.collect()
+        self.with_read(|snapshot| {
+            let connection = snapshot.connection();
+            let queued = read(connection, "WHERE owner_id IS NOT NULL", [])?;
+            let handed = queued.into_iter().map(|queued| {
+                let path = venue::project_path(connection, &queued.post.entity_id)?;
+                Ok(HandedPost {
+                    seq: queued.seq,
+                    project_id: venue::project_id(connection, &path)?,
+                    author_id: queued.post.agent_id,
+                    owner_id: queued.owner_id.unwrap_or_default(),
+                    body: queued.post.body,
+                    blocked: queued.blocked,
+                })
+            });
+            handed.collect()
+        })?
     }
 }

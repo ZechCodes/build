@@ -269,6 +269,87 @@ fn a_hook_revoked_before_admission_is_refused_without_a_post() {
 }
 
 #[test]
+fn revocation_already_in_the_writer_wins_over_a_webhook_post() {
+    use crate::app::transactions::save_probe;
+    use crate::store::webhook_hooks::{WebhookHookOperation, WebhookOperationKind};
+    use crate::test_support::off_lock::OffLockGate;
+    use rusqlite::functions::FunctionFlags;
+
+    let mut f = fixture("webhook concurrent revocation");
+    let registry = f.hook();
+    let message = f.queued(&registry);
+    let inbox = WebhookInbox::new(&f.store);
+    let (revoking, revocation) = OffLockGate::new();
+    {
+        let connection = f.store.writer_for_test();
+        connection
+            .create_scalar_function(
+                "pause_revocation",
+                0,
+                FunctionFlags::SQLITE_UTF8,
+                move |_| {
+                    revoking.arrive();
+                    Ok(0)
+                },
+            )
+            .unwrap();
+        connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER pause_revocation_after_update
+                AFTER UPDATE OF state ON webhook_hooks WHEN NEW.state = 'revoked'
+                BEGIN SELECT pause_revocation(); END;",
+            )
+            .unwrap();
+    }
+
+    std::thread::scope(|threads| {
+        let revocation = revocation;
+        let store = &f.store;
+        let revoke = threads.spawn(move || {
+            store.webhook_hook_finish_operation(
+                &WebhookHookOperation {
+                    operation_id: "delete-hook".into(),
+                    kind: WebhookOperationKind::Delete,
+                    hook_id: "hk_1".into(),
+                    result: json!({}),
+                },
+                Some(WebhookHookState::Revoked),
+                None,
+            )
+        });
+        revocation.wait_for_arrival();
+        let (posting, post) = OffLockGate::new();
+        let state = &mut f.state;
+        let drain = threads.spawn(move || {
+            save_probe::on_next_save(move || posting.arrive());
+            drain_resolved(
+                &inbox,
+                &OpenGate,
+                &registry,
+                state,
+                &StopSignal::default(),
+                3_000,
+                1,
+            )
+        });
+        post.wait_for_arrival();
+        revocation.release();
+        assert!(revoke.join().unwrap().unwrap());
+        post.release();
+        let report = drain.join().unwrap().unwrap();
+        assert_eq!(report.refused, 1, "{report:?}");
+        assert_eq!(report.delivered, 0, "{report:?}");
+    });
+
+    assert_eq!(f.turns(&message.operation_id), 0);
+    assert!(f.store.operation(&message.operation_id).unwrap().is_none());
+    assert_eq!(
+        f.outcome().failure_code,
+        Some(WebhookFailureCode::HookRevoked)
+    );
+}
+
+#[test]
 fn the_roster_names_why_a_run_cannot_take_a_projects_call() {
     let mut f = fixture("webhook roster");
     let project = f.project.clone();

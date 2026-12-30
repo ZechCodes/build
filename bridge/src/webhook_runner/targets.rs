@@ -1,7 +1,6 @@
 //! The runner's target checks: the connection's hook list, the local
 //! registry and the agent roster, each able to refuse a call.
 
-use crate::store::webhook_hooks::{DeliveryHook, WebhookHookRecord, WebhookHookState};
 use crate::store::webhook_inbox::{
     WebhookBinding, WebhookCallId, WebhookFailureCode, WebhookTarget,
 };
@@ -47,12 +46,7 @@ impl LocalRegistry {
             .store
             .webhook_hook_for_delivery(&binding.hook_id)
             .map_err(|_| "webhook registry unavailable".to_owned())?;
-        Ok(match hook {
-            DeliveryHook::Found(hook) => {
-                registry_refusal(&hook, id, binding).map_or(Ok(hook.target), Err)
-            }
-            DeliveryHook::Absent | DeliveryHook::Unreadable => Err(WebhookFailureCode::HookRevoked),
-        })
+        Ok(hook.resolve(id, binding, &binding.target.entity_id))
     }
 }
 
@@ -63,25 +57,6 @@ impl WebhookTargets for LocalRegistry {
             Err(code) => TargetCheck::Refuse(code),
         })
     }
-}
-
-fn registry_refusal(
-    hook: &WebhookHookRecord,
-    id: &WebhookCallId,
-    binding: &WebhookBinding,
-) -> Option<WebhookFailureCode> {
-    let same_pairing = hook.device_id == id.device_id && hook.device_epoch == id.device_epoch;
-    let refusal = match hook.state {
-        _ if !same_pairing => Some(WebhookFailureCode::HookRevoked),
-        WebhookHookState::Active => None,
-        WebhookHookState::TargetMissing => Some(WebhookFailureCode::TargetMissing),
-        _ => Some(WebhookFailureCode::HookRevoked),
-    };
-    // The hosted hook names the project; the run behind it is local only.
-    let bound = hook.project_id == binding.target.entity_id
-        && hook.target.agent_id == binding.target.agent_id
-        && hook.handler_revision == binding.handler_revision;
-    refusal.or((!bound).then_some(WebhookFailureCode::TargetMismatch))
 }
 
 /// Every check in order; the first refusal or outage wins.

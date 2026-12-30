@@ -105,7 +105,7 @@ impl Store {
     }
 
     pub(crate) fn task_ask_resolution(&self, task: &str) -> Result<Option<String>, StoreError> {
-        ReadTransaction::new(&self.connection()).task_ask_resolution(task)
+        self.with_read(|read| read.task_ask_resolution(task))?
     }
 }
 

@@ -442,7 +442,7 @@ impl Store {
         &self,
         id: &str,
     ) -> Result<Option<RetentionBoundary>, StoreError> {
-        read_boundary(&self.connection(), id)
+        self.with_read(|read| read_boundary(read.connection(), id))?
     }
 
     /// Release expired draft reservations; the exact-reference file sweep is
@@ -485,8 +485,10 @@ impl Store {
         policy: RetentionPolicy,
         now: &str,
     ) -> Result<ConversationRetentionReport, StoreError> {
-        let cutoff = cutoff_time(policy, now)?;
-        report(&self.connection(), id, policy, &cutoff)
+        self.with_read(|read| {
+            let cutoff = cutoff_time(policy, now)?;
+            report(read.connection(), id, policy, &cutoff)
+        })?
     }
 
     /// Bounded keyset discovery for the background service.
@@ -495,15 +497,17 @@ impl Store {
         after_id: Option<&str>,
         limit: usize,
     ) -> Result<Vec<String>, StoreError> {
-        let conn = self.connection();
-        let mut statement =
-            conn.prepare("SELECT id FROM agents WHERE id > ?1 ORDER BY id LIMIT ?2")?;
-        let rows = statement.query_map(
-            rusqlite::params![after_id.unwrap_or(""), limit.min(BATCH_ROWS) as i64],
-            |row| row.get(0),
-        )?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        self.with_read(|read| {
+            let conn = read.connection();
+            let mut statement =
+                conn.prepare("SELECT id FROM agents WHERE id > ?1 ORDER BY id LIMIT ?2")?;
+            let rows = statement.query_map(
+                rusqlite::params![after_id.unwrap_or(""), limit.min(BATCH_ROWS) as i64],
+                |row| row.get(0),
+            )?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::from)
+        })?
     }
 
     /// This read-only report never advances a boundary or changes history.
@@ -512,7 +516,7 @@ impl Store {
         policy: RetentionPolicy,
         now: &str,
     ) -> Result<Vec<ConversationRetentionReport>, StoreError> {
-        ReadTransaction::new(&self.connection()).retention_report(policy, now)
+        self.with_read(|read| read.retention_report(policy, now))?
     }
 
     /// Each call rechecks delivery protection inside the write transaction.

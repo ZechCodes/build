@@ -20,6 +20,7 @@ use super::{
 };
 use crate::alert::{AlertDraft, AttentionLevel, LevelSetBy};
 use crate::app::mcp::McpConversationGeneration;
+use crate::app::transactions::AgentWrite;
 use crate::app::VerbReply;
 use crate::app::{AppMutex, AppState, DeferredWork};
 use crate::mcp::BridgeAction;
@@ -31,7 +32,7 @@ use crate::timing::FrameTimer;
 use crate::tracker::{Actor, Placement, Task};
 use serde_json::{json, Value};
 
-impl AppState {
+impl AgentWrite<'_> {
     /// The tracker's tools. `None` is "not one of mine", which is every other
     /// action either working surface answers.
     pub(in crate::app) fn task_surface_action(
@@ -288,12 +289,20 @@ impl AppState {
             } => self.place_task_as_agent(&scope, task_id, placement, task_admission.footprint()),
             _ => return None,
         };
+        if self.uses_candidate() && wants_tracking(action) {
+            return Some(
+                self.also_track_reserved(&scope, action, answered)
+                    .map(VerbReply::from),
+            );
+        }
         Some(
             self.also_track(&scope, action, answered)
                 .map(VerbReply::from),
         )
     }
+}
 
+impl AppState {
     /// The assignment's returned delivery, wrapped so that tracking
     /// applies once it lands. Work it cannot follow up goes back as is.
     fn defer_assignment_tracking(
@@ -509,7 +518,9 @@ impl AppState {
             .unwrap_or_else(|| format!("Agent {}", comment.author.agent_id().unwrap_or_default()));
         Some(reading.sentence(&author))
     }
+}
 
+impl AgentWrite<'_> {
     #[allow(clippy::too_many_arguments)]
     fn create_task_as_agent(
         &mut self,
@@ -558,24 +569,27 @@ impl AppState {
             &now,
         );
         let (draft, events) = self.placed_draft(draft, created, &placement, &now)?;
+        self.tracker_store()?;
         let mut records = Vec::new();
         let result = self
-            .tracker_store()?
-            .create_tracker_task_waiting_on_with_receipt(
-                secret,
-                |_| {
-                    Ok(ObservedTaskCreate {
-                        draft,
-                        events: events.as_slice().into(),
-                        waiting_on: waiting_on.into(),
-                    })
-                },
-                |tx, task| {
-                    let request = secret.ok_or(StoreError::TaskSecretInvalid)?;
-                    records = request.claim_new_body(tx, task)?;
-                    claim_descriptors(&records)
-                },
-            )
+            .with_store(|store| {
+                store.create_tracker_task_waiting_on_with_receipt(
+                    secret,
+                    |_| {
+                        Ok(ObservedTaskCreate {
+                            draft,
+                            events: events.as_slice().into(),
+                            waiting_on: waiting_on.into(),
+                        })
+                    },
+                    |tx, task| {
+                        let request = secret.ok_or(StoreError::TaskSecretInvalid)?;
+                        records = request.claim_new_body(tx, task)?;
+                        claim_descriptors(&records)
+                    },
+                )
+            })
+            .expect("validated task store")
             .map_err(|error| match secret {
                 Some(_) => task_secret_store_message(error),
                 None => error.to_string(),
@@ -594,7 +608,7 @@ impl AppState {
         // created row and the agent's account before sending filing notices.
         let mut write = TaskWrite::by(scope.actor.clone(), publication.current.task.clone());
         write.events = events;
-        self.publish_observed_task_action(&scope.project_id, &write, &publication);
+        self.publish_task_action_reserved(&scope.project_id, &write, &publication);
         self.publish_task_secret_claims(&scope.project_id, records);
         self.push_task_news(&write);
         let mut row = self.observed_task_json(&scope.project_id, &publication.current);
@@ -603,7 +617,9 @@ impl AppState {
         }
         Ok(json!({"task": row, "placed": placed_word(&publication.current.task)}))
     }
+}
 
+impl AppState {
     fn replay_agent_task_write(
         &self,
         scope: &TaskScope,
@@ -686,7 +702,9 @@ impl AppState {
         }
         Ok(answered)
     }
+}
 
+impl AgentWrite<'_> {
     fn comment_task_as_agent(
         &mut self,
         scope: &TaskScope,
@@ -743,6 +761,11 @@ impl AppState {
             });
         }
         let write = super::comments::comment_write(task, comment, metadata.expected_review_version);
+        if self.uses_candidate() && asks.secret.is_none() && attachments.is_empty() {
+            return self
+                .commit_reserved_comment(&scope.project_id, write, &now)
+                .map(VerbReply::from);
+        }
         self.commit_comment_write(
             &scope.project_id,
             write,
@@ -754,6 +777,52 @@ impl AppState {
         .map(VerbReply::from)
     }
 
+    fn also_track_reserved(
+        &mut self,
+        scope: &TaskScope,
+        action: &BridgeAction,
+        answered: Result<Value, String>,
+    ) -> Result<Value, String> {
+        let mut answered = answered?;
+        if finished_by(action, &answered["task"]) {
+            return Ok(answered);
+        }
+        let Some(task_id) = answered["task"]["id"].as_str() else {
+            return Ok(answered);
+        };
+        match self.track_after_reserved_mcp_write(scope, task_id) {
+            Ok(Some(tracked)) => replace_task_reply(&mut answered, tracked),
+            Ok(None) => {}
+            Err(error) => eprintln!("track {task_id} alongside the write: {error}"),
+        }
+        Ok(answered)
+    }
+
+    fn track_after_reserved_mcp_write(
+        &mut self,
+        scope: &TaskScope,
+        task_id: &str,
+    ) -> Result<Option<Value>, String> {
+        let actor = &scope.actor;
+        let agent = actor.agent_id().ok_or("only an agent can track a task")?;
+        let task = self.task_of_this_agents_project(scope, task_id)?;
+        let mut write = TaskWrite::by(actor.clone(), task);
+        if !write.task.track(agent)? {
+            return Ok(None);
+        }
+        let now = crate::store::now_rfc3339();
+        write.event(
+            actor,
+            crate::tracker::TaskEventKind::Tracked,
+            json!({"agent_id":agent}),
+            &now,
+        );
+        self.commit_mcp_task_write(&scope.project_id, write, &now)
+            .map(Some)
+    }
+}
+
+impl AppState {
     fn assign_task_as_agent(
         &mut self,
         scope: &TaskScope,
@@ -779,7 +848,9 @@ impl AppState {
             Some(sender),
         )
     }
+}
 
+impl AgentWrite<'_> {
     fn move_task_as_agent(
         &mut self,
         scope: &TaskScope,
@@ -793,7 +864,7 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(scope.actor.clone(), task);
         edits::move_to(&mut write, &status, &scope.actor, json!({}), &now);
-        self.commit_task_write(&scope.project_id, write, &now)
+        self.commit_mcp_task_write(&scope.project_id, write, &now)
     }
 
     fn label_task_as_agent(
@@ -830,7 +901,7 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(scope.actor.clone(), task);
         edits::apply_update(&mut write, &json!({ "labels": labels }), &scope.actor, &now)?;
-        let mut answer = self.commit_task_write(&scope.project_id, write, &now)?;
+        let mut answer = self.commit_mcp_task_write(&scope.project_id, write, &now)?;
         answer["labels"] = answer["task"]["labels"].clone();
         Ok(answer)
     }
@@ -848,9 +919,11 @@ impl AppState {
         let now = crate::store::now_rfc3339();
         let mut write = TaskWrite::by(scope.actor.clone(), task);
         edits::close(&mut write, &scope.actor, reason, &now);
-        self.commit_task_write(&scope.project_id, write, &now)
+        self.commit_mcp_task_write(&scope.project_id, write, &now)
     }
+}
 
+impl AppState {
     /// `track_task` / `untrack_task` — the CALLER starts or stops watching.
     ///
     /// The agent is the caller and never an argument: a tool that could

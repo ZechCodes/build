@@ -97,17 +97,7 @@ impl Store {
         limit: usize,
         secret_project: Option<&str>,
     ) -> Result<TaskTimelinePage, StoreError> {
-        let connection = self.connection();
-        let transaction = connection.unchecked_transaction()?;
-        let page = ReadTransaction::new(&transaction).timeline_page(
-            task,
-            before,
-            anchor,
-            limit,
-            secret_project,
-        )?;
-        transaction.commit()?;
-        Ok(page)
+        self.with_read(|read| read.timeline_page(task, before, anchor, limit, secret_project))?
     }
 
     pub fn task_timeline_page(
@@ -116,7 +106,7 @@ impl Store {
         before: Option<&str>,
         limit: usize,
     ) -> Result<TaskTimelinePage, StoreError> {
-        ReadTransaction::new(&self.connection()).task_timeline_page(task, before, limit)
+        self.with_read(|read| read.task_timeline_page(task, before, limit))?
     }
     pub fn task_timeline_anchor_page(
         &self,
@@ -124,7 +114,7 @@ impl Store {
         anchor: &str,
         limit: usize,
     ) -> Result<TaskTimelinePage, StoreError> {
-        ReadTransaction::new(&self.connection()).task_timeline_anchor_page(task, anchor, limit)
+        self.with_read(|read| read.task_timeline_anchor_page(task, anchor, limit))?
     }
 }
 

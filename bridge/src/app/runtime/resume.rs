@@ -88,11 +88,16 @@ impl AppState {
             },
             None => None,
         };
-        let wanted = resume_is_wanted(dir, |key| std::env::var(key).ok());
-        clear_opt_out_file(dir);
         let clock =
             Arc::clone(&LoggedAppLock::lock_device_read(state, "bridge.resume.clock").frame_clock);
         let timer = clock.frame(RESUME_METHOD);
+        // Keep the saved roster and its opt-out on disk while the provider
+        // outbox can wait for Device or a store write.
+        if let Err(error) = Self::replay_provider_recovery_on_boot(state, &timer) {
+            eprintln!("resume: provider failure notices remain pending: {error}");
+        }
+        let wanted = resume_is_wanted(dir, |key| std::env::var(key).ok());
+        clear_opt_out_file(dir);
         let mut roster = ResumeRoster::take(dir).unwrap_or_default();
         if !wanted {
             eprintln!(
@@ -103,9 +108,6 @@ impl AppState {
         }
         let checkouts = Self::standing_resume_checkouts(state, &roster);
         let gone = wanted.then(|| waiting_notices::missing_checkouts(state));
-        if let Err(error) = Self::replay_provider_recovery_on_boot(state, &timer) {
-            eprintln!("resume: provider failure notices remain pending: {error}");
-        }
         let resumed = resume_entries(&roster, |entry| {
             #[cfg(test)]
             before_resume_entry::run();

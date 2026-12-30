@@ -5,6 +5,42 @@ use crate::tracker::Actor;
 mod recovery;
 
 #[test]
+fn review_worker_posts_revision_to_legacy_task_conversation() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let (run, reviewer) = legacy_review_agent(&mut app);
+    let workspace_id = workspace(&mut app, &project, "legacy revision");
+    let mut params = opening::params(&workspace_id);
+    params.reviewer = Some(ReviewReviewer::Agent {
+        agent_id: reviewer.clone(),
+    });
+    let opened = opening::open_direct(&mut app, params, Actor::User);
+    let next = publish_next_revision(&app, opened["task"]["id"].as_str().unwrap());
+    let store = app.tracker_store().unwrap().clone();
+    let operation = format!("review-revision-{next}");
+    assert!(store.operation(&operation).unwrap().is_none());
+
+    let clock = app.frame_clock.clone();
+    let state = Arc::new(crate::app::AppMutex::new(app));
+    for _ in 0..2 {
+        crate::app::tracker::review_delivery_step(&Arc::downgrade(&state), &store, &clock)
+            .unwrap()
+            .unwrap();
+    }
+
+    let receipt = store.operation(&operation).unwrap().unwrap();
+    assert_eq!(receipt.delivery_target(), (run.as_str(), reviewer.as_str()));
+    assert!(
+        revision_message(&mut state.lock().unwrap(), &run, &reviewer, &next)
+            .contains("Revision 2 is ready")
+    );
+    assert_eq!(
+        store.review_revision_dispatch_result(&next).unwrap().0,
+        "delivered"
+    );
+}
+
+#[test]
 fn new_revision_redispatches_agent_assignee_once_with_previous_revision_baseline() {
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(home.path());

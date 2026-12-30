@@ -70,6 +70,30 @@ fn save_run_record(
     .map_err(|e| format!("run store: {e}"))
 }
 
+fn save_plan_record(
+    store: &Store,
+    record: &PersistedPlan,
+    roster: &[crate::agent::Agent],
+    acceptance: Option<&PendingOperationAcceptance>,
+) -> Result<(), String> {
+    match acceptance {
+        Some(acceptance) => {
+            acceptance.check_owner(&record.id)?;
+            store
+                .save_task_plan_accepting_post(
+                    record,
+                    roster,
+                    &acceptance.receipt,
+                    acceptance.secrets.as_ref(),
+                    acceptance.webhook.as_ref(),
+                )
+                .map(|_| ())
+        }
+        None => store.save_task_plan_with_roster(record, roster),
+    }
+    .map_err(|e| format!("task store: {e}"))
+}
+
 impl AppState {
     /// Write a plan's durable core to the store (atomic replace). A no-op
     /// without a configured store (unit tests); an error surfaces to the caller
@@ -97,11 +121,9 @@ impl AppState {
             publication_clock.publication_phase(crate::timing::PublicationPhase::Persist);
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("finisher.save");
-        if let Some(acceptance) = acceptance {
-            acceptance.check_owner(plan_id)?;
-        }
         let Some(store) = self.store.as_ref() else {
             if let Some(acceptance) = acceptance {
+                acceptance.check_owner(plan_id)?;
                 self.operation_ledger
                     .remember_in_memory_acceptance(&acceptance.receipt);
             }
@@ -109,19 +131,7 @@ impl AppState {
         };
         let mut record = self.plan_record(plan_id, active, clock);
         let roster = active.agents.agents();
-        match acceptance {
-            Some(acceptance) => store
-                .save_task_plan_accepting_post(
-                    &record,
-                    roster,
-                    &acceptance.receipt,
-                    acceptance.secrets.as_ref(),
-                    acceptance.webhook.as_ref(),
-                )
-                .map(|_| ()),
-            None => store.save_task_plan_with_roster(&record, roster),
-        }
-        .map_err(|e| format!("task store: {e}"))?;
+        save_plan_record(store, &record, roster, acceptance)?;
         self.notify_bound_post_secrets(acceptance.and_then(|post| post.secrets.as_ref()));
         self.board
             .attention_mut()

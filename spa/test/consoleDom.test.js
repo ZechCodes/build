@@ -60,6 +60,7 @@ const { resetHttpConnections, restoreHttpConnections, selectHttpConnection } = a
 const { mountConsole, resetConsoleMemory } = await import("../src/core/console.js");
 const { consoleKey, markConsoleTerminal, takeConsoleTerminal } = await import("../src/core/consoleModel.js");
 const { readUiRecord, wipeUiRecords, writeUiRecord } = await import("../src/core/localUiStore.js");
+const { writeCached, readCached } = await import("../src/core/localCache.js");
 const { uiAddress } = await import("../src/core/localUiState.js");
 
 const flush = async () => {
@@ -392,7 +393,7 @@ describe("a console with no terminals", () => {
     region().querySelector('[data-close="term-1"]').click();
     await flush();
     expect(size()).toBe("collapsed");
-    expect(await storedSize()).toBe("full");
+    expect(await storedSize()).toBe("collapsed");
     region().querySelector(".console-new").click();
     await flush();
     expect(size()).toBe("full");
@@ -414,7 +415,7 @@ describe("a console with no terminals", () => {
     expect(size()).toBe("collapsed");
   });
 
-  it("stays shut until the checkout it remembers as open has something in it", async () => {
+  it("keeps a confirmed empty checkout shut when another device opens a shell", async () => {
     await writeUiRecord(sizeAddress(), { size: "half", reopenSize: "half" });
     await seedConsoleWorld({ terminals: [] });
     panel = mountConsole(region(), branchAddress());
@@ -425,7 +426,7 @@ describe("a console with no terminals", () => {
 
     await seedConsoleTerminals(["term-1"]);
     await flush();
-    expect(size()).toBe("half");
+    expect(size()).toBe("collapsed");
   });
 
   it("reopens at the size it was left at, not at half, once it has been shut", async () => {
@@ -529,18 +530,127 @@ describe("disposal", () => {
 });
 
 
+describe.each(["project", "workspace"])("last terminal in a %s console", (kind) => {
+  const context = () => ({ ...branchAddress(), kind, workspaceId: "ws" });
+  const roster = { deviceId: "dev-1", kind: "terminals",
+    entityId: kind === "project" ? 'project:["p1","code","/code"]' : 'workspace:["ws",null]' };
+  const fold = async () => (await readUiRecord(sizeAddress(context())))?.value;
+  const publish = (...ids) => writeCached(roster, { tabs: ids.map(term_id => ({ term_id })) });
+
+  beforeEach(async () => {
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" },
+      [{ project_id: "p1", sources: [{ id: "code", path: "/code" }] }]);
+    await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-terminal-support" }, { projectSources: true });
+    await writeUiRecord(sizeAddress(context()), { size: "full", reopenSize: "full" });
+  });
+
+  it("saves the collapse on shell exit, restores focus and reopens at full height", async () => {
+    await publish("term-1");
+    await mount(context());
+    const input = panes[0].host.appendChild(document.createElement("textarea"));
+    input.focus();
+    panes[0].opts.onExit();
+    await flush();
+    expect(await fold()).toEqual({ size: "collapsed", reopenSize: "full" });
+    expect(size()).toBe("collapsed");
+    expect(document.activeElement).toBe(bar());
+    panel.dispose();
+    await mount(context());
+    expect(size()).toBe("collapsed");
+    region().querySelector(".console-new").click();
+    await flush();
+    expect(size()).toBe("full");
+    expect(tabs()).toHaveLength(1);
+  });
+
+  it("keeps the remaining tab open and returns focus to the bar after the last ×", async () => {
+    await publish("term-1", "term-2");
+    await mount(context());
+    const close = () => region().querySelector(".console-tab.active [data-close]");
+    close().click();
+    await flush();
+    expect(size()).toBe("full");
+    expect(tabs()).toHaveLength(1);
+    close().focus();
+    close().click();
+    await flush();
+    expect(document.activeElement).toBe(bar());
+    expect((await fold()).size).toBe("collapsed");
+  });
+
+  it("keeps the last shell after a failed close", async () => {
+    await publish("term-1");
+    await mount(context());
+    manager.closeTerminal.mockRejectedValue(new Error("socket lost"));
+    region().querySelector("[data-close]").click();
+    await flush();
+    expect(tabs()).toHaveLength(1);
+    expect(size()).toBe("full");
+  });
+
+  it("repairs a stale open size only once a roster confirms there are no tabs", async () => {
+    manager.listTerminals.mockRejectedValue(new Error("list failed"));
+    await mount(context());
+    expect(manager.listTerminals).toHaveBeenCalled();
+    expect(await readCached(roster)).toBeFalsy();
+    expect(size()).toBe("full");
+    expect((await fold()).size).toBe("full");
+    await publish();
+    await flush();
+    expect(await fold()).toEqual({ size: "collapsed", reopenSize: "full" });
+    await publish("term-2");
+    await flush();
+    expect(size()).toBe("collapsed");
+  });
+
+  it("stays open across an empty push during creation", async () => {
+    const creating = Promise.withResolvers();
+    manager.createTerminal.mockReturnValue(creating.promise);
+    await publish("term-1");
+    await mount(context());
+    region().querySelector(".console-new").click();
+    await publish();
+    await flush();
+    expect(size()).toBe("full");
+    expect((await fold()).size).toBe("full");
+    creating.resolve({ term_id: "term-2" });
+    await flush();
+    expect(size()).toBe("full");
+    expect(tabs()).toHaveLength(1);
+  });
+});
+
 describe("original-source project console", () => {
   const source = (id, path) => ({ id, path, name: id === "code" ? "Code" : "Docs", is_git: id === "code" });
   const scope = (id, path) => ({ project_id: "p1", source_id: id, source_path: path });
   const address = (id, path, deviceId = "dev-1") => ({ deviceId, entityId: `project:${JSON.stringify(["p1", id, path])}`, kind: "terminals" });
   async function projectWorld(deviceId = "dev-1") {
-    const { writeCached } = await import("../src/core/localCache.js");
     await writeCached({ deviceId, entityId: "", kind: "projects" }, [{ project_id: "p1", sources: [source("code", "/code"), source("docs", "/docs")] }]);
     await writeCached({ deviceId, entityId: "", kind: "project-terminal-support" }, { projectSources: true });
     await writeCached(address("code", "/code", deviceId), { tabs: [{ term_id: "term-1" }] });
     await writeCached(address("docs", "/docs", deviceId), { tabs: [{ term_id: "term-2" }] });
   }
   const projectContext = (over = {}) => ({ kind: "project", projectId: "p1", deviceId: "dev-1", cacheScope: consoleCacheScope(over.deviceId || "dev-1"), ...over });
+
+  it("waits for every source and lets the user deliberately open an empty panel", async () => {
+    const { deleteCached } = await import("../src/core/localCache.js");
+    await projectWorld();
+    await mount(projectContext());
+    await open();
+    manager.listTerminals.mockRejectedValue(new Error("list failed"));
+    await deleteCached(address("docs", "/docs"));
+    await writeCached(address("code", "/code"), { tabs: [] });
+    await flush();
+    expect(size()).toBe("half");
+    await writeCached(address("docs", "/docs"), { tabs: [] });
+    await flush();
+    expect(size()).toBe("collapsed");
+    await open();
+    await writeCached(address("docs", "/docs"), { tabs: [] });
+    await flush();
+    expect(size()).toBe("half");
+    expect(region().textContent).toContain("Choose a source");
+  });
 
   it("paints cached source labels without creating shells and keeps the shell when new-tab source changes", async () => {
     await projectWorld();
@@ -560,7 +670,6 @@ describe("original-source project console", () => {
 
   it("closes the immutable source scope and changes only that source cache", async () => {
     await projectWorld(); await mount(projectContext());
-    const { readCached } = await import("../src/core/localCache.js");
     const close = region().querySelectorAll("[data-close]")[1];
     expect(close.tagName).toBe("BUTTON");
     expect(close.getAttribute("aria-label")).toBe("Close Docs · Terminal 1");
@@ -572,7 +681,6 @@ describe("original-source project console", () => {
 
   it("keeps cached tabs on older bridges and paints an update notice", async () => {
     await projectWorld();
-    const { writeCached } = await import("../src/core/localCache.js");
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "project-terminal-support" }, { projectSources: false });
     await mount(projectContext()); panel.toggle(); await flush();
     expect(tabs()).toEqual(["Code · Terminal 1", "Docs · Terminal 1"]);
@@ -583,7 +691,6 @@ describe("original-source project console", () => {
 
   it("does not reuse another device or a moved source's shells", async () => {
     await projectWorld(); await mount(projectContext()); panel.toggle(); await flush();
-    const { writeCached } = await import("../src/core/localCache.js");
     await writeCached(address("code", "/code", "dev-2"), { tabs: [{ term_id: "term-99" }] }); await flush();
     expect(tabs()).toEqual(["Code · Terminal 1", "Docs · Terminal 1"]);
     await writeCached({ deviceId: "dev-1", entityId: "", kind: "projects" }, [{ project_id: "p1", sources: [source("code", "/new"), source("docs", "/docs")] }]); await flush();

@@ -133,7 +133,7 @@ describe("opening a conversation with snoozed alerts", () => {
     place: { project_id: "proj-1", task_ids: [TASK.taskId] } };
   const expanded = () => part("fold").getAttribute("aria-expanded") === "true";
 
-  it.each([[AGENT, {}], [TASK, onTask]])("starts $kind folded on the first cached paint, once per visit", async (place, fields) => {
+  it.each([[AGENT, {}], [TASK, onTask]])("starts %o folded on the first cached paint, once per visit", async (place, fields) => {
     const question = free({ ...fields, snooze });
     await rememberAlertSupport(deviceId, { alerts: { v1: true } });
     await writeAlerts(deviceId, [question]);
@@ -181,6 +181,36 @@ describe("opening a conversation with snoozed alerts", () => {
     panel.show(slot, TASK);
     expect(expanded()).toBe(false);
     expect(part("fold").getAttribute("aria-label")).toContain("1 snoozed question");
+  });
+
+  it("never expands while reading a cached source snooze on a cold start", async () => {
+    const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12, snooze });
+    await writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
+    const paints = [];
+    const watcher = new MutationObserver(() => {
+      if (!slot.hidden) paints.push(expanded());
+    });
+    watcher.observe(slot, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+    try {
+      await open([free(onTask)], { place: TASK });
+      await loadAlerts([deviceId]);
+      expect(paints).toEqual([false]);
+    } finally { watcher.disconnect(); }
+  });
+
+  it("leaves the pill in place at the deadline but opens active on the next visit", async () => {
+    const end = Date.now() + 60_000;
+    await open([free({ snooze: { until: new Date(end).toISOString() } })]);
+    expect(expanded()).toBe(false);
+    const now = vi.spyOn(Date, "now").mockReturnValue(end);
+    try {
+      window.dispatchEvent(new Event("pageshow"));
+      await vi.waitFor(() => expect(slot.classList.contains("is-snoozed")).toBe(false));
+      expect(expanded()).toBe(false);
+      panel.show(slot, TASK);
+      panel.show(slot, AGENT);
+      expect(expanded()).toBe(true);
+    } finally { now.mockRestore(); }
   });
 
   it("opens the specific snoozed alert requested before the cache arrives", async () => {

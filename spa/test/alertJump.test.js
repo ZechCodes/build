@@ -214,4 +214,17 @@ describe("a link to an alert from elsewhere", () => {
     panel.show(slot, TASK);
     await vi.waitFor(() => expect(goTo).toHaveBeenCalledExactlyOnceWith(TO_COMMENT));
   });
+
+  it("opens the snoozed question when following its task link from the agent", async () => {
+    const alert = onTask({ snooze: { until: null } });
+    await open([alert]);
+    const fold = () => slot.querySelector("[data-alert-fold]");
+    fold().click();
+    const link = sourceLink();
+    link.addEventListener("click", (event) => event.preventDefault());
+    link.click();
+    panel.show(slot, TASK);
+    expect(fold().getAttribute("aria-expanded")).toBe("true");
+    expect(slot.querySelector("[data-alert-text]").textContent).toBe(alert.text);
+  });
 });

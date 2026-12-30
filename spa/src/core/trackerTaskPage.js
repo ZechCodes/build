@@ -1449,7 +1449,7 @@ export function mountTaskPage(host, options) {
     comments = mountComposerAttachments(form, {
       ids: { input: COMMENT_INPUT_ID },
       upload: uploadCommentFile,
-      onError: (message) => notifyError("Could not attach that file", message),
+      onError: (message) => notifyError(message),
       accepting: () => !isFinished(state.task) && !state.sending && !secretComment.pending(),
       ...secretComment.trayOptions,
       readAttachments: () => state.files,

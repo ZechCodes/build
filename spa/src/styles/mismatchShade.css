@@ -10,6 +10,9 @@
 }
 .mismatch-shade:focus { outline:none; }
 .mismatch-shade[hidden] { display:none; }
+/* Let hit testing through immediately, even during a reveal animation.
+   Opacity keeps any keyboard focus on a shade button until a real drop. */
+.mismatch-shade[data-file-preview] { opacity:0 !important; pointer-events:none; }
 /* From the foot of the nav (core/shadeCover.js measures it), over the console,
    under the floating panel and every menu. */
 #view > .mismatch-shade { position:absolute; inset:var(--shade-top, 0px) 0 0; z-index:40; }

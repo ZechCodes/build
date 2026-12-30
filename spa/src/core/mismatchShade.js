@@ -26,6 +26,7 @@ import { followTasks } from "./followTasks.js";
 import { AGENT_CHOICE, PICK_CHOICE, TASKS_CHOICE, agentChat, belongs, placeOf, routeChat, shadeModel, taskChat } from "./mismatchShadeModel.js";
 import { TASKS_BUTTON, shadeHtml } from "./mismatchShadeRender.js";
 import { hide, reveal, settleHidden } from "./motion.js";
+import { watchPanelFileDrops } from "./panelFileDrops.js";
 import { createShadeCover } from "./shadeCover.js";
 import { chosenChat, keepPanelOverPage, subscribeChat } from "./shell.js";
 import { subscribeFeed } from "./taskFeed.js";
@@ -78,6 +79,7 @@ function createShade(side, { onPress, onKey, onRedraw }) {
   host?.append(element);
   let html = "";
   let covering = false;
+  let previewing = false;
 
   const focusOther = () => FOCUS_SIDE[otherSide(side)]();
   const under = createShadeCover(host, element, { nav: NAV[side], spared: SPARED[side], onLostFocus: focusOther });
@@ -94,7 +96,7 @@ function createShade(side, { onPress, onKey, onRedraw }) {
     paint(model);
     if (covering) return;
     covering = true;
-    const held = under.cover();
+    const held = !previewing && under.cover();
     element.inert = false;
     void reveal(element, { axis: "opacity" });
     if (held) focusOther();
@@ -108,12 +110,22 @@ function createShade(side, { onPress, onKey, onRedraw }) {
     if (held) document.activeElement.blur();
     under.lift();
     element.inert = true;
-    void hide(element, { axis: "opacity" });
+    if (previewing) settleHidden(element);
+    else void hide(element, { axis: "opacity" });
     if (held) FOCUS_SIDE[side]();
   }
 
   return {
     cover, lift,
+    // Keep the buttons mounted and focusable. Hiding or making the shade
+    // inert here would blur a focused button even when the drag is cancelled.
+    preview(active) {
+      previewing = active;
+      element.toggleAttribute("data-file-preview", active);
+      if (!covering) return;
+      if (active) under.lift();
+      else if (under.cover()) focusOther();
+    },
     dispose() {
       if (covering) under.lift();
       window.removeEventListener("pointerdown", onPointerDown, true);
@@ -234,7 +246,7 @@ export function mountMismatchShade() {
   const gate = new MutationObserver(schedule);
   gate.observe(document.body, { attributes: true, attributeFilter: ["class"] });
   const stops = [
-    watchFocusedSide(), subscribeFocusedSide(schedule), subscribeChat(schedule), subscribeConversation(schedule),
+    watchPanelFileDrops(shades, switchTo), watchFocusedSide(), subscribeFocusedSide(schedule), subscribeChat(schedule), subscribeConversation(schedule),
     subscribeLayout(onLayout), () => gate.disconnect(), tasks.dispose, tasksMenu.dispose,
     subscribeFeed((next) => {
       feed = next;

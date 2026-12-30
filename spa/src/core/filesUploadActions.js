@@ -30,6 +30,17 @@ const inNewMenu = (event) => event.target.closest?.(".fupload-new");
 const keepFromTree = (event) => event.stopPropagation();
 const destination = (root, parent) => [root.label, parent].filter(Boolean).join(" / ") || "/";
 
+// A shade may still be the event target on the first dragover or drop.
+// Let the shell ask the mounted tree about the row now under the pointer.
+const trees = new WeakMap();
+export function filesUploadTargetAt(element) {
+  for (let node = element; node; node = node.parentElement) {
+    const resolve = trees.get(node);
+    if (resolve) return resolve(element);
+  }
+  return null;
+}
+
 /** Directory affordances decorate existing rows; drag feedback only changes a
  * class and an overlay attribute, preserving the tree's elements and geometry. */
 export function mountFilesUploadActions(host, { roots, capabilities, uploads, callRpc, onCreated, onFinished, deviceId, readOnly }) {
@@ -54,10 +65,10 @@ export function mountFilesUploadActions(host, { roots, capabilities, uploads, ca
   const rootHead = (root) => directoryRows(host).find((row) => rootOf(row) === root && !row.dataset.path);
   const parentRow = (root, path) => directoryRows(host).find((row) => rootOf(row) === root && row.dataset.path === path) || rootHead(root);
 
-  const targetOf = (event) => {
-    const row = event.target.closest?.(".frow");
+  const targetOf = (element) => {
+    const row = element.closest?.(".frow");
     if (row?.dataset.kind === "dir") return targetOfRow(row);
-    const root = row ? rootOf(row) : rootOf(event.target.closest?.("[data-root]") || host);
+    const root = row ? rootOf(row) : rootOf(element.closest?.("[data-root]") || host);
     if (!root) return null;
     const parent = row?.dataset.path ? parentPath(row.dataset.path) : "";
     return { root, parent, row: parentRow(root, parent) };
@@ -82,27 +93,39 @@ export function mountFilesUploadActions(host, { roots, capabilities, uploads, ca
     const root = roots.find((candidate) => candidate.id === rootId);
     if (root) onCreated({ ...root, scope }, parent, path);
   };
+  const receive = (target, dataTransfer) => {
+    if (locked()) return notifyError("This project is archived. Restore it to upload files.");
+    if (!support.uploads) return notifyError("Update the bridge to upload files");
+    void uploads.enqueueDrop({ ...uploadTarget(target), dataTransfer, onDirectory: createdDirectory })
+      .catch((error) => notifyError("Could not upload files", error.message));
+  };
+  const resolveDrop = (element) => {
+    const target = targetOf(element);
+    if (!target?.root) return null;
+    return {
+      element: host,
+      highlight: () => support.uploads && !locked() ? markDrop(target) : clearDrop(),
+      clear: clearDrop,
+      drop: (transfer) => receive(target, transfer),
+    };
+  };
+  trees.set(host, resolveDrop);
   const onDragOver = (event) => {
     if (!fileDrag(event)) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "copy";
-    const target = targetOf(event);
-    if (support.uploads && target?.root) markDrop(target);
+    event.dataTransfer.dropEffect = "copy";
+    const target = resolveDrop(event.target);
+    if (target) target.highlight();
     else clearDrop();
   };
   const onDragLeave = (event) => {
     if (!host.contains(event.relatedTarget)) clearDrop();
   };
   const onDrop = (event) => {
-    if (locked()) return;
     if (!fileDrag(event)) return;
     event.preventDefault();
-    const target = targetOf(event);
     clearDrop();
-    if (!target?.root) return;
-    if (!support.uploads) return notifyError("Update the bridge to upload files");
-    void uploads.enqueueDrop({ ...uploadTarget(target), dataTransfer: event.dataTransfer, onDirectory: createdDirectory })
-      .catch((error) => notifyError("Could not upload files", error.message));
+    resolveDrop(event.target)?.drop(event.dataTransfer);
   };
 
   const closeDraft = () => {
@@ -257,6 +280,7 @@ export function mountFilesUploadActions(host, { roots, capabilities, uploads, ca
     setCapabilities(next) { support = next; contextMenu.reset(); clearDrop(); if (draft && !newEntryKinds(support).includes(draft.kind)) closeDraft(); decorate(); },
     dispose() {
       disposed = true;
+      trees.delete(host);
       observer.disconnect();
       closeSplitMenusWithin(host);
       contextMenu.dispose();

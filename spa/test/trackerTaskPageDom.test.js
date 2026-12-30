@@ -1320,7 +1320,7 @@ describe("the composer", () => {
     expect(tileNote(host.querySelector(".composer-chip.failed")))
       .toBe("This bridge does not support task attachments.");
     expect(notifyError).toHaveBeenCalledWith(
-      "Could not attach that file", "shot.png: This bridge does not support task attachments.",
+      "shot.png: This bridge does not support task attachments.",
     );
     expect(host.querySelector('[data-task-composer] button[type="submit"]').disabled).toBe(false);
     notifyError.mockClear();

@@ -207,7 +207,7 @@ describe("watched tasks in the grouped Inbox (#1610)", () => {
     await modules.cache.writeCached({ deviceId: DEVICE, entityId: "run-task", kind: "row" }, agents(false));
     await vi.waitFor(() => expect(groupOf(running.id)).toBe("idle"), WAIT);
     expect(conversationFor(running.id).querySelector(".conversation-icon").getAttribute("aria-label")).toBe("Task, Idle");
-    expect(kept.isConnected).toBe(false);
+    expect(conversationFor(running.id)).toBe(kept);
     expect(call).not.toHaveBeenCalled();
   });
 

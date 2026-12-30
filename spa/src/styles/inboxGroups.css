@@ -68,7 +68,7 @@
 .inbox-anchored-in-flow { position:static; }
 .inbox-anchored:empty { display:none; }
 .inbox-anchored > [data-inbox-group] { border-top:1px solid var(--line); }
-[data-inbox-group] { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
+[data-inbox-group] { flex:none; display:grid; align-content:start; grid-template-columns:minmax(0,1fr) auto auto; align-items:center;
   --bar-start:calc(10px + env(safe-area-inset-left, 0px)); --bar-end:10px; background:var(--inbox, var(--panel));
   --row-padding:8px; --row-border:1px;
   --bubble-end:calc(var(--bar-end) + var(--row-padding) + var(--row-border)); }
@@ -80,7 +80,7 @@
   font:inherit; font-weight:600; color:var(--accent); cursor:pointer; }
 .conversation-notice { color:var(--secondary, var(--ink2)); background:var(--hover, var(--inbox-hover-shade)); }
 
-.conversation-heading, .conversation-row [data-conversation-key] { font:inherit; color:var(--secondary, var(--ink2)); background:none;
+.conversation-heading, :is(.conversation-row, .conversation-snapshot) > button { font:inherit; color:var(--secondary, var(--ink2)); background:none;
   cursor:pointer; width:100%; border-radius:8px; text-align:left; }
 /* The heading is the whole bar. The count and the group's own control lie over its end, in the same columns. */
 .conversation-heading { display:grid; grid-template-columns:subgrid; grid-area:1 / 1 / auto / -1; align-items:center;
@@ -94,7 +94,9 @@
 [data-inbox-project] .conversation-heading-label { grid-column:1 / -1; padding-inline-end:var(--bubble-end); }
 [data-inbox-project] .conversation-heading-bubble { margin-inline-start:auto; }
 [data-inbox-project] .conversation-group-count { flex:none; margin-inline:auto 0; }
-.inbox-open > [data-inbox-project]:not([hidden]) ~ [data-inbox-project] { margin-block-start:14px; }
+/* Include the gap in a departing project's measured height. */
+.inbox-open > [data-inbox-project]::after { content:""; grid-column:1 / -1; height:14px; }
+.inbox-open > [data-inbox-project]:last-child { margin-block-end:-14px; }
 .conversation-group-count { grid-area:1 / 3; justify-self:end; min-width:var(--bubble-size); margin-inline-end:var(--bubble-end);
   text-align:center; pointer-events:none;
   font-size:11px; font-weight:500; color:var(--dim); font-variant-numeric:tabular-nums; }
@@ -122,34 +124,37 @@
   box-shadow:inset 0 0 0 999px var(--inbox-hover-shade, var(--hover)); }
 .conversation-fold { grid-column:1 / -1; min-width:0; padding:0 var(--bar-end) 4px var(--bar-start); }
 .conversation-fold[aria-hidden=true] { display:none; }
-.conversation-empty { margin:2px 0 10px 24px; color:var(--dim); font-size:12px; }
+.conversation-empty { margin:0; color:var(--dim); font-size:12px; }
+
+.conversation-empty > span { display:block; padding:2px 0 10px 24px; }
+.conversation-snapshot { pointer-events:none; user-select:none; }
 
 /* Rows: two compact lines. */
-.conversation-row [data-conversation-key] { display:grid; grid-template-columns:16px minmax(0,1fr) auto;
+:is(.conversation-row, .conversation-snapshot) > button { display:grid; grid-template-columns:16px minmax(0,1fr) auto;
   grid-template-rows:auto auto; gap:3px 8px; align-items:center; padding:7px var(--row-padding); border:var(--row-border) solid transparent; }
 /* One hover paint: the shared pointer feedback's light inset shade would otherwise sit over this one. */
 .conversation-row:is(:hover, [data-actions-shown]) [data-conversation-key]:not([aria-current]) {
   background-color:var(--inbox-hover-shade, var(--hover)); box-shadow:none; }
-.conversation-row [data-conversation-key][aria-current] { background-color:var(--selected, var(--accent-soft));
+:is(.conversation-row, .conversation-snapshot) > button[aria-current] { background-color:var(--selected, var(--accent-soft));
   border-color:var(--selected-border, color-mix(in srgb, var(--accent) 35%, transparent)); }
-.conversation-row [data-conversation-key][aria-current] :is(.conversation-name, .conversation-icon) { color:var(--selected-text, var(--accent)); }
-.conversation-heading:focus-visible, .conversation-row [data-conversation-key]:focus-visible { outline-offset:-2px; }
+:is(.conversation-row, .conversation-snapshot) > button[aria-current] :is(.conversation-name, .conversation-icon) { color:var(--selected-text, var(--accent)); }
+.conversation-heading:focus-visible, :is(.conversation-row, .conversation-snapshot) > button:focus-visible { outline-offset:-2px; }
 .conversation-icon { display:grid; place-items:center; color:var(--dim); }
 .conversation-icon .rail-harness-icon { color:inherit; }
-.conversation-icon, .conversation-icon .rail-harness-icon, .conversation-row .conversation-icon svg { width:15px; height:15px; }
+.conversation-icon, .conversation-icon .rail-harness-icon, :is(.conversation-row, .conversation-snapshot) .conversation-icon svg { width:15px; height:15px; }
 .conversation-name, .conversation-context { grid-column:2; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .conversation-name { font-size:13px; font-weight:500; color:var(--secondary, var(--ink2)); }
-.conversation-row:has(.conversation-count) .conversation-name { font-weight:650; color:var(--text, var(--ink)); }
-.conversation-row:has(.conversation-count) .conversation-icon { color:var(--text, var(--ink)); }
+:is(.conversation-row, .conversation-snapshot):has(.conversation-count) .conversation-name { font-weight:650; color:var(--text, var(--ink)); }
+:is(.conversation-row, .conversation-snapshot):has(.conversation-count) .conversation-icon { color:var(--text, var(--ink)); }
 .conversation-context { color:var(--dim); font-size:11px; }
 /* Without a badge or working mark the name takes the whole first line (#201). */
-.conversation-row [data-conversation-key]:not(:has(.conversation-meta)) .conversation-name { grid-column:2 / -1; }
+:is(.conversation-row, .conversation-snapshot) > button:not(:has(.conversation-meta)) .conversation-name { grid-column:2 / -1; }
 .conversation-context { grid-area:2 / 2 / auto / -1; }
 
 /* The icon buttons of a row or a project's heading (#639). They lie over its end, so showing them moves nothing, and
    stand there unseen for Tab and screen readers. core/inboxRowReveal.js says which one shows them. */
 .conversation-row { position:relative; }
-.conversation-row [data-conversation-key], [data-inbox-project] > .conversation-heading {
+:is(.conversation-row, .conversation-snapshot) > button, [data-inbox-project] > .conversation-heading {
   -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; touch-action:manipulation; }
 .row-actions { --row-action:28px; --row-shade:var(--inbox-hover-shade, var(--hover)); box-sizing:border-box;
   display:flex; align-items:center; justify-content:flex-end; max-width:100%; padding-inline:16px 4px;
@@ -180,7 +185,7 @@
 .row-actions-reason { min-width:0; font-size:11.5px; line-height:1.25; color:var(--secondary, var(--ink2)); }
 .conversation-quiet { grid-area:1 / 3; display:flex; }
 .conversation-quiet:has(> attention-pill[hidden]:only-child) { display:none; }
-.conversation-row:has(.conversation-quiet > attention-pill[aria-hidden=true]) .conversation-name { grid-column:2; }
+:is(.conversation-row, .conversation-snapshot):has(.conversation-quiet > attention-pill[aria-hidden=true]) .conversation-name { grid-column:2; }
 .conversation-meta { grid-area:1 / 3; display:flex; align-items:center; gap:6px; }
 .conversation-count, .conversation-working { box-sizing:border-box; }
 .conversation-count { min-width:var(--bubble-size); height:var(--bubble-size); padding:0 5px; border-radius:9px; font-size:10.5px; font-weight:700;
@@ -211,7 +216,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
 @media (prefers-reduced-motion:no-preference) {
   .inbox-views::before { transition:transform calc(var(--motion-panel) + var(--motion-fast)) cubic-bezier(.38,.1,.32,1.12); }
   .conversation-heading-label > svg { transition:transform var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
-  .conversation-row [data-conversation-key], [data-inbox-group]::before, .conversation-mark-read, .inbox-tool {
+  :is(.conversation-row, .conversation-snapshot) > button, [data-inbox-group]::before, .conversation-mark-read, .inbox-tool {
     transition:background-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
       border-color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)),
       color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
@@ -224,7 +229,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
   .inbox-jump { height:44px; min-width:64px; padding-inline:13px; }
   #inbox-add .caret, .inbox-tool { min-width:40px; }
   .row-actions { --row-action:40px; }
-  .conversation-row [data-conversation-key] { padding-block:10px; }
+  :is(.conversation-row, .conversation-snapshot) > button { padding-block:10px; }
 }
 
 @media (pointer:coarse) and (max-width:350px) {

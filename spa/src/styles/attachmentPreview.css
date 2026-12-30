@@ -1,23 +1,190 @@
-/* A document in the attachment lightbox (core/documentPreview.js): a column
-   that fills the dialog, with its name and controls over the part that
-   scrolls. Pictures and videos are dressed in styles.css. */
-.thread-lightbox.thread-lightbox-reading { flex-direction:column; align-items:stretch; justify-content:flex-start;
-  width:min(94vw, 1000px); max-width:none; height:92vh; padding:40px 0 0; overflow:hidden; }
-.thread-lightbox-reading .thread-lightbox-stage { flex:1; min-width:0; min-height:0; border-top:1px solid var(--line);
-  touch-action:auto; }
-/* The steps would lie on the words, so they stand in Close's row. */
-.thread-lightbox-reading .thread-lightbox-toolbar:has(~ .thread-lightbox-prev) { right:117px; }
-.thread-lightbox-reading .thread-lightbox-step { top:4px; width:32px; height:32px; margin-top:0; background:none; color:var(--ink2); }
-.thread-lightbox-reading .thread-lightbox-step:hover { background:var(--panel2); }
-.thread-lightbox-reading .thread-lightbox-prev { left:auto; right:80px; }
-.thread-lightbox-reading .thread-lightbox-next { right:44px; }
+/* Only the content and controls catch presses. The clear space between them
+   belongs to the modal backdrop, even inside the bounds of the dialog. */
+.modal-scrim:has(> .thread-lightbox) {
+  padding:0;
+  background:rgb(0 0 0 / 70%);
+}
+/* Blurring the whole viewport on each video frame is expensive. */
+.modal-scrim:has(> .thread-lightbox):not(:has(.thread-lightbox-video)) {
+  -webkit-backdrop-filter:blur(4px);
+  backdrop-filter:blur(4px);
+}
+.modal-scrim:has(.thread-lightbox-video) {
+  background:linear-gradient(rgb(0 0 0 / 94%), rgb(0 0 0 / 80%) calc(112px + env(safe-area-inset-top)));
+}
+@media (forced-colors:active) {
+  .modal-scrim:has(> .thread-lightbox) { background:Canvas; }
+}
+.modal-scrim:has(> .thread-lightbox:not(.thread-lightbox-reading)) { touch-action:pan-y; }
+.modal.thread-lightbox {
+  --preview-shadow:0 12px 44px rgb(0 0 0 / 32%), 0 2px 8px rgb(0 0 0 / 16%);
+  --preview-focus:var(--mint);
+  --preview-hover:white;
+  --preview-gutter:16px;
+  --preview-bottom:24px;
+  --preview-top:60px;
+  position:relative;
+  display:grid;
+  grid-template-columns:minmax(0, 1fr) auto auto auto auto;
+  grid-template-rows:48px minmax(0, 1fr);
+  width:100%;
+  max-width:none;
+  height:100dvh;
+  padding:calc(var(--preview-top) - 48px + env(safe-area-inset-top))
+    calc(var(--preview-gutter) + env(safe-area-inset-right))
+    calc(var(--preview-bottom) + env(safe-area-inset-bottom))
+    calc(var(--preview-gutter) + env(safe-area-inset-left));
+  border:0;
+  background:none;
+  box-shadow:none;
+  color:var(--pop-ink);
+  pointer-events:none;
+}
+.thread-lightbox-stage {
+  grid-area:2 / 1 / 3 / -1;
+  min-height:0;
+  min-width:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.thread-lightbox-stage > * { pointer-events:auto; }
+.thread-lightbox-image, .thread-lightbox-video {
+  display:block;
+  max-width:100%;
+  max-height:calc(100dvh - var(--preview-top) - var(--preview-bottom) - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  object-fit:contain;
+}
+.thread-lightbox-video { background:black; }
+.thread-lightbox-image, .thread-lightbox-stage > .video-player:not(:fullscreen), .video-player:not(:fullscreen) > .thread-lightbox-video {
+  border-radius:12px;
+}
+.thread-lightbox-image, .thread-lightbox-stage > .video-player:not(:fullscreen) { box-shadow:var(--preview-shadow); }
+.thread-lightbox-stage > .media-card {
+  width:min(360px, 90%);
+  max-height:100%;
+  overflow:auto;
+  justify-content:safe center;
+  border:0;
+  border-radius:12px;
+  background:var(--raised);
+  box-shadow:var(--preview-shadow);
+}
+.thread-lightbox-stage .media-card-retry { min-height:44px; }
+
+.thread-lightbox-toolbar {
+  grid-area:1 / 1 / 2 / 3;
+  display:flex;
+  align-items:center;
+  gap:12px;
+  min-width:0;
+}
+.thread-lightbox-count { margin:0; white-space:nowrap; font:12px var(--sans); font-variant-numeric:tabular-nums; }
+.thread-lightbox-count, .thread-lightbox-filename { pointer-events:auto; }
+.thread-lightbox-filename {
+  flex:1;
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:pre;
+  font:500 13px/1.4 var(--sans);
+}
+.thread-lightbox-download { order:1; margin-left:auto; }
+.thread-lightbox-close { grid-area:1 / 5; }
+.thread-lightbox-prev { grid-area:1 / 3; }
+.thread-lightbox-next { grid-area:1 / 4; }
+:is(.thread-lightbox-close, .thread-lightbox-action, .thread-lightbox-step) {
+  align-self:center;
+  flex:none;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-width:40px;
+  height:40px;
+  padding:0;
+  border:0;
+  border-radius:8px;
+  background:none;
+  color:inherit;
+  cursor:pointer;
+  font:500 13px/1 var(--sans);
+  opacity:.85;
+  pointer-events:auto;
+  transition:color var(--motion-fast), opacity var(--motion-fast);
+}
+.thread-lightbox-action { padding:0 10px; }
+.thread-lightbox-action svg { width:16px; height:16px; }
+.thread-lightbox-close svg, .thread-lightbox-step svg { width:20px; height:20px; }
+:is(.thread-lightbox-close, .thread-lightbox-action, .thread-lightbox-step):is(:hover, :focus-visible) {
+  opacity:1;
+  color:var(--preview-hover);
+}
+:is(.thread-lightbox-close, .thread-lightbox-action, .thread-lightbox-step):focus-visible {
+  outline:2px solid var(--preview-focus);
+  outline-offset:-2px;
+}
+
+/* Only give a reading view a window once it has a document to show.
+   Pending and refused files stand alone on the same backdrop as pictures. */
+.modal.thread-lightbox-reading {
+  --preview-focus:var(--accent);
+  --preview-hover:var(--ink);
+  width:min(94vw, 1000px);
+  height:92dvh;
+  padding:0;
+  pointer-events:auto;
+  background:var(--panel);
+  box-shadow:var(--preview-shadow);
+  color:var(--ink2);
+  overflow:hidden;
+}
+@media (min-width:721px) {
+  .thread-lightbox:not(.thread-lightbox-reading):has(.thread-lightbox-step) .thread-lightbox-stage {
+    padding-inline:48px;
+  }
+  .thread-lightbox:not(.thread-lightbox-reading) .thread-lightbox-step { grid-row:2; grid-column:1 / -1; }
+  .thread-lightbox:not(.thread-lightbox-reading) .thread-lightbox-step svg { width:28px; height:28px; }
+  .thread-lightbox-prev { justify-self:start; }
+  .thread-lightbox-next { justify-self:end; }
+}
+/* The title and document tools share one row with the gallery controls.
+   Subgrid gives the title exactly what the buttons leave free. */
+.thread-lightbox-reading .thread-lightbox-toolbar { grid-column:2; }
+.thread-lightbox-reading .thread-lightbox-close { margin-right:6px; }
+.thread-lightbox-reading .thread-lightbox-stage,
+.thread-lightbox-reading .attachment-document {
+  display:grid;
+  grid-template-columns:subgrid;
+  grid-area:1 / 1 / -1 / -1;
+}
+.thread-lightbox-reading .thread-lightbox-stage { grid-template-rows:minmax(0, 1fr); align-items:stretch; }
+.thread-lightbox-reading .attachment-document { grid-template-rows:48px auto minmax(0, 1fr); }
+.attachment-document-head { grid-column:1; min-width:0; }
+.attachment-document-notice { grid-area:2 / 1 / 3 / -1; }
+.attachment-document-body { grid-area:3 / 1 / 4 / -1; }
+.thread-lightbox-reading :is(.thread-lightbox-toolbar, .thread-lightbox-close, .thread-lightbox-step) { z-index:1; }
+@media (max-width:720px) {
+  .modal.thread-lightbox { --preview-gutter:0px; --preview-top:48px; --preview-bottom:0px; }
+  .thread-lightbox-toolbar { gap:6px; padding-left:8px; }
+  .thread-lightbox-close { margin-right:2px; }
+  .thread-lightbox-action { padding:0; width:40px; }
+  .thread-lightbox-action span { display:none; }
+  .modal.thread-lightbox-reading {
+    width:100%;
+    height:100dvh;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    border-radius:0;
+  }
+}
+
 /* Focus passes straight through it (core/lightboxInput.js). */
 .thread-lightbox-end { position:absolute; bottom:0; width:1px; height:1px; outline:none; }
 
-.attachment-document { flex:1; align-self:stretch; display:flex; flex-direction:column; min-width:0; }
-.attachment-document-head { flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
-  gap:4px 12px; padding:8px 16px; border-bottom:1px solid var(--line); }
-.attachment-document-title { display:flex; flex:1 1 180px; align-items:baseline; gap:8px; min-width:0; margin:0; }
+.attachment-document { color:var(--ink); align-self:stretch; min-width:0; }
+.attachment-document-head { display:flex; align-items:center; justify-content:space-between;
+  gap:12px; padding:2px 16px; }
+.attachment-document-title { display:flex; flex:1 1 120px; align-items:baseline; gap:8px; min-width:0; margin:0; }
 .attachment-document-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink);
   font:600 14px/1.4 var(--sans); }
 .attachment-document-size { flex:none; color:var(--ink2); font:12px var(--mono); }
@@ -28,11 +195,11 @@
 .attachment-document-action[hidden] { visibility:hidden; }
 .attachment-document .file-mode { min-height:28px; font:13px/1.4 var(--sans); }
 .attachment-document-action:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.attachment-document-notice { flex:none; margin:0; padding:8px 16px; border-bottom:1px solid var(--line);
+.attachment-document-notice { margin:0; padding:6px 16px;
   background:var(--panel2); color:var(--ink2); font:13px/1.4 var(--sans); }
 .attachment-document-notice[hidden] { display:none; }
 
-.attachment-document-body { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px;
+.attachment-document-body { min-height:0; overflow:auto; overscroll-behavior:contain; padding:16px;
   -webkit-overflow-scrolling:touch; }
 .attachment-document-body:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .attachment-document-body > [hidden] { display:none; }
@@ -52,12 +219,14 @@
   .attachment-document .file-mode { min-height:44px; padding-inline:12px; }
 }
 @media (max-width: 720px) {
-  .thread-lightbox.thread-lightbox-reading { box-sizing:border-box; width:100vw; height:100dvh; max-height:none; border:0;
-    padding:calc(40px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom); }
-  .thread-lightbox-reading .thread-lightbox-step { top:calc(4px + env(safe-area-inset-top)); }
-  .thread-lightbox-reading .thread-lightbox-close { top:calc(5px + env(safe-area-inset-top)); }
-  .thread-lightbox-reading .thread-lightbox-toolbar { top:calc(2px + env(safe-area-inset-top)); }
-  .attachment-document-head { padding:6px 12px; }
-  .attachment-document-body { padding:12px; }
+  /* Keep the name beside the gallery buttons. Only the document tools
+     move to the line below. */
+  .thread-lightbox-reading .attachment-document { grid-template-rows:48px auto auto minmax(0, 1fr); }
+  .attachment-document-head { display:contents; }
+  .attachment-document-title { grid-area:1 / 1; flex-direction:column; justify-content:center; gap:0; padding-left:12px; }
+  .attachment-document-name { max-width:100%; }
+  .attachment-document-controls { grid-area:2 / 1 / 3 / -1; padding:0 12px; }
+  .attachment-document-notice { grid-row:3; }
+  .attachment-document-body { grid-row:4; padding:12px; }
   .attachment-document-body > .plan { font-size:16px; }
 }

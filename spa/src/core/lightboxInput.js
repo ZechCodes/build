@@ -63,12 +63,12 @@ function scrollsSideways(from, stage) {
   return false;
 }
 
-/** A sideways swipe on the stage steps; a mostly-vertical one is a scroll. */
+/** A sideways swipe on the media or its backdrop steps; a mostly-vertical one is a scroll. */
 export function wireSwipe(stage, step) {
   let start = null;
   stage.addEventListener("touchstart", (event) => {
-    // A horizontal drag on a player slider belongs to that control.
-    if (event.target.closest(".video-player-controls")) {
+    // Dragging a control should never step between files.
+    if (event.target.closest(".video-player-controls, button")) {
       start = null;
       return;
     }

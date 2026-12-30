@@ -180,6 +180,27 @@ field, where “Say something” appears as a text-only placeholder. Blur or Esc
 closes an empty field. A field with text stays open. Restore saved drafts in
 the open field without moving focus.
 
+## Attachment previews · #855
+
+Show pictures and videos directly on a dimmed page, with soft shadows and
+12 px corners. Keep the filename, count, Download and Close above the media.
+A draft has Remove in place of Download. Put plain chevrons beside the media
+where they fit. On a phone, use the full screen, respect the safe areas and
+move the chevrons to the top row. Give each action at least a 40 px touch
+target. Pressing the space around the media, Escape or Back closes the
+preview and returns focus to the thumbnail.
+
+Give documents a single reading surface. Put the name and controls in a
+slim title bar of the same colour. On narrow screens the document tools
+move below the name. A loading or error card stands on its own.
+
+In previews, Files and reviews, float the playback controls over the bottom
+of the video in a translucent rounded bar. Brighten icons on hover. Mark
+Loop with the accent colour and a dot while enabled. Reserve focus rings for
+the keyboard. The scrubber follows the video every frame until the viewer
+drags it. With reduced motion, wait for Play and step the scrubber with the
+video's time updates.
+
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 
 The paperclip opens a themed ARIA menu with Files or images and, on capable

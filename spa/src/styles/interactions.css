@@ -77,7 +77,8 @@ body {
     .crow, .rrow, .ivlin-row, .pcx, .cc-x,
       .frow:is(.fdir, .ffile), .task-row-open[href],
       .file .fhead, .file.capped .dscroll, .gitmore, .fpmore,
-      .toggle, .changedonly):hover:not(:disabled, [aria-disabled="true"]) {
+      .toggle, .changedonly):hover:not(:disabled, [aria-disabled="true"],
+      :where(.video-player-controls button, .thread-lightbox-action, .thread-lightbox-close, .thread-lightbox-step)) {
     box-shadow:inset 0 0 0 999px color-mix(in srgb, currentColor 8%, transparent);
   }
 }
@@ -96,7 +97,8 @@ body :is(button, a[href]:not(.markdown *, .task-comment-body *, .thread-body *, 
     .crow, .rrow, .ivlin-row, .pcx, .cc-x,
     .frow:is(.fdir, .ffile), .task-row-open[href],
     .file .fhead, .file.capped .dscroll, .gitmore, .fpmore,
-    .toggle, .changedonly):active:not(:disabled, [aria-disabled="true"]) {
+    .toggle, .changedonly):active:not(:disabled, [aria-disabled="true"],
+      :where(.video-player-controls button, .thread-lightbox-action, .thread-lightbox-close, .thread-lightbox-step)) {
   box-shadow:inset 0 0 0 999px color-mix(in srgb, currentColor 18%, transparent);
   /* Keep feedback visible when a component paints its own shadow. */
   filter:brightness(.92);

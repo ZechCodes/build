@@ -230,6 +230,27 @@ fn clock_highwater_survives_restart_and_never_moves_backwards() {
 }
 
 #[test]
+fn idle_audit_maintenance_appends_no_frames_after_the_clock_observation() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path()).unwrap();
+    let writer = store.writer();
+    assert!(writer.secret_clock_observe(NOW).unwrap());
+
+    let checkpoint = |mode: &str| {
+        store
+            .writer_for_test()
+            .query_row(&format!("PRAGMA wal_checkpoint({mode})"), [], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            })
+            .unwrap()
+    };
+    assert_eq!(checkpoint("TRUNCATE"), (0, 0));
+    assert_eq!(writer.secrets_audit_maintain(NOW).unwrap(), 0);
+    assert_eq!(writer.secret_clock_highwater().unwrap(), NOW);
+    assert_eq!(checkpoint("PASSIVE"), (0, 0));
+}
+
+#[test]
 fn reset_and_project_delete_have_independent_scope_lifetimes() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path()).unwrap();

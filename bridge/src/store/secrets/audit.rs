@@ -7,7 +7,7 @@ use crate::secrets::{
     Result, SecretAuditRecord, SecretAuditSummary, SecretCaller, SecretError, SecretRecord,
 };
 use crate::store::StoreWriter;
-use rusqlite::{params, OptionalExtension, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 
 const DETAIL_RETENTION_SECONDS: i64 = 90 * 24 * 60 * 60;
 
@@ -220,10 +220,25 @@ impl StoreWriter {
         }
         let mut total = 0;
         for _ in 0..8 {
-            let removed = writes::durable(self, |tx| {
-                super::revoke::prune_in(tx, now)?;
-                super::management::edit::settlement::prune_expired(tx, now)?;
-                Ok(tx.execute(&format!("DELETE FROM secret_audit WHERE sequence IN (SELECT sequence FROM secret_audit WHERE occurred_at<?1 AND (outcome='released' OR outcome IN {}) ORDER BY occurred_at,sequence LIMIT 1000)",denial_outcomes_sql()),[now.saturating_sub(DETAIL_RETENTION_SECONDS)])?)
+            // The sweep has already persisted `now`. Keep deletions durable
+            // without forcing a clock write when there are no expired rows.
+            let removed = self.with_full_durability(|connection| -> Result<usize> {
+                let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                super::revoke::prune_in(&tx, now)?;
+                super::management::edit::settlement::prune_expired(&tx, now)?;
+                let removed = tx.execute(
+                    &format!(
+                        "DELETE FROM secret_audit WHERE sequence IN (
+                            SELECT sequence FROM secret_audit
+                            WHERE occurred_at<?1 AND (outcome='released' OR outcome IN {})
+                            ORDER BY occurred_at,sequence LIMIT 1000
+                        )",
+                        denial_outcomes_sql()
+                    ),
+                    [now.saturating_sub(DETAIL_RETENTION_SECONDS)],
+                )?;
+                tx.commit()?;
+                Ok(removed)
             })?;
             total += removed;
             if removed < 1000 {

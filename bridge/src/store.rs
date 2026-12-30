@@ -86,6 +86,8 @@ mod maintenance;
 mod timing;
 mod wal_checkpoint;
 pub use maintenance::{StorageMaintenanceHandle, StorageMaintenanceProgress};
+#[cfg(test)]
+pub(crate) use wal_checkpoint::on_next_wal_sync_for_test;
 mod migrations;
 pub mod mutations;
 mod writer;

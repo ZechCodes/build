@@ -2,6 +2,7 @@
 
 use super::{timing, StoreError};
 use rusqlite::{Connection, OpenFlags};
+use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -64,30 +65,50 @@ impl WalFrames {
     }
 }
 
-fn open_connection(database: &Path) -> rusqlite::Result<Connection> {
-    // Do not create a database during shutdown or after an external move.
-    let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    connection.busy_timeout(Duration::ZERO)?;
-    connection.pragma_update(None, "synchronous", "NORMAL")?;
-    Ok(connection)
+fn wal_path(database: &Path) -> PathBuf {
+    let mut path = database.as_os_str().to_owned();
+    path.push("-wal");
+    path.into()
 }
 
-/// Confirm durability through a commit completed before this call. PASSIVE
-/// runs SQLite's WAL sync without acquiring the SQLite writer lock. A partial
-/// backfill may have skipped the sync altogether, so it cannot confirm it.
+/// Confirm commits that completed before this call without backfilling the WAL.
+/// With the bundled default VFS, walFrames syncs a new WAL header (and Unix
+/// directory entry) before appending at NORMAL, and powersafe overwrite
+/// protects committed frames from later appends. If the WAL has been reused,
+/// truncated or replaced, walRestartLog, walCheckpoint and sqlite3WalClose
+/// require the previous generation to have been checkpointed and synced first.
 #[track_caller]
-pub(super) fn sync_committed(database: &Path) -> rusqlite::Result<Option<&'static str>> {
-    let connection = open_connection(database)?;
-    let frames = WalFrames::checkpoint(&connection, Mode::Passive)?;
-    Ok(if frames.busy {
-        Some("checkpoint_busy")
-    } else if frames.logged < 0 {
-        Some("wal_unavailable")
-    } else if frames.logged != frames.backfilled {
-        Some("incomplete_backfill")
-    } else {
-        None
-    })
+pub(super) fn sync_committed(database: &Path) -> Result<(), &'static str> {
+    let started = Instant::now();
+    let result = File::options()
+        .write(true)
+        .open(wal_path(database))
+        .map_err(|_| "wal_open")
+        .and_then(|file| sync_data(&file).map_err(|_| "wal_sync"));
+    timing::Operation::named("secrets.sweep.wal_sync")
+        .report(&[("wal_sync", Some(started.elapsed()))]);
+    result
+}
+
+fn sync_data(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(sync) = NEXT_WAL_SYNC.with(std::cell::RefCell::take) {
+        return sync(file);
+    }
+    file.sync_data()
+}
+
+#[cfg(test)]
+type WalSyncProbe = Box<dyn FnOnce(&File) -> io::Result<()>>;
+
+#[cfg(test)]
+thread_local! {
+    static NEXT_WAL_SYNC: std::cell::RefCell<Option<WalSyncProbe>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn on_next_wal_sync_for_test(sync: impl FnOnce(&File) -> io::Result<()> + 'static) {
+    NEXT_WAL_SYNC.with(|next| assert!(next.replace(Some(Box::new(sync))).is_none()));
 }
 
 enum Checkpoint {
@@ -119,11 +140,9 @@ struct Checkpointer {
 
 impl Checkpointer {
     fn new(database: PathBuf, writer_lifetime: Arc<Mutex<Connection>>) -> Self {
-        let mut wal = database.as_os_str().to_owned();
-        wal.push("-wal");
         Self {
+            wal: wal_path(&database),
             database,
-            wal: wal.into(),
             connection: None,
             frame_bytes: 0,
             passive_bytes: PASSIVE_BYTES,
@@ -133,7 +152,11 @@ impl Checkpointer {
     }
 
     fn open(&mut self) -> Result<(), StoreError> {
-        let connection = open_connection(&self.database)?;
+        // Never create a database during shutdown or after an external move.
+        let connection =
+            Connection::open_with_flags(&self.database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        connection.busy_timeout(Duration::ZERO)?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
         let page_bytes: u32 = connection.pragma_query_value(None, "page_size", |row| row.get(0))?;
         self.frame_bytes = u64::from(page_bytes) + WAL_FRAME_HEADER_BYTES;
         self.connection = Some(connection);

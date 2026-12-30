@@ -192,8 +192,7 @@ impl ClockState {
         &mut self,
         writer: &StoreWriter,
         has_retired: bool,
-        allow_fallback: bool,
-    ) -> Result<Option<Observation>> {
+    ) -> Result<Observation> {
         let now = self.wall_now();
         if now < 0 {
             return Err(SecretError::Unavailable);
@@ -206,17 +205,15 @@ impl ClockState {
             highwater = writer.advance_sweep_clock(now)?;
         }
         if self.sweep_sync_pending || has_retired {
-            if !writer.confirm_sweep_durability(allow_fallback)? {
-                return Ok(None);
-            }
+            writer.confirm_sweep_durability()?;
             self.sweep_sync_pending = false;
         }
-        Ok(Some(Observation {
+        Ok(Observation {
             now,
             effective_now: self.advance_highwater(highwater),
             monotonic: self.read_source.clock.monotonic_seconds(),
             rollback: now < highwater,
-        }))
+        })
     }
 
     pub(super) fn clock(&self) -> Arc<dyn Clock> {

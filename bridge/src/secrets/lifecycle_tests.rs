@@ -328,7 +328,38 @@ fn sweep_clock_write_modes(store: &Store) -> Vec<i64> {
 }
 
 #[test]
-fn idle_sweep_checkpoints_clock_advance_for_future_secrets() {
+fn ordinary_write_after_advancing_sweep_keeps_wal_generation() {
+    use std::io::{Read, Seek, SeekFrom};
+
+    let (dir, store, clock, service) = fixture();
+    record_sweep_clock_write_modes(&store);
+    let wal_path = dir
+        .path()
+        .join("tasks")
+        .join(format!("{}-wal", crate::store::DB_FILE));
+    let generation = || {
+        let mut wal = std::fs::File::open(&wal_path).unwrap();
+        let mut header = [0_u8; 12];
+        wal.seek(SeekFrom::Start(12)).unwrap();
+        wal.read_exact(&mut header).unwrap();
+        header
+    };
+    clock.wall.store(1040, Ordering::SeqCst);
+    service.sweep().unwrap();
+    let swept = generation();
+    store
+        .writer_for_test()
+        .execute("INSERT INTO meta VALUES ('after-sweep','synthetic')", [])
+        .unwrap();
+    assert_eq!(
+        generation(),
+        swept,
+        "the next ordinary write restarted the WAL"
+    );
+}
+
+#[test]
+fn idle_sweep_syncs_clock_advance_for_future_secrets() {
     let (dir, store, clock, service) = fixture();
     record_sweep_clock_write_modes(&store);
     clock.wall.store(1040, Ordering::SeqCst);
@@ -344,8 +375,10 @@ fn idle_sweep_checkpoints_clock_advance_for_future_secrets() {
             Ok((row.get::<_, i64>(1)?, row.get::<_, i64>(2)?))
         })
         .unwrap();
-    assert!(frames.0 > 0);
-    assert_eq!(frames.0, frames.1, "the clock WAL frame was not backfilled");
+    assert!(
+        frames.0 > frames.1,
+        "the sweep backfilled the clock WAL frame"
+    );
 
     drop(service);
     drop(store);
@@ -366,7 +399,7 @@ fn idle_sweep_checkpoints_clock_advance_for_future_secrets() {
 }
 
 #[test]
-fn pinned_snapshot_leaves_writer_available_until_bounded_clock_fallback() {
+fn pinned_snapshot_does_not_force_a_full_clock_commit() {
     let (dir, store, clock, service) = fixture();
     record_sweep_clock_write_modes(&store);
     let mut reader =
@@ -381,30 +414,71 @@ fn pinned_snapshot_leaves_writer_available_until_bounded_clock_fallback() {
     };
     assert_eq!(read_floor(), 1000);
     clock.wall.store(1040, Ordering::SeqCst);
-    for index in 0..3 {
-        assert!(service.sweep_attempt(false).unwrap().is_none());
-        store
-            .writer_for_test()
-            .execute(
-                "INSERT INTO meta(key,value) VALUES (?1,'synthetic')",
-                [format!("sweep-writer-probe-{index}")],
-            )
-            .unwrap();
-        assert_eq!(read_floor(), 1000);
-    }
-    assert_eq!(sweep_clock_write_modes(&store), [1]);
-
-    let (done, completion) = std::sync::mpsc::channel();
-    let sweep = std::thread::spawn(move || {
-        let starting = Instant::now();
-        let report = service.sweep();
-        done.send((report, starting.elapsed())).unwrap();
+    let (sync_finished, synced) = std::sync::mpsc::channel();
+    crate::store::on_next_wal_sync_for_test(move |wal| {
+        wal.sync_data()?;
+        sync_finished.send(()).unwrap();
+        Ok(())
     });
-    let (report, elapsed) = completion.recv_timeout(Duration::from_secs(10)).unwrap();
-    sweep.join().unwrap();
-    assert!(report.is_ok());
-    assert!(elapsed >= SWEEP_SYNC_RETRY_LIMIT);
+    service.sweep().unwrap();
+    synced.try_recv().expect("the WAL synced while pinned");
+    assert_eq!(sweep_clock_write_modes(&store), [1]);
     assert_eq!(read_floor(), 1000, "the original snapshot stayed pinned");
+    assert_eq!(store.writer().secret_clock_highwater().unwrap(), 1040);
+}
+
+#[test]
+fn ordinary_writer_commits_while_sweep_waits_in_wal_sync() {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    let (_dir, store, clock, service) = fixture();
+    clock.wall.store(1040, Ordering::SeqCst);
+    std::thread::scope(|scope| {
+        let (sync_entered, at_sync) = channel();
+        let (release_sync, wait) = channel();
+        let sweep = scope.spawn(move || {
+            crate::store::on_next_wal_sync_for_test(move |wal| {
+                sync_entered.send(()).unwrap();
+                wait.recv_timeout(Duration::from_secs(10)).unwrap();
+                wal.sync_data()
+            });
+            service.sweep()
+        });
+        at_sync
+            .recv_timeout(Duration::from_secs(10))
+            .expect("sweep reached the WAL sync");
+
+        let (committed, ordinary_write) = channel();
+        let writer = scope.spawn(move || {
+            let result = store.writer_for_test().execute(
+                "INSERT INTO meta VALUES ('during-sweep-sync','synthetic')",
+                [],
+            );
+            committed.send(result).unwrap();
+        });
+        let overlap = ordinary_write.recv_timeout(Duration::from_secs(2));
+        release_sync.send(()).unwrap();
+        sweep.join().unwrap().unwrap();
+        writer.join().unwrap();
+        assert_eq!(
+            overlap
+                .expect("writer committed before WAL sync release")
+                .unwrap(),
+            1
+        );
+    });
+}
+
+#[test]
+fn failed_wal_sync_falls_back_to_one_full_commit() {
+    let (_dir, store, clock, service) = fixture();
+    record_sweep_clock_write_modes(&store);
+    clock.wall.store(1040, Ordering::SeqCst);
+    crate::store::on_next_wal_sync_for_test(|_| {
+        Err(std::io::Error::other("injected sync failure"))
+    });
+    service.sweep().unwrap();
     assert_eq!(
         sweep_clock_write_modes(&store),
         [1, 2],
@@ -418,21 +492,6 @@ fn sweep_waits_for_existing_tombstone_durability_before_unlink() {
     let (dir, store, _clock, service) = fixture();
     let record = stage(&service, None);
     let path = dir.path().join("secrets").join(&record.context.id);
-    store
-        .writer_for_test()
-        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
-        .unwrap();
-    let mut reader =
-        rusqlite::Connection::open(dir.path().join("tasks").join(crate::store::DB_FILE)).unwrap();
-    let snapshot = reader.transaction().unwrap();
-    let retired_at: Option<i64> = snapshot
-        .query_row(
-            "SELECT revoked_at FROM secret_records WHERE id=?1",
-            [&record.context.id],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(retired_at, None);
     // Emulate a lifecycle tombstone committed by the ordinary writer.
     let writer = store.writer_for_test();
     assert_eq!(
@@ -448,14 +507,19 @@ fn sweep_waits_for_existing_tombstone_durability_before_unlink() {
     ).unwrap();
     drop(writer);
 
-    assert!(service.sweep_attempt(false).unwrap().is_none());
-    assert!(path.exists());
-
-    drop(snapshot);
-    let report = service
-        .sweep_attempt(false)
-        .unwrap()
-        .expect("checkpoint can now finish");
+    let selected_path = path.clone();
+    let (sync_finished, synced) = std::sync::mpsc::channel();
+    crate::store::on_next_wal_sync_for_test(move |wal| {
+        assert!(
+            selected_path.exists(),
+            "sweep unlinked before syncing the tombstone"
+        );
+        wal.sync_data()?;
+        sync_finished.send(()).unwrap();
+        Ok(())
+    });
+    let report = service.sweep().unwrap();
+    synced.try_recv().expect("the tombstone was synced");
     assert_eq!(report.deleted, 1);
     assert!(!path.exists());
 }

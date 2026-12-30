@@ -129,8 +129,8 @@ impl StoreWriter {
 
     pub(crate) fn advance_sweep_clock(&self, now: i64) -> Result<i64> {
         let connection = self.connection();
-        // Append on the ordinary writer. A separate checkpoint confirms the
-        // commit before sweep uses the clock for cleanup.
+        // Append on the ordinary writer. The sweep syncs these WAL frames
+        // after releasing this connection and before using them for cleanup.
         connection.execute(
             "INSERT INTO secret_clock(singleton,high_water,revision) VALUES (1,?1,1)
              ON CONFLICT(singleton) DO UPDATE
@@ -141,14 +141,11 @@ impl StoreWriter {
         records::highwater(&connection)
     }
 
-    pub(crate) fn confirm_sweep_durability(&self, allow_fallback: bool) -> Result<bool> {
-        let Some(cause) = crate::store::wal_checkpoint::sync_committed(&self.checkpoint_database)?
+    pub(crate) fn confirm_sweep_durability(&self) -> Result<()> {
+        let Err(cause) = crate::store::wal_checkpoint::sync_committed(&self.checkpoint_database)
         else {
-            return Ok(true);
+            return Ok(());
         };
-        if !allow_fallback {
-            return Ok(false);
-        }
         let started = Instant::now();
         let result = self.secrets_flush();
         crate::logline::say(format_args!(
@@ -156,7 +153,7 @@ impl StoreWriter {
             started.elapsed().as_secs_f64() * 1000.0,
             if result.is_ok() { "committed" } else { "failed" },
         ));
-        result.map(|()| true)
+        result
     }
 
     /// Retire project grants before committing removal of its external config.

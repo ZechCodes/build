@@ -137,6 +137,38 @@ describe("new alerts during a visit", () => {
     expect(text()).toBe(alert.text);
   };
 
+  it.each([[AGENT, {}], [TASK, taskFields]])("opens the first live alert after returning to an empty %o", async (place, fields) => {
+    const first = single(fields);
+    await open([first], { place });
+    fold();
+    await writeAlerts(deviceId, [answered(first).alert]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+    panel.show(slot, place === AGENT ? TASK : AGENT);
+    panel.show(slot, place);
+    expect(slot.hidden).toBe(true);
+    const live = update(fields);
+    await writeAlerts(deviceId, [live]);
+    await vi.waitFor(() => showing(live));
+  });
+
+  it("keeps the first live alert folded when its task is snoozed", async () => {
+    const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12, snooze });
+    await writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
+    await open([], { place: TASK });
+    await loadAlerts([deviceId]);
+    expect(slot.hidden).toBe(true);
+    await writeAlerts(deviceId, [single(taskFields)]);
+    await vi.waitFor(() => expect(part("fold").getAttribute("aria-label")).toContain("1 snoozed question"));
+    folded();
+  });
+
+  it("treats a cold read of a snoozed alert as the initial display", async () => {
+    await open([single({ snooze })], { shows: false });
+    expect(slot.hidden).toBe(true);
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    folded();
+  });
+
   it.each([[AGENT, {}], [TASK, taskFields]])("opens once for each new update or ask in %o without taking the caret", async (place, fields) => {
     const first = single(fields);
     const second = update(fields);

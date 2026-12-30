@@ -608,6 +608,57 @@ const fromTask = (number) => alertOf({
   text: "Should the preview keep its own database?",
 });
 
+// Count the actual panel resizes even if Chromium finishes before the next
+// Playwright command. The card fades separately from the panel's resize.
+const watchExpansion = (page) => page.locator(".alert-panel").evaluate((panel) => {
+  const resizes = new Set();
+  new MutationObserver(() => {
+    for (const animation of panel.getAnimations()) resizes.add(animation);
+  }).observe(panel, { attributes: true, attributeFilter: ["class"] });
+  window.__expansions = () => resizes.size;
+});
+
+describe.each(SIZES)("an active arrival on %s", (name, size) => {
+  it.each(["agent", "task"])("expands once in %s chat without disturbing the composer or scroll", async (kind) => {
+    await session.withPage(async ({ page, basePath }) => {
+      page.setDefaultTimeout(5000);
+      const agent = kind === "agent";
+      const inChat = { source: { kind: "agent", entity_id: "mark-run", agent_id: agentPlace.agent_id }, place: agentPlace };
+      const arrival = agent ? { ...choice, ...inChat } : update;
+      if (agent) {
+        const alerts = [{ ...update, ...inChat, snooze: { until: null } }];
+        await mountLongChat(page, basePath, { total: 20, every: 5, alerts });
+      } else {
+        await open(page, basePath, { alerts: [choice] });
+        await page.locator("[data-alert-fold]").click();
+      }
+      await page.locator(".alert-panel.is-folded:not(.is-changing)").waitFor();
+      const reply = page.locator(agent ? "#rail-composer textarea" : "[data-task-composer] textarea");
+      const scroll = page.locator(agent ? "#rail-body" : "[data-task-chat-scroll]");
+      const draft = "Keep this reply in progress";
+      await reply.fill(draft);
+      await reply.evaluate((field) => field.setSelectionRange(5, 5));
+      if (name === "phone") await page.setViewportSize({ width: size.width, height: 480 });
+      // Move off the live edge, as a reader looking back through messages.
+      await scroll.hover();
+      await page.mouse.wheel(0, -250);
+      await expect.poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(100);
+      const before = await scroll.evaluate((el) => el.scrollTop);
+      await watchExpansion(page);
+      await page.evaluate(({ agent, arrival }) => agent
+        ? window.__layoutModules.alerts.writeAlerts("mark-device", [arrival])
+        : window.__writeAlerts([arrival]), { agent, arrival });
+      await showing(page, arrival);
+      await page.waitForFunction(() => !document.querySelector(".alert-panel").getAnimations().length);
+      expect(await page.evaluate(() => window.__expansions())).toBe(1);
+      expect(await scroll.evaluate((el) => el.scrollTop)).toBe(before);
+      expect(await reply.evaluate((el) => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]))
+        .toEqual([true, draft, 5, 5]);
+      expect(await reply.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+    }, { ...size, hasTouch: name === "phone" });
+  }, 60_000);
+});
+
 it.each([[320, true], [320, false], [375, true], [390, true]])("fits a snoozed task link after both steps at %ipx with touch %s", async (width, hasTouch) => {
   await session.withPage(async ({ page, basePath }) => {
     const snooze = { until: new Date(Date.now() + 3_600_000).toISOString() };
@@ -781,7 +832,7 @@ describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
 
 const narrow = { width: 320, height: 700, hasTouch: true };
 
-it("folds straight to a one-line pill with reduced motion, and only updates its count on arrival", async () => {
+it("folds to one line and expands for an arrival without animating under reduced motion", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await open(page, basePath, { alerts: [update] });
@@ -795,11 +846,12 @@ it("folds straight to a one-line pill with reduced motion, and only updates its 
     expect(await page.locator(".alert-panel").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
     expect(await fold.innerText()).toMatch(/^!\s*1$/);
     expect(await fold.evaluate((b) => b === document.activeElement)).toBe(true);
-    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await watchExpansion(page);
     await page.evaluate((next) => window.__writeAlerts(next), [choice, several]);
-    await page.getByRole("button", { name: /2 questions, 1 update/ }).waitFor();
-    expect(await fold.innerText()).toMatch(/^\?\s*2$/);
-    expect(await page.locator(".alert-panel").evaluate((el) => el.getAnimations({ subtree: true }).length)).toBe(0);
+    await page.waitForFunction(() => document.querySelector("[data-alert-position]").textContent.endsWith("of 3"));
+    expect(await fold.getAttribute("aria-expanded")).toBe("true");
+    expect(await page.locator("[data-alert-text]").innerText()).toBe(choice.text);
+    expect(await page.evaluate(() => window.__expansions())).toBe(0);
   }, narrow);
 }, 60_000);
 

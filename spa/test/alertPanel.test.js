@@ -9,7 +9,7 @@ import { task as wireTask } from "./trackerWireFixture.js";
 const call = vi.hoisted(() => vi.fn());
 vi.mock("../src/core/inboxDevices.js", async (original) => ({ ...await original(), deviceCall: () => call }));
 
-const { readAlertRecord, rememberAlertSupport, writeAlerts } = await import("../src/core/alertCache.js");
+const { readAlertRecord, rememberAlertSupport, writeAlerts, writeOpenAlerts } = await import("../src/core/alertCache.js");
 const { resumeAlertWrites } = await import("../src/core/alertActions.js");
 const { alertDrafts, editAlertDraft } = await import("../src/core/alertDrafts.js");
 const { loadAlerts } = await import("../src/core/alertStore.js");
@@ -113,17 +113,106 @@ describe("the folded alert panel", () => {
   });
 
   it("counts only open questions ahead of updates without changing the selected alert", async () => {
-    await open([update(), update({ id: "al-older", created_at: minute(5), text: "Deploying." })]);
-    part("fold").click();
-    expectPill("!", 2, "2 updates");
     const question = single();
-    await writeAlerts(deviceId, [question, free()]);
-    await vi.waitFor(() => expectPill("?", 2, "2 questions, 2 updates"));
+    await open([update(), update({ id: "al-older", created_at: minute(5), text: "Deploying." }), question, free()]);
+    wantAlert(deviceId, "al-update");
+    part("fold").click();
+    expectPill("?", 2, "2 questions, 2 updates");
     await writeAlerts(deviceId, [answered(question).alert]);
     await vi.waitFor(() => expectPill("?", 1, "1 question, 2 updates"));
     part("fold").click();
     expect(part("title").textContent).toBe("Update");
     expect(text()).toBe("It is live.");
+  });
+});
+
+describe("new alerts during a visit", () => {
+  const snooze = { until: null };
+  const taskFields = { source: { kind: "task", task_id: TASK.taskId, number: 12 },
+    place: { project_id: "proj-1", task_ids: [TASK.taskId] } };
+  const fold = () => part("fold").click();
+  const folded = () => expect(part("fold").getAttribute("aria-expanded")).toBe("false");
+  const showing = (alert) => {
+    expect(part("fold").getAttribute("aria-expanded")).toBe("true");
+    expect(text()).toBe(alert.text);
+  };
+
+  it.each([[AGENT, {}], [TASK, taskFields]])("opens once for each new update or ask in %o without taking the caret", async (place, fields) => {
+    const first = single(fields);
+    const second = update(fields);
+    const third = free(fields);
+    await open([first], { place });
+    fold();
+    const composer = document.querySelector("#reply");
+    composer.value = "Keep this";
+    composer.focus();
+    composer.setSelectionRange(2, 5);
+    await writeAlerts(deviceId, [second]);
+    await vi.waitFor(() => showing(second));
+    expect(document.activeElement).toBe(composer);
+    expect([composer.value, composer.selectionStart, composer.selectionEnd]).toEqual(["Keep this", 2, 5]);
+
+    fold();
+    await writeAlerts(deviceId, [{ ...second, revision: second.revision + 1, text: "Edited" }]);
+    await writeAlerts(deviceId, [second, single({ ...fields, id: "quiet", snooze })]);
+    await vi.waitFor(() => expect(part("fold").getAttribute("aria-label")).toContain("1 snoozed"));
+    panel.dispose();
+    panel.show(slot, place);
+    folded();
+    await writeAlerts(deviceId, [third]);
+    await vi.waitFor(() => showing(third));
+  });
+
+  it("opens on a new active alert after the last active alert was snoozed", async () => {
+    const first = free();
+    const second = update();
+    await open([first]);
+    write("Saved draft");
+    await writeAlerts(deviceId, [{ ...first, revision: first.revision + 1, snooze }]);
+    await vi.waitFor(folded);
+    await writeAlerts(deviceId, [second]);
+    await vi.waitFor(() => showing(second));
+    next();
+    expect(part("words").value).toBe("Saved draft");
+  });
+
+  it("keeps the pill through a list refill, including a gap and previously unseen history", async () => {
+    const first = single();
+    const historical = update();
+    await open([first]);
+    fold();
+    await writeOpenAlerts(deviceId, { alerts: [], revision: historical.revision });
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+    await writeOpenAlerts(deviceId, { alerts: [first, historical], revision: historical.revision });
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    folded();
+    const live = free();
+    await writeAlerts(deviceId, [live]);
+    await vi.waitFor(() => showing(live));
+  });
+
+  it("does not count an alert received in another conversation as an arrival on return", async () => {
+    await open([single()]);
+    fold();
+    panel.show(slot, TASK);
+    await writeAlerts(deviceId, [update(), free(taskFields)]);
+    await vi.waitFor(() => expect(slot.hidden).toBe(false));
+    panel.show(slot, AGENT);
+    folded();
+    expect(part("fold").getAttribute("aria-label")).toContain("1 question, 1 update");
+  });
+
+  it("checks a new alert's own source before opening and ignores the end of its snooze", async () => {
+    const task = wireTask({ id: TASK.taskId, project_id: "proj-1", number: 12 });
+    await writeTaskRecord(deviceId, task.project_id, task.id, { task: { ...task, snooze }, timeline: [] });
+    await open([single()]);
+    fold();
+    await writeAlerts(deviceId, [update({ source: taskFields.source })]);
+    await vi.waitFor(() => expect(part("fold").getAttribute("aria-label")).toContain("1 snoozed"));
+    folded();
+    await writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
+    await vi.waitFor(() => expect(part("fold").getAttribute("aria-label")).toContain("1 question, 1 update"));
+    folded();
   });
 });
 

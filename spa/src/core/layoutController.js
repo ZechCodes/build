@@ -89,8 +89,10 @@ function publish() {
   const covered = panelCoversPage();
   body.toggleAttribute("data-phone-panel", phonePanel(state));
   body.toggleAttribute("data-panel-fills", panelFillsScreen(state, chosen()));
+  // A focused terminal can return to the page as soon as the phone panel stops covering it.
+  if (!covered) setInert(page, false);
   mount.bottomBar?.show(phonePanel(state));
-  setInert(page, covered);
+  if (covered) setInert(page, true);
   setInert(controls, covered);
   opener?.setAttribute("aria-expanded", String(shown.panel));
 }

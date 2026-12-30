@@ -41,6 +41,7 @@ const UNGREETED = Object.freeze({
   dispatchChangeEvent: () => false,
   refetchEverything: () => {},
   greetBridge: async () => false,
+  requestSessionHello: async () => null,
   onBridgeGreeted: hearNothing,
 });
 

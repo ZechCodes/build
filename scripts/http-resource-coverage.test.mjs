@@ -522,7 +522,7 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
-  "connection.js": ["8d02cc97", "6770fb13", "319b740b", "e5d014ae", "5c68b9de", "72209890", "76125e39", "7821cb1d"],
+  "connection.js": ["a4c0dad6", "0c89481b", "47de5940", "16d5caa1", "61339a5e", "33a573d7", "e1b4f4c5", "bab8d30e"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -616,7 +616,7 @@ const sourceFingerprintParts = {
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
-  "core/changeEvents.js": ["df0f8008", "624497d6", "b3e03ee0", "43896e2d", "38b0e3a7", "4137f3d9", "8707961d", "ffa2b05b"],
+  "core/changeEvents.js": ["eaefe12b", "3f7c338c", "f657bcba", "6be23b9a", "647dc8e4", "319891db", "ca6b8a36", "5537d04b"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -662,7 +662,7 @@ const sourceFingerprintParts = {
   "core/filesUploadActions.js": ["72ef10e6", "10f4e66d", "ded89a47", "f87d5613", "04552a89", "b07cd18c", "e5d0e144", "7e577de7"],
   "core/filesUploads.js": ["4b8c2a58", "38b253f6", "f2f5df02", "cd8df0bf", "799ab3d5", "47e6703f", "039e0336", "716c7783"],
   "core/fileUploadRpc.js": ["e14eba39", "83553dbf", "cd5e43b0", "108230f9", "0ecbfdf9", "4b2d0127", "27567577", "2fb3305c"],
-  "core/fileUploads.js": ["32b15962", "28df6abc", "38ca2feb", "27510c41", "6d9fb364", "93e1530e", "11fdd318", "0c5918e3"],
+  "core/fileUploads.js": ["4c8ae511", "318711cf", "5956e853", "bcbffdde", "58167c8f", "ab8b10db", "9f8288f2", "feefaa67"],
   "core/fileUploadsModel.js": ["7da52819", "80d79279", "675bcd7a", "631c8d99", "231cf8cc", "0d97a7c4", "6083ff04", "eee89c4b"],
   // #1052 retry review: current-attempt pending/error state accompanies the same mapped project.list read.
   "core/environmentSettingsProjects.js": ["c9ca19e3", "8688e54f", "6e1b3396", "11a2c633", "08562858", "7da1d02a", "558a00e3", "84b1ebf8"],
@@ -739,7 +739,7 @@ const sourceFingerprintParts = {
   "core/pathProbe.js": ["1518fd69", "692eec10", "f8018014", "c81c6ee1", "4edda84e", "efee05d6", "472437de", "73c96fea"],
   "core/peerIceQueue.js": ["0cd05f87", "5def0e05", "b95fd35a", "3498571e", "7a93f83e", "8da1d594", "8022f75f", "0870be3b"],
   // #1909: a lazy voice DataChannel outside the RPC carriers; signaling calls are unchanged.
-  "core/peerLink.js": ["5e5d7e8e", "f37c5c05", "b61c695e", "d2bf7059", "b5a26e01", "a44753aa", "10d98108", "0e6618a9"],
+  "core/peerLink.js": ["bda7ba33", "877c46f5", "2fda583b", "b83de202", "2d64e8df", "099b41b0", "734e1134", "03275d57"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   // #2131: gate agent.list detail on the current greeting and preserve the compact legacy read.
   "core/projectAgentsCache.js": ["b420335d", "ac3be5f9", "9a12aef7", "bafd3488", "e5accbd4", "871f5a73", "c95c9ed8", "869a46e4"],
@@ -809,7 +809,7 @@ const sourceFingerprintParts = {
   "core/taskSecretDrafts.js": ["e12799df", "d1c00ac5", "5a6e3e6b", "6bbcaea2", "f41187ec", "146e94c2", "feb6e49b", "6a0a56f2"],
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
-  "core/session.js": ["9441c7f2", "39be476f", "283af8ef", "84282ee9", "637a782c", "aec90467", "ba27e71a", "bc964bdc"],
+  "core/session.js": ["eb0dbf61", "fb6379a7", "6057b00e", "aca6a85e", "dd91ad4b", "524f38b9", "cb35461b", "a0af2715"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
   "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],

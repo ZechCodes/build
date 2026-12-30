@@ -24,6 +24,7 @@ export function uploadsFor(deviceId, { callRpc } = {}) {
   }
   return instances.get(deviceId);
 }
+export const hasActiveUploads = (deviceId) => Boolean(instances.get(deviceId)?.snapshot().active.length);
 export function retireFileUploads(deviceId) {
   instances.get(deviceId)?.dispose();
   instances.delete(deviceId);

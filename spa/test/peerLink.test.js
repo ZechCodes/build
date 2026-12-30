@@ -336,6 +336,16 @@ describe("openPeerLink", () => {
     expect(peer.listenerCount("icegatheringstatechange")).toBe(0);
   });
 
+  it("closes a cancelled wake candidate even while its channels are still opening", async () => {
+    const controller = new AbortController();
+    const { link, peer, candidateSinks } = stand({ openingSignal: controller.signal });
+    await tick();
+    controller.abort();
+    expect(peer().closed).toBe(true);
+    await expect(link).rejects.toThrow();
+    expect(candidateSinks).toHaveLength(0);
+  });
+
   it("omits the optional client hint before its capability is known", async () => {
     const { resolved, signalled } = await upgrade({ clientId: () => null });
     expect(signalled.find(([method]) => method === "rtc.offer")[1]).not.toHaveProperty("client_id");

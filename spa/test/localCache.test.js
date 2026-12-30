@@ -704,3 +704,35 @@ describe("announcements", () => {
     expect(echoed).toHaveLength(2); // the two local writes, not four
   });
 });
+
+it("batches dense sync keys in the same transaction, preserving holes, order and duplicates", async () => {
+  const address = (n) => ({ deviceId: "d|2", entityId: "", kind: "sync-device-record", sub: String(n).padStart(3, "0") });
+  const rows = Array.from({ length: 80 }, (_, i) => address(i));
+  await cache.mergeCachedRecordsTogether(rows, () => rows.map((_, i) => i === 20 ? null : i));
+  const wanted = [rows[0], ...rows.filter((_, i) => i !== 2).reverse()];
+  const expected = wanted.map(({ sub }) => Number(sub) === 20 ? undefined : Number(sub));
+  const get = vi.spyOn(IDBObjectStore.prototype, "get");
+  try {
+    const held = await cache.readCanonicalCachedMany(wanted);
+    expect(held.map((item) => item?.value)).toEqual(expected);
+    let inside;
+    await cache.mergeCachedRecordsTogether(wanted, (records) => {
+      inside = records.map((item) => item?.value);
+      return [100];
+    });
+    expect(inside).toEqual(expected);
+    expect(get.mock.calls.length).toBeLessThan(12);
+    expect((await cache.readCanonicalCached(rows[0])).value).toBe(100);
+  } finally { get.mockRestore(); }
+});
+
+it("does not fetch unrequested task bodies in a sparse project range", async () => {
+  const rows = Array.from({ length: 70 }, (_, i) => ({ deviceId: "d", entityId: "project", kind: "tracker-task", sub: String(i + 100) }));
+  await cache.mergeCachedRecordsTogether(rows, () => rows.map((_, i) => i));
+  const getAll = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  try {
+    const records = await cache.readCanonicalCachedMany(rows.filter((_, i) => i % 3 === 0));
+    expect(records.map((record) => record.value)).toEqual(Array.from({ length: 24 }, (_, i) => 3 * i));
+    expect(getAll).not.toHaveBeenCalled();
+  } finally { getAll.mockRestore(); }
+});

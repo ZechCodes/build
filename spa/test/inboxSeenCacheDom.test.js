@@ -7,7 +7,12 @@ globalThis.IDBKeyRange = IDBKeyRange;
 const call = vi.fn();
 let activeContext = null;
 vi.mock("../src/core/inboxDevices.js", () => ({ verbCall: () => call }));
-vi.mock("../src/core/deviceContexts.js", () => ({ contextFor: () => activeContext, homeContext: () => ({ deviceId: "dev-1" }) }));
+const listeners = new Set();
+vi.mock("../src/core/deviceContexts.js", () => ({
+  contextFor: () => activeContext, homeContext: () => ({ deviceId: "dev-1" }),
+  captureDeviceGreeting: (context) => context?.greeting,
+  onDeviceStateChanged: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+}));
 const { markSeen } = await import("../src/core/inboxSeen.js");
 const { cachedWriteOf, readCached, subscribeCache, wipeCache, writeCached } = await import("../src/core/localCache.js");
 const { stampRow } = await import("../src/core/feedMerge.js");
@@ -197,4 +202,81 @@ it("repairs a legacy feed-only owner after markSeen without creating a standalon
   expect(call.mock.calls.map(([method]) => method)).toEqual(["entity.seen", "board.list"]);
   await vi.waitFor(async () => expect((await readCached(feedAddress)).value.runs[0].agents[0].unread_count).toBe(0));
   expect((await readCached(address))?.value).toBeFalsy();
+});
+
+it("keeps a viewport read from invalidating the device's pending visible recovery", async () => {
+  const { trackVisibleRead } = await import("../src/core/visibleReadPriority.js");
+  activeContext = { session: {}, adapter: {}, active: () => true };
+  const first = deferred(), second = deferred();
+  trackVisibleRead(activeContext.adapter, first.promise);
+  trackVisibleRead({}, second.promise);
+  const pending = markSeen("run-1", "agent-1", 3, 7, "thread-1", "dev-1");
+  expect(call).not.toHaveBeenCalled();
+  first.resolve();
+  expect(await pending).toBe(true);
+  expect(call).toHaveBeenCalledWith("entity.seen", expect.objectContaining({
+    thread_id: "thread-1", read_from_sequence: 3, read_through_sequence: 7,
+  }));
+  second.resolve();
+});
+
+it("does not hold a deliberate bulk read or cross greetings with a delayed report", async () => {
+  const { trackVisibleRead } = await import("../src/core/visibleReadPriority.js");
+  activeContext = { session: {}, adapter: {}, active: () => true };
+  const first = deferred();
+  trackVisibleRead(activeContext.adapter, first.promise);
+  const delayed = markSeen("run-1", "agent-1", 3, 7, "thread-1", "dev-1");
+  const direct = markSeen("run-1", "agent-1", null, 8, "thread-1", "dev-1");
+  expect(call.mock.calls.map(([, params]) => params.read_through_sequence)).toEqual([8]);
+  activeContext.adapter = {};
+  first.resolve();
+  expect(await delayed).toBe(false);
+  await direct;
+});
+
+it.each(["timeout", "pagehide", "hidden", "offline", "freeze"])("flushes a bounded viewport read on %s even if a visible reply stalls", async (reason) => {
+  const { trackVisibleRead } = await import("../src/core/visibleReadPriority.js");
+  activeContext = { session: {}, adapter: {}, active: () => true };
+  const stalled = deferred(), reply = deferred();
+  call.mockReturnValueOnce(reply.promise);
+  trackVisibleRead(activeContext.adapter, stalled.promise);
+  vi.useFakeTimers();
+  try {
+    const delayed = markSeen("run-1", "agent-1", 3, 7, "thread-1", "dev-1");
+    expect(call).not.toHaveBeenCalled();
+    if (reason === "timeout") await vi.advanceTimersByTimeAsync(500);
+    else if (reason === "hidden") {
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+      document.dispatchEvent(new Event("visibilitychange"));
+      hidden.mockRestore();
+    } else if (reason === "freeze") document.dispatchEvent(new Event("freeze"));
+    else window.dispatchEvent(new Event(reason));
+    await Promise.resolve();
+    expect(call.mock.calls[0][0]).toBe("entity.seen");
+    vi.useRealTimers();
+    reply.resolve({ ok: true });
+    expect(await delayed).toBe(true);
+  } finally { vi.useRealTimers(); stalled.resolve(); reply.resolve(); }
+});
+
+it.each(["same", "different bridge", "retired"])("handles disconnect before dispatch and a %s return", async (kind) => {
+  const { trackVisibleRead } = await import("../src/core/visibleReadPriority.js");
+  const stalled = deferred();
+  const device = activeContext = { session: {}, adapter: {}, active: () => true, accountActive: () => true,
+    greeting: { epoch: "one", current: () => true } };
+  trackVisibleRead(device.adapter, stalled.promise);
+  const delayed = markSeen("run-1", "agent-1", 3, 7, "thread-1", "dev-1");
+  Object.assign(device, { session: null, offline: true, greeting: null });
+  stalled.resolve();
+  await vi.waitFor(() => expect(listeners.size).toBe(1));
+  expect(call).not.toHaveBeenCalled();
+  if (kind === "retired") activeContext = null;
+  Object.assign(device, { session: {}, offline: false, adapter: {},
+    greeting: { epoch: kind === "same" ? "one" : "two", current: () => true } });
+  for (const fn of listeners) fn();
+  expect(await delayed).toBe(kind === "same");
+  expect(listeners.size).toBe(0);
+  const reports = call.mock.calls.filter(([method]) => method === "entity.seen");
+  expect(reports).toHaveLength(kind === "same" ? 1 : 0);
+  if (reports.length) expect(reports[0][1]).toMatchObject({ thread_id: "thread-1", read_from_sequence: 3, read_through_sequence: 7 });
 });

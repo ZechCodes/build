@@ -10439,6 +10439,15 @@ Words written beside a staged secret are never sent without it.
   wait behind visible recovery on that device. Background jobs check again
   at admission when a new pane opens. A different device or replacement
   greeting has independent admission.
+  Automatic viewport reports with a thread and both sequence bounds can
+  invalidate all pending task and device captures. Let the visible reads
+  already running on that adapter settle first, for at most 500 ms. Hide,
+  pagehide, freeze and browser offline release the wait immediately. If the
+  carrier already disappeared, only a never-sent report can wait in memory
+  for a compatible greeting on the same device context, account and bridge
+  epoch. Keep the exact thread and sequence pair. Never replay uncertain
+  delivery. Focused-reader badge suppression and explicit read actions stay
+  immediate. All dispatched reports still take the device mutation fence.
   Unpushed metadata reads send `if_diff_key` only when the held record has the
   complete diff shape; the lighter pushed summary requires a full shape read.
   Commit patches exceeding the warming cap leave only a `patch-over-cap`
@@ -10464,6 +10473,11 @@ Words written beside a staged secret are never sent without it.
   or the bounded lock-wait timeout. A timeout worker remains safe beside a
   resumed holder because cursor comparisons and publication share the same
   transaction. Browsers without Web Locks retain legacy task reads.
+  For large groups of sibling sync and task keys, IndexedDB reads a bounded
+  key range and its values within the same transaction. Results are matched
+  by full key, preserving holes and duplicates. Sparse ranges and task detail
+  ranges containing unrequested bodies fall back to individual reads. Each
+  publication still validates all its guards before writing the cursor.
   The engine stages snapshot pages before publication, then drains changes
   from the snapshot's opaque cursor through each fixed-head continuation.
   Device and project task snapshots request up to 500 rows from page one,
@@ -10565,7 +10579,13 @@ Words written beside a staged secret are never sent without it.
   Wire 3.33 and older retain the legacy pass. Runtime observations and policy
   refreshes update only fields excluded from the durable projection.
   `board.list` remains live for pending lifecycle operations, external
-  worktrees, legacy plans and run bodies. Full reads replace these runtime
+  worktrees, legacy plans and run bodies. After visible recovery, scoped
+  worker reads share two background slots alongside the runtime board.
+  A complete roster only lands after the board succeeds. Membership and
+  thread generations are checked again at publication. A newer push or its
+  completed roster repair wins over the early reply. Newly mounted reads
+  also take priority before pending runtime replies enter the cache.
+  Full reads replace these runtime
   collections; partial board pushes replace only fields they carry. Device
   snapshots preserve them. Runtime run bodies exclude roster, read-state and
   session authority, so they cannot override device-owned inbox facts.

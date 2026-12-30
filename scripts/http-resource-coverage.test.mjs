@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
-  "core/cacheSync.js": ["11d6f746", "97eb371a", "c2bda3b4", "22f48971", "e38d536a", "5519d65c", "e94db1a6", "e2602a32"],
+  "core/cacheSync.js": ["68fffc34", "ecc5c3ce", "04b886ee", "e1f9e158", "97231b1a", "aff6374b", "3e44397a", "e2bbb1fa"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -708,7 +708,7 @@ const sourceFingerprintParts = {
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
   // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
   "core/inboxRowActions.js": ["3b28a49c", "a8da623a", "7481153f", "da721dbc", "06013fa9", "ad951b09", "231d8ad8", "101b5dec"],
-  "core/inboxSeen.js": ["8131bfc1", "8d81301f", "e91c3d80", "44cb2dec", "5c60d797", "eb8516a4", "3b49d94a", "ca32676a"],
+  "core/inboxSeen.js": ["efce0d4c", "1c99ac46", "4b81c265", "b7f8c61d", "88d28728", "21b450b3", "d22ecf60", "0e8a5456"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
   "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
   // #997 runtime-board inboxView.js:193,206,320: scoped pending display and cached branch choices; existing RPC and mutation dispatch unchanged.

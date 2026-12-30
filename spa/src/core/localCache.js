@@ -160,6 +160,55 @@ export function readCachedOutcome(address) {
   return transact("readonly", (store) => store.get(recordKey(address)));
 }
 
+// A device capture and its conditional publication each read hundreds of
+// sibling records. Batch only these bounded families. Keep the same transaction
+// and the original positions, including absent keys and duplicate guards.
+const batchKinds = new Set(["sync-device-record", "tracker-summary", "tracker-summary-identity", "tracker-task", "tracker-task-reads"]);
+const MIN_BATCH = 12;
+
+function readSyncKeys(store, keys, records, complete) {
+  let left = keys.length;
+  function land(index, record) {
+    records[index] = record;
+    if (--left === 0) complete();
+  }
+  function single(key, index) {
+    const request = store.get(key);
+    request.onsuccess = () => land(index, request.result);
+  }
+  if (keys.length < MIN_BATCH) return keys.forEach(single);
+  const groups = new Map();
+  keys.forEach((key, index) => {
+    if (!batchKinds.has(partsOfKey(key)[2])) return single(key, index);
+    const prefix = key.slice(0, key.lastIndexOf("|") + 1);
+    if (!groups.has(prefix)) groups.set(prefix, new Map());
+    const group = groups.get(prefix);
+    if (group.has(key)) single(key, index);
+    else group.set(key, index);
+  });
+  for (const group of groups.values()) readSiblings(store, group, single, land);
+}
+
+function readSiblings(store, group, single, land) {
+  const individually = () => group.forEach((index, key) => single(key, index));
+  if (group.size < MIN_BATCH) return individually();
+  const sorted = [...group.keys()].sort();
+  const range = IDBKeyRange.bound(sorted[0], sorted.at(-1));
+  const details = partsOfKey(sorted[0])[2] === "tracker-task";
+  // Avoid cloning unrelated bodies in a sparse range. In particular, a
+  // watched task set may cover only a few of the project's cached details.
+  const keys = store.getAllKeys(range, group.size + 1);
+  keys.onsuccess = () => {
+    const found = keys.result;
+    if (found.length > group.size || (details && found.some((key) => !group.has(key)))) return individually();
+    const values = store.getAll(range, group.size);
+    values.onsuccess = () => {
+      const positions = new Map(found.map((key, index) => [key, index]));
+      group.forEach((index, key) => land(index, positions.has(key) ? values.result[positions.get(key)] : undefined));
+    };
+  };
+}
+
 /** Read many records in one transaction — a view's first paint asks for
  *  everything it draws at once rather than a round trip per surface. Answers
  *  one slot per address, in the order asked, undefined where there is no
@@ -170,12 +219,7 @@ export function readCanonicalCachedMany(addresses) {
   const records = new Array(keys.length);
   return inStore("readonly", (store) => {
     records.fill(undefined);
-    keys.forEach((key, index) => {
-      const request = store.get(key);
-      request.onsuccess = () => {
-        records[index] = request.result;
-      };
-    });
+    readSyncKeys(store, keys, records, () => {});
     return null;
   }).then(() => records);
 }
@@ -564,8 +608,7 @@ function mergeTogetherInStore(addresses, keys, merge, handed, onCommit, notify =
   return wroteStore((store) => {
     changed = [];
     const held = new Array(keys.length);
-    let waiting = keys.length;
-    const mergeAll = () => {
+    readSyncKeys(store, keys, held, () => {
       try {
         const next = merge(held.map(handed));
         const present = new Set(keys.filter((_key, index) => held[index] !== undefined));
@@ -582,14 +625,6 @@ function mergeTogetherInStore(addresses, keys, merge, handed, onCommit, notify =
       } catch (error) {
         abortForError(store, error);
       }
-    };
-    keys.forEach((key, index) => {
-      const request = store.get(key);
-      request.onsuccess = () => {
-        held[index] = request.result;
-        waiting -= 1;
-        if (!waiting) mergeAll();
-      };
     });
     return null;
   }, true).then((committed) => {

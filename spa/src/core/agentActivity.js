@@ -83,7 +83,7 @@ function signedRowAt(scroller, y) {
 function speakerAtEdge(scroller, panelOpen) {
   const head = scroller.parentElement.querySelector(".rail-head");
   const { width, top } = scroller.getBoundingClientRect();
-  if (!head || !width || scroller.hasAttribute("data-short-phone-chat")) return { speaker: null, room: false };
+  if (!head || !width) return { speaker: null, room: false };
   const edge = Math.max(top, head.getBoundingClientRect().bottom);
   const row = signedRowAt(scroller, edge + 1);
   // A grouped row starts with words. Let its first line scroll past before
@@ -99,7 +99,9 @@ function trackActivity(host) {
   const layer = host.querySelector(".floating-panels-layer");
   let pinned = null;
   function sync() {
-    const { speaker, room } = speakerAtEdge(scroller, host.hasAttribute("data-open"));
+    const { speaker, room } = scroller.hasAttribute("data-short-phone-chat")
+      ? { speaker: null, room: false }
+      : speakerAtEdge(scroller, host.hasAttribute("data-open"));
     if (speaker !== pinned) {
       pinned?.removeAttribute("data-pinned");
       pinned = speaker;

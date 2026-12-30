@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
-import { flowTerminalShim, openFlowAgent } from "./projectWorkspaceFlowFixture.mjs";
+import { clearFlowPage, flowTerminalShim, openFlowAgent, showFlowChat } from "./projectWorkspaceFlowFixture.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { update, voiceFixture, voiceModules } from "./voiceControlsFixture.mjs";
 
@@ -186,13 +186,75 @@ it("folds the tabs when voice needs the space and restores the same nodes when v
 const consoleMenu = (page) => page.getByRole("group", { name: "Consoles", exact: true });
 const showConsoles = (page, count) => page.getByRole("button", { name: `Consoles (${count})` }).tap();
 
-it("opens the page's consoles from over a conversation and the Inbox without losing the draft", async () => {
+it.each([
+  { width: 390, voice: false, names: ["Shell"] },
+  { width: 320, voice: true, names: ["Shell", "Build output", "Watch"] },
+])("hides console controls behind both phone panels at $width px", async ({ width, voice, names }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await page.evaluate(() => window.__flowGreet());
+    await seedTerminals(page, names);
+    await update(page, voice ? LIVE : { enabled: false });
+    const bar = page.locator(footer);
+    const head = bar.locator(".console-head");
+    const trigger = bar.locator(".phone-console-count");
+    const tab = bar.locator(".console-tab.active .console-tab-name");
+    const terminal = bar.locator(".project-terminal-screen");
+    const device = page.locator(status);
+    const consoleControl = voice ? trigger : head;
+    if (voice) {
+      await showConsoles(page, names.length);
+      await consoleMenu(page).getByRole("button", { name: "Code · Shell", exact: true }).tap();
+    } else {
+      await head.locator(".console-tab-name").tap();
+    }
+    await consoleControl.waitFor();
+    await terminal.waitFor();
+    const nodes = await Promise.all([tab.elementHandle(), terminal.elementHandle()]);
+    const original = await Promise.all([bar.boundingBox(), device.boundingBox()]);
+    const terminalCalls = () => page.evaluate(() => window.__flowCalls.filter(({ method }) => (
+      ["term.attach", "term.create", "term.close"].includes(method)
+    )));
+    const calls = await terminalCalls();
+    await captureLayout(page, `2158-${width}-page.png`);
+
+    if (voice) await showConsoles(page, names.length);
+    // Opening via the layout also exercises dismissal when there is no outside pointer press.
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("list", { still: true }));
+    for (const [panel, face] of [["inbox", "list"], ["chat", "detail"]]) {
+      await page.locator(`body[data-phone-panel][data-panel-face="${face}"].panel-open`).waitFor({ state: "attached" });
+      expect(await head.isHidden(), `console tabs with ${panel} open`).toBe(true);
+      expect(await trigger.isHidden(), `console menu button with ${panel} open`).toBe(true);
+      expect(await bar.locator("#phone-console-menu").evaluate(menu => menu.hidden)).toBe(true);
+      expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(await Promise.all([bar.boundingBox(), device.boundingBox()])).toEqual(original);
+      expect(await device.evaluate(onTop)).toBe(true);
+      for (const action of ["Mute microphone", "Stop voice"]) {
+        const button = bar.getByRole("button", { name: action });
+        if (voice) expect(await button.evaluate(onTop)).toBe(true);
+        else expect(await button.count()).toBe(0);
+      }
+      await captureLayout(page, `2158-${width}-${panel}.png`);
+      await clearFlowPage(page);
+      await consoleControl.waitFor();
+      for (const [index, locator] of [tab, terminal].entries()) {
+        expect(await locator.evaluate((node, originalNode) => node === originalNode, nodes[index])).toBe(true);
+      }
+      if (panel === "inbox") await openFlowAgent(page, "project-pin");
+    }
+    expect(await terminalCalls()).toEqual(calls);
+    await captureLayout(page, `2158-${width}-restored.png`);
+  }, { width, height: width === 320 ? 568 : 780, hasTouch: true });
+}, 40_000);
+
+it("keeps the page's console over a conversation and the Inbox without losing the draft", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath);
     await page.evaluate(() => window.__flowGreet());
     await seedTerminals(page, ["Shell", "Build output", "Watch", "Tests"], "Application source");
     await openFlowAgent(page, "project-pin");
     await page.locator(input).fill("Keep this draft while I check the logs.");
+    await clearFlowPage(page);
     await update(page, LIVE);
     const menu = consoleMenu(page);
     await showConsoles(page, 4);
@@ -200,11 +262,13 @@ it("opens the page's consoles from over a conversation and the Inbox without los
     const terminal = page.locator('#console-region[data-size="half"] .console-body');
     await terminal.waitFor();
     await terminal.locator(".project-terminal-screen").waitFor();
+    await showFlowChat(page);
     expect(await page.locator(input).inputValue()).toContain("Keep this draft");
     expect(await page.locator(input).evaluate(onTop)).toBe(true);
     await captureLayout(page, "phone-390-half-console.png");
     await openDeviceMenu(page);
     await page.keyboard.press("Escape");
+    await clearFlowPage(page);
     await showConsoles(page, 4);
     expect(await menu.locator('[aria-current="true"]').innerText()).toContain("Build output");
     const source = menu.getByLabel("Terminal source");
@@ -214,6 +278,7 @@ it("opens the page's consoles from over a conversation and the Inbox without los
     await menu.getByRole("button", { name: "Over the whole view" }).tap();
     const full = page.locator('#console-region[data-size="full"] .console-body');
     await full.waitFor();
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("detail"));
     expect(await full.evaluate(onTop)).toBe(true);
     await captureLayout(page, "phone-390-full-console-over-chat.png");
     await page.evaluate(() => window.__layoutModules.layout.revealFace("list"));
@@ -223,15 +288,22 @@ it("opens the page's consoles from over a conversation and the Inbox without los
     await openDeviceMenu(page);
     await page.keyboard.press("Escape");
     expect(await page.locator('[data-voice-action="stop"]:visible').evaluate(onTop)).toBe(true);
+    await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(false));
     await showConsoles(page, 4);
     await menu.getByRole("button", { name: "Half the view" }).tap();
     await terminal.waitFor();
+    await showFlowChat(page);
     expect(await page.locator(input).evaluate(onTop)).toBe(true);
+    await clearFlowPage(page);
     await showConsoles(page, 4);
     await menu.getByRole("button", { name: "Shut the console" }).tap();
     await terminal.waitFor({ state: "hidden" });
     expect(await page.locator(input).inputValue()).toBe("Keep this draft while I check the logs.");
-    await page.evaluate(() => window.__layoutModules.layout.revealFace("list"));
+    await page.evaluate(() => {
+      const { layout } = window.__layoutModules;
+      layout.revealFace("list");
+      layout.setPanelOpen(false);
+    });
     await showConsoles(page, 4);
     await menu.getByRole("button", { name: "Close Application source · Tests" }).tap();
     await page.getByRole("button", { name: "Consoles (3)" }).waitFor();

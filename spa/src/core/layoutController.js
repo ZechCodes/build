@@ -92,6 +92,7 @@ function publish() {
   // A focused terminal can return to the page as soon as the phone panel stops covering it.
   if (!covered) setInert(page, false);
   mount.bottomBar?.show(phonePanel(state));
+  if (shown.panel) mount.bottomBar?.closeConsoleMenu();
   if (covered) setInert(page, true);
   setInert(controls, covered);
   opener?.setAttribute("aria-expanded", String(shown.panel));

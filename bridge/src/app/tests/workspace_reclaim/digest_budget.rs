@@ -113,7 +113,7 @@ impl Board {
         })
     }
 
-    fn verify_digest(&self, day: i64) {
+    fn verify_first_digest(&self, day: i64) {
         let notices = project_agent_notices(&self.state, &self.project);
         assert_eq!(notices.len(), 1, "{notices:?}");
         let snapshot = self.state.lock().unwrap().read_view.load();
@@ -150,6 +150,9 @@ impl Board {
             assert_eq!(row["last_event"]["actor"], "Build");
             assert_eq!(row["unread"], 0);
         }
+    }
+
+    fn verify_repeat_digest(&self, day: i64) {
         for at in [day + 1, day + DAY_MS] {
             AppState::sweep_idle_digests(&self.state, at, &impatient());
         }
@@ -182,7 +185,8 @@ fn workspace_digest_keeps_a_large_board_responsive() {
         "workspace digest {elapsed:?}, {acquisitions} holds totaling {held:?} (max {longest:?}), \
          competing task read {read:?}, {work:?}"
     );
-    board.verify_digest(day);
+    board.verify_first_digest(day);
+    board.verify_repeat_digest(day);
     profile_successful_reclaim(&board);
     assert!(
         acquisitions > 0 && longest < BUDGET && read < BUDGET,

@@ -8,7 +8,7 @@
 import { viewportReportDelay } from "./visibleReadPriority.js";
 import { entityIdOf } from "./entityId.js";
 import { verbCall } from "./inboxDevices.js";
-import { contextFor, homeContext } from "./deviceContexts.js";
+import { captureDeviceGreeting, contextFor, homeContext, onDeviceStateChanged } from "./deviceContexts.js";
 import { pushFence, pushedSince } from "./pushFence.js";
 import { captureReadFeed, mergeReadRoster, readStateRows, repairReadFeed, repairReadOwner } from "./readStateRepair.js";
 import { captureCachedRecord, mergeCachedReadState } from "./localCache.js";
@@ -43,10 +43,13 @@ export async function markSeen(entityId, agentId, readFromSequence = null, readT
   if (!entityId) return false;
   const row = seenRow(entityId, deviceId);
   const call = verbCall(row);
-  const context = readContext(seenDeviceId(row), call);
+  let context = readContext(seenDeviceId(row), call);
   const wait = delayForViewport(context, agentId, threadId, readFromSequence, readThroughSequence);
   if (wait) {
+    const device = contextFor(context.deviceId);
+    const greeting = captureDeviceGreeting(device, { allowLegacy: true });
     await wait;
+    if (!sameGreeting(context, greeting)) context = await onReturn(context, device, greeting);
     if (!sameGreeting(context)) return false;
   }
   try {
@@ -59,7 +62,29 @@ export async function markSeen(entityId, agentId, readFromSequence = null, readT
   return true;
 }
 
-const sameGreeting = (context) => context.active() && contextFor(context.deviceId)?.adapter === context.adapter;
+function sameGreeting(context, greeting) {
+  if (!context?.active() || greeting && !greeting.current()) return false;
+  const device = contextFor(context.deviceId);
+  return device?.adapter === context.adapter && !device.offline;
+}
+
+// Only for a bounded report that has never been dispatched. A new carrier
+// must prove the same process on the same account and paired device. Never
+// retry an uncertain delivery or transfer a legacy report across greetings.
+function onReturn({ deviceId, call }, device, previous) {
+  if (!previous?.epoch) return null;
+  const current = () => contextFor(deviceId) === device && device.active() && device.accountActive();
+  return new Promise((resolve) => {
+    const check = () => {
+      const greeting = current() && captureDeviceGreeting(device, { allowLegacy: true });
+      if (!greeting && current() && !device.unsupported && device.blocked !== "refused") return;
+      stop();
+      resolve(greeting?.epoch === previous.epoch ? readContext(deviceId, call) : null);
+    };
+    const stop = onDeviceStateChanged(check);
+    check();
+  });
+}
 
 // Only the rail supplies both limits. A deliberate Mark all read and
 // unbounded legacy reports keep their immediate dispatch.

@@ -10441,10 +10441,13 @@ Words written beside a staged secret are never sent without it.
   greeting has independent admission.
   Automatic viewport reports with a thread and both sequence bounds can
   invalidate all pending task and device captures. Let the visible reads
-  already running on that adapter settle first, for at most 500 ms or until
-  page hide. Keep the original sequence pair and check the greeting again
-  before dispatch. Explicit read actions stay immediate. All dispatched
-  reports still take the device mutation fence.
+  already running on that adapter settle first, for at most 500 ms. Hide,
+  pagehide, freeze and browser offline release the wait immediately. If the
+  carrier already disappeared, only a never-sent report can wait in memory
+  for a compatible greeting on the same device context, account and bridge
+  epoch. Keep the exact thread and sequence pair. Never replay uncertain
+  delivery. Focused-reader badge suppression and explicit read actions stay
+  immediate. All dispatched reports still take the device mutation fence.
   Unpushed metadata reads send `if_diff_key` only when the held record has the
   complete diff shape; the lighter pushed summary requires a full shape read.
   Commit patches exceeding the warming cap leave only a `patch-over-cap`

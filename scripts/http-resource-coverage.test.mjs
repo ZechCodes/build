@@ -708,7 +708,7 @@ const sourceFingerprintParts = {
   // #425: level picks go through levelChanges.js; other call sites are unchanged.
   // #2040: moving a task goes through taskStatusMove.js, shared with voice; the verbs and their methods are unchanged.
   "core/inboxRowActions.js": ["3b28a49c", "a8da623a", "7481153f", "da721dbc", "06013fa9", "ad951b09", "231d8ad8", "101b5dec"],
-  "core/inboxSeen.js": ["5f63839d", "ea36868f", "997e3bd4", "c0c3052a", "f1e291e4", "b2770e93", "1c59afc2", "6c9c5e4c"],
+  "core/inboxSeen.js": ["efce0d4c", "1c99ac46", "4b81c265", "b7f8c61d", "88d28728", "21b450b3", "d22ecf60", "0e8a5456"],
   // #345: tasks.watch and tasks.unwatch from an Inbox row, moved from inboxView.js.
   "core/inboxTaskWatch.js": ["6cb4f104", "fcf0f2c4", "7fd0e52f", "74414393", "6018b659", "6a684be9", "0a5d8a6c", "44b4c244"],
   // #997 runtime-board inboxView.js:193,206,320: scoped pending display and cached branch choices; existing RPC and mutation dispatch unchanged.

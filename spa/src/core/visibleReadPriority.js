@@ -24,15 +24,23 @@ export async function visibleReadsSettled(adapter) {
 // The exact sequence and generation were already fixed by the viewport.
 export function viewportReportDelay(adapter) {
   const reads = pending.get(adapter);
-  if (!reads?.size) return null;
+  const page = globalThis.document;
+  if (!reads?.size || page?.hidden) return null;
   return new Promise((resolve) => {
     const finish = () => {
       clearTimeout(timer);
       globalThis.removeEventListener?.("pagehide", finish);
+      globalThis.removeEventListener?.("offline", finish);
+      page?.removeEventListener?.("freeze", finish);
+      page?.removeEventListener?.("visibilitychange", onVisibility);
       resolve();
     };
+    const onVisibility = () => { if (page.hidden) finish(); };
     const timer = setTimeout(finish, 500);
     globalThis.addEventListener?.("pagehide", finish);
+    globalThis.addEventListener?.("offline", finish);
+    page?.addEventListener?.("freeze", finish);
+    page?.addEventListener?.("visibilitychange", onVisibility);
     void Promise.allSettled(reads).then(finish);
   });
 }

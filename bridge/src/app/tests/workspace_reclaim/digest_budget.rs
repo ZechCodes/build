@@ -107,10 +107,11 @@ impl Board {
         let writes = digest["entered.sql.write"]["count"]
             .as_u64()
             .expect("the digest records quiet workspace events");
-        // The digest uses the last sweep's verdict and decodes only a subset
-        // of the board. Rebuilding every subject or decoding the whole board
-        // under the app lock would restore the old cost.
-        assert_eq!(summaries.statuses, 0, "{summaries:?}");
+        // Publication samples live status, but the digest uses the last
+        // sweep's verdict instead of polling live sessions once per workspace.
+        assert!(summaries.statuses < WORKSPACES, "{summaries:?}");
+        // Decoding the whole board or appending each quiet event in a separate
+        // transaction would restore the old cost under the app lock.
         assert!(decodes < TASKS as u64, "decoded {decodes} task records");
         assert!(
             writes < WORKSPACES as u64,

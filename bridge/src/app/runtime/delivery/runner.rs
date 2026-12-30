@@ -7,6 +7,7 @@ mod tests;
 
 use super::compaction::{send_compaction, CompactionSend};
 use crate::app::runtime::agents::scoped::{drain, spawn::device};
+use crate::app::runtime::busy_ticks::BackgroundAdmission;
 #[cfg(test)]
 use crate::app::scopes::{ScopeTraceContext, ScopeTracePhase};
 use crate::app::transactions::AgentWrite;
@@ -15,9 +16,10 @@ use crate::app::{
     AGENT_START_DECLINED_SESSION_OVER,
 };
 use crate::operation::OperationStatus;
-use crate::timing::{FrameTimer, Priority, WaitTimer};
+use crate::timing::{FrameClock, FrameTimer, LockedFor, Priority, WaitTimer};
 use crate::update::AdmissionLease;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Sending the queued turns, off the frame that queued them.
 ///
@@ -33,6 +35,84 @@ use std::sync::Arc;
 /// [`HARNESS_READY_GRACE`]: crate::orchestrator::HARNESS_READY_GRACE
 pub(in crate::app) struct DeliveryRunner;
 
+/// A periodic producer can retry handoff without keeping its write grant or
+/// joining the scope queue on each attempt.
+#[derive(Default)]
+pub(in crate::app) struct BackgroundDrain {
+    pending: bool,
+    discovery: BackgroundAdmission,
+    claim: BackgroundAdmission,
+}
+
+impl BackgroundDrain {
+    pub(in crate::app) fn request(&mut self) {
+        self.pending = true;
+    }
+
+    pub(in crate::app) fn run(
+        &mut self,
+        state: &Arc<AppMutex>,
+        clock: &Arc<FrameClock>,
+        discover: &'static str,
+        claim: &'static str,
+    ) {
+        if self.pending {
+            self.pending = !self.try_run(state, clock, discover, claim);
+        }
+    }
+
+    fn try_run(
+        &mut self,
+        state: &Arc<AppMutex>,
+        clock: &Arc<FrameClock>,
+        discover: &'static str,
+        claim: &'static str,
+    ) -> bool {
+        let Ok(lease) = try_update_lease(state) else {
+            return false;
+        };
+        let timer = clock.frame(discover);
+        let Some(app) = self
+            .discovery
+            .framed_scoped(state, &timer, drain::discovery_set())
+        else {
+            return false;
+        };
+        let Some(required) = drain::missing_batch_scope(&app) else {
+            self.claim.clear(claim);
+            DeliveryRunner::drain_claimed(state, &timer, app, lease);
+            return true;
+        };
+        drop(app);
+        drop(timer);
+        let timer = clock.frame(claim);
+        let Some(app) = self.claim.framed_scoped(state, &timer, required) else {
+            return false;
+        };
+        if drain::missing_batch_scope(&app).is_some() {
+            return false;
+        }
+        DeliveryRunner::drain_claimed(state, &timer, app, lease);
+        true
+    }
+
+    pub(in crate::app) fn delay(&mut self, idle: Duration) -> Duration {
+        let delay = self.discovery.delay(idle).min(self.claim.delay(idle));
+        if self.pending {
+            delay.min(Duration::from_millis(100))
+        } else {
+            delay
+        }
+    }
+}
+
+fn try_update_lease(state: &AppMutex) -> Result<Option<AdmissionLease>, ()> {
+    state
+        .update_admission()
+        .map(|gate| gate.try_enter().ok_or(()))
+        .transpose()
+}
+
 impl DeliveryRunner {
     /// Discover and claim whatever the verbs that just ran queued, charging
     /// admission to `timer`, and deliver it off this thread. The one call every
@@ -44,13 +124,9 @@ impl DeliveryRunner {
     pub(in crate::app) fn drain(state: &Arc<AppMutex>, timer: &FrameTimer) {
         #[cfg(test)]
         timer.mark_request("delivery_admission_start");
-        let admission = state.update_admission();
-        let lease = match admission {
-            Some(gate) => match gate.try_enter() {
-                Some(lease) => Some(lease),
-                None => return, // The turns remain in the queue until admission reopens.
-            },
-            None => None,
+        let Ok(lease) = try_update_lease(state) else {
+            // The turns remain in the queue until admission reopens.
+            return;
         };
         Self::drain_admitted(state, timer, lease);
     }
@@ -70,45 +146,49 @@ impl DeliveryRunner {
             context.phase = ScopeTracePhase::Delivery;
             context.enter()
         });
-        let (compactions, turns, settle_wake, usage_limit_wake) = {
-            let mut app = match drain::claim(state, timer, drain::discover(state, timer)) {
-                Ok(app) => app,
-                Err(reason) => {
-                    // An already committed turn may have no other caller
-                    // coming to drain it. Retry from fresh admission.
-                    eprintln!("delivery drain: {reason}");
-                    Self::wake_at(
-                        state,
-                        timer,
-                        std::time::Instant::now(),
-                        SETTLE_WAKE_METHOD,
-                        |_, _| {},
-                    );
-                    return;
-                }
-            };
-            let global = device(&app);
-            if !global && app.delivery_queue.is_idle() {
+        let app = match drain::claim(state, timer, drain::discover(state, timer)) {
+            Ok(app) => app,
+            Err(reason) => {
+                // An already committed turn may have no other caller
+                // coming to drain it. Retry from fresh admission.
+                eprintln!("delivery drain: {reason}");
+                Self::wake_at(
+                    state,
+                    timer,
+                    std::time::Instant::now(),
+                    SETTLE_WAKE_METHOD,
+                    |_, _| {},
+                );
                 return;
             }
-            // Before the turns are taken: an agent with a turn queued has
-            // its compaction sent ahead of that turn, by the turn's delivery.
-            let compactions = if global {
-                app.take_ready_compactions()
-            } else {
-                Vec::new()
-            };
-            (
-                compactions,
-                app.take_pending_turns(),
-                app.delivery_queue.settle_wake_due(),
-                if global {
-                    app.usage_limit_wake_due()
-                } else {
-                    None
-                },
-            )
         };
+        Self::drain_claimed(state, timer, app, lease);
+    }
+
+    fn drain_claimed(
+        state: &Arc<AppMutex>,
+        timer: &FrameTimer,
+        mut app: LockedFor<'_, AppState>,
+        lease: Option<AdmissionLease>,
+    ) {
+        let global = device(&app);
+        if !global && app.delivery_queue.is_idle() {
+            return;
+        }
+        // An agent with a queued turn sends its own compaction first.
+        let compactions = if global {
+            app.take_ready_compactions()
+        } else {
+            Vec::new()
+        };
+        let turns = app.take_pending_turns();
+        let settle_wake = app.delivery_queue.settle_wake_due();
+        let usage_limit_wake = if global {
+            app.usage_limit_wake_due()
+        } else {
+            None
+        };
+        drop(app);
         if let Some(at) = settle_wake {
             DeliveryRunner::wake_at(state, timer, at, SETTLE_WAKE_METHOD, |app, at| {
                 app.delivery_queue.settle_wake_fired(at)

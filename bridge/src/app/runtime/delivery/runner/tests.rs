@@ -134,6 +134,18 @@ fn delivery_claim_and_ticket_settlement_do_not_wait_for_a_sibling_save() {
 }
 
 #[test]
+fn background_delivery_keeps_the_recipient_scope_during_a_sibling_save() {
+    let (_root, state) = queued_target();
+    while_sibling_saves(Arc::clone(&state), |state, timer| {
+        let mut pending = BackgroundDrain::default();
+        pending.request();
+        pending.run(state, timer.clock(), "test.discover", "test.claim");
+        assert!(!pending.pending, "a sibling save cannot block this handoff");
+    });
+    assert!(state.lock().unwrap().delivery_queue.is_idle());
+}
+
+#[test]
 fn a_retry_owed_after_queue_discovery_is_released_by_the_same_drain() {
     use crate::agent::derived_agent_id;
 

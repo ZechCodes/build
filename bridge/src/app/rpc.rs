@@ -1,6 +1,7 @@
 use crate::api::v1::voice_services;
 use crate::api::{self, ApiError, API_VERSION};
 use crate::app::runtime::agents::endpoints::ScopedEndpointError;
+use crate::app::runtime::busy_ticks::BackgroundAdmission;
 use crate::app::runtime::terminals::{term_close, TerminalAttachError};
 use crate::app::session_summaries::UserActivityWrite;
 use crate::app::VerbReply;
@@ -20,9 +21,8 @@ use crate::transport;
 use crate::transport::Frame;
 use crate::update::AdmissionLease;
 use serde_json::{json, Value};
-use std::sync::Arc;
-#[cfg(test)]
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The verbs that count as the human acting on an entity, and the param naming
 /// it. Deliberately asymmetric: opening a stage doc counts, because a task is
@@ -358,9 +358,8 @@ pub(in crate::app) fn terminal_session_refusal(
 
 /// Release what an ended session held. With the handler's leaves installed
 /// this never waits for the app mutex: its uploads are dropped only if the
-/// guard is free now. A session's end drops them first
-/// (`FrameHandler::on_session_end`), and the output sweep drops any an
-/// opening left behind, so a skipped drop here is not a leak.
+/// guard is free now. The dispatcher also requests a coalesced output sweep
+/// when an opening ends, even when the exact close frame is suppressed.
 fn close_session(state: &Arc<AppMutex>, peers: &PeersSlot, session_id: &str, timer: &FrameTimer) {
     let Some(leaves) = state.session_leaves() else {
         let (changes, watchers) = {
@@ -374,9 +373,32 @@ fn close_session(state: &Arc<AppMutex>, peers: &PeersSlot, session_id: &str, tim
         return;
     };
     if let Ok(mut app) = state.try_lock() {
-        app.drop_ended_session_uploads(session_id);
+        let uploads = app.drop_ended_session_uploads(session_id);
+        drop(app);
+        for upload in uploads {
+            upload.dispose();
+        }
     }
     leaves.close(state, peers, session_id);
+}
+
+fn try_output_cleanup(
+    state: &AppMutex,
+    admission: &Mutex<BackgroundAdmission>,
+) -> Option<Duration> {
+    let mut admission = admission.lock().unwrap();
+    let uploads = admission
+        .device(state, "outputs.cleanup")
+        .map(|mut app| app.prune_output_resources());
+    let delay = admission.delay(Duration::ZERO);
+    drop(admission);
+    let Some(uploads) = uploads else {
+        return Some(delay);
+    };
+    for upload in uploads {
+        upload.dispose();
+    }
+    None
 }
 
 /// Resume, Stop and a new terminal are answered by [`session_scoped`] and
@@ -984,8 +1006,8 @@ impl AppState {
         state.install_session_leaves(leaves);
         super::creation::start(&state)?;
         let control = super::session_control::SessionControl::start(control);
-        let ending = Arc::clone(&state);
         let cleanup_state = Arc::clone(&state);
+        let cleanup_admission = Mutex::new(BackgroundAdmission::default());
         let handler =
             FrameHandler::with_reply_work(clock, move |sender, frame, timer, after_reply| {
                 dispatch_frame(&state, &peers, sender, frame, timer, after_reply)
@@ -1039,21 +1061,7 @@ impl AppState {
                 greeting["bridge_epoch"] = json!(epoch);
                 greeting
             })
-            .with_output_cleanup(move || {
-                let uploads = cleanup_state.lock().unwrap().prune_output_resources();
-                for upload in uploads {
-                    upload.dispose();
-                }
-            })
-            .on_session_end(move |session_id| {
-                let removed = ending
-                    .lock()
-                    .unwrap()
-                    .drop_ended_session_uploads(session_id);
-                for upload in removed {
-                    upload.dispose();
-                }
-            });
+            .with_output_cleanup(move || try_output_cleanup(&cleanup_state, &cleanup_admission));
         Ok(handler)
     }
 

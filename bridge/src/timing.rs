@@ -640,11 +640,39 @@ impl FrameTimer {
         state: &'a ScopedMutex<T>,
         mut grant: Reservation,
     ) -> LockedFor<'a, T> {
+        self.charge_scope_wait(&mut grant);
+        let asked_at = app_lock_now();
+        let guard = state.lock_reserved(grant).unwrap();
+        self.time_hold(guard, asked_at)
+    }
+
+    pub(crate) fn try_lock_reserved<'a, T>(
+        &'a self,
+        state: &'a ScopedMutex<T>,
+        mut grant: Reservation,
+    ) -> Option<LockedFor<'a, T>> {
+        self.charge_scope_wait(&mut grant);
+        let asked_at = app_lock_now();
+        match state.try_reserved(grant) {
+            Ok(guard) => Some(self.time_hold(guard, asked_at)),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                panic!("{}: the app mutex is poisoned", self.family())
+            }
+        }
+    }
+
+    fn charge_scope_wait(&self, grant: &mut Reservation) {
         if let Some(waited) = grant.take_frame_wait() {
             self.record_scope_wait(waited);
         }
-        let asked_at = app_lock_now();
-        let mut guard = state.lock_reserved(grant).unwrap();
+    }
+
+    fn time_hold<'a, T>(
+        &'a self,
+        mut guard: ReservedGuard<'a, T>,
+        asked_at: Instant,
+    ) -> LockedFor<'a, T> {
         let acquired_at = guard.begin_hold();
         let waited = acquired_at.wall.duration_since(asked_at);
         self.lock_wait_micros

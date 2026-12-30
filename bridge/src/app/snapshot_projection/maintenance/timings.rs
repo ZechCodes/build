@@ -1,7 +1,7 @@
 //! The three hold totals come from the guards, excluding both acquisition and
 //! logging. Apply through projection are inside install. Checks through receipts
 //! are inside publish. Retired roots and the delta drop after unlocking.
-use super::{AppMutex, ClockSample, LoggedAppLock};
+use super::{AppGuard, AppState, ClockSample};
 use crate::app::read_view::{DeltaStep, SnapshotDelta};
 use crate::timing::Elapsed;
 use std::fmt::Write;
@@ -24,14 +24,28 @@ pub(super) struct PublishTimings {
 }
 
 impl PublishTimings {
-    pub(super) fn skipped() -> Self {
+    fn skipped() -> Self {
         Self {
             outcome: "skipped",
             ..Self::default()
         }
     }
 
-    pub(super) fn publish(state: &AppMutex, delta: SnapshotDelta) -> Self {
+    #[cfg(test)]
+    pub(super) fn publish(state: &super::AppMutex, delta: SnapshotDelta) -> Self {
+        Self::with_admission(&mut Some(delta), || {
+            Some(super::LoggedAppLock::lock(state, super::PUBLISH))
+        })
+        .unwrap()
+    }
+
+    pub(super) fn with_admission<'a>(
+        pending: &mut Option<SnapshotDelta>,
+        acquire: impl FnOnce() -> Option<AppGuard<'a, AppState>>,
+    ) -> Option<Self> {
+        if pending.is_none() {
+            return Some(Self::skipped());
+        }
         let mut times = Self {
             outcome: "rejected",
             ..Self::default()
@@ -39,7 +53,8 @@ impl PublishTimings {
         // One attempt normally pins the old and new roots. Allocate before
         // locking, and keep even lost attempts alive through receipt handling.
         let mut roots = Vec::with_capacity(2);
-        let app = LoggedAppLock::lock(state, "snapshot.maintenance.publish");
+        let app = acquire()?;
+        let delta = pending.take().expect("publication is pending");
         let mut start = ClockSample::now();
         if app.can_publish_snapshot_projection() {
             let accepted = app.publish_projection_observed(&delta, |step| {
@@ -66,7 +81,7 @@ impl PublishTimings {
         let drop_start = ClockSample::now();
         drop((roots, delta));
         times.off_lock_drop = ClockSample::now().since(drop_start);
-        times
+        Some(times)
     }
 }
 
@@ -111,7 +126,7 @@ mod tests {
     use super::*;
     use crate::app::read_view::SharedJson;
     use crate::app::snapshot_projection::work_counts::install;
-    use crate::app::AppState;
+    use crate::app::AppMutex;
 
     #[test]
     fn publication_releases_replaced_rows_after_unlock() {

@@ -1,11 +1,12 @@
 //! Obligations skipped by archived boot, resumed independently after restore.
+use super::busy_ticks::BackgroundAdmission;
 use super::run_recovery::{RunRecoveryEvidence, RunRecoveryWork};
 use crate::app::runtime::deferred::JobKind;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
-use crate::app::{off_the_workers, AppMutex, AppState, OffLockJob, TabKey};
+use crate::app::{off_the_workers, AppMutex, AppState, BackgroundDrain, OffLockJob, TabKey};
 use crate::orchestrator::ActiveRun;
 use crate::store::PersistedRun;
-use crate::timing::LoggedAppLock;
+use crate::timing::FrameClock;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -262,34 +263,61 @@ impl AppState {
         }
     }
 
-    pub(in crate::app) fn spawn_restored_recovery_service(state: &Arc<AppMutex>) {
+    pub(in crate::app) fn spawn_restored_recovery_service(
+        state: &Arc<AppMutex>,
+        clock: Arc<FrameClock>,
+    ) {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
         let weak = Arc::downgrade(state);
         runtime.spawn(async move {
+            let mut delay = Duration::from_secs(1);
+            let mut poll = RestoredRecoveryPoll::default();
             loop {
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::time::sleep(delay).await;
                 let Some(state) = weak.upgrade() else {
                     return;
                 };
-                off_the_workers(move || {
-                    let clock = {
-                        let mut app = LoggedAppLock::lock(&state, "project.restore.retry");
-                        app.schedule_restored_run_recovery(None);
-                        app.retry_restored_provider_notices();
-                        std::mem::take(&mut app.restored_recovery.delivery_due)
-                            .then(|| Arc::clone(&app.frame_clock))
-                    };
-                    if let Some(clock) = clock {
-                        crate::app::DeliveryRunner::drain(
-                            &state,
-                            &clock.frame("project.restore_delivery"),
-                        );
-                    }
+                let clock = Arc::clone(&clock);
+                (poll, delay) = off_the_workers(move || {
+                    let delay = poll.run(&state, &clock);
+                    (poll, delay)
                 })
                 .await;
             }
         });
+    }
+}
+
+#[derive(Default)]
+pub(in crate::app) struct RestoredRecoveryPoll {
+    admission: BackgroundAdmission,
+    delivery: BackgroundDrain,
+}
+
+impl RestoredRecoveryPoll {
+    pub(in crate::app) fn run(
+        &mut self,
+        state: &Arc<AppMutex>,
+        clock: &Arc<FrameClock>,
+    ) -> Duration {
+        let timer = clock.frame("project.restore.retry");
+        if let Some(mut app) = self.admission.framed_device(state, &timer) {
+            app.schedule_restored_run_recovery(None);
+            app.retry_restored_provider_notices();
+            if std::mem::take(&mut app.restored_recovery.delivery_due) {
+                self.delivery.request();
+            }
+        }
+        drop(timer);
+        self.delivery.run(
+            state,
+            clock,
+            "project.restore_delivery.discover",
+            "project.restore_delivery.claim",
+        );
+        let idle = Duration::from_secs(1);
+        self.admission.delay(idle).min(self.delivery.delay(idle))
     }
 }

@@ -5,9 +5,10 @@ use super::delivery_admission::{
 };
 use super::delivery_settlement::DeliverySettlement;
 use super::StoredAnswer;
+use crate::app::runtime::busy_ticks::BackgroundAdmission;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeSet};
 use crate::app::transactions::AgentWrite;
-use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
+use crate::app::{off_the_workers, AppMutex, AppState, BackgroundDrain, DeliveryRunner};
 use crate::store::{DeliveryClaim, DeliveryIntent, Store};
 use crate::timing::{FrameClock, FrameTimer, LoggedAppLock};
 use std::collections::VecDeque;
@@ -16,6 +17,8 @@ use std::time::Duration;
 
 const IDLE_POLL: Duration = Duration::from_secs(1);
 const INITIAL_SETTLEMENT_RETRY: Duration = Duration::from_millis(100);
+const REVIEW_DISCOVER: &str = "reviews.delivery.discover";
+const REVIEW_WRITE: &str = "reviews.delivery.write";
 
 impl AppState {
     pub(in crate::app) fn spawn_task_delivery_service(state: &Arc<AppMutex>) {
@@ -108,8 +111,7 @@ pub(in crate::app) fn delivery_step(
     Some(delivery.and_then(|delivered| notice.map(|notified| delivered || notified)))
 }
 
-/// The review outboxes have legacy Device writes. Put their wait on a
-/// separate worker so busy review work cannot stall the assignment sweep.
+/// Review writes and provider handoffs retry independently of assignment work.
 fn spawn_review_delivery_service(
     runtime: &tokio::runtime::Handle,
     weak: Weak<AppMutex>,
@@ -117,54 +119,127 @@ fn spawn_review_delivery_service(
     clock: Arc<FrameClock>,
 ) {
     runtime.spawn(async move {
+        let mut poll = ReviewDeliveryPoll::default();
         loop {
             let current = weak.clone();
             let store = store.clone();
             let clock = clock.clone();
-            match off_the_workers(move || review_delivery_step(&current, &store, &clock)).await {
+            let (next, outcome) = off_the_workers(move || {
+                let outcome = current
+                    .upgrade()
+                    .map(|state| poll.step(&state, &store, &clock));
+                (poll, outcome)
+            })
+            .await;
+            poll = next;
+            let idle = match outcome {
                 None => return,
-                Some(Ok(())) => {}
-                Some(Err(error)) => eprintln!("deliver saved review notices: {error}"),
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
+                Some(Ok(idle)) => idle,
+                Some(Err(error)) => {
+                    eprintln!("deliver saved review notices: {error}");
+                    IDLE_POLL
+                }
+            };
+            tokio::time::sleep(poll.delay(idle)).await;
         }
     });
 }
 
+#[derive(Default)]
+struct ReviewDeliveryPoll {
+    discovery: BackgroundAdmission,
+    write: BackgroundAdmission,
+    handoff: BackgroundDrain,
+}
+
+impl ReviewDeliveryPoll {
+    fn step(
+        &mut self,
+        state: &Arc<AppMutex>,
+        store: &Store,
+        clock: &Arc<FrameClock>,
+    ) -> Result<Duration, String> {
+        let result = self.settle(state, store, clock);
+        self.handoff.run(
+            state,
+            clock,
+            "reviews.delivery.handoff.discover",
+            "reviews.delivery.handoff.claim",
+        );
+        result
+    }
+
+    fn settle(
+        &mut self,
+        state: &AppMutex,
+        store: &Store,
+        clock: &Arc<FrameClock>,
+    ) -> Result<Duration, String> {
+        let excluded = {
+            let Some(app) = self
+                .discovery
+                .scoped(state, REVIEW_DISCOVER, discovery_set())
+            else {
+                return Ok(IDLE_POLL);
+            };
+            app.archived_project_keys()
+        };
+        match review_outbox_is_pending(store, &excluded)? {
+            None => return Ok(INITIAL_SETTLEMENT_RETRY),
+            Some(false) => {
+                self.write.clear(REVIEW_WRITE);
+                return Ok(IDLE_POLL);
+            }
+            Some(true) => {}
+        }
+        let timer = clock.frame(REVIEW_WRITE);
+        let Some(app) = self.write.framed_device(state, &timer) else {
+            return Ok(IDLE_POLL);
+        };
+        // The writer rechecks archives and recipients under the Device grant.
+        // It commits before publishing turns, and releases AppState during I/O.
+        let result = {
+            let mut writer = AgentWrite::reserved_with_device_io(state, &timer, app);
+            writer
+                .drain_review_verdict_deliveries()
+                .and_then(|()| writer.drain_review_revision_dispatches())
+        };
+        // A later settlement error can follow a successfully committed turn.
+        self.handoff.request();
+        result.map(|()| IDLE_POLL)
+    }
+
+    fn delay(&mut self, idle: Duration) -> Duration {
+        self.discovery
+            .delay(idle)
+            .min(self.write.delay(idle))
+            .min(self.handoff.delay(idle))
+    }
+}
+
+#[cfg(test)]
 pub(in crate::app) fn review_delivery_step(
     weak: &Weak<AppMutex>,
     store: &Store,
     clock: &Arc<FrameClock>,
 ) -> Option<Result<(), String>> {
     let state = weak.upgrade()?;
-    Some((|| {
-        let timer = clock.frame("reviews.delivery_service");
-        let excluded = crate::app::runtime::agents::scoped::drain::discover(&state, &timer)
-            .archived_project_keys();
-        if !review_outbox_is_pending(store, &excluded)? {
-            return Ok(());
-        }
-        {
-            // Keep the legacy review fence across outbox updates. The worker
-            // releases the mutex while persisting each owned write.
-            let app = timer.lock(&state);
-            let mut writer = AgentWrite::reserved_with_device_io(&state, &timer, app);
-            writer.drain_review_verdict_deliveries()?;
-            writer.drain_review_revision_dispatches()?;
-        }
-        DeliveryRunner::drain(&state, &timer);
-        Ok(())
-    })())
+    Some(
+        ReviewDeliveryPoll::default()
+            .step(&state, store, clock)
+            .map(|_| ()),
+    )
 }
 
-fn review_outbox_is_pending(store: &Store, excluded: &[String]) -> Result<bool, String> {
+fn review_outbox_is_pending(store: &Store, excluded: &[String]) -> Result<Option<bool>, String> {
     let Some(mut reader) = store.read_pool().try_acquire() else {
-        return Ok(false);
+        return Ok(None);
     };
     reader
         .read(|read| read.review_delivery_pending(crate::agent::now_ms() as i64, excluded))
         .stored()?
         .stored()
+        .map(Some)
 }
 
 struct DeliverySweep<'a> {

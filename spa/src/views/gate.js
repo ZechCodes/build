@@ -55,7 +55,7 @@ import { modalDialogHtml, openModal } from "../core/modal.js";
  *  session answers, and stood down when a gate screen takes the page (which is
  *  what stops the feed). Without this the three-second watch below would stop
  *  and restart both of them on every tick it spends waiting for a machine. */
-let cacheReadersUp = false;
+let cacheReaderEpoch = null;
 
 // The gate screens are self-contained — body.gated hides the inbox rail (and
 // its reopen toggle), the toolbar, the agent rail and the console via CSS while
@@ -70,7 +70,7 @@ function setGate(on) {
   document.body.classList.remove("gate-settings");
   if (on) {
     unmountView();
-    cacheReadersUp = false;
+    cacheReaderEpoch = null;
     stopFeed(); // no session to poll — the inbox is hidden while gated
     // The account's presence is the app's cadence (spec rule 6); a gated page
     // has its own, quicker one below, and two of them would read twice.
@@ -116,7 +116,7 @@ function watchForFirstDevice() {
  *  anything on the wire until a context is live. Answers when the feed has
  *  read the disk, so a caller painting a shell can put the rows in with it. */
 function startCacheReaders() {
-  if (cacheReadersUp) return undefined;
+  if (cacheReaderEpoch === App.accountEpoch) return undefined;
   return restartCacheReaders();
 }
 
@@ -125,7 +125,7 @@ function startCacheReaders() {
  *  answering after nothing could is worth — the gap the hold covered announced
  *  nothing, so the cache is filled again rather than trusted. */
 function restartCacheReaders() {
-  cacheReadersUp = true;
+  cacheReaderEpoch = App.accountEpoch;
   startCacheSync();
   void startGithubRepos();
   return startFeed();
@@ -200,7 +200,9 @@ async function connectToApp(asked) {
   await openDeviceSessions(asked).first;
   gateGeneration += 1;
   stopWatchingForOnline();
-  handBackToReader();
+  // Adoption already started each device's pass. Keep the lock, subscriptions
+  // and captured snapshots unless a gate took the readers down in the meantime.
+  handBackToReader({ keepReaders: true });
   initInboxRail();
   initToolbar();
   // The hash route survives the gate, so deep links land where they point; a
@@ -215,19 +217,18 @@ async function connectToApp(asked) {
 /** Give the page back to the reader: the shell is theirs again, the picker says
  *  what the rail is showing, and the cache is read and filled again.
  *
- *  Both readers, because the gate took both away: the feed paints from the
- *  cache and the sync layer is the only thing that fills it, so a hand-back
- *  that started the feed alone would paint whatever the disk last held and
- *  never hear another word from any bridge.
+ *  Recovery from a hold starts both readers afresh. An ordinary first
+ *  connection keeps the readers started before dialing.
  *
  *  The bridges are already greeted: connection.js greets every device as it
  *  lands it, which is before the first one answers here. */
-function handBackToReader() {
+function handBackToReader({ keepReaders = false } = {}) {
   holding = false;
   gatedDeviceId = null;
   setGate(false);
   markNothingAnswers(false);
-  restartCacheReaders();
+  if (keepReaders) startCacheReaders();
+  else restartCacheReaders();
   // Which machines the account has, and which of them are up, is read from the
   // api from here on: a late device joins on it, and a machine whose bridge has
   // gone is marked away on it (spec rule 6).

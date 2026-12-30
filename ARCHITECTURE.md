@@ -10326,7 +10326,10 @@ Words written beside a staged secret are never sent without it.
   `local-cache`.
 - **The sync layer** is `spa/src/core/cacheSync.js`, the main reader of the
   wire. On a greeting, a reconnect or a tab return, `syncDevice()` makes one
-  ordered pass per device. A return includes a visible window regaining focus
+  ordered pass per device. When the first device answers, the gate keeps the
+  feed and sync readers that started before dialing, including in-flight
+  snapshots and the Web Lock. A gate screen, account change or recovery
+  from a hold starts fresh readers. A return includes a visible window regaining focus
   after at least five seconds away, even if the browser never hid it.
   `visibility.js` consumes the blur on a visibility change so the accompanying
   focus event cannot start a second pass. Short window switches leave ongoing
@@ -11001,6 +11004,9 @@ credits independently of pending reply promises. A local SQL admission timeout
 (`deadline: "admission"`) records the `admission-cancel` outcome. Other transport
 failures have a null outcome. SQL snapshots cover registered RPC sessions; live
 device counts come from the sync context registry.
+`httpSession.js` records HTTPS requests in the same bounded history, from
+queue entry through dispatch and settlement. HTTPS has no separate receipt.
+Both paths record only fixed method and scope labels.
 
 Active request ages are computed only on report reads, using the mounted panel's
 existing refresh. Copy and Share include the timing record; Clear resets its

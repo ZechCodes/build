@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openHttpSession, validateHttpOpening } from "../src/core/httpSession.js";
+import { syncDiagnostics } from "../src/core/syncDiagnostics.js";
 import resources from "../../fixtures/api/http/resource-manifest.json";
 import currentGreeting from "../../fixtures/api/v1/session.hello.json";
 import previousWire from "../../fixtures/api/history/verbs-3.48.json";
@@ -54,6 +55,69 @@ const make = (changes = {}) => {
   return { endpoint, event: (value) => consume(value) };
 };
 const open = (endpoint, options = {}) => openHttpSession({ endpoint, routes: createHttpRoutes(manifest), ...options });
+
+describe("HTTPS sync timing", () => {
+  let session, request;
+  beforeEach(async () => {
+    const { endpoint } = make({ open: vi.fn().mockResolvedValue({ ...opening, transport: resources.transport }) });
+    request = endpoint.request;
+    session = await openHttpSession({ endpoint, routes: createHttpRoutes(resources) });
+    syncDiagnostics.ring(true);
+  });
+  afterEach(() => {
+    session.close();
+    syncDiagnostics.ring(false);
+    syncDiagnostics.clear();
+    vi.useRealTimers();
+  });
+
+  it("times the refresh wait and the call separately without recording HTTP data", async () => {
+    request.mockResolvedValueOnce({ ok: true, bridge_epoch: "epoch", result: { body: "private content" } });
+    const answer = session.rawCall("sync.changes", { scope: { kind: "task", task_id: "private-id" }, cursor: "private cursor" });
+    const queued = syncDiagnostics.report().periods[0];
+    session.allowRefresh();
+    expect(await answer).toEqual({ body: "private content" });
+    expect(queued.slowest).toMatchObject([
+      { verb: "sync.changes", kind: "task", queued: expect.any(Number), start: null, settlement: null },
+    ]);
+    const report = syncDiagnostics.report();
+    expect(report.periods[0]).toMatchObject({
+      items: { queued: 1, settled: 1, unsettled: 0 },
+      slowest: [{ start: expect.any(Number), receipt: null, settlement: expect.any(Number), outcome: "reply" }],
+    });
+    expect(JSON.stringify(report)).not.toContain("private");
+  });
+
+  it("settles refused and timed-out reads without copying errors or inventing receipts", async () => {
+    vi.useFakeTimers();
+    session.allowRefresh();
+    request.mockResolvedValueOnce({ error: "private refusal", error_code: "busy" })
+      .mockReturnValueOnce(new Promise(() => {}));
+    await expect(session.rawCall("board.list")).rejects.toMatchObject({ bridgeRefusal: true });
+    const failed = expect(session.rawCall("board.list", {}, { timeoutMs: 5 })).rejects.toMatchObject({ timedOut: true });
+    await vi.advanceTimersByTimeAsync(5);
+    await failed;
+    const report = syncDiagnostics.report();
+    expect(report.items).toMatchObject({ queued: 2, settled: 2, unsettled: 0 });
+    expect(report.periods[0].slowest).toEqual(expect.arrayContaining([
+      expect.objectContaining({ verb: "board.list", receipt: null, outcome: "reply" }),
+      expect.objectContaining({ verb: "board.list", receipt: null, outcome: "path-timeout" }),
+    ]));
+    expect(JSON.stringify(report)).not.toContain("private");
+  });
+
+  it("settles cancellation during the refresh wait without marking the call sent", async () => {
+    const controller = new AbortController();
+    const answer = session.rawCall("board.list", {}, { signal: controller.signal });
+    controller.abort();
+    await expect(answer).rejects.toMatchObject({ name: "AbortError" });
+    expect(request).not.toHaveBeenCalled();
+    expect(syncDiagnostics.report().periods[0]).toMatchObject({
+      items: { queued: 1, settled: 1, unsettled: 0 },
+      slowest: [{ start: null, receipt: null, settlement: expect.any(Number), outcome: null }],
+    });
+  });
+});
 
 describe("HTTP session adapter and fences", () => {
   it("forwards progress on the current authenticated event stream to operation cache listeners", async () => {

@@ -186,6 +186,11 @@ has no separate Terminal entry. It belongs to an explicit source, not to
 whichever agent happens to be selected. The original source trees are shared;
 Changes makes the work visible, without promising worker isolation.
 
+When the last terminal closes, the project or workspace console folds to
+its bar and stays folded on reload. Opening a new shell restores the previous
+height. The project bar still opens the source picker when no shells are
+running. If focus was in the terminal, it returns to the visible bar control.
+
 The linked amendment supplies the copy/route inventory, code contradictions,
 settled decisions and child acceptance tests. It supersedes the early Information
 Architecture, Task view and Terminal descriptions below within this scope.

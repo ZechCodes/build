@@ -2,8 +2,10 @@
 // the next shell; each standing tab keeps its captured location for life.
 import { el } from "../dom.js";
 import { esc } from "./text.js";
-import { consoleKey, consoleSize, consoleTakesKey, grownConsoleSize, toggledConsoleSize } from "./consoleModel.js";
+import { consoleKey, consoleTakesKey, grownConsoleSize, toggledConsoleSize } from "./consoleModel.js";
 import { consoleHeadHtml, consoleToggleHtml, consoleTabHtml, consoleNewTerminalHtml, consoleGrowHtml, mountUserTerminalPane } from "./console.js";
+import { hideConsoleBody, watchConsoleFold } from "./consoleFold.js";
+import { reveal } from "./motion.js";
 import { terminalManager } from "../terminal/manager.js";
 import { directoryCacheId } from "./directoryScope.js";
 import { readCached, mergeCachedTogether, subscribeCache } from "./localCache.js";
@@ -27,14 +29,14 @@ export function mountProjectConsole(host, context) {
   const address = (scope) => ({ deviceId: context.deviceId, entityId: directoryCacheId(scope), kind: "terminals" });
   const projectsAddress = { deviceId: context.deviceId, entityId: "", kind: "projects" };
   const state = { disposed: false, sources: [], tabs: [], selected: null, sourceId: null, supported: false,
-    size: "collapsed", reopen: "half", pane: null, paneKey: null, mountAbort: null, mounting: 0, listeners: new Set(), records: new Map() };
+    empty: false, showEmpty: false, pane: null, paneKey: null, mountAbort: null, mounting: 0, listeners: new Set(), records: new Map() };
   const collectingSources = new Map();
   let collecting = 0;
   let collected = 0;
   let reading = null;
   let again = false;
   let uiReady = false;
-  let ui;
+  const fold = watchConsoleFold(host, context, paint);
   const active = () => !state.disposed && (!context.cacheScope || context.cacheScope.active());
   const selections = watchUiState(uiAddress({ deviceId: context.deviceId, entityId: key, view: "console", kind: "selection" }), (saved) => {
     state.sourceId = saved?.sourceId || state.sourceId;
@@ -42,9 +44,11 @@ export function mountProjectConsole(host, context) {
     if (uiReady) paint();
   });
   const remember = () => selections.write({ sourceId: state.sourceId, selected: state.selected });
-  const emitSize = () => { for (const listener of state.listeners) listener(state.size); };
-  const setSize = (size) => ui.write({ size, reopenSize: size === "collapsed" ? state.reopen : size });
-  const toggle = () => setSize(toggledConsoleSize(state.size, state.reopen));
+  const emitSize = () => { for (const listener of state.listeners) listener(fold.size); };
+  const toggle = () => {
+    state.showEmpty = fold.size === "collapsed" && !state.tabs.length;
+    return fold.setSize(toggledConsoleSize(fold.size, fold.reopenSize));
+  };
   const currentTab = () => state.tabs.find((tab) => tab.id === state.selected);
   const currentSource = () => state.sources.find((source) => source.id === state.sourceId);
 
@@ -77,8 +81,11 @@ export function mountProjectConsole(host, context) {
 
   function paintBody() {
     const body = host.querySelector(".console-body");
-    body.hidden = state.size === "collapsed";
-    if (body.hidden) { disposePane(); body.innerHTML = ""; return; }
+    if (fold.size === "collapsed") {
+      hideConsoleBody(body, () => active() && fold.size === "collapsed", disposePane);
+      return;
+    }
+    reveal(body, { axis: "height" });
     const tab = currentTab();
     if (state.supported && tab) {
       if (state.paneKey?.id !== tab.id) void mountPane(body, tab);
@@ -103,7 +110,7 @@ export function mountProjectConsole(host, context) {
     const find = () => state.tabs.find((tab) => tab.id === node.dataset.key);
     node.querySelector(".console-tab-name").onclick = () => {
       state.selected = node.dataset.key; void remember();
-      if (state.size === "collapsed") void setSize(state.reopen); else paint();
+      if (fold.size === "collapsed") void fold.setSize(fold.reopenSize); else paint();
     };
     node.querySelector("[data-close]").onclick = () => void close(find());
   }
@@ -118,25 +125,26 @@ export function mountProjectConsole(host, context) {
 
   function paint() {
     if (state.disposed || !uiReady) return;
+    if (fold.collapseIfEmpty(state.empty && !state.showEmpty)) return;
     if (!host.querySelector(".console")) {
-      host.innerHTML = `<div class="console"><div class="console-head">${consoleHeadHtml(state.size)}</div><div class="console-body" hidden></div></div>`;
+      host.innerHTML = `<div class="console"><div class="console-head">${consoleHeadHtml(fold.size)}</div><div class="console-body" hidden></div></div>`;
       host.querySelector("#console-toggle").onclick = toggle;
       const controls = host.querySelector(".console-controls");
-      controls.innerHTML = `<span class="console-source-control"><select class="console-source mini" aria-label="Terminal source"></select><span class="console-source-icon" aria-hidden="true">${ICON_FOLDER}</span></span>` + consoleGrowHtml(state.size);
+      controls.innerHTML = `<span class="console-source-control"><select class="console-source mini" aria-label="Terminal source"></select><span class="console-source-icon" aria-hidden="true">${ICON_FOLDER}</span></span>` + consoleGrowHtml(fold.size);
       controls.querySelector("select").onchange = (event) => { state.sourceId = event.target.value; void remember(); };
-      controls.querySelector(".console-grow").onclick = () => void setSize(grownConsoleSize(state.size));
+      controls.querySelector(".console-grow").onclick = () => void fold.setSize(grownConsoleSize(fold.size));
     }
-    host.dataset.size = state.size;
-    patchElement(host.querySelector("#console-toggle"), el(consoleToggleHtml(state.size)));
+    host.dataset.size = fold.size;
+    patchElement(host.querySelector("#console-toggle"), el(consoleToggleHtml(fold.size)));
     paintPicker();
     const strip = host.querySelector(".console-tabs");
     patchList(strip, state.tabs, { keyOf: (tab) => tab.id, render: (tab) => consoleTabHtml(tab, state.selected), wire: wireTab });
     let add = strip.querySelector(".console-new");
-    if (!add) { add = el(consoleNewTerminalHtml()); add.onclick = () => void create(); strip.append(add); }
+    if (!add) { add = el(consoleNewTerminalHtml()); add.onclick = () => void fold.create(create); strip.append(add); }
     add.disabled = !state.supported || !currentSource() || !state.records.get(currentSource()?.id);
     placeNewTerminal(strip, add);
     const grow = host.querySelector(".console-grow");
-    patchElement(grow, el(consoleGrowHtml(state.size))); grow.hidden = state.size === "collapsed";
+    patchElement(grow, el(consoleGrowHtml(fold.size))); grow.hidden = fold.size === "collapsed";
     paintBody(); emitSize();
   }
 
@@ -173,6 +181,10 @@ export function mountProjectConsole(host, context) {
       const scope = scopeOf(context.projectId, source);
       return { id: tabKey(scope, tab.term_id), termId: tab.term_id, scope, label: `${labelOf(source)} · ${tab.name || `Terminal ${index + 1}`}` };
     }));
+    // A missing source roster is still unknown, even if every other
+    // source is empty. An explicitly opened empty picker stays open.
+    state.empty = state.supported && records.length > 0 && records.every(({ record }) => Array.isArray(record?.value?.tabs) && record.value.tabs.length === 0);
+    if (state.tabs.length) state.showEmpty = false;
     reconcileSelections(sources);
     paint();
     listMissing(records);
@@ -209,7 +221,10 @@ export function mountProjectConsole(host, context) {
   async function change(tab, mutate) {
     return mutateRoster(tab.scope, (held) => ({ tabs: mutate(held?.tabs || []) }));
   }
-  const remove = (tab) => change(tab, (tabs) => tabs.filter((entry) => entry.term_id !== tab.termId));
+  const remove = (tab) => mutateRoster(tab.scope, (held) => {
+    if (!held?.tabs?.some((entry) => entry.term_id === tab.termId)) return null;
+    return { tabs: held.tabs.filter((entry) => entry.term_id !== tab.termId) };
+  });
   async function close(tab) {
     if (!tab) return;
     try { await manager.closeTerminal(tab.termId, tab.scope); await remove(tab); await collect(); }
@@ -225,7 +240,7 @@ export function mountProjectConsole(host, context) {
     if (!active() || !state.tabs.some((tab) => tab.id === tabKey(scope, created.term_id))) return;
     state.selected = tabKey(scope, created.term_id);
     await remember();
-    await setSize(state.reopen);
+    await fold.setSize(fold.reopenSize);
   }
   async function create() {
     const source = currentSource();
@@ -253,18 +268,14 @@ export function mountProjectConsole(host, context) {
   });
   document.addEventListener("keydown", onKey);
   const releasePresses = keepPressOnMovedButton(host);
-  ui = watchUiState(uiAddress({ deviceId: context.deviceId, entityId: key, view: "console", kind: "fold" }), (saved) => {
-    state.size = consoleSize(saved?.size); state.reopen = saved?.reopenSize === "full" ? "full" : "half";
-    if (uiReady) paint();
-  });
   // Reserve the cached fold's geometry before the source/terminal reads.
-  const ready = ui.ready.then(() => {
-    if (!state.disposed) host.dataset.size = state.size;
+  const ready = fold.ready.then(() => {
+    if (!state.disposed) host.dataset.size = fold.size;
   });
   void Promise.all([ready, selections.ready]).then(() => { uiReady = true; void read(); });
   return {
-    ready, toggle, size: () => state.size,
-    subscribeSize(listener) { state.listeners.add(listener); listener(state.size); return () => state.listeners.delete(listener); },
-    dispose() { state.disposed = true; unwatch(); ui.dispose(); selections.dispose(); document.removeEventListener("keydown", onKey); releasePresses(); disposePane(); state.listeners.clear(); host.innerHTML = ""; delete host.dataset.size; },
+    ready, toggle, size: () => fold.size,
+    subscribeSize(listener) { state.listeners.add(listener); listener(fold.size); return () => state.listeners.delete(listener); },
+    dispose() { state.disposed = true; unwatch(); fold.dispose(); selections.dispose(); document.removeEventListener("keydown", onKey); releasePresses(); disposePane(); state.listeners.clear(); host.innerHTML = ""; delete host.dataset.size; },
   };
 }

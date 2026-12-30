@@ -5,6 +5,7 @@ mod chat;
 mod children;
 mod client;
 mod events;
+mod installation;
 mod mcp;
 mod observations;
 pub(crate) mod picker;
@@ -14,6 +15,7 @@ pub mod supervisor;
 mod worker;
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -45,6 +47,12 @@ const PASSWORD_ENV: &str = "OPENCODE_PASSWORD";
 pub enum Error {
     #[error("An installed OpenCode executable is required.")]
     Unavailable,
+    #[error("No native OpenCode executable was found. Install OpenCode or set its absolute binary path in opencode.toml.")]
+    NoNativeInstallation,
+    #[error("Set binary in opencode.toml to an executable native Linux OpenCode file.")]
+    InvalidNativeSelection,
+    #[error("Configure an absolute HOME for OpenCode.")]
+    HomeRequired,
     #[error("OpenCode 2.6.7 or a compatible newer 2.x release is required.")]
     Unsupported,
     #[error("Use an OpenCode config file in place of inline environment configuration.")]
@@ -101,7 +109,7 @@ pub struct OpenCode {
 }
 
 impl OpenCode {
-    /// Start the explicitly selected installation. A native executable is
+    /// Start the selected installation. A native executable is
     /// required because launch wrappers may install or update tools.
     pub async fn start(binary: &Path, directory: &Path, bridge_exe: &Path) -> Result<Self, Error> {
         Self::start_with_environment(binary, directory, bridge_exe, |_| {}).await
@@ -340,16 +348,35 @@ pub(super) fn inline_configured() -> bool {
 }
 
 pub(super) fn resolve_native(binary: &Path) -> Result<PathBuf, Error> {
-    if !binary.is_absolute() {
+    // A hard-linked shim can keep the name of the managed executable.
+    let in_shims = |path: &Path| path.parent().is_some_and(|dir| dir.ends_with("shims"));
+    if !binary.is_absolute() || in_shims(binary) {
         return Err(Error::Unavailable);
     }
     let binary = binary.canonicalize().map_err(|_| Error::Unavailable)?;
+    // A manager shim may be a symlink to the manager's own native binary.
+    if in_shims(&binary)
+        || matches!(
+            binary.file_name().and_then(OsStr::to_str),
+            Some("mise" | "rtx" | "asdf" | "node" | "bun" | "npm" | "npx")
+        )
+    {
+        return Err(Error::Unavailable);
+    }
     native_executable(&binary)?;
     Ok(binary)
 }
 
-pub(super) fn qualify_native(binary: &Path, state_root: &Path) -> Result<PathBuf, Error> {
-    let binary = resolve_native(binary)?;
+pub(super) fn qualify_native(
+    setting: &OsStr,
+    home: &Path,
+    state_root: &Path,
+) -> Result<PathBuf, Error> {
+    let binary = if setting == "auto" {
+        installation::discover(home).ok_or(Error::NoNativeInstallation)?
+    } else {
+        resolve_native(Path::new(setting)).map_err(|_| Error::InvalidNativeSelection)?
+    };
     let executable = binary.to_str().ok_or(Error::Unavailable)?;
     // OpenCode initializes a log directory even for --version. Keep this
     // inspection separate from the user's provider and configuration files.

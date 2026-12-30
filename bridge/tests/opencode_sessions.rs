@@ -121,7 +121,13 @@ fn dev_offer_launches_without_private_route_flags() {
     run_in_clean_home("dev-offer");
 }
 
-fn dev_offer_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
+#[test]
+#[ignore = "requires BUILD_TEST_OPENCODE pointing to a native OpenCode binary"]
+fn dev_discovery_uses_the_native_install_without_running_the_wrapper() {
+    run_in_clean_home("dev-discover");
+}
+
+fn wrapper_first_on_path(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let wrapper = bin.join("opencode");
@@ -132,6 +138,63 @@ fn dev_offer_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
         "PATH",
         std::env::join_paths([bin.as_path(), "/usr/bin".as_ref(), "/bin".as_ref()]).unwrap(),
     );
+    (wrapper, marker)
+}
+
+fn dev_discovery_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
+    let (wrapper, marker) = wrapper_first_on_path(&root);
+    let package =
+        root.join(".local/share/mise/installs/opencode/latest/node_modules/@opencode/cli/bin");
+    std::fs::create_dir_all(&package).unwrap();
+    let native = std::env::var_os("BUILD_TEST_OPENCODE").unwrap();
+    let installed = package.join("opencode.exe");
+    std::os::unix::fs::symlink(native, &installed).unwrap();
+
+    std::env::set_var("BRIDGE_OPENCODE_BIN", "auto");
+    let (owner, agent, provider) = picker_fixture(root.clone(), bridge_exe.clone());
+    assert!(!marker.exists());
+    let prior_requests = provider.requests.load(Ordering::SeqCst);
+
+    std::env::set_var("BRIDGE_OPENCODE_BIN", &wrapper);
+    let bridge = Bridge::boot_native(&root, bridge_exe.clone());
+    assert!(!advertises_picker(&bridge));
+    bridge.shutdown();
+
+    std::env::remove_var("BRIDGE_OPENCODE_BIN");
+    let bridge = Bridge::boot_native(&root, bridge_exe.clone());
+    assert!(!advertises_picker(&bridge));
+    assert_disabled_default_can_change(&bridge, &owner, &agent);
+    bridge.shutdown();
+
+    std::fs::remove_file(installed).unwrap();
+    // Keep Git available for app startup without admitting a system OpenCode.
+    let bin = wrapper.parent().unwrap();
+    std::os::unix::fs::symlink("/usr/bin/git", bin.join("git")).unwrap();
+    std::env::set_var("PATH", bin);
+    for (setting, reason) in [
+        ("auto", "No native OpenCode executable was found"),
+        (
+            "/usr/bin/true",
+            "OpenCode 2.6.7 or a compatible newer 2.x release is required",
+        ),
+    ] {
+        std::env::set_var("BRIDGE_OPENCODE_BIN", setting);
+        let bridge = Bridge::boot_native(&root, bridge_exe.clone());
+        assert!(!advertises_picker(&bridge));
+        let answer = bridge.call("settings.set", json!({"default_harness":"opencode"}));
+        assert_eq!(answer["ok"], false, "{answer}");
+        assert!(
+            answer["error"].as_str().unwrap().contains(reason),
+            "{answer}"
+        );
+        bridge.shutdown();
+    }
+    assert!(!marker.exists());
+    assert_eq!(provider.requests.load(Ordering::SeqCst), prior_requests);
+}
+
+fn dev_offer_fixture(root: std::path::PathBuf, bridge_exe: std::path::PathBuf) {
+    let (wrapper, marker) = wrapper_first_on_path(&root);
 
     // First prove that the dev opt-in can discover, create and run the real
     // carrier, including a restart with a saved OpenCode default.
@@ -403,6 +466,7 @@ fn opencode_sessions_child() {
             picker_fixture(root, binary);
         }
         "dev-offer" => dev_offer_fixture(root, binary),
+        "dev-discover" => dev_discovery_fixture(root, binary),
         "mcp-creation" => mcp_creation::fixture(root, binary),
         "session-only" => session_fixture(root, binary),
         "subagents" => subagents::fixture(root, binary),
@@ -467,7 +531,9 @@ fn run_in_clean_home(scenario: &str) {
         .env(CHILD, scenario)
         .env("OPENCODE_DISABLE_MODELS_FETCH", "1")
         .env("OPENCODE_DISABLE_FILEWATCHER", "1");
-    if scenario == "dev-offer" {
+    if scenario == "dev-discover" {
+        command.env("BUILD_TEST_OPENCODE", native);
+    } else if scenario == "dev-offer" {
         command.env("BRIDGE_OPENCODE_BIN", native);
     } else {
         command

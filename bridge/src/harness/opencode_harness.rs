@@ -15,12 +15,14 @@ use super::{
 pub(crate) struct OpenCodeHarness {
     binary: Option<PathBuf>,
     picker_home: Option<PathBuf>,
+    unavailable_reason: Option<String>,
 }
 
 impl OpenCodeHarness {
     pub(super) const DISABLED: Self = Self {
         binary: None,
         picker_home: None,
+        unavailable_reason: None,
     };
 
     #[cfg(all(test, target_os = "linux"))]
@@ -28,34 +30,52 @@ impl OpenCodeHarness {
         Self {
             binary: Some(home.join("synthetic-opencode")),
             picker_home: Some(home.into()),
+            ..Self::DISABLED
         }
     }
 
     #[cfg(target_os = "linux")]
     pub(super) fn configured(context: &HarnessContext) -> Option<Self> {
-        let (binary, picker_home) = if internal_route() {
+        if internal_route() {
             let binary = std::env::var_os("BUILD_TEST_OPENCODE")?;
-            (
-                super::opencode::resolve_native(Path::new(&binary)).ok()?,
-                picker_home(context),
-            )
-        } else {
-            if context.channel != crate::config::Channel::Dev {
-                return None;
+            return Some(Self {
+                binary: Some(super::opencode::resolve_native(Path::new(&binary)).ok()?),
+                picker_home: picker_home(context),
+                ..Self::DISABLED
+            });
+        }
+        if context.channel != crate::config::Channel::Dev {
+            return None;
+        }
+        let setting = std::env::var_os("BRIDGE_OPENCODE_BIN")?;
+        Some(Self::qualified(context, &setting).unwrap_or_else(|error| {
+            eprintln!("OpenCode unavailable: {error}");
+            Self {
+                unavailable_reason: Some(error.to_string()),
+                ..Self::DISABLED
             }
-            let binary = std::env::var_os("BRIDGE_OPENCODE_BIN")?;
-            let home = PathBuf::from(std::env::var_os("HOME")?);
-            if !home.is_absolute() || super::opencode::inline_configured() {
-                return None;
-            }
-            (
-                super::opencode::qualify_native(Path::new(&binary), &context.state_root).ok()?,
-                Some(home),
-            )
-        };
-        Some(Self {
+        }))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn qualified(
+        context: &HarnessContext,
+        setting: &std::ffi::OsStr,
+    ) -> Result<Self, super::opencode::Error> {
+        use super::opencode::{inline_configured, qualify_native, Error};
+
+        if inline_configured() {
+            return Err(Error::InlineConfig);
+        }
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute())
+            .ok_or(Error::HomeRequired)?;
+        let binary = qualify_native(setting, &home, &context.state_root)?;
+        Ok(Self {
             binary: Some(binary),
-            picker_home,
+            picker_home: Some(home),
+            ..Self::DISABLED
         })
     }
 
@@ -183,7 +203,9 @@ impl Harness for OpenCodeHarness {
 
     fn admit_choice(&self, choice: &ModelChoice) -> Result<(), String> {
         if self.binary.is_none() {
-            return Err("OpenCode is unavailable on this device. Check the dev bridge's native OpenCode configuration.".into());
+            return Err(self.unavailable_reason.clone().unwrap_or_else(|| {
+                "OpenCode is unavailable on this device. Check the dev bridge's native OpenCode configuration.".into()
+            }));
         }
         if choice.model.is_none() && !self.picker_enabled() {
             return Err("Choose an exact OpenCode provider/model ID.".into());
@@ -193,7 +215,10 @@ impl Harness for OpenCodeHarness {
 
     fn admit_device_default(&self) -> Result<(), String> {
         if !self.picker_enabled() {
-            return Err("OpenCode is unavailable as a device default.".into());
+            return Err(self
+                .unavailable_reason
+                .clone()
+                .unwrap_or_else(|| "OpenCode is unavailable as a device default.".into()));
         }
         Ok(())
     }

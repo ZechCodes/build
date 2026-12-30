@@ -8,12 +8,12 @@ import tomllib
 from .runtime import BuildctlError
 
 
-def load_harness_settings(env, *, filename, name, variable):
+def load_harness_settings(env, *, filename, name, variable, allow_auto=False):
     if env.channel != "dev":
         return {}
     path = env.state_root / filename
     try:
-        binary = read_harness_binary(env.path(path))
+        binary = read_harness_binary(env.path(path), allow_auto=allow_auto)
         return {variable: binary} if binary is not None else {}
     except BuildctlError as error:
         reason = str(error)
@@ -29,7 +29,7 @@ def load_harness_settings(env, *, filename, name, variable):
     ) from None
 
 
-def read_harness_binary(path):
+def read_harness_binary(path, *, allow_auto=False):
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -43,13 +43,15 @@ def read_harness_binary(path):
         ):
             raise BuildctlError("configuration must be a regular mode 0600 file you own")
         raw = tomllib.load(stream)
-    return executable_path(raw)
+    return executable_path(raw, allow_auto=allow_auto)
 
 
-def executable_path(raw):
+def executable_path(raw, *, allow_auto=False):
     if set(raw) != {"binary"}:
         raise BuildctlError("configuration must contain exactly one binary key")
     binary = raw["binary"]
+    if allow_auto and binary == "auto":
+        return binary
     if (
         not isinstance(binary, str)
         or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in binary)

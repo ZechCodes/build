@@ -375,6 +375,42 @@ it("bounds early retries for a single page repeatedly superseded by local writes
   expect(store.publish).toHaveBeenCalledTimes(5);
 });
 
+it("starts transport backoff at one second after three quick recaptures", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(snapshot())
+    .mockResolvedValueOnce(snapshot()).mockRejectedValueOnce(timeout()).mockResolvedValue(snapshot());
+  const { engine, store } = await fixture(rpc);
+  store.publish.mockResolvedValue(false);
+  await engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(100 + 200 + 400);
+  expect(rpc).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(rpc).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rpc).toHaveBeenCalledTimes(5);
+});
+
+it("preserves quick recaptures after a refusal and resets both waits at snapshot publication", async () => {
+  const rpc = vi.fn().mockRejectedValueOnce(refusal("busy")).mockResolvedValueOnce(snapshot())
+    .mockResolvedValueOnce(snapshot()).mockRejectedValueOnce(timeout()).mockResolvedValue(changes());
+  const { engine, store, cursor } = await fixture(rpc);
+  const commit = store.publish.getMockImplementation();
+  store.publish.mockResolvedValueOnce(false).mockImplementationOnce(commit).mockResolvedValueOnce(false);
+  await engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(1000 + 99);
+  expect(rpc).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(cursor()?.cursor).toBe("opaque-S");
+  // The very first changes read failed, before catch-up could finish.
+  await vi.advanceTimersByTimeAsync(999);
+  expect(rpc).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rpc).toHaveBeenCalledTimes(5);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(cursor().cursor).toBe("opaque-S");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(cursor().cursor).toBe("opaque-C");
+});
+
 it("keeps backing off when whole multipage snapshots are refused again and again", async () => {
   const rpc = vi.fn(async (_method, params) => params.page ? second() : first());
   const { engine, store } = await fixture(rpc);

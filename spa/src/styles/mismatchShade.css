@@ -12,7 +12,12 @@
 .mismatch-shade[hidden] { display:none; }
 /* Let hit testing through immediately, even during a reveal animation.
    Opacity keeps any keyboard focus on a shade button until a real drop. */
-.mismatch-shade[data-file-preview] { opacity:0 !important; pointer-events:none; }
+[data-file-preview] > .mismatch-shade { opacity:0 !important; pointer-events:none; }
+/* Keep dragleave addressed to the host even if a cache repaint replaces
+   the child under the pointer before the user cancels. On the page this
+   also keeps a preview iframe from receiving the browser's native drop. */
+#view[data-file-preview]::after { content:""; position:absolute; inset:0; z-index:42; }
+#conversation-host[data-file-preview]::after { content:""; grid-area:1 / 1; z-index:42; }
 /* From the foot of the nav (core/shadeCover.js measures it), over the console,
    under the floating panel and every menu. */
 #view > .mismatch-shade { position:absolute; inset:var(--shade-top, 0px) 0 0; z-index:40; }

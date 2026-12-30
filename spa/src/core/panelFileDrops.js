@@ -10,10 +10,13 @@ function explain(message) {
   setTimeout(dismiss, 4000);
 }
 
-function destination(side, hit) {
-  const composer = side === CHAT_SIDE
-    ? fileDropTargetWithin(hit.closest("#conversation-host"))
-    : fileDropTargetAt(hit);
+function destination(side, host, { clientX, clientY }) {
+  // The host's transparent ::after holds the drag through repaints. Look
+  // past it for the current page target, even on the very first dragenter.
+  const hit = side === CHAT_SIDE ? host
+    : document.elementsFromPoint(clientX, clientY).find(node => node !== host);
+  if (!host.contains(hit)) return null;
+  const composer = side === CHAT_SIDE ? fileDropTargetWithin(host) : fileDropTargetAt(hit);
   const element = composer?.element || hit;
   if (element.closest('[data-project-archive-state="archived"]')) {
     return { drop: () => explain("This project is archived. Restore it to add files.") };
@@ -28,16 +31,10 @@ function destination(side, hit) {
   return { drop: () => explain("This conversation can’t accept files right now.") };
 }
 
-const sideOf = target => {
-  if (target?.closest?.("#conversation-host")) return CHAT_SIDE;
-  if (target?.closest?.("#view")) return PAGE_SIDE;
-  return null;
-};
-
 export function watchPanelFileDrops(shades, switchTo) {
   let over = null;
   let target = null;
-  let local = false;
+  let local = null;
   const controller = new AbortController();
   const listen = (type, handler) => window.addEventListener(type, handler, { capture: true, signal: controller.signal });
 
@@ -64,16 +61,14 @@ export function watchPanelFileDrops(shades, switchTo) {
     // Even a refused drop, a pane in motion, or a drop outside either side
     // must never let the browser open the file.
     event.preventDefault();
-    if (local) return event.stopPropagation();
-    const side = sideOf(event.target);
-    if (!side) return cancel();
+    if (local && !local.defaultPrevented) return event.stopPropagation();
+    const host = event.target.closest?.("#conversation-host, #view");
+    if (!host) return cancel();
+    const side = host.id === "conversation-host" ? CHAT_SIDE : PAGE_SIDE;
     event.stopPropagation();
     event.dataTransfer.dropEffect = "copy";
     preview(side);
-    // The current event can still be addressed to a shade button. Resolve
-    // the live control now, before switching sides can move focus or layout.
-    const hit = document.elementFromPoint(event.clientX, event.clientY);
-    const next = sideOf(hit) === side ? destination(side, hit) : null;
+    const next = destination(side, host, event);
     if (event.type === "drop") {
       switchTo(side);
       cancel();
@@ -91,8 +86,17 @@ export function watchPanelFileDrops(shades, switchTo) {
     if (over) event.stopPropagation();
     if (!event.relatedTarget) cancel();
   });
-  listen("dragstart", event => { queueMicrotask(() => { local = !event.defaultPrevented; }); });
-  listen("dragend", () => { local = false; cancel(); });
+  listen("dragstart", event => { local = event; });
+  listen("dragend", () => { local = null; cancel(); });
+  // Native drags suppress pointer input. When the OS cancels silently,
+  // ordinary pointer input is the first sign it ended. An idle timer would
+  // also dismiss the preview for someone holding still over a target.
+  const resume = () => {
+    local = null;
+    if (over) cancel();
+  };
+  listen("pointermove", resume);
+  listen("pointerdown", resume);
   listen("blur", event => { if (event.target === window) cancel(); });
   listen("keydown", event => {
     if (over && event.key === "Escape") {

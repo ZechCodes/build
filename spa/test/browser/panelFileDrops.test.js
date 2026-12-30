@@ -54,6 +54,7 @@ it.each(cases)("previews, leaves and drops on the chat in $layoutMode / $theme",
     const away = { x: size.width - 25, y: 120 };
     const text = await startDrag(page, start, null);
     await expectGreyed(page, "chat");
+    expect(await chatShade(page).evaluate(el => getComputedStyle(el).opacity)).toBe("1");
     await text.cancel();
     const drag = await startDrag(page, start);
     expect(await page.locator(dropping).count()).toBe(1);
@@ -65,8 +66,16 @@ it.each(cases)("previews, leaves and drops on the chat in $layoutMode / $theme",
     await expectGreyed(page, "chat");
     expect(await page.locator(dropping).count()).toBe(0);
     await drag.over(start);
+    await drag.over({ x: -5, y: start.y });
+    expect(await input.evaluate(el => Boolean(el.closest("[inert]")))).toBe(true);
+    await drag.over(start);
     await drag.cancel();
+    // CDP dragCancel, unlike a native drag leaving the window, sends no
+    // DOM event. Resume normal pointer input at the same point.
+    await page.mouse.move(start.x, start.y);
     await expectGreyed(page, "chat");
+    expect(await input.evaluate(el => Boolean(el.closest("[inert]")))).toBe(true);
+    expect(await page.locator(dropping).count()).toBe(0);
     expect(await button.evaluate(el => el === document.activeElement)).toBe(true);
     expect(await input.inputValue()).toBe("Keep this draft");
     expect(await page.locator(chips).count()).toBe(0);
@@ -76,6 +85,10 @@ it.each(cases)("previews, leaves and drops on the chat in $layoutMode / $theme",
     expect(await focusIn(page, "#railinput")).toBe(true);
     expect(await input.inputValue()).toBe("Keep this draft");
     expect(await page.locator(chips).count()).toBe(1);
+    // This cached conversation has no live device. A retryable file and its
+    // reason stay with the draft even after the next composer sync.
+    await expect.poll(() => page.locator("#railhint").innerText()).toMatch(/draft.txt.*offline/i);
+    expect(await page.locator(chips + ".failed").count()).toBe(1);
     expect(await page.locator(dropping).count()).toBe(0);
     const live = await startDrag(page, nav);
     await live.drop();
@@ -108,6 +121,7 @@ it.each(cases)("finds a Files row under the page shade in $layoutMode / $theme",
     const drag = await startDrag(page, point);
     expect(await row.getAttribute("data-upload-hint")).toContain("art");
     await page.keyboard.press("Escape");
+    expect(await row.evaluate(el => Boolean(el.closest("[inert]")))).toBe(true);
     await drag.cancel();
     await expectGreyed(page, "page");
     expect(await row.getAttribute("data-upload-hint")).toBeNull();
@@ -124,17 +138,20 @@ async function cacheTask(page) {
   await page.evaluate(async () => {
     const { tracker, cache } = window.__layoutModules;
     const { value } = await cache.readCached({ deviceId: "dev", kind: "tracker-tasks", entityId: "build" });
-    const task = value.tasks.find(row => row.id === "spare");
-    await tracker.writeTaskRecord("dev", "build", "spare", { task, timeline: [] });
+    for (const id of ["spare", "fix-login"]) {
+      const task = { ...value.tasks.find(row => row.id === id), project_id: "build" };
+      await tracker.writeTaskRecord("dev", "build", id, { task, timeline: [] });
+    }
   });
 }
 
-it("keeps a task discussion draft separate from the page comment under the pointer", async () => {
-  await onPage({ ...LAPTOP, hash: "#/device/dev/project/build/tasks/spare" }, async (page) => {
+it.each(cases)("distinguishes a discussion from a page comment in $layoutMode / $theme", async (size) => {
+  await onPage({ ...size, hash: "#/device/dev/project/build/tasks/spare" }, async (page) => {
     await cacheTask(page);
     await page.locator("#task-comment").fill("Page draft");
     await openChat(page, "Editor");
-    const comment = await center(page.locator("#task-comment"));
+    const box = await page.locator("#task-comment").boundingBox();
+    const comment = { x: box.x + box.width - 8, y: box.y + box.height / 2 };
     const drag = await startDrag(page, comment);
     expect(await page.locator("#view .composer.is-dropping").count()).toBe(1);
     await drag.drop();
@@ -143,7 +160,7 @@ it("keeps a task discussion draft separate from the page comment under the point
     expect(await page.locator(chips).count()).toBe(0);
     await page.evaluate(() => { location.hash = "#/device/dev/project/site"; });
     await settled(page);
-    await openTask(page, "spare");
+    await openTask(page, "fix-login");
     const reply = "#task-chat [data-task-composer] textarea";
     await page.locator(reply).fill("Task draft");
     await note(pageShade(page)).click();
@@ -152,12 +169,12 @@ it("keeps a task discussion draft separate from the page comment under the point
     await expectGreyed(page, "page");
     expect(await focusIn(page, reply)).toBe(true);
     expect(await page.locator(reply).inputValue()).toBe("Task draft");
-    expect(await page.locator("#task-chat .composer-chip[data-index]").count()).toBeGreaterThan(0);
+    expect(await page.locator("#task-chat .composer-chip[data-index]").count()).toBe(1);
   });
 }, 30_000);
 
-it("explains refused files without replacing the draft or leaving the page", async () => {
-  await onPage(LAPTOP, async (page) => {
+it.each(cases)("explains refused files and preserves the draft in $layoutMode / $theme", async (size) => {
+  await onPage(size, async (page) => {
     await openChat(page, "Builder");
     const field = page.locator("#railinput");
     await field.fill("Keep me");
@@ -169,6 +186,22 @@ it("explains refused files without replacing the draft or leaving the page", asy
     await drop();
     expect(await page.locator("#railhint").innerText()).toMatch(/read.only/i);
     await field.evaluate(el => { el.readOnly = false; });
+    // Mount a paused task composer under the page shade. A new file must
+    // never fall through to the open chat or replace the page draft.
+    await page.evaluate(() => {
+      const { composer } = window.__layoutModules;
+      const form = document.createElement("form");
+      form.style.cssText = "position:absolute;top:50%;right:16px;width:260px;z-index:10";
+      form.innerHTML = composer.composerHtml({ inputId: "paused", sendId: "post", attachable: true });
+      document.querySelector("#view").append(form);
+      composer.mountComposerAttachments(form, {
+        ids: { input: "paused" }, accepting: () => false,
+        onError: (message) => { document.querySelector("#paused").placeholder = message; },
+      });
+    });
+    await (await startDrag(page, await center(page.locator("#paused")))).drop();
+    expect(await page.locator("#paused").getAttribute("placeholder")).toMatch(/temporarily/i);
+    expect(await page.locator("#view .composer-chip").count()).toBe(0);
     await page.evaluate(async () => {
       const { cache } = window.__layoutModules;
       const address = { deviceId: "dev", entityId: "", kind: "projects" };
@@ -176,12 +209,94 @@ it("explains refused files without replacing the draft or leaving the page", asy
       await cache.writeCached(address, value.map(p => p.id === "build" ? { ...p, archived_at: new Date().toISOString() } : p));
     });
     await expect.poll(() => field.isDisabled()).toBe(true);
-    await note(pageShade(page)).click();
-    await settled(page);
     await drop();
     await expectGreyed(page, "page");
     expect(await page.locator(".notice-summary").allTextContents()).toContainEqual(expect.stringMatching(/archived/i));
     expect(await page.locator(chips).count()).toBe(0);
     expect(await field.inputValue()).toBe("Keep me");
+  });
+}, 30_000);
+
+it("resolves the current sides through a cache repaint, navigation and a chat change", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openChat(page, "Builder");
+    await note(pageShade(page)).click();
+    await settled(page);
+    const drag = await startDrag(page, await center(note(chatShade(page))));
+    await page.evaluate(async () => {
+      const cache = window.__layoutModules.cache;
+      const address = { deviceId: "dev", entityId: "payments-run", kind: "thread", sub: "builder" };
+      const { value } = await cache.readCached(address);
+      value.items.push({ type: "message", data: { sequence: 2, role: "agent", body: "New from cache" } });
+      await cache.writeCached(address, value);
+    });
+    await page.getByText("New from cache").first().waitFor();
+    await drag.cancel();
+    await page.mouse.move(420, 400);
+    await expectGreyed(page, "chat");
+    expect(await page.locator("#railinput").evaluate(el => Boolean(el.closest("[inert]")))).toBe(true);
+    const point = await center(page.locator(NAV.agent));
+    const moving = await startDrag(page, point);
+    await page.evaluate(() => { location.hash = "#/device/dev/project/build/workspace/payments/changes"; });
+    await settled(page);
+    await expectGreyed(page, null);
+    await openChat(page, "Writer");
+    await moving.over(point);
+    await moving.drop(point);
+    await expectGreyed(page, "page");
+    expect(await page.locator(chips).count()).toBe(1);
+    expect(await focusIn(page, "#railinput")).toBe(true);
+    await openChat(page, "Builder");
+    expect(await page.locator(chips).count()).toBe(0);
+    await expectGreyed(page, null);
+  });
+}, 30_000);
+
+it("catches a file as the chat shade fades, without activating the button below it", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openChat(page, "Builder");
+    const point = await center(page.locator(NAV.agent));
+    const before = await hashOf(page);
+    await page.evaluate(() => {
+      const repository = window.__layoutModules.contexts.contextFor("dev").chatRepository;
+      const upstream = repository.currentCall();
+      window.uploaded = [];
+      repository.retarget(async (method, params) => {
+        if (method !== "thread.attach") return upstream(method, params);
+        const body = atob(params.content_b64);
+        window.uploaded.push([params.filename, body]);
+        return { path: "uploads/draft.txt", name: params.filename, size: body.length, mime: "text/plain" };
+      });
+    });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await note(pageShade(page)).click();
+    await (await startDrag(page, point)).drop();
+    await settled(page);
+    await expectGreyed(page, "page");
+    expect(await hashOf(page)).toBe(before);
+    expect(await page.evaluate(() => window.uploaded)).toEqual([["draft.txt", "A sample"]]);
+    expect(await page.locator(chips + ".ready").count()).toBe(1);
+    expect(await focusIn(page, "#railinput")).toBe(true);
+  });
+}, 30_000);
+
+it("keeps an embedded preview from swallowing the page drop or opening the file", async () => {
+  await onPage(LAPTOP, async (page) => {
+    await openChat(page, "Builder");
+    await page.evaluate(() => {
+      const frame = document.createElement("iframe");
+      frame.id = "preview";
+      frame.srcdoc = "<p>Sample preview</p>";
+      frame.style.cssText = "position:absolute;right:40px;top:40%;z-index:10";
+      document.querySelector("#view").append(frame);
+    });
+    const point = await center(page.locator("#preview"));
+    const drag = await startDrag(page, point);
+    await drag.over(point);
+    expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y).tagName, point)).not.toBe("IFRAME");
+    await drag.drop();
+    await expectGreyed(page, "chat");
+    expect(await page.frameLocator("#preview").locator("p").innerText()).toBe("Sample preview");
+    expect(await page.locator(".notice-summary").allTextContents()).toContain("You can’t drop files here.");
   });
 }, 30_000);

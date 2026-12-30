@@ -121,7 +121,7 @@ function createShade(side, { onPress, onKey, onRedraw }) {
     // inert here would blur a focused button even when the drag is cancelled.
     preview(active) {
       previewing = active;
-      element.toggleAttribute("data-file-preview", active);
+      host.toggleAttribute("data-file-preview", active);
       if (!covering) return;
       if (active) under.lift();
       else if (under.cover()) focusOther();

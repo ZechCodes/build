@@ -189,12 +189,21 @@ case "${1:-}" in
         ;;
     install-service)
         printf '%s\n' "$*" >> "$HOME/bridge-calls"
-        [ "${BUILD_TEST_SERVICE_STATUS:-0}" = "0" ] || { printf 'install failed: refused\n' >&2; exit 1; }
-        if [ "${BUILD_BRIDGE_INSTALLER:-}" = 1 ]; then
-            printf 'Keep running after logout: turned on.\n    To turn it off, run loginctl disable-linger 1000\n'
-        else
-            printf 'installed test-manager for account owner test-owner\n'
-        fi
+        [ "${BUILD_TEST_SERVICE_STATUS:-0}" = "0" ] || { printf 'install failed: `systemctl --user daemon-reload` failed\n' >&2; exit 1; }
+        case "${BUILD_BRIDGE_INSTALLER:-}:${BUILD_TEST_LINGER:-}:${2:-}" in
+            1:legacy:*)
+                printf 'Created symlink /example/path...\n' >&2
+                printf 'installed systemd user unit for account owner test-owner\n  run `loginctl enable-linger $USER` to keep the bridge running while logged out\n' ;;
+            1:*:--skip-linger)
+                printf "%s\n" "Skipped lingering (--skip-linger). If it's off, the bridge stops at logout." \
+                    "    On: loginctl enable-linger 1000   Off: loginctl disable-linger" ;;
+            1:denied:*)
+                printf "%s\n" "Warning: couldn't confirm the bridge will keep running after logout." \
+                    "    On: loginctl enable-linger 1000   Off: loginctl disable-linger" ;;
+            1:*:*)
+                printf 'Keep running after logout: %s.\n    To turn it off, run loginctl disable-linger 1000\n' "${BUILD_TEST_LINGER:-turned on}" ;;
+            *) printf 'installed test-manager for account owner test-owner\n' ;;
+        esac
         ;;
     *) printf 'build-bridge 0.0.0-test\n' ;;
 esac
@@ -253,6 +262,7 @@ run_install() {
         BUILD_BRIDGE_INSTALL_DIR="${CASE_INSTALL_DIR:-$ri_root/dest}"
         BUILD_BRIDGE_SKIP_SERVICE="${CASE_SKIP_SERVICE:-1}"
         export BUILD_BRIDGE_SKIP_LINGER="${CASE_SKIP_LINGER:-}"
+        export BUILD_TEST_LINGER="${CASE_LINGER:-}"
         BUILD_TEST_PAIR_STATUS="${CASE_PAIR_STATUS:-0}"
         BUILD_TEST_RETIRED="${CASE_RETIRED:-0}"
         BUILD_TEST_SERVICE_STATUS="${CASE_SERVICE_STATUS:-0}"
@@ -682,6 +692,39 @@ skipping_linger_has_no_effect_on_macos() {
     assert_never_says "$name" "$root/stderr" "install-service --skip-linger" && pass "$name"
 }
 
+# A real terminal interleaves stdout and stderr. Check what is visible after
+# removing only colour and the carriage returns the terminal inserts.
+logout_steps_fit_a_terminal() {
+    name="logout_steps_fit_a_terminal"
+    has_pty_script || { printf 'skip %s: no util-linux script\n' "$name"; return 0; }
+    root="$(new_sandbox "$name")"
+    for outcome in 'turned on' 'already on' skip denied legacy; do
+        skip=0
+        case "$outcome" in
+            skip) skip=1; expected='Skipped lingering (--skip-linger)' ;;
+            denied) expected='Warning:' ;;
+            legacy) expected='Check lingering' ;;
+            *) expected="Keep running after logout: $outcome" ;;
+        esac
+        for plain in 1 ''; do
+            status="$(CASE_TERMINAL=1 CASE_NO_COLOR="$plain" CASE_SKIP_SERVICE=0 \
+                CASE_LINGER="$outcome" CASE_SKIP_LINGER="$skip" \
+                CASE_INSTALL_DIR="$root/home/.local/bin" run_install "$root")"
+            assert_exit "$name" "$root" "$status" 0 || return 1
+            tr -d '\r' < "$root/stdout" | sed "s/$(printf '\033')\[[0-9;]*m//g" > "$root/visible"
+            assert_fits_80 "$name" "$root/visible" || return 1
+            assert_says "$name" "$root/visible" "==> $expected" "Done." || return 1
+            assert_never_says "$name" "$root/visible" "Created symlink" "installed systemd" || return 1
+            if [ -n "$plain" ]; then
+                cp "$root/visible" "$root/plain"
+            elif ! cmp -s "$root/plain" "$root/visible"; then
+                fail "$name" "colour changed the text for $outcome"; return 1
+            fi
+        done
+    done
+    pass "$name"
+}
+
 # Where to go follows the bridge's own web address setting.
 where_to_go_follows_the_bridge_web_url() {
     name="where_to_go_follows_the_bridge_web_url"
@@ -709,27 +752,29 @@ a_failed_pairing_says_how_to_resume() {
 # A pairing the bridge kept because the api it asked did not approve it
 # (exit 3, #320) is not one to retry as it was: the installer names the api
 # and gives `pair --retire` and `install-service`, which pasted into a shell
-# without BRIDGE_API_URL still ask that api. Every line fits 80 columns but
-# the commands, which are never broken.
+# without BRIDGE_API_URL still ask that api. Long commands continue after
+# the API assignment so they still work when pasted.
 a_pairing_kept_for_another_api_offers_pair_retire() {
     name="a_pairing_kept_for_another_api_offers_pair_retire"
     root="$(new_sandbox "$name")"
     status="$(BRIDGE_API_URL=http://localhost:8090 CASE_INSTALL_DIR="$root/home/.local/bin" \
         CASE_SKIP_SERVICE=0 CASE_SKIP_LINGER=1 CASE_PAIR_STATUS=3 run_install "$root")"
     assert_exit "$name" "$root" "$status" 1 || return 1
-    pk_run="BRIDGE_API_URL='http://localhost:8090' ~/.local/bin/build-bridge"
+    pk_run="BRIDGE_API_URL='http://localhost:8090' \\"
+    # shellcheck disable=SC2088 # Compare the literal pasteable path.
+    pk_bridge="~/.local/bin/build-bridge"
     assert_says "$name" "$root/stderr" \
         "Error: pairing stopped: http://localhost:8090 did not approve this machine's" \
         "pair this machine with http://localhost:8090, run:" \
-        "  $pk_run pair --retire" \
-        "  $pk_run install-service --skip-linger" || return 1
+        "  $pk_run" \
+        "  $pk_bridge pair --retire" \
+        "  $pk_bridge install-service --skip-linger" || return 1
     assert_never_says "$name" "$root/stderr" "When you can approve it in Build" || return 1
     assert_never_says "$name" "$root/stderr" "Starting the background service" || return 1
-    grep -v "^ *$pk_run " "$root/stderr" > "$root/said" || true
-    assert_fits_80 "$name" "$root/said" || return 1
+    assert_fits_80 "$name" "$root/stderr" || return 1
     : > "$root/home/bridge-apis"
-    for pk_line in "$(grep -E '^ +.* pair --retire$' "$root/stderr")" \
-        "$(grep -E '^ +.* install-service --skip-linger$' "$root/stderr")"; do
+    for pk_line in "$(grep -B1 -E '^ +.* pair --retire$' "$root/stderr")" \
+        "$(grep -B1 -E '^ +.* install-service --skip-linger$' "$root/stderr")"; do
         env -u BRIDGE_API_URL HOME="$root/home" BUILD_TEST_PAIR_STATUS=0 \
             sh -c "$pk_line" > /dev/null 2>&1 || {
             fail "$name" "pasted '$pk_line' did not run"
@@ -763,7 +808,7 @@ a_failed_service_install_says_how_to_resume() {
         "  ~/.local/bin/build-bridge install-service --skip-linger" \
         "Meanwhile, this runs the bridge in this terminal:" \
         "  ~/.local/bin/build-bridge serve" || return 1
-    assert_never_says "$name" "$root/stderr" "installed and running" || return 1
+    assert_never_says "$name" "$root/stderr" "installed and running" "systemctl --user daemon-reload" || return 1
     assert_fits_80 "$name" "$root/stderr" && pass "$name"
 }
 
@@ -918,6 +963,7 @@ for case_name in \
     pairs_then_starts_the_service \
     skipping_linger_still_starts_the_linux_service \
     skipping_linger_has_no_effect_on_macos \
+    logout_steps_fit_a_terminal \
     where_to_go_follows_the_bridge_web_url \
     a_failed_pairing_says_how_to_resume \
     a_failed_service_install_says_how_to_resume \

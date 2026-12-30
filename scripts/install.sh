@@ -5,14 +5,11 @@
 #
 #   curl -fsSL https://getbuild.ing/install.sh | sh
 #
-# stdin is the curl pipe, so nothing here may prompt. Every message goes to
-# stderr, as a short header and one line per step; a failure is the only thing
-# that names URLs and files. Lines under a step break between words to fit an
-# 80-column terminal. Colour and bold are used only when stderr is a
-# terminal, NO_COLOR is unset and TERM is not dumb. stdout carries whatever
-# `build-bridge pair` and `install-service` print there and, when stdout is
-# not a terminal, ends on `installed build-bridge <path>` after a success; a
-# failure adds nothing to it.
+# stdin is the curl pipe, so nothing here may prompt. The script prints its
+# steps and verdict to stderr. Details wrap at 80 columns. Colour and bold
+# require a terminal on stderr, an empty NO_COLOR and TERM other than dumb.
+# stdout carries the pairing result and, on macOS, the LaunchAgent report.
+# When stdout is redirected, success ends with `installed build-bridge <path>`.
 #
 # On Linux, the bridge enables lingering after the user service is active.
 # It skips the change if lingering is already enabled and warns if it cannot
@@ -446,15 +443,49 @@ api_url() {
 api_prefix() {
     [ -n "${BRIDGE_API_URL:-}" ] || return 0
     printf 'BRIDGE_API_URL=%s ' "$(shell_word "$BRIDGE_API_URL")"
+    # Put the executable and its options on a fresh line in recovery commands.
+    [ "$dp_os" != Linux ] || printf '%s\n    ' "\\"
 }
 
 # `build-bridge pair`'s exit status when it kept this machine's identity
 # because the api it asked is not known to have approved it (#320).
 PAIR_STATUS_APPROVED_ELSEWHERE=3
 
+# The Linux bridge returns one short logout result for the step below.
+# Keep diagnostics separate so a failure gets one verdict and a useful reason.
+start_service() {
+    if [ "$dp_os" != Linux ]; then
+        "$@"
+        return
+    fi
+    ss_report="$("$@" 2>service.stderr)" || {
+        ss_reason="$(cat service.stderr)"
+        case "$ss_reason" in
+            *'install failed: `systemctl '*)
+                detail "Check your systemd user session with systemctl --user status." ;;
+            *) detail "$ss_reason" ;;
+        esac
+        return 1
+    }
+    case "$ss_report" in
+        "installed systemd user unit "*)
+            # Older releases print unit paths and a hint, and leak symlink
+            # messages on stderr. They never change the account setting.
+            if [ "$SKIP_LINGER" = 1 ]; then
+                step "Skipped lingering (BUILD_BRIDGE_SKIP_LINGER=1)."
+            else
+                step "Check lingering to keep this older bridge running after logout."
+                detail "Run loginctl show-user \"\$USER\" -p Linger. If off, run loginctl enable-linger."
+            fi ;;
+        *)
+            cat service.stderr >&2
+            [ -z "$ss_report" ] || step "$ss_report" ;;
+    esac
+}
+
 # Pairing blocks until the human approves the printed code in Build, and being
 # paired is what the service install is gated on, so the two run in this order.
-# What each command prints is its own, framed by the step it belongs to.
+# Keep the approval prompt visible while the bridge waits for the browser.
 enable_service() {
     es_bridge="$(shown "$1")"
     es_run="$(api_prefix)$(pasteable "$1")"
@@ -493,17 +524,11 @@ enable_service() {
     esac
     say ""
     step "Starting the background service"
-    es_report="$("$1" install-service ${es_linger_option:+"$es_linger_option"})" || fail "the background service could not be installed." \
+    start_service "$1" install-service ${es_linger_option:+"$es_linger_option"} || fail "the background service could not be installed." \
         "Run it again:" \
         "  $es_install" \
         "Meanwhile, this runs the bridge in this terminal:" \
         "  $es_run serve"
-    # Older releases and LaunchAgents print a full install report of their own.
-    case "$es_report" in
-        "") ;;
-        "installed "*) printf '%s\n' "$es_report" ;;
-        *) step "$es_report" ;;
-    esac
     finish "The Build bridge is installed and running." \
         "Open $(web_app_url) to start using it."
 }

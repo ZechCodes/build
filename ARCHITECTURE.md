@@ -7381,10 +7381,17 @@ unavailability and catalog overflow have their own messages. The app displays
 #### OpenCode on the dev bridge (#2065)
 
 On Linux dev, `buildctl` reads `opencode.toml` from the environment's state
-directory and passes its absolute `binary` path as `BRIDGE_OPENCODE_BIN`.
-Startup checks the ELF and stable version before advertising the device
+directory and passes its `binary` selection as `BRIDGE_OPENCODE_BIN`. An
+absolute path selects that executable. Set `binary = "auto"` to opt in to
+discovery at startup. Build checks absolute `PATH` entries and their npm
+installations, the native OpenCode user install, `~/.local/bin`, and mise's
+`opencode/latest` installation. It resolves files directly and skips wrapper
+scripts and version-manager shims, including hard links to known managers in
+the candidate's directory or on `PATH`. An explicit path is authoritative.
+Startup checks the first native candidate's stable version before advertising the device
 capability. The version probe is bounded and its output stays private. Build
-uses the resolved path directly for the version probe, catalog and sessions.
+uses the same resolved path directly for the version probe, catalog and
+sessions. Restarting with `auto` picks up a changed installation target.
 Each native server verifies authentication and version. Discovery
 checks the MCP and model API before publishing selectable models. The supported
 version range is stable 2.x starting at 2.6.7.

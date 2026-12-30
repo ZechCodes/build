@@ -96,14 +96,14 @@ impl ServiceManager for Systemd {
                 format!("Environment={}\n", systemd_quote(&format!("{key}={value}")))
             })
             .collect::<String>();
-        // Remove a user-manager setting when buildctl supplied no Pi executable.
-        let unset_pi = if self.channel == Channel::Dev
-            && !config.env.iter().any(|(key, _)| key == "BRIDGE_PI_BIN")
-        {
-            "UnsetEnvironment=BRIDGE_PI_BIN\n"
-        } else {
-            ""
-        };
+        // Clear inherited user-manager values when the dev device opted out.
+        let unset_harnesses = ["BRIDGE_OPENCODE_BIN", "BRIDGE_PI_BIN"]
+            .into_iter()
+            .filter(|name| {
+                self.channel == Channel::Dev && !config.env.iter().any(|(key, _)| key == *name)
+            })
+            .map(|name| format!("UnsetEnvironment={name}\n"))
+            .collect::<String>();
         format!(
             "[Unit]\n\
              Description=Build bridge (device daemon)\n\
@@ -115,7 +115,7 @@ impl ServiceManager for Systemd {
              RestartSec=5\n\
              TimeoutStopSec={stop_timeout}\n\
              CPUWeight=500\n\
-             {environment}{unset_pi}\
+             {environment}{unset_harnesses}\
              StandardOutput=append:{stdout}\n\
              StandardError=append:{stderr}\n\
              \n\
@@ -203,6 +203,21 @@ mod tests {
         assert!(!Systemd::default()
             .render_unit(&config)
             .contains("BRIDGE_PI_BIN"));
+    }
+
+    #[test]
+    fn dev_unit_only_discovers_opencode_when_installation_opts_in() {
+        let mut config = sample_config(HOME);
+        let dev = Systemd::for_channel(Channel::Dev);
+        assert!(dev
+            .render_unit(&config)
+            .contains("UnsetEnvironment=BRIDGE_OPENCODE_BIN\n"));
+        config
+            .env
+            .push(("BRIDGE_OPENCODE_BIN".into(), "auto".into()));
+        let configured = dev.render_unit(&config);
+        assert!(configured.contains("Environment=\"BRIDGE_OPENCODE_BIN=auto\"\n"));
+        assert!(!configured.contains("UnsetEnvironment=BRIDGE_OPENCODE_BIN"));
     }
 
     #[test]

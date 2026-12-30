@@ -98,7 +98,8 @@ class Environment:
 
     def opencode_settings(self):
         return load_harness_settings(
-            self, filename="opencode.toml", name="OpenCode", variable="BRIDGE_OPENCODE_BIN"
+            self, filename="opencode.toml", name="OpenCode", variable="BRIDGE_OPENCODE_BIN",
+            allow_auto=True,
         )
 
     def pi_settings(self):

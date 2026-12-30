@@ -51,7 +51,7 @@ export function animateFold(host, parts, folding, paint, finish) {
   const pill = folding
     ? [{ opacity: 0 }, { opacity: 1, offset: 0.52 }, { opacity: 1 }]
     : [{ opacity: 1 }, { opacity: 1, offset: 0.55 }, { opacity: 0, offset: 0.94 }, { opacity: 0 }];
-  const controls = [parts.source, parts.go, parts.steps, parts.back, parts.card];
+  const controls = [parts.steps, parts.back, parts.card];
   for (const part of controls) part.inert = true;
   const label = parts.fold.querySelectorAll(":scope > :not(.alert-panel-pill)");
   for (const part of [...controls, ...label]) play(part, card);

@@ -15,7 +15,7 @@ import { patchInnerHtml, setAttribute, setProps } from "./domPatch.js";
 import { fieldTraits } from "./fieldTraits.js";
 import { unsentText } from "./alertUnsent.js";
 import { esc } from "./text.js";
-import { ICON_CHECK, ICON_CHEVRON_DOWN } from "./icons.js";
+import { ICON_CHECK, ICON_CHEVRON_DOWN, ICON_SEND } from "./icons.js";
 import "../styles/alerts.css";
 
 let cardsMounted = 0;
@@ -36,7 +36,7 @@ const frameHtml = (id) => `<p class="alert-card-unsent" data-alert-unsent hidden
   <div class="alert-card-actions">
     <button type="button" class="alert-snooze-action" data-alert-snooze hidden><span data-alert-snooze-label>Snooze</span><span class="alert-snooze-chevron" data-alert-snooze-chevron aria-hidden="true">${ICON_CHEVRON_DOWN}</span></button>
     <button type="button" class="btn mini ghost" data-alert-clear>Clear</button>
-    <button type="button" class="btn mini primary" data-alert-send hidden>Send answer</button>
+    <button type="button" class="btn mini primary" data-alert-send aria-label="Send answer" title="Send answer" hidden><span>Send answer</span>${ICON_SEND}</button>
     <button type="button" class="btn mini" data-alert-done hidden>Done</button>
   </div>`;
 

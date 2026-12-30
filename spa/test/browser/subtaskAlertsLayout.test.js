@@ -136,7 +136,13 @@ for (const width of [1440, 390, 320]) for (const theme of ["light", "dark"]) {
       const chat = surface === "chat";
       const root = await openParent(page, basePath, theme, chat);
       expect(await root.locator("[data-alert-text]").innerText()).toBe(question.text);
-      expect(await root.locator("[data-alert-position]").innerText()).toBe("1 of 2");
+      expect(await root.locator("[data-alert-position]").textContent()).toBe("1 of 2");
+      const controls = root.locator("[data-alert-step], [data-alert-send]");
+      for (const control of await controls.all()) {
+        const bounds = await control.boundingBox();
+        expect(bounds.x).toBeGreaterThanOrEqual(0);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+      }
       expect(await root.locator("[data-alert-go]").isVisible()).toBe(false);
       if (!chat) {
         await root.locator("[data-subtasks-unread] attention-pill.alert-ask").waitFor();

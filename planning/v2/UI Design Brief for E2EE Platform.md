@@ -150,10 +150,12 @@ Round only the badge's top-right and bottom-left corners and give screen
 readers the kind in words.
 
 Use a jump arrow for a source in the current conversation or a label such as
-“On #812” for a source on another task. Show previous, count and next when
-several alerts are open. Align Snooze, Clear and Send answer to the right as
-applicable. On narrow layouts shorten the count and use icons with accessible
-names to keep the controls on one row.
+“On #812” for a source on another task. Align Snooze, Clear and Send answer
+to the right. Use a send icon with the same accessible name on narrow cards.
+
+With multiple alerts, centre round previous and next chevrons vertically on
+the left and right borders. Keep both visible and let them wrap at either end.
+Give screen readers the current position and total without a visible count.
 
 Show a small collapse button over the top-right of the text on hover or focus
 within. On devices without hover, keep the button visible and wrap the text

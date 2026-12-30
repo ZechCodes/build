@@ -124,6 +124,7 @@ describe("the card's button", () => {
   it("leaves the card, its place in the list, a half-written answer and the caret as they are", async () => {
     await open([inThread(39, { created_at: "2026-12-23T10:00:00Z" }), inThread(20)]);
     slot.querySelector('[data-alert-step="1"]').click();
+    slot.querySelector("[data-alert-custom]").click();
     const words = slot.querySelector("[data-alert-words]");
     words.value = "Half an ans";
     words.dispatchEvent(new Event("input", { bubbles: true }));

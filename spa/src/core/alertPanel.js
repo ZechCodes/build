@@ -41,27 +41,27 @@ const visits = new WeakMap(); // surface → { key, seen } until the reader leav
 const placeKey = (deviceId, place) => JSON.stringify([deviceId, place.kind, place.agentId || place.taskId]);
 
 const frameHtml = (cardId) => `<div class="alert-panel-content" data-alert-content>
-  <div class="alert-panel-head">
-    <button type="button" class="alert-panel-fold" data-alert-fold aria-controls="${cardId}">
-      <span class="alert-panel-pill" data-alert-pill aria-hidden="true">
-        <span data-alert-symbol></span><span class="alert-panel-count" data-alert-count></span>
-      </span>
-      <span class="alert-mark" data-alert-mark aria-hidden="true"></span>
-      <span class="alert-panel-title" data-alert-title></span>
-      <span class="alert-panel-chevron" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
-    </button>
-    <div class="alert-panel-steps" data-alert-steps>
-      <button type="button" class="btn mini ghost" data-alert-step="-1" aria-label="Previous alert" title="Previous alert">${ICON_CHEVRON_LEFT}</button>
-      <span class="alert-panel-position" data-alert-position aria-live="polite"></span>
-      <button type="button" class="btn mini ghost" data-alert-step="1" aria-label="Next alert" title="Next alert">${ICON_CHEVRON_RIGHT}</button>
-    </div>
-    <a class="alert-panel-source" data-alert-source hidden></a>
-    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
-  </div>
+  <button type="button" class="alert-panel-fold" data-alert-fold aria-controls="${cardId}">
+    <span class="alert-panel-pill" data-alert-pill aria-hidden="true">
+      <span data-alert-symbol></span><span class="alert-panel-count" data-alert-count></span>
+    </span>
+    <span class="alert-panel-chevron" aria-hidden="true">${ICON_CHEVRON_DOWN}</span>
+  </button>
   <button type="button" class="alert-panel-notice" data-alert-back hidden>
     <span data-alert-notice></span><span class="alert-panel-notice-go">Show</span>
   </button>
   <div id="${cardId}" data-alert-card></div>
+  <div class="alert-panel-nav" data-alert-nav>
+    <span class="alert-mark" data-alert-mark aria-hidden="true"></span>
+    <span class="sr-only" data-alert-title></span>
+    <a class="alert-panel-source" data-alert-source hidden></a>
+    <button type="button" class="btn mini ghost alert-panel-go" data-alert-go hidden>${ICON_ARROW_UP}</button>
+  </div>
+</div>
+<div class="alert-panel-steps" data-alert-steps>
+  <button type="button" data-alert-step="-1" aria-label="Previous alert" aria-describedby="${cardId}-position" title="Previous alert">${ICON_CHEVRON_LEFT}</button>
+  <span class="sr-only" id="${cardId}-position" data-alert-position aria-live="polite"></span>
+  <button type="button" data-alert-step="1" aria-label="Next alert" aria-describedby="${cardId}-position" title="Next alert">${ICON_CHEVRON_RIGHT}</button>
 </div>`;
 
 const GO_NAMES = { agent: "Go to message", task: "Go to comment" };
@@ -97,10 +97,12 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   function standFrame() {
     host.innerHTML = frameHtml(cardId);
     const part = (name) => host.querySelector(`[data-alert-${name}]`);
-    const names = ["content", "fold", "pill", "symbol", "count", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"];
+    const names = ["content", "fold", "pill", "symbol", "count", "nav", "mark", "title", "source", "go", "steps", "position", "back", "notice", "card"];
     const parts = Object.fromEntries(names.map((name) => [name, part(name)]));
     const returnFocus = () => parts.fold.focus({ preventScroll: true });
-    return { parts, card: mountAlertCard(parts.card, { deviceId, nameOf, returnFocus }) };
+    const card = mountAlertCard(parts.card, { deviceId, nameOf, returnFocus });
+    parts.card.querySelector(".alert-card-actions").prepend(parts.nav);
+    return { parts, card };
   }
 
   /** With nothing to show, no field of the panel's is left beside the composer's. */
@@ -133,7 +135,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     host.classList.toggle("is-snoozed", state.folded ? Boolean(snoozed) : isSnoozed(alert));
   }
 
-  function paintHead(parts, alert) {
+  function paintControls(parts, alert) {
     host.classList.toggle("is-folded", state.folded);
     paintFold(parts, alert);
     setProps(parts.mark, { textContent: isAsk(alert) ? "?" : "!" });
@@ -214,11 +216,15 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     setProps(parts.notice, { textContent: waitingText(waiting, alertDrafts(deviceId)) });
   }
 
-  /** The notice may go with the press, so a keyboard's place moves to the head. */
+  /** The notice may go with the press, so keyboard focus moves to the fold button. */
   function showWaiting() {
     const [id] = state.waiting;
     keep({ ...standOn(alerts, { id }), folded: false, asked: null, waiting: state.waiting.slice(1) });
     if (document.activeElement === frame.parts.back) frame.parts.fold.focus();
+  }
+
+  function focusFoldIfInside() {
+    if (host.contains(document.activeElement)) frame.parts.fold.focus({ preventScroll: true });
   }
 
   // A press and a new active alert use the same motion.
@@ -226,6 +232,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     keep({ folded: !state.folded, foldedOnOpen: false });
     const { parts } = frame;
     frame.card.closeMenu();
+    if (state.folded) focusFoldIfInside();
     if (motion) {
       paintFold(parts, alerts[state.index]);
       motion.reverse();
@@ -242,7 +249,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   function foldAfterSnooze() {
     keep({ folded: true, asked: null });
     frame.card.closeMenu();
-    if (host.contains(document.activeElement)) frame.parts.fold.focus({ preventScroll: true });
+    focusFoldIfInside();
   }
 
   let waitingForSources = null;
@@ -329,17 +336,20 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   }
 
   function paintFrame(folded) {
+    const previous = state.id;
     if (alerts.length) keep(standOnUnsent(alerts, state, { drafts: alertDrafts(deviceId), busy: isBusy() }));
     setProps(host, { hidden: !alerts.length });
     const alert = alerts[state.index];
     if (!alert) return clearFrame();
     frame ??= standFrame();
+    // Sending can remove the focused field or disable Send on the next card.
+    if (previous !== state.id) focusFoldIfInside();
     if (motion) {
       if (state.folded !== folded) motion.reverse();
       paintFold(frame.parts, alert);
       return;
     }
-    paintHead(frame.parts, alert);
+    paintControls(frame.parts, alert);
     paintNotice(frame.parts);
     setProps(frame.parts.card, { hidden: state.folded });
     if (!state.folded) frame.card.show(alert, sourcesOf(alert));
@@ -356,7 +366,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   }
 
   function onMouseDown(event) {
-    if (event.target.closest(".alert-panel-head button, .alert-panel-notice")) event.preventDefault();
+    if (event.target.closest("[data-alert-fold], [data-alert-step], .alert-panel-notice")) event.preventDefault();
   }
 
   host.addEventListener("click", onClick);

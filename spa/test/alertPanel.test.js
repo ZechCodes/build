@@ -36,7 +36,11 @@ const part = (name) => slot.querySelector(`[data-alert-${name}]`);
 const text = () => part("text").textContent;
 const option = (label) => [...slot.querySelectorAll(".alert-option")].find((row) => row.textContent.includes(label)).querySelector("input");
 const next = () => slot.querySelector('[data-alert-step="1"]').click();
-const write = (words) => { part("words").value = words; part("words").dispatchEvent(new Event("input", { bubbles: true })); };
+const write = (words) => {
+  if (part("words").hidden) part("custom").click();
+  part("words").value = words;
+  part("words").dispatchEvent(new Event("input", { bubbles: true }));
+};
 const sent = () => call.mock.calls.map(([method, { operation_id: _id, ...params }]) => [method, params]);
 const answered = (alert, applied = true, resolution = { by: { kind: "user" }, at: minute(50) }) => ({
   applied, alert: { ...alert, revision: alert.revision + 100, state: "answered", resolution },
@@ -200,6 +204,7 @@ describe("new alerts during a visit", () => {
     const second = update();
     await open([first]);
     write("Saved draft");
+    part("words").blur();
     await writeAlerts(deviceId, [{ ...first, revision: first.revision + 1, snooze }]);
     await vi.waitFor(folded);
     await writeAlerts(deviceId, [second]);
@@ -515,7 +520,7 @@ describe("snoozing in the panel", () => {
     const alert = free();
     await open([alert], { snooze: true });
     const words = part("words");
-    words.focus();
+    part("custom").click();
     write("Still typing");
     await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 1, snooze: { until: null } }]);
     await vi.waitFor(() => expect(part("snooze").textContent.trim()).toBe("Unsnooze"));
@@ -902,7 +907,8 @@ describe("which alerts belong here", () => {
     await writeAlerts(deviceId, [{ ...alert, revision: alert.revision + 1, holder: { kind: "user" } }]);
     await vi.waitFor(() => expect(slot.hidden).toBe(false));
     expect(part("title").textContent).toBe("Question");
-    expect(part("words").hidden).toBe(false);
+    expect(part("custom").hidden).toBe(false);
+    expect(part("words").hidden).toBe(true);
   });
 
   it("leaves with an alert that moves to an agent, keeping what was typed for when it returns", async () => {
@@ -916,7 +922,7 @@ describe("which alerts belong here", () => {
     expect(part("words").value).toBe("Half an answer");
   });
 
-  it("places the task link after the alert steps in the agent chat", async () => {
+  it("places the task link beside the mark in the agent chat", async () => {
     const original = listed("al-42");
     const alert = { ...original, source: { ...original.source, number: 612 } };
     await open([alert, update()]);
@@ -931,7 +937,7 @@ describe("which alerts belong here", () => {
       deviceId,
       target: { kind: "task", id: alert.source.task_id, commentId: alert.source.comment_id },
     });
-    expect(part("steps").compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(link.closest(".alert-card-actions")).toContain(part("mark"));
   });
 
   it("links to the task when the alert has no comment", async () => {

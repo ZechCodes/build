@@ -12114,9 +12114,10 @@ greeting, trying a failed read again with the next read of the alerts.
   The raised card uses orange and “?” for a question or blue and “!” for an
   update. The badge gives screen readers the kind in words. The source control
   uses a jump arrow here or a label such as “On #812” for another task. When
-  several alerts are open, previous and next flank the count. Snooze, Clear
-  and Send answer sit at the right as applicable. Narrow layouts shorten the
-  count and use icon controls with accessible names.
+  several alerts are open, round chevrons straddle the left and right edges
+  at mid-height. Both buttons refer to the same screen-reader-only position.
+  Snooze, Clear and Send answer sit at the right. In narrow cards the send
+  icon keeps its accessible name.
   A small collapse button overlays the text at the top right on hover or focus
   within. On devices without hover, it stays visible and the text wraps around
   it. It folds the card to a pill counting open questions, or updates when

@@ -83,7 +83,8 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
   visibility:hidden; pointer-events:none;
 }
 @media (prefers-reduced-motion: reduce) {
-  /* The global reduced-motion duration can delay inherited visibility by a frame. */
+  /* Apply drawer height and control visibility together, without the global one-frame transition. */
+  #phone-bottom-bar .console-body,
   #phone-bottom-bar :is(.console-head, .phone-console-overflow),
   #phone-bottom-bar :is(.console-head, .phone-console-overflow) * { transition-property:none; }
 }

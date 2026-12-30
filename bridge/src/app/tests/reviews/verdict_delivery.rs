@@ -42,6 +42,46 @@ fn receipt_messages(state: &AppState, owner: &str, agent: &str, operation: &str)
 }
 
 #[test]
+fn review_worker_posts_verdict_to_legacy_task_conversation() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let (run, author) = legacy_review_agent(&mut app);
+    let workspace_id = workspace(&mut app, &project, "legacy verdict");
+    let action = crate::mcp::BridgeAction::TrackerOpenReview {
+        params: serde_json::from_value(json!({"workspace_id":workspace_id,
+            "request_id":"legacy-verdict","title":"Legacy verdict","description":"Review"}))
+        .unwrap(),
+    };
+    let review = app.agent_action(&run, &author, action).unwrap();
+    let comment = verdict(&mut app, &review, "approve");
+    let store = app.tracker_store().unwrap().clone();
+    let delivery = store
+        .load_review_verdict_delivery(&comment)
+        .unwrap()
+        .unwrap();
+    assert!(store.operation(&delivery.operation_id).unwrap().is_none());
+
+    let clock = app.frame_clock.clone();
+    let state = Arc::new(crate::app::AppMutex::new(app));
+    for _ in 0..2 {
+        crate::app::tracker::review_delivery_step(&Arc::downgrade(&state), &store, &clock)
+            .unwrap()
+            .unwrap();
+    }
+
+    assert!(store.operation(&delivery.operation_id).unwrap().is_some());
+    assert_eq!(
+        receipt_messages(
+            &state.lock().unwrap(),
+            &run,
+            &author,
+            &delivery.operation_id
+        ),
+        1
+    );
+}
+
+#[test]
 fn stopped_usage_limited_author_pending_survives_store_reopen_and_delivers_exactly_once() {
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut state, project) = tracked(home.path());

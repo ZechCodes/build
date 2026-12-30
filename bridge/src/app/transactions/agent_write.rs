@@ -2,8 +2,9 @@
 //! readable. Only the original grant crosses SQL. No app-wide checkpoint,
 //! borrowed owner, candidate snapshot or queue mark crosses that boundary.
 use super::{
-    committed, locate_conversations, plan_state_str, run_state_str, save_run_record, AppState,
-    PendingOperationAcceptance, PersistedPlan, PersistedRun, RunMutationKind, Store,
+    committed, locate_conversations, plan_state_str, run_state_str, save_plan_record,
+    save_run_record, AppState, PendingOperationAcceptance, PersistedPlan, PersistedRun,
+    RunMutationKind, Store,
 };
 use crate::agent::AgentRoster;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeKey, ScopeMode};
@@ -308,9 +309,19 @@ impl<'a> AgentWrite<'a> {
         else {
             unreachable!("candidate requires a reservation")
         };
+        let acceptance = kind.acceptance();
+        // A reply to an old implementation can write its parent task's
+        // thread. Keep the Device grant used by the legacy post path.
+        if acceptance.is_some()
+            && matches!(&candidate.record, Record::Plan(_))
+            && !guard
+                .reservation()
+                .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+        {
+            return Err("legacy task posts require an exclusive Device reservation".into());
+        }
         candidate.validate(guard)?;
         let timer = *timer;
-        let acceptance = kind.acceptance();
         let result = self
             .with_store(|store| candidate.persist(store, kind, timer))
             .expect("validated candidate store");
@@ -449,12 +460,10 @@ impl Candidate {
         match &mut self.record {
             Record::Plan(plan) => {
                 assert!(
-                    matches!(kind, RunMutationKind::Existing),
-                    "plan posts and notices use Device"
+                    matches!(&kind, RunMutationKind::Existing | RunMutationKind::Post(_)),
+                    "unsupported legacy task roster write"
                 );
-                store
-                    .save_task_plan_with_roster(plan, roster)
-                    .map_err(|e| format!("task store: {e}"))?;
+                save_plan_record(store, plan, roster, kind.acceptance())?;
                 plan.agents = committed::committed_roster(roster);
             }
             Record::Run(run) => {

@@ -568,6 +568,43 @@ fn an_agent_working_at_a_hard_kill_is_brought_back_at_the_next_boot() {
     );
 }
 
+#[test]
+fn boot_keeps_resume_roster_while_provider_recovery_waits() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+
+    let mut standing = standing();
+    let (app, root, owner, agent) = standing.parts();
+    set_state(app, &owner, &agent, AgentLifecycle::Live, false);
+    app.resume_roster("0.2.2").save(&root).unwrap();
+    let (shared, root, _, _, _kept) = standing.shared();
+
+    // Startup can read AppState but provider recovery must wait for Device.
+    let read = ScopeSet::builder()
+        .shared(&OwnerChain::default(), ScopeLevel::Device)
+        .build();
+    let held = shared
+        .scopes()
+        .reserve("test.resume.reader", read, None)
+        .unwrap();
+    let (waiting, witness) = mpsc::channel();
+    let boot = {
+        let root = root.clone();
+        std::thread::spawn(move || {
+            crate::timing::install_test_lock_witness(waiting);
+            AppState::resume_after_restart(&shared, &root, "0.2.3")
+        })
+    };
+    let waited = witness.recv_timeout(std::time::Duration::from_secs(5));
+    let roster_survived = ResumeRoster::path(&root).exists();
+    drop(held);
+
+    assert_eq!(boot.join().unwrap(), vec![agent]);
+    assert!(waited.is_ok(), "boot never reached provider recovery");
+    assert!(roster_survived, "a second stop could lose the saved roster");
+    assert!(!ResumeRoster::path(&root).exists());
+}
+
 /// A workspace deleted from disk while the daemon was down is not resumed
 /// into: the harness would start in a directory that is not there.
 #[test]

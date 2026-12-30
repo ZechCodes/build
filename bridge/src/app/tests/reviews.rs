@@ -25,6 +25,23 @@ mod verdict_delivery;
 mod verdict_loop;
 mod wire_actions;
 
+fn legacy_review_agent(app: &mut AppState) -> (String, String) {
+    let (task, run) = planned_run_in_review(app, "legacy implementation");
+    let agent = primary_agent_id(app, &run);
+    let canonical = primary_agent_id(app, &task);
+    // An implementation of a retired task posted on that task's thread.
+    app.edit_agent_record("bind", &run, &agent, |agent| {
+        agent.bind_conversation(&canonical);
+    });
+    assert_eq!(
+        app.resolve_conversation_address(&run, Some(&agent))
+            .unwrap()
+            .conversation_entity_id,
+        task
+    );
+    (run, agent)
+}
+
 fn review_call(state: &mut AppState, method: &str, params: Value) -> Value {
     let answer = state.handle(req(method, params));
     assert_eq!(answer["ok"], true, "{answer}");

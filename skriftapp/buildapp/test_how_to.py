@@ -19,6 +19,7 @@ def test_docs_link_to_the_published_guides(channel):
     assert ">How-to</h2>" in page
     assert 'href="/docs/transcription"' in page
     assert 'href="/docs/cloudflare-tunnel"' in page
+    assert 'href="/docs/run-on-a-server"' in page
     assert 'href="/docs/tailscale"' in page
     for source in GUIDES.glob("*.md"):
         assert f'href="/docs/{source.stem}"' in page
@@ -51,6 +52,21 @@ def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
         assert "install-service" in html
         assert "Remove HTTPS address" in html
         assert "Add by URL" in html
+
+
+def test_server_guide_is_public_and_covers_headless_service_setup():
+    with TestClient(app=Litestar(route_handlers=[RootController])) as client:
+        response = client.get("/docs/run-on-a-server")
+        assert response.status_code == 200
+        html = response.text
+        assert "<h1>Run Build on a server</h1>" in html
+        assert 'href="/docs#how-to"' in html
+        assert "curl -fsSL https://getbuild.ing/install.sh | sh" in html
+        assert "0.2.17" in html
+        assert "loginctl enable-linger" in html
+        assert "journalctl --user -u build-bridge.service" in html
+        assert "BUILD_BRIDGE_SKIP_LINGER=1 sh" in html
+        assert "uninstall-service" in html
 
 
 def test_transcription_guide_is_public_and_links_back():

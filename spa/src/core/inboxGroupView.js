@@ -5,6 +5,8 @@ import { ICON_AGENT, ICON_CHEVRON_RIGHT, ICON_PLUS, ICON_PROJECT, ICON_TASK } fr
 import { paintBubble } from "./attentionBubble.js";
 import { openOnHover } from "./hoverOpen.js";
 import { holdInboxFocus, walkInboxWithArrows } from "./inboxGroupFocus.js";
+import { sameFilters } from "./inboxFilters.js";
+import { createInboxRowMotion } from "./inboxRowMotion.js";
 import { GROUP_NAMES } from "./inboxGroups.js";
 import { clearTheFoot, groupTravel, holdReaderPlace, misplacedGroups, placeGroups, watchTheFoot } from "./inboxGroupPlacement.js";
 import { ICON_CHECK_CHECK } from "./inboxIcons.js";
@@ -94,14 +96,14 @@ const projectStrip = (name) => stripHtml(name, PROJECT_ACTIONS.map(({ id, icon, 
 const HEADING_BUBBLE = '<span class="conversation-heading-bubble" aria-hidden="true" hidden><attention-pill hidden></attention-pill></span>';
 const GROUP_COUNT = '<span class="conversation-group-count" aria-hidden="true"></span>';
 
-const sectionHtml = (id, foldId, project) => `<section data-inbox-group="${esc(id)}"${project ? " data-inbox-project" : ""}>
+const sectionHtml = (id, foldId, project) => `<section hidden data-inbox-group="${esc(id)}"${project ? " data-inbox-project" : ""}>
   <button type="button" class="conversation-heading" aria-controls="${foldId}"${HEADING_TITLE[id] ? ` title="${HEADING_TITLE[id]}"` : ""}>
     <span class="conversation-heading-label"><b></b>${project ? deviceChipHtml() : ""}${ICON_CHEVRON_RIGHT}${project ? GROUP_COUNT : ""}${HEADING_BUBBLE}</span>
   </button>${id === "unread" ? MARK_READ : ""}${project?.actions ? projectStrip(projectNameText(project.label, project.device)) : ""}
   ${project ? "" : GROUP_COUNT}
   <div class="conversation-fold" id="${foldId}">
     <div class="conversation-rows"></div>
-    <p class="conversation-empty"></p>
+    <p class="conversation-empty" hidden><span></span></p>
   </div>
 </section>`;
 
@@ -139,14 +141,16 @@ function onPress(frame, event) {
 }
 
 function mount(list) {
+  frames.get(list)?.rowMotion.settle();
   frames.get(list)?.reveal.dispose();
   frames.get(list)?.jump.dispose();
   list.innerHTML = FRAME;
   const scroll = list.firstElementChild;
   const frame = { scroll, open: scroll.querySelector(".inbox-open"), anchored: scroll.querySelector(".inbox-anchored"),
-    sections: Object.create(null), model: null, nextFoldId: 0 };
+    sections: Object.create(null), rows: new Map(), model: null, nextFoldId: 0 };
+  frame.rowMotion = createInboxRowMotion(frame);
   scroll.addEventListener("click", (event) => onPress(frame, event));
-  frame.reveal = createInboxRowReveal(scroll, { modelOf: () => frame.model,
+  frame.reveal = createInboxRowReveal(scroll, { modelOf: () => frame.model, onPressChange: frame.rowMotion.press,
     repaintAround: (host) => paintSection(host.closest("[data-inbox-group]"), frame) });
   walkInboxWithArrows(scroll);
   watchTheFoot(frame);
@@ -162,13 +166,24 @@ function mountSection(frame, id, project) {
   return holder.content.firstElementChild;
 }
 
-function syncSections(frame, ids, metadata) {
+function removeSection(frame, id, section) {
+  section.remove();
+  delete frame.sections[id];
+}
+
+function matchingSection(section, project) {
+  return Boolean(project?.actions) === Boolean(section.querySelector(":scope > [data-row-actions]"));
+}
+
+function syncSections(frame, ids, metadata, batch) {
   const wanted = new Set(ids);
   for (const [id, section] of Object.entries(frame.sections)) {
-    const needsActions = Boolean(metadata?.get(id)?.actions);
-    if (wanted.has(id) && needsActions === Boolean(section.querySelector(":scope > [data-row-actions]"))) continue;
-    section.remove();
-    delete frame.sections[id];
+    if (wanted.has(id)) {
+      if (matchingSection(section, metadata?.get(id))) continue;
+    } else if (batch.retire?.(section, () => {
+      if (!frame.model.groups[id]) removeSection(frame, id, section);
+    })) continue;
+    removeSection(frame, id, section);
   }
   for (const id of ids) frame.sections[id] ||= mountSection(frame, id, metadata?.get(id));
   frame.ids = ids;
@@ -237,11 +252,18 @@ function emptyText(id, { hiddenUnread, unlisted }) {
   return (unlisted && UNLISTED) || EMPTY[id] || "No conversations";
 }
 
-function paintSection(section, { model, reveal }) {
+function show(element, visible, batch) {
+  if (batch?.visibility) batch.visibility(element, visible);
+  else element.hidden = !visible;
+}
+
+function paintSection(section, frame, batch) {
+  const { model, reveal } = frame;
   const id = section.dataset.inboxGroup;
   const rows = model.groups[id];
-  section.hidden = HIDDEN_WHEN_EMPTY.has(id) && !rows.length;
   const expanded = model.expanded.has(id);
+  const visible = !HIDDEN_WHEN_EMPTY.has(id) || rows.length > 0;
+  show(section, visible, expanded && batch);
   const heading = section.querySelector(".conversation-heading");
   heading.setAttribute("aria-expanded", String(expanded));
   const project = model.metadata?.get(id);
@@ -252,21 +274,29 @@ function paintSection(section, { model, reveal }) {
   fold.inert = !expanded;
   fold.setAttribute("aria-hidden", String(!expanded));
   const hint = section.querySelector(".conversation-empty");
-  say(hint, emptyText(id, model));
-  hint.hidden = Boolean(rows.length);
-  const view = { group: id, showProject: !project, optionsFor: model.rowActions?.optionsFor, askingOf: reveal.askingOf, activeKey: model.activeKey, now: model.now ?? Date.now() };
-  paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, model);
+  say(hint.firstElementChild, emptyText(id, model));
+  show(hint, visible && !rows.length, expanded && visible && batch);
+  const view = rowView(id, project, model, reveal);
+  paintRows(section.querySelector(".conversation-rows"), expanded ? rows : [], view, frame, batch);
 }
 
-function paintRows(container, rows, view, model) {
+function rowView(group, project, model, reveal) {
+  return { group, showProject: !project, optionsFor: model.rowActions?.optionsFor, askingOf: reveal.askingOf,
+    activeKey: model.activeKey, now: model.now ?? Date.now() };
+}
+
+function paintRows(container, rows, view, frame, batch) {
+  const { model } = frame;
   const entries = rows.map((row) => ({ row, presentation: row.auxiliary ? null : inboxRowPresentation(row, view) }));
   const painted = patchList(container, entries, {
+    ...batch?.hooks,
     keyOf: ({ row }) => row.key,
     signatureOf: ({ presentation }) => presentation ? JSON.stringify(presentation) : Symbol(),
     render: ({ row, presentation }) => presentation ? inboxRowHtml(presentation) : model.renderAuxiliary(row),
   });
   // Report the task's current unread display even when its markup is reused.
   entries.forEach(({ row, presentation }, index) => {
+    if (presentation) frame.rows.set(row.key, { group: view.group, element: painted[index], index });
     if (presentation?.kind === "task") model.renderTask(row, () => painted[index]);
   });
 }
@@ -275,11 +305,7 @@ function paintRows(container, rows, view, model) {
 function holdView(frame, model, fresh, inline) {
   const moved = fresh || inline ? [] : misplacedGroups(frame, model.expanded);
   if (moved.length) return groupTravel(frame, moved, model.expanded);
-  const restorePlace = fresh ? null : holdReaderPlace(frame);
-  return () => {
-    clearTheFoot(frame);
-    restorePlace?.();
-  };
+  return fresh ? () => {} : holdReaderPlace(frame);
 }
 
 /** Put away the row buttons, their list and their question before the pane hides. */
@@ -288,20 +314,39 @@ export const closeInboxRowActions = (list) => frames.get(list)?.reveal.close();
 /** The key of the row whose buttons the reader has open, which a paint must not take away. */
 export const engagedInboxRow = (list) => frames.get(list)?.reveal.engagedRow() ?? null;
 
+// Status folds are mutated in place. Compare against what was painted.
+function viewChanged(frame, model) {
+  const { deviceIds = [], kinds = [], projectKeys = [] } = model;
+  const filters = { deviceIds, kinds, projectKeys };
+  const projects = Boolean(model.metadata);
+  const changed = projects !== frame.projects || frame.unlisted || !sameFilters(frame.filters, filters)
+    || frame.ids.some(id => model.groups[id] && frame.expanded.has(id) !== model.expanded.has(id));
+  frame.unlisted = model.unlisted;
+  frame.projects = projects;
+  frame.filters = filters;
+  frame.expanded = new Set(model.expanded);
+  return changed;
+}
+
 export function renderInboxGroups(list, model) {
   const fresh = !frames.get(list)?.scroll.isConnected;
   const frame = fresh ? mount(list) : frames.get(list);
   frame.model = model;
   frame.reveal.beforePaint();
   const restoreFocus = holdInboxFocus(frame.scroll, model.groups);
+  const changed = viewChanged(frame, model);
+  const batch = frame.rowMotion.begin(model, changed);
+  frame.rows.clear();
   const restoreView = holdView(frame, model, fresh, Boolean(model.metadata));
-  syncSections(frame, model.metadata ? Object.keys(model.groups) : GROUP_NAMES, model.metadata);
+  syncSections(frame, model.metadata ? Object.keys(model.groups) : GROUP_NAMES, model.metadata, batch);
   paintStatus(frame, model);
   placeGroups(frame, model.expanded, Boolean(model.metadata));
-  for (const id of frame.ids) paintSection(frame.sections[id], frame);
+  for (const id of frame.ids) paintSection(frame.sections[id], frame, batch);
   if (frame.sections.unread) paintMarkRead(frame.sections.unread, model.expanded.has("unread"), model.markRead);
+  const moved = batch.play?.(restoreView);
   restoreFocus();
-  restoreView();
+  clearTheFoot(frame);
+  restoreView(moved);
   frame.reveal.settle();
   frame.jump.sync();
 }

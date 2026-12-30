@@ -3,13 +3,13 @@
    core/attentionBubble.js). The bubble colours are in styles.css, since rows
    wear them everywhere. */
 
-/* The one left and right edge of everything in a card. */
+/* Shared inset for the words, choices and right-hand actions. */
 .alert-panel, .alert-card { --alert-side:12px; }
 .alert-panel {
   box-sizing:border-box; flex:none; min-width:0; display:flex; flex-direction:column;
   /* One alert, however long, leaves the conversation most of the pane. It does
      not shrink: beside a long transcript it would lose its own words first. */
-  max-height:min(340px, 42dvh); margin-bottom:6px; overflow:hidden;
+  max-height:min(340px, 42dvh); margin-bottom:6px; position:relative;
   border:1px solid var(--alert-edge); border-radius:14px; color:var(--ink);
   /* It floats over the conversation: raised, tinted and edged by its kind. */
   background:color-mix(in srgb, var(--alert-tone) var(--alert-tint), var(--raised)); box-shadow:0 6px 20px var(--shadow);
@@ -18,41 +18,78 @@
 }
 .alert-panel.is-ask { --alert-tone:var(--ask); }
 .alert-panel.is-snoozed { --alert-tone:var(--secondary); }
-.alert-panel.is-snoozed .alert-panel-head .alert-mark,
+.alert-panel.is-snoozed .alert-panel-nav .alert-mark,
 .alert-panel .alert-panel-pill.is-snoozed .alert-panel-count,
 .alert-message-mark.is-snoozed .alert-mark { background:var(--secondary); color:var(--chat); }
 /* The rail's footer is capped at the pane, so there the box's rows come first. */
 .rail-footer > .alert-panel:not(.is-folded, .is-changing) { flex:0 1 auto; min-height:84px; }
 .alert-panel[hidden], .alert-panel [hidden], .alert-card [hidden] { display:none; }
 .alert-panel-content { display:flex; flex-direction:column; min-height:0; }
-.alert-panel-head { flex:none; display:flex; align-items:center; gap:2px; min-height:32px; padding:6px var(--alert-side) 4px; }
+/* The same focusable button opens the pill and folds the card. */
 .alert-panel-fold {
-  flex:0 1 auto; min-width:0; display:flex; align-items:center; gap:7px; min-height:32px; padding:0 6px;
-  margin-inline-start:-6px; margin-inline-end:auto; /* its mark, not its hover, stands on the card's edge */
-  border:0; border-radius:10px; background:none; color:var(--ink); font:inherit; font-size:13px; font-weight:600; cursor:pointer;
+  display:grid; place-items:center; padding:0; border:0; background:none; color:var(--ink); font:inherit; cursor:pointer;
 }
-.alert-panel-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.alert-panel-chevron { flex:none; display:inline-flex; color:var(--dim); }
-.alert-panel-chevron svg { width:14px; height:14px; }
+.alert-panel:not(.is-folded) .alert-panel-fold {
+  position:absolute; top:4px; right:4px; z-index:1; width:26px; height:26px; border-radius:9px;
+}
+.alert-panel-chevron {
+  display:grid; place-items:center; width:100%; height:100%; border-radius:inherit; background:var(--raised);
+  box-shadow:0 0 0 1px var(--line), 0 1px 4px var(--shadow);
+}
+.alert-panel-chevron svg, .alert-panel-steps svg, .alert-panel-go svg { width:16px; height:16px; }
+.alert-panel-fold:hover .alert-panel-chevron, .alert-panel-steps button:hover { background:var(--panel2); }
+@media (hover:hover) {
+  .alert-panel:not(.is-folded, .is-changing, :hover, :focus-within) .alert-panel-fold { opacity:0; }
+}
+/* The fold button may overlay text, but must leave Show and Unsnooze clear. */
+.alert-panel:not(.is-folded) .alert-panel-notice { margin-right:36px; }
+.alert-panel .alert-snooze-status { padding-right:24px; }
+@media (hover:none) {
+  /* A notice or snooze status above the text already clears the button. */
+  .alert-panel .alert-card-unsent { padding-right:36px; }
+  .alert-panel:not(:has(.alert-panel-notice:not([hidden]), .alert-card-unsent:not([hidden]), .alert-snooze-status:not([hidden])))
+    .alert-card-text::before {
+    content:""; float:right; width:24px; height:20px;
+  }
+}
 
-.alert-panel-source {
-  flex:none; display:inline-flex; align-items:center; min-height:32px; padding-inline-start:4px; border-radius:8px; color:var(--accent);
-  font-size:13px;
+/* Even a one-line update needs room between the chevrons and corners. */
+.alert-panel:has(.alert-panel-steps:not([hidden])) {
+  --alert-side:16px;
+  & .alert-card-body { min-height:34px; }
 }
-.alert-panel-fold:hover, .alert-panel-source:hover { background:var(--row-hover); }
-.alert-panel-steps { flex:none; display:flex; align-items:center; gap:2px; }
-/* .mini: a release links styles.css after this sheet, and its .btn.mini padding
-   would push the icon off centre (#654). */
-.alert-panel-head .btn.mini { flex:none; place-items:center; width:30px; height:30px; padding:0; }
-.alert-panel-head .btn:not([hidden]) { display:grid; }
-.alert-panel-head .btn svg { width:16px; height:16px; }
+/* Keep navigation outside the scrolling body. The task page has only
+   12px of gutter on a phone. */
+.alert-panel-steps {
+  position:absolute; inset-inline:-14px; top:50%; transform:translateY(-50%); display:flex;
+  justify-content:space-between; pointer-events:none;
+}
+.alert-panel-steps button {
+  pointer-events:auto; display:grid; place-items:center; box-sizing:border-box; width:26px; height:26px; padding:0;
+  border-radius:50%; border:1px solid var(--alert-edge); background:var(--raised); color:var(--ink);
+  box-shadow:0 1px 4px var(--shadow); cursor:pointer;
+}
+.task-comment-bar .alert-panel-steps { inset-inline:-13px; }
+.task-comment-bar .alert-panel-steps button { width:24px; height:24px; }
+.alert-panel-nav { display:flex; align-items:center; align-self:stretch; gap:6px; margin-right:auto; }
+.alert-panel-nav .alert-mark {
+  align-self:flex-end; width:28px; height:28px; margin-bottom:-6px;
+  border-radius:0 10px 0 13px; font-size:15px;
+}
+.alert-panel-source {
+  display:inline-flex; align-items:center; min-height:32px; border-radius:8px; color:var(--accent);
+  font-size:13px; white-space:nowrap;
+}
+.alert-panel-source:hover, .is-folded .alert-panel-fold:hover { background:var(--row-hover); }
+/* Outrank .btn.mini even when the release loads styles.css last (#654). */
+.alert-panel-nav .btn.mini { flex:none; place-items:center; width:30px; height:30px; padding:0; }
+.alert-panel-nav .btn:not([hidden]) { display:grid; }
 /* On its way to a message that is still loading: the app's small spinner. */
 .alert-panel-go[aria-busy="true"] { cursor:progress; }
 .alert-panel-go[aria-busy="true"] svg { display:none; }
 .alert-panel-go[aria-busy="true"]::after { content:""; width:14px; height:14px; box-sizing:border-box; border-radius:50%;
   border:2px solid var(--line); border-top-color:var(--accent); animation:capture-spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .alert-panel-go[aria-busy="true"]::after { animation:none; } }
-.alert-panel-position { min-width:44px; text-align:center; font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
 /* Another alert's answer did not go through; the press leads back to it. */
 .alert-panel-notice {
   flex:none; display:flex; align-items:center; gap:10px; margin:0 var(--alert-side) 8px; min-height:32px; padding:5px 10px;
@@ -66,8 +103,7 @@
   font-size:12px; line-height:1; font-weight:700;
 }
 
-/* A single button changes between the card heading and the two halves of
-   the pill. The notice remains a separate action alongside the folded button. */
+/* The notice remains a separate action alongside the folded button. */
 .alert-panel-pill {
   display:none; align-items:stretch; height:var(--alert-pill-height); font-size:12px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums;
 }
@@ -77,8 +113,7 @@
   margin-bottom:var(--alert-pill-gap); box-shadow:0 1px 3px var(--shadow);
 }
 .is-folded .alert-panel-content { flex-direction:row; align-items:center; }
-.is-folded .alert-panel-head { padding:0; min-height:0; }
-.is-folded .alert-panel-head > :not(.alert-panel-fold), .is-folded .alert-card { display:none; }
+.is-folded .alert-panel-steps, .is-folded .alert-card { display:none; }
 .is-folded .alert-panel-fold, .is-folded .alert-panel-notice {
   min-height:0; height:var(--alert-pill-height); margin:0; padding:0; border-radius:999px;
 }
@@ -89,17 +124,20 @@
   flex:0 1 auto; min-width:0; padding-inline:8px; gap:6px; border:0; font-size:12px; line-height:1; white-space:nowrap;
 }
 .is-folded [data-alert-notice] { overflow:hidden; text-overflow:ellipsis; }
-.alert-panel.is-changing { position:relative; }
+.alert-panel.is-changing { overflow:hidden; }
 .is-changing .alert-panel-content { flex:none; }
 .is-changing .alert-panel-pill { display:flex; position:absolute; inset:0; height:auto; justify-content:space-between; }
-.is-changing .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-pill {
+.is-changing .alert-panel-fold:has(+ .alert-panel-notice:not([hidden])) .alert-panel-pill {
   right:auto; bottom:auto; height:var(--alert-pill-height); border-radius:999px; overflow:hidden;
 }
-.is-changing .alert-panel-fold { background:none; }
+.alert-panel.is-changing .alert-panel-fold { inset:0; width:auto; height:auto; }
+.is-changing .alert-panel-chevron { position:absolute; top:4px; right:4px; width:26px; height:26px; }
 .is-changing .alert-panel-fold:focus-visible { outline:none; }
 .alert-panel.is-changing:has(.alert-panel-fold:focus-visible) { outline:2px solid var(--accent); outline-offset:1px; }
 
 .alert-card { min-height:0; min-width:0; display:flex; flex-direction:column; }
+.alert-panel .alert-card { container-type:inline-size; --alert-side:inherit; }
+.alert-panel:not(.is-folded) .alert-panel-content { padding-top:10px; }
 .alert-card-body {
   flex:0 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
   display:flex; flex-direction:column; gap:8px; padding:0 var(--alert-side) 2px;
@@ -126,12 +164,14 @@
 .alert-card-notes:not([hidden]) { display:grid; gap:4px; }
 .alert-card-notes p { margin:0; font-size:13px; line-height:1.4; overflow-wrap:anywhere; }
 .alert-card-options { display:flex; flex-wrap:wrap; gap:6px; }
+[data-alert-choices]:not([hidden]) { display:contents; }
 .alert-option {
   position:relative; box-sizing:border-box; display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:32px;
   padding:5px 12px; border:1px solid var(--line3); border-radius:10px; font-size:13px; line-height:1.35;
   overflow-wrap:anywhere; cursor:pointer;
   transition:background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
 }
+.alert-option-custom { font-family:inherit; color:var(--secondary); background:none; border-radius:999px; }
 .alert-option:hover { background:var(--row-hover); }
 .alert-option input { position:absolute; inset:0; margin:0; opacity:0; cursor:pointer; }
 .alert-option-mark { flex:none; display:none; }
@@ -142,7 +182,7 @@
 .alert-option input[type="checkbox"]:not(:checked) ~ .alert-option-mark svg { visibility:hidden; }
 .alert-option:has(:checked) { border-color:var(--accent); background:var(--accent-soft); }
 .alert-option:has(:checked) .alert-option-mark { display:grid; border-color:transparent; color:var(--accent); }
-.alert-option:has(:focus-visible), .alert-panel-fold:focus-visible, .alert-panel-source:focus-visible, .alert-panel-notice:focus-visible {
+.alert-option:has(:focus-visible), .alert-option-custom:focus-visible, .alert-panel-steps button:focus-visible, .alert-panel-fold:focus-visible, .alert-panel-source:focus-visible, .alert-panel-notice:focus-visible {
   outline:2px solid var(--accent); outline-offset:1px;
 }
 .alert-card-words {
@@ -157,17 +197,42 @@
 .alert-card-unsent, .alert-card-error { font-size:13px; line-height:1.4; color:var(--red, var(--amber)); overflow-wrap:anywhere; }
 .alert-card-actions { flex:none; display:flex; justify-content:flex-end; gap:6px; padding:8px var(--alert-side) 10px; }
 
+.alert-panel .alert-card-actions {
+  align-items:center; padding:6px var(--alert-side) 6px 0; min-height:32px;
+}
+.alert-card-actions > .btn { min-height:32px; white-space:nowrap; }
+.alert-card-actions [data-alert-send] svg { display:none; }
+@container (max-width:350px) {
+  .alert-option { padding-inline:8px; }
+  .alert-card-actions { gap:4px; }
+  .alert-card-actions [data-alert-send] span { display:none; }
+  .alert-card-actions [data-alert-send] svg { display:block; width:16px; height:16px; }
+  .alert-card-actions .alert-snooze-action { padding-inline:3px; }
+  .alert-panel-source { font-size:12px; }
+}
 @media (any-pointer: coarse) {
-  .alert-panel-fold, .alert-panel-head .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
+  /* Centre a 40px tap target on each border. Extend it across the outer
+     gutter and stop at the inner inset, before the choices and links. */
+  .alert-panel:has(.alert-panel-steps:not([hidden])) .alert-card-body { min-height:36px; }
+  .alert-panel-steps { --step-gutter:var(--task-chat-side, 14px); }
+  .task-comment-bar .alert-panel-steps { --step-gutter:var(--pane-gutter); }
+  .alert-panel-steps button { position:relative; }
+  .alert-panel-steps button::before {
+    content:""; position:absolute; top:calc(50% - 20px); height:40px;
+    width:calc(var(--step-gutter) + var(--alert-side));
+  }
+  [data-alert-step="-1"]::before { left:calc(50% - var(--step-gutter)); }
+  [data-alert-step="1"]::before { right:calc(50% - var(--step-gutter)); }
+  .alert-panel-nav .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
   .alert-snooze-action { min-height:44px; }
-  .alert-panel-head .btn.mini { width:44px; }
+  .alert-panel-nav .btn.mini { width:44px; }
   /* Stop at the composer and at the seam between the two buttons. Borrow
      the rest from the space above, leaving any controls there on top. */
   .is-folded .alert-panel-fold, .is-folded .alert-panel-notice { position:relative; }
   .is-folded .alert-panel-fold::after, .is-folded .alert-panel-notice::after {
     content:""; position:absolute; height:44px; bottom:calc(-1px - var(--alert-pill-gap)); inset-inline:-8px;
   }
-  .is-folded .alert-panel-head:has(+ .alert-panel-notice:not([hidden])) .alert-panel-fold::after { inset-inline-end:0; }
+  .is-folded .alert-panel-fold:has(+ .alert-panel-notice:not([hidden]))::after { inset-inline-end:0; }
   .is-folded .alert-panel-notice::after { inset-inline-start:0; }
   .task-chat-scroll:has(+ .alert-panel.is-folded) :is(.task-chat-run, .task-chat-event a) { position:relative; z-index:1; }
   .agent-observation-host:has(~ .alert-panel.is-folded) { z-index:1; }
@@ -175,32 +240,15 @@
   .alert-card-words { font-size:16px; }
 }
 /* The global .01ms reduced-motion rule otherwise starts a transition on
-   every property, including the old heading padding, for one frame. */
+   every property, including the card padding, for one frame. */
 @media (prefers-reduced-motion: reduce) {
   .alert-panel, .alert-panel * { transition-property:none; }
-}
-/* Leave the whole question label on the narrowest touch screens. */
-@media (max-width:360px) and (any-pointer: coarse) {
-  .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-fold { gap:4px; padding-inline-end:0; font-size:12px; }
-  .alert-panel-head:has(.alert-panel-steps:not([hidden])) .alert-panel-chevron { display:none; }
-}
-/* In the narrow floating chat, keep the full label and both step targets.
-   The question or update is already named in the fold button. */
-@media (max-width:400px) {
-  .alert-panel-head:has(.alert-panel-steps:not([hidden]) + .alert-panel-source:not([hidden])) {
-    & .alert-panel-fold { gap:4px; padding-inline-end:0; font-size:12px; }
-    @media (max-width:350px) {
-      & .alert-mark, & .alert-panel-chevron { display:none; }
-    }
-    & .alert-panel-position { min-width:0; }
-    & .alert-panel-source { padding:0; font-size:12px; }
-  }
 }
 /* A keyboard or a phone on its side: the answer keeps its row, the words scroll. */
 @media (max-height: 480px) { .alert-panel { max-height:50dvh; } }
 
 /* On a short rail the floating footer can otherwise cover every message.
-   Leave two lines below the head (plus a row for a device notice). Keep
+   Leave two lines and room for a device notice. Keep
    room for the focused field and toolbar, and scroll the answer buttons
    with the question when the card is too short to pin them. */
 @media (max-height: 600px) {

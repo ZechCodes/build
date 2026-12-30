@@ -1,4 +1,4 @@
-// The icons in the alert card's header stand in the middle of their buttons
+// The icons in the alert card's navigation stand in the middle of their buttons
 // (#654), measured in the release's own stylesheets: their order decides it.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,7 +22,7 @@ let session;
 let css;
 beforeAll(async () => {
   [css, session] = await Promise.all([buildProductionCss(), openLayoutSession({ moduleGroups: [Object.values(modules)] })]);
-  expect(css).toContain(".alert-panel-head");
+  expect(css).toContain(".alert-panel-nav");
 }, 120_000);
 afterAll(() => session?.close());
 
@@ -43,8 +43,8 @@ async function open(page, basePath, theme) {
   await wearProductionCss(page, css + STYLES);
 }
 
-/** Each button of the header: its size, its icon's, and how far apart their centres are. */
-const headButtons = (page) => page.locator(".alert-panel-head .btn").evaluateAll((buttons) => buttons.map((button) => {
+/** Each button of the navigation: its size, its icon's, and how far apart their centres are. */
+const navButtons = (page) => page.locator("[data-alert-step], [data-alert-go]").evaluateAll((buttons) => buttons.map((button) => {
   const box = button.getBoundingClientRect(), icon = button.querySelector("svg").getBoundingClientRect();
   return {
     name: button.title, size: [box.width, box.height], icon: [icon.width, icon.height],
@@ -57,10 +57,10 @@ describe.each(SCREENS)("on a %s", (name, size, side) => {
     await session.withPage(async ({ page, basePath }) => {
       await open(page, basePath, theme);
       await captureLayout(page, `alert-icons-${name.replace(" ", "-")}-${theme}.png`);
-      const buttons = await headButtons(page);
-      expect(buttons.map((button) => button.name)).toEqual(["Previous alert", "Next alert", "Go to comment"]);
+      const buttons = await navButtons(page);
+      expect(buttons.map((button) => button.name)).toEqual(["Go to comment", "Previous alert", "Next alert"]);
       for (const button of buttons) {
-        expect.soft(button.size, button.name).toEqual([side, side]);
+        expect.soft(button.size, button.name).toEqual(button.name === "Go to comment" ? [side, side] : [26, 26]);
         expect.soft(button.icon, button.name).toEqual([16, 16]);
         expect.soft(button.across, `${button.name}, across`).toBeCloseTo(0, 1);
         expect.soft(button.down, `${button.name}, down`).toBeCloseTo(0, 1);

@@ -250,6 +250,7 @@ describe.each(SIZES)("on a %s", (name, size) => {
       await page.getByRole("button", { name: "Next alert" }).click();
       expect(await reply.evaluate((field) => document.activeElement === field)).toBe(true);
       await page.getByRole("checkbox", { name: "Workspace board" }).click();
+      await page.locator("[data-alert-custom]").click();
       await page.locator("[data-alert-words]").fill("Only for a week");
       await page.getByRole("button", { name: "Previous alert" }).click();
       expect(await page.getByRole("radio", { name: "An empty one" }).isChecked()).toBe(true);
@@ -400,6 +401,7 @@ it.each(SIZES)("moves to the next active alert and folds after snoozing the last
     await showing(page, choice);
 
     const draft = page.locator("[data-alert-words]");
+    await page.locator("[data-alert-custom]").click();
     await draft.fill("Use a scrubbed copy for the preview.");
     await snoozeCurrent(page, press);
     await expect.poll(() => fold.getAttribute("aria-expanded")).toBe("false");
@@ -476,13 +478,15 @@ describe.each(SIZES)("an answer that did not go through, on a %s", (name, size) 
   it("leaves a busy reader and their caret, and leads back from the notice", () => opened(async (page) => {
     await answerFirst(page);
     const field = page.locator("[data-alert-words]");
+    await page.locator("[data-alert-custom]").click();
     await field.fill("Only for a week");
     await fail(page, choice.id);
     await notice(page).waitFor();
     expect(await page.locator("[data-alert-text]").innerText()).toBe(several.text);
     expect(await field.evaluate((element) => document.activeElement === element)).toBe(true);
     await fitsWith(page, notice(page));
-    const { x: noticeLeft } = await notice(page).boundingBox();
+    const { x: noticeLeft, width } = await notice(page).boundingBox();
+    expect(noticeLeft + width).toBeLessThanOrEqual((await page.locator("[data-alert-fold]").boundingBox()).x);
     expect(Math.abs(noticeLeft - (await look(page)).text.left)).toBeLessThanOrEqual(1);
     await captureLayout(page, `alert-unsent-busy-${name}.png`);
     await notice(page).click();
@@ -528,6 +532,7 @@ it.each(THEMES)("fits each kind of alert in %s on a %s", async (theme, name, siz
     await next.click();
     await page.getByRole("checkbox", { name: "Project board" }).click();
     await page.getByRole("checkbox", { name: "Archive" }).click();
+    await page.locator("[data-alert-custom]").click();
     await page.locator("[data-alert-words]").fill("Keep the archive sorted by date");
     await fits();
     await captureLayout(page, `alert-kind-multi-${name}-${theme}.png`);
@@ -582,20 +587,12 @@ const look = (page) => page.evaluate(() => {
     const { left, right, top, bottom } = element.getBoundingClientRect();
     return { left, right, top, bottom, middle: (top + bottom) / 2 };
   };
-  const textEdges = (selector) => {
-    const element = document.querySelector(`.alert-panel ${selector}`);
-    if (!element?.getClientRects().length) return null;
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    const { left, top, bottom } = range.getBoundingClientRect();
-    return { left, top, bottom, middle: (top + bottom) / 2 };
-  };
   const panel = document.querySelector(".alert-panel");
   const { backgroundColor, borderTopColor, boxShadow } = getComputedStyle(panel);
-  const { left, right, top } = panel.getBoundingClientRect();
+  const { left, right, top, bottom } = panel.getBoundingClientRect();
   return {
-    panel: { left, right, top }, dress: { backgroundColor, borderTopColor, boxShadow },
-    mark: edges("[data-alert-mark]"), title: textEdges("[data-alert-title]"),
+    panel: { left, right, top, bottom }, dress: { backgroundColor, borderTopColor, boxShadow },
+    mark: edges("[data-alert-mark]"),
     source: edges("[data-alert-source]"), next: edges('[data-alert-step="1"]'), go: edges("[data-alert-go]"),
     text: edges("[data-alert-text]"), field: edges("[data-alert-words]"), send: edges("[data-alert-send]"), clear: edges("[data-alert-clear]"),
   };
@@ -676,7 +673,7 @@ describe.each(SIZES)("an active arrival on %s", (name, size) => {
   }, 60_000);
 });
 
-it.each([[320, true], [320, false], [375, true], [390, true]])("fits a snoozed task link after both steps at %ipx with touch %s", async (width, hasTouch) => {
+it.each([[320, true], [320, false], [375, true], [390, true]])("fits a snoozed task link beside the mark at %ipx with touch %s", async (width, hasTouch) => {
   await session.withPage(async ({ page, basePath }) => {
     const snooze = { until: new Date(Date.now() + 3_600_000).toISOString() };
     const alerts = [8612, 8613, 8614].map((number, i) => ({ ...fromTask(number), created_at: at(30 - i), snooze }));
@@ -687,14 +684,15 @@ it.each([[320, true], [320, false], [375, true], [390, true]])("fits a snoozed t
     await page.getByText("On #8612", { exact: true }).waitFor();
     for (const weight of [400, 600]) await page.addStyleTag({ url: `${basePath}node_modules/@fontsource/inter/${weight}.css` });
     await page.evaluate(() => document.fonts.ready);
-    const { go, source, title, next, text } = await look(page);
+    const { go, source, mark, clear } = await look(page);
     expect(go).toBeNull();
     expect(await page.locator("[data-alert-position]").innerText()).toBe("1 of 3");
     expect(await page.locator("[data-alert-snooze-status]").filter({ hasText: /^Snoozed until / }).isVisible()).toBe(true);
-    expect(await page.locator("[data-alert-title]").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    expect(Math.abs(source.middle - title.middle)).toBeLessThan(2);
-    expect(next.right).toBeLessThanOrEqual(source.left);
-    expect(source.right).toBeCloseTo(text.right, 0);
+    expect(source.left).toBeGreaterThanOrEqual(mark.right);
+    expect(source.right).toBeLessThanOrEqual(clear.left);
+    expect(Math.abs(source.middle - clear.middle)).toBeLessThan(2);
+    const { send, panel } = await seen(page);
+    expect(send.right).toBeLessThanOrEqual(panel.right);
   }, { width, height: 700, hasTouch });
 }, 60_000);
 
@@ -711,10 +709,13 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
   it.each(LOOKS)("keeps one left and right edge: %s", async (name, alerts) => {
     await session.withPage(async ({ page, basePath }) => {
       await open(page, basePath, { alerts, theme });
+      if (name === "field") await page.locator("[data-alert-custom]").click();
       await captureLayout(page, `alert-look-${name}-phone-${theme}.png`);
       const seen = await look(page);
       const left = seen.text.left;
-      expect(seen.mark.left).toBeCloseTo(left, 0);
+      expect(seen.mark.left).toBeCloseTo(seen.panel.left + 1, 0);
+      expect(seen.mark.bottom).toBeCloseTo(seen.panel.bottom - 1, 0);
+      expect(await page.locator("[data-alert-title]").evaluate((el) => el.classList.contains("sr-only"))).toBe(true);
       if (seen.field) expect([seen.field.left, seen.field.right].map(Math.round)).toEqual([seen.text.left, seen.text.right].map(Math.round));
       expect((seen.send || seen.clear).right).toBeCloseTo(seen.text.right, 0);
       expect(left - seen.panel.left).toBeCloseTo(seen.panel.right - seen.text.right, 0);
@@ -722,17 +723,17 @@ describe.each(["light", "dark"])("the card's look in %s", (theme) => {
     }, PHONE);
   }, 60_000);
 
-  it("replaces the jump button with the task link at the right edge", async () => {
+  it("puts the task link beside the corner mark", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await mountLongChat(page, basePath, { total: 31, every: 5, alerts: [fromTask(612)] });
       await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
       await page.getByText("On #612", { exact: true }).waitFor();
       await captureLayout(page, `alert-look-source-phone-${theme}.png`);
-      const { source, title, go, text, next } = await look(page);
+      const { source, mark, go, clear, next } = await look(page);
       expect(go).toBeNull();
       expect(next).toBeNull();
-      expect(Math.abs(source.middle - title.middle)).toBeLessThan(2);
-      expect(source.right).toBeCloseTo(text.right, 0);
+      expect(Math.abs(source.middle - clear.middle)).toBeLessThan(2);
+      expect(source.left).toBeGreaterThanOrEqual(mark.right);
     }, PHONE);
   }, 60_000);
 
@@ -787,7 +788,7 @@ it("looks the same on a desktop", async () => {
     await open(page, basePath, { alerts: [words, update] });
     await captureLayout(page, "alert-look-markdown-desktop-dark.png");
     const seen = await look(page);
-    expect(seen.go.right).toBeCloseTo(seen.text.right, 0);
+    expect(seen.go.left).toBeGreaterThanOrEqual(seen.mark.right);
     expect(seen.send.right).toBeCloseTo(seen.text.right, 0);
   }, { width: 1100, height: 800 });
 }, 60_000);
@@ -811,6 +812,7 @@ describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
     await session.withPage(async ({ page, basePath }) => {
       await open(page, basePath, { alerts: [behind("tc-003"), update] });
       await captureLayout(page, `alert-go-card-${name}.png`);
+      await page.locator("[data-alert-custom]").click();
       await page.locator("[data-alert-words]").fill("Half an ans");
       await goToComment(page).click();
       await landedOnComment(page, "tc-003");
@@ -829,10 +831,10 @@ describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
     }, size);
   }, 60_000);
 
-  it("keeps the header on one line beside the title and the steps", async () => {
+  it("keeps the jump and actions together on the bottom row", async () => {
     await session.withPage(async ({ page, basePath }) => {
-      await open(page, basePath, { alerts: [behind("tc-003"), update] });
-      const parts = await page.evaluate(() => [".alert-panel-fold", "[data-alert-steps]", "[data-alert-go]"].map((selector) => {
+      await open(page, basePath, { alerts: [behind("tc-003"), update], snooze: true });
+      const parts = await page.evaluate(() => ["[data-alert-go]", "[data-alert-snooze]", "[data-alert-clear]", "[data-alert-send]"].map((selector) => {
         const { left, right, top, bottom } = document.querySelector(`.alert-panel ${selector}`).getBoundingClientRect();
         return { left, right, middle: (top + bottom) / 2 };
       }));
@@ -842,7 +844,7 @@ describe.each(SIZES)("the way to its comment, on a %s", (name, size) => {
       }
       expect((await seen(page)).sideways).toBe(false);
       expect(parts.at(-1).right).toBeCloseTo((await look(page)).text.right, 0);
-      await captureLayout(page, `alert-go-header-${name}.png`);
+      await captureLayout(page, `alert-go-actions-${name}.png`);
     }, size);
   }, 60_000);
 });
@@ -921,6 +923,7 @@ it("keeps Show in reach beside the folded pill on a narrow phone", async () => {
     await open(page, basePath);
     await holdAnswers(page);
     await answerFirst(page);
+    await page.locator("[data-alert-custom]").click();
     await page.locator("[data-alert-words]").fill("A draft");
     await fail(page, choice.id);
     await notice(page).waitFor();
@@ -1002,4 +1005,116 @@ it.each([["mouse", { width: 1100, height: 800 }], ["touch", narrow]])("keeps a c
       expect(await reply.inputValue()).toBe(draft);
     }
   }, size);
+}, 60_000);
+
+it("overlays Collapse on hover and keyboard focus without moving the text", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath, { alerts: [wordy] });
+    const panel = page.locator(".alert-panel");
+    const fold = panel.getByRole("button", { name: "Collapse question" });
+    const opacity = () => fold.evaluate((button) => getComputedStyle(button).opacity);
+    const text = await page.locator("[data-alert-text]").boundingBox();
+    expect(await opacity()).toBe("0");
+    await panel.hover();
+    expect(await opacity()).toBe("1");
+    const button = await fold.boundingBox();
+    expect(button.x + button.width).toBeGreaterThanOrEqual(text.x + text.width);
+    expect(button.y).toBeLessThan(text.y + 10);
+    await page.mouse.move(0, 0);
+    await page.locator("[data-alert-clear]").focus();
+    expect(await opacity()).toBe("1");
+    expect(await page.locator("[data-alert-text]").boundingBox()).toEqual(text);
+    await page.locator("[data-alert-custom]").click();
+    await fold.click();
+    await page.locator(".alert-panel.is-folded").waitFor();
+    expect(await page.locator("[data-alert-fold]").evaluate((el) => el === document.activeElement)).toBe(true);
+  }, { width: 1100, height: 800 });
+}, 60_000);
+
+it.each([false, true])("fits the complete touch row at 320px, from a sub-task %s", async (elsewhere) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const remote = { ...wordy, place: { ...place, task_ids: ["child", TASK] }, source: { ...source, number: 812, task_id: "child" } };
+    await open(page, basePath, { alerts: [elsewhere ? remote : wordy, { ...update, text: "Done." }], snooze: true });
+    const fold = page.getByRole("button", { name: "Collapse question" });
+    expect(await fold.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+    const button = await fold.boundingBox();
+    const lines = await page.locator("[data-alert-text]").evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el.querySelector("p"));
+      return [...range.getClientRects()].map((rect) => rect.toJSON());
+    });
+    expect(lines[0].y).toBeLessThan(button.y + button.height);
+    for (const line of lines.filter((line) => line.y < button.y + button.height)) expect(line.right).toBeLessThanOrEqual(button.x);
+    const { panel } = await seen(page);
+    const parts = ["mark", elsewhere ? "source" : "go", "snooze", "clear", "send"];
+    let right = panel.left;
+    for (const name of parts) {
+      const box = await page.locator(`[data-alert-${name}]`).boundingBox();
+      expect(box.x, name).toBeGreaterThanOrEqual(right);
+      expect(box.y, name).toBeGreaterThanOrEqual(panel.bottom - 56);
+      right = box.x + box.width;
+    }
+    expect(right).toBeLessThan(panel.right);
+    expect(await page.getByRole("button", { name: "Send answer" }).isVisible()).toBe(true);
+    await checkEdges(page, "1 of 2");
+    await page.getByRole("button", { name: "Previous alert" }).tap();
+    await checkEdges(page, "2 of 2");
+    await page.getByRole("button", { name: "Next alert" }).tap();
+    await checkEdges(page, "1 of 2");
+  }, narrow);
+}, 60_000);
+
+async function checkEdges(page, position) {
+  const { panel } = await seen(page);
+  const count = page.locator("[data-alert-position]");
+  expect(await count.textContent()).toBe(position);
+  expect((await count.boundingBox()).width).toBeLessThanOrEqual(1);
+  for (const [name, side] of [["Previous alert", panel.left], ["Next alert", panel.right]]) {
+    const step = page.getByRole("button", { name });
+    expect(await step.getAttribute("aria-describedby")).toBe(await count.getAttribute("id"));
+    const box = await step.boundingBox();
+    expect(box.x + box.width / 2).toBeCloseTo(side, 0);
+    expect(box.y + box.height / 2).toBeCloseTo((panel.top + panel.bottom) / 2, 0);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+    // Hit-test both ends of the touch target, from the screen edge up
+    // to the inset where the text and options start.
+    if (page.viewportSize().width === 320) {
+      expect(await step.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const centre = rect.top + rect.height / 2;
+        const x = button.dataset.alertStep === "-1" ? [1, 29] : [innerWidth - 2, innerWidth - 29];
+        return x.every((at) => [-19, 19].every((dy) => button.contains(document.elementFromPoint(at, centre + dy))));
+      })).toBe(true);
+    }
+    expect(await step.evaluate((button) => {
+      const rect = button.getBoundingClientRect();
+      const avoids = [...document.querySelectorAll("[data-alert-mark], [data-alert-fold], [data-alert-send], .alert-option")];
+      return avoids.every((other) => {
+        const b = other.getBoundingClientRect();
+        return rect.right <= b.left || b.right <= rect.left || rect.bottom <= b.top || b.bottom <= rect.top;
+      });
+    })).toBe(true);
+  }
+}
+
+it("moves keyboard focus to the next alert's collapse control after answering", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath, { alerts: [choice, update] });
+    await holdAnswers(page);
+    await page.getByRole("radio", { name: "An empty one" }).click();
+    await page.getByRole("button", { name: "Send answer" }).press("Enter");
+    await showing(page, update);
+    expect(await page.getByRole("button", { name: "Collapse update" }).evaluate((el) => el === document.activeElement)).toBe(true);
+    expect(await page.locator("[data-alert-steps]").isVisible()).toBe(false);
+  }, narrow);
+}, 60_000);
+
+it("keeps both chevrons clear of the corners on a one-line desktop update", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await open(page, basePath, { alerts: [update, choice], snooze: true });
+    await page.getByRole("button", { name: "Next alert" }).click();
+    await page.locator(".alert-panel").hover();
+    await checkEdges(page, "2 of 2");
+  }, { width: 1100, height: 800 });
 }, 60_000);

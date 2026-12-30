@@ -24,6 +24,7 @@ export const SELECT_SOURCES = {
   "core/inboxFilterPanel.js": "groupedInbox.test.js / type filter",
   "core/isolation.js": "device settings / project settings",
   "core/levelField.js": "alertBubblesLayout.test.js / level of a new agent or task",
+  "core/phoneConsoleMenu.js": "phoneBottomBar.test.js / Terminal source in the phone console menu",
   "core/projectAgentPicker.js": "createProject.test.js / project agent effort",
   "core/projectAgentSetting.js": "device settings",
   "core/projectConsole.js": "project Terminal",

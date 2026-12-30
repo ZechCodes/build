@@ -141,6 +141,33 @@ applies the change immediately.
 An open task row has a ⋯ button at the end of its second line. Its menu
 holds a checked Watch switch. Turning it off takes the task out of the Inbox.
 
+## Compact alert card · #845
+
+The expanded card sits above the composer in agent chats, task chats and task
+pages. The alert text and choices lead directly into one bottom control row.
+At the flush bottom-left corner, “?” marks a question and “!” marks an update.
+Round only the badge's top-right and bottom-left corners and give screen
+readers the kind in words.
+
+Use a jump arrow for a source in the current conversation or a label such as
+“On #812” for a source on another task. Align Snooze, Clear and Send answer
+to the right. Use a send icon with the same accessible name on narrow cards.
+
+With multiple alerts, centre round previous and next chevrons vertically on
+the left and right borders. Keep both visible and let them wrap at either end.
+Give screen readers the current position and total without a visible count.
+On touch screens, extend the tap area to 40 px tall across the available
+gutter, keeping the choices and links clear.
+
+Show a small collapse button over the top-right of the text on hover or focus
+within. On devices without hover, keep the button visible and wrap the text
+around it.
+
+Put “Your own answer” last among the answer pills and show it by itself if an
+ask has no suggested choices. Clicking it or pressing Enter or Space opens and
+focuses the answer field. Blur or Escape closes an empty field. A field with
+text stays open. Restore saved drafts in the open field without moving focus.
+
 ## Secret composer — #1006 implementation amendment (2026-11-05)
 
 The paperclip opens a themed ARIA menu with Files or images and, on capable

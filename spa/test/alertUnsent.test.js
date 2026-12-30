@@ -29,7 +29,11 @@ let deviceId, slot, panel, held, heard, watcher;
 const part = (key) => slot.querySelector(`[data-alert-${key}]`);
 const text = () => part("text").textContent;
 const option = (label) => [...slot.querySelectorAll(".alert-option")].find((row) => row.textContent.includes(label)).querySelector("input");
-const write = (words) => { part("words").value = words; part("words").dispatchEvent(new Event("input", { bubbles: true })); };
+const write = (words) => {
+  if (part("words").hidden) part("custom").click();
+  part("words").value = words;
+  part("words").dispatchEvent(new Event("input", { bubbles: true }));
+};
 const step = (by = 1) => slot.querySelector(`[data-alert-step="${by}"]`).click();
 const said = () => (part("unsent").hidden ? "" : part("unsent").textContent);
 const notice = () => (part("back").hidden ? "" : part("notice").textContent);
@@ -210,7 +214,7 @@ describe("a reader who is busy with another alert", () => {
   const start = {
     "picked an option": () => option("Staging").click(),
     typed: () => write("Beta"),
-    "put focus in the field": () => part("words").focus(),
+    "put focus in the field": () => part("custom").click(),
   };
 
   it.each(Object.keys(start))("is left there when they have %s, with a notice that leads back", async (how) => {

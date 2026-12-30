@@ -138,7 +138,7 @@
 .video-player-volume { flex:1 1 40px; min-width:40px; max-width:80px; }
 .video-player-time { font:12px var(--mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .video-player:focus-visible,
-.video-player-controls :is(button, input):focus-visible { outline:2px solid var(--mint); outline-offset:-2px; }
+.video-player-controls :is(button, input[type="range"]):focus-visible { outline:2px solid var(--mint); outline-offset:-2px; }
 /* The outer ring sits directly on footage. Give it a dark inner edge. */
 .video-player:focus-visible:not(.video-player-pointer-focus)::after {
   content:"";
@@ -149,4 +149,4 @@
   pointer-events:none;
 }
 .video-player-pointer-focus:focus-visible,
-.video-player-pointer-focus .video-player-controls :is(button, input):focus-visible { outline:none; }
+.video-player-pointer-focus .video-player-controls :is(button, input[type="range"]):focus-visible { outline:none; }

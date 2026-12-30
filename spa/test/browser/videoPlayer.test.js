@@ -64,19 +64,26 @@ it("keeps pointer focus quiet and shows a keyboard ring on every player control"
     await expect.poll(async () => Number.isFinite((await state(video)).duration)).toBe(true);
     expect(await hasFocusRing(player(page))).toBe(false);
 
-    await player(page).focus();
+    await page.locator(".thread-lightbox-download").focus();
     await page.keyboard.press("Tab");
-    expect(await hasFocusRing(slider(page, "Seek"))).toBe(true);
+    expect(await hasFocusRing(player(page))).toBe(true);
+    // A click on the video refocuses a wrapper that already has keyboard focus.
     await video.click();
     expect(await hasFocusRing(player(page))).toBe(false);
     await expectPlaying(video, true);
     await button(page, "Pause").click();
     expect(await hasFocusRing(button(page, "Play"))).toBe(false);
     const seek = slider(page, "Seek");
+    await page.keyboard.press("Shift+Tab");
+    expect(await hasFocusRing(seek)).toBe(true);
     await seek.click();
     expect(await hasFocusRing(seek)).toBe(false);
 
     await page.emulateMedia({ forcedColors: "active" });
+    // Forced colours remove the dimming gradient. Keep text on the page
+    // underneath from showing through the file name and gallery controls.
+    await expect.poll(() => page.locator(".modal-scrim").evaluate((node) => getComputedStyle(node).backgroundColor))
+      .toMatch(/^rgb\(/);
     for (const control of [button(page, "Play"), button(page, "Mute"), slider(page, "Volume"),
       button(page, "Loop"), button(page, "Fullscreen")]) {
       await page.keyboard.press("Tab");

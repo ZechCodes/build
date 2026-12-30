@@ -12,6 +12,9 @@
 .modal-scrim:has(.thread-lightbox-video) {
   background:linear-gradient(rgb(0 0 0 / 94%), rgb(0 0 0 / 80%) calc(112px + env(safe-area-inset-top)));
 }
+@media (forced-colors:active) {
+  .modal-scrim:has(> .thread-lightbox) { background:Canvas; }
+}
 .modal-scrim:has(> .thread-lightbox:not(.thread-lightbox-reading)) { touch-action:pan-y; }
 .modal.thread-lightbox {
   --preview-shadow:0 12px 44px rgb(0 0 0 / 32%), 0 2px 8px rgb(0 0 0 / 16%);

@@ -445,7 +445,7 @@ function fileDropRefusal(input, accepting) {
 
 function mountComposerFileDrop(root, element, input, { accepting, addFiles, onError }) {
   mountedFileDrops.get(root)?.dispose();
-  const listeners = new AbortController();
+  const listeners = new root.ownerDocument.defaultView.AbortController();
   const options = { signal: listeners.signal };
   const setHighlight = (active) => element.classList.toggle("is-dropping", active && !fileDropRefusal(input, accepting));
   const drop = (files) => {

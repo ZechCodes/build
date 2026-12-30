@@ -3225,7 +3225,12 @@ export function wireThreadComposer(root, {
     });
   };
   const uploadingNote = "A file is still attaching. Press Send again when it finishes.";
+  let failedUploadNote = "";
   const attachmentsChanged = () => {
+    if (failedUploadNote && !tray?.hasFailed()) {
+      if (hint?.textContent === failedUploadNote) say("");
+      failedUploadNote = "";
+    }
     if (hint?.textContent === uploadingNote && !tray?.busy()) say("");
     queueMicrotask(paintAction);
   };
@@ -3233,7 +3238,10 @@ export function wireThreadComposer(root, {
     ids,
     readAttachments,
     writeAttachments,
-    onError: say,
+    onError: (message) => {
+      if (tray?.hasFailed()) failedUploadNote = message;
+      say(message);
+    },
     onChange: attachmentsChanged,
     secretAttachable,
     onSecret: () => secrets.open(),

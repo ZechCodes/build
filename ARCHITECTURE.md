@@ -11949,12 +11949,16 @@ The wait is a timer, since a hidden tab gets no animation frames and still
 counts its title and badge from the rows.
 Task and agent rows open their exact device's hosted conversation in either
 grouping. Back restores list focus and scroll. A row's first line holds its
-name, unread count and time; its second holds where it lives. Neither
-line has a menu button.
+name beside its bubble or working mark. Its second line says where it lives.
 
-In both groupings, rows and project headings carry their actions as a strip of
-icon buttons over their right end (`inboxRowActionStrip.js`), which takes no room
-in the layout. `inboxRowOptions.js` decides what a row offers: Notifications (the
+In both groupings, a hovered or keyboard-focused row shows its action strip
+in place of its second line (#830). The first icon lines up with the name,
+and the buttons extend from below the first line to the bottom of the row.
+The row keeps its height, title and marks. Pressing between or beyond the
+buttons opens the row. The two lines fade in sequence, with an immediate
+swap under reduced motion. A touch hold and a project heading show their
+strip over the right end (`inboxRowActionStrip.js`). `inboxRowOptions.js`
+decides what a row offers: Notifications (the
 [level](#alerts-and-levels-in-the-app), or Watch on a device without levels),
 Snooze and Done, and Close for a task. `inboxRowActions.js` carries a choice out
 with the same optimistic updates and rollback as the headers.

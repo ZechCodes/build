@@ -1,4 +1,4 @@
-// The icon buttons at the end of an Inbox row or a project's heading (#639).
+// The icon buttons for an Inbox row or a project's heading (#639, #830).
 // They stand in the page all the time, so Tab and a screen reader reach them,
 // and core/inboxRowReveal.js shows them. Pure markup.
 
@@ -30,13 +30,14 @@ const buttonHtml = (action, name) => `<button type="button" class="row-action" d
 /** The strip itself, for a row or a heading. */
 export const stripHtml = (name, buttons) => `<div class="row-actions" role="group" aria-label="Actions for ${esc(name)}" data-row-actions>${buttons}</div>`;
 
-/** What a strip holds while it asks: the answer that acts, then Cancel, which
- *  lies where the pressed icon was, so a double press changes nothing. An
- *  action that cannot be taken says why instead. */
-function confirmationHtml({ confirm, disabled, description }) {
+/** While a strip asks, it shows the answer that acts and Cancel. Cancel
+ *  covers the pressed icon's slot so a double press changes nothing.
+ *  An unavailable action says why instead. */
+function confirmationHtml({ confirm, disabled, description }, secondSlot) {
   if (disabled) return `<span class="row-actions-reason" role="status">${esc(description)}</span>
     <button type="button" class="row-answer" data-row-action="cancel" aria-description="${esc(description)}">OK</button>`;
-  return `<button type="button" class="row-answer row-answer-act" data-row-action="confirm">${esc(confirm)}</button>
+  const compact = secondSlot ? " row-answer-compact" : "";
+  return `<button type="button" class="row-answer row-answer-act${compact}" data-row-action="confirm">${esc(confirm)}</button>
     <button type="button" class="row-answer" data-row-action="cancel">Cancel</button>`;
 }
 
@@ -45,5 +46,5 @@ function confirmationHtml({ confirm, disabled, description }) {
 export function rowActionsHtml({ name, actions, asking }) {
   if (!actions.length) return "";
   const asked = actions.find(({ id }) => id === asking);
-  return stripHtml(name, asked ? confirmationHtml(asked) : actions.map((action) => buttonHtml(action, name)).join(""));
+  return stripHtml(name, asked ? confirmationHtml(asked, asked === actions[1]) : actions.map((action) => buttonHtml(action, name)).join(""));
 }

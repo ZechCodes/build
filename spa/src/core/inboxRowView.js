@@ -1,7 +1,8 @@
 // One Inbox row (#1666): two compact lines. The first names the conversation,
 // beside its bubble (core/attentionBubble.js) or a working mark; the second says where it lives.
-// The row's actions (core/inboxRowActionStrip.js) lie over its end until they are asked for. Rows are ordered by their last message, but
-// say no time: the name takes the space a clock would (#201).
+// Hover and keyboard focus replace the second line with actions
+// (core/inboxRowActionStrip.js). A touch hold shows them over the row's end.
+// The name takes the space a clock would (#201).
 
 import { bubbleHtml, hasAlerts } from "./attentionBubble.js";
 import { ICON_TASK } from "./icons.js";

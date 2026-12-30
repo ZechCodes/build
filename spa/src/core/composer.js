@@ -13,6 +13,7 @@
 // the view's draft, not the DOM's.
 
 import { esc } from "./text.js";
+import { revealForKeyboard } from "./attachmentDownload.js";
 import { discardUploadRetry } from "./fileTransfer.js";
 import { MAX_UPLOAD_BYTES } from "./fileUploadsModel.js";
 import {
@@ -500,6 +501,7 @@ export function mountComposerAttachments(root, {
     setMotionRowHtml(tray, `${entries.map(chipHtml).join("")}${extraChipsHtml()}`);
     tray.querySelectorAll(":scope > .composer-chip[data-index]").forEach((tile) => {
       const entry = entries[Number(tile.dataset.index)];
+      tile.onfocus = revealForKeyboard;
       tile.onclick = () => (popover ? popover.close(true) : showEntry(tile, entry));
       const thumbnail = tile.querySelector(".composer-chip-thumb");
       if (thumbnail) thumbnail.onerror = () => { undecodable.add(entry); render(); };

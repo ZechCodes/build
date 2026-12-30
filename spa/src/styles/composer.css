@@ -188,7 +188,7 @@
   transition:border-color var(--motion-fast), opacity var(--motion-fast);
 }
 .composer-previews .composer-chip:is(:hover, [aria-expanded="true"]) { border-color:var(--line3, var(--line2)); }
-.composer-previews .composer-chip:focus-visible { outline:2px solid var(--accent); outline-offset:-1px; }
+.composer-previews .composer-chip:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 .composer-previews .composer-chip:not(.secret-chip) > :is(.composer-chip-thumb, .attachment-glyph) { width:100%; height:100%; border-radius:0; object-fit:cover; }
 .composer-previews .composer-chip.uploading:not(:has(.composer-upload-percent))::after {
   content:""; position:absolute; inset:0; margin:auto; width:14px; height:14px; box-sizing:border-box;

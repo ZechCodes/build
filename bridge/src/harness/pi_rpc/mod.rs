@@ -7,8 +7,7 @@ mod identity;
 mod mcp;
 pub(super) mod picker;
 mod session;
-#[doc(hidden)]
-pub mod supervisor;
+mod supervisor;
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 pub mod testing;
@@ -32,7 +31,14 @@ use super::{HarnessContext, SpawnOptions};
 
 pub use catalog::Catalog;
 #[doc(hidden)]
-pub use mcp::{proxy as run_mcp_proxy, server as run_mcp_server, PROXY_COMMAND, SERVER_COMMAND};
+pub fn run_internal_command(command: &str) -> Option<std::io::Result<()>> {
+    match command {
+        supervisor::COMMAND => Some(supervisor::run()),
+        mcp::PROXY_COMMAND => Some(mcp::proxy()),
+        mcp::SERVER_COMMAND => Some(mcp::server()),
+        _ => None,
+    }
+}
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);

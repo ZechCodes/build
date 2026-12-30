@@ -1067,6 +1067,12 @@ impl AgentWrite<'_> {
 impl AppState {
     /// Retiring an orphaned clock records no new agent activity.
     pub(in crate::app) fn retire_orphaned_agent_clock(&mut self, owner: &str, agent_id: &str) {
+        AgentWrite::inline(self).retire_orphaned_agent_clock(owner, agent_id);
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(in crate::app) fn retire_orphaned_agent_clock(&mut self, owner: &str, agent_id: &str) {
         if !self
             .entity_agents(owner)
             .ok()
@@ -1075,13 +1081,24 @@ impl AppState {
         {
             return;
         }
-        AgentWrite::inline(self)
-            .record_agent_turn_boundary(owner, agent_id, None, None, None, true);
-        self.observe_conversation_working(owner, &now_rfc3339());
+        self.record_agent_turn_boundary(owner, agent_id, None, None, None, true);
+        let now = now_rfc3339();
+        if !self.uses_candidate() {
+            self.observe_conversation_working(owner, &now);
+            return;
+        }
+        let working = self.entity_effectively_working(owner);
+        if self
+            .board
+            .attention_mut()
+            .observe_working(owner, working, &now)
+        {
+            self.save_scoped_status_attention(owner);
+            self.mark_snapshot_owner_pending(owner);
+            self.note_owner_board_changed(owner);
+        }
     }
-}
 
-impl AgentWrite<'_> {
     fn record_agent_turn_boundary(
         &mut self,
         owner: &str,
@@ -1329,19 +1346,23 @@ impl AgentWrite<'_> {
             // Install the observation before dropping the lock. A disjoint
             // writer can still save the whole attention map and must carry
             // this owner's new clock. The pump publishes after the save.
-            let observed = self
-                .board
-                .attention()
-                .attention(owner)
-                .expect("status observation changed this owner's attention")
-                .clone();
-            if let Some(Err(error)) =
-                self.with_store(|store| store.save_status_attention(owner, &observed))
-            {
-                eprintln!("attention: {error}");
-            }
+            self.save_scoped_status_attention(owner);
         }
         changed
+    }
+
+    fn save_scoped_status_attention(&mut self, owner: &str) {
+        let observed = self
+            .board
+            .attention()
+            .attention(owner)
+            .expect("status observation changed this owner's attention")
+            .clone();
+        if let Some(Err(error)) =
+            self.with_store(|store| store.save_status_attention(owner, &observed))
+        {
+            eprintln!("attention: {error}");
+        }
     }
 
     /// Post one thing the agent reported doing into the conversation it speaks

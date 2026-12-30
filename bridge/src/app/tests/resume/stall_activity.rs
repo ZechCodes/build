@@ -108,6 +108,55 @@ fn startup_retires_a_persisted_clock_with_no_resume_roster() {
 }
 
 #[test]
+fn startup_clock_reconciliation_releases_app_state_during_the_save() {
+    use crate::app::scopes::state_guard_held;
+    use crate::app::transactions::save_probe;
+
+    let mut standing = standing_on(boot);
+    let (state, root, owner, agent) = standing.parts();
+    state.start_agent_working(&owner, &agent, LAST_WORKED);
+    drop(standing.state);
+    let app = boot(&root).shared();
+    let store = app.store().unwrap();
+    let occupied = store.writer_for_test();
+    let (saving, at_save) = std::sync::mpsc::channel();
+    let startup = {
+        let app = Arc::clone(&app);
+        std::thread::spawn(move || {
+            save_probe::on_next_save(move || saving.send(state_guard_held()).unwrap());
+            AppState::resume_after_restart(&app, &root, "current")
+        })
+    };
+    let reached = at_save.recv_timeout(Duration::from_secs(10));
+    let saved = store.load_all_runs().unwrap();
+    let run = saved.iter().find(|run| run.id == owner).unwrap();
+    let working_while_blocked = run
+        .agents
+        .iter()
+        .any(|row| row.id == agent && row.working_since.is_some());
+    drop(occupied);
+    assert!(startup.join().unwrap().is_empty());
+    assert!(
+        !reached.expect("startup reached the roster write while SQLite was occupied"),
+        "startup held the app guard while waiting for SQLite"
+    );
+    assert!(
+        working_while_blocked,
+        "readers saw the committed interval before the save"
+    );
+    assert!(!app.lock().unwrap().entity_agents_working(&owner));
+    let saved = store.load_all_runs().unwrap();
+    let run = saved.iter().find(|run| run.id == owner).unwrap();
+    assert!(run
+        .agents
+        .iter()
+        .find(|row| row.id == agent)
+        .unwrap()
+        .working_since
+        .is_none());
+}
+
+#[test]
 fn board_clock_ignores_an_orphan_while_a_younger_turn_is_resuming() {
     let mut fixture = standing();
     let (app, _, owner, agent) = fixture.parts();

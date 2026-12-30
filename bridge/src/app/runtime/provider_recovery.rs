@@ -1,29 +1,39 @@
 //! Replay the durable provider-failure outbox independently of normal resume.
 
-use crate::app::{sha256_hex, AppState, PendingAgentTurn, TurnText};
+use crate::app::transactions::AgentWrite;
+use crate::app::{sha256_hex, AppMutex, AppState, PendingAgentTurn, TurnText};
 use crate::mcp::{DoneReport, DoneStatus};
 use crate::operation::OperationReceipt;
 use crate::provider_recovery::{
     self, RecoveryEpisode, RecoveryRecipient, RecoveryScope, RecoveryStage,
 };
 use crate::thread::{MessageOutcome, TaskEnvelope, ThreadItem, ThreadMessage};
+use crate::timing::{FrameTimer, LoggedAppLock};
+use std::path::Path;
 
 impl AppState {
-    pub(in crate::app) fn replay_provider_recovery_episodes(&mut self) -> Result<(), String> {
-        let result = self.replay_boot_provider_episodes();
-        self.rebuild_provider_notice_retries();
+    pub(super) fn replay_provider_recovery_on_boot(
+        state: &AppMutex,
+        timer: &FrameTimer,
+    ) -> Result<(), String> {
+        let root = LoggedAppLock::lock_device_read(state, "bridge.resume.recovery")
+            .state_root
+            .clone();
+        let result = replay_boot_provider_episodes(&root, |episode| {
+            timer.lock(state).replay_provider_episode(episode)
+        });
+        let episodes = provider_recovery::independent_episodes(&root);
+        timer.lock(state).remember_provider_notice_retries(episodes);
         result
     }
 
-    fn replay_boot_provider_episodes(&mut self) -> Result<(), String> {
-        let episodes = provider_recovery::all_episodes(&self.state_root)?;
-        let mut first_error = None;
-        for episode in episodes {
-            if let Err(error) = self.replay_provider_episode(episode) {
-                first_error.get_or_insert(error);
-            }
-        }
-        first_error.map_or(Ok(()), Err)
+    #[cfg(test)]
+    pub(in crate::app) fn replay_provider_recovery_episodes(&mut self) -> Result<(), String> {
+        let root = self.state_root.clone();
+        let result =
+            replay_boot_provider_episodes(&root, |episode| self.replay_provider_episode(episode));
+        self.rebuild_provider_notice_retries();
+        result
     }
 
     /// Restoring a project releases its durable failure notices without a restart.
@@ -136,8 +146,16 @@ impl AppState {
     /// Retry state is derived from durable owed notices, not a restore-only
     /// memory entry. Pending execution checkpoints also need boot abandonment.
     pub(in crate::app) fn rebuild_provider_notice_retries(&mut self) {
+        let discovered = provider_recovery::independent_episodes(&self.state_root);
+        self.remember_provider_notice_retries(discovered);
+    }
+
+    fn remember_provider_notice_retries(
+        &mut self,
+        discovered: Result<Vec<Result<RecoveryEpisode, String>>, String>,
+    ) {
         self.restored_recovery.provider_discovery_retry = false;
-        let episodes = match provider_recovery::independent_episodes(&self.state_root) {
+        let episodes = match discovered {
             Ok(episodes) => episodes,
             Err(error) => {
                 self.restored_recovery.provider_discovery_retry = true;
@@ -581,6 +599,33 @@ impl AppState {
                 ThreadItem::Message(message) if message.id == id => Some(message.clone()),
                 _ => None,
             }))
+    }
+}
+
+fn replay_boot_provider_episodes(
+    root: &Path,
+    mut replay: impl FnMut(RecoveryEpisode) -> Result<(), String>,
+) -> Result<(), String> {
+    let episodes = provider_recovery::all_episodes(root)?;
+    let mut first_error = None;
+    for episode in episodes {
+        if let Err(error) = replay(episode) {
+            first_error.get_or_insert(error);
+        }
+    }
+    first_error.map_or(Ok(()), Err)
+}
+
+impl AgentWrite<'_> {
+    pub(super) fn recovery_blocks_reserved_resume(
+        &mut self,
+        owner: &str,
+        agent: &str,
+    ) -> Result<bool, String> {
+        let scope = self.current_recovery_scope(owner, agent)?;
+        let root = self.state_root.clone();
+        let episodes = self.during_io(|| provider_recovery::episodes(&root, &scope))?;
+        Ok(episodes.iter().any(|episode| episode.active))
     }
 }
 

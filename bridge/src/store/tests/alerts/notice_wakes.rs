@@ -76,6 +76,7 @@ fn a_notice_waits_until_its_agent_reads_it() {
 
     world.reads(OWNER);
     assert_eq!(world.waiting(), []);
+    world.store.prune_delivered_notice_wakes().unwrap();
     assert_eq!(world.rows(), 0, "what was given is forgotten");
 }
 

@@ -4,7 +4,7 @@
 //! [`AppState::publish_live_roster_for`] hands who is working on an entity to
 //! the [`crate::resume::LiveRoster`] as each run and plan mutation settles,
 //! and the daemon's clean shutdown writes the last of those as the
-//! [`crate::resume::ResumeRoster`]. At boot [`AppState::resume_recorded_agents`]
+//! [`crate::resume::ResumeRoster`]. At boot [`AppState::resume_after_restart`]
 //! reads that roster back — or the live one, when no shutdown ran — puts a
 //! notice from Build on each agent's conversation, and queues the same turn the
 //! `agent.start` button queues — so the relaunch is the spawn path that already
@@ -13,14 +13,18 @@
 //! is stored ([`waiting_notices`]).
 
 use crate::app::scopes::{owners::record_id, ScopeKey};
+use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState, DeliveryRunner, PendingAgentTurn, TabKey, TurnText};
 use crate::resume::{
     clear_opt_out_file, restart_notice, resume_is_wanted, LiveRoster, ResumeRoster, ResumingAgent,
 };
 use crate::store::now_rfc3339;
-use crate::timing::LoggedAppLock;
-use std::path::Path;
+use crate::timing::{FrameTimer, LoggedAppLock};
 use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 mod waiting_notices;
 
@@ -97,19 +101,39 @@ impl AppState {
             );
             roster.agents.clear();
         }
-        Self::drop_agents_whose_workspace_is_gone(state, &mut roster);
+        let checkouts = Self::standing_resume_checkouts(state, &roster);
         let gone = wanted.then(|| waiting_notices::missing_checkouts(state));
-        let resumed = {
-            // Restart reconciles working clocks across every roster.
-            let mut app = timer.lock(state);
-            let resumed = app.resume_recorded_agents(&roster, version);
-            if let Some(gone) = &gone {
-                app.wake_for_waiting_notices(&resumed, gone);
+        if let Err(error) = Self::replay_provider_recovery_on_boot(state, &timer) {
+            eprintln!("resume: provider failure notices remain pending: {error}");
+        }
+        let resumed = resume_entries(&roster, |entry| {
+            let (checkout, root) = checkouts
+                .get(&entry.entity_id)
+                .ok_or("its workspace is gone")?;
+            let app = state.lock_agent(&timer, &entry.entity_id, &entry.agent_id);
+            if app.stored_checkout(&entry.entity_id).as_ref() != Some(checkout) {
+                return Err("its workspace changed during restart".into());
             }
-            app.reconcile_working_clocks();
-            resumed
-        };
+            let mut writer = AgentWrite::reserved_with_device_io(state, &timer, app);
+            writer.resume_one_agent(entry, &roster.recorded_at, version, Some(root.clone()))
+        });
+        if let Some(gone) = &gone {
+            let app = timer.lock(state);
+            let mut writer = AgentWrite::reserved_with_device_io(state, &timer, app);
+            let wakes = writer
+                .with_store(waiting_notices::lost_notice_wakes)
+                .unwrap_or_default();
+            writer.wake_for_waiting_notices(&resumed, gone, wakes);
+        }
+        Self::reconcile_working_clocks(state, &timer);
         DeliveryRunner::drain(state, &timer);
+        if let Some(Err(error)) = state
+            .store()
+            .filter(|_| wanted)
+            .map(|store| store.prune_delivered_notice_wakes())
+        {
+            eprintln!("resume: delivered notices could not be pruned: {error}");
+        }
         if !resumed.is_empty() {
             eprintln!(
                 "resume: brought back {} agent(s) that were working at {}",
@@ -122,22 +146,30 @@ impl AppState {
 
     /// Only a registered session or a turn accepted for restart can carry a
     /// working interval forward. Reconcile even when there was no roster.
-    fn reconcile_working_clocks(&mut self) {
-        let mut orphaned = Vec::new();
-        for (owner, roster) in self.resumable_rosters() {
-            let root = self.entity_agent_snapshot_root(owner);
-            orphaned.extend(
-                roster
-                    .iter()
-                    .filter(|agent| {
-                        agent.working_since.is_some()
-                            && !self.agent_clock_has_session(owner, &agent.id, root.as_deref())
-                    })
-                    .map(|agent| (owner.clone(), agent.id.clone())),
-            );
-        }
+    fn reconcile_working_clocks(state: &AppMutex, timer: &FrameTimer) {
+        let orphaned: Vec<_> = {
+            let app = LoggedAppLock::lock_device_read(state, "bridge.resume.clocks");
+            app.resumable_rosters()
+                .flat_map(|(owner, roster)| {
+                    let root = app.entity_agent_snapshot_root(owner);
+                    let app = &*app;
+                    roster
+                        .iter()
+                        .filter(move |agent| {
+                            agent.working_since.is_some()
+                                && !app.agent_clock_has_session(owner, &agent.id, root.as_deref())
+                        })
+                        .map(move |agent| (owner.clone(), agent.id.clone()))
+                })
+                .collect()
+        };
         for (owner, agent) in orphaned {
-            self.retire_orphaned_agent_clock(&owner, &agent);
+            let app = state.lock_agent(timer, &owner, &agent);
+            let root = app.entity_agent_snapshot_root(&owner);
+            if !app.agent_clock_has_session(&owner, &agent, root.as_deref()) {
+                AgentWrite::reserved_with_device_io(state, timer, app)
+                    .retire_orphaned_agent_clock(&owner, &agent);
+            }
         }
     }
 
@@ -155,32 +187,30 @@ impl AppState {
         })
     }
 
-    /// Never resume an agent into a checkout that is not there: a workspace
-    /// deleted from disk while the daemon was down — or in the minutes a crash
-    /// left it down — would start a harness in a directory that does not
-    /// exist. The stored paths are copied under the mutex and looked for with
-    /// it released: nothing here touches the filesystem while it is held.
-    fn drop_agents_whose_workspace_is_gone(state: &Arc<AppMutex>, roster: &mut ResumeRoster) {
-        let roots: Vec<_> = {
+    /// Check and canonicalize the recorded checkout off mutex. The roster
+    /// reservation later verifies it still belongs to the same owner.
+    fn standing_resume_checkouts(
+        state: &AppMutex,
+        roster: &ResumeRoster,
+    ) -> HashMap<String, (PathBuf, PathBuf)> {
+        let checkouts: HashMap<_, _> = {
             let app = LoggedAppLock::lock_device_read(state, "bridge.resume.checkouts");
             roster
                 .agents
                 .iter()
-                .map(|entry| app.stored_checkout(&entry.entity_id))
+                .filter_map(|entry| {
+                    app.stored_checkout(&entry.entity_id)
+                        .map(|checkout| (entry.entity_id.clone(), checkout))
+                })
                 .collect()
         };
-        let mut roots = roots.into_iter();
-        roster.agents.retain(|entry| {
-            let root = roots.next().flatten();
-            let standing = root.as_deref().is_some_and(Path::is_dir);
-            if !standing {
-                eprintln!(
-                    "resume: {} on {} was not brought back: its workspace is gone",
-                    entry.agent_id, entry.entity_id
-                );
-            }
-            standing
-        });
+        checkouts
+            .into_iter()
+            .filter_map(|(owner, checkout)| {
+                let root = Self::canonical_root(&checkout);
+                root.is_dir().then_some((owner, (checkout, root)))
+            })
+            .collect()
     }
 
     /// Who a restart would have to bring back, as the roster that records it.
@@ -240,6 +270,7 @@ impl AppState {
     /// catch-up packet the cold session is handed already contains it. An agent
     /// coming back cold reads it as the newest thing said to it, which is what
     /// it is.
+    #[cfg(test)]
     pub(crate) fn resume_recorded_agents(
         &mut self,
         roster: &ResumeRoster,
@@ -248,24 +279,37 @@ impl AppState {
         if let Err(error) = self.replay_provider_recovery_episodes() {
             eprintln!("resume: provider failure notices remain pending: {error}");
         }
-        let mut resumed = Vec::new();
-        for entry in &roster.agents {
-            match self.resume_one_agent(entry, &roster.recorded_at, version) {
-                Ok(()) => resumed.push(entry.agent_id.clone()),
-                Err(why) => eprintln!(
-                    "resume: {} on {} was not brought back: {why}",
-                    entry.agent_id, entry.entity_id
-                ),
-            }
-        }
-        resumed
+        let mut writer = AgentWrite::inline(self);
+        resume_entries(roster, |entry| {
+            writer.resume_one_agent(entry, &roster.recorded_at, version, None)
+        })
     }
+}
 
+fn resume_entries(
+    roster: &ResumeRoster,
+    mut resume: impl FnMut(&ResumingAgent) -> Result<(), String>,
+) -> Vec<String> {
+    let mut resumed = Vec::new();
+    for entry in &roster.agents {
+        match resume(entry) {
+            Ok(()) => resumed.push(entry.agent_id.clone()),
+            Err(why) => eprintln!(
+                "resume: {} on {} was not brought back: {why}",
+                entry.agent_id, entry.entity_id
+            ),
+        }
+    }
+    resumed
+}
+
+impl AgentWrite<'_> {
     fn resume_one_agent(
         &mut self,
         entry: &ResumingAgent,
         went_down_at: &str,
         version: &str,
+        root: Option<PathBuf>,
     ) -> Result<(), String> {
         self.refuse_archived_entity(&entry.entity_id)?;
         self.refuse_run_recovery(&entry.entity_id)?;
@@ -279,8 +323,8 @@ impl AppState {
         }
         // The roster was observed before an unlocked filesystem check. Its
         // generation is retained, never replaced with the one now at this id.
-        let addressed = self.addressed_agent(&params)?;
-        if self.provider_recovery_blocks_resume(&entry.entity_id, &entry.agent_id)? {
+        let addressed = self.addressed_agent_with_root(&params, root)?;
+        if self.recovery_blocks_reserved_resume(&entry.entity_id, &entry.agent_id)? {
             return Err(
                 "checkpointed provider recovery was abandoned; new input is required".into(),
             );
@@ -319,8 +363,27 @@ impl AppState {
             wants_catch_up: true,
             survives_refusal: false,
         });
-        self.touch_attention(&addressed.entity_id);
+        self.touch_resume_attention(&addressed.entity_id);
         Ok(())
+    }
+
+    fn touch_resume_attention(&mut self, owner: &str) {
+        if !self.uses_candidate() {
+            self.touch_attention(owner);
+            return;
+        }
+        let now = now_rfc3339();
+        self.board.attention_mut().interact(owner, &now);
+        let attention = self.board.attention().attention(owner).unwrap();
+        let last = attention.last_interaction_at.clone().unwrap();
+        let resume = attention.resume_at.clone();
+        if let Some(Err(error)) = self.with_store(|store| {
+            store.save_terminal_interaction(owner, &last, resume.as_deref(), true, None)
+        }) {
+            eprintln!("resume: save attention for {owner}: {error}");
+        }
+        self.mark_snapshot_owner_pending(owner);
+        self.note_owner_board_changed(owner);
     }
 }
 

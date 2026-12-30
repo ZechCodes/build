@@ -127,22 +127,24 @@ impl Store {
     /// no longer does counts only if the agent was given the ask: told both at
     /// once, it has nothing left to do.
     pub(crate) fn waiting_notices(&self) -> Result<Vec<WaitingNotice>, StoreError> {
-        self.in_transaction(|tx| {
-            forget_given(tx, None)?;
-            let mut statement = tx.prepare_cached(&format!(
-                "SELECT agent_id, at_once, conversation_id,
-                     (SELECT item FROM thread_items WHERE {WAITING_MESSAGE})
-                 FROM notice_wakes
+        self.with_read(|read| {
+            let mut statement = read.connection().prepare_cached(&format!(
+                "WITH waiting AS (
+                    SELECT notice_wakes.*, thread_items.item
+                    FROM notice_wakes JOIN thread_items ON {WAITING_MESSAGE}
+                 )
+                 SELECT agent_id, at_once, conversation_id, item
+                 FROM waiting AS wake
                  WHERE alert_id = ''
                     OR EXISTS (SELECT 1 FROM alerts
-                               WHERE alerts.id = notice_wakes.alert_id
+                               WHERE alerts.id = wake.alert_id
                                  AND state = 'open'
-                                 AND holder_agent = notice_wakes.agent_id)
+                                 AND holder_agent = wake.agent_id)
                     OR (handed = 0 AND NOT EXISTS (
-                            SELECT 1 FROM notice_wakes AS ask
-                            WHERE ask.conversation_id = notice_wakes.conversation_id
-                              AND ask.agent_id = notice_wakes.agent_id
-                              AND ask.alert_id = notice_wakes.alert_id
+                            SELECT 1 FROM waiting AS ask
+                            WHERE ask.conversation_id = wake.conversation_id
+                              AND ask.agent_id = wake.agent_id
+                              AND ask.alert_id = wake.alert_id
                               AND ask.handed = 1))
                  GROUP BY conversation_id, sequence
                  ORDER BY conversation_id, sequence"
@@ -167,6 +169,10 @@ impl Store {
                 }));
             }
             Ok(waiting)
-        })
+        })?
+    }
+
+    pub(crate) fn prune_delivered_notice_wakes(&self) -> Result<(), StoreError> {
+        self.in_transaction(|tx| forget_given(tx, None))
     }
 }

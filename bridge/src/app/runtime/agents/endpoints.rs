@@ -671,6 +671,14 @@ impl AppState {
         &mut self,
         params: &Value,
     ) -> Result<AddressedAgent, String> {
+        self.addressed_agent_with_root(params, None)
+    }
+
+    pub(in crate::app) fn addressed_agent_with_root(
+        &mut self,
+        params: &Value,
+        root: Option<std::path::PathBuf>,
+    ) -> Result<AddressedAgent, String> {
         // `run_id` is the adopting caller's spelling: a worktree surface with no
         // run yet mints one and forwards the verb, and that helper names the id
         // it just minted. Same entity either way.
@@ -723,7 +731,10 @@ impl AppState {
             }
             self.set_agent_model_choice(&entity_id, &agent_id, chosen)?;
         }
-        let root = self.entity_agent_root(&entity_id)?;
+        let root = match root {
+            Some(root) => root,
+            None => self.entity_agent_root(&entity_id)?,
+        };
         self.addressed_agent_at_root(entity_id, agent_id, root)
     }
 

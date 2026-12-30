@@ -79,7 +79,7 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 
 /* Keep the console head measurable while its menu or a phone panel is open. */
 #phone-bottom-bar[data-consoles-folded] .console-head,
-body[data-phone-panel].panel-open #phone-bottom-bar :is(.console-head, .phone-console-overflow) {
+#phone-bottom-bar[data-console-controls-hidden] :is(.console-head, .phone-console-overflow) {
   visibility:hidden; pointer-events:none;
 }
 .phone-console-overflow { position:absolute; z-index:159; top:1px; left:max(8px, env(safe-area-inset-left, 0px)); }

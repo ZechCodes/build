@@ -51,6 +51,7 @@ export function mountPhoneConsoleMenu(bar, region) {
   const paint = retainMarkup(menu);
   let head;
   let tabs = [];
+  let panelOpen = false;
   const surface = { element: () => menu, close: () => close() };
 
   function close(restoreFocus = false) {
@@ -59,6 +60,17 @@ export function mountPhoneConsoleMenu(bar, region) {
     trigger.setAttribute("aria-expanded", "false");
     releaseSurface(surface);
     if (restoreFocus) trigger.focus({ preventScroll: true });
+  }
+
+  function syncPanel() {
+    const hidden = panelOpen && region.dataset.size !== "full";
+    bar.toggleAttribute("data-console-controls-hidden", hidden);
+    if (hidden) close();
+  }
+
+  function setPanelOpen(open) {
+    panelOpen = open;
+    syncPanel();
   }
 
   function fit() {
@@ -107,7 +119,10 @@ export function mountPhoneConsoleMenu(bar, region) {
     }
     syncTabs();
   }
-  const children = new MutationObserver(syncHead);
+  const children = new MutationObserver(() => {
+    syncPanel();
+    syncHead();
+  });
   children.observe(region, { childList: true, attributes: true, attributeFilter: ["data-size"] });
   syncHead();
 
@@ -153,8 +168,9 @@ export function mountPhoneConsoleMenu(bar, region) {
     children.disconnect();
     listeners.abort();
     delete bar.dataset.consolesFolded;
+    delete bar.dataset.consoleControlsHidden;
     overflow.remove();
   }
 
-  return { close, dispose };
+  return { setPanelOpen, dispose };
 }

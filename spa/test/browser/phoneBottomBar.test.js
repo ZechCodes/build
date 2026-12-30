@@ -282,7 +282,7 @@ it("keeps the page's console over a conversation and the Inbox without losing th
     await full.waitFor();
     await showConsoles(page, 4);
     await page.evaluate(() => window.__layoutModules.layout.revealFace("detail"));
-    expect(await full.evaluate(onTop)).toBe(true);
+    expect(await full.evaluate(node => node.contains(document.elementFromPoint(20, 40)))).toBe(true);
     expect(await trigger.evaluate(onTop)).toBe(true);
     expect(await trigger.getAttribute("aria-expanded")).toBe("true");
     await menu.getByRole("button", { name: "Half the view" }).waitFor();

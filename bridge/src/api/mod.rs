@@ -129,8 +129,8 @@ use std::collections::BTreeSet;
 /// 3.88.0 lets Voice know which calls wait for an approval, `voice.approvals.v1` (#2129).
 pub const API_VERSION: &str = "3.88.0";
 
-/// Reserved until an end-to-end dynamic harness is available. This slice
-/// deliberately leaves it out of the greeting and HTTP Opening.
+/// An eligible device advertises this opt-in in the greeting and HTTP
+/// Opening when it has enabled a dynamic picker.
 pub const DYNAMIC_MODEL_CATALOG_CAPABILITY: &str = "models.dynamicCatalog";
 
 /// Verbs served outside the typed v1 table. Keep this list beside the

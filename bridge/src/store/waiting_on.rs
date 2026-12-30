@@ -8,9 +8,9 @@ mod observed;
 mod reads;
 mod reconciliation;
 
-use super::{Store, StoreError};
+use super::{ReadTransaction, Store, StoreError};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use approval::unresolved_sql;
@@ -202,28 +202,45 @@ impl Store {
         })
     }
 
+    /// Background admission starts SQLite before probing the app. If either
+    /// lane is busy, leave the saved page for a later tick.
+    pub(crate) fn try_reconcile_waiting_on(
+        &self,
+        limit: usize,
+        excluded_projects: impl FnOnce() -> Option<Vec<String>>,
+    ) -> Result<Option<WaitingOnPage>, StoreError> {
+        let attempted = self.writer.try_transaction(|tx| {
+            let Some(excluded) = excluded_projects() else {
+                return Ok(None);
+            };
+            let excluded = serde_json::to_string(&excluded).expect("project keys serialize");
+            let before = tx.total_changes();
+            let page = reconciliation::page(tx, limit.clamp(1, 100), &excluded)?;
+            Ok(Some((page, tx.total_changes() != before)))
+        })?;
+        Ok(attempted.flatten().map(|(page, changed)| {
+            if changed {
+                self.waiting_on_wakeup.notify_one();
+            }
+            page
+        }))
+    }
+
     /// Browser invalidations are separate from the durable transition outbox
     /// W2 will consume. The service calls this only after committing a page.
     pub fn take_waiting_on_changes(
         &self,
         limit: usize,
     ) -> Result<Vec<(String, String)>, StoreError> {
-        self.in_transaction(|tx| {
-            let mut statement = tx.prepare(
-                "SELECT t.project_key, t.id FROM tracker_dependency_changes c
-                 JOIN tracker_tasks t ON t.id = c.task_id ORDER BY t.id LIMIT ?1",
-            )?;
-            let changes: Vec<(String, String)> = statement
-                .query_map([limit.clamp(1, 100) as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<Result<_, _>>()?;
-            for (_, id) in &changes {
-                tx.execute(
-                    "DELETE FROM tracker_dependency_changes WHERE task_id = ?1",
-                    [id],
-                )?;
-            }
-            Ok(changes)
-        })
+        self.in_transaction(|tx| take_waiting_on_changes(tx, limit))
+    }
+
+    pub(crate) fn try_take_waiting_on_changes(
+        &self,
+        limit: usize,
+    ) -> Result<Option<Vec<(String, String)>>, StoreError> {
+        self.writer
+            .try_transaction(|tx| take_waiting_on_changes(tx, limit))
     }
 
     #[cfg(test)]
@@ -241,6 +258,37 @@ impl Store {
             .ok_or(StoreError::TaskStallReadBusy)?;
         reader.read(|tx| release_standing(tx.connection(), project, task_id, release))?
     }
+}
+
+impl ReadTransaction<'_> {
+    pub(crate) fn waiting_on_work(&self) -> Result<(bool, bool), StoreError> {
+        Ok(self.connection().query_row(
+            "SELECT EXISTS(SELECT 1 FROM tracker_dependency_reconcile),
+                    EXISTS(SELECT 1 FROM tracker_dependency_changes)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?)
+    }
+}
+
+fn take_waiting_on_changes(
+    tx: &Transaction<'_>,
+    limit: usize,
+) -> Result<Vec<(String, String)>, StoreError> {
+    let mut statement = tx.prepare(
+        "SELECT t.project_key, t.id FROM tracker_dependency_changes c
+         JOIN tracker_tasks t ON t.id = c.task_id ORDER BY t.id LIMIT ?1",
+    )?;
+    let changes: Vec<(String, String)> = statement
+        .query_map([limit.clamp(1, 100) as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    for (_, id) in &changes {
+        tx.execute(
+            "DELETE FROM tracker_dependency_changes WHERE task_id = ?1",
+            [id],
+        )?;
+    }
+    Ok(changes)
 }
 
 /// Where `release` stands. A release on a task that is closed or Done tells

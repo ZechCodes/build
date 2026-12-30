@@ -100,24 +100,27 @@ impl WatchedTasks {
         self.sources.get_mut(&position).map(|row| &mut row.0)
     }
 
-    pub(super) fn edit(&mut self, task: &str, row: Option<Value>) {
+    pub(super) fn edit(&mut self, task: &str, row: Option<Arc<Value>>) {
         let Some(row) = row else {
             self.remove(task);
             return;
         };
         let position = self.position(task);
         if let Some(position) = position {
+            if self.sources.get(&position).is_some_and(|old| old.0 == row) {
+                return;
+            }
             if row["task_id"] != task {
                 self.positions = None;
             }
-            self.replace(position, Arc::new(row));
+            self.replace(position, row);
         } else {
             let position = self
                 .sources
                 .iter()
                 .next_back()
                 .map_or(0, |(last, _)| last + 1);
-            self.append(position, Arc::new(row));
+            self.append(position, row);
         }
     }
 

@@ -6,7 +6,7 @@ use crate::agent_message::{BuildTool, Framing, MessageKind, ToolLoading};
 use crate::models::{AgentProvider, ModelChoice, ModelOption};
 use crate::pty::HarnessSpec;
 
-use super::dynamic_catalog::{short_id, DynamicCatalog, DynamicHarness, DynamicModelId};
+use super::dynamic_catalog::{short_id, DynamicHarness, DynamicModelId};
 use super::{
     Harness, HarnessContext, HarnessError, LiveModelChange, LiveModelChoice, OpenedSession,
     SessionOpenRequest, SpawnOptions,
@@ -194,19 +194,6 @@ impl Harness for OpenCodeHarness {
     fn admit_device_default(&self) -> Result<(), String> {
         if !self.picker_enabled() {
             return Err("OpenCode is unavailable as a device default.".into());
-        }
-        Ok(())
-    }
-
-    fn validate_catalog_choice(
-        &self,
-        choice: &ModelChoice,
-        catalog: &DynamicCatalog,
-    ) -> Result<(), String> {
-        if let Some(model) = &choice.model {
-            catalog
-                .validate_selection(DynamicHarness::OpenCode, model, choice.effort.as_deref())
-                .map_err(|error| error.to_string())?;
         }
         Ok(())
     }

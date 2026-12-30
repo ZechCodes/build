@@ -1,6 +1,6 @@
 //! Checkpoint the WAL from a dedicated connection without app or writer guards.
 
-use super::StoreError;
+use super::{timing, StoreError};
 use rusqlite::{Connection, OpenFlags};
 use std::io;
 use std::path::PathBuf;
@@ -16,9 +16,22 @@ const WARNING_INTERVAL: Duration = Duration::from_secs(60);
 const WARN_PINNED_AFTER: Duration = Duration::from_secs(30);
 const WAL_FRAME_HEADER_BYTES: u64 = 24;
 
-const NOOP: &str = "PRAGMA main.wal_checkpoint(NOOP)";
-const PASSIVE: &str = "PRAGMA main.wal_checkpoint(PASSIVE)";
-const TRUNCATE: &str = "PRAGMA main.wal_checkpoint(TRUNCATE)";
+#[derive(Clone, Copy)]
+enum Mode {
+    Noop,
+    Passive,
+    Truncate,
+}
+
+impl Mode {
+    fn query(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Noop => ("PRAGMA main.wal_checkpoint(NOOP)", "wal_noop"),
+            Self::Passive => ("PRAGMA main.wal_checkpoint(PASSIVE)", "wal_passive"),
+            Self::Truncate => ("PRAGMA main.wal_checkpoint(TRUNCATE)", "wal_truncate"),
+        }
+    }
+}
 
 struct WalFrames {
     busy: bool,
@@ -27,14 +40,18 @@ struct WalFrames {
 }
 
 impl WalFrames {
-    fn checkpoint(connection: &Connection, sql: &str) -> rusqlite::Result<Self> {
-        connection.query_row(sql, [], |row| {
+    fn checkpoint(connection: &Connection, mode: Mode) -> rusqlite::Result<Self> {
+        let (sql, phase) = mode.query();
+        let started = Instant::now();
+        let result = connection.query_row(sql, [], |row| {
             Ok(Self {
                 busy: row.get::<_, i64>(0)? != 0,
                 logged: row.get(1)?,
                 backfilled: row.get(2)?,
             })
-        })
+        });
+        timing::Operation::named("wal_checkpoint").report(&[(phase, Some(started.elapsed()))]);
+        result
     }
 
     fn pending(&self) -> u64 {
@@ -118,7 +135,7 @@ impl Checkpointer {
             .connection
             .as_ref()
             .expect("opened checkpoint connection");
-        let frames = WalFrames::checkpoint(connection, NOOP)?;
+        let frames = WalFrames::checkpoint(connection, Mode::Noop)?;
         if frames.busy {
             return Ok(Checkpoint::Pending {
                 bytes,
@@ -135,7 +152,7 @@ impl Checkpointer {
             return Ok(Checkpoint::Current);
         }
         if pending_bytes > 0 {
-            let backfill = WalFrames::checkpoint(connection, PASSIVE)?;
+            let backfill = WalFrames::checkpoint(connection, Mode::Passive)?;
             if backfill.blocked() {
                 // Short snapshots can keep the newest frames pending while
                 // the backfill frontier advances between polls.
@@ -147,9 +164,9 @@ impl Checkpointer {
                 return Ok(Checkpoint::Pending { bytes, reason });
             }
         }
-        // Backfill first, so a reclaim rarely holds SQLite's write lock while
-        // copying pages. A zero busy timeout lets live readers keep their WAL.
-        if oversized && WalFrames::checkpoint(connection, TRUNCATE)?.blocked() {
+        // PASSIVE backfills without SQLite's write lock. TRUNCATE takes that
+        // lock, so it runs after backfill and gives up on contention.
+        if oversized && WalFrames::checkpoint(connection, Mode::Truncate)?.blocked() {
             return Ok(Checkpoint::Pending {
                 bytes,
                 reason: CheckpointPending::ResetBlocked,
@@ -275,6 +292,56 @@ mod tests {
     }
 
     #[test]
+    fn checkpoint_timing_names_the_sqlite_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let (store, mut checkpointer) = fixture(directory.path());
+        store
+            .writer_for_test()
+            .execute("INSERT INTO payload VALUES (zeroblob(262144))", [])
+            .unwrap();
+        let phases = crate::store::timing::capture_phases(|| {
+            assert!(matches!(
+                checkpointer.checkpoint_due(false).unwrap(),
+                Checkpoint::Current
+            ));
+        });
+        assert_eq!(phases, ["wal_noop", "wal_passive", "wal_truncate"]);
+    }
+
+    #[test]
+    fn passive_backfills_but_truncate_yields_to_an_active_sqlite_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let (store, mut checkpointer) = fixture(directory.path());
+        let mut writer = store.writer_for_test();
+        writer
+            .execute("INSERT INTO payload VALUES (zeroblob(262144))", [])
+            .unwrap();
+        let transaction = writer
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        transaction
+            .execute("INSERT INTO payload VALUES (zeroblob(1024))", [])
+            .unwrap();
+        checkpointer.open().unwrap();
+        let connection = checkpointer.connection.as_ref().unwrap();
+
+        let passive = WalFrames::checkpoint(connection, Mode::Passive).unwrap();
+        assert!(passive.backfilled > 0);
+        assert!(!passive.blocked());
+        assert!(
+            WalFrames::checkpoint(connection, Mode::Truncate)
+                .unwrap()
+                .busy
+        );
+
+        transaction.commit().unwrap();
+        assert!(!WalFrames::checkpoint(connection, Mode::Truncate)
+            .unwrap()
+            .blocked());
+        assert_eq!(std::fs::metadata(&checkpointer.wal).unwrap().len(), 0);
+    }
+
+    #[test]
     fn routine_backfill_runs_while_the_store_writer_is_held() {
         let directory = tempfile::tempdir().unwrap();
         let (store, _) = fixture(directory.path());
@@ -306,7 +373,12 @@ mod tests {
                 [5 * 1024 * 1024],
             )
             .unwrap();
-        assert!(WalFrames::checkpoint(&writer, NOOP).unwrap().pending() > 0);
+        assert!(
+            WalFrames::checkpoint(&writer, Mode::Noop)
+                .unwrap()
+                .pending()
+                > 0
+        );
 
         let worker = {
             let _runtime = runtime.enter();
@@ -314,7 +386,7 @@ mod tests {
         };
         let deadline = Instant::now() + Duration::from_secs(8);
         let frames = loop {
-            let frames = WalFrames::checkpoint(&writer, NOOP).unwrap();
+            let frames = WalFrames::checkpoint(&writer, Mode::Noop).unwrap();
             if frames.pending() == 0 || Instant::now() >= deadline {
                 break frames;
             }
@@ -367,7 +439,12 @@ mod tests {
                     ..
                 })
             ));
-            assert_eq!(WalFrames::checkpoint(&writer, NOOP).unwrap().pending(), 0);
+            assert_eq!(
+                WalFrames::checkpoint(&writer, Mode::Noop)
+                    .unwrap()
+                    .pending(),
+                0
+            );
             assert!(
                 std::fs::metadata(&checkpointer.wal).unwrap().len() >= checkpointer.truncate_bytes
             );

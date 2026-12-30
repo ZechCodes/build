@@ -944,6 +944,13 @@ Device as a shared ancestor, so an exclusive Device waiter holds later scoped
 requests behind it even while the app mutex is free. A try refuses behind a
 conflicting waiter. Only bookkeeping holds the table mutex.
 
+The dependency worker checks for pending work on a reader. It tries the
+writer slot and starts SQLite before briefly trying shared Device and AppState
+to capture archived and deletion-pending projects. An independent lifecycle
+fence protects that capture through commit. Archive and deletion try the same
+fence and return a retryable response while reconciliation owns it. Other
+requests can keep using the app state and scope table during the transaction.
+
 RPC and coding MCP dispatch consult the agent, tracker and workspace
 `scoped.rs` hooks. A plain run post or a coding message can claim the
 records, conversations and agents in `ReadContext::delivery_owners`.
@@ -2672,8 +2679,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
-  Starting with #2065, a qualified Linux dev bridge advertises
-  `models.dynamicCatalog` for OpenCode.
+  A qualified Linux dev bridge advertises `models.dynamicCatalog` when
+  OpenCode (#2065) or Pi RPC (#2141, #2070) is explicitly enabled.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
   HTTPS Openings and greeted peers (#2042). The optional
   `voice_services_list` HTTP operation reads the local registry. Clients
@@ -7258,12 +7265,13 @@ Opening before requesting the extension. Pass `{"include_dynamic":true}` to
 `models.list`. On HTTPS, send
 `Accept: application/json; build-model-catalog=dynamic` on
 `GET /v1/models`. This exact header value requests the same extension.
-The reply is ordinary JSON. With opt-in the reply includes
-`dynamic_harnesses`, which is empty until a producer publishes an offer.
-With omission or `false`, the legacy catalog has the same fields as before.
+The reply is ordinary JSON. An opted-in reply includes the legacy
+`dynamic_harnesses` array, which is empty on devices publishing only
+completeness-aware offers. With omission or `false`, the legacy catalog
+has the same fields as before.
 The HTTPS resource path, operation ID and JSON body rules stay the same.
 
-The OpenCode picker (#2098, #2065) returns
+The OpenCode and Pi RPC pickers return
 `dynamic_harnesses_with_completeness` over that same opt-in. This field uses
 the same offer shape with an explicit `complete` boolean. A harness appears
 in only one of the two arrays. Older clients can keep reading
@@ -7361,6 +7369,14 @@ complete, ready, fresh list confirms a missing model. Optional
 Matched models still offer their own effort levels. Known sign-out,
 unavailability and catalog overflow have their own messages. The app displays
 `pi_rpc` as Pi and `pi` as Pi TUI.
+
+| Client and bridge combination | Catalog and saved selections |
+| --- | --- |
+| Client opts in and the current bridge offers one or both harnesses | The bridge advertises `models.dynamicCatalog`. An opted-in read returns the eligible offers. |
+| Legacy client reads from a current bridge | Omitted or false opt-in keeps the legacy catalog shape and static Pi TUI entry. |
+| Current client connects to an older bridge without `models.dynamicCatalog` | The app requests the legacy catalog and withdraws cached dynamic choices. Saved model and harness IDs remain available to display. |
+| Current bridge withdraws just one harness | After refresh the other eligible harness stays offered. A saved selection on the disabled harness keeps its identity and cannot start until enabled. |
+| Production bridge | The installed Pi RPC opt-in is unavailable. Existing Pi TUI agents retain `pi` and their terminal. |
 
 #### OpenCode on the dev bridge (#2065)
 
@@ -7510,7 +7526,7 @@ The native list can omit models, so an absent ID stays unresolved. Live
 selection checks the model's levels at an idle boundary and confirms the
 native result. The RPC setters keep global defaults intact.
 
-#### Private Pi RPC sessions (#2067)
+#### Pi RPC sessions on the dev bridge (#2067, #2141, #2070)
 
 Build registers `pi_rpc` as Pi alongside `pi` as Pi TUI. On Linux dev,
 `buildctl` reads the absolute `binary` path in `pi.toml` under the dev state
@@ -7525,9 +7541,11 @@ The Linux test bridge can offer Pi RPC. The local fixture opts in with the `test
 feature, `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute
 `BUILD_TEST_PI` executable and a temporary home containing the bridge state.
 It uses the Dev channel configuration with isolated state and services. The
-production channel offers neither Pi RPC route. Only the isolated Pi
-session's scoped MCP server adds `pi_rpc` to the two
-agent creation schemas. A child created through those tools is a Build
+production channel offers neither Pi RPC route. In testing mode, the
+special `pi_rpc` choice in agent creation schemas is confined to the
+isolated Pi session's scoped MCP server. On the installed Linux dev route,
+authenticated Coding and Project sessions discover Pi RPC when the device
+opts in. A child created through those tools is a Build
 roster agent with a `created_by` link. Pi's supported RPC stream describes
 the current session and its tool calls, so it supplies no native child rows.
 
@@ -7581,6 +7599,11 @@ it needs, then checks coverage before removing a turn. It issues the ticket
 under that same guard. The ticket covers the handoff to the provider, which
 runs after the guard and reservation are released. Unresolved targets and
 shared maintenance work retain exclusive Device.
+
+The local MCP socket wakes a background delivery drain after a tool result is
+ready. A bounded queue coalesces these wakes and retains update admission for
+accepted work. An unrelated recipient waiting for its scope can continue to wait
+while the socket returns the tool result.
 
 A workspace created with a missing or whitespace-only name gets a placeholder
 label using the first eight characters of its id and retains a defaulted
@@ -7988,19 +8011,29 @@ requires an affirmative response for the adapter's surface. Old peers, refused
 or malformed replies, and an unavailable socket select the legacy inventory.
 Router sessions have no task-secret capability.
 
-The workspace and project agent creation tools negotiate OpenCode support
-through the same authenticated discovery path. A device with the OpenCode
-picker enabled advertises the harness while its catalog is loading. The
-creation schemas take an exact model ID and a string effort on that device,
-so clients can use variants published by a later `list_harnesses` read. Devices
-without the capability keep the legacy schemas.
+The workspace and project agent creation tools negotiate OpenCode and Pi RPC
+independently through `agents.create.opencode` and `agents.create.pi_rpc` on
+the same authenticated discovery path. An opted-in installed Linux dev bridge
+advertises each eligible harness while its catalog
+is loading. When either is offered, both creation schemas accept string
+effort values. Use `list_harnesses` to get the exact provider/model IDs and
+their OpenCode variants or Pi thinking levels.
+
+| Installed Linux dev opt-ins | Dynamic choices in each creation schema | Effort field |
+| --- | --- | --- |
+| Neither | None | Legacy enumerated values |
+| `opencode.toml` only | OpenCode (`opencode`) | String |
+| `pi.toml` only | Pi (`pi_rpc`) | String |
+| Both | OpenCode and Pi | String |
 
 Before either tool creates a conversation or changes a roster, the daemon
-resolves the requested role or default, checks device admission and validates
-explicit OpenCode choices against the published catalog. Listed available
-models in a partial catalog are usable. An absent model stays unconfirmed
-until a complete catalog can settle it. The saved worker uses the admitted
-choice, and a newly created coordinator uses its own project setting.
+resolves the requested role or default, checks current device admission and
+validates explicit dynamic choices against the current catalog. Cached
+schemas cannot authorize a disabled harness or an effort for the wrong
+model or harness. Listed available models in a partial catalog are usable.
+An absent model stays unconfirmed until a complete catalog can settle it.
+The saved worker uses the admitted choice, and a newly created coordinator
+uses its own project setting. Pi TUI retains the static `pi` entry.
 
 A protected action requires fresh discovery before the adapter sends it. The
 receiving daemon checks the current session and its allowed surface under the

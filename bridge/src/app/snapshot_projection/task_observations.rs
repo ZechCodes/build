@@ -345,6 +345,15 @@ impl AppState {
         task: &str,
         row: Option<Value>,
     ) {
+        self.install_snapshot_watched_task_row(project, task, row.map(Arc::new));
+    }
+
+    pub(in crate::app) fn install_snapshot_watched_task_row(
+        &self,
+        project: &str,
+        task: &str,
+        row: Option<Arc<Value>>,
+    ) {
         let Some(project) = self.projects.get(project) else {
             return;
         };

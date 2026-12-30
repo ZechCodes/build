@@ -83,6 +83,7 @@ mod entities;
 pub(crate) use entities::RunNotice;
 mod legacy;
 mod maintenance;
+mod timing;
 mod wal_checkpoint;
 pub use maintenance::{StorageMaintenanceHandle, StorageMaintenanceProgress};
 mod migrations;
@@ -731,19 +732,21 @@ impl Store {
     /// poison as fatal would turn one panic into a permanent one: every later
     /// store call would panic too, and the daemon would sit there up and
     /// connected while it could neither read nor write state.
-    fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
+    #[track_caller]
+    fn connection(&self) -> writer::WriterConnection<'_> {
         self.writer.connection()
     }
     /// Fixture access to the actual writer mutex; production readers cannot
     /// obtain this guard.
     #[cfg(any(test, feature = "testing"))]
     pub fn writer_for_test(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.connection()
+        self.writer.lock_connection()
     }
 
     /// Only task/graph/delivery writes can make reconciliation work available.
     /// Empty polling transactions must not consume their own wakeup while a
     /// provisioning job is running outside the app lock.
+    #[track_caller]
     fn in_waiting_on_transaction<T>(
         &self,
         work: impl FnOnce(&rusqlite::Transaction) -> Result<T, StoreError>,
@@ -751,6 +754,7 @@ impl Store {
         self.in_waiting_on_transaction_with_durability(false, work)
     }
 
+    #[track_caller]
     fn in_waiting_on_transaction_with_durability<T>(
         &self,
         full: bool,
@@ -785,6 +789,7 @@ impl Store {
     /// record and the conversation rows that belong to it land together or not
     /// at all, which is the guarantee the old tmp-file-and-rename bought one
     /// file at a time.
+    #[track_caller]
     fn in_transaction<T>(
         &self,
         work: impl FnOnce(&rusqlite::Transaction) -> Result<T, StoreError>,

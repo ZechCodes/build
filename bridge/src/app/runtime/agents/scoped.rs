@@ -1,7 +1,15 @@
 //! Admission for operations that stay inside a roster and its conversation.
+use crate::api::v1::{
+    self,
+    thread::{refine, AgentChoice, AgentChooseParams},
+    V1Reply,
+};
+use crate::api::ApiError;
 use crate::app::mcp::McpConversationGeneration;
 use crate::app::read_context::{IssuedCodingAddress, ReadContext};
 use crate::app::scopes::{OwnerChain, ScopeKey, ScopeLevel, ScopeSet};
+use crate::app::session_summaries::{now_ms, UserActivityWrite};
+use crate::app::transactions::AgentWrite;
 use crate::app::{AppMutex, AppState};
 use crate::timing::{FrameTimer, LockedFor};
 use serde_json::{json, Value};
@@ -13,6 +21,7 @@ pub(in crate::app) mod spawn;
 
 const PUMP: &str = "internal.agent_record";
 const RESET: &str = "conversation.reset";
+const CHOOSE: &str = "agent.choose";
 pub(in crate::app) const SEEN: &str = "entity.seen";
 
 fn reset_owners(context: &ReadContext, params: &Value) -> Option<Vec<OwnerChain>> {
@@ -42,6 +51,11 @@ pub(in crate::app) fn scope(
             if params.get("attachments").is_some() || params.get("secret_ids").is_some() {
                 return None;
             }
+            let owner = params.get("entity_id")?.as_str()?;
+            let agent = params.get("agent_id").and_then(Value::as_str);
+            agent_set(&context.delivery_owners(owner, agent)?)
+        }
+        CHOOSE => {
             let owner = params.get("entity_id")?.as_str()?;
             let agent = params.get("agent_id").and_then(Value::as_str);
             agent_set(&context.delivery_owners(owner, agent)?)
@@ -171,8 +185,42 @@ pub(in crate::app) fn route(method: &str) -> Option<crate::app::rpc::ReservedRou
     match method {
         crate::operation::THREAD_POST_METHOD => Some(post),
         RESET => Some(reset),
+        CHOOSE => Some(choose),
         _ => None,
     }
+}
+
+/// Keep the accepted roster and conversation stable through the choice save.
+/// A cold or unresolved owner still uses the ordinary typed dispatch.
+fn choose<'a>(
+    state: &'a AppMutex,
+    timer: &'a FrameTimer,
+    mut app: LockedFor<'a, AppState>,
+    method: &str,
+    params: &Value,
+    context: &crate::execution::CallContext,
+) -> (Result<Value, ApiError>, Option<crate::app::DeferredJob>) {
+    if spawn::device(&app) || app.store.is_none() {
+        return app.dispatch_deferring_with_context(method, params, Some(context));
+    }
+    let params = match v1::normalize_as::<AgentChooseParams>(params) {
+        Ok(params) => params,
+        Err(error) => return (Err(error), None),
+    };
+    let mut writer = AgentWrite::reserved(state, timer, app);
+    let result = v1::answer::<AgentChoice>(writer.agent_choose(&params))
+        .map_err(refine)
+        .and_then(V1Reply::into_reply)
+        .map(|reply| reply.into_parts().0);
+    let activity = if result.is_ok() {
+        let updated = writer.observe_user_activity(now_ms());
+        UserActivityWrite::capture(writer.store.as_ref(), updated)
+    } else {
+        None
+    };
+    drop(writer);
+    UserActivityWrite::persist(activity);
+    (result, None)
 }
 
 /// A reset admitted on its roster keeps that grant only while every plan in

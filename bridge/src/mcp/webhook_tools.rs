@@ -85,11 +85,11 @@ fn parse_create(params: Option<&Value>) -> Result<BridgeAction, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mcp::{DoneServer, McpSurface};
+    use crate::mcp::{CreationHarnesses, DoneServer, McpSurface};
 
     fn names(server: &DoneServer, webhooks: bool) -> Vec<String> {
         server
-            .tools_offering(false, webhooks, false)
+            .tools_offering(false, webhooks, CreationHarnesses::default())
             .as_array()
             .unwrap()
             .iter()

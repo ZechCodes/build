@@ -445,15 +445,58 @@ fn waiting_reads_bound_reverse_preview_and_share_summaries() {
 
 #[test]
 fn waiting_on_reconciliation_keeps_both_sql_batches_outside_the_app_hold() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::cell::RefCell;
+
+    thread_local! {
+        static WRITER_SQL: RefCell<Vec<(String, bool)>> = const { RefCell::new(Vec::new()) };
+    }
+    fn trace(event: TraceEvent<'_>) {
+        if let TraceEvent::Stmt(_, sql) = event {
+            let held = crate::app::scopes::state_guard_held();
+            WRITER_SQL.with_borrow_mut(|statements| statements.push((sql.to_owned(), held)));
+        }
+    }
+
     let root = tempfile::tempdir().unwrap();
-    let (_repo, app, _) = tracked(root.path());
+    let (_repo, mut app, project) = tracked(root.path());
+    let dependent = id(&filed(&mut app, &project, "dependent"));
+    let blocker = id(&filed(&mut app, &project, "prerequisite"));
+    edges(&app, &project, &dependent, &[blocker]);
+    let store = app.tracker_store().unwrap().clone();
+    let queued_work = || {
+        store
+            .read_task_projection(|read| read.waiting_on_work().map_err(|err| err.to_string()))
+            .unwrap()
+    };
+    assert_eq!(queued_work(), (true, true));
     let state = app.shared();
-    let samples = state.lock().unwrap().frame_clock.capture_phases();
-    AppState::pump_waiting_on_changes_for_test(&state).unwrap();
-    let snapshot = samples.snapshot();
-    let reconciliation = &snapshot["tasks.waiting_on.reconcile"];
-    assert_eq!(reconciliation["entered.lock"]["count"], 1, "{snapshot}");
-    assert!(reconciliation.get("entered.sql.write").is_none());
+    let holds = state.capture_app_holds("tasks.waiting_on.capture");
+    // Trace actual writer statements. The reconciliation transaction starts
+    // before the raw app guard is acquired, so an entry sample alone misses
+    // SQL later in that transaction.
+    store
+        .writer_for_test()
+        .trace_v2(TraceEventCodes::SQLITE_TRACE_STMT, Some(trace));
+    let pumped = AppState::pump_waiting_on_changes_for_test(&state);
+    store
+        .writer_for_test()
+        .trace_v2(TraceEventCodes::empty(), None);
+    let statements = WRITER_SQL.take();
+    pumped.unwrap();
+
+    assert_eq!(holds.selected.summary().0, 1);
+    let under_app_lock: Vec<_> = statements.iter().filter(|(_, held)| *held).collect();
+    assert!(
+        under_app_lock.is_empty(),
+        "SQL held the app lock: {under_app_lock:?}"
+    );
+    assert_eq!(
+        statements.iter().filter(|(sql, _)| sql == "COMMIT").count(),
+        2,
+        "expected a commit for reconciliation and for consuming publication work"
+    );
+    assert_eq!(queued_work(), (false, false));
 }
 
 #[test]

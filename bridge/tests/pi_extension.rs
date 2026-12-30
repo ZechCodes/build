@@ -386,10 +386,11 @@ fn missing_runtime_environment_aborts_before_spawning_mcp() {
     }
 }
 
-const REAL_MCP_DISCOVERIES: [&str; 3] = [
+const REAL_MCP_DISCOVERIES: [&str; 4] = [
     "tasks.secretAttachments",
     "tasks.waitingOnReviewApproval",
     "agents.create.opencode",
+    "agents.create.pi_rpc",
 ];
 
 fn real_mcp_daemon_reply(index: usize, frame: &Value) -> Option<Value> {

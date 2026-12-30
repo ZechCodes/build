@@ -17,6 +17,7 @@ const UNAVAILABLE: &str = "Pi RPC is unavailable on this device.";
 
 pub(crate) struct PiRpcHarness {
     binary: Option<PathBuf>,
+    offer_mcp_creation: bool,
     #[cfg(target_os = "linux")]
     home: Option<PathBuf>,
 }
@@ -32,9 +33,19 @@ pub(crate) struct Launch {
 impl PiRpcHarness {
     pub(super) const DISABLED: Self = Self {
         binary: None,
+        offer_mcp_creation: false,
         #[cfg(target_os = "linux")]
         home: None,
     };
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn admission_fixture(home: &Path) -> Self {
+        Self {
+            binary: Some(home.join("unused-fixture-pi")),
+            offer_mcp_creation: true,
+            home: Some(home.into()),
+        }
+    }
 
     #[cfg(target_os = "linux")]
     pub(super) fn configured(context: &HarnessContext) -> Option<Self> {
@@ -52,6 +63,7 @@ impl PiRpcHarness {
         let binary = super::pi_rpc::qualify_native(&binary).ok()?;
         Some(Self {
             binary: Some(binary),
+            offer_mcp_creation: true,
             home: Some(home),
         })
     }
@@ -79,8 +91,13 @@ impl PiRpcHarness {
         let binary = super::pi_rpc::native_executable(&binary).ok()?;
         Some(Self {
             binary: Some(binary),
+            offer_mcp_creation: false,
             home: Some(home),
         })
+    }
+
+    pub(super) fn mcp_creation_enabled(&self) -> bool {
+        self.offer_mcp_creation
     }
 
     #[cfg(target_os = "linux")]

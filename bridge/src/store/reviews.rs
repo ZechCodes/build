@@ -50,6 +50,31 @@ struct CompletionWrite<'a> {
 }
 
 impl ReadTransaction<'_> {
+    pub(crate) fn review_delivery_pending(
+        &self,
+        now_ms: i64,
+        excluded_projects: &[String],
+    ) -> Result<bool, StoreError> {
+        let excluded = serde_json::to_string(excluded_projects).expect("project keys serialize");
+        Ok(self.connection().query_row(
+            "WITH excluded AS (SELECT value FROM json_each(?1))
+             SELECT EXISTS (
+                 SELECT 1 FROM review_verdict_deliveries d
+                 LEFT JOIN tracker_tasks t ON t.id=d.task_id
+                 WHERE d.state='pending'
+                   AND (t.project_key IS NULL OR t.project_key NOT IN excluded)
+             ) OR EXISTS (
+                 SELECT 1 FROM review_revision_dispatches d
+                 LEFT JOIN tracker_tasks t ON t.id=d.task_id
+                 WHERE ((d.state='pending' AND d.retry_after_ms<=?2) OR
+                        (d.state='failed' AND d.failure_notice_posted=0 AND d.failure_comment_id IS NOT NULL))
+                   AND (t.project_key IS NULL OR t.project_key NOT IN excluded)
+             )",
+            rusqlite::params![excluded, now_ms],
+            |row| row.get(0),
+        )?)
+    }
+
     /// Legacy snapshot reviews and pull requests share this header.
     pub(super) fn review_workspace_version(
         &self,

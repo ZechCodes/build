@@ -92,7 +92,17 @@ impl Store {
         task_id: &str,
     ) -> Result<Vec<String>, StoreError> {
         let conn = self.connection();
-        let mut statement = conn.prepare_cached(&format!(
+        super::ReadTransaction::new(&conn).task_stall_ancestor_ids(project_key, task_id)
+    }
+}
+
+impl super::ReadTransaction<'_> {
+    pub(crate) fn task_stall_ancestor_ids(
+        &self,
+        project_key: &str,
+        task_id: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut statement = self.connection().prepare_cached(&format!(
             "{ANCESTORS}
             SELECT t.id FROM parents a JOIN tracker_tasks t ON t.id=a.id
             WHERE t.id<>?1 AND t.project_key=?3 AND EXISTS(

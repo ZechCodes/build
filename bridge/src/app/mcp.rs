@@ -20,8 +20,9 @@ use crate::mcp::control_timing;
 use crate::mcp::{BridgeAction, DoneReport, TASK_SECRET_MCP_UNAVAILABLE};
 use crate::store::now_rfc3339;
 use crate::timing::{FrameClock, FrameTimer, WaitTimer};
+use crate::update::AdmissionLease;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
@@ -96,6 +97,7 @@ pub(in crate::app) struct ControlPlane {
     clock: Arc<FrameClock>,
     turns: Arc<tokio::sync::Semaphore>,
     owners: ReadContextSlot,
+    delivery_wakes: OnceLock<tokio::sync::mpsc::Sender<Option<AdmissionLease>>>,
     #[cfg(unix)]
     comment_reads: crate::app::comment_reads::CommentReads,
     #[cfg(test)]
@@ -130,6 +132,7 @@ impl ControlPlane {
         Arc::new(ControlPlane {
             clock: Arc::clone(&app.frame_clock),
             owners: Arc::clone(&app.read_context),
+            delivery_wakes: OnceLock::new(),
             #[cfg(unix)]
             comment_reads: app.comment_reads.clone(),
             #[cfg(unix)]
@@ -157,11 +160,56 @@ impl ControlPlane {
             let timer = arrived.start(control_timing::READ);
             return Some(read_lane::answer(Arc::clone(&self.reads), frame, action, timer).await);
         }
+        self.start_delivery_worker(&state);
         let timer = arrived.start_internal(control_timing::writer(&frame));
         let turn = Turn::take(self, &timer).await;
         answer_off_the_workers(state, frame, timer, turn)
             .await
             .map(|response| (response, Default::default()))
+    }
+
+    #[cfg(unix)]
+    fn start_delivery_worker(&self, state: &Arc<AppMutex>) {
+        self.delivery_wakes.get_or_init(|| {
+            let (wakes, mut requests) = tokio::sync::mpsc::channel(1);
+            let state = Arc::downgrade(state);
+            let clock = Arc::clone(&self.clock);
+            tokio::spawn(async move {
+                while let Some(lease) = requests.recv().await {
+                    let Some(state) = state.upgrade() else {
+                        return;
+                    };
+                    let clock = Arc::clone(&clock);
+                    let drained = tokio::task::spawn_blocking(move || {
+                        let timer = clock.frame("mcp.delivery_drain");
+                        DeliveryRunner::drain_admitted(&state, &timer, lease);
+                    });
+                    if let Err(error) = drained.await {
+                        eprintln!("MCP delivery drain failed: {error}");
+                    }
+                }
+            });
+            wakes
+        });
+    }
+
+    fn wake_delivery(&self, state: &Arc<AppMutex>, timer: &FrameTimer) {
+        let Some(wakes) = self.delivery_wakes.get() else {
+            DeliveryRunner::drain(state, timer);
+            return;
+        };
+        let lease = match state.update_admission() {
+            Some(gate) => match gate.try_enter() {
+                Some(lease) => Some(lease),
+                None => return,
+            },
+            None => None,
+        };
+        // A pending wake already covers every committed turn and carries its
+        // own lease. Work queued during the running drain leaves one more wake.
+        if let Err(tokio::sync::mpsc::error::TrySendError::Closed(lease)) = wakes.try_send(lease) {
+            DeliveryRunner::drain_admitted(state, timer, lease);
+        }
     }
 
     /// The most writer/report frames admitted to the mutation lane at once.
@@ -485,7 +533,7 @@ pub(in crate::app) async fn handle_authenticated_mcp_frame(
         }
         None => Some(json!({ "ok": false, "error": "unauthorized MCP session" })),
     };
-    // Queued only once the frame holds nothing and has no stage or drain left.
+    // No foreground state section remains. Socket delivery drains independently.
     state.settle_deferred_device_lifecycle(timer);
     reply
 }
@@ -515,7 +563,7 @@ pub(in crate::app) async fn handle_router_mcp_frame(
         Some(deferred) => apply_off_the_socket(state, timer, turn, deferred).await,
         None => answered,
     };
-    DeliveryRunner::drain(state, timer);
+    turn.plane.wake_delivery(state, timer);
     Some(mcp_action_response(result))
 }
 
@@ -550,7 +598,7 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
             }
             app.done_for_agent(&generation.entity_id, &generation.agent_id, report);
         }
-        DeliveryRunner::drain(state, timer);
+        turn.plane.wake_delivery(state, timer);
         return None;
     }
     let action = match parse_action_request(frame) {
@@ -584,7 +632,7 @@ pub(in crate::app) async fn handle_coding_mcp_frame(
         Some(deferred) => apply_off_the_socket(state, timer, turn, deferred).await,
         None => answered,
     };
-    DeliveryRunner::drain(state, timer);
+    turn.plane.wake_delivery(state, timer);
     Some(mcp_action_response(result))
 }
 

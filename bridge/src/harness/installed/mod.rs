@@ -469,10 +469,17 @@ impl Readings {
     }
 
     #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn with_fixture_opencode(home: &std::path::Path) -> Arc<Self> {
+    pub(crate) fn with_creation_fixtures(
+        home: &std::path::Path,
+        opencode: bool,
+        pi_rpc: bool,
+    ) -> Arc<Self> {
         let mut readings = Self::inert();
-        Arc::get_mut(&mut readings).unwrap().opencode =
-            Some(super::opencode_harness::OpenCodeHarness::fixture(home));
+        let fixture = Arc::get_mut(&mut readings).unwrap();
+        fixture.opencode =
+            opencode.then(|| super::opencode_harness::OpenCodeHarness::fixture(home));
+        fixture.pi_rpc =
+            pi_rpc.then(|| super::pi_rpc_harness::PiRpcHarness::admission_fixture(home));
         readings
     }
 
@@ -482,6 +489,12 @@ impl Readings {
                 .opencode
                 .as_ref()
                 .is_some_and(|harness| harness.picker_enabled())
+    }
+
+    pub(crate) fn pi_rpc_mcp_creation_enabled(&self) -> bool {
+        self.pi_rpc
+            .as_ref()
+            .is_some_and(|harness| harness.mcp_creation_enabled())
     }
 
     pub(crate) fn session_harness(&self, provider: AgentProvider) -> &dyn Harness {

@@ -159,9 +159,14 @@ fn dev_setting(root: &Path, exe: &Path, native: &Path) {
     assert_hidden_in_production(root, exe, &repo);
     let bridge = Bridge::boot_native(root, exe.to_path_buf());
     wait_catalog(&bridge);
+    assert_dev_catalog(&bridge);
+    let settings = bridge.ok("settings.set", json!({
+        "default_harness":"pi_rpc", "project_agent":{"provider":"pi_rpc","model":MODEL,"effort":"low"}
+    }));
+    assert_eq!(settings["default_harness"], "pi_rpc");
     let project = bridge.ok(
         "project.create",
-        json!({"name":"Dev Pi setting","sources":[{"path":repo}]}),
+        json!({"name":"Dev Pi setting","sources":[{"path":&repo}]}),
     );
     let owner = bridge.ensure(project["project_id"].as_str().unwrap());
     let agent = add(
@@ -177,14 +182,55 @@ fn dev_setting(root: &Path, exe: &Path, native: &Path) {
     prompt_replied(&bridge, &owner, &agent, "op-dev-pi-fixture", FIRST);
     wait_idle(&bridge, &owner, &agent, MODEL, "low");
     assert_eq!(provider.count(FIRST), 1);
+    let pin = bridge.roster(&owner, true)["pinned_agent_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    prompt_replied(&bridge, &owner, &pin, "op-dev-pi-project", PROJECT);
+    wait_idle(&bridge, &owner, &pin, MODEL, "low");
+    assert_eq!(
+        provider
+            .first(PROJECT)
+            .pi_creation_tools
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [
+            "mcp__build__add_project_agent",
+            "mcp__build__add_workspace_agent"
+        ]
+    );
+    check_child_activity(&bridge, &provider, &owner, &pin);
     shutdown_bridge(bridge, root);
 
     std::env::remove_var("BRIDGE_PI_BIN");
     let bridge = Bridge::boot_native(root, exe.to_path_buf());
     assert_pi_hidden(&bridge);
     assert_eq!(digest(&bridge, &owner, &agent)["provider"], "pi_rpc");
+    let saved = bridge.ok("settings.get", json!({}));
+    assert_eq!(saved["default_harness"], "pi_rpc");
+    assert_eq!(saved["project_agent"]["model"], MODEL);
     assert_saved_tui_can_start(&bridge, &provider, &owner, &legacy);
     shutdown_bridge(bridge, root);
+}
+
+fn assert_dev_catalog(bridge: &Bridge) {
+    let greeting = bridge.ok("session.hello", json!({}));
+    assert!(greeting["capabilities"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("models.dynamicCatalog")));
+    let legacy = bridge.ok("models.list", json!({}));
+    assert_eq!(
+        legacy,
+        bridge.ok("models.list", json!({"include_dynamic":false}))
+    );
+    assert!(legacy.get("dynamic_harnesses").is_none());
+    assert!(legacy.get("dynamic_harnesses_with_completeness").is_none());
+    let static_ids = legacy["providers"].as_array().unwrap();
+    assert!(static_ids
+        .iter()
+        .any(|row| row["id"] == "pi" && row["label"] == "Pi TUI"));
+    assert!(static_ids.iter().all(|row| row["id"] != "pi_rpc"));
 }
 
 fn assert_fixture_rejects_external_home(root: &Path, exe: &Path, outside: &Path) {
@@ -212,10 +258,16 @@ fn assert_invalid_dev_executable_is_hidden(root: &Path, exe: &Path) {
 
 fn assert_pi_hidden(bridge: &Bridge) {
     let offers = bridge.ok("models.list", json!({"include_dynamic":true}));
-    assert!(
-        !offers.to_string().contains("pi_rpc"),
-        "Pi RPC leaked into the catalog"
-    );
+    for field in [
+        "providers",
+        "dynamic_harnesses",
+        "dynamic_harnesses_with_completeness",
+    ] {
+        let contains_pi = offers[field]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["id"] == "pi_rpc"));
+        assert!(!contains_pi, "Pi RPC leaked into {field}");
+    }
 }
 
 fn native_sessions(root: &Path, exe: &Path) {

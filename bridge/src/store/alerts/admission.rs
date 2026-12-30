@@ -1,6 +1,7 @@
 //! In-memory ownership for the archive and deletion guards. The alert's
 //! context carries the stable project key even after config removal.
 use super::{AlertRefusal, Store, StoreError};
+use crate::store::timing::{measure, TransactionTimings};
 use rusqlite::{Connection, Transaction};
 use std::collections::HashMap;
 use std::sync::RwLock;
@@ -48,9 +49,13 @@ impl AlertProjects {
         Ok(())
     }
 
-    pub(in crate::store) fn commit(&self, tx: Transaction<'_>) -> Result<(), StoreError> {
-        let mut changes = Vec::new();
-        {
+    pub(in crate::store) fn commit(
+        &self,
+        tx: Transaction<'_>,
+        timings: &mut TransactionTimings,
+    ) -> Result<(), StoreError> {
+        let changes = measure(&mut timings.statement_work, || {
+            let mut changes = Vec::new();
             let mut query = tx.prepare_cached(
                 "SELECT t.id, a.context FROM temp.alert_project_touches t
                  LEFT JOIN alerts a ON a.id=t.id",
@@ -60,17 +65,23 @@ impl AlertProjects {
                 let context: Option<String> = row.get(1)?;
                 changes.push((row.get::<_, String>(0)?, context.as_deref().map(owner)));
             }
-        }
+            drop(rows);
+            drop(query);
+            if !changes.is_empty() {
+                tx.prepare_cached("DELETE FROM temp.alert_project_touches")?
+                    .execute([])?;
+            }
+            Ok::<_, StoreError>(changes)
+        })?;
         if changes.is_empty() {
-            return Ok(tx.commit()?);
+            return Ok(measure(&mut timings.commit, || tx.commit())?);
         }
-        tx.prepare_cached("DELETE FROM temp.alert_project_touches")?
-            .execute([])?;
         // Readers never wait for SQLite. An admission concurrent with this
         // commit must refuse rather than use a stale owner. Rollback leaves
         // both the prior index and the empty touch set intact.
-        let mut projects = self.0.write().map_err(|_| unavailable())?;
-        tx.commit()?;
+        let mut projects =
+            measure(&mut timings.alert_index_wait, || self.0.write()).map_err(|_| unavailable())?;
+        measure(&mut timings.commit, || tx.commit())?;
         for (id, key) in changes {
             match key {
                 Some(key) => {

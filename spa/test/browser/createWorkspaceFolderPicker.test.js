@@ -181,7 +181,7 @@ it.each([
       await press(chooseFolder);
       await picker.locator(".browse-loading").waitFor({ timeout: 5000 });
       await dismiss();
-      await picker.waitFor({ state: "detached", timeout: 5000 });
+      await page.locator(".wizard-folder-browser").waitFor({ state: "detached", timeout: 5000 });
       expect(await chooseFolder.evaluate(element => element === document.activeElement)).toBe(true);
       expect(await page.locator("[data-folder-drafts] fieldset").first().textContent()).toContain("/projects/app");
     }

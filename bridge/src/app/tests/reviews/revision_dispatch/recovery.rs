@@ -3,6 +3,35 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[test]
+fn idle_review_delivery_poll_reads_beside_an_occupied_writer() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, app, _project) = tracked(home.path());
+    let store = app.tracker_store().unwrap().clone();
+    let clock = Arc::clone(&app.frame_clock);
+    let shared = app.shared();
+    let weak = Arc::downgrade(&shared);
+
+    let writer = store.writer_for_test();
+    let (complete, result) = std::sync::mpsc::channel();
+    let quick = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            complete
+                .send(crate::app::tracker::review_delivery_step(
+                    &weak, &store, &clock,
+                ))
+                .unwrap()
+        });
+        let quick = result.recv_timeout(Duration::from_secs(2));
+        drop(writer);
+        quick
+    });
+    quick
+        .expect("review poll held behind the writer")
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
 fn blocked_two_revision_handoffs_compare_from_last_accepted_message() {
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut app, project) = tracked(home.path());

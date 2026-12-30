@@ -155,24 +155,13 @@ pub(in crate::app) fn review_delivery_step(
 }
 
 fn review_outbox_is_pending(store: &Store, excluded: &[String]) -> Result<bool, String> {
-    if !store
-        .review_verdict_delivery_page(1, 0, excluded)
+    let Some(mut reader) = store.read_pool().try_acquire() else {
+        return Ok(false);
+    };
+    reader
+        .read(|read| read.review_delivery_pending(crate::agent::now_ms() as i64, excluded))
         .stored()?
-        .0
-        .is_empty()
-    {
-        return Ok(true);
-    }
-    let due = store
-        .pending_review_revision_dispatches_at(crate::agent::now_ms() as i64, excluded)
-        .stored()?;
-    if !due.is_empty() {
-        return Ok(true);
-    }
-    let failure_notices = store
-        .failed_review_revision_notices_excluding_projects(excluded)
-        .stored()?;
-    Ok(!failure_notices.is_empty())
+        .stored()
 }
 
 struct DeliverySweep<'a> {

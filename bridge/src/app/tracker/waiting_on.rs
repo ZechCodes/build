@@ -2,10 +2,7 @@
 //! tokio workers; each app-lock section processes at most one fan-out page.
 use super::{PreparedWatchedTask, StoredAnswer};
 use crate::app::read_context::ReadContext;
-use crate::app::runtime::agents::scoped::drain::discover;
-use crate::app::scopes::{
-    ActiveReservation, OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeSet,
-};
+use crate::app::scopes::{OwnerChain, Reservation, ScopeKey, ScopeLevel, ScopeSet};
 use crate::app::{off_the_workers, AppMutex, AppState};
 use crate::store::{ReadConnection, ReadTransaction, StoreError};
 use crate::timing::{FrameClock, LoggedAppLock};
@@ -192,27 +189,53 @@ fn reconcile_page(
     between_batches: impl FnOnce(),
 ) -> Option<Result<bool, String>> {
     let state = weak.upgrade()?;
-    let timer = clock.frame("tasks.waiting_on.reconcile");
+    let _timer = clock.frame("tasks.waiting_on.reconcile");
     Some((|| {
-        // Shared Device keeps archive and deletion out; project grants pass.
-        let app = discover(&state, &timer);
-        let store = app.tracker_store()?.clone();
-        let excluded = app.archived_project_keys();
-        // Keep archive and deletion stable through the page transaction.
-        let active = ActiveReservation::enter(Reservation::from(app));
-        let page = store
-            .reconcile_waiting_on_excluding_projects(PAGE_SIZE, &excluded)
+        let store = state.store().ok_or("tasks need a durable store")?;
+        let pool = store.read_pool();
+        let Some(mut reader) = pool.try_acquire() else {
+            return Ok(false);
+        };
+        let (reconcile, publish) = reader
+            .read(|read| read.waiting_on_work())
+            .stored()?
             .stored()?;
-        drop(active);
+        drop(reader);
+        let pending = if reconcile {
+            let mut lifecycle = None;
+            let page = store
+                .try_reconcile_waiting_on(PAGE_SIZE, || {
+                    let discovery = ScopeSet::builder()
+                        .shared(&OwnerChain::default(), ScopeLevel::Device)
+                        .build();
+                    let app = state
+                        .try_scoped("tasks.waiting_on.capture", discovery)
+                        .ok()?;
+                    lifecycle = Some(state.signals().try_dependency_reconciliation()?);
+                    Some(app.archived_project_keys())
+                })
+                .stored()?;
+            // Only archive and deletion were fenced through SQLite commit.
+            drop(lifecycle);
+            let Some(page) = page else { return Ok(false) };
+            page.pending
+        } else {
+            false
+        };
         between_batches();
+        if !reconcile && !publish {
+            return Ok(false);
+        }
 
         // Borrow a reader before consuming durable invalidations. Under read
         // pool pressure the next service tick can still publish the whole page.
-        let Some(mut reader) = store.read_pool().try_acquire() else {
+        let Some(mut reader) = pool.try_acquire() else {
             return Ok(false);
         };
-        let changes = store.take_waiting_on_changes(PAGE_SIZE).stored()?;
-        let pending = page.pending || changes.len() == PAGE_SIZE;
+        let Some(changes) = store.try_take_waiting_on_changes(PAGE_SIZE).stored()? else {
+            return Ok(false);
+        };
+        let pending = pending || changes.len() == PAGE_SIZE;
         if !changes.is_empty() {
             let targets = with_cleared_ancestors(&mut reader, changes);
             let timer = clock.frame("tasks.waiting_on.publish");

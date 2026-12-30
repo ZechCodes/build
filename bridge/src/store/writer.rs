@@ -186,6 +186,39 @@ impl StoreWriter {
         self.transaction_with_publications(|tx, _| work(tx))
     }
 
+    /// A poll can defer work when the sole connection is occupied. Once
+    /// admitted, it uses the same transaction and publication path as other writes.
+    #[track_caller]
+    pub(super) fn try_transaction<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
+    ) -> Result<Option<T>, StoreError> {
+        #[cfg(test)]
+        let _phase = crate::timing::phase_samples::phase("sql.write");
+        let mut timings = TransactionTimings::new();
+        let guard = match self.connection.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+        };
+        let mut connection = WriterConnection {
+            guard: Some(guard),
+            operation: Operation::current(),
+            waited: std::time::Duration::ZERO,
+            acquired: Instant::now(),
+        };
+        #[cfg(test)]
+        self.check_injected_write_failure()?;
+        self.transaction_with_connection(
+            &mut connection,
+            &mut timings,
+            |tx, _| work(tx),
+            |_, _| Ok(()),
+            |_| {},
+        )
+        .map(Some)
+    }
+
     #[track_caller]
     pub(super) fn transaction_with_publications<T>(
         &self,
@@ -241,52 +274,78 @@ impl StoreWriter {
         #[cfg(test)]
         let _phase = crate::timing::phase_samples::phase("sql.write");
         #[cfg(test)]
+        self.check_injected_write_failure()?;
+        let mut timings = TransactionTimings::new();
+        self.with_connection_durability(full, |connection| {
+            self.transaction_with_connection(
+                connection,
+                &mut timings,
+                work,
+                before_commit,
+                after_failure,
+            )
+        })
+    }
+
+    fn transaction_with_connection<T, E>(
+        &self,
+        connection: &mut Connection,
+        timings: &mut TransactionTimings,
+        work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, E>,
+        before_commit: impl FnOnce(&Transaction<'_>, &T) -> Result<(), E>,
+        after_failure: impl FnOnce(&Connection),
+    ) -> Result<T, E>
+    where
+        E: From<StoreError> + From<rusqlite::Error>,
+    {
+        let result = (|| {
+            let starting = Instant::now();
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate);
+            timings.begin = Some(starting.elapsed());
+            let transaction = transaction?;
+            let mut batch = super::sync::PublicationBatch::default();
+            let (result, alert_revision) = measure(&mut timings.statement_work, || {
+                let result = work(&transaction, &mut batch)?;
+                super::task_custody::settle_wait_ends(&transaction)?;
+                let alert_revision = super::alerts::settle(&transaction, self.alerts.rerouting())?;
+                {
+                    #[cfg(test)]
+                    let _phase = crate::timing::phase_samples::phase("sql.write.publication");
+                    super::sync::collect_tasks(&transaction, &mut batch)?;
+                    super::sync::collect_device(&transaction, &mut batch)?;
+                    batch.publish(&transaction, super::sync::now_ms())?;
+                }
+                before_commit(&transaction, &result)?;
+                Ok::<_, E>((result, alert_revision))
+            })?;
+            #[cfg(test)]
+            let _phase = crate::timing::phase_samples::phase("sql.write.commit");
+            self.alerts.projects.commit(transaction, timings)?;
+            self.alerts.committed(alert_revision);
+            if batch.touches_task() {
+                self.task_commits
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.custody_wakeup.notify_one();
+            }
+            Ok(result)
+        })();
+        if result.is_err() && connection.is_autocommit() {
+            after_failure(connection);
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn check_injected_write_failure(&self) -> Result<(), StoreError> {
         if self
             .fail_next_write
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
-            return Err(StoreError::Io(std::io::Error::other("injected store failure")).into());
+            return Err(StoreError::Io(std::io::Error::other(
+                "injected store failure",
+            )));
         }
-        let mut timings = TransactionTimings::new();
-        self.with_connection_durability(full, |connection| {
-            let result = (|| {
-                let starting = Instant::now();
-                let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate);
-                timings.begin = Some(starting.elapsed());
-                let transaction = transaction?;
-                let mut batch = super::sync::PublicationBatch::default();
-                let (result, alert_revision) = measure(&mut timings.statement_work, || {
-                    let result = work(&transaction, &mut batch)?;
-                    super::task_custody::settle_wait_ends(&transaction)?;
-                    let alert_revision =
-                        super::alerts::settle(&transaction, self.alerts.rerouting())?;
-                    {
-                        #[cfg(test)]
-                        let _phase = crate::timing::phase_samples::phase("sql.write.publication");
-                        super::sync::collect_tasks(&transaction, &mut batch)?;
-                        super::sync::collect_device(&transaction, &mut batch)?;
-                        batch.publish(&transaction, super::sync::now_ms())?;
-                    }
-                    before_commit(&transaction, &result)?;
-                    Ok::<_, E>((result, alert_revision))
-                })?;
-                #[cfg(test)]
-                let _phase = crate::timing::phase_samples::phase("sql.write.commit");
-                self.alerts.projects.commit(transaction, &mut timings)?;
-                self.alerts.committed(alert_revision);
-                if batch.touches_task() {
-                    self.task_commits
-                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    self.custody_wakeup.notify_one();
-                }
-                Ok(result)
-            })();
-            if result.is_err() && connection.is_autocommit() {
-                after_failure(connection);
-            }
-            result
-        })
+        Ok(())
     }
 
     #[track_caller]

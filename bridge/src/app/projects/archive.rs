@@ -8,6 +8,10 @@ use serde_json::{json, Value};
 impl AppState {
     pub(crate) fn project_archive(&mut self, id: &str) -> Result<Value, ApiError> {
         self.refuse_archived_project(id)?;
+        let signals = self.device_signals.clone();
+        let _reconciliation = signals.try_dependency_reconciliation().ok_or_else(|| {
+            ApiError::busy(crate::app::device_signals::DEPENDENCY_RECONCILIATION_BUSY)
+        })?;
         let project = self.project_for(id).map_err(ApiError::classify)?;
         let key = project.project_key.clone();
         let name = project.name.clone();

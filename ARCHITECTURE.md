@@ -2168,7 +2168,7 @@ row in its `PAGES` table. When the user goes elsewhere before the answer is give
 refused. `screenQuestions.js` lists the open asks drawn there as
 `questions_on_screen`: at most five, newest first. Only what the user can see
 counts: the card the alert panel shows while it is unfolded, a message or comment
-in view, a row under Needs you, and a sub-task's question in its parent's strip.
+in view, or a row under Needs you. A bubble alone never counts.
 The panel's other cards and a folded panel are only part of
 `requests_waiting_on_user`. Whatever draws an alert's words marks the element
 that holds only them, not the row or card around it, with the alert's ID.
@@ -10123,9 +10123,9 @@ Words written beside a staged secret are never sent without it.
 - **Sub-tasks on the task page and the Later section** (#1228, #1433). The
   task page holds one Sub-tasks strip (`taskSubtasksPage.js`, markup in
   `taskSubtaskSectionRender.js`). Its first line shows progress and Show all.
-  Up to three asks follow, with the count of remaining asks on the first
-  line. A task without children has no strip. More task actions offers
-  Sub-tasks so a reader can add the first child.
+  On devices without alerts, up to three asks follow, with the count of
+  remaining asks on the first line. A task without children has no strip.
+  More task actions offers Sub-tasks so a reader can add the first child.
   Both controls open the same `taskSubtaskSheet.js` dialog using `modal.js`.
   It uses a full-width bottom sheet up to 640px and a centered dialog capped
   at 880px above that. The list scrolls inside the dialog. Open is the initial
@@ -10212,16 +10212,21 @@ Words written beside a staged secret are never sent without it.
   requested value when newer task fields already landed. If a later press is
   pending, the earlier success only updates its rollback baseline. A refusal
   restores the baseline on replicas still stamped with the refused owner.
-- **Sub-task asks** (#1229). Where the device keeps
-  [alerts](#alerts-and-levels-in-the-app), the strip lists the sub-tasks' alerts instead
-  (`taskSubtaskAlerts.js`), one row each. A sub-task's inbox row reads "#parent › #child"
+- **Sub-task asks** (#1229, #829). On devices with
+  [alerts](#alerts-and-levels-in-the-app), the parent's panel shows the
+  questions and updates. The Sub-tasks strip keeps the bubble without
+  repeating the text. Show all keeps the child rows and their alert details
+  (`taskSubtaskAlerts.js`). In task chat the expanded Sub-tasks list shows
+  each child's bubble, including alerts below that child. The collapsed
+  control shows only the number of children.
+  A sub-task's inbox row reads "#parent › #child"
   (`inbox.js` `taskRowName`). Watched rows (`watchedTaskRows.js`) resolve the
   parent from the cache only (`trackerAttentionModel.js` `askParentOf`): the
   cached detail's `parent` digest when it matches `links.parent_task_id`, else
   the parent's row in the same cached list; neither cached, no prefix. Feed
-  `tracker_task` rows use the bridge's own `parent` digest. A parent's task
-  or review page shows asking children in the Sub-tasks strip. Review task
-  pages show ask links and offer an ask-only sheet when more than three
+  `tracker_task` rows use the bridge's own `parent` digest. Without alerts,
+  a parent's task or review page shows asking children in the Sub-tasks strip.
+  Review task pages show ask links and offer an ask-only sheet when more than three
   children are asking. `taskSubtaskAsks.js` reads the scoped
   `{parent_task_id, attention_rule: "asked"}` list while the cached capability
   and parent's `subtasks.asks_open` count call for it. The strip shows the
@@ -12068,6 +12073,16 @@ greeting, trying a failed read again with the next read of the alerts.
   name includes the snoozed count even in a mixed panel. The quiet text action
   beside Clear opens the same presets as a row. Unsnooze acts on the source
   when only the row is snoozed. Overlapping snoozes have separate actions.
+- **Sub-task alerts** (#829). Task chats and pages include the same
+  user-held alert in every ancestor's panel. `alertModel.js` uses
+  `place.task_ids`, which starts at the source and lists its parents.
+  If the alert counts on an agent instead, the bridge omits this chain.
+  `alertStanding.js` supplies parent links from cached task lists and
+  source details as far as they are known. Neither mute nor snooze removes
+  a card. Bubbles still follow the alert's own place. The card's task
+  number opens the source comment in the same surface, even several levels
+  down. An answer, dismissal or snooze acts on the original alert ID.
+  Only the source task's timeline gains the answer.
 - **New alerts during a visit.** A folded panel expands to show a new active
   ask or update without moving focus. An expanded panel keeps its selection.
   A visit starts as soon as the cached alert record is available, even

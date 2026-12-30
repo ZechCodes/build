@@ -20,7 +20,7 @@ import { wirePreviewDownload } from "./attachmentDownload.js";
 import { wirePreviewFilename } from "./previewFilename.js";
 import { createMediaBody } from "./mediaBlob.js";
 import { formatAttachmentSize } from "./composer.js";
-import { mediaCardElement } from "./mediaCover.js";
+import { focusMediaCard, mediaCardElement } from "./mediaCover.js";
 import { LOADING, mediaFailure, NOT_LOADED, WAITING } from "./mediaPlaceholder.js";
 import { matchesConversationContent } from "./conversationContentScope.js";
 import { attachmentView } from "./attachmentViews.js";
@@ -117,9 +117,9 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   };
   const modal = openModal({
     dialogHtml: lightboxHtml(items.length, { downloadable, removable: Boolean(onRemove) }),
+    onClosing: clearStage,
     onClose: () => {
       conversationLightboxes.delete(modal);
-      clearStage();
       filename.dispose();
       unwireKeys();
       leaveHistory();
@@ -150,6 +150,13 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   const awaited = (turn) => turn === showing && !modal.isClosing();
   const bodyOf = (src) => src.body || createMediaBody(src.pages, src.mime);
   const wholeOf = (item) => async () => bodyOf(await item.source());
+  const mount = (view, failed) => {
+    clearStage();
+    onStage = view;
+    stage.replaceChildren(view.element);
+    try { view.mounted?.(); }
+    catch { failed(); }
+  };
   const land = async (item, turn, src) => {
     if (!awaited(turn)) return;
     // One body for the view and its download: reading raw pages empties them.
@@ -168,20 +175,21 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
       .catch(() => null);
     if (!view?.element) return failed(view?.refusal);
     if (!awaited(turn)) return view.dispose();
-    clearStage();
-    onStage = view;
-    stage.replaceChildren(view.element);
     // Reading views already include the filename in their document header.
     if (!wanted.reading) filename.show(item.name || "attachment");
+    mount(view, failed);
   };
   const put = (item, state) => {
+    const carryFocus = stage.contains(doc.activeElement);
     clearStage();
     filename.hide(); // The placeholder card carries its own name.
-    stage.replaceChildren(stageCard(doc, item, state, () => {
+    const card = stageCard(doc, item, state, () => {
       show(current, { fresh: true });
       // The pressed button went with its card.
       dialog.querySelector(".thread-lightbox-close").focus();
-    }));
+    });
+    stage.replaceChildren(card);
+    if (carryFocus) focusMediaCard(card);
   };
   const refuse = (item, turn, state) => {
     if (!awaited(turn)) return;

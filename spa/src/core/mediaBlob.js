@@ -57,11 +57,23 @@ function watchRemoved(doc) {
   observers.set(doc, observer);
 }
 
-export function attachMediaSource(element, pagesOrBody, mime) {
+/** A preview can bind controls to the source for exactly the URL's lifetime,
+ *  including replacement and removal outside the preview's own disposer. */
+export function attachMediaSource(element, pagesOrBody, mime, bind) {
   releaseMediaSource(element);
   const held = createMediaUrl(pagesOrBody, mime);
-  attached.set(element, held.revoke);
-  element.setAttribute("src", held.url);
-  watchRemoved(element.ownerDocument);
+  let dispose;
+  attached.set(element, () => {
+    try { dispose?.(); }
+    finally { held.revoke(); }
+  });
+  try {
+    element.setAttribute("src", held.url);
+    watchRemoved(element.ownerDocument);
+    dispose = bind?.(element);
+  } catch (error) {
+    releaseMediaSource(element);
+    throw error;
+  }
   return held.url;
 }

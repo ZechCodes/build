@@ -2,6 +2,7 @@
 import { langForPath } from "./highlight.js";
 import { sourceRowsHtml } from "./pagedFileView.js";
 import { esc } from "./text.js";
+import { videoPlayerHtml } from "./videoPlayer.js";
 
 const exactModes = new Map([
   ["text/markdown", "markdown"], ["text/html", "html"], ["image/svg+xml", "svg"],
@@ -57,7 +58,7 @@ export function sourcePreviewHtml(path, text) {
 }
 
 export function mediaPreviewHtml(mode) {
-  const tag = mode === "audio" ? "audio" : "video";
-  const className = mode === "audio" ? "faudio" : "fvideo";
-  return `<${tag} class="fmedia ${className}" controls preload="metadata"></${tag}>`;
+  return mode === "audio"
+    ? '<audio class="fmedia faudio" controls preload="metadata"></audio>'
+    : videoPlayerHtml("fmedia fvideo");
 }

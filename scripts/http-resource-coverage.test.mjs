@@ -382,6 +382,10 @@ const metadataUses = {
   "core/theme.js": [
     ["build.theme","const THEME_KEY = [\"build.theme\"] ; export const","b0731e85abede6f4d672fc6c2cfb60a58b3581f4a5d5f0a562805caf4fae7f29"],
   ],
+  // #846 stores the Loop choice only in localStorage.
+  "core/videoPlayer.js": [
+    ["build.video.loop","const LOOP_KEY = [\"build.video.loop\"] ; const HIDE_AFTER_MS",["55c9e230","5dd48ddd","d3260987","064fd67a","9632e72b","783e8646","19cf6a02","7e006414"].join("")],
+  ],
   "core/workspaceDefaults.js": [
     ["build.workspaceDefaults","const WORKSPACE_DEFAULTS_KEY = [\"build.workspaceDefaults\"] ; const isObject","1b084ca93def9101b157b6ba04d29622dea1011f35e2b77c5f8bfcb7cd36dc6f"],
   ],
@@ -968,6 +972,8 @@ const sourceFingerprintParts = {
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
   "core/userPresence.js": ["b4a43148", "8352b41e", "f38b7e72", "b03317b3", "ca411d39", "6e7fb659", "b308effa", "511a43aa"],
+  // #846 uses a local preference and plays the preview's existing source.
+  "core/videoPlayer.js": ["9e787fe6", "fefab901", "b0cd3d02", "037319d6", "70a7b730", "05a0898f", "1a476ee6", "31afaff1"],
   // #1941: a renewal that changes whether voice takes a starting map ends voice; the ticket resource is unchanged.
   "core/voiceAgent/browserAccess.js": ["31cb0a94", "57a07283", "298a6266", "f12493ab", "5d25b592", "d6f4ec7a", "95ab2f02", "c7498181"],
   // #1909: reads the WebRTC greeting's voice marker; no method.

@@ -15,6 +15,7 @@
 @import "./styles/window-controls.css";
 @import "./styles/backBadge.css";
 @import "./styles/mediaPlaceholder.css";
+@import "./styles/videoPlayer.css";
 @import "./styles/fileModeTray.css";
 @import "./styles/attachmentPreview.css";
 /* Last of the shell's sheets: the layout places what the others dress. */

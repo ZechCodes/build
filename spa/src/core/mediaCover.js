@@ -26,6 +26,12 @@ export function mediaCardElement(doc, state, { onRetry, ...card }) {
   return element;
 }
 
+/** Keep focus in the preview when a card replaces the focused control. */
+export function focusMediaCard(card) {
+  card.tabIndex = -1;
+  card.focus({ preventScroll: true });
+}
+
 const cardAfter = (element) => {
   const next = element.nextElementSibling;
   return next?.classList.contains("media-card") ? next : null;
@@ -41,14 +47,12 @@ const canHoldBrokenPicture = (element) => ["IMG", "VIDEO"].includes(element?.tag
  * once the loading card is back. `failure` is what an element that could not
  * show its source says, by default that its bytes are not a picture.
  */
-export function coverMedia(element, { loading = false, onRetry, failure = undecodableMedia(mediaKindOf(element)), ...card }) {
+export function coverMedia(element, { loading = false, onRetry, onFailure, failure = undecodableMedia(mediaKindOf(element)), ...card }) {
   if (!canHoldBrokenPicture(element)) return;
   const retry = () => {
     show(LOADING);
     // The pressed button went with its card, so the reader stands on the next.
-    const next = cardAfter(element);
-    next.tabIndex = -1;
-    next.focus({ preventScroll: true });
+    focusMediaCard(cardAfter(element));
     onRetry();
   };
   const show = (state) => paintKeepingPlaceAround(element, () => {
@@ -59,7 +63,9 @@ export function coverMedia(element, { loading = false, onRetry, failure = undeco
     if (cardAfter(element)) show(null);
   });
   element.addEventListener("error", () => {
-    if (element.isConnected && element.hasAttribute("src")) show(failure);
+    if (!element.isConnected || !element.hasAttribute("src")) return;
+    show(failure);
+    onFailure?.(cardAfter(element));
   });
   if (loading) show(LOADING);
 }

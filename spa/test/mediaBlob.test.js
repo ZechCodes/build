@@ -43,6 +43,15 @@ describe("cached media Blob URLs", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:second");
   });
 
+  it("releases the URL even if a preview cannot bind its controls", () => {
+    URL.createObjectURL = vi.fn(() => "blob:failed");
+    URL.revokeObjectURL = vi.fn();
+    const element = document.createElement("video");
+    const bind = () => { throw new Error("cannot bind"); };
+    expect(() => attachMediaSource(element, ["YQ=="], "video/webm", bind)).toThrow("cannot bind");
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:failed");
+  });
+
   it("reuses one incrementally assembled Blob and drops its source pages", async () => {
     const OriginalBlob = globalThis.Blob;
     const parts = [];
@@ -74,6 +83,21 @@ describe("cached media Blob URLs", () => {
     } finally {
       globalThis.Blob = OriginalBlob;
     }
+  });
+
+  it("stops video immediately when dismissal starts, before removing the dialog", async () => {
+    const modal = openAttachmentLightbox([{
+      kind: "video", name: "clip.webm", source: () => ({ mime: "video/webm", pages: ["YQ=="] }),
+    }]);
+    await vi.waitFor(() => expect(modal.body.querySelector("video")).toBeTruthy());
+    const video = modal.body.querySelector("video");
+    Object.defineProperty(video, "paused", { value: false });
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
+    const closed = modal.close();
+    expect(modal.body.isConnected).toBe(true);
+    expect(pause).toHaveBeenCalledOnce();
+    await closed;
+    expect(pause).toHaveBeenCalledOnce();
   });
 
   it("does not create a URL when a slow attachment finishes after close", async () => {

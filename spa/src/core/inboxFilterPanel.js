@@ -47,6 +47,7 @@ export function createInboxFilterPanel({ button, onChange, onReset }) {
   const kind = control("kind");
   const count = panel.element.querySelector("[data-inbox-filter-count]");
   const mountList = (name, label) => mountFilterMenu(control(name), {
+    frame: panel.element, boundary: button.closest("#inbox-rail"),
     name, label, multi: true, summary: "more", pressClass: "select-face snug", onChange: (chosen) => onChange(name, chosen),
   });
   const projectList = mountList("project", "Projects");

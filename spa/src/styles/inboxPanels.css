@@ -34,5 +34,7 @@
   .inbox-filter-row > [data-inbox-filter="project"] { grid-column:auto; }
 }
 @media (pointer:coarse) {
-  .inbox-filter-row { --select-height:44px; }
+  /* Keep a row of choices reachable even before the keyboard finishes panning. */
+  .inbox-filter-row { --select-height:clamp(28px, calc(var(--fmenu-space, 100vh) - 80px), 44px); }
+  .inbox-filter-row .fmenu-pop.fmenu-compact { padding:2px; gap:2px; }
 }

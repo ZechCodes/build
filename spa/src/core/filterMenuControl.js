@@ -31,6 +31,7 @@ import {
   searchLabel,
   toggleChoice,
 } from "./filterMenu.js";
+import { watchFilterMenuViewport } from "./filterMenuViewport.js";
 import { fieldTraits } from "./fieldTraits.js";
 import "../styles/filterMenu.css";
 
@@ -75,9 +76,10 @@ const rowHtml = (row, id, index) =>
  * this. `multi` decides whether a press adds to the selection or replaces it,
  * and `summary` how a selection of several is said (core/filterMenu.js).
  * `pressClass` dresses the press for the controls it stands among.
+ * `frame` moves with the press when space is short. `boundary` clips it.
  * `onChange` is handed the whole new selection, as a list, every time.
  */
-export function mountFilterMenu(host, { name, label, multi = false, summary = "first", pressClass = "", invent = null, onChange, cacheAddress = null }) {
+export function mountFilterMenu(host, { name, label, multi = false, summary = "first", pressClass = "", invent = null, onChange, cacheAddress = null, frame, boundary }) {
   mounted += 1;
   const id = `fmenu-${mounted}`;
   host.insertAdjacentHTML("beforeend", frameHtml(id, name, multi));
@@ -169,6 +171,23 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
     if (!multi) shut({ focusPress: true });
   }
 
+  let stopFitting;
+  function setOpen(next) {
+    if (open === next) return;
+    open = next;
+    pop.hidden = !open;
+    press.setAttribute("aria-expanded", String(open));
+    if (open) {
+      root.ownerDocument.addEventListener("pointerdown", onPointerDown, true);
+      frame?.addEventListener("click", closeOutside, true);
+      stopFitting = watchFilterMenuViewport(press, pop, frame || root, boundary);
+    } else {
+      root.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
+      frame?.removeEventListener("click", closeOutside, true);
+      stopFitting?.();
+    }
+  }
+
   function show() {
     if (open) return;
     if (record) {
@@ -176,14 +195,11 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
       void record.write({ open: true, query: "" });
       return;
     }
-    open = true;
-    pop.hidden = false;
-    press.setAttribute("aria-expanded", "true");
+    setOpen(true);
     search.value = "";
     active = -1;
     paintRows();
     search.focus();
-    root.ownerDocument.addEventListener("pointerdown", onPointerDown, true);
   }
 
   function shut({ focusPress = false } = {}) {
@@ -193,15 +209,19 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
       void record.write({ open: false, query: search.value });
       return;
     }
-    open = false;
-    pop.hidden = true;
-    press.setAttribute("aria-expanded", "false");
-    root.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
+    setOpen(false);
     if (focusPress) press.focus();
   }
 
-  const onPointerDown = (event) => {
+  const closeOutside = (event) => {
     if (!root.contains(event.target)) shut();
+  };
+
+  const onPointerDown = (event) => {
+    // Closing can lower the entire panel. Let a tap on another control in
+    // that panel land before moving it out from under the finger.
+    if (event.pointerType === "touch" && frame?.contains(event.target)) return;
+    closeOutside(event);
   };
 
   // ---- the keyboard --------------------------------------------------------
@@ -253,21 +273,14 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
   };
 
   if (cacheAddress) record = watchUiState(cacheAddress, (saved) => {
-    const nextOpen = Boolean(saved?.open);
-    open = nextOpen;
-    pop.hidden = !nextOpen;
-    press.setAttribute("aria-expanded", String(nextOpen));
+    setOpen(Boolean(saved?.open));
     committedQuery = typeof saved?.query === "string" ? saved.query : "";
     search.value = committedQuery;
     active = -1;
-    if (nextOpen) {
+    if (open) {
       paintRows();
-      root.ownerDocument.addEventListener("pointerdown", onPointerDown, true);
       if (focusSearch) search.focus();
-    } else {
-      root.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
-      if (restorePress) press.focus();
-    }
+    } else if (restorePress) press.focus();
     focusSearch = false;
     restorePress = false;
   }, { debounceMs: 180 });
@@ -286,10 +299,8 @@ export function mountFilterMenu(host, { name, label, multi = false, summary = "f
     isOpen: () => open,
     close: () => shut(),
     dispose: () => {
-      if (record) {
-        record.dispose();
-        root.ownerDocument.removeEventListener("pointerdown", onPointerDown, true);
-      } else shut();
+      record?.dispose();
+      setOpen(false);
     },
   };
 }

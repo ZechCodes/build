@@ -197,7 +197,7 @@ for (const name of ["device", "project"]) {
   it.each([
     { width: 390, height: 844, seen: 350, offset: 10 },
     { width: 844, height: 390, seen: 160, offset: 56 },
-    { width: 820, height: 1180, seen: 500, offset: 12 },
+    { width: 820, height: 1180, seen: 500, offset: 148 },
     { width: 1180, height: 820, seen: 390, offset: 15 },
   ])(`keeps the ${name} list tappable above the keyboard at $width×$height`, async ({ width, height, seen, offset }) => {
     await onInbox(async (page) => {
@@ -241,6 +241,24 @@ for (const name of ["device", "project"]) {
     }, { width, height, hasTouch: true });
   }, 40_000);
 }
+
+it("switches lists by touch while the keyboard has lifted the panel", async () => {
+  await onInbox(async (page) => {
+    await opener(page).tap();
+    const devices = inboxFilterPress(page, "device");
+    const projects = inboxFilterPress(page, "project");
+    await devices.tap();
+    // The keyboard can resize before Safari pans to the field.
+    await setKeyboard(page, 160, 0);
+    const first = panel(page).locator(".fmenu-pop:visible .fmenu-row").first();
+    expect((await box(first)).bottom).toBeLessThanOrEqual(160);
+    await setKeyboard(page, 160, 56);
+    await projects.tap();
+    expect(await devices.getAttribute("aria-expanded")).toBe("false");
+    expect(await projects.getAttribute("aria-expanded")).toBe("true");
+    expect(await panel(page).locator(".fmenu-search:focus").count()).toBe(1);
+  }, { width: 844, height: 390, hasTouch: true });
+}, 40_000);
 
 describe("a mouse", () => {
   it("opens the panel only after resting a second, and can move into it", async () => {

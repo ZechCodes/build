@@ -84,18 +84,23 @@ impl Store {
         now_ms: i64,
         excluded_projects: &[String],
     ) -> Result<Vec<RevisionDispatch>, StoreError> {
-        let conn = self.connection();
-        let excluded = serde_json::to_string(excluded_projects).expect("project keys serialize");
-        let mut statement = conn.prepare("SELECT d.task_id,d.snapshot_id,d.number FROM review_revision_dispatches d LEFT JOIN tracker_tasks t ON t.id=d.task_id WHERE d.state='pending' AND d.retry_after_ms<=?1 AND (t.project_key IS NULL OR t.project_key NOT IN (SELECT value FROM json_each(?2))) ORDER BY d.retry_after_ms,d.updated_at,d.snapshot_id LIMIT 32")?;
-        let rows = statement.query_map(params![now_ms, excluded], |row| {
-            Ok(RevisionDispatch {
-                task_id: row.get(0)?,
-                snapshot_id: row.get(1)?,
-                number: row.get::<_, i64>(2)? as u64,
-            })
-        })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        let Some(mut reader) = self.read_pool().try_acquire() else {
+            return Ok(Vec::new());
+        };
+        reader.read(|tx| {
+            let conn = tx.connection();
+            let excluded = serde_json::to_string(excluded_projects).expect("project keys serialize");
+            let mut statement = conn.prepare("SELECT d.task_id,d.snapshot_id,d.number FROM review_revision_dispatches d LEFT JOIN tracker_tasks t ON t.id=d.task_id WHERE d.state='pending' AND d.retry_after_ms<=?1 AND (t.project_key IS NULL OR t.project_key NOT IN (SELECT value FROM json_each(?2))) ORDER BY d.retry_after_ms,d.updated_at,d.snapshot_id LIMIT 32")?;
+            let rows = statement.query_map(params![now_ms, excluded], |row| {
+                Ok(RevisionDispatch {
+                    task_id: row.get(0)?,
+                    snapshot_id: row.get(1)?,
+                    number: row.get::<_, i64>(2)? as u64,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::from)
+        })?
     }
 
     /// A comparison baseline belongs to the recipient who actually received it.
@@ -180,21 +185,26 @@ impl Store {
         &self,
         excluded_projects: &[String],
     ) -> Result<Vec<RevisionFailureNotice>, StoreError> {
-        let conn = self.connection();
-        let excluded = serde_json::to_string(excluded_projects).expect("project keys serialize");
-        let mut statement = conn.prepare("SELECT d.task_id,d.number,d.snapshot_id,d.failure_comment_id,COALESCE('@agent:' || d.recipient_agent_id,d.reviewer),d.error FROM review_revision_dispatches d LEFT JOIN tracker_tasks t ON t.id=d.task_id WHERE d.state='failed' AND d.failure_notice_posted=0 AND d.failure_comment_id IS NOT NULL AND (t.project_key IS NULL OR t.project_key NOT IN (SELECT value FROM json_each(?1))) ORDER BY d.updated_at,d.snapshot_id LIMIT 32")?;
-        let rows = statement.query_map([excluded], |row| {
-            Ok(RevisionFailureNotice {
-                task_id: row.get(0)?,
-                number: row.get::<_, i64>(1)? as u64,
-                snapshot_id: row.get(2)?,
-                comment_id: row.get(3)?,
-                reviewer: row.get(4)?,
-                error: row.get(5)?,
-            })
-        })?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(StoreError::from)
+        let Some(mut reader) = self.read_pool().try_acquire() else {
+            return Ok(Vec::new());
+        };
+        reader.read(|tx| {
+            let conn = tx.connection();
+            let excluded = serde_json::to_string(excluded_projects).expect("project keys serialize");
+            let mut statement = conn.prepare("SELECT d.task_id,d.number,d.snapshot_id,d.failure_comment_id,COALESCE('@agent:' || d.recipient_agent_id,d.reviewer),d.error FROM review_revision_dispatches d LEFT JOIN tracker_tasks t ON t.id=d.task_id WHERE d.state='failed' AND d.failure_notice_posted=0 AND d.failure_comment_id IS NOT NULL AND (t.project_key IS NULL OR t.project_key NOT IN (SELECT value FROM json_each(?1))) ORDER BY d.updated_at,d.snapshot_id LIMIT 32")?;
+            let rows = statement.query_map([excluded], |row| {
+                Ok(RevisionFailureNotice {
+                    task_id: row.get(0)?,
+                    number: row.get::<_, i64>(1)? as u64,
+                    snapshot_id: row.get(2)?,
+                    comment_id: row.get(3)?,
+                    reviewer: row.get(4)?,
+                    error: row.get(5)?,
+                })
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()
+                .map_err(StoreError::from)
+        })?
     }
 
     pub(crate) fn finish_review_revision_notice(

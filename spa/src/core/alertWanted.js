@@ -11,15 +11,15 @@
 import { isInPlace } from "./alertTarget.js";
 import { esc } from "./text.js";
 
-const wanted = new Map(); // deviceId → alert id
+const wanted = new Map(); // deviceId → { alertId, commentId }
 const landings = new Map(); // deviceId → { target, until }
 const LANDING_MS = 20_000;
 const listeners = new Set();
 
 const announce = (deviceId) => { for (const listener of [...listeners]) listener(deviceId); };
 
-export function wantAlert(deviceId, alertId) {
-  wanted.set(deviceId, alertId);
+export function wantAlert(deviceId, alertId, commentId) {
+  wanted.set(deviceId, { alertId, commentId });
   announce(deviceId);
 }
 
@@ -38,12 +38,13 @@ export function landingDone(deviceId, landing) {
   if (landings.get(deviceId) === landing) landings.delete(deviceId);
 }
 
-/** The wanted alert, if `holds(id)`: whoever holds it takes the wish. */
+/** A link to a comment belongs to the page opening there, even if another
+ *  panel already shows the same task. */
 export function takeWantedAlert(deviceId, holds) {
-  const id = wanted.get(deviceId);
-  if (!id || !holds(id)) return null;
+  const wish = wanted.get(deviceId);
+  if (!wish || !holds(wish.alertId, wish.commentId)) return null;
   wanted.delete(deviceId);
-  return id;
+  return wish.alertId;
 }
 
 export function onAlertWanted(listener) {
@@ -60,8 +61,7 @@ export const landsOn = (deviceId, target) => (target ? JSON.stringify({ deviceId
 
 const opensElsewhere = (event) => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
 
-function takeLanding(link) {
-  const { deviceId, target } = JSON.parse(link.dataset.landsOn);
+function takeLanding(link, { deviceId, target }) {
   if (target.kind === "agent" || link.hash === location.hash) wantLanding(deviceId, target);
 }
 
@@ -69,8 +69,10 @@ function takeLanding(link) {
 export function installAlertLinks(root = document) {
   const onClick = (event) => {
     const link = event.target.closest?.("[data-wants-alert], [data-lands-on]");
-    if (link?.dataset.wantsAlert) wantAlert(link.dataset.alertDevice, link.dataset.wantsAlert);
-    if (link?.dataset.landsOn && !opensElsewhere(event)) takeLanding(link);
+    if (!link || opensElsewhere(event)) return;
+    const landing = link.dataset.landsOn && JSON.parse(link.dataset.landsOn);
+    if (link.dataset.wantsAlert) wantAlert(link.dataset.alertDevice, link.dataset.wantsAlert, landing?.target?.commentId);
+    if (landing) takeLanding(link, landing);
   };
   root.addEventListener("click", onClick, true);
   return () => root.removeEventListener("click", onClick, true);

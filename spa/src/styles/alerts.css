@@ -199,6 +199,20 @@
 /* A keyboard or a phone on its side: the answer keeps its row, the words scroll. */
 @media (max-height: 480px) { .alert-panel { max-height:50dvh; } }
 
+/* On a short rail the floating footer can otherwise cover every message.
+   Leave two lines below the head (plus a row for a device notice). Keep
+   room for the focused field and toolbar, and scroll the answer buttons
+   with the question when the card is too short to pin them. */
+@media (max-height: 600px) {
+  :is(.usage-limit-banners, .rail-project-agents-update) ~ .rail-footer { --rail-notice-room:50px; }
+  .rail-footer:has(> .alert-panel:not([hidden], .is-folded)) {
+    max-height:max(205px, 100% - var(--surface-head) - var(--rail-notice-room, 0px) - 50px);
+    & .rail-composer:has(.composer-row.is-expanded) { min-height:98px; }
+    & .alert-panel-content { overflow-y:auto; overscroll-behavior:contain; }
+    & .alert-card, & .alert-card-body { flex:none; overflow:visible; }
+  }
+}
+
 /* How an alert ended, under the message that raised it (core/alertOutcome.js). */
 .alert-outcome {
   margin:8px 0 0; padding-inline-start:9px; border-inline-start:2px solid var(--line2, var(--line));

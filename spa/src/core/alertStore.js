@@ -45,6 +45,9 @@ mirror.onChange((deviceId) => {
   refresh(deviceId);
 });
 
+/** The local lookup of the alerts' source rows, if still outstanding. */
+export const pendingAlertSources = standings.pending;
+
 // A row can be unsnoozed from its alert panel. Keep newer deadlines from
 // other devices even when an earlier Unsnooze is still in flight.
 function rowSnoozes(deviceId) {
@@ -75,6 +78,10 @@ export const keepsAlerts = (deviceId) => mirror.get(deviceId).supported === true
 /** Every open alert the user holds, snoozed or not: what a panel shows. One
  *  an agent holds is the agent's to answer, and the user sees it nowhere. */
 export const openAlertsOn = (deviceId) => viewOf(deviceId).open;
+
+/** A full list refills the cache. Only changes newer than that snapshot
+ *  can be live arrivals in a panel that's already on screen. */
+export const afterAlertList = (deviceId, alert) => alert.revision > mirror.get(deviceId).revision;
 
 /** All the snoozes in effect, including both when their times overlap.
  *  Row actions name the source, even when the bubble is on another agent. */

@@ -148,7 +148,7 @@ function followDevice(deviceId, onChange) {
   let alerts = [];
   let wanted = new Set();
   let standing = NOTHING;
-  let reading = Promise.resolve();
+  let reading = null;
   const parts = createParts();
   const clock = createSnoozeClock(() => reread());
 
@@ -166,8 +166,11 @@ function followDevice(deviceId, onChange) {
     onChange(deviceId);
   });
   function reread() {
-    reading = read();
-    return reading;
+    const pending = read();
+    reading = pending;
+    const done = () => { if (reading === pending) reading = null; };
+    pending.then(done, done);
+    return pending;
   }
 
   subscribeCache({ deviceId }, (address) => {
@@ -197,6 +200,7 @@ export function followAlertStanding(onChange) {
       devices.get(deviceId).follow(alerts);
     },
     of: (deviceId) => devices.get(deviceId)?.standing() || NOTHING,
+    pending: (deviceId) => devices.get(deviceId)?.settled(),
     settled: (deviceIds) => Promise.all(deviceIds.map((deviceId) => devices.get(deviceId)?.settled())),
   };
 }

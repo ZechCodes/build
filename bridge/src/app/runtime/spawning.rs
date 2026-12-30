@@ -919,6 +919,12 @@ pub(in crate::app) fn publish_agent_tab(
         if !scoped && verified_id.is_some() {
             s.record_agent_runtime_choice(&owner, &agent_id, running, running_effort);
         }
+        if scoped {
+            // The detached lineage save published before this private tab
+            // became live. A textless start has no later delivery to refresh it.
+            s.note_owner_board_changed(&owner);
+            s.changes.note_entity(&owner);
+        }
     }
     if let Some(inherited) = inherited {
         inherited.fit_child_to_screen();

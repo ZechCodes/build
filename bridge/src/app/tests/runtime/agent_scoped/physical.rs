@@ -663,6 +663,42 @@ fn assert_saved_handoff(fixture: &Alias, legacy: bool, retarget: bool) {
 }
 
 #[tokio::test]
+async fn a_textless_cold_start_publishes_the_live_agent_after_installing_the_tab() {
+    let (dir, repo) = init_repo();
+    let mut app = qa_state_before_admission(&repo, dir.path());
+    let owner = adopted_run(&mut app, &repo, dir.path(), "cold-start-publication");
+    let agent = primary_agent_id(&app, &owner);
+    let launches = super::reset::capture_spawns(&mut app, repo);
+    app.initialize_snapshot_projection();
+    let state = app.shared();
+    let handler = AppState::handler(Arc::clone(&state));
+    let params = json!({"entity_id": owner});
+    let before = call(&handler, "agent.list", params.clone());
+    assert_eq!(before["ok"], true, "{before}");
+    assert_eq!(before["result"]["agents"][0]["id"], agent);
+    assert_eq!(before["result"]["agents"][0]["state"], "idle", "{before}");
+    assert_eq!(before["result"]["agents"][0]["unread_count"], 0, "{before}");
+
+    let start = call(
+        &handler,
+        "agent.start",
+        json!({"id": owner, "agent_id": agent}),
+    );
+    assert_eq!(start["ok"], true, "{start}");
+    wait_for_deliveries(&state).await;
+    assert_eq!(launches.lock().unwrap().len(), 1);
+    let (live, published) = {
+        let app = state.lock().unwrap();
+        let live = app.agent_list(&params).unwrap();
+        let snapshot = app.read_view.load();
+        let published = snapshot.get("agent.list", &owner).unwrap().into_owned();
+        (live, published)
+    };
+    assert_eq!(live["agents"][0]["state"], "live", "{live}");
+    assert_eq!(published["agents"][0]["state"], "live", "{published}");
+}
+
+#[tokio::test]
 async fn cold_spawn_cannot_follow_a_replacement_at_the_frozen_root() {
     check_cold_spawn(false);
     check_cold_spawn(true);

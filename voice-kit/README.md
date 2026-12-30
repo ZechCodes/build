@@ -4,6 +4,8 @@ A voice service for Build that runs on your own computer: you talk, it answers a
 you gave it. Nemotron hears and Pocket speaks. You supply the speech models and a local Chat Completions server. Dory is an optional recipe. This folder has only
 our own code and a list of the packages that it needs.
 
+The kit’s own code is licensed under [Apache-2.0](LICENSE). The models and packages have their own licences.
+
 **To set it up, read [SETUP.md](SETUP.md).** To see where each file came from, read [FILES.md](FILES.md).
 
 ## What it does and doesn't do

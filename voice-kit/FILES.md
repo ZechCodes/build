@@ -9,6 +9,7 @@ is in Build's repository, and `git log --follow` shows it.
 | File | Where it came from |
 |---|---|
 | `FILES.md` | written for this folder |
+| `LICENSE` | Apache License 2.0 text from Build's `voice-service/LICENSE` |
 | `README.md` | written for this folder, including the local audio and diagnostics boundaries |
 | `SETUP.md` | written for this folder, including first-time Qwen and Dory recipes, model swaps, rollback and the pinned checker |
 | `VERSION` | written for this folder |

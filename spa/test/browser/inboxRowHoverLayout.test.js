@@ -83,10 +83,34 @@ it.each(["light", "dark"])("replaces the entire second line of chat and task row
       expect.soft(await actionsAreReachable(row), label).toBe(true);
 
       if (!selected) {
-        await main.click({ position: { x: 12, y: 12 } });
+        await row.locator(".conversation-name").click();
         await expect.poll(() => main.getAttribute("aria-current"), { message: label }).toBe("page");
       }
     }
+  }
+}, viewport), 60_000);
+
+// Probe the last integer pointer position inside the title, including rows
+// whose title ends on a fractional CSS pixel directly above an action.
+it.each([13, 11])("opens a %ipx title all the way down to its last pixel", (size) => session.withPage(async ({ page, basePath }) => {
+  await mount(page, basePath, "light");
+  await page.addStyleTag({ content: `.conversation-name { font-size:${size}px; }` });
+  for (const { name } of cases) {
+    const row = rowNamed(page, name);
+    await revealActions(page, row, viewport);
+    const point = await row.evaluate((node) => {
+      const main = node.querySelector("[data-conversation-key]");
+      const title = node.querySelector(".conversation-name").getBoundingClientRect();
+      const y = Math.ceil(title.bottom) - 1;
+      for (let x = Math.ceil(title.left); x < title.right; x++) {
+        if (!main.contains(document.elementFromPoint(x, y))) return { x, y, blocked: true };
+      }
+      const action = node.querySelector(".row-action:last-child").getBoundingClientRect();
+      return { x: action.left + action.width / 2, y, blocked: false };
+    });
+    expect(point.blocked, name).toBe(false);
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(() => row.locator("[data-conversation-key]").getAttribute("aria-current")).toBe("page");
   }
 }, viewport), 60_000);
 

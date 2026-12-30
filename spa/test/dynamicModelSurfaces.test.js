@@ -101,3 +101,40 @@ it("writes the project default and role rows with the exact dynamic ID", async (
     role_models: [{ provider: "opencode", model: exactModel, roles: [], capability: "scoped" }],
   }));
 });
+
+
+it("keeps the saved Pi model visible when only OpenCode remains offered", async () => {
+  const full = reply();
+  const piOffer = full.dynamic_harnesses[1];
+  const piModel = "pi-fixture/exact:release";
+  Object.assign(piOffer, {
+    discovery: { state: "ready" },
+    providers: [{ id: "pi-fixture", label: "Synthetic Pi", availability: "available", auth: "not_required",
+      models: [{ id: piModel, label: "Pi model", efforts: ["low"] }] }],
+  });
+  const offered = normalizeModelCatalog(full, deviceId);
+  const piChoice = { provider: "pi_rpc", model: piModel, effort: "low" };
+  const draft = { optionId: "new_workspace", choice: piChoice };
+  expect(draftAssignParams(assigneeOptions([]), draft, offered, { taskId: "task-1" }).assignee).toMatchObject(piChoice);
+  expect(creationWritesSupported({ capabilities: ["environments", "project_only_creation"] },
+    "environment.create_project", { project_agent: piChoice })).toBe(false);
+
+  document.body.innerHTML = harnessDefaultsPanelHtml();
+  mountHarnessDefaults(document.body, { catalog: offered });
+  choose(document.querySelector("#defmodel-pi_rpc"), piModel);
+  const thinking = document.querySelector("#defeffort-pi_rpc");
+  expect([...thinking.options].map(({ value }) => value)).toEqual(["", "low"]);
+  choose(thinking, "low");
+  expect(harnessDefaultsFor(loadHarnessDefaults(), "pi_rpc")).toEqual({ model: piModel, effort: "low" });
+  expect(harnessDefaultsFor(loadHarnessDefaults(), "pi")).toEqual({ model: "", effort: "" });
+
+  const disabled = normalizeModelCatalog({ ...full, dynamic_harnesses: [full.dynamic_harnesses[0]] }, deviceId);
+  document.body.innerHTML = agentChoicePanelHtml(disabled, piChoice, { open: true });
+  const picker = document.querySelector("#agent-choice-provider");
+  expect(picker.selectedOptions[0]).toMatchObject({ value: "pi_rpc", disabled: true });
+  expect([...picker.options].filter((option) => !option.disabled).map(({ text }) => text))
+    .toEqual(["Claude Code", "Codex", "Pi TUI", "OpenCode"]);
+  expect(agentChoiceParams(disabled, readAgentChoice(document.body)))
+    .toMatchObject({ provider: "pi_rpc", model: piModel });
+  expect(harnessDefaultsFor(loadHarnessDefaults(), "pi_rpc")).toEqual({ model: piModel, effort: "low" });
+});

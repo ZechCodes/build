@@ -275,11 +275,12 @@ separate local or SSH terminal because this restarts the dev agent sessions.
 
 ## Optional dev Pi RPC harness
 
-To offer Pi in the Linux dev app, create `~/.local/state/build-dev/pi.toml`
+To offer Pi in the Linux dev app and through authenticated Build MCP, create `~/.local/state/build-dev/pi.toml`
 as a mode `0600` file owned by the bridge service user. Set its only key,
 `binary`, to the absolute path of the installed native Linux ELF executable.
 Build requires stable Pi 1.x starting at 1.4.0. Pi uses its normal provider
-configuration.
+configuration. Select **Pi** for the RPC harness. Existing **Pi TUI** agents
+keep their terminal and saved identity.
 
 ```toml
 binary = "/absolute/path/to/pi"
@@ -289,7 +290,9 @@ The next authorized dev `bridge deploy` applies the setting. Invalid settings
 stop the deployment before service changes. To withdraw Pi RPC, move `pi.toml`
 aside and deploy the current verified SHA again. The dev service is rewritten
 and restarted on a same-SHA deploy. Pi TUI remains available and OpenCode uses
-its own setting. Follow the bridge restart procedure in `AGENTS.md`.
+its own setting. The next catalog refresh and MCP discovery omit Pi RPC.
+Saved Pi RPC agents keep their selection and refuse to start while disabled.
+Follow the bridge restart procedure in `AGENTS.md`.
 
 ## Prod to dev state cutover
 

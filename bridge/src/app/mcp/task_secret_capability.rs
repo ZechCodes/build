@@ -4,7 +4,7 @@ use super::{AppState, McpConversationGeneration};
 use crate::app::read_context::IssuedCodingAddress;
 use crate::app::runtime::sessions::McpIssuer;
 use crate::mcp::{
-    BridgeAction, McpSurface, OPENCODE_AGENT_CREATION, TASK_APPROVAL_EDGES,
+    BridgeAction, McpSurface, OPENCODE_AGENT_CREATION, PI_RPC_AGENT_CREATION, TASK_APPROVAL_EDGES,
     TASK_SECRET_ATTACHMENTS, TASK_SECRET_MCP_UNAVAILABLE,
 };
 use crate::models::AgentProvider;
@@ -30,6 +30,7 @@ pub(super) fn discover(app: &AppState, frame: &Value) -> Result<Value, String> {
             .session_harness(AgentProvider::OpenCode)
             .admit_device_default()
             .is_ok(),
+        PI_RPC_AGENT_CREATION => app.cli_readings.pi_rpc_mcp_creation_enabled(),
         _ => return Err("invalid MCP capability request".into()),
     };
     let capabilities: Vec<_> = offered.then_some(capability).into_iter().collect();

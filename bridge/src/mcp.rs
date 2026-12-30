@@ -83,6 +83,7 @@ const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 pub(crate) const TASK_SECRET_ATTACHMENTS: &str = "tasks.secretAttachments";
 pub(crate) const TASK_APPROVAL_EDGES: &str = "tasks.waitingOnReviewApproval";
 pub(crate) const OPENCODE_AGENT_CREATION: &str = "agents.create.opencode";
+pub(crate) const PI_RPC_AGENT_CREATION: &str = "agents.create.pi_rpc";
 const TASK_APPROVAL_EDGES_UNAVAILABLE: &str =
     "Update the Build daemon to use conditional prerequisites.";
 pub(crate) const TASK_SECRET_MCP_UNAVAILABLE: &str = "MCP task secret attachments are unavailable";
@@ -993,6 +994,13 @@ impl McpSurface {
 /// project worker. See [`McpSurface::launched`].
 pub const MCP_SURFACE_ENV: &str = "BRIDGE_MCP_SURFACE";
 
+/// Dynamic harnesses the daemon offers to this authenticated session.
+#[derive(Clone, Copy, Default)]
+struct CreationHarnesses {
+    opencode: bool,
+    pi_rpc: bool,
+}
+
 /// The conversation-aware MCP server. Identity-scoped to one owner (a plan or a run);
 /// `owner_id` is opaque here — the daemon disambiguates it by owner lookup.
 pub struct DoneServer {
@@ -1129,7 +1137,7 @@ impl DoneServer {
 
     /// The coding agent's tools: its conversation, and the workspaces of the
     /// project its checkout belongs to.
-    fn coding_tools(&self, offer_opencode: bool) -> Value {
+    fn coding_tools(&self, creation: CreationHarnesses) -> Value {
         let mut tools = vec![
             json!({
                 "name": "post_thread_message",
@@ -1178,7 +1186,7 @@ impl DoneServer {
                 }
             }),
         ];
-        tools.extend(self.workspace_tools(offer_opencode));
+        tools.extend(self.workspace_tools(creation));
         tools.extend(Self::task_tools());
         Value::Array(tools)
     }
@@ -1249,7 +1257,7 @@ impl DoneServer {
     ///
     /// Built here rather than written down, so a harness added to the registry
     /// shows up in the schema without anybody remembering to copy it across.
-    fn harness_enum(&self, offer_opencode: bool) -> Value {
+    fn harness_enum(&self, creation: CreationHarnesses) -> Value {
         let catalogs = crate::models::provider_catalogs();
         let mut ids = catalogs
             .iter()
@@ -1269,12 +1277,12 @@ impl DoneServer {
                 format!("{} — {}{installed}", catalog.id.wire_id(), catalog.label)
             })
             .collect::<Vec<_>>();
-        if self.offer_private_pi_rpc {
+        if creation.pi_rpc || self.offer_private_pi_rpc {
             let id = crate::models::AgentProvider::PiRpc.wire_id();
             ids.push(id);
             described.push(format!("{id} — Pi"));
         }
-        if offer_opencode {
+        if creation.opencode {
             let id = crate::models::AgentProvider::OpenCode.wire_id();
             ids.push(id);
             described.push(format!("{id} — OpenCode"));
@@ -1316,19 +1324,22 @@ impl DoneServer {
         })
     }
 
-    fn creation_model_schema(offer_opencode: bool) -> Value {
+    fn creation_model_schema(creation: CreationHarnesses) -> Value {
         let mut description = "A model id, when the user named one. list_harnesses is where the ids are. Omit to take the user's own choice for the role.".to_owned();
-        if offer_opencode {
+        if creation.opencode {
             description.push_str(" For OpenCode, use an exact provider/model ID from the dynamic offer, or omit the model to use OpenCode's default when no role supplies one.");
+        }
+        if creation.pi_rpc {
+            description.push_str(" For Pi, use an exact provider/model ID from the dynamic offer, or omit the model to use Pi's default when no role supplies one.");
         }
         json!({"type": "string", "description": description})
     }
 
-    fn creation_effort_schema(offer_opencode: bool) -> Value {
-        if offer_opencode {
+    fn creation_effort_schema(creation: CreationHarnesses) -> Value {
+        if creation.opencode || creation.pi_rpc {
             return json!({
                 "type": "string",
-                "description": "The reasoning effort. For OpenCode, use a variant listed for the exact model in list_harnesses. For other harnesses, use an effort listed for the chosen harness and model. Omit to use the harness's default.",
+                "description": "The reasoning effort. Use the variant, thinking level or effort listed for the chosen harness and exact model in list_harnesses. Omit to use the harness's default.",
             });
         }
         let mut efforts: Vec<&'static str> = crate::models::provider_catalogs()
@@ -1771,19 +1782,23 @@ impl DoneServer {
     }
 
     fn tools_for_session(&self, task_secret_attachments: bool) -> Value {
-        self.tools_offering(task_secret_attachments, webhook_tools::offered(), false)
+        self.tools_offering(
+            task_secret_attachments,
+            webhook_tools::offered(),
+            CreationHarnesses::default(),
+        )
     }
 
     fn tools_offering(
         &self,
         task_secret_attachments: bool,
         webhooks: bool,
-        offer_opencode: bool,
+        creation: CreationHarnesses,
     ) -> Value {
         let mut tools = match self.surface {
-            McpSurface::Coding => self.coding_tools(offer_opencode),
+            McpSurface::Coding => self.coding_tools(creation),
             McpSurface::Router => Self::router_tools(),
-            McpSurface::Project => self.project_tools(offer_opencode),
+            McpSurface::Project => self.project_tools(creation),
         };
         if task_secret_attachments && self.surface.supports_task_secret_attachments() {
             task_secret::extend_tools(&mut tools);
@@ -1833,7 +1848,7 @@ impl DoneServer {
     /// workspace outside that project is refused before anything runs. That is
     /// why none of these descriptions names a project — there is nothing for
     /// the caller to name.
-    fn workspace_tools(&self, offer_opencode: bool) -> Vec<Value> {
+    fn workspace_tools(&self, creation: CreationHarnesses) -> Vec<Value> {
         vec![
             json!({
                 "name": "list_workspaces",
@@ -1872,9 +1887,9 @@ impl DoneServer {
                         "workspace_id": { "type": "string", "description": "From list_workspaces. A workspace outside your project is refused." },
                         "role": Self::role_enum(),
                         "capability": Self::capability_enum(),
-                        "harness": self.harness_enum(offer_opencode),
-                        "model": Self::creation_model_schema(offer_opencode),
-                        "effort": Self::creation_effort_schema(offer_opencode),
+                        "harness": self.harness_enum(creation),
+                        "model": Self::creation_model_schema(creation),
+                        "effort": Self::creation_effort_schema(creation),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Flaky test fixer\". It is what you and the user will see instead of \"Agent 2\"." },
                         "level": alert_tools::agent_level_schema()
                     },
@@ -1962,9 +1977,9 @@ impl DoneServer {
                     "properties": {
                         "role": Self::role_enum(),
                         "capability": Self::capability_enum(),
-                        "harness": self.harness_enum(offer_opencode),
-                        "model": Self::creation_model_schema(offer_opencode),
-                        "effort": Self::creation_effort_schema(offer_opencode),
+                        "harness": self.harness_enum(creation),
+                        "model": Self::creation_model_schema(creation),
+                        "effort": Self::creation_effort_schema(creation),
                         "name": { "type": "string", "minLength": 1, "description": "Required. A short name describing the agent's job, 2 to 24 characters, like \"Docs writer\". It is what you and the user will see instead of \"Agent 2\"." },
                         "level": alert_tools::agent_level_schema()
                     },
@@ -1979,8 +1994,8 @@ impl DoneServer {
     /// alone: Coding agents can change their existing workspace's directories.
     /// Neither project nor environment selectors come from tool arguments;
     /// the daemon resolves both from the caller's owner binding.
-    fn project_tools(&self, offer_opencode: bool) -> Value {
-        let mut tools = self.workspace_tools(offer_opencode);
+    fn project_tools(&self, creation: CreationHarnesses) -> Value {
+        let mut tools = self.workspace_tools(creation);
         tools.extend([json!({
             "name": "list_project_sources",
             "description": "Read this project's current sources from configuration, including sources added since any workspace was cut. Returns project_id, environment_id and sources with id, path and scope (environment or project). Use an environment-scoped id with remove_environment_source and a project-scoped id with remove_project_source. Works when the project has no workspaces. No files are changed and no filesystem discovery runs.",
@@ -2093,13 +2108,15 @@ impl DoneServer {
     fn negotiated_tools(&self, mut discover: impl FnMut(&str) -> bool) -> Value {
         let task_secret_attachments = self.task_secret_attachments_available(&mut discover);
         let approval_edges = self.task_approval_edges_available(&mut discover);
-        let offer_opencode =
-            self.surface != McpSurface::Router && discover(OPENCODE_AGENT_CREATION);
-        let mut tools = self.tools_offering(
-            task_secret_attachments,
-            webhook_tools::offered(),
-            offer_opencode,
-        );
+        let creation = match self.surface {
+            McpSurface::Router => CreationHarnesses::default(),
+            McpSurface::Coding | McpSurface::Project => CreationHarnesses {
+                opencode: discover(OPENCODE_AGENT_CREATION),
+                pi_rpc: discover(PI_RPC_AGENT_CREATION),
+            },
+        };
+        let mut tools =
+            self.tools_offering(task_secret_attachments, webhook_tools::offered(), creation);
         if approval_edges {
             waiting_on::extend_approval_tools(&mut tools);
         }

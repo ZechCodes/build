@@ -390,10 +390,21 @@ function outsideInbox(address, held) {
     && task?.watched === false && task.id === address.sub && task.project_id === address.entityId;
 }
 
+const unwatched = Symbol("unwatched");
+
+function capturedOutsideInbox(capture, address, key) {
+  if (capture.projections.get(key) === unwatched) return true;
+  // A warm detail can predate the summary cache. The first summary must
+  // agree with that exact detail, never infer nonmembership from absence.
+  if (address.kind !== "tracker-summary" || capture.writes.has(key)) return false;
+  const detail = taskAddress(address.deviceId, address.entityId, address.sub);
+  return capture.projections.get(addressKey(detail)) === unwatched;
+}
+
 function capturedValueCurrent(capture, address, held, inboxTasks) {
   const key = addressKey(address), written = capture.writes.get(key) ?? null;
   if (written === recordWriteOf(held)) return true;
-  if (inboxTasks && outsideInbox(address, held) && capture.projections.get(key) === "unwatched") {
+  if (inboxTasks && outsideInbox(address, held) && capturedOutsideInbox(capture, address, key)) {
     return !inboxTasks.has(address.sub)
       && !capture.writes.has(addressKey(deviceRecordAddress(address.deviceId, "inbox_task", address.sub)));
   }
@@ -406,7 +417,7 @@ function capturedValueCurrent(capture, address, held, inboxTasks) {
 
 function captureProjections(addresses, held) {
   return new Map(addresses.flatMap((address, index) => {
-    if (outsideInbox(address, held[index])) return [[addressKey(address), "unwatched"]];
+    if (outsideInbox(address, held[index])) return [[addressKey(address), unwatched]];
     const projection = deviceOwnedProjection(address.kind, held[index]?.value);
     return held[index] && projection !== undefined ? [[addressKey(address), projection]] : [];
   }));

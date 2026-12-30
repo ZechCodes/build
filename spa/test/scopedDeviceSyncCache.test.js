@@ -894,3 +894,21 @@ it("fences a previous Inbox member omitted from the next snapshot even when the 
     expectedCursor: "cursor-1", capture, response: response("after") })).toBe(false);
   expect((await writer.readCursor()).cursor).toBe("cursor-1");
 });
+
+it("keeps the snapshot when opening a cached detail creates its first unwatched summary", async () => {
+  const writer = create(), tracker = await import("../src/core/trackerCache.js");
+  const task = { id: "task-2", project_id: "proj-1", title: "Opening", watched: false };
+  await tracker.writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
+  const capture = await writer.capture();
+  await cache.writeCached(address("tracker-summary", task.project_id, task.id), { task });
+  expect(await writer.publish({ snapshot: true, records: deviceRecords(), capture, response: response() })).toBe(true);
+  expect(await raw("tracker-summary", task.project_id, task.id)).toMatchObject({ task });
+});
+
+it("does not assume nonmembership for a new summary with no captured task", async () => {
+  const writer = create(), capture = await writer.capture();
+  const task = { id: "task-2", project_id: "proj-1", title: "New", watched: false };
+  await cache.writeCached(address("tracker-summary", task.project_id, task.id), { task });
+  expect(await writer.publish({ snapshot: true, records: deviceRecords(), capture, response: response() })).toBe(false);
+  expect(await writer.readCursor()).toBeUndefined();
+});

@@ -92,10 +92,15 @@ body:has(#voice-desktop:not([hidden]) .voice-ignored:not([hidden])) #notices { -
   padding:6px 12px 12px; overflow:auto; border:1px solid var(--line); border-radius:14px;
   background:var(--raised); box-shadow:0 10px 30px var(--shadow);
 }
-.voice-tray-tools { display:flex; align-items:center; justify-content:center; gap:8px; }
+.voice-tray :is(.voice-tray-modes, .voice-tray-tools) { display:flex; align-items:center; gap:8px; }
+.voice-tray :is(.voice-tray-modes, .voice-open-mic-confirm)[hidden] { display:none; }
+.voice-tray .voice-tray-modes { justify-content:flex-start; }
+.voice-tray .voice-tray-tools { justify-content:space-between; margin-top:6px; }
+.voice-tray .btn { display:inline-flex; align-items:center; min-height:44px; text-decoration:none; }
+.voice-tray .btn[aria-pressed="true"] { color:var(--accent); border-color:var(--accent); }
+.voice-open-mic-confirm p { margin:0 0 8px; color:var(--ink2); }
 .voice-tray .voice-ignored, .voice-tray .voice-answer { font-size:14px; }
 .voice-tray .voice-iconbtn svg { width:22px; height:22px; }
-.voice-tray .voice-iconbtn[data-voice-action="settings"] svg { width:14px; height:14px; }
 .voice-talk {
   display:flex; justify-content:center; align-items:center; gap:8px; width:100%; min-height:48px;
   margin-top:5px; border:1px solid var(--line); border-radius:8px; background:var(--panel2); color:var(--ink);

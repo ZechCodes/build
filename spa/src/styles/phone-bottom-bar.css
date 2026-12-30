@@ -35,6 +35,12 @@ body:where(:not(.gated), .gate-settings):has(> #phone-bottom-bar:not([hidden])) 
 body[data-layout="workspace"][data-phone-panel]:has(> #phone-bottom-bar:not([hidden])) :is(#conversation-host, #inbox-rail) {
   padding-bottom:0; border-bottom-left-radius:0; border-bottom-right-radius:0;
 }
+/* The host parks focus on touch devices before a field is tapped. Its outline
+   is clipped by the full-screen panel, leaving fragments at the lower corners. */
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host:focus { outline:none; }
+body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-panel {
+  border-bottom-left-radius:0; border-bottom-right-radius:0;
+}
 
 #phone-bottom-bar #console-region {
   flex:1 1 auto; min-width:0; position:static; height:var(--phone-controls-height);
@@ -52,10 +58,15 @@ body[data-layout="workspace"][data-phone-panel]:has(> #phone-bottom-bar:not([hid
 #phone-bottom-bar .console-label { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
 #phone-bottom-bar .console-phone-icon { display:grid; }
 #phone-bottom-bar .console-phone-icon svg { width:18px; height:18px; }
-#phone-bottom-bar .console-source-control { width:44px; }
-#phone-bottom-bar select.console-source { color:transparent; padding-inline:0; background:none; }
+#phone-bottom-bar .console-source-control { width:52px; }
+#phone-bottom-bar select.console-source {
+  --select-arrow-room:20px; --select-chevron-at:right 7px center;
+  color:transparent; padding-inline:0; background-color:transparent;
+}
+#phone-bottom-bar select.console-source::after { display:none; }
+#phone-bottom-bar select.console-source::picker-icon { background-color:transparent; }
 #phone-bottom-bar select.console-source option { color:var(--ink); }
-#phone-bottom-bar .console-source-icon { left:50%; transform:translateX(-50%); }
+#phone-bottom-bar .console-source-icon { left:10px; }
 
 /* The head keeps its natural width for measurement while its menu is in use. */
 #phone-bottom-bar[data-consoles-folded] .console-head { visibility:hidden; pointer-events:none; }
@@ -78,8 +89,8 @@ body[data-layout="workspace"][data-phone-panel]:has(> #phone-bottom-bar:not([hid
 .phone-console-row:has([aria-current]) { background:var(--selected); border-radius:6px; }
 .phone-console-row [aria-current] { color:var(--selected-text); }
 .phone-console-row [data-console-action="close"] { flex:none; width:44px; color:var(--dim); }
-.phone-console-source { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 10px; }
-.phone-console-source select { min-height:44px; max-width:55%; }
+.phone-console-source { display:grid; gap:4px; padding:6px 10px; }
+.phone-console-source select { min-height:44px; width:100%; }
 
 #phone-bottom-bar .console-body {
   position:fixed; z-index:50; inset-inline:0; bottom:var(--phone-bottom-clearance);
@@ -87,6 +98,7 @@ body[data-layout="workspace"][data-phone-panel]:has(> #phone-bottom-bar:not([hid
 }
 #phone-bottom-bar #console-region[data-size="half"] .console-body { height:var(--phone-half-console); }
 #phone-bottom-bar #console-region[data-size="full"] .console-body { top:max(var(--toolbar-h), env(safe-area-inset-top, 0px)); }
+#phone-bottom-bar #console-region[data-size="collapsed"] .console-body { display:none; }
 body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not([hidden])) > #shell {
   margin-bottom:var(--phone-half-console);
 }
@@ -94,6 +106,15 @@ body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not
 /* Sheets and fixed notices reserve the same row as the in-flow app panes. */
 body:has(> #phone-bottom-bar:not([hidden])) > :is(#scrim, .modal-scrim) { bottom:var(--phone-bottom-clearance); }
 body:has(> #phone-bottom-bar:not([hidden])) > #scrim { z-index:60; }
+body:has(> #phone-bottom-bar:not([hidden])) > .modal-scrim > .create-workspace-sheet { height:100%; max-height:100%; }
+body:has(> #phone-bottom-bar:not([hidden])) :is(.filter-menu .fmenu-pop, .task-compose, [data-settings-overlay] .modal-scrim.modal-scrim-local) {
+  bottom:var(--phone-bottom-clearance);
+}
+body:has(> #phone-bottom-bar:not([hidden])) :is(.filter-menu .fmenu-pop, .task-compose) {
+  padding-bottom:14px; max-height:calc(100dvh - var(--phone-bottom-clearance) - 12px); overflow:auto;
+}
+body:has(> #phone-bottom-bar:not([hidden])) .task-review-sheet-open .task-review-navigation { bottom:calc(var(--phone-bottom-clearance) + 12px); }
+body:has(> #phone-bottom-bar:not([hidden])) > .splitmenu.popup-menu { max-height:calc(100dvh - var(--phone-bottom-clearance) - 16px); }
 body:has(> #phone-bottom-bar:not([hidden])) > :is(#notices, #hosted-transport-notice) {
   bottom:calc(var(--phone-bottom-clearance) + 8px);
 }

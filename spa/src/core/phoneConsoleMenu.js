@@ -77,7 +77,7 @@ export function mountPhoneConsoleMenu(bar, region) {
     fit();
     if (menu.hidden) return;
     const wasFocused = menu.contains(document.activeElement) && document.activeElement;
-    const toggleText = region.dataset.size === "collapsed" ? "Open console" : "Shut console";
+    const toggleText = head.querySelector(actions.toggle)?.title.replace(" (`)", "");
     paint(tabs.map(rowHtml).join("") + sourceHtml(head.querySelector(sourcePicker)) + commandHtml(head, "new", "New console")
       + commandHtml(head, "toggle", toggleText) + commandHtml(head, "grow"));
     if (wasFocused && !wasFocused.isConnected) menu.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });

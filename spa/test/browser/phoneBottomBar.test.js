@@ -62,6 +62,7 @@ it("keeps the same phone bar nodes and status targets over pages, chat, the Inbo
       expect(await page.evaluate(selectors => selectors.every((selector, index) =>
         document.querySelector(selector) === window.__phoneNodes[index]), selectors)).toBe(true);
     };
+    await captureLayout(page, "phone-390-empty-console.png");
     await openDeviceMenu(page);
     await page.keyboard.press("Escape");
     await openFlowAgent(page, "project-pin");
@@ -84,16 +85,20 @@ it("keeps the same phone bar nodes and status targets over pages, chat, the Inbo
   }, { width: 390, height: 700, hasTouch: true });
 }, 40_000);
 
-async function seedTerminals(page, names) {
-  await page.evaluate(async (names) => {
+async function seedTerminals(page, names, sourceName) {
+  await page.evaluate(async ({ names, sourceName }) => {
     const { cache, directory } = window.__layoutModules;
     const { record, terminals } = window.__flowDevices["flow-device"];
     const source = record.sources.find(({ id }) => id === "code");
+    if (sourceName) {
+      source.name = sourceName;
+      await cache.writeCached({ deviceId: "flow-device", entityId: "", kind: "projects" }, [record]);
+    }
     const tabs = names.map((name, index) => ({ name, term_id: `term-${index}` }));
     terminals.set("code", tabs);
     const entityId = directory.directoryCacheId({ project_id: "p", source_id: source.id, source_path: source.path });
     await cache.writeCached({ deviceId: "flow-device", entityId, kind: "terminals" }, { tabs });
-  }, names);
+  }, { names, sourceName });
   await expect.poll(() => page.locator(".console-tabs .console-tab").count()).toBe(names.length);
 }
 
@@ -126,13 +131,13 @@ it("opens the page's consoles from over a conversation and the Inbox without los
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath);
     await page.evaluate(() => window.__flowGreet());
-    await seedTerminals(page, ["Shell", "Build output", "Watch", "Tests"]);
+    await seedTerminals(page, ["Shell", "Build output", "Watch", "Tests"], "Application source");
     await openFlowAgent(page, "project-pin");
     await page.locator(input).fill("Keep this draft while I check the logs.");
     await update(page, LIVE);
     const menu = consoleMenu(page);
     await showConsoles(page, 4);
-    await menu.getByRole("button", { name: "Code · Build output", exact: true }).tap();
+    await menu.getByRole("button", { name: "Application source · Build output", exact: true }).tap();
     const terminal = page.locator('#console-region[data-size="half"] .console-body');
     await terminal.waitFor();
     await terminal.locator(".project-terminal-screen").waitFor();
@@ -143,6 +148,9 @@ it("opens the page's consoles from over a conversation and the Inbox without los
     await page.keyboard.press("Escape");
     await showConsoles(page, 4);
     expect(await menu.locator('[aria-current="true"]').innerText()).toContain("Build output");
+    const source = menu.getByLabel("Terminal source");
+    expect(await source.locator("option:checked").innerText()).toBe("Application source");
+    expect((await source.boundingBox()).width).toBeGreaterThan(200);
     await captureLayout(page, "phone-390-console-menu.png");
     await menu.getByRole("button", { name: "Over the whole view" }).tap();
     await page.locator('#console-region[data-size="full"] .console-body').waitFor();
@@ -150,14 +158,14 @@ it("opens the page's consoles from over a conversation and the Inbox without los
     await page.keyboard.press("Escape");
     expect(await page.locator('[data-voice-action="stop"]:visible').evaluate(onTop)).toBe(true);
     await showConsoles(page, 4);
-    await menu.getByRole("button", { name: "Shut console" }).tap();
+    await menu.getByRole("button", { name: "Shut the console" }).tap();
     await terminal.waitFor({ state: "hidden" });
     expect(await page.locator(input).inputValue()).toBe("Keep this draft while I check the logs.");
     await page.evaluate(() => window.__layoutModules.layout.revealFace("list"));
     await showConsoles(page, 4);
-    await menu.getByRole("button", { name: "Close Code · Tests" }).tap();
+    await menu.getByRole("button", { name: "Close Application source · Tests" }).tap();
     await page.getByRole("button", { name: "Consoles (3)" }).waitFor();
-    expect(await menu.getByRole("button", { name: "Close Code · Tests" }).count()).toBe(0);
+    expect(await menu.getByRole("button", { name: "Close Application source · Tests" }).count()).toBe(0);
     await menu.getByRole("button", { name: "New console" }).tap();
     await expect.poll(() => page.evaluate(() => window.__flowCalls.some(call => call.method === "term.create" && call.params.source_id === "code"))).toBe(true);
     expect(await page.locator("body").getAttribute("data-panel-face")).toBe("list");
@@ -191,8 +199,10 @@ it.each([[320, 568, 250], [390, 760, 286]])("keeps the last message, Send and vo
         expect(box.y + box.height).toBeLessThanOrEqual(visibleEnd);
       }
       const composer = page.locator("#rail-composer .composer");
-      await expect.poll(async () => (await composer.boundingBox()).y - (await message.boundingBox()).y - (await message.boundingBox()).height)
-        .toBeGreaterThanOrEqual(12);
+      await expect.poll(async () => {
+        const box = await message.boundingBox();
+        return (await composer.boundingBox()).y - box.y - box.height;
+      }).toBeGreaterThanOrEqual(12);
       await captureLayout(page, `phone-${width}-keyboard-${name}.png`);
     }
     await send.tap({ trial: true });
@@ -231,5 +241,40 @@ it("keeps the device menu above voice controls and a voice approval over the con
     await captureLayout(page, "phone-390-voice-approval.png");
     await openDeviceMenu(page);
     expect(await approval.isVisible()).toBe(true);
+  }, { width: 390, height: 780, hasTouch: true });
+}, 40_000);
+
+async function sampleChatSeam(page) {
+  const image = (await page.screenshot()).toString("base64");
+  return page.evaluate(async image => {
+    const bytes = Uint8Array.from(atob(image), character => character.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    const bottom = Math.floor(document.querySelector("#conversation-host").getBoundingClientRect().bottom);
+    const pixel = (x, y) => Array.from(context.getImageData(x, y, 1, 1).data).join(",");
+    return Array.from({ length: 8 }, (_, index) => bottom - index - 1).every(y =>
+      pixel(0, y) === pixel(12, y) && pixel(canvas.width - 1, y) === pixel(canvas.width - 13, y));
+  }, image);
+}
+
+it("paints the same conversation background at both bottom corners in light and dark", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await openFlowAgent(page, "project-pin");
+    await page.keyboard.press("Tab");
+    await page.locator("#conversation-host").focus();
+    expect(await page.locator("#conversation-host:focus").count()).toBe(1);
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      for (const [state, patch] of [["off", { enabled: false }], ["stopped", { enabled: true, connection: "off" }], ["talking", LIVE]]) {
+        await update(page, patch);
+        expect(await sampleChatSeam(page), `${theme}, voice ${state}`).toBe(true);
+      }
+      await captureLayout(page, `phone-390-corners-${theme}.png`);
+    }
   }, { width: 390, height: 780, hasTouch: true });
 }, 40_000);

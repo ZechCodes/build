@@ -238,7 +238,7 @@ it("keeps Start, Mute and Stop in the phone bar and opens the same tray over the
     await more.tap();
     await action(tray, "hold").tap();
     await action(phone, "mute").tap();
-    await action(tray, "ptt-mode").tap();
+    await tray.getByRole("button", { name: "Push to talk", exact: true }).tap();
     await captureLayout(page, "voice-phone-inbox-push-to-talk.png");
     const press = action(tray, "press-large");
     const box = await press.boundingBox();
@@ -388,8 +388,31 @@ it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar
     await dialog.getByRole("button", { name: "Start voice" }).click();
     expect(await page.evaluate(() => window.__voiceFixture.events)).toEqual([["start", { takeover: false, destination }]]);
 
+    if (width === 375) {
+      await action(controls, "more").tap();
+      const details = controls.getByRole("dialog", { name: "Voice controls" });
+      const ptt = details.getByRole("button", { name: "Push to talk", exact: true });
+      await ptt.tap();
+      await redrawToolbar(page);
+      expect(await ptt.getAttribute("aria-pressed")).toBe("true");
+      expect(await details.getByRole("button", { name: "Hold to talk" }).isVisible()).toBe(true);
+      const openMic = details.getByRole("button", { name: "Open mic", exact: true });
+      await openMic.tap();
+      const confirm = details.getByRole("button", { name: "Switch to open mic" });
+      await confirm.waitFor();
+      expect(await page.getByRole("dialog").count()).toBe(1);
+      await details.getByRole("button", { name: "Cancel" }).tap();
+      expect(await ptt.getAttribute("aria-pressed")).toBe("true");
+      await openMic.tap();
+      await confirm.tap();
+      expect(await openMic.getAttribute("aria-pressed")).toBe("true");
+      expect(await details.getByRole("button", { name: "Hold to talk" }).count()).toBe(0);
+      await update(page, { connection: "off", mic: "released" });
+      expect(await details.isVisible()).toBe(false);
+      expect(await focused(action(controls, "start"))).toBe(true);
+      return;
+    }
     const settings = page.getByRole("dialog", { name: "Voice input settings" });
-    if (width === 375) await action(controls, "more").tap();
     await action(controls, "settings").click();
     const shortcut = settings.getByRole("button", { name: "Set shortcut" });
     await shortcut.click();
@@ -406,7 +429,6 @@ it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar
     expect(await focused(action(controls, "start"))).toBe(true);
 
     await update(page, { connection: "live", mic: "ready" });
-    if (width === 375) await action(controls, "more").tap();
     await action(controls, "settings").click();
     await update(page, { connection: "failed", mic: "released", error: "busy" });
     expect(await settings.count()).toBe(0);

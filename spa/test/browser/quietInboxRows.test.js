@@ -1,7 +1,7 @@
 // The Inbox's row and project buttons as a reader meets them (#639): hover,
 // a held finger and the keyboard, at each width the Inbox is used at.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { revealActions, touchAt } from "./inboxRowPress.mjs";
+import { actionsAreReachable, revealActions, touchAt } from "./inboxRowPress.mjs";
 import { openLayoutSession } from "./layoutHarness.mjs";
 import { mountQuietInbox, projectNamed, pushAgent, QUIET_VIEWPORTS, quietInboxModules, rowNamed, verbsSent } from "./quietInboxSeed.mjs";
 
@@ -54,20 +54,23 @@ describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
   it("keeps the buttons inside their row, large enough to press, with some of the name in view", () => inInbox(viewport, async (page) => {
     await reveal(page, rowNamed(page, TASK), viewport);
     const measured = await rowNamed(page, TASK).evaluate((row) => {
-      const box = (node) => node.getBoundingClientRect();
-      const buttons = [...row.querySelectorAll(".row-action")].map(box);
-      return { row: box(row).toJSON(), left: box(row.querySelector(".conversation-name")).left,
-        buttons: buttons.map((one) => one.toJSON()) };
+      const box = (node) => node.getBoundingClientRect().toJSON();
+      return { row: box(row), title: box(row.querySelector(".conversation-name")),
+        buttons: [...row.querySelectorAll(".row-action")].map(box) };
     });
     const size = viewport.hasTouch ? 40 : 28;
     for (const button of measured.buttons) {
       expect(button.width).toBeGreaterThanOrEqual(size);
-      expect(button.height).toBeGreaterThanOrEqual(size);
+      if (viewport.hasTouch) expect(button.height).toBeGreaterThanOrEqual(40);
+      else {
+        expect(button.top).toBeGreaterThanOrEqual(measured.title.bottom);
+        expect(Math.abs(button.height - (measured.row.bottom - measured.title.bottom))).toBeLessThanOrEqual(1);
+      }
       expect(button.top).toBeGreaterThanOrEqual(measured.row.top);
       expect(button.bottom).toBeLessThanOrEqual(measured.row.bottom);
       expect(button.right).toBeLessThanOrEqual(measured.row.right);
     }
-    expect(measured.buttons[0].left - measured.left).toBeGreaterThan(70);
+    if (viewport.hasTouch) expect(measured.buttons[0].left - measured.title.left).toBeGreaterThan(70);
   }));
 
   it("asks on the row before Done and Close, and a double press does nothing", () => inInbox(viewport, async (page) => {
@@ -83,7 +86,7 @@ describe.each(QUIET_VIEWPORTS)("$label", (viewport) => {
       await action(page, id).waitFor();
       expect(await action(page, "confirm").count()).toBe(0);
     }
-    expect(await verbsSent(page, "inbox.completeChat")).toEqual([]);
+    expect(await verbsSent(page, "conversation.complete")).toEqual([]);
     expect(await page.evaluate(() => window.__verbs.filter(({ method }) => method.startsWith("tasks.")))).toEqual([]);
     expect(await page.locator("dialog[open], [role=dialog]:not([hidden]) >> visible=true").count()).toBe(0);
 
@@ -277,16 +280,32 @@ describe("a mouse and the keyboard", () => {
     expect(await row.locator("[data-conversation-key]").evaluate((node) => node === document.activeElement)).toBe(true);
   }));
 
+  it("puts Cancel under a second press of a chat's Done button", () => desktop(async (page) => {
+    await reveal(page, rowNamed(page, AGENT), DESKTOP);
+    const done = action(page, "done");
+    const box = await done.boundingBox();
+    await done.click();
+    expect(await action(page, "confirm").textContent()).toBe("Mark done");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await done.waitFor();
+    expect(await action(page, "confirm").count()).toBe(0);
+    expect(await verbsSent(page, "conversation.complete")).toEqual([]);
+  }));
+
   it("says why a working agent cannot be marked done", () => desktop(async (page) => {
     await rowNamed(page, WORKING).hover();
     expect(await action(page, "done").getAttribute("aria-disabled")).toBe("true");
     expect(await action(page, "done").getAttribute("title")).toContain("when the agent stops working");
     // Playwright waits for aria-disabled buttons to be enabled.
     await action(page, "done").click({ force: true });
-    expect(await rowNamed(page, WORKING).locator("[role=status]").textContent()).toContain("when the agent stops working");
+    const reason = rowNamed(page, WORKING).locator("[role=status]");
+    expect(await reason.textContent()).toContain("when the agent stops working");
+    const rendered = await reason.evaluate((node) => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+    expect(rendered).toBe(true);
+    expect(await actionsAreReachable(rowNamed(page, WORKING))).toBe(true);
     expect(await action(page, "confirm").count()).toBe(0);
     await action(page, "cancel").click();
-    expect(await verbsSent(page, "inbox.completeChat")).toEqual([]);
+    expect(await verbsSent(page, "conversation.complete")).toEqual([]);
   }));
 
   it("keeps a question and a list on their row through feed updates that move it", async () => {

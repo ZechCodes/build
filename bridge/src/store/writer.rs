@@ -1,10 +1,13 @@
 //! The sole writable SQLite connection. Legacy Store calls and journal work
 //! share this boundary; journal callers must enter it outside app/domain locks.
 use super::secrets::{change::SecretChange, TaskSecretRecord};
+use super::timing::{measure, Operation, TransactionTimings};
 use super::StoreError;
 use crate::secrets::clock::{ClockState, SecretReadClock};
 use rusqlite::{Connection, Transaction, TransactionBehavior};
+use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 type SecretChangeObserver = Arc<dyn Fn(&[SecretChange]) + Send + Sync>;
 type TaskSecretObserver = Arc<dyn Fn(&str, &str, i64) + Send + Sync>;
@@ -35,6 +38,40 @@ pub struct StoreWriter {
     pub(super) fail_next_write: Arc<std::sync::atomic::AtomicBool>,
 }
 
+pub(super) struct WriterConnection<'a> {
+    guard: Option<MutexGuard<'a, Connection>>,
+    operation: Operation,
+    waited: Duration,
+    acquired: Instant,
+}
+
+impl Deref for WriterConnection<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.guard.as_deref().expect("writer is held until drop")
+    }
+}
+
+impl DerefMut for WriterConnection<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.guard
+            .as_deref_mut()
+            .expect("writer is held until drop")
+    }
+}
+
+impl Drop for WriterConnection<'_> {
+    fn drop(&mut self) {
+        let held = self.acquired.elapsed();
+        drop(self.guard.take());
+        self.operation.report(&[
+            ("writer_mutex", Some(self.waited)),
+            ("writer_hold", Some(held)),
+        ]);
+    }
+}
+
 impl StoreWriter {
     pub(super) fn new(connection: Connection) -> Self {
         Self {
@@ -53,7 +90,21 @@ impl StoreWriter {
         }
     }
 
-    pub(super) fn connection(&self) -> MutexGuard<'_, Connection> {
+    #[track_caller]
+    pub(super) fn connection(&self) -> WriterConnection<'_> {
+        let operation = Operation::current();
+        let started = Instant::now();
+        let guard = self.lock_connection();
+        let acquired = Instant::now();
+        WriterConnection {
+            guard: Some(guard),
+            operation,
+            waited: acquired.duration_since(started),
+            acquired,
+        }
+    }
+
+    pub(super) fn lock_connection(&self) -> MutexGuard<'_, Connection> {
         self.connection
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -127,6 +178,7 @@ impl StoreWriter {
         }
     }
 
+    #[track_caller]
     pub(super) fn transaction<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
@@ -134,6 +186,7 @@ impl StoreWriter {
         self.transaction_with_publications(|tx, _| work(tx))
     }
 
+    #[track_caller]
     pub(super) fn transaction_with_publications<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>, &mut super::sync::PublicationBatch) -> Result<T, StoreError>,
@@ -141,6 +194,7 @@ impl StoreWriter {
         self.transaction_with_durability(false, work, |_, _| Ok(()), |_| {})
     }
 
+    #[track_caller]
     pub(super) fn durable_transaction<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, StoreError>,
@@ -148,6 +202,7 @@ impl StoreWriter {
         self.durable_transaction_with_barrier(work, |_, _| Ok(()))
     }
 
+    #[track_caller]
     pub(crate) fn durable_transaction_with_barrier<T, E>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
@@ -159,6 +214,7 @@ impl StoreWriter {
         self.durable_transaction_with_recovery(work, before_commit, |_| {})
     }
 
+    #[track_caller]
     pub(crate) fn durable_transaction_with_recovery<T, E>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
@@ -171,6 +227,7 @@ impl StoreWriter {
         self.transaction_with_durability(true, |tx, _| work(tx), before_commit, after_failure)
     }
 
+    #[track_caller]
     fn transaction_with_durability<T, E>(
         &self,
         full: bool,
@@ -190,25 +247,33 @@ impl StoreWriter {
         {
             return Err(StoreError::Io(std::io::Error::other("injected store failure")).into());
         }
+        let mut timings = TransactionTimings::new();
         self.with_connection_durability(full, |connection| {
             let result = (|| {
+                let starting = Instant::now();
                 let transaction =
-                    connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                    connection.transaction_with_behavior(TransactionBehavior::Immediate);
+                timings.begin = Some(starting.elapsed());
+                let transaction = transaction?;
                 let mut batch = super::sync::PublicationBatch::default();
-                let result = work(&transaction, &mut batch)?;
-                super::task_custody::settle_wait_ends(&transaction)?;
-                let alert_revision = super::alerts::settle(&transaction, self.alerts.rerouting())?;
-                {
-                    #[cfg(test)]
-                    let _phase = crate::timing::phase_samples::phase("sql.write.publication");
-                    super::sync::collect_tasks(&transaction, &mut batch)?;
-                    super::sync::collect_device(&transaction, &mut batch)?;
-                    batch.publish(&transaction, super::sync::now_ms())?;
-                }
-                before_commit(&transaction, &result)?;
+                let (result, alert_revision) = measure(&mut timings.statement_work, || {
+                    let result = work(&transaction, &mut batch)?;
+                    super::task_custody::settle_wait_ends(&transaction)?;
+                    let alert_revision =
+                        super::alerts::settle(&transaction, self.alerts.rerouting())?;
+                    {
+                        #[cfg(test)]
+                        let _phase = crate::timing::phase_samples::phase("sql.write.publication");
+                        super::sync::collect_tasks(&transaction, &mut batch)?;
+                        super::sync::collect_device(&transaction, &mut batch)?;
+                        batch.publish(&transaction, super::sync::now_ms())?;
+                    }
+                    before_commit(&transaction, &result)?;
+                    Ok::<_, E>((result, alert_revision))
+                })?;
                 #[cfg(test)]
                 let _phase = crate::timing::phase_samples::phase("sql.write.commit");
-                self.alerts.projects.commit(transaction)?;
+                self.alerts.projects.commit(transaction, &mut timings)?;
                 self.alerts.committed(alert_revision);
                 if batch.touches_task() {
                     self.task_commits
@@ -224,6 +289,7 @@ impl StoreWriter {
         })
     }
 
+    #[track_caller]
     pub(super) fn with_full_durability<T, E>(
         &self,
         work: impl FnOnce(&mut Connection) -> Result<T, E>,
@@ -234,6 +300,7 @@ impl StoreWriter {
         self.with_connection_durability(true, work)
     }
 
+    #[track_caller]
     fn with_connection_durability<T, E>(
         &self,
         full: bool,
@@ -281,6 +348,26 @@ mod tests {
     use super::*;
     use std::ffi::{c_char, c_int, c_void, CStr};
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn writer_timing_distinguishes_lock_transaction_and_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::new(directory.path()).unwrap();
+        let writer = store.writer();
+        let phases = crate::store::timing::capture_phases(|| {
+            writer
+                .transaction(|tx| {
+                    tx.execute("INSERT INTO meta VALUES ('timed-write','ok')", [])?;
+                    Ok(())
+                })
+                .unwrap();
+        });
+        assert!(phases.contains(&"writer_mutex"), "{phases:?}");
+        assert!(phases.contains(&"writer_hold"), "{phases:?}");
+        assert!(phases.contains(&"sqlite_begin"), "{phases:?}");
+        assert!(phases.contains(&"sqlite_statement_work"), "{phases:?}");
+        assert!(phases.contains(&"sqlite_commit"), "{phases:?}");
+    }
 
     struct PragmaAuthorizer {
         calls: AtomicUsize,

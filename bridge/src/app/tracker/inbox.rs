@@ -89,6 +89,7 @@ impl AppState {
 pub(in crate::app) struct PreparedWatchedTask {
     row: Arc<Value>,
     actor: Option<Box<AgentLabel>>,
+    review: Option<crate::reviews::model::ReviewSummary>,
 }
 
 struct AgentLabel {
@@ -121,7 +122,11 @@ impl PreparedWatchedTask {
             Some(old) if old.as_ref() == &row => Arc::clone(old),
             _ => Arc::new(row),
         };
-        Some(Self { row, actor })
+        Some(Self {
+            row,
+            actor,
+            review: observation.review.clone(),
+        })
     }
 
     pub(in crate::app) fn install(mut self, app: &AppState) -> Arc<Value> {
@@ -133,6 +138,15 @@ impl PreparedWatchedTask {
                     event["text"] = Value::String(super::notices::reader_line(&notice, &current));
                 }
                 event["actor"] = Value::String(current);
+            }
+        }
+        if let Some(accepted) = self
+            .review
+            .as_ref()
+            .and_then(|review| app.held_workspace_review_summary(review))
+        {
+            if &self.row["review_summary"] != accepted {
+                Arc::make_mut(&mut self.row)["review_summary"] = accepted.clone();
             }
         }
         self.row

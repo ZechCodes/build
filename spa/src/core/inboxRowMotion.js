@@ -47,6 +47,28 @@ function reversed(previous, prior, rows, index) {
   return crossed(before, prior) || crossed(prior, after);
 }
 
+// A returning batch can share one gap between stationary rows. Index that
+// gap once per affected container, before removing any of its pictures.
+function returningPictures(arrivals, leaving) {
+  const places = new Map();
+  const returning = new Map();
+  for (const row of arrivals) {
+    const copies = leaving.get(row.dataset.key);
+    if (!copies) continue;
+    const container = row.parentElement;
+    if (!places.has(row)) {
+      let previous = container;
+      for (const child of container.children) {
+        if (arrivals.has(child) || child.hasAttribute(EXITING_ATTRIBUTE)) places.set(child, previous);
+        else previous = child;
+      }
+    }
+    const old = copies.find(copy => places.get(copy) === places.get(row));
+    if (old) returning.set(row, old);
+  }
+  return returning;
+}
+
 const height = element => element.getBoundingClientRect().height;
 
 export function createInboxRowMotion(frame) {
@@ -110,12 +132,15 @@ export function createInboxRowMotion(frame) {
     const leaving = new Map();
     for (const [element, run] of running) {
       sizes.set(element, height(element));
-      if (run.key) leaving.set(run.key, element);
+      if (run.key) {
+        if (!leaving.has(run.key)) leaving.set(run.key, []);
+        leaving.get(run.key).push(element);
+      }
     }
     const transfers = transfersFor(frame, model, leaving);
     if (!timing.duration) return { hooks: { transfers } };
     const changes = [];
-    const arrivals = [];
+    const arrivals = new Set();
     const moved = new Set();
 
     function onExit(row) {
@@ -128,15 +153,13 @@ export function createInboxRowMotion(frame) {
     }
 
     function onEnter(row) {
-      if (row.matches(".conversation-row")) arrivals.push(row);
+      if (row.matches(".conversation-row")) arrivals.add(row);
     }
 
-    function arrive(row) {
+    function arrive(row, old) {
       row.querySelector("[data-pill-key]")?.resetMotion?.();
-      const old = leaving.get(row.dataset.key);
-      const returning = old && old.parentElement === row.parentElement;
-      if (returning) finish(old);
-      changes.push({ element: row, from: returning ? sizes.get(old) : 0 });
+      if (old) finish(old);
+      changes.push({ element: row, from: sizes.get(old) ?? 0 });
     }
 
     // Change an empty hint's height in step with its first or last row.
@@ -165,7 +188,8 @@ export function createInboxRowMotion(frame) {
     }
 
     function play(restore) {
-      arrivals.forEach(arrive);
+      const returning = returningPictures(arrivals, leaving);
+      for (const row of arrivals) arrive(row, returning.get(row));
       // Read natural sizes together, after every group has its new contents.
       for (const change of changes) {
         change.from ??= height(change.element);

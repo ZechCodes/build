@@ -167,3 +167,30 @@ it("lands in the latest state immediately when reduced motion turns on", () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("reclaims the right height after visiting three sections before any exit finishes", () => {
+  model.expanded.add("idle");
+  const moveTo = target => paint(Object.fromEntries(["unread", "working", "idle"].map(id =>
+    [id, [chat(id), ...(target === id ? [chat("traveller")] : [])]])));
+  moveTo("unread");
+  moveTo("working");
+  const original = exits()[0];
+  original.getBoundingClientRect = () => ({ height: 18 });
+  moveTo("idle");
+  moveTo("unread");
+  expect(original.isConnected).toBe(false);
+  expect(effects.get(live("traveller")).frames[0].height).toBe("18px");
+  expect(list.querySelector("#group-unread [data-exiting]")).toBeNull();
+  for (const effect of effects.values()) effect.onfinish?.();
+  expect(exits()).toHaveLength(0);
+});
+
+it("reclaims each picture when a batch of rows returns together", () => {
+  const rows = [chat("one"), chat("two"), chat("three")];
+  paint({ unread: rows });
+  paint({ unread: [], working: rows });
+  paint({ unread: rows, working: [] });
+  expect(list.querySelectorAll("#group-unread [data-exiting]")).toHaveLength(0);
+  expect(list.querySelectorAll("#group-working [data-exiting]")).toHaveLength(3);
+  expect(list.querySelectorAll(".conversation-row")).toHaveLength(3);
+});

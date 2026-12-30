@@ -81,11 +81,28 @@ async function exerciseRows(phone) {
   await finish();
   const endDrift = top("history-6") - reading;
   scroll.scrollTop = 0;
+  // A type filter drops a project heading when its last match leaves.
+  // Its space, including the gap, must close along with the row.
+  function projects(withFirst) {
+    const groups = { ...(withFirst ? { first: [task("atlas", 2)] } : {}), last: [task("other", 1)] };
+    const ids = Object.keys(groups);
+    view.renderInboxGroups(list, { groups, kinds: ["task"], expanded: new Set(ids),
+      metadata: new Map(ids.map(id => [id, { label: id }])), renderTask() {} });
+  }
+  projects(true);
+  const origin = top("other");
+  projects(false);
+  const firstFrame = top("other");
+  await seek(0.3);
+  const halfway = top("other");
+  await finish();
+  const lastFrame = top("other");
+  paint(false);
   window.moveAgain = () => {
     paint(true);
     return { count: effects().length, outgoing: Boolean(exit()), height: height(row("atlas")) };
   };
-  return { initial, full, middle, reversed, remaining, entering, pushed, leaving, drift, endDrift };
+  return { initial, full, middle, reversed, remaining, entering, pushed, leaving, drift, endDrift, origin, firstFrame, halfway, lastFrame };
 }
 
 it.each([{ width: 1200, height: 690 }, { width: 390, height: 740, hasTouch: true }])(
@@ -94,9 +111,12 @@ it.each([{ width: 1200, height: 690 }, { width: 390, height: 740, hasTouch: true
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await mountLayout(page, rail, { basePath });
       await loadBrowserModules(page, modules, basePath);
-      const { initial, full, middle, reversed, remaining, entering, pushed, leaving, drift, endDrift } =
+      const { initial, full, middle, reversed, remaining, entering, pushed, leaving, drift, endDrift, origin, firstFrame, halfway, lastFrame } =
         await page.evaluate(exerciseRows, !!viewport.hasTouch);
       expect(initial).toBe(0);
+      expect(firstFrame).toBeCloseTo(origin, 0);
+      expect(halfway).toBeLessThan(origin - 1);
+      expect(halfway).toBeGreaterThan(lastFrame + 1);
       expect(middle).toMatchObject({ old: { count: "2", moving: 0 }, updated: { count: "7", moving: 0 }, focused: true, unique: 1 });
       expect(middle.incoming).toBeGreaterThan(1);
       expect(middle.outgoing).toBeGreaterThan(1);

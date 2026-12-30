@@ -119,7 +119,7 @@ import {
   surfacesRecord,
 } from "./surfacesCache.js";
 import { coordinatedRead, requestPriorityFields, rpcReadKey } from "./readRequests.js";
-import { pageVisible } from "./visibility.js";
+import { onSyncReturn } from "./visibility.js";
 import { dropBodyPages } from "./bodyPages.js";
 import { isMediaPath } from "./fileViewer.js";
 import { writeUsageLimits } from "./usageLimits.js";
@@ -178,7 +178,7 @@ let holdingLock = false;
 let scopedWriterEligible = false;
 let releaseLock = null;
 let lockWait = null; // the bounded queue for the lock, while it is running
-let visibilityWired = false;
+let stopReturnWatch = null;
 let stopDeviceWatch = null;
 let stopLandingWatch = null;
 let stopThreadWatch = null;
@@ -2888,8 +2888,8 @@ async function syncSessionOnce(deviceId, session) {
 
 /** Coming back to the tab: everything the subscriptions could not say while it
  *  was away is whatever a pass reads, so every open device gets one. */
-function onVisibilityChange() {
-  if (!pageVisible()) return;
+function catchUpOnReturn(reason) {
+  syncDiagnostics.returned(reason);
   for (const { deviceId } of liveContexts()) {
     // A new visibility pass owns its wake. A follower or an already running
     // pass still has to deliver the hint now.
@@ -2916,10 +2916,7 @@ export function startCacheSync() {
   stopVisibleReadWatch = subscribeSyncReads(() => {
     for (const pass of passes.values()) void pass.foreground?.();
   });
-  if (typeof document !== "undefined" && !visibilityWired) {
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    visibilityWired = true;
-  }
+  stopReturnWatch = onSyncReturn(catchUpOnReturn);
   acquireLock();
 }
 
@@ -2931,6 +2928,8 @@ function disposeProjectTerminalSubscriptions() {
 }
 
 function disposeCacheWatches() {
+  stopReturnWatch?.();
+  stopReturnWatch = null;
   stopVisibleReadWatch?.();
   stopVisibleReadWatch = null;
   stopThreadWatch?.();
@@ -2974,10 +2973,6 @@ export function stopCacheSync() {
   diagnosticDevices();
   clearTimeout(lockWait);
   lockWait = null;
-  if (visibilityWired && typeof document !== "undefined") {
-    document.removeEventListener("visibilitychange", onVisibilityChange);
-    visibilityWired = false;
-  }
   holdingLock = false;
   if (releaseLock) releaseLock();
   releaseLock = null;

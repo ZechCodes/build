@@ -82,6 +82,19 @@ describe("an alert that ended while this page could not hear it", () => {
   const answered = () => alertOf({ id: "answered-elsewhere", revision: 10 });
   afterEach(() => vi.useRealTimers());
 
+  it("repairs missed alerts on return without waiting for another greeting", async () => {
+    let current = page([answered()], 10);
+    const call = await connect({ "alerts.list": () => current });
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["answered-elsewhere"]));
+    current = page([alertOf({ id: "new", revision: 11 })], 11);
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(async () => expect(await openIds()).toEqual(["new"]));
+    stop();
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(call.mock.calls.filter(([method]) => method === "alerts.list")).toHaveLength(2);
+  });
+
   it("goes once the bridge can be read, however many tries that takes", async () => {
     await cache.writeAlerts(deviceId, [answered()]);
     expect(await openIds()).toEqual(["answered-elsewhere"]);

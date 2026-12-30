@@ -265,6 +265,21 @@ describe("a host with no panel in it", () => {
 
 
 describe("sync timing on the page", () => {
+  it("copies timing alone without the connection history or identifiers", async () => {
+    recorded = [entry({ detail: "private error" })];
+    const sync = { returns: [{ reason: "focus", frame: 12, inbox: 20, unreadChange: 51, alertChange: 85 }] };
+    const writeText = vi.fn(async () => {});
+    mount({ clipboard: { writeText }, report: () => ({ events: recorded, sync }) });
+    button("diagsynccopy").click();
+    await vi.waitFor(() => expect(button("diagsynccopy").textContent).toBe("Copied"));
+    const text = writeText.mock.calls[0][0];
+    expect(text).toBe(document.querySelector("#diagsync").textContent);
+    expect(text).toContain("focus");
+    expect(text).toContain("alert count +85 ms");
+    expect(text).not.toContain(MAC);
+    expect(text).not.toContain("private");
+  });
+
   it("uses existing polling and clears the sync section", () => {
     let sync = { periods: [{ start: 0, stop: null, passes: [], slowest: [] }], sql: { queued: 0, admitted: 1, timedOutHeld: 1 } };
     mount({ report: () => ({ events: recorded, sync }), clear: () => { recorded = []; sync = { periods: [] }; } });

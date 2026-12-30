@@ -31,7 +31,8 @@ export function connectionDiagnosticsPanelHtml() {
   return `<div class="panel" id="diagnostics">
       <div class="dim" style="font-size:13px;margin-bottom:8px">Connection events and sync timing this tab recorded. Useful when a device keeps dropping or the sync ring keeps spinning.</div>
       <div class="dim" style="font-size:12px;margin-bottom:10px">${esc(PRIVACY_NOTE)}</div>
-      <div class="addproj">
+      <div class="addproj" style="flex-wrap:wrap">
+        <button class="btn mini" id="diagsynccopy">Copy sync timing</button>
         <button class="btn mini" id="diagcopy">Copy</button>
         <button class="btn mini" id="diagshare" hidden>Share</button>
         <button class="btn mini" id="diagclear">Clear</button>
@@ -87,12 +88,11 @@ function painterFor(panel, { history, report, devices }) {
   };
 }
 
-function wireCopy(panel, { report, clipboard, timers, say }) {
-  const copy = panel.querySelector("#diagcopy");
+function wireCopy(copy, text, { clipboard, timers, say }) {
   copy.onclick = async () => {
     say("");
-    if (await copyText(diagnosticsJson(report()), { clipboard })) reportOnButton(copy, "Copied", timers);
-    else say("This browser would not take the clipboard. Select the list and copy it by hand.");
+    if (await copyText(text(), { clipboard })) reportOnButton(copy, "Copied", timers);
+    else say("This browser would not take the clipboard. Select the text you want to copy by hand.");
   };
 }
 
@@ -149,7 +149,8 @@ export function mountConnectionDiagnostics(host, options = {}) {
 
   // The list renders the events; the copy and the share carry the whole record,
   // including how many events the ring had to drop (#60).
-  wireCopy(panel, { report, clipboard, timers, say });
+  wireCopy(panel.querySelector("#diagcopy"), () => diagnosticsJson(report()), { clipboard, timers, say });
+  wireCopy(panel.querySelector("#diagsynccopy"), () => syncDiagnosticsText(report()?.sync), { clipboard, timers, say });
   wireShare(panel, { report, share, say });
   wireClear(panel, { clear, paint, timers, say });
 

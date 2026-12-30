@@ -5,6 +5,34 @@ export function pageVisible() {
   return typeof document === "undefined" || !document.hidden;
 }
 
+// A covered window can stay visible throughout a desktop switch. Give it the
+// same catch-up as a shown tab, but avoid a full read on every quick alt-tab.
+// Wall time also advances while the page's timers are frozen.
+const FOCUS_AWAY_MS = 5_000;
+
+export function onSyncReturn(back) {
+  const doc = globalThis.document, win = globalThis.window;
+  let blurredAt = null;
+  const blur = () => { blurredAt = Date.now(); };
+  const visible = () => {
+    blurredAt = null; // the paired focus event has no second gap to repair
+    if (pageVisible()) back("visible");
+  };
+  const focus = () => {
+    const away = blurredAt !== null && Date.now() - blurredAt >= FOCUS_AWAY_MS;
+    blurredAt = null;
+    if (away && pageVisible()) back("focus");
+  };
+  doc?.addEventListener("visibilitychange", visible);
+  win?.addEventListener("blur", blur);
+  win?.addEventListener("focus", focus);
+  return () => {
+    doc?.removeEventListener("visibilitychange", visible);
+    win?.removeEventListener("blur", blur);
+    win?.removeEventListener("focus", focus);
+  };
+}
+
 /** Gate a poll callback on page visibility: a hidden tab's timers keep firing
  *  (browser-throttled), and every firing drives the bridge's expensive diff
  *  work — so hidden tabs skip the call entirely and the next visible tick

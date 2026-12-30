@@ -319,6 +319,51 @@ it("keeps the page's console over a conversation and the Inbox without losing th
   }, { width: 390, height: 780, hasTouch: true });
 }, 40_000);
 
+it.each([
+  { controls: "inline", panel: "#conversation-host", size: "half" },
+  { controls: "folded", panel: "#inbox-rail", size: "collapsed" },
+])("returns keyboard focus to the panel when $controls console controls hide", async ({ controls, panel, size }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await page.evaluate(() => window.__flowGreet());
+    const folded = controls === "folded";
+    await seedTerminals(page, folded ? ["Shell", "Watch", "Tests"] : ["Shell"]);
+    await update(page, folded ? LIVE : { enabled: false });
+    await openFlowAgent(page, "project-pin");
+    await clearFlowPage(page);
+    const grow = page.locator(`${footer} .console-grow`);
+    const menu = consoleMenu(page);
+    if (folded) {
+      await showConsoles(page, 3);
+      await menu.getByRole("button", { name: "Code · Shell", exact: true }).tap();
+      await showConsoles(page, 3);
+      await menu.getByRole("button", { name: "Over the whole view" }).tap();
+    } else {
+      await page.locator(`${footer} .console-tab-name`).tap();
+      await grow.tap();
+    }
+    await page.locator('#console-region[data-size="full"] .project-terminal-screen').waitFor();
+
+    if (folded) {
+      await page.evaluate(() => window.__layoutModules.layout.revealFace("list", { still: true }));
+      await page.getByRole("button", { name: "Consoles (3)" }).press("Enter");
+    } else {
+      await page.setViewportSize({ width: 844, height: 390 });
+      await page.locator("#inbox-open").tap();
+      await page.locator(input).tap();
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+    const action = folded ? menu.getByRole("button", { name: "Shut the console" }) : grow;
+    await action.press("Enter");
+    await page.locator(`#console-region[data-size="${size}"]`).waitFor();
+    await page.locator(`${footer}[data-console-controls-hidden]`).waitFor();
+    const face = page.locator(panel);
+    expect(await face.evaluate(node => document.activeElement === node)).toBe(true);
+    await page.keyboard.press("Tab");
+    expect(await face.evaluate(node => node.contains(document.activeElement) && document.activeElement !== node)).toBe(true);
+  }, { width: 390, height: 844, hasTouch: true });
+}, 40_000);
+
 it("keeps terminal keyboard focus across phone widths without moveBefore", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath, modules);

@@ -86,6 +86,15 @@ async function checkRow(page, names, hasTouch) {
   return actions[0].x;
 }
 
+async function checkIconCentre(page, name) {
+  const button = control(page, name);
+  const box = await button.boundingBox();
+  const icon = await button.locator("svg").boundingBox();
+  expect(icon, name).not.toBeNull();
+  expect(icon.x + icon.width / 2, `${name} horizontal centre`).toBeCloseTo(box.x + box.width / 2, 1);
+  expect(icon.y + icon.height / 2, `${name} vertical centre`).toBeCloseTo(box.y + box.height / 2, 1);
+}
+
 async function checkArrow(page) {
   const arrow = control(page, "go");
   const style = () => arrow.evaluate((node) => {
@@ -161,6 +170,8 @@ for (const width of [1100, 390, 320]) {
         const askActions = ["go", "snooze", "clear", "send"];
         await checkPrompt(page);
         const arrowAt = await checkRow(page, askActions, hasTouch);
+        await checkIconCentre(page, "go");
+        if (width === 320) await checkIconCentre(page, "send");
         if (!hasTouch) await checkArrow(page);
 
         await page.evaluate((alerts) => window.__footerAlerts(alerts), [update, fromChild]);
@@ -172,6 +183,7 @@ for (const width of [1100, 390, 320]) {
         await checkPrompt(page);
         const sourceActions = ["source", "snooze", "clear", "send"];
         expect(await checkRow(page, sourceActions, hasTouch)).toBeCloseTo(arrowAt, 0);
+        if (width === 320) await checkIconCentre(page, "send");
 
         await prev.click();
         await page.getByText(update.text).waitFor();

@@ -215,7 +215,7 @@
   .alert-option { padding-inline:8px; }
   .alert-card-actions { gap:4px; }
   .alert-card-actions [data-alert-send] span { display:none; }
-  .alert-card-actions [data-alert-send] svg { display:block; width:16px; height:16px; }
+  .alert-card-actions [data-alert-send] svg { display:block; width:16px; height:16px; margin-inline:auto; }
   .alert-card-actions .alert-snooze-action { padding-inline:3px; }
   .alert-panel-source { font-size:12px; }
 }

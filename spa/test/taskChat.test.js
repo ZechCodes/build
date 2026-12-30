@@ -515,6 +515,7 @@ describe("replying", () => {
     const drop = new Event("drop", { bubbles: true, cancelable: true });
     Object.defineProperty(drop, "dataTransfer", { value: { files: [new File(["draft"], "draft.txt")] } });
     form.dispatchEvent(drop);
+    expect(notifyError).toHaveBeenCalledWith(expect.stringMatching(/read-only/i));
     form.requestSubmit();
     await vi.waitFor(async () => expect((await savedDraft()).body).toBe("Keep this draft."));
     expect(listed("tasks.attach")).toEqual([]);

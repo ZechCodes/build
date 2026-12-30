@@ -3204,6 +3204,7 @@ export function wireThreadComposer(root, {
   let canInterrupt = send.dataset.action === "stop-agent";
   let submitting = false;
   let blocked = false;
+  let blockingNote = "";
   let tray = null;
   let voice = null;
   const hasText = () => input.value.trim() !== "";
@@ -3224,7 +3225,12 @@ export function wireThreadComposer(root, {
     });
   };
   const uploadingNote = "A file is still attaching. Press Send again when it finishes.";
+  let failedUploadNote = "";
   const attachmentsChanged = () => {
+    if (failedUploadNote && !tray?.hasFailed()) {
+      if (hint?.textContent === failedUploadNote) say("");
+      failedUploadNote = "";
+    }
     if (hint?.textContent === uploadingNote && !tray?.busy()) say("");
     queueMicrotask(paintAction);
   };
@@ -3232,7 +3238,10 @@ export function wireThreadComposer(root, {
     ids,
     readAttachments,
     writeAttachments,
-    onError: say,
+    onError: (message) => {
+      if (tray?.hasFailed()) failedUploadNote = message;
+      say(message);
+    },
     onChange: attachmentsChanged,
     secretAttachable,
     onSecret: () => secrets.open(),
@@ -3348,7 +3357,10 @@ export function wireThreadComposer(root, {
   const setBlocked = (wanted, message = "") => {
     blocked = !!wanted;
     paintAction();
-    if (!submitting) say(blocked ? message : "");
+    if (submitting) return;
+    const next = blocked ? message : "";
+    if (next !== blockingNote && (blocked || hint?.textContent === blockingNote)) say(next);
+    blockingNote = next;
   };
 
   return {
@@ -3382,6 +3394,7 @@ export function wireThreadComposer(root, {
     },
     dispose: () => {
       unsubscribeContext?.();
+      tray?.dispose();
       voice?.dispose();
       expansion.dispose();
     },

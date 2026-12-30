@@ -11847,6 +11847,18 @@ an open list does only that. A change of page, chat and side is answered once,
 after the turn that made it. A phone, and a floating panel under 740 px, show
 one side at a time and are never greyed.
 
+An external file drag previews the side under the pointer (#860).
+`panelFileDrops.js` cancels the browser’s file navigation in capture.
+`mismatchShade.js` releases the cover and makes the shade transparent to
+pointer events while keeping its controls mounted, so even a focused shade
+button keeps focus on cancellation. Leaving restores the current cover.
+Only the drop turns to that side. The open conversation takes files anywhere
+on its panel, including the nav. On the page, hit testing after the cover
+lifts finds the mounted composer or Files tree under the pointer. The
+targets in `composer.js` and `filesUploadActions.js` own highlighting,
+acceptance and the usual draft or upload queue. A drop elsewhere on the
+page gives a brief notice. Text, links and internal drags leave the shade alone.
+
 `focusedSide.js` keeps the bottom bar's voice and connection controls
 usable above the shade (`SPARED`). The connection indicator and its menu
 carry `data-over-shade`, as do Mute and Stop during a voice session (#1967).

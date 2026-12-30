@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { acknowledgeProvisionalItem, createThreadCache, createThreadState, currentRevisionId, formatRelativeDate, mergeThreadItems, paintThreadEntries, provisionalThreadItem, threadHtml, threadItemKey, timelineEntries, windowFromThreadPayload, wireThreadAttachments, wireThreadComposer, wireThreadLinks, wireThreadPostActions, wireThreadRevisionLinks, withoutProvisionalItem } from "../src/core/thread.js";
 import { createChatRepository } from "../src/core/chatRepository.js";
 import { composerHtml } from "../src/core/composer.js";
+import { removeTile } from "./composerTiles.js";
 import { diffThreadMessages } from "../src/core/notes.js";
 import { fetchThreadAttachment } from "../src/core/threadAttachmentPages.js";
 
@@ -1131,6 +1132,21 @@ describe("sending a message that carries files", () => {
     drop(host, [new File(["a"], "shot.png", { type: "image/png" })]);
     await settle();
     expect(host.querySelector("#ts").dataset.action).toBe("send");
+  });
+
+  it("keeps a refusal through sync until the failed attachment is removed", async () => {
+    const { host, control } = mountWithTray({
+      upload: async () => { throw new Error("This machine disconnected"); },
+    });
+    const hint = host.querySelector("#th");
+    drop(host, [new File(["a"], "shot.png", { type: "image/png" })]);
+    await vi.waitFor(() => expect(hint.textContent).toBe("shot.png: This machine disconnected"));
+
+    control.setBlocked(false, "Applying model…");
+
+    expect(hint.textContent).toBe("shot.png: This machine disconnected");
+    removeTile(host.querySelector(".composer-chip.failed"));
+    expect(hint.textContent).toBe("");
   });
 
   it("names the uploaded files on the send and empties the tray after", async () => {

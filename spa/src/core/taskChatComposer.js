@@ -139,7 +139,7 @@ export function mountTaskChatComposer(host, state, { inputId, refresh, mentions,
   const attachments = mountComposerAttachments(form, {
     ids: { input: inputId },
     upload,
-    onError: (message) => notifyError("Could not attach that file", message),
+    onError: (message) => notifyError(message),
     accepting: () => canReply() && !reply.sending && !secrets.pending(),
     ...secrets.trayOptions,
     readAttachments: () => reply.files,

@@ -16,6 +16,19 @@ the destination again when sending, including when answering an option.
 | One column | A docked panel swaps the list for the conversation. | Back restores the list and keyboard position. |
 | Two columns | The conversation opens between the list and the workspace. | The list remains available for the next selection. |
 
+When the chat and page belong to different places, dragging a file over
+the greyed side reveals it. Moving away or cancelling restores the shade
+and keeps keyboard focus and drafts in place. Dropping turns to that side.
+
+- Anywhere over the open chat or task discussion, including its header,
+  highlight the message box. Add the dropped files to the existing draft
+  and focus the box.
+- On the page, highlight the destination under the pointer, such as a
+  folder in Files or a task comment box. If there’s no destination, briefly
+  explain that files can’t be dropped there.
+- Explain refused attachments and keep the draft. Never open a dropped file
+  in the browser. Text, links and drags within Build leave the shade alone.
+
 When the floating panel is closed, the tray shows what will reopen. Keep it
 plain for the list. Add a small robot for an agent chat or a checkbox for a
 task in the lower right. Name the agent or task number in the tooltip and

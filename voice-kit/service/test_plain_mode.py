@@ -138,6 +138,11 @@ class Turns(Talk):
 
 class Looks(Talk):
     """What is on screen is asked at the first words, and again at the end if that was a while ago."""
+
+    def run(self, result=None):
+        # Keep speech and lookup timing on a fresh clock for each event loop.
+        with stand_ins.in_a_moment():
+            return super().run(result)
     A, B = ({"id": f"task-{n}", "name": name, "number": n} for n, name in ((1, "Pick the logo"), (7, "Fix the gate")))
 
     async def asyncSetUp(self):

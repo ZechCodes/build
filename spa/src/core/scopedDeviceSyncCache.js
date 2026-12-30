@@ -280,7 +280,7 @@ function hydratedIdentity(rows, record, held) {
 
 function acceptsPublication(held, options) {
   return options.accept() && currentCapture(options.captured, options.deviceId, options.active)
-    && captureStillHeld(options.captured, options.addresses, held)
+    && captureStillHeld(options, held)
     && (held[0]?.value?.cursor ?? null) === (options.expectedCursor ?? null);
 }
 
@@ -375,14 +375,39 @@ function currentCapture(capture, deviceId, active) {
     && capture.pending === 0 && taskMutationsPending(deviceId) === 0;
 }
 
-function captureStillHeld(capture, addresses, held) {
-  return addresses.every((address, index) => !pushedSince(address, capture.fence)
-    && (!dataKinds.has(address.kind) || capturedValueCurrent(capture, address, held[index])));
+function captureStillHeld({ captured, addresses, snapshot, records }, held) {
+  const inboxTasks = snapshot && new Set(records.filter((record) => record.kind === "inbox_task").map((record) => record.key));
+  return addresses.every((address, index) => !pushedSince(address, captured.fence)
+    && (!dataKinds.has(address.kind) || capturedValueCurrent(captured, address, held[index], inboxTasks)));
 }
 
-function capturedValueCurrent(capture, address, held) {
+// Opening an unwatched task can update its detail and summary without
+// changing device membership. Require explicit nonmembership on both sides
+// and exclude every task the snapshot could write, including tombstones.
+function outsideInbox(address, held) {
+  const task = held?.value?.task;
+  return (address.kind === "tracker-summary" || address.kind === "tracker-task")
+    && task?.watched === false && task.id === address.sub && task.project_id === address.entityId;
+}
+
+const unwatched = Symbol("unwatched");
+
+function capturedOutsideInbox(capture, address, key) {
+  if (capture.projections.get(key) === unwatched) return true;
+  // A warm detail can predate the summary cache. The first summary must
+  // agree with that exact detail, never infer nonmembership from absence.
+  if (address.kind !== "tracker-summary" || capture.writes.has(key)) return false;
+  const detail = taskAddress(address.deviceId, address.entityId, address.sub);
+  return capture.projections.get(addressKey(detail)) === unwatched;
+}
+
+function capturedValueCurrent(capture, address, held, inboxTasks) {
   const key = addressKey(address), written = capture.writes.get(key) ?? null;
   if (written === recordWriteOf(held)) return true;
+  if (inboxTasks && outsideInbox(address, held) && capturedOutsideInbox(capture, address, key)) {
+    return !inboxTasks.has(address.sub)
+      && !capture.writes.has(addressKey(deviceRecordAddress(address.deviceId, "inbox_task", address.sub)));
+  }
   const owned = deviceOwnedProjection(address.kind, held?.value);
   // A record that did not exist at capture may since hold runtime
   // observations alone, which are still nothing the device owns.
@@ -392,6 +417,7 @@ function capturedValueCurrent(capture, address, held) {
 
 function captureProjections(addresses, held) {
   return new Map(addresses.flatMap((address, index) => {
+    if (outsideInbox(address, held[index])) return [[addressKey(address), unwatched]];
     const projection = deviceOwnedProjection(address.kind, held[index]?.value);
     return held[index] && projection !== undefined ? [[addressKey(address), projection]] : [];
   }));

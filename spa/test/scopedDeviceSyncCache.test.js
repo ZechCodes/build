@@ -854,3 +854,61 @@ it("accepts a committed reset with an already absent cursor after a lease expire
   expect(await writer.reset({ capture, expectedCursor: null })).toBe(true);
   expect(await writer.readCursor()).toBeUndefined();
 });
+
+it("publishes the Inbox once while an unrelated unwatched task opens, preserving its fresh detail", async () => {
+  const writer = create();
+  const places = ["tracker-summary", "tracker-task"].map((kind) => address(kind, "proj-1", "task-2"));
+  const task = { id: "task-2", project_id: "proj-1", watched: false, title: "cached" };
+  for (const place of places) await cache.writeCached(place, { task });
+  const capture = await writer.capture();
+  for (const place of places) await cache.writeCached(place, { task: { ...task, title: "opening" }, read_order: 12 });
+  expect(await writer.publish({ snapshot: true, records: deviceRecords(), capture, response: response() })).toBe(true);
+  expect(await writer.readCursor()).toMatchObject({ cursor: "cursor-1" });
+  expect(await raw("tracker-summary", "proj-1", "task-1")).toMatchObject({ task: { watched: true } });
+  for (const place of places) expect((await cache.readCached(place)).value).toMatchObject({ task: { title: "opening" }, read_order: 12 });
+});
+
+it.each(["incoming", "was watched", "now watched", "push", "unknown"])(
+  "still rejects a snapshot after a concurrent task write with %s membership or authority", async (reason) => {
+    const writer = create(), id = reason === "incoming" ? "task-1" : "task-2";
+    const place = address("tracker-task", "proj-1", id);
+    const task = { id, project_id: "proj-1", watched: reason === "was watched" };
+    await cache.writeCached(place, { task });
+    const capture = await writer.capture();
+    await cache.writeCached(place, { task: { ...task, title: "new", watched: reason === "unknown" ? undefined : reason === "now watched" } });
+    if (reason === "push") (await import("../src/core/pushFence.js")).notePush(place);
+    expect(await writer.publish({ snapshot: true, records: deviceRecords(), capture, response: response() })).toBe(false);
+    expect(await writer.readCursor()).toBeUndefined();
+    expect(await raw("tracker-task", "proj-1", id)).toMatchObject({ task: { title: "new" } });
+  });
+
+it("fences a previous Inbox member omitted from the next snapshot even when the detail already says unwatched", async () => {
+  const writer = create(), records = deviceRecords();
+  expect(await publish(writer, records, { snapshot: true })).toBe(true);
+  const task = { id: "task-1", project_id: "proj-1", watched: false };
+  for (const kind of ["tracker-summary", "tracker-task"]) await cache.writeCached(address(kind, "proj-1", task.id), { task });
+  await cache.writeCached(address("tracker-tasks", "proj-1"), { tasks: [task] });
+  const capture = await writer.capture();
+  await cache.writeCached(address("tracker-task", "proj-1", task.id), { task: { ...task, title: "new" } });
+  expect(await writer.publish({ snapshot: true, records: records.filter((row) => row.kind !== "inbox_task"),
+    expectedCursor: "cursor-1", capture, response: response("after") })).toBe(false);
+  expect((await writer.readCursor()).cursor).toBe("cursor-1");
+});
+
+it("keeps the snapshot when opening a cached detail creates its first unwatched summary", async () => {
+  const writer = create(), tracker = await import("../src/core/trackerCache.js");
+  const task = { id: "task-2", project_id: "proj-1", title: "Opening", watched: false };
+  await tracker.writeTaskRecord(deviceId, task.project_id, task.id, { task, timeline: [] });
+  const capture = await writer.capture();
+  await cache.writeCached(address("tracker-summary", task.project_id, task.id), { task });
+  expect(await writer.publish({ snapshot: true, records: deviceRecords(), capture, response: response() })).toBe(true);
+  expect(await raw("tracker-summary", task.project_id, task.id)).toMatchObject({ task });
+});
+
+it("does not assume nonmembership for a new summary with no captured task", async () => {
+  const writer = create(), capture = await writer.capture();
+  const task = { id: "task-2", project_id: "proj-1", title: "New", watched: false };
+  await cache.writeCached(address("tracker-summary", task.project_id, task.id), { task });
+  expect(await writer.publish({ snapshot: true, records: deviceRecords(), capture, response: response() })).toBe(false);
+  expect(await writer.readCursor()).toBeUndefined();
+});

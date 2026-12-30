@@ -10464,6 +10464,11 @@ Words written beside a staged secret are never sent without it.
   or the bounded lock-wait timeout. A timeout worker remains safe beside a
   resumed holder because cursor comparisons and publication share the same
   transaction. Browsers without Web Locks retain legacy task reads.
+  For large groups of sibling sync and task keys, IndexedDB reads a bounded
+  key range and its values within the same transaction. Results are matched
+  by full key, preserving holes and duplicates. Sparse ranges and task detail
+  ranges containing unrequested bodies fall back to individual reads. Each
+  publication still validates all its guards before writing the cursor.
   The engine stages snapshot pages before publication, then drains changes
   from the snapshot's opaque cursor through each fixed-head continuation.
   Device and project task snapshots request up to 500 rows from page one,

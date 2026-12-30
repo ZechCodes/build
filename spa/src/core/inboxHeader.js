@@ -78,6 +78,12 @@ function mountViews(host, onGrouping) {
     menu.firstElementChild.focus({ preventScroll: true });
   });
 
+  // Shift+Tab can move back to either button without leaving the split
+  // control. Uncover the button that just received focus.
+  host.addEventListener("focusin", event => {
+    if (control.isOpen() && !menu.contains(event.target)) control.closeMenu();
+  });
+
   function paint(face) {
     // A cache repaint can precede the write for a local press. Leave the
     // request and any open menu (including its focused row) in place.

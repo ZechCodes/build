@@ -277,6 +277,9 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     await expectGroupingControls(views, mobile);
     expect(await heading.innerText()).toBe("Projects");
     expect(await filter.getAttribute("aria-label")).toBe("Filter inbox");
+    // Compare the settled text widths. The roll lays out individual letters
+    // and reserves room for both words while it plays.
+    await heading.locator(".inbox-title-roll").waitFor({ state: "detached" });
     const after = await headerBoxes(head);
     expect(after[0]).toEqual(iconBox);
     expect(after[1].left).toBe(menuBox.left);
@@ -350,6 +353,7 @@ it.each([1280, 390, 360, 320])("shares the list header and keeps its controls us
     await expect.poll(() => list.getAttribute("data-view")).toBe("inbox");
     expect(await toggle.getAttribute("aria-label")).toBe("Switch to Projects");
     expect(await heading.innerText()).toBe("Inbox");
+    await heading.locator(".inbox-title-roll").waitFor({ state: "detached" });
     expect(await headerBoxes(head)).toEqual(before);
     await openAndCloseSearch(page, search);
     expect(await page.locator("#group-unread .conversation-context").allTextContents()).toEqual(["Build · #12 · Ready", "Build · Project"]);

@@ -77,6 +77,10 @@ it("navigates by keyboard, restores focus and tabs out to Filter", () => withInb
     expect(await focused(button)).toBe(true);
   }
   await button.press("ArrowDown");
+  await page.keyboard.press("Shift+Tab");
+  expect(await focused(button)).toBe(true);
+  expect(await rows.count()).toBe(0);
+  await button.press("ArrowDown");
   await page.keyboard.press("Tab");
   expect(await rows.count()).toBe(0);
   expect(await focused(page.locator("[data-inbox-filter-open]"))).toBe(true);

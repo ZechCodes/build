@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { inboxChatRow, mountSidePanel, SIDE_PANEL_AGENTS, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import { clickInboxChatTitle, mountSidePanel, SIDE_PANEL_AGENTS, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 const TRACKER = { tracker: "src/core/trackerCache.js" };
 const AGENT = SIDE_PANEL_AGENTS[0];
@@ -57,7 +57,7 @@ async function openChat(page, basePath) {
   await page.evaluate(seedActivity, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT, agentId: AGENT, tasks: HELD });
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   if (await page.locator("#inbox-open").isVisible()) await page.locator("#inbox-open").click();
-  await (await inboxChatRow(page)).click();
+  await clickInboxChatTitle(page);
   await page.locator(AGENTS).getByText("7", { exact: true }).waitFor();
   await page.locator(TASKS).getByText("3", { exact: true }).waitFor();
   await page.locator('.thread-message[data-sequence="20"]').waitFor({ state: "attached" });

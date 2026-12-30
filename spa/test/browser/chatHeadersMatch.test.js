@@ -4,7 +4,7 @@
 import { expect, it } from "vitest";
 import { inboxTaskSelector } from "./inboxGrouping.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
-import { inboxChatRow, mountSidePanel, SIDE_PANEL_AGENTS, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT,
+import { clickInboxChatTitle, mountSidePanel, SIDE_PANEL_AGENTS, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT,
   sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 const modules = { tracker: "src/core/trackerCache.js", alerts: "src/core/alertCache.js" };
@@ -60,7 +60,7 @@ const settle = (page) => page.evaluate(async () => {
 });
 
 async function openAgent(page) {
-  await (await inboxChatRow(page)).click();
+  await clickInboxChatTitle(page);
   const head = page.locator(`${HOST}[data-conversation="agent"] .rail-head[data-hosted-chat-head]`);
   await head.locator(".chat-head-project").waitFor();
   await page.locator(`${HOST} .thread-timeline > .chat-msg`).nth(10).waitFor();
@@ -73,7 +73,7 @@ async function openTask(page, preferred) {
   const row = page.locator(`#inbox-list ${inboxTaskSelector(TASK)} button[data-conversation-key]`);
   const folded = page.locator('#inbox-list [data-inbox-group] > button[aria-expanded="false"]');
   while (!(await row.count()) && await folded.count()) await folded.first().click();
-  await row.click();
+  await row.locator(".conversation-name").click();
   const head = page.locator(`${HOST}[data-conversation="task"] .task-chat-header`);
   await head.locator("[data-task-more]").waitFor();
   await settle(page);

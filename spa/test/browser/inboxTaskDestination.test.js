@@ -17,7 +17,7 @@ const TASK_PAGE = { assigned: "#/device/inbox-device/project/p1/tasks/assigned",
 const currentTask = page => page.locator('#inbox-list button[data-conversation-key][aria-current="page"]');
 
 async function open(page, row, id) {
-  await row.click();
+  await row.locator(".conversation-name").click();
   await page.waitForFunction(id => window.__taskChats.at(-1) === id, id);
   return page.evaluate(() => ({ hash: location.hash, shown: document.querySelector("#conversation-host").dataset.conversation,
     discussion: document.querySelector("#task-chat [data-stub-task]")?.dataset.stubTask }));

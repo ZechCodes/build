@@ -200,7 +200,7 @@ it.each([
     // Both devices have the same project and task IDs. Goblin is selected.
     const project = projectGroup(page, "beast/build");
     await expandInboxGroup(project);
-    await project.locator(`${inboxTaskSelector("same-task")} button[data-conversation-key]`).click();
+    await project.locator(`${inboxTaskSelector("same-task")} .conversation-name`).click();
     const head = page.locator("#conversation-host .task-chat-header");
     await head.getByText("Task on the-beast", { exact: true }).waitFor();
     const name = head.getByText("Build", { exact: true });
@@ -310,7 +310,7 @@ it("keeps project and task identity while hiding redundant controls as the layou
       ["task", project.locator(`${inboxTaskSelector("same-task")} button[data-conversation-key]`),
         "Task on Goblin", ".task-chat-header"],
     ]) {
-      await row.click();
+      await row.locator(".conversation-name").click();
       const head = page.locator(`#conversation-host[data-conversation="${kind}"] ${header}`);
       await head.getByText(title, { exact: true }).waitFor();
       const back = head.getByRole("button", { name: "Back to Inbox" });
@@ -435,7 +435,7 @@ it.each([
       if (view === "inbox" && kind === "task" && !(await row.isVisible())) {
         await list.getByRole("button", { name: /^Unread/ }).click();
       }
-      await row.click();
+      await row.locator(".conversation-name").click();
       const host = page.locator(`#conversation-host[data-conversation="${kind}"]`);
       const head = host.locator(`${header}:visible`);
       const open = kind === "agent" ? head.locator("a.chat-head-project")
@@ -555,7 +555,7 @@ it.each(["inbox", "projects"])("opens a long task chat from %s at its latest mes
     if (view === "projects") await expandInboxGroup(projectGroup(page, "goblin/build"));
     const row = list.locator(`${inboxTaskSelector("same-task")} button[data-conversation-key]`);
     if (!(await row.isVisible())) await list.getByRole("button", { name: /^Unread/ }).click();
-    await row.click();
+    await row.locator(".conversation-name").click();
     const host = page.locator('#conversation-host[data-conversation="task"]');
     const messages = host.locator(".task-chat-message");
     await messages.nth(12).waitFor();

@@ -124,7 +124,7 @@ it.each(SIZES)("starts folded each time a snoozed question opens in agent and ta
     while (!(await taskChat[0].count()) && await folded.count()) await folded.first().click();
     for (const [row, selector] of [agentChat, agentChat, taskChat, taskChat, agentChat]) {
       await page.evaluate(observeOpening, selector);
-      await row.click();
+      await row.locator(".conversation-name").click();
       const panel = page.locator(`${selector} .alert-panel`);
       await panel.waitFor();
       expect(await page.evaluate(() => window.__opening)).toEqual({ folded: true, animations: 0 });

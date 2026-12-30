@@ -591,7 +591,7 @@ it("holds a read chat while open and for five seconds after another is chosen", 
     await page.locator('body[data-layout="two"]').waitFor({ state: "attached", timeout: 4000 });
     await page.clock.install();
     const unread = page.locator("#group-unread .conversation-row").filter({ hasText: "Build Bot" });
-    await unread.locator("button").first().click();
+    await unread.locator(".conversation-name").click();
     await page.locator('#conversation-host[data-conversation="agent"]').waitFor({ state: "attached", timeout: 4000 });
     await page.evaluate(async () => {
       const { cache } = window.__layoutModules;
@@ -604,7 +604,7 @@ it("holds a read chat while open and for five seconds after another is chosen", 
     await unread.locator(".conversation-count").waitFor({ state: "detached", timeout: 4000 });
     await page.clock.fastForward(30000);
     expect(await unread.count()).toBe(1);
-    await page.locator("#group-unread .conversation-row").filter({ hasText: "Designer" }).locator("button").first().click();
+    await page.locator("#group-unread .conversation-row").filter({ hasText: "Designer" }).locator(".conversation-name").click();
     expect(await page.evaluate(() => location.hash)).toBe("");
     await page.clock.fastForward(4500);
     expect(await unread.count()).toBe(1);

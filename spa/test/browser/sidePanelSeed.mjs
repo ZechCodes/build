@@ -74,7 +74,13 @@ export const sidePanelChatKey = (agentId = SIDE_PANEL_AGENTS[0]) =>
 /** Open a seeded chat from the Inbox, which a phone keeps closed until asked. */
 export async function openInboxChat(page, agentId) {
   if (page.viewportSize().width <= 520) await page.locator("#inbox-open").click();
-  await (await inboxChatRow(page, agentId)).click();
+  await clickInboxChatTitle(page, agentId);
+}
+
+/** A row's midpoint can land on an action when the mouse enters it. */
+export async function clickInboxChatTitle(page, agentId) {
+  const row = await inboxChatRow(page, agentId);
+  await row.locator(".conversation-name").click();
 }
 
 /** The inbox's row for one of the seeded chats, its group opened if folded. */

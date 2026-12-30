@@ -8,7 +8,7 @@
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { inboxChatRow, mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import { clickInboxChatTitle, mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: sidePanelModuleGroups() }); });
@@ -26,7 +26,7 @@ const settle = (page) => page.evaluate(() =>
 
 async function openChat(page) {
   await page.locator("#inbox-open").click();
-  await (await inboxChatRow(page)).click();
+  await clickInboxChatTitle(page);
   await page.locator(`${HEAD} [data-chat-back]`).waitFor({ state: "visible" });
   await settle(page);
 }

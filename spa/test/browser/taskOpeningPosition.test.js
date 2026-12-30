@@ -231,7 +231,7 @@ async function openInboxTask(page) {
   while (!(await task.count()) && await folded.count()) await folded.first().click();
   expect(await task.count()).toBe(1);
   const origin = await page.evaluate(() => location.hash);
-  await task.click();
+  await task.locator(".conversation-name").click();
   // The inbox opens a discussion in place. Only Open in project changes the route.
   const chat = page.locator("#task-chat");
   await chat.locator("[data-task-chat-title]").filter({ hasText: "Cached task" }).waitFor();

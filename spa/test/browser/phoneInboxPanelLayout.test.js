@@ -6,7 +6,7 @@
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
-import { SIDE_PANEL_AGENTS, inboxChatRow, mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import { SIDE_PANEL_AGENTS, clickInboxChatTitle, inboxChatRow, mountSidePanel, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: sidePanelModuleGroups() }); }, 30_000);
@@ -139,7 +139,7 @@ for (const size of PHONES) {
     await session.withPage(async ({ page, basePath }) => {
       await mountSidePanel(page, basePath);
       await openInbox(page);
-      await (await inboxChatRow(page)).click();
+      await clickInboxChatTitle(page);
       await page.locator("#conversation-host [data-chat-back]:visible").waitFor();
       await settle(page);
       expect(await page.evaluate(readInbox)).toMatchObject({ open: true, face: "detail", edges: FULL_SCREEN.edges, viewInert: true, focus: "chat" });

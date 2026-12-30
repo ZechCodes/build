@@ -9,7 +9,7 @@
 //! each project was sent is kept in the store, so a restart never sends it
 //! twice.
 
-use super::{notice, tasks_of, Quiet};
+use super::{link_workspace_tasks, notice, subject_from_workspace, tasks_of, Quiet};
 use crate::agent_message::MessageKind;
 use crate::app::AppState;
 use crate::reclaim::ReclaimPolicy;
@@ -82,24 +82,50 @@ impl AppState {
     /// Every quiet workspace the service measures, by project, as its last
     /// verdict stands.
     fn quiet_workspaces_by_project(&self) -> BTreeMap<String, Vec<Quiet>> {
-        let linked = self.tasks_linking_workspaces();
-        let mut quiet: BTreeMap<String, Vec<Quiet>> = BTreeMap::new();
-        for workspace in self
+        let workspaces: Vec<_> = self
             .measured_workspaces(None)
             .filter(|workspace| self.refuse_archived_project(&workspace.project_id).is_ok())
-        {
-            let Some(record) = self
-                .workspace_lifecycle
-                .get(&workspace.id)
-                .filter(|record| record.idle)
-            else {
-                continue;
-            };
+            .filter_map(|workspace| {
+                let record = self
+                    .workspace_lifecycle
+                    .get(&workspace.id)
+                    .filter(|record| record.idle)?;
+                Some((workspace, record))
+            })
+            .collect();
+        if workspaces.is_empty() {
+            return BTreeMap::new();
+        }
+        let ids: Vec<_> = workspaces
+            .iter()
+            .map(|(workspace, _)| workspace.id.as_str())
+            .collect();
+        let linked = self.store.as_ref().map_or_else(
+            || Ok(Default::default()),
+            |store| {
+                link_workspace_tasks(self.projects.iter().map(|project| {
+                    store
+                        .workspace_digest_tasks(&project.project_key, &ids)
+                        .map_err(|error| format!("read the tasks of {}: {error}", project.id))
+                }))
+            },
+        );
+        let mut quiet: BTreeMap<String, Vec<Quiet>> = BTreeMap::new();
+        for (workspace, record) in workspaces {
             quiet
                 .entry(workspace.project_id.clone())
                 .or_default()
                 .push(Quiet {
-                    subject: self.reclaim_subject(workspace, tasks_of(&linked, &workspace.id)),
+                    // The digest formats the last verdict. It does not
+                    // need a fresh eligibility check or storage boundary.
+                    subject: subject_from_workspace(
+                        workspace,
+                        tasks_of(&linked, &workspace.id),
+                        Vec::new(),
+                        None,
+                        None,
+                        None,
+                    ),
                     record: record.clone(),
                     first: !record.listed_since_quiet(),
                 });
@@ -123,17 +149,22 @@ impl AppState {
             );
             return false;
         }
-        for quiet in workspaces {
-            // A workspace is recorded on its tasks the first time a digest
-            // that lists it lands, not every day after.
-            if quiet.first {
-                self.note_on_linked_tasks(
+        // A workspace is recorded on its tasks the first time a digest
+        // that lists it lands, not every day after.
+        let events: Vec<_> = workspaces
+            .iter()
+            .filter(|quiet| quiet.first)
+            .flat_map(|quiet| {
+                Self::workspace_task_events(
                     &quiet.subject,
                     TaskEventKind::WorkspaceIdle,
                     &quiet.record,
                     policy,
-                );
-            }
+                )
+            })
+            .collect();
+        self.note_workspace_events(&events);
+        for quiet in workspaces {
             if let Some(record) = self
                 .workspace_lifecycle
                 .get_mut(&quiet.subject.workspace_id)

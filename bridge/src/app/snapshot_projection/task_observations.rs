@@ -354,13 +354,23 @@ impl AppState {
         task: &str,
         row: Option<Arc<Value>>,
     ) {
+        self.edit_project_watched_tasks(project, |watched| watched.edit(task, row));
+    }
+
+    /// A durable event fences older maintenance rows even if its own
+    /// observation failed. Keep the accepted rows until the next refresh.
+    pub(in crate::app) fn fence_snapshot_watched_tasks(&self, project: &str) {
+        self.edit_project_watched_tasks(project, |_| {});
+    }
+
+    fn edit_project_watched_tasks(&self, project: &str, edit: impl FnOnce(&mut WatchedTasks)) {
         let Some(project) = self.projects.get(project) else {
             return;
         };
         let mut projects = self.snapshot_observations.project_tasks.lock().unwrap();
         let current = ProjectTaskRows::for_project(&mut projects, project);
         current.generation = self.read_view.next_version();
-        current.watched.edit(task, row);
+        edit(&mut current.watched);
     }
 
     pub(in crate::app) fn install_snapshot_task_delivery(

@@ -108,6 +108,7 @@ use crate::app::{require_str, AppState};
 use crate::store::{Store, TaskSecretRequest, TrackerTaskPublication};
 use crate::tracker::{Actor, Task, TaskComment, TaskEvent, TaskEventKind};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What a verb is about to write: the record as it now stands, and everything
 /// the timeline should say about how it got there.
@@ -694,14 +695,75 @@ impl AppState {
         kind: TaskEventKind,
         payload: Value,
     ) -> Result<(), String> {
-        let (project_id, _) = self.tracker_task(task_id)?;
         let now = crate::store::now_rfc3339();
         let event = TaskEvent::new(task_id, actor.clone(), kind, payload, &now);
-        self.tracker_store()?
-            .append_tracker_task_event(&event)
-            .stored()?;
-        self.note_tasks_changed(&project_id, task_id);
+        self.record_quiet_events(&[event])
+    }
+
+    /// Quiet events can update the last event on an inbox row. They leave
+    /// task counts, ownership and ancestor stall markers alone.
+    pub(in crate::app) fn record_quiet_events(
+        &mut self,
+        events: &[TaskEvent],
+    ) -> Result<(), String> {
+        let mut targets = BTreeMap::<_, BTreeSet<_>>::new();
+        for event in events {
+            let (project_id, task) = self.tracker_task(&event.task_id)?;
+            targets
+                .entry((project_id, task.project_path))
+                .or_default()
+                .insert(event.task_id.clone());
+        }
+        let store = self.tracker_store()?;
+        store.append_tracker_task_events(events).stored()?;
+        self.note_task_admission_keys(targets.iter().flat_map(|((_, key), tasks)| {
+            tasks.iter().map(move |task| (task.as_str(), key.as_str()))
+        }));
+        if self.snapshot_projection_initialized() {
+            for ((project, key), tasks) in &targets {
+                self.refresh_quiet_task_rows(store, project, key, tasks);
+            }
+            self.publish_task_snapshot_projection();
+        }
+        for ((project, _), tasks) in targets {
+            self.changes
+                .note_tasks(&project, &tasks.into_iter().collect::<Vec<_>>());
+        }
         Ok(())
+    }
+
+    fn refresh_quiet_task_rows(
+        &self,
+        store: &Store,
+        project: &str,
+        key: &str,
+        tasks: &BTreeSet<String>,
+    ) {
+        let rows = store.read_task_projection(|read| {
+            tasks
+                .iter()
+                .map(|task| {
+                    Ok(read
+                        .tracker_task_inbox_observation(key, task)
+                        .stored()?
+                        .as_ref()
+                        .and_then(|observation| {
+                            self.watched_task_observation_row(project, observation)
+                        }))
+                })
+                .collect::<Result<Vec<_>, _>>()
+        });
+        match rows {
+            Ok(rows) => {
+                for (task, row) in tasks.iter().zip(rows) {
+                    self.install_snapshot_watched_task(project, task, row);
+                }
+            }
+            Err(error) => {
+                self.fence_snapshot_watched_tasks(project);
+                eprintln!("quiet task observation {project}: {error}");
+            }
+        }
     }
 
     /// Add the links asked for, each checked against the task's own project

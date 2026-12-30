@@ -206,13 +206,22 @@ impl Store {
 
     /// Append quiet bookkeeping without resaving the task or moving it on the board.
     pub fn append_tracker_task_event(&self, event: &TaskEvent) -> Result<(), StoreError> {
+        self.append_tracker_task_events(std::slice::from_ref(event))
+    }
+
+    pub(crate) fn append_tracker_task_events(
+        &self,
+        events: &[TaskEvent],
+    ) -> Result<(), StoreError> {
         self.in_waiting_on_transaction(|tx| {
-            if task_row_version(tx, &event.task_id)?.is_none() {
-                return Err(StoreError::ReviewTaskNotFound {
-                    task_id: event.task_id.clone(),
-                });
+            for event in events {
+                if task_row_version(tx, &event.task_id)?.is_none() {
+                    return Err(StoreError::ReviewTaskNotFound {
+                        task_id: event.task_id.clone(),
+                    });
+                }
+                append_event(tx, event)?;
             }
-            append_event(tx, event)?;
             Ok(())
         })
     }
@@ -427,6 +436,36 @@ impl Store {
         filter: TaskFilter<'_>,
     ) -> Result<Vec<Task>, StoreError> {
         self.with_read(|read| read.list_tracker_tasks(project_path, filter))?
+    }
+
+    /// Read the original records linking a quiet workspace. Legacy links
+    /// and titles are neither capped nor dependent on a derived projection.
+    pub(crate) fn workspace_digest_tasks(
+        &self,
+        project: &str,
+        workspace_ids: &[&str],
+    ) -> Result<Vec<Task>, StoreError> {
+        let ids = serde_json::to_string(workspace_ids).expect("workspace ids serialize");
+        self.with_read(|read| {
+            let mut statement = read.connection().prepare_cached(
+                "SELECT id, record, row_version FROM tracker_tasks
+                 WHERE project_key = ?1
+                   AND (EXISTS (
+                            SELECT 1 FROM json_each(record, '$.links.workspace_ids') AS link
+                            WHERE link.value IN (SELECT value FROM json_each(?2))
+                        )
+                        OR json_type(record, '$.links.workspace_ids') <> 'array')
+                 ORDER BY number DESC",
+            )?;
+            let mut rows = statement.query(rusqlite::params![project, ids])?;
+            let mut tasks = Vec::new();
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let raw: String = row.get(1)?;
+                tasks.push(decode_task(&raw, &id, row.get(2)?)?);
+            }
+            Ok(tasks)
+        })?
     }
 
     /// One stretch of a project's list, newest first: the tasks numbered

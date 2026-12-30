@@ -49,7 +49,7 @@ use crate::reclaim::{
 };
 use crate::store::Store;
 use crate::timing::LoggedAppLock;
-use crate::tracker::{Actor, Task, TaskEventKind, TaskState};
+use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind, TaskState};
 use crate::workspace::{Workspace, WorkspaceStatus};
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -316,6 +316,14 @@ impl AppState {
             app.sweep_settlement_claims(&measured, now_ms)
         })
         .settle_measured(measured, now_ms, policy);
+        Self::sweep_idle_digests(state, now_ms, policy);
+    }
+
+    pub(in crate::app) fn sweep_idle_digests(
+        state: &AppMutex,
+        now_ms: i64,
+        policy: &ReclaimPolicy,
+    ) {
         LoggedAppLock::lock_planned(state, "workspace.reclaim.digest", |app| {
             app.idle_digest_claims(now_ms, policy)
         })
@@ -767,22 +775,6 @@ impl AppState {
             .filter(|workspace| workspace.managed && workspace.status != WorkspaceStatus::Finished)
     }
 
-    fn reclaim_subject(
-        &self,
-        workspace: &Workspace,
-        tasks: Result<Vec<LinkedTask>, String>,
-    ) -> Subject {
-        let holds = self.live_holds(workspace, &tasks);
-        subject_from_workspace(
-            workspace,
-            tasks,
-            holds,
-            self.workspace_boundary(workspace),
-            self.conversation_activity_of(workspace),
-            self.workspace_lifecycle.get(&workspace.id).cloned(),
-        )
-    }
-
     /// The managed-storage boundary a walk of this workspace holds to.
     pub(in crate::app) fn workspace_boundary(
         &self,
@@ -973,6 +965,18 @@ impl AppState {
         record: &LifecycleRecord,
         policy: &ReclaimPolicy,
     ) {
+        self.note_workspace_events(&Self::workspace_task_events(subject, kind, record, policy));
+    }
+
+    fn workspace_task_events(
+        subject: &Subject,
+        kind: TaskEventKind,
+        record: &LifecycleRecord,
+        policy: &ReclaimPolicy,
+    ) -> Vec<TaskEvent> {
+        if subject.tasks.is_empty() {
+            return Vec::new();
+        }
         let payload = json!({
             "workspace_id": subject.workspace_id,
             // What "quiet" meant when this was written: Settings can move it.
@@ -984,14 +988,26 @@ impl AppState {
             "size_bytes": record.size_bytes,
             "pruned_bytes": record.pruned_bytes,
         });
-        for task in &subject.tasks {
-            if let Err(error) =
-                self.record_quiet_event(&task.task_id, &Actor::Build, kind, payload.clone())
-            {
+        let now = crate::store::now_rfc3339();
+        subject
+            .tasks
+            .iter()
+            .map(|task| TaskEvent::new(&task.task_id, Actor::Build, kind, payload.clone(), &now))
+            .collect()
+    }
+
+    fn note_workspace_events(&mut self, events: &[TaskEvent]) {
+        if events.is_empty() || self.record_quiet_events(events).is_ok() {
+            return;
+        }
+        // A rejected batch must not prevent the other tasks hearing about
+        // their workspaces. Retry each append with its original event ID.
+        for event in events {
+            if let Err(error) = self.record_quiet_events(std::slice::from_ref(event)) {
                 eprintln!(
-                    "workspace reclaim: note {} on #{}: {error}",
-                    kind.as_str(),
-                    task.number
+                    "workspace reclaim: note {} on {}: {error}",
+                    event.kind.as_str(),
+                    event.task_id
                 );
             }
         }

@@ -1,6 +1,8 @@
 //! The workspace reclaim service and `workspace.reclaim` (#135), end to end
 //! over a real project, workspace and tracker.
 
+mod digest_budget;
+
 use super::project_agent::{rooted, workspace};
 use super::tracker::{filed, tracked_with_origin};
 use super::*;

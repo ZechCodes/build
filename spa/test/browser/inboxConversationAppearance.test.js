@@ -113,7 +113,7 @@ it.each([
       expect(await task.locator(".conversation-icon svg.lucide-square-check").isVisible()).toBe(true);
       await captureLayout(page, `conversation-appearance-${theme}-${width}-inbox.png`);
 
-      await task.locator("button[data-conversation-key]").click();
+      await task.locator(".conversation-name").click();
       const chat = page.locator("#task-chat");
       const cards = chat.locator(".task-chat-message > .task-comment-card");
       await expect.poll(() => cards.count()).toBe(3);
@@ -124,7 +124,7 @@ it.each([
       await captureLayout(page, `conversation-appearance-${theme}-${width}-task.png`);
 
       if (!desktop) await page.locator("[data-task-chat-back]").click();
-      await codex.locator("button[data-conversation-key]").click();
+      await codex.locator(".conversation-name").click();
       const agent = page.locator("#agent-rail");
       await agent.getByText("Agent response", { exact: true }).waitFor();
       expect(await agent.locator(".chat-msg.agent .thread-body").count()).toBe(1);

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
-import { inboxChatRow, mountSidePanel, SIDE_PANEL_DEVICE, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import { clickInboxChatTitle, mountSidePanel, SIDE_PANEL_DEVICE, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 const modules = { deviceFilter: "src/core/deviceFilter.js" };
 const session = await useLayoutSession([], sidePanelModuleGroups(modules));
@@ -9,7 +9,7 @@ it("updates the open project chat from the full cached device inventory", async 
   await session.withPage(async ({ page, basePath }) => {
     await mountSidePanel(page, basePath, { motion: "reduce", preferred: "two", modules });
     page.setDefaultTimeout(5000);
-    await (await inboxChatRow(page)).click();
+    await clickInboxChatTitle(page);
     const panel = page.locator("#conversation-host .rail-panel");
     const header = panel.locator(".rail-head");
     const device = header.locator(".chat-head-device");

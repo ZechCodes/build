@@ -79,7 +79,7 @@ async function openInboxChat(page) {
   const folded = page.locator('#inbox-list [data-inbox-group]:visible > button[aria-expanded="false"]');
   while (!(await chat.count()) && await folded.count()) await folded.first().click();
   expect(await chat.count()).toBe(1);
-  await chat.click();
+  await chat.locator(".conversation-name").click();
 }
 
 // Start sampling before navigation. Box geometry comes from the first visible

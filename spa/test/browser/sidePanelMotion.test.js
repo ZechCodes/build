@@ -7,7 +7,7 @@
 
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { openLayoutSession } from "./layoutHarness.mjs";
-import { inboxChatRow, mountSidePanel, sidePanelChatKey, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
+import { clickInboxChatTitle, inboxChatRow, mountSidePanel, sidePanelChatKey, sidePanelModuleGroups } from "./sidePanelSeed.mjs";
 
 let session;
 beforeAll(async () => { session = await openLayoutSession({ moduleGroups: sidePanelModuleGroups() }); });
@@ -64,7 +64,7 @@ function installPanelProbe() {
 }
 
 async function openChat(page, agentId) {
-  await (await inboxChatRow(page, agentId)).click();
+  await clickInboxChatTitle(page, agentId);
   // The conversation's own head: a project's rail stands up after a cache read,
   // behind a stand-in head that already has Back.
   await page.locator('#conversation-host[data-conversation="agent"] #rail-panel [data-chat-back]').waitFor({ state: "attached" });

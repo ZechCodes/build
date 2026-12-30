@@ -243,7 +243,7 @@ it("remembers switching to a second agent in the same project's Agents panel", a
         items: [{ type: "message", data: { sequence: 1, role: "agent", body: "Worker response" } }], deliveredSequence: 1,
       });
     }, WATCH_DEVICE);
-    await page.locator(agent).first().click();
+    await page.locator(agent).first().locator(".conversation-name").click();
     await message(page).waitFor();
     await page.locator('[data-floating-panel="subagents"]').click();
     await page.locator('[data-build-agent="worker"]').click();

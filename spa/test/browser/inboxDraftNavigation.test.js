@@ -67,12 +67,12 @@ it("restores the editable task draft after visiting an agent conversation", asyn
     const chat = page.locator('#conversation-host[data-conversation="task"] #task-chat');
     const composer = chat.getByPlaceholder(/reply to task/i);
     const draft = "Two draft";
-    await task.click();
+    await task.locator(".conversation-name").click();
     await composer.fill(draft);
-    await page.locator('#inbox-list .conversation-row[data-kind="chat"] button[data-conversation-key]').click();
+    await page.locator('#inbox-list .conversation-row[data-kind="chat"] .conversation-name').click();
     await page.locator('#conversation-host[data-conversation="agent"]').getByText("Agent response", { exact: true }).waitFor();
 
-    await task.click();
+    await task.locator(".conversation-name").click();
     await expect.poll(() => task.getAttribute("aria-current")).toBe("page");
     await chat.locator("[data-task-chat-title]").filter({ hasText: "Your next choice" }).waitFor();
     await composer.waitFor({ state: "visible" });

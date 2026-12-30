@@ -34,8 +34,8 @@ const withChat = (width, seeded, check) => session.withPage(async ({ page, baseP
   await check(page);
 }, { width, height: 844, hasTouch: width <= 640 });
 
-const expectNoOverlap = (row) => row.order.slice(1).forEach((name, index) =>
-  expect(row[name].left, name).toBeGreaterThanOrEqual(row[row.order[index]].right - 0.5));
+const expectNoOverlap = (row, order = row.order) => order.slice(1).forEach((name, index) =>
+  expect(row[name].left, name).toBeGreaterThanOrEqual(row[order[index]].right - 0.5));
 
 it.each([320, 390, 1320])("puts the controls together on the right at %ipx, and shortens the model first", async (width) => {
   await withChat(width, seed(), async (page) => {
@@ -61,10 +61,12 @@ it.each([320, 390, 1320])("puts the controls together on the right at %ipx, and 
     await page.locator(PARTS.field).fill("A draft");
     await settled(page);
     const open = await readRow(page);
-    expect(open.order.filter((name) => name !== "field")).toEqual(["runtime", "model", "attach", "mic", "send"]);
-    // With the message out of the row, the name has all the room it may take:
-    // its own limit, or on the narrowest phone what the other controls leave.
-    expect(open.model.width).toBeCloseTo(width === 320 ? 86 : 96, 0);
+    const controls = open.order.filter((name) => name !== "field");
+    expect(controls).toEqual(["runtime", "model", "attach", "mic", "send"]);
+    expectNoOverlap(open, controls);
+    // A phone chat fills the screen. Even at 320px the model reaches its
+    // 96px limit once the message has its own row.
+    expect(open.model.width).toBeCloseTo(96, 0);
     for (const name of ["model", "attach", "mic", "send"]) expect(open[name].middle, name).toBeCloseTo(open.runtime.middle, 0);
   });
 }, 40_000);

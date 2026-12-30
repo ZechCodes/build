@@ -142,9 +142,12 @@ function positionOpenMenu() {
   if (!menu) return;
   const anchor = host.querySelector(".connection-status").getBoundingClientRect();
   const { clientWidth, clientHeight } = document.documentElement;
+  const visual = host.closest("#phone-bottom-bar") ? window.visualViewport : null;
+  const top = visual?.offsetTop ?? 0;
+  const bottom = visual ? top + visual.height : clientHeight;
   const edge = 8;
-  const above = anchor.top - 2 * edge;
-  const below = clientHeight - anchor.bottom - 2 * edge;
+  const above = anchor.top - top - 2 * edge;
+  const below = bottom - anchor.bottom - 2 * edge;
   const opensBelow = menu.scrollHeight + 2 > above && below > above;
   menu.style.maxHeight = `${Math.max(0, opensBelow ? below : above)}px`;
 
@@ -179,12 +182,16 @@ function paintMenuOpen(host, open, restoreFocus = false) {
   if (open) {
     positionOpenMenu();
     window.addEventListener("resize", positionOpenMenu);
+    window.visualViewport?.addEventListener("resize", positionOpenMenu);
+    window.visualViewport?.addEventListener("scroll", positionOpenMenu);
     host.ownerDocument.addEventListener("keydown", onMenuKey, true);
     host.ownerDocument.addEventListener("pointerdown", onOutsidePress, true);
     host.ownerDocument.addEventListener("focusin", onOutsidePress, true);
     return;
   }
   window.removeEventListener("resize", positionOpenMenu);
+  window.visualViewport?.removeEventListener("resize", positionOpenMenu);
+  window.visualViewport?.removeEventListener("scroll", positionOpenMenu);
   host.ownerDocument.removeEventListener("keydown", onMenuKey, true);
   host.ownerDocument.removeEventListener("pointerdown", onOutsidePress, true);
   host.ownerDocument.removeEventListener("focusin", onOutsidePress, true);

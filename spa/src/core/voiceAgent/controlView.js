@@ -5,6 +5,7 @@ import handIcon from "lucide-static/icons/hand.svg?raw";
 import chevronIcon from "lucide-static/icons/chevron-down.svg?raw";
 import alertIcon from "lucide-static/icons/circle-alert.svg?raw";
 import { mountPressControl } from "./pressControl.js";
+import { mountVoiceDetails } from "./tray.js";
 
 const holdHelp = "Keep listening but wait to speak until I release Hold.";
 const button = (action, label, icon, attributes = "") =>
@@ -14,29 +15,38 @@ const micHtml = `<span class="voice-mic" aria-hidden="true">
   <span class="voice-mic-outline">${micIcon}</span><span class="voice-mic-fill">${micIcon}</span>
   <span class="voice-mic-off">${micOffIcon}</span></span>`;
 /** Offers an answer to what voice heard and took to be for someone else. */
-export const ignoredHtml = `<div class="voice-ignored" hidden><span class="voice-ignored-text">Was that for voice?</span>
+const ignoredHtml = `<div class="voice-ignored" hidden><span class="voice-ignored-text">Was that for voice?</span>
   <button type="button" class="voice-answer" data-voice-action="answer" title="Answer what voice just heard"><span>Answer</span></button></div>`;
 const stopHtml = '<span class="voice-stop-square" aria-hidden="true"></span>';
+const settingsHtml = button("settings", "Voice input settings", chevronIcon, 'aria-haspopup="dialog" aria-expanded="false"');
+const holdHtml = button("hold", "Hold voice", handIcon, `aria-pressed="false" aria-description="${holdHelp}"`);
+
+function detailsHtml() {
+  return `<section id="voice-tray" class="voice-tray" role="dialog" aria-label="Voice controls" hidden>
+    ${ignoredHtml}
+    <div class="voice-tray-tools">${holdHtml}${settingsHtml}</div>
+    <button type="button" class="voice-talk" data-voice-action="ptt-mode" hidden>${micIcon} Push to talk</button>
+    <p class="voice-talk-cue" hidden></p>
+    <button type="button" class="voice-talk" data-voice-action="press-large" hidden>${micIcon} Hold to talk</button>
+  </section>`;
+}
 
 function controlsHtml(phone) {
   const pressed = 'aria-pressed="false"';
-  return `${phone ? ignoredHtml : ""}<div class="voice-controls" role="group" aria-label="Voice agent">
+  return `<div class="voice-controls" role="group" aria-label="Voice agent">
     ${button("start", "Start voice", startVoiceIcon)}
     ${button("error", "Voice session ended. Show details", alertIcon, 'aria-haspopup="dialog" hidden')}
     <div class="voice-active" hidden>
       ${phone ? "" : ignoredHtml}
-      ${waveHtml}
+      ${phone ? button("more", "Open voice controls", `${waveHtml}${chevronIcon}`, 'aria-controls="voice-tray" aria-expanded="false"') : waveHtml}
       <span class="voice-input-control">
         ${button("mute", "Mute microphone", micHtml, pressed)}
-        ${phone ? "" : button("press", "Hold to talk", micHtml, "hidden")}
-        ${button("settings", "Voice input settings", chevronIcon, 'aria-haspopup="dialog" aria-expanded="false"')}
+        ${phone ? "" : button("press", "Hold to talk", micHtml, "hidden") + settingsHtml}
       </span>
-      ${button("hold", "Hold voice", handIcon, `${pressed} aria-description="${holdHelp}"`)}
+      ${phone ? "" : holdHtml}
       ${button("stop", "Stop voice", stopHtml)}
     </div></div>
-    ${phone ? `<button type="button" class="voice-talk" data-voice-action="ptt-mode" hidden>${micIcon} Push to talk</button>
-      <p class="voice-talk-cue" hidden></p>
-      <button type="button" class="voice-talk" data-voice-action="press-large" hidden>${micIcon} Hold to talk</button>` : ""}`;
+    ${phone ? detailsHtml() : ""}`;
 }
 
 /** Above the button, where a thumb on it doesn't cover the words. */
@@ -74,7 +84,7 @@ function paintButtons(controls, state, phone) {
 /** Where the focus goes when its control goes away. After Answer that is never
  *  Stop, which a second Enter would press. */
 function nextFocus(focused, controls, press) {
-  if (focused === controls.answer) return [controls.mute, controls.settings];
+  if (focused === controls.answer) return [controls.more || controls.mute, controls.settings];
   return [focused === controls["ptt-mode"] && !press.hidden ? press : controls.stop];
 }
 
@@ -91,7 +101,23 @@ function markOverPage(group, state) {
   for (const mark of ["data-over-shade", "data-keeps-panel"]) group.toggleAttribute(mark, state.connection !== "off");
 }
 
-export function mountControlView(host, controller, { phone = false, openMenu }) {
+function statusLabel(state) {
+  if (state.connection === "opening" || state.opening) return "starting";
+  if (state.hold) return "held";
+  if (state.playback === "playing") return "speaking";
+  return state.mic === "muted" ? "muted" : "listening";
+}
+
+function paintDetails(controls, state, blocked) {
+  const status = statusLabel(state);
+  controls.more.dataset.status = status;
+  controls.more.toggleAttribute("data-ignored", Boolean(state.ignored));
+  accessibleLabel(controls.more, `Voice ${status}. Open voice controls${state.ignored ? ". Review what voice heard" : ""}`);
+  controls.more.disabled = blocked;
+  if (blocked) controls.start.disabled = controls.error.disabled = true;
+}
+
+export function mountControlView(host, controller, { phone = false, menu }) {
   host.innerHTML = controlsHtml(phone);
   const controls = Object.fromEntries([...host.querySelectorAll("[data-voice-action]")]
     .map(element => [element.dataset.voiceAction, element]));
@@ -102,9 +128,10 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
   const press = controls.press || controls["press-large"];
   const cue = host.querySelector(".voice-talk-cue");
   const pressBinding = mountPressControl(press, controller);
+  const details = phone ? mountVoiceDetails(host, controls.more, controller, menu) : null;
   const click = (name, action) => controls[name].addEventListener("click", action);
   const firstControl = () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]"));
-  for (const name of ["start", "error", "settings"]) click(name, () => openMenu(name, controls[name], firstControl));
+  for (const name of ["start", "error", "settings"]) click(name, () => menu.open(name, controls[name], firstControl));
   click("stop", () => controller.stop({ deliberate: true }));
   click("hold", () => controller.setHold(!controller.state().hold));
   click("mute", () => {
@@ -116,7 +143,7 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
 
   return {
     firstControl,
-    paint(state) {
+    paint(state, blocked = false) {
       const focused = host.contains(document.activeElement) ? document.activeElement : null;
       const ptt = state.mode === "ptt";
       pressBinding.sync(state.pressed);
@@ -125,6 +152,8 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
       active.dataset.connection = state.connection;
       paintButtons(controls, state, phone);
       if (phone) {
+        paintDetails(controls, state, blocked);
+        details.paint(running(state) && !blocked);
         controls["ptt-mode"].hidden = !running(state) || ptt;
         press.hidden = cue.hidden = !running(state) || !ptt;
         if (cue.textContent !== talkCue(state)) cue.textContent = talkCue(state);
@@ -142,6 +171,6 @@ export function mountControlView(host, controller, { phone = false, openMenu }) 
       // Last: the focus moved above is voice's own, and no turn to the page either.
       markOverPage(group, state);
     },
-    dispose() { pressBinding.dispose(); host.replaceChildren(); },
+    dispose() { details?.dispose(); pressBinding.dispose(); host.replaceChildren(); },
   };
 }

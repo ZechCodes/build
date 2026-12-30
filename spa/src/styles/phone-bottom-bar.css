@@ -1,0 +1,61 @@
+/* The footer consumes a row of the app. The page and both panel faces end
+   above it, including when only the visual viewport clears the keyboard. */
+body:has(> #phone-bottom-bar:not([hidden])) {
+  --phone-controls-height:44px;
+  --phone-bar-height:calc(var(--phone-controls-height) + 1px);
+  --phone-bottom-floor:max(var(--phone-keyboard-inset, 0px), env(safe-area-inset-bottom, 0px));
+  --phone-bottom-clearance:calc(var(--phone-bar-height) + var(--phone-bottom-floor));
+}
+
+#phone-bottom-bar {
+  position:relative; display:flex; flex:none; align-items:flex-start; gap:4px;
+  min-height:var(--phone-bottom-clearance);
+  padding:1px max(8px, env(safe-area-inset-right, 0px)) var(--phone-bottom-floor)
+    max(8px, env(safe-area-inset-left, 0px));
+  background:var(--panel);
+  box-shadow:inset 0 1px var(--line);
+}
+
+#phone-bottom-bar[hidden], body.gated:not(.gate-settings) #phone-bottom-bar { display:none; }
+
+#phone-bottom-bar #status-tools {
+  position:relative; z-index:160; inset:auto; flex:none; height:var(--phone-controls-height); margin-inline-start:auto;
+}
+
+#phone-bottom-bar #connection-status { flex:none; width:44px; height:var(--phone-controls-height); }
+#phone-bottom-bar .connection-status {
+  display:grid; place-items:center; width:44px; height:var(--phone-controls-height);
+}
+#phone-bottom-bar .connection-build-channel { top:4px; right:4px; }
+#phone-bottom-bar .connection-status > .bridge-update-dot { bottom:6px; right:6px; }
+
+/* A phone panel meets the straight edge of the footer. The footer already
+   accounts for the bottom inset on the page and on both faces of the panel. */
+body[data-layout="workspace"][data-phone-panel]:has(> #phone-bottom-bar:not([hidden])) :is(#conversation-host, #inbox-rail) {
+  padding-bottom:0; border-bottom-left-radius:0; border-bottom-right-radius:0;
+}
+
+#phone-bottom-bar #console-region {
+  flex:1 1 auto; min-width:0; position:static; height:var(--phone-controls-height);
+  margin:0; border-radius:0; box-shadow:none; transition:none;
+}
+#phone-bottom-bar .console { display:block; }
+#phone-bottom-bar .console-head { position:relative; z-index:160; height:var(--phone-controls-height); padding:0; }
+#phone-bottom-bar .console-head :is(button, select) { min-height:var(--phone-controls-height); }
+
+#phone-bottom-bar .console-body {
+  position:fixed; z-index:50; inset-inline:0; bottom:var(--phone-bottom-clearance);
+  background:var(--panel); border-top:1px solid var(--line); box-shadow:0 -8px 24px var(--shadow-soft);
+}
+#phone-bottom-bar #console-region[data-size="half"] .console-body { height:min(38dvh, 55% - var(--phone-bottom-clearance)); }
+#phone-bottom-bar #console-region[data-size="full"] .console-body { top:max(var(--toolbar-h), env(safe-area-inset-top, 0px)); }
+body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not([hidden])) > #shell {
+  margin-bottom:min(38dvh, 55dvh - var(--phone-bottom-clearance));
+}
+
+/* Sheets and fixed notices reserve the same row as the in-flow app panes. */
+body:has(> #phone-bottom-bar:not([hidden])) > :is(#scrim, .modal-scrim) { bottom:var(--phone-bottom-clearance); }
+body:has(> #phone-bottom-bar:not([hidden])) > #scrim { z-index:60; }
+body:has(> #phone-bottom-bar:not([hidden])) > :is(#notices, #hosted-transport-notice) {
+  bottom:calc(var(--phone-bottom-clearance) + 8px);
+}

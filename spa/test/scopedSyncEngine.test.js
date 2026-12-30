@@ -93,7 +93,7 @@ it.each(["snapshot", "changes"])("retries a stale %s publication promptly withou
   expect(await engine.catchUp(scope)).toBe(false);
   expect(cursor()?.cursor).toBe(phase === "changes" ? "C0" : undefined);
   const firstCalls = rpc.mock.calls.length;
-  await vi.advanceTimersByTimeAsync(999);
+  await vi.advanceTimersByTimeAsync(99);
   expect(rpc).toHaveBeenCalledTimes(firstCalls);
   await vi.advanceTimersByTimeAsync(1);
   expect(cursor()?.cursor).toBe("opaque-C");
@@ -356,6 +356,59 @@ it("drops held pages when another writer moved the stored cursor", async () => {
   await vi.advanceTimersByTimeAsync(1000);
   expect(pagesAsked(rpc)).toEqual([null, "p2", null]);
   expect(store.publish.mock.calls[0][0].expectedCursor).toBe("other-tab");
+});
+
+it("bounds early retries for a single page repeatedly superseded by local writes", async () => {
+  const rpc = vi.fn().mockResolvedValue(snapshot());
+  const { engine, store } = await fixture(rpc);
+  store.publish.mockResolvedValue(false);
+  await engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(store.publish).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(200);
+  expect(store.publish).toHaveBeenCalledTimes(3);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(store.publish).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(store.publish).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(store.publish).toHaveBeenCalledTimes(5);
+});
+
+it("starts transport backoff at one second after three quick recaptures", async () => {
+  const rpc = vi.fn().mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(snapshot())
+    .mockResolvedValueOnce(snapshot()).mockRejectedValueOnce(timeout()).mockResolvedValue(snapshot());
+  const { engine, store } = await fixture(rpc);
+  store.publish.mockResolvedValue(false);
+  await engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(100 + 200 + 400);
+  expect(rpc).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(rpc).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rpc).toHaveBeenCalledTimes(5);
+});
+
+it("preserves quick recaptures after a refusal and resets both waits at snapshot publication", async () => {
+  const rpc = vi.fn().mockRejectedValueOnce(refusal("busy")).mockResolvedValueOnce(snapshot())
+    .mockResolvedValueOnce(snapshot()).mockRejectedValueOnce(timeout()).mockResolvedValue(changes());
+  const { engine, store, cursor } = await fixture(rpc);
+  const commit = store.publish.getMockImplementation();
+  store.publish.mockResolvedValueOnce(false).mockImplementationOnce(commit).mockResolvedValueOnce(false);
+  await engine.catchUp(scope);
+  await vi.advanceTimersByTimeAsync(1000 + 99);
+  expect(rpc).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(cursor()?.cursor).toBe("opaque-S");
+  // The very first changes read failed, before catch-up could finish.
+  await vi.advanceTimersByTimeAsync(999);
+  expect(rpc).toHaveBeenCalledTimes(4);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(rpc).toHaveBeenCalledTimes(5);
+  await vi.advanceTimersByTimeAsync(99);
+  expect(cursor().cursor).toBe("opaque-S");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(cursor().cursor).toBe("opaque-C");
 });
 
 it("keeps backing off when whole multipage snapshots are refused again and again", async () => {

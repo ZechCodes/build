@@ -4,6 +4,11 @@ import { createSnapshotStage } from "./scopedSnapshotStage.js";
 
 export const SYNC_HEAD_INTERVAL_MS = 30_000;
 const RETRY_DELAYS_MS = [1000, 2000, 5000, 10_000, 30_000];
+const RECAPTURE_DELAYS_MS = [100, 200, 400, ...RETRY_DELAYS_MS];
+function resetBackoff(entry) {
+  entry.attempts = 0;
+  entry.recaptures = 0;
+}
 // Registry reconciliation can last for a clone. It is ordinary cache weather,
 // never a displayed failure, and must not extend a captured connection period.
 const reconciling = (error) => (error?.code || error?.error_code) === "unavailable"
@@ -41,7 +46,7 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     const key = identity(scope);
     if (scopes.has(key)) return;
     scopes.set(key, { scope, store: storeFor(scope), running: null, trailing: null, fresh: true,
-      opening: null, validateCursor: false, lastCursor: null, retry: null, attempts: 0, failures: 0, staged: null });
+      opening: null, validateCursor: false, lastCursor: null, retry: null, attempts: 0, recaptures: 0, failures: 0, staged: null });
   }
   const stands = (entry) => current() && scopes.get(identity(entry.scope)) === entry;
   // A scope can outlive its transport; each operation belongs to exactly
@@ -68,17 +73,21 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     return answer;
   }
 
-  async function publish(entry, token, batch) {
+  async function publish(entry, token, batch, singlePage = false) {
     const accept = () => accepts(entry, token);
     if (!accept()) return false;
     const committed = await entry.store.publish({ ...batch, accept });
     if (!committed) {
       // A local write can retire this capture without another push arriving.
-      // Retry outside the captured recovery, using the same bounded backoff.
-      scheduleRetry(entry, token);
+      // Allow three quick recaptures of single pages. Never accelerate a
+      // multipage snapshot, a continuation or a transport failure.
+      scheduleRetry(entry, token, singlePage);
       return false;
     }
-    if (entry.opening === token) entry.lastCursor = batch.removed ? null : batch.response.cursor;
+    if (entry.opening === token) {
+      entry.lastCursor = batch.removed ? null : batch.response.cursor;
+      resetBackoff(entry);
+    }
     return accept();
   }
 
@@ -130,7 +139,7 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     release(entry, stage);
     if (!result?.complete) return result;
     const { first, records, capture, expectedCursor } = stage;
-    const committed = await publish(entry, token, { response: first, records, capture, expectedCursor, snapshot: true });
+    const committed = await publish(entry, token, { response: first, records, capture, expectedCursor, snapshot: true }, !first.next_page);
     return publishedSnapshot(entry, first, committed);
   }
 
@@ -143,7 +152,7 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
       if (answer.status === "resync_required") return { resync: answer, capture, cursor };
       if (answer.status !== "ok") return false;
       if (!await publish(entry, token, { response: answer, records: answer.changes, capture,
-        expectedCursor: cursor })) return false;
+        expectedCursor: cursor }, !continuation && !answer.continuation)) return false;
       if (answer.continuation && answer.cursor === cursor) return false;
       cursor = answer.cursor;
       continuation = answer.continuation;
@@ -173,12 +182,14 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     return result.resync ? { ...result, capture: stage.capture, cursor } : changes(entry, token, result.cursor);
   }
 
-  function scheduleRetry(entry, token) {
+  function scheduleRetry(entry, token, recapture = false) {
     if (!accepts(entry, token) || entry.retry) return;
     // A page that lands restarts the wait for the next one. Whole snapshots
     // that keep being refused still back off on the scope's own count.
     const waiting = entry.staged?.page ? entry.staged : entry;
-    const delay = RETRY_DELAYS_MS[Math.min(waiting.attempts++, RETRY_DELAYS_MS.length - 1)];
+    const delays = recapture ? RECAPTURE_DELAYS_MS : RETRY_DELAYS_MS;
+    const attempt = recapture ? entry.recaptures++ : waiting.attempts++;
+    const delay = delays[Math.min(attempt, delays.length - 1)];
     entry.retry = setTimeout(() => {
       entry.retry = null;
       if (accepts(entry, token)) void catchUp(entry.scope);
@@ -198,7 +209,8 @@ export function createScopedSyncEngine({ request, storeFor, active = () => true,
     try {
       const result = await operation(token);
       if (result === true && accepts(entry, token)) {
-        clearTimeout(entry.retry); entry.retry = null; entry.attempts = 0; entry.failures = 0;
+        clearTimeout(entry.retry); entry.retry = null; entry.failures = 0;
+        resetBackoff(entry);
       }
       return result;
     } catch (error) { return failed(entry, token, error); }

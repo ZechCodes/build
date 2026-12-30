@@ -10403,6 +10403,16 @@ Words written beside a staged secret are never sent without it.
   per device: `s-inbox`
   (realtime), `s-background` (git, files and shells on a 30 s cooldown) and
   `s-active` (the routed workspace, realtime).
+  The two all-scope watches can start together after mounted-thread
+  admission and stale watch removal. HTTP waits for both replies before
+  releasing reads. If an unremoved watch could occupy a needed slot,
+  admission stays serial. A late acknowledgement still covers only its
+  own watch and triggers the corresponding catch-up.
+  On a visibility or focus pass, the mounted chat with its own live watch
+  can fetch its forward page alongside the runtime board after scoped
+  recovery. The foreground phase shares that result only within the same
+  visit, session opening and conversation. A failure falls back to the
+  ordinary roster-based read.
   Unpushed metadata reads send `if_diff_key` only when the held record has the
   complete diff shape; the lighter pushed summary requires a full shape read.
   Commit patches exceeding the warming cap leave only a `patch-over-cap`
@@ -10443,6 +10453,13 @@ Words written beside a staged secret are never sent without it.
   before its first page, so a push or local write since then refuses it.
   Each page that lands restarts that page's backoff; refused whole snapshots
   back off on the scope's own count.
+  If a newer local write invalidates a single-page capture, the scope
+  can retry after 100, 200 and 400 ms before the normal backoff. These
+  retries recapture and check the cursor again. Multipage snapshots,
+  continuations, transport failures and bridge refusals retain their
+  ordinary retry schedule. Recaptures and ordinary retries advance separate
+  counters. Committing a snapshot or changes page resets both, even if the
+  next read fails before catch-up finishes.
   Every changes continuation keeps that run's original request cursor; the latest
   committed cursor supplies only the transaction's comparison baseline.
   Historical upserts carry the current entity projection, so a null current
@@ -10990,6 +11007,13 @@ both totals is invisible to this measure. The frame callback provides an
 estimate and cannot confirm display or arrival from the bridge.
 
 ### Connection state machine
+
+On the first WebRTC dial for a transport selection, the app can request
+the device's ICE servers from the authenticated account alongside the
+relay mint. The pinned session must still succeed before peer creation,
+signaling or application traffic. Only that first opening can consume
+the response. Speculative wake attempts and retries fetch servers after
+minting, and an ICE restart always fetches fresh credentials.
 
 After both a minute away and a minute without peer traffic, a visible
 WebRTC return checks the old carrier with a 1.5 s ping and starts a fresh

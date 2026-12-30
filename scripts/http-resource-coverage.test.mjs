@@ -522,7 +522,7 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
-  "connection.js": ["a4c0dad6", "0c89481b", "47de5940", "16d5caa1", "61339a5e", "33a573d7", "e1b4f4c5", "bab8d30e"],
+  "connection.js": ["744908f4", "76364d0f", "24b7d238", "03b845ad", "004fa223", "622eec66", "e32d9040", "fb89ceec"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -598,7 +598,7 @@ const sourceFingerprintParts = {
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
-  "core/cacheSync.js": ["0bea4d3c", "37bbe8b1", "53ed9de0", "bb6efb2d", "7905bb34", "647f898a", "43199b7e", "a02b44d9"],
+  "core/cacheSync.js": ["cff6a9c0", "29effad3", "a496aa1f", "822688b3", "2d03f447", "cb4e0c68", "1b568525", "d92ac42b"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -616,7 +616,7 @@ const sourceFingerprintParts = {
   // #425: alerts.changed is a push event routed to the alert cache; no request added.
   // #462: the userMessages capability starts off; no request added.
   // #2131: the project worker surface capability also defaults off before a greeting.
-  "core/changeEvents.js": ["eaefe12b", "3f7c338c", "f657bcba", "6be23b9a", "647dc8e4", "319891db", "ca6b8a36", "5537d04b"],
+  "core/changeEvents.js": ["a6b46122", "00cce95b", "a6ff2b4c", "c582b2a7", "84ae631b", "58939d41", "0616f308", "264d13ac"],
   "core/changesComments.js": ["31c4c9e2", "a711c4db", "01723cd9", "dbc76f09", "ba40500c", "ad89e929", "a03b0a46", "0c3645df"],
   "core/changesModel.js": ["1a2a1485", "24c755c4", "706c0111", "981a4765", "2cc7236e", "4ff87fce", "4a7640ba", "13a75672"],
   "core/changesReview.js": ["8fc87534", "be93ad93", "fdebcc16", "5ab4a289", "f7a0fe4f", "0b8f209a", "f1dae4e1", "c6472a68"],
@@ -781,7 +781,7 @@ const sourceFingerprintParts = {
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
   // #1202: device snapshot continuations use the existing sync.snapshot limit parameter.
-  "core/scopedSyncEngine.js": ["d269123a", "67ee5fca", "8ac0f05b", "bf887623", "ccd56dd7", "38d3f952", "eddd31e4", "d12907e6"],
+  "core/scopedSyncEngine.js": ["e8390616", "e8016f6a", "49835e1a", "6151e17e", "9aa16059", "6c87b983", "0e3a5377", "cc7273df"],
   // #1005: staged-secret draft metadata and cache reads use explicit secrets.* methods.
   // #1006 stage/revoke are the two finite methods forwarded by agentRail's
   // reviewed secret draft dispatcher; unavailable live capability rejects.

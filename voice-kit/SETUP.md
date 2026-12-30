@@ -166,7 +166,9 @@ reboot and wait for the service to become ready. The server's `/v1/models` shoul
 With a zero reasoning budget alone, thinking can appear as ordinary reply text. The kit reads that text as received.
 
 The pinned model and template were exercised with a real tool call and a declined result. The separate Build app and bridge
-trial used synthetic microphone audio and CPU recognition and synthesis. Run your own spoken check after installation.
+trial used synthetic microphone audio and CPU recognition and synthesis. Heavy CPU and memory pressure can make this
+recipe too slow for voice even if the server returns HTTP 200. Wait until the machine has capacity, rerun
+`./voice-kit doctor desk`, and check a short spoken reply in Build.
 Continue to [the settings file](#the-settings-file).
 
 ### Dory recipe
@@ -376,6 +378,10 @@ name and local endpoint in an owner-only file. A current bridge finds it without
    disposable project, try task creation under **Ask**. Cancel the preview and check that the task count stays the
    same. For a second test, approve a preview and check for one matching task. Press **Stop** when finished.
 
+With Qwen3-4B on CPU, an **Ask** approval card can take about half a minute to appear. In one synthetic trial it
+appeared 32.6 seconds after Mute, with 31.9 seconds spent in a single local model call. Timing varies with hardware
+and load. Avoid sending a duplicate while you wait, and review the preview before approving.
+
 The model picks among the offered tool definitions. Under **Ask**, cancelling returns `declined`. For native chat, the kit
 adds the result to the model's history as a `role: "tool"` message paired with the original `tool_call_id`. A malformed or
 unknown model call can be rejected locally and return a paired error to the model in the same conversation. A local rejection
@@ -582,6 +588,16 @@ The bridge writes `voice-logs/voice.jsonl` under its state root. A supported kit
 folder. The records share a `session_id`. Each writer keeps at most three files of 20 MB each. The output is JSON Lines, with each
 writer's files read oldest first. A new export file must have an absolute path in an existing owner-only (0700) directory, such as
 `$HOME/private-voice` in the example. The file is mode 0600. The commands keep the data local.
+
+If the kit's operational log (`state/log.jsonl`) shows `voice_debug_storage_unavailable`, an unmapped owner on a parent
+directory can cause the kit to refuse `state/logs/voice.jsonl` before it creates `state/logs`. The kit checks ownership as
+seen inside the service sandbox. Each parent must appear owned by root (UID 0) or the service UID, and the state directory
+itself must belong to the service UID.
+
+Find the `--state` path with `systemctl --user show build-voice-desk.service -p ExecStart`. In the service's mount and user
+namespaces, run `id -u` as the service account and use `namei -l -n` on that path to list its components. Use
+`stat -c '%u %a %n'` on each component to see its numeric owner and mode. If a parent owner is unmapped, have the sandbox
+administrator correct the UID mapping or reinstall with `--folder` under a trusted path with correctly mapped owners.
 
 Before erasing, switch off debugging and wait until the conversation ends and the bridge records its session end. Review the
 bridge-wide scope before running `delete`. Erasing removes

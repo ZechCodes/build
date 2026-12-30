@@ -109,6 +109,7 @@ impl StoreWriter {
     /// Commit state and its deduplicated summary publications together. The
     /// accumulator cannot escape the transaction, and no success is returned
     /// if a source write, append or commit fails. No async/ack boundary is added.
+    #[track_caller]
     pub fn sync_transaction<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>, &mut PublicationBatch) -> Result<T, StoreError>,

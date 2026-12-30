@@ -40,8 +40,13 @@ fn report_wait_to(family: &str, waited: Duration, sink: impl FnOnce(&str)) {
 }
 
 struct EnteredScopes {
-    current: Option<Arc<ScopeSet>>,
-    outer: Vec<Arc<ScopeSet>>,
+    current: Option<EnteredScope>,
+    outer: Vec<EnteredScope>,
+}
+
+struct EnteredScope {
+    set: Arc<ScopeSet>,
+    family: &'static str,
 }
 
 thread_local! {
@@ -116,7 +121,12 @@ pub(crate) fn assert_no_reserved_wait(fence: &'static str) {
 /// The owners of the synchronous operation entered on this thread. Writers
 /// use these claims for validation in release builds too.
 pub(crate) fn entered_set() -> Option<Arc<ScopeSet>> {
-    ENTERED.with_borrow(|entered| entered.current.clone())
+    ENTERED.with_borrow(|entered| entered.current.as_ref().map(|scope| Arc::clone(&scope.set)))
+}
+
+/// The fixed operation family for diagnostics on this synchronous section.
+pub(crate) fn entered_family() -> Option<&'static str> {
+    ENTERED.with_borrow(|entered| entered.current.as_ref().map(|scope| scope.family))
 }
 
 pub(crate) fn assert_exclusive(key: &ScopeKey) {
@@ -126,7 +136,7 @@ pub(crate) fn assert_exclusive(key: &ScopeKey) {
                 entered
                     .current
                     .as_ref()
-                    .is_some_and(|set| set.covers(key, ScopeMode::Exclusive)),
+                    .is_some_and(|scope| scope.set.covers(key, ScopeMode::Exclusive)),
                 "missing exclusive owner scope for {key:?}"
             );
         });
@@ -144,10 +154,11 @@ impl ActiveReservation {
     pub(crate) fn enter(reservation: Reservation) -> Self {
         assert_can_reserve();
         ENTERED.with_borrow_mut(|entered| {
-            if let Some(previous) = entered
-                .current
-                .replace(Arc::clone(reservation.shared_set()))
-            {
+            let scope = EnteredScope {
+                set: Arc::clone(reservation.shared_set()),
+                family: reservation.family(),
+            };
+            if let Some(previous) = entered.current.replace(scope) {
                 entered.outer.push(previous);
             }
         });

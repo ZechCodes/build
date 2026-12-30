@@ -424,6 +424,12 @@ button.task-dashboard-link { width:100%; border:0; background:none; font:inherit
   container-type:inline-size; display:grid; grid-template-columns:minmax(0,1fr); align-items:start;
   --task-page-inset:calc(var(--pane-gutter) + 50cqw - 50%);
 }
+/* When the column already fills the page, keep branch labels and menus
+   sized against their original container. An incoming review can hold a
+   narrower reading width until the reader switches tabs. */
+@container (width <= 880px) {
+  .task-page:not(.task-review-reading) { container-type:normal; --task-page-inset:inherit; }
+}
 .task-page-main { min-width:0; width:100%; max-width:880px; margin-inline:auto; }
 /* Keep the task header with the reader as its timeline scrolls. */
 .task-page-head:not(.review-task-template *) { position:sticky; z-index:4; top:calc(0px - var(--pane-top));

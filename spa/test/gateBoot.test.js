@@ -34,8 +34,7 @@ vi.mock("../src/api.js", async (importOriginal) => ({
   approveDevice: async () => {},
 }));
 
-// connection.js is the wire; this suite is about the page before the wire says
-// anything. Nothing here opens a session, so no context ever lands.
+// No wire here. A boot test can land a synthetic context before resolving first.
 vi.mock("../src/connection.js", () => ({
   chooseDeviceTransport: async () => null,
   openDeviceSessions: (...args) => ({
@@ -147,6 +146,7 @@ beforeEach(async () => {
 afterEach(async () => {
   clearInterval(App._watch);
   App._watch = null;
+  (await import("../src/devices.js")).stopWatchingPresence();
   await (await import("../src/core/toolbar.js")).stopToolbar();
   stopFeed();
   (await import("../src/connectionStatus.js")).unmountConnectionStatus();
@@ -293,5 +293,30 @@ describe("booting from the cache", () => {
     await vi.waitFor(() => expect(account.startCacheSync).toHaveBeenCalledTimes(1));
     // Still opening: the sync layer is up before anything has answered it.
     expect(App.gated).toBe(true);
+  });
+
+  it.each([true, false])("keeps the first sync pass when a device answers (warm cache: %s)", async (warm) => {
+    const devices = [device("dev-1"), device("dev-2")];
+    if (warm) await warmCache(devices);
+    account.fetchDevices.mockResolvedValue(devices);
+    const { adoptDeviceSession, adoptBridgeSelection } = await import("../src/core/deviceContexts.js");
+    account.openSession.mockImplementation(async () => {
+      const context = adoptDeviceSession(fakeSession("dev-1"));
+      adoptBridgeSelection(context, { major: 2, version: "2.0.0" });
+      return context;
+    });
+
+    await boot();
+    expect(App.gated).toBe(false);
+    expect(account.openSession).toHaveBeenCalledOnce();
+    if (warm) {
+      const { readCached } = await import("../src/core/localCache.js");
+      const feed = { deviceId: "dev-1", entityId: "", kind: "feed" };
+      const { value } = await readCached(feed);
+      value.items[0].agents[0].name = "Updated agent";
+      await writeCached(feed, value);
+      await vi.waitFor(() => expect(railEntries()).toEqual(["Updated agent"]));
+    }
+    expect(account.startCacheSync).toHaveBeenCalledOnce();
   });
 });

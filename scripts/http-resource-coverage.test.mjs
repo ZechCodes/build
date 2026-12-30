@@ -686,7 +686,7 @@ const sourceFingerprintParts = {
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
-  "core/httpSession.js": ["0639d7cf", "ce7619f7", "469f9edd", "e15d2e5a", "c44b5335", "b3955176", "3d94d5c8", "c768ce90"],
+  "core/httpSession.js": ["522de69d", "c44a4229", "e143fbd8", "17c59c3f", "64501d47", "c5029fb0", "00c2587f", "63288ef1"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.

@@ -4,6 +4,8 @@ import { createBridgeEpoch, endedOpeningError } from "./bridgeEpoch.js";
 import { httpFailure } from "./httpEndpoint.js";
 import { httpRequest } from "./httpFetch.js";
 import { createLargeCallLane } from "./httpLargeCalls.js";
+import { scopedSyncDiagnosticKind } from "./scopedSyncDiagnostics.js";
+import { syncDiagnostics } from "./syncDiagnostics.js";
 import { TERMINAL_PROTOCOL } from "./terminalWebSocket.js";
 import { voiceOpeningSupport } from "./voiceAgent/descriptor.js";
 import { createSoleVoice } from "./voiceAgent/soleVoice.js";
@@ -204,13 +206,23 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
   };
   const wireCall = async (method, params = {}, options = {}) => {
     check();
-    await awaitRefresh(method, options);
-    const route = routes.request(method, params);
-    if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
-    const heldOptions = optionsOf(options) || {};
-    return await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions));
+    // Time the refresh and large-call queues separately from the first
+    // dispatch. HTTPS sends a final reply without an RPC receipt.
+    const timing = syncDiagnostics.itemQueued(method, scopedSyncDiagnosticKind(method, params));
+    try {
+      await awaitRefresh(method, options);
+      const route = routes.request(method, params);
+      if (!opening.transport.operation_ids.includes(route.operationId)) throw httpFailure("unsupported");
+      const heldOptions = optionsOf(options) || {};
+      const result = await largeCalls(route, heldOptions.signal, () => sendOnce(method, route, heldOptions, timing));
+      syncDiagnostics.itemSettled(timing, "reply");
+      return result;
+    } catch (error) {
+      syncDiagnostics.itemSettled(timing, error?.bridgeRefusal ? "reply" : error?.timedOut ? "path-timeout" : null);
+      throw error;
+    }
   };
-  const sendOnce = async (method, route, heldOptions) => {
+  const sendOnce = async (method, route, heldOptions, timing) => {
     const timeoutMs = Object.hasOwn(heldOptions, "timeoutMs") ? heldOptions.timeoutMs : defaultTimeout(method);
     const assertCurrent = () => { check(); heldOptions.assertCurrent?.(); };
     const assertReplyCurrent = () => { check(); (heldOptions.assertReplyCurrent ?? heldOptions.assertCurrent)?.(); };
@@ -224,6 +236,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
       return await httpRequest(async (requestSignal) => {
         assertCurrent();
         sent = true;
+        syncDiagnostics.itemStart(timing);
         const frame = await endpoint.request(opening, route, { ...heldOptions, timeoutMs, signal: requestSignal, subscriptionId: subscription.binding });
         assertReplyCurrent();
         if (requiresEpoch(frame) && !bridgeEpoch.accepts(frame)) { lose(stagedFailure("stream_reset", "epoch")); throw endedOpeningError(method, true); }

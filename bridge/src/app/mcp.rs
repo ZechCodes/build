@@ -882,12 +882,14 @@ impl AgentWrite<'_> {
         let (action, secret) = task_secret_capability::prepare_write(self, frame, action, session)?;
         if self.uses_candidate()
             && secret.is_none()
+            && files.is_empty()
             && (scoped::conversation_write(action.tool_name(), &frame["request"])
                 || task_admission.filing_id().is_some()
-                || (task_admission.footprint().is_some()
-                    && files.is_empty()
-                    && scoped::plain_task_write(&action)))
+                || (task_admission.footprint().is_some() && scoped::plain_task_write(&action)))
         {
+            // A reset of a different owner may delete an attachment that
+            // this task is about to reference. File-bearing posts keep the
+            // app lock from attachment validation through the commit.
             // No registry reconciliation, deferred job or rollback checkpoint
             // may span a detached save. A send queues only an accepted receipt.
             let tool = action.tool_name();

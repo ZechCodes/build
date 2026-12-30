@@ -6,7 +6,8 @@ import { loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarne
 
 const modules = { app: "src/app.js", cache: "src/core/localCache.js",
   tracker: "src/core/trackerCache.js", feed: "src/core/taskFeed.js", inbox: "src/core/inboxView.js",
-  contexts: "src/core/deviceContexts.js", host: "src/core/conversationHost.js", ...savedLayoutModules };
+  contexts: "src/core/deviceContexts.js", host: "src/core/conversationHost.js",
+  opener: "src/core/inboxOpener.js", ...savedLayoutModules };
 const session = await useLayoutSession([], [Object.values(modules)]);
 
 const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
@@ -32,7 +33,7 @@ it.each(["inbox", "projects"])("opens assigned and unassigned cached %s tasks an
     await loadBrowserModules(page, modules, basePath);
     await page.evaluate(standSavedLayout, { preferred: "two" });
     await page.evaluate(async () => {
-      const { app, cache, tracker, feed, inbox, contexts, host } = window.__layoutModules;
+      const { app, cache, tracker, feed, inbox, contexts, host, opener } = window.__layoutModules;
       const deviceId = "inbox-device";
       const projectId = "p1";
       const projectKey = `${deviceId}/${projectId}`;
@@ -69,6 +70,8 @@ it.each(["inbox", "projects"])("opens assigned and unassigned cached %s tasks an
         element.querySelector("[data-stub-open]").onclick = () => onOpenInProject({ name: "trackerTask", deviceId, projectId, taskId });
         return { setHeader() {}, focusComposer() {}, feedMoved() {}, visibilityChanged() {}, dispose() { element.innerHTML = ""; } };
       } });
+      // The shell normally mounts the opener so it hides when the Inbox is docked.
+      opener.mountInboxOpener(document.querySelector("#inbox-open"));
       app.initRouter();
       inbox.mountInboxList();
       await feed.startFeed();

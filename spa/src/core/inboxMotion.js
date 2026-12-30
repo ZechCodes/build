@@ -46,9 +46,12 @@ export function createInboxMotion() {
     }
   }
 
-  function play(element, keyframes, pace, afterwards = null) {
+  function play(element, keyframes, pace, afterwards) {
+    return playTimed(element, keyframes, motionTiming(pace, element.ownerDocument), afterwards);
+  }
+
+  function playTimed(element, keyframes, timing, afterwards) {
     if (typeof element.animate !== "function") return null;
-    const timing = motionTiming(pace, element.ownerDocument);
     const animation = timing.duration > 0 ? start(element, keyframes, timing) : null;
     if (!animation) return null;
     const finish = () => {
@@ -91,7 +94,14 @@ export function createInboxMotion() {
   /** A control saying that it changed. */
   const pulse = (element) => play(element, [{ transform: "scale(.6)", opacity: 0.4 }, { transform: "none", opacity: 1 }], "fast");
 
-  return { capture, appear, pulse, settle };
+  // A batch of row heights shares one timing read. Keep a collapsed box at
+  // zero until its finish handler removes it, even on a busy frame.
+  function resize(element, from, to, timing, afterwards) {
+    const box = height => ({ height: `${height}px`, overflow: "clip" });
+    return playTimed(element, [box(from), box(to)], { ...timing, fill: "both" }, afterwards);
+  }
+
+  return { capture, appear, pulse, settle, resize };
 }
 
 /** The Inbox has one list, one header and one popover: they share a stage. */

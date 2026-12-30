@@ -197,6 +197,16 @@ if (globalThis.IntersectionObserver && globalThis.customElements && !customEleme
       else schedule(this);
     }
 
+    // A moving row leaves its previous face in a separate, inert snapshot.
+    // The live pill must show the newly patched face from its first frame.
+    resetMotion() {
+      this.state?.motion?.cancel();
+      this.key = this.dataset.pillKey;
+      removed.get(this.key)?.motion?.cancel();
+      removed.delete(this.key);
+      this.state = { face: faceOf(this) };
+    }
+
     sync() {
       const key = this.closest(".inbox-jump") ? `jump:${this.dataset.pillKey}` : this.dataset.pillKey;
       if (key !== this.key) {

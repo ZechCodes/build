@@ -615,6 +615,35 @@ it("holds a read chat while open and for five seconds after another is chosen", 
   }, { width: 1280, height: 800 });
 });
 
+// Seek both halves of the move together. Give the resize observer a paint
+// to correct the scroll position before measuring the Working heading.
+async function followDraftsMove(pill) {
+  const scroll = pill.closest(".inbox-scroll");
+  const heading = scroll.querySelector("[data-inbox-group=working] .conversation-heading");
+  const incoming = pill.closest(".conversation-row");
+  const outgoing = scroll.querySelector("#group-idle [data-exiting]");
+  const moves = scroll.getAnimations({ subtree: true }).filter(({ effect }) => !pill.contains(effect.target));
+  const heights = row => moves.find(({ effect }) => effect.target === row)?.effect.getKeyframes().map(frame => parseFloat(frame.height));
+  const measure = async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return heading.getBoundingClientRect().top;
+  };
+  const motion = { count: moves.length, name: outgoing?.querySelector(".conversation-name")?.textContent,
+    entering: heights(incoming), leaving: heights(outgoing) };
+  document.documentElement.style.removeProperty("--motion-panel");
+  for (const move of moves) {
+    move.pause();
+    move.currentTime = 0;
+  }
+  const start = await measure();
+  for (const move of moves) move.currentTime = move.effect.getTiming().duration / 2;
+  const middle = await measure();
+  const partial = incoming.getBoundingClientRect().height;
+  for (const move of moves) move.finish();
+  const end = await measure();
+  return { motion, start, middle, end, partial, full: incoming.getBoundingClientRect().height, settled: !outgoing?.isConnected };
+}
+
 it("keeps collapsed groups in reach, the reader's place and focus when the expanded groups overflow", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await mount(page, basePath, false);
@@ -640,6 +669,8 @@ it("keeps collapsed groups in reach, the reader's place and focus when the expan
     expect(await inReach()).toBeLessThan(1);
     const before = await heading("working").boundingBox();
     await page.evaluate(async () => {
+      // Keep the move available to seek even if the cache poll takes longer than 190 ms.
+      document.documentElement.style.setProperty("--motion-panel", "10s");
       const { cache } = window.__layoutModules;
       const key = { kind: "feed", deviceId: "device", entityId: "" };
       const record = await cache.readCached(key);
@@ -648,11 +679,14 @@ it("keeps collapsed groups in reach, the reader's place and focus when the expan
     });
     const pill = list.locator("#group-unread .conversation-row").filter({ hasText: "Drafts" }).locator("attention-pill");
     await expect.poll(() => pill.textContent(), { timeout: 4000 }).toBe("5");
-    const after = await heading("working").boundingBox();
-    expect(Math.abs(after.y - before.y)).toBeLessThan(1);
-    // The new count can animate inside its pill without moving the Inbox.
-    expect(await pill.evaluate(node => node.closest(".inbox-scroll").getAnimations({ subtree: true })
-      .filter(({ effect }) => !node.contains(effect.target)).length)).toBe(0);
+    const { motion, start, middle, end, partial, full, settled } = await pill.evaluate(followDraftsMove);
+    expect(motion).toEqual({ count: 2, name: "Drafts", entering: [0, full], leaving: [full, 0] });
+    expect(partial).toBeGreaterThan(0);
+    expect(partial).toBeLessThan(full);
+    expect(Math.abs(start - before.y)).toBeLessThan(1);
+    expect(Math.abs(middle - before.y)).toBeLessThan(1);
+    expect(Math.abs(end - before.y)).toBeLessThan(1);
+    expect(settled).toBe(true);
     await heading("idle").focus();
     await page.keyboard.press("ArrowUp");
     expect(await list.locator("#group-working .conversation-row button[data-conversation-key]").last().evaluate(el => document.activeElement === el)).toBe(true);

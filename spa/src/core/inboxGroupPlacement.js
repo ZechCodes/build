@@ -6,7 +6,7 @@
 // expanded or collapsed, and both stacks keep the one canonical order.
 //
 // A change of stack is shown as travel from where the group stood to where it
-// now belongs; a paint that moves no group starts no motion, and leaves the
+// now belongs; a paint that moves no group leaves the
 // reader's place in the scroller where it was.
 
 import { inboxMotion } from "./inboxMotion.js";
@@ -15,7 +15,9 @@ const IN_FLOW = "inbox-anchored-in-flow";
 const ROOM_FOR_ROWS = 120; // px: a heading and one row, at their touch sizes
 
 function put(stack, section, before) {
-  if (section.parentNode === stack && section.nextElementSibling === before) return;
+  let next = section.nextElementSibling;
+  while (next?.inert) next = next.nextElementSibling;
+  if (section.parentNode === stack && next === before) return;
   if (section.isConnected && typeof stack.moveBefore === "function") {
     try {
       stack.moveBefore(section, before);
@@ -84,7 +86,6 @@ export function groupTravel(frame, moved, expanded) {
   const sections = frame.ids.map((id) => frame.sections[id]);
   const play = inboxMotion.capture(sections);
   return () => {
-    clearTheFoot(frame);
     const opened = moved.filter((id) => expanded.has(id)).map((id) => frame.sections[id]);
     if (opened[0]) reveal(frame, opened[0]);
     play(new Set(moved.map((id) => frame.sections[id])));
@@ -100,10 +101,24 @@ export function holdReaderPlace(frame) {
   const { scroll } = frame;
   if (!scroll.scrollTop) return () => {};
   const top = scroll.getBoundingClientRect().top;
-  const held = [...frame.open.querySelectorAll(STOPS)].find((stop) => stop.getBoundingClientRect().bottom > top);
-  if (!held) return () => {};
-  const stoodAt = held.getBoundingClientRect().top;
-  return () => {
-    if (held.isConnected) scroll.scrollTop += held.getBoundingClientRect().top - stoodAt;
+  const stops = [...frame.open.querySelectorAll(STOPS)];
+  const first = stops.findIndex(stop => stop.getBoundingClientRect().bottom > top);
+  if (first < 0) return () => {};
+  // The first row itself may leave. Keep the next stationary stop in that
+  // case. Measure in content coordinates so a reader can still scroll.
+  const candidates = [];
+  for (const stop of stops.slice(first)) {
+    const box = stop.getBoundingClientRect();
+    if (box.height && box.top >= top + scroll.clientHeight) break;
+    candidates.push({ stop, origin: box.top + scroll.scrollTop });
+  }
+  let anchor;
+  return (moved) => {
+    anchor ??= candidates.find(({ stop }) => stop.isConnected && !stop.closest("[inert], [hidden]") && !moved?.has(stop));
+    if (!anchor?.stop.isConnected) return;
+    const before = scroll.scrollTop;
+    scroll.scrollTop += anchor.stop.getBoundingClientRect().top + before - anchor.origin;
+    // scrollTop rounds to device pixels. Carry the remainder to the next frame.
+    anchor.origin += scroll.scrollTop - before;
   };
 }

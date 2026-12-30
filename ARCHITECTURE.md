@@ -11770,6 +11770,19 @@ rows alongside any alert. The heading names the conversations, the highest
 priority alert kind and its count, and the unread total. An expanded project keeps its
 count, because its rows show their own bubbles.
 
+In both groupings, `inboxGroupView.js` patches the real rows and counts from
+the cache immediately. `patchList.js` transfers keyed controls between open
+groups and identifies reorders within a group. Before a move, `inboxRowMotion.js`
+takes an inert, unkeyed copy with the old text and bubble. Its height collapses
+while the updated row expands at the same pace. Arrivals and departures use
+just their visible half. Neighbours move with the layout. The empty hint
+changes height with the rows and a reversal starts at the current heights.
+`inboxGroupPlacement.js` holds the first stationary stop in view as those
+heights change. A held press pauses row motion and an open menu follows its
+button. First paint, initial cache listing, grouping and filter changes,
+folds and in-place updates start no row motion. Folding still uses group
+travel in `inboxMotion.js`. Reduced motion settles both immediately.
+
 Both groupings start from the same watched agent conversations and tasks after
 filters, including the same cutoff and navigation hold for Done and Closed.
 Project groups then leave out snoozed rows and finished tasks.

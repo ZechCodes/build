@@ -8,6 +8,7 @@
 
 import { createAnchoredMenu } from "./anchoredMenu.js";
 import { mountLongPress } from "./longPress.js";
+import { keepPressOnMovedButton } from "./movedButtonPress.js";
 
 const STRIP = "[data-row-actions]";
 const SHOWN = "data-actions-shown";
@@ -31,7 +32,7 @@ function hostOf(target) {
  * `modelOf()` is the model of the moment. `repaintAround(host)` paints the
  * group a row stands in again, for its question to appear or go.
  */
-export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
+export function createInboxRowReveal(scroll, { modelOf, repaintAround, onPressChange }) {
   const document = scroll.ownerDocument;
   let shown = null; // { key, by: "pointer" | "focus" | "hold" }
   let asking = null; // the id of the action the shown row asks about
@@ -42,6 +43,8 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
   let painting = false;
   let at = null; // where the mouse last was
   let still = null; // where it was at the last paint or key press, until it moves
+  let pressed = null;
+  let releaseTimer;
 
   const hosts = () => [...scroll.querySelectorAll(HOSTS)].filter(stripOf);
   const hostNamed = (key) => (key ? hosts().find((host) => keyOf(host) === key) : undefined) || null;
@@ -142,9 +145,34 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
     if (button || (dismissed === null && byKeyboard)) show({ key, by: "focus" });
   }
 
+  function release() {
+    clearTimeout(releaseTimer);
+    if (!pressed) return;
+    pressed = null;
+    onPressChange?.(false);
+  }
+
+  // Keep the list still until the click that follows pointerup. Cancellation
+  // (including a touch turning into a scroll) can resume motion at once.
+  function onRelease(event) {
+    if (!pressed || event.pointerId !== pressed.pointerId) return;
+    if (event.type === "pointercancel") release();
+    else releaseTimer = setTimeout(release, 0);
+  }
+
+  function trackPress({ target, pointerId, button, isPrimary }) {
+    if (button !== 0 || isPrimary === false) return;
+    release();
+    if (!scroll.contains(target) && !menu.contains(target)) return;
+    pressed = { pointerId };
+    onPressChange?.(true);
+  }
+
   /** A press on the shown row beside its buttons takes back the question, or
    *  the buttons a finger brought up; one anywhere else sends them away. */
-  function onPress({ target }) {
+  function onPress(event) {
+    trackPress(event);
+    const { target } = event;
     if (!shown || menu.contains(target)) return;
     const host = hostAt(target);
     if (!host || keyOf(host) !== shown.key) return show(null);
@@ -223,6 +251,7 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
     onDismiss() {},
   });
 
+  const stopKeepingPress = keepPressOnMovedButton(scroll);
   const moved = () => { still = null; };
   scroll.addEventListener("pointerover", onPointer);
   scroll.addEventListener("pointermove", onPointer);
@@ -232,11 +261,15 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
   document.addEventListener("pointermove", onMouseMove, true);
   document.addEventListener("focusin", onFocus);
   document.addEventListener("pointerdown", onPress, true);
+  document.addEventListener("pointerup", onRelease, true);
+  document.addEventListener("pointercancel", onRelease, true);
+  document.defaultView.addEventListener("blur", release);
   // After the list's own, which shuts the list and leaves the buttons.
   document.addEventListener("keydown", onEscape, true);
 
   return {
     press,
+    repositionMenu: () => menu.settle(),
     /** The action a row asks about, for its paint. */
     askingOf: (rowKey) => (shown && rowKeyOf(shown.key) === rowKey ? asking : null),
     /** The row whose buttons the reader has open and has not used yet. */
@@ -258,16 +291,22 @@ export function createInboxRowReveal(scroll, { modelOf, repaintAround }) {
       mark();
     },
     close() {
+      release();
       menu.close();
       if (shown) show(null);
       hold.clear();
     },
     dispose() {
+      release();
+      stopKeepingPress();
       menu.dispose();
       hold.dispose();
       document.removeEventListener("pointermove", onMouseMove, true);
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("pointerdown", onPress, true);
+      document.removeEventListener("pointerup", onRelease, true);
+      document.removeEventListener("pointercancel", onRelease, true);
+      document.defaultView.removeEventListener("blur", release);
       document.removeEventListener("keydown", onEscape, true);
     },
   };

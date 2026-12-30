@@ -83,7 +83,11 @@ the first unread item.
   tracking follow the new state immediately. A late animation callback
   cannot take focus or close a pane that has since reopened.
 - Leave first paint, preference restoration and ordinary cache redraws
-  still. Switching on reduced motion settles the current movement immediately.
+  still. In an expanded Inbox group, grow an arriving row vertically and
+  collapse a departing row. For a move, collapse the old row with its old
+  bubble while the updated row opens in its new place. Skip row motion on
+  filter, grouping and fold changes. Switching on reduced motion settles
+  the current movement immediately.
 - Use neutral grayscale surfaces across the app. Dark uses electric mint
   (`#5AFFC2`) for active controls. Light uses `#00684F` for foreground
   accents. Both use `#131313` on solid mint. System follows OS changes.

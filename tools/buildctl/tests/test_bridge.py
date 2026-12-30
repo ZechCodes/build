@@ -70,7 +70,8 @@ class FakeRunner:
             stderr, code = "unknown command: install-runtime-launcher\nusage: build-bridge [serve|pair]\n", 2
         elif args[-1] == "install-runtime-launcher" and self.runtime_failure:
             code, stderr = self.runtime_failure
-        elif args[-1] == "install-service":
+        elif args[1:2] == ["install-service"]:
+            assert args[2:] == ["--skip-linger"]
             self.installed = Path(args[0])
             assert {k for k in env if k.startswith("BRIDGE_")} - {"BRIDGE_OPENCODE_BIN", "BRIDGE_PI_BIN"} == {
                 "BRIDGE_CHANNEL",
@@ -234,7 +235,7 @@ def test_deploy_marks_only_the_stopping_service_invocation(setup):
 def test_activation_installs_runtime_launcher_before_service(setup):
     bridge, runner, _ = setup
     bridge.deploy()
-    commands = [args[-1] for args, _, _ in runner.calls]
+    commands = [args[1] for args, _, _ in runner.calls]
     assert commands.index("install-runtime-launcher") < commands.index("install-service")
 
 
@@ -262,7 +263,7 @@ def test_same_sha_deploy_reinstalls_and_restarts_for_opencode_setting(setup, mon
         install_index, install_env = next(
             (index, variables)
             for index, (args, _, variables) in enumerate(runner.calls)
-            if args[-1] == "install-service"
+            if args[1:2] == ["install-service"]
         )
         installed_binary = install_env.get("BRIDGE_OPENCODE_BIN")
         assert installed_binary == configured_binary
@@ -286,7 +287,7 @@ def test_pi_setting_applies_on_redeploy_and_rollback_independently(setup, monkey
         return [
             (variables.get("BRIDGE_PI_BIN"), variables.get("BRIDGE_OPENCODE_BIN"))
             for args, _, variables in runner.calls
-            if args[-1] == "install-service"
+            if args[1:2] == ["install-service"]
         ]
 
     assert installed_harnesses() == [(None, None), (None, None)]
@@ -518,7 +519,7 @@ def test_inherited_bridge_vars_stripped(setup, monkeypatch):
     bridge.deploy()
     bridge.pair()
     child = next(
-        values for args, _, values in runner.calls if args[-1] == "install-service"
+        values for args, _, values in runner.calls if args[1:2] == ["install-service"]
     )
     assert "inherited-secret" not in str(child)
     assert child["BRIDGE_API_URL"] == "https://dev.getbuild.ing"

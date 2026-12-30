@@ -48,6 +48,10 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host .rail-body::after {
   content:""; display:block; height:var(--rail-composer-clearance, 0px);
 }
+/* A pinned speaker can cover the last line when the keyboard leaves room for
+   one short message. At that height the speaker scrolls with its message. */
+#conversation-host .rail-body[data-short-phone-chat] .thread-speaker { position:static; z-index:auto; }
+#conversation-host .rail-body[data-short-phone-chat] .thread-speaker::before { display:none; }
 
 #phone-bottom-bar #console-region {
   flex:1 1 auto; min-width:0; position:static; height:var(--phone-controls-height);
@@ -57,7 +61,7 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 #phone-bottom-bar .console-head {
   position:relative; z-index:160; width:max-content; height:var(--phone-controls-height); padding:0; overflow:visible;
 }
-#phone-bottom-bar .console-head :is(button, select) { min-height:var(--phone-controls-height); }
+#phone-bottom-bar .console-head button { min-height:var(--phone-controls-height); }
 #phone-bottom-bar .console-head :focus-visible { outline-offset:-2px; }
 #phone-bottom-bar .console-tabs { flex:none; overflow:visible; }
 #phone-bottom-bar .console-controls { margin-inline-start:0; }
@@ -66,14 +70,6 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 #phone-bottom-bar .console-phone-icon { display:grid; }
 #phone-bottom-bar .console-phone-icon svg { width:18px; height:18px; }
 #phone-bottom-bar .console-source-control { width:52px; }
-#phone-bottom-bar select.console-source {
-  --select-arrow-room:20px; --select-chevron-at:right 7px center;
-  color:transparent; padding-inline:0; background-color:transparent;
-}
-#phone-bottom-bar select.console-source::after { display:none; }
-#phone-bottom-bar select.console-source::picker-icon { background-color:transparent; }
-#phone-bottom-bar select.console-source option { color:var(--ink); }
-#phone-bottom-bar .console-source-icon { left:10px; }
 
 /* The head keeps its natural width for measurement while its menu is in use. */
 #phone-bottom-bar[data-consoles-folded] .console-head { visibility:hidden; pointer-events:none; }
@@ -97,7 +93,7 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
 .phone-console-row [aria-current] { color:var(--selected-text); }
 .phone-console-row [data-console-action="close"] { flex:none; width:44px; color:var(--dim); }
 .phone-console-source { display:grid; gap:4px; padding:6px 10px; }
-.phone-console-source select { min-height:44px; width:100%; }
+.phone-console-source select { width:100%; }
 
 #phone-bottom-bar .console-body {
   position:fixed; z-index:50; inset-inline:0; bottom:var(--phone-bottom-clearance);

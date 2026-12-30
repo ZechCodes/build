@@ -9204,7 +9204,9 @@ settings keep those same elements as the reader moves between them. Device
 status stays at the right edge with its menu above the current surface. The
 bar's 44 px controls and bottom safe area take space in the layout. Where only
 the visual viewport resizes, the footer also reserves the keyboard inset so
-the reading pane and composer fit above it.
+the reading pane and composer fit above it. The phone chat lets the composer
+clearance scroll with the transcript. On a short scrollport the speaker line
+scrolls with its message to keep that last line in view.
 
 The console on the left still follows the page's cached project or workspace
 records. `core/phoneConsoleMenu.js` compares the console head's intrinsic width
@@ -9214,9 +9216,9 @@ as the inline controls. A half-height console takes space above the bar. A
 full-height console overlays the reading pane. Neither requires navigation.
 
 On phones, `mountVoiceControls` places Start in the bar and gives a running
-session its shared wave, microphone and Stop controls. The wave button opens
-the remaining controls, including Hold, push to talk, input settings and the
-offer to answer what voice heard. Voice approvals open over the conversation.
+session its shared wave, microphone and Stop controls. The wave opens one panel
+with the input mode, hold controls, the offer to answer what voice heard and a
+link to Voice settings. Voice approvals open over the conversation.
 Both presentations bind to the one voice controller. Of the bar's controls,
 only device status renders from the connection state machine.
 

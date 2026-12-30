@@ -194,8 +194,8 @@ it.each([[320, 568, 250], [390, 760, 286]])("keeps the last message, Send and vo
       await expect.poll(() => page.locator(status).evaluate(node => node.getBoundingClientRect().bottom)).toBe(visibleEnd);
       const bar = await page.locator(status).boundingBox();
       expect(bar.x + bar.width).toBeLessThanOrEqual(width - 8);
-      for (const target of [page.locator(input), messageBody, send, page.locator(status)]) {
-        expect(await target.evaluate(onTop)).toBe(true);
+      for (const [name, target] of Object.entries({ composer: page.locator(input), lastMessage: messageBody, send, status: page.locator(status) })) {
+        await expect.poll(() => target.evaluate(onTop), { message: name }).toBe(true);
         const box = await target.boundingBox();
         expect(box.y + box.height).toBeLessThanOrEqual(visibleEnd);
       }

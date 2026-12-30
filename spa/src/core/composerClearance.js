@@ -1,6 +1,7 @@
 import { isAtBottom, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
 
 const COMPOSER_CLEARANCE_PROPERTY = "--rail-composer-clearance";
+const SHORT_PHONE_CHAT_HEIGHT = 300;
 
 /** Reserve a floating composer's height without moving someone reading back. */
 export function mountComposerClearance(panel) {
@@ -14,7 +15,9 @@ export function mountComposerClearance(panel) {
     const previousHeight = viewportHeight;
     viewportHeight = scroller.clientHeight;
     const nextClearance = footer.getBoundingClientRect().height;
-    const phoneResized = previousHeight !== viewportHeight && scroller.ownerDocument.body.hasAttribute("data-phone-panel");
+    const phone = scroller.ownerDocument.body.hasAttribute("data-phone-panel");
+    const phoneResized = phone && previousHeight !== viewportHeight;
+    scroller.toggleAttribute("data-short-phone-chat", phone && viewportHeight < SHORT_PHONE_CHAT_HEIGHT);
     if (!phoneResized && nextClearance === clearance) return;
     // The phone's keyboard or half-height console can shorten the scrollport
     // while the composer stays the same height. Read the old lower edge first.
@@ -34,5 +37,6 @@ export function mountComposerClearance(panel) {
   return () => {
     observer?.disconnect();
     scroller.style.removeProperty(COMPOSER_CLEARANCE_PROPERTY);
+    scroller.removeAttribute("data-short-phone-chat");
   };
 }

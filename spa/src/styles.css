@@ -389,6 +389,14 @@ select.console-source { font-size:inherit; padding-left:calc(10px + 1em + 4px); 
   color:var(--ink); pointer-events:none; }
 .console-source-icon svg { display:block; width:1em; height:1em; }
 .console-source-control:has(select:disabled) .console-source-icon { color:var(--dim); opacity:.7; }
+/* The phone's inline source control leaves a slot for the folder and a
+   separate slot for the native chevron. The overflow menu prints the name. */
+#phone-bottom-bar select.console-source {
+  --select-arrow-room:24px; --select-chevron-inset:6px;
+  min-height:var(--phone-controls-height); color:transparent; padding-inline:0;
+}
+#phone-bottom-bar select.console-source option:not(:disabled) { color:var(--ink); }
+#phone-bottom-bar .phone-console-source select { min-height:var(--phone-controls-height); }
 :is(select, button.select-face):hover:not(:disabled) { border-color:var(--line3); }
 select.filtered:not(:disabled), button.select-face.is-set:not(:disabled) { border-color:var(--accent); color:var(--accent); }
 select:focus-visible, button.select-face:focus-visible {
@@ -417,6 +425,7 @@ select:disabled { --select-chevron-color:var(--dim); color:var(--dim); opacity:.
     background-image:var(--select-chevron); background-position:var(--select-chevron-at);
     background-size:6px 6px; background-repeat:no-repeat; pointer-events:none;
   }
+  #phone-bottom-bar select.console-source::after { display:none; }
   select:disabled::picker-icon { color:var(--dim); }
   select::picker(select) {
     box-sizing:border-box; font:14px/1.4 var(--sans); color:var(--ink);

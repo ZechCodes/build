@@ -70,24 +70,108 @@ function timeLabel(seconds) {
   return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${tail}`;
 }
 
-function syncTime(video, { seek, time }) {
-  const duration = durationOf(video);
-  const elapsed = timeLabel(video.currentTime);
-  const total = timeLabel(duration);
-  seek.disabled = duration <= 0;
-  seek.max = String(duration);
-  seek.value = String(video.currentTime);
-  seek.style.setProperty("--video-range-position", `${duration ? video.currentTime / duration * 100 : 0}%`);
-  seek.setAttribute("aria-valuetext", `${elapsed} of ${total}`);
-  time.textContent = `${elapsed} / ${total}`;
+function paintProgress({ seek, time }) {
+  let priorDuration;
+  let elapsedSecond;
+  let totalSecond;
+  return (position, duration) => {
+    if (duration !== priorDuration) {
+      priorDuration = duration;
+      seek.disabled = duration <= 0;
+      seek.max = String(duration);
+    }
+    const value = String(position);
+    const fill = `${duration ? position / duration * 100 : 0}%`;
+    if (seek.value !== value) seek.value = value;
+    if (seek.style.getPropertyValue("--video-range-position") !== fill) {
+      seek.style.setProperty("--video-range-position", fill);
+    }
+
+    const elapsed = Math.floor(position);
+    const total = Math.floor(duration);
+    if (elapsed === elapsedSecond && total === totalSecond) return;
+    elapsedSecond = elapsed;
+    totalSecond = total;
+    seek.setAttribute("aria-valuetext", `${timeLabel(elapsed)} of ${timeLabel(total)}`);
+    time.textContent = `${timeLabel(elapsed)} / ${timeLabel(total)}`;
+  };
 }
 
-function seekTo(video, ui, seconds) {
-  const duration = durationOf(video);
-  if (!duration) return;
-  video.currentTime = Math.max(0, Math.min(seconds, duration));
-  // The thumb moves immediately. Keep both labels with it during a slow seek.
-  syncTime(video, ui);
+function wireProgressFrames(video, paint, motion, on) {
+  const doc = video.ownerDocument;
+  const view = doc.defaultView;
+  let frame = null;
+  let advancing;
+  const canAdvance = () => playing(video) && video.readyState >= video.HAVE_FUTURE_DATA;
+  const shouldAnimate = () => advancing && playing(video) && !doc.hidden && !motion?.matches;
+  const stop = () => {
+    if (frame !== null) view.cancelAnimationFrame(frame);
+    frame = null;
+  };
+  const tick = () => {
+    frame = null;
+    update();
+  };
+  const update = () => {
+    paint();
+    if (!shouldAnimate()) stop();
+    else frame ??= view.requestAnimationFrame(tick);
+  };
+  const setAdvancing = (active) => {
+    advancing = active;
+    update();
+  };
+  for (const event of ["waiting", "seeking", "pause", "ended", "emptied"]) {
+    on(video, event, () => setAdvancing(false));
+  }
+  on(video, "playing", () => setAdvancing(true));
+  on(video, "seeked", () => setAdvancing(canAdvance()));
+  on(doc, "visibilitychange", update);
+  if (motion) on(motion, "change", update);
+  setAdvancing(canAdvance());
+  return stop;
+}
+
+function wireProgress(video, ui, motion, on) {
+  const doc = video.ownerDocument;
+  const paint = paintProgress(ui);
+  let pointer = null;
+  const sync = () => {
+    if (pointer === null) paint(video.currentTime, durationOf(video));
+  };
+  const seekTo = (seconds) => {
+    const duration = durationOf(video);
+    if (!duration) return;
+    const position = Math.max(0, Math.min(seconds, duration));
+    video.currentTime = position;
+    paint(position, duration);
+  };
+  const finishDrag = () => {
+    pointer = null;
+    sync();
+  };
+  const releasePointer = (event) => {
+    if (event.pointerId === pointer) finishDrag();
+  };
+  on(ui.seek, "pointerdown", (event) => { pointer = event.pointerId; });
+  on(doc, "pointerup", releasePointer, true);
+  on(doc, "pointercancel", releasePointer, true);
+  on(doc.defaultView, "blur", finishDrag);
+  on(ui.seek, "input", () => seekTo(Number(ui.seek.value)));
+  for (const event of ["loadedmetadata", "durationchange", "timeupdate"]) on(video, event, sync);
+  return { seekTo, stop: wireProgressFrames(video, sync, motion, on) };
+}
+
+const POINTER_FOCUS = "video-player-pointer-focus";
+
+function wirePointerFocus(player, visibility, on) {
+  const doc = player.ownerDocument;
+  on(player, "pointerdown", () => player.classList.add(POINTER_FOCUS));
+  on(doc, "keydown", () => {
+    const hadPointerFocus = player.classList.contains(POINTER_FOCUS);
+    player.classList.remove(POINTER_FOCUS);
+    if (hadPointerFocus && player.contains(doc.activeElement)) visibility.reveal();
+  }, true);
 }
 
 function controlsVisibility(player, video) {
@@ -98,7 +182,8 @@ function controlsVisibility(player, video) {
     player.classList.remove("video-player-controls-hidden");
     if (!playing(video) || player.classList.contains("video-player-autoplay-muted")) return;
     timer = setTimeout(() => {
-      if (player.matches(":focus-visible") || player.querySelector(":focus-visible")) return;
+      if (!player.classList.contains(POINTER_FOCUS)
+        && (player.matches(":focus-visible") || player.querySelector(":focus-visible"))) return;
       player.classList.add("video-player-controls-hidden");
     }, HIDE_AFTER_MS);
   };
@@ -233,7 +318,8 @@ export function bindVideoPlayer(video) {
   const view = video.ownerDocument.defaultView;
   const ui = makeControls(player);
   const listeners = new view.AbortController();
-  const on = (element, event, handle) => element.addEventListener(event, handle, { signal: listeners.signal });
+  const on = (element, event, handle, capture = false) =>
+    element.addEventListener(event, handle, { capture, signal: listeners.signal });
   const visibility = controlsVisibility(player, video);
   const { toggleMute, showAutoplayMute } = wireVolume(video, player, ui, visibility, on);
   const playerPlayback = playback(video, showAutoplayMute);
@@ -256,34 +342,34 @@ export function bindVideoPlayer(video) {
   player.tabIndex = 0;
   player.setAttribute("role", "group");
   player.setAttribute("aria-label", video.getAttribute("aria-label") || "Video player");
-  const repaintTime = () => syncTime(video, ui);
-  for (const event of ["loadedmetadata", "durationchange", "timeupdate", "emptied"]) on(video, event, repaintTime);
+  const motion = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const progress = wireProgress(video, ui, motion, on);
+  wirePointerFocus(player, visibility, on);
   for (const event of ["play", "pause", "ended"]) on(video, event, syncPlayback);
   for (const event of ["pointermove", "pointerdown", "focusin", "focusout"]) on(player, event, visibility.reveal);
   on(video, "click", () => {
     player.focus({ preventScroll: true });
     playerPlayback.toggle();
   });
-  on(ui.seek, "input", () => seekTo(video, ui, Number(ui.seek.value)));
   on(ui.play, "click", playerPlayback.toggle);
   on(ui.loop, "click", toggleLoop);
   on(ui.fullscreen, "click", toggleFullscreen);
   wireShortcuts(player, {
     " ": playerPlayback.toggle, k: playerPlayback.toggle, m: toggleMute, l: toggleLoop, f: toggleFullscreen,
-    arrowleft: () => seekTo(video, ui, video.currentTime - 5),
-    arrowright: () => seekTo(video, ui, video.currentTime + 5),
+    arrowleft: () => progress.seekTo(video.currentTime - 5),
+    arrowright: () => progress.seekTo(video.currentTime + 5),
   }, ui.volume, on);
 
   syncPlayback();
   syncLoop();
-  repaintTime();
   if (!prefersReducedMotion()) void playerPlayback.autoplay();
   return () => {
     listeners.abort();
     visibility.stop();
+    progress.stop();
     playerPlayback.pause();
     ui.controls.remove();
-    player.classList.remove("video-player-controls-hidden", "video-player-autoplay-muted");
+    player.classList.remove("video-player-controls-hidden", "video-player-autoplay-muted", POINTER_FOCUS);
     player.removeAttribute("tabindex");
     player.removeAttribute("role");
     player.removeAttribute("aria-label");

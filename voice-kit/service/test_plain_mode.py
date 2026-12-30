@@ -1,8 +1,6 @@
 """What the program does with what Dory writes: `python -m unittest test_plain_mode`. Sound, turns and calls; what Dory says and calls is up to Dory."""
 import asyncio, base64, time, unittest, unittest.mock
 
-from dataclasses import replace
-
 import on_screen
 import plain_mode as M
 import stand_ins
@@ -593,8 +591,7 @@ class Late(Talk):
         self.assertIn("The user has been waiting", self.helpers.asides[0][0][-1]["content"])
 
     async def slow_change(self, *approvals):
-        notes = {"working-approval": "Matching call is waiting.", "working-unsure": "Approval status is unknown."}
-        self.mode.memory.profile = replace(self.mode.memory.profile, notes=self.mode.memory.profile.notes | notes)
+        notes = {name: PLAIN.notes[name] for name in ("working-approval", "working-unsure")}
         self.answers["send_instruction"] = None
         self.replies["Tell"] = 'send("Pip", "Stop.")'
         await self.hear("Tell Pip to stop.", True)

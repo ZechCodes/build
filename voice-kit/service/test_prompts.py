@@ -2,6 +2,7 @@
 import copy, hashlib, json, unittest
 
 import prompts as P
+from v1_plain import Plain
 
 FILE = json.loads((P.HERE / "profiles/plain.json").read_text())
 
@@ -29,6 +30,14 @@ class BuiltInTest(unittest.TestCase):
     def test_the_hash_is_that_of_the_file(self):
         self.assertEqual(P.PLAIN.hash, hashlib.sha256((P.HERE / "profiles/plain.json").read_bytes()).hexdigest())
 
+    def test_plain_renders_assignment_and_v1_uses_its_own_tool_rules(self):
+        self.assertIn("\n- assign(task, agent): ", P.PLAIN.rules)
+        self.assertIn('assign("#31", "Night owl")', P.PLAIN.rules)
+        v1 = Plain(None, P.PLAIN, [{"name": "get_context"}])
+        self.assertIn("get_context()", v1.rules)
+        self.assertNotIn("assign(", v1.rules)
+        self.assertEqual(v1.memory.to_send(), [{"role": "system", "content": v1.rules}])
+
     def test_it_is_short_enough(self): P.PLAIN.counted(None)
 
 
@@ -48,7 +57,7 @@ class ReadTest(unittest.TestCase):
     def test_sections_are_joined_in_their_order_and_the_tools_go_where_their_entry_is(self):
         it = read(changed(prompt=[{"id": "tools", "title": "", "text": ""}, {"id": "a", "title": "Talk", "text": "Be brief."}, {"id": "b", "title": "", "text": "Be kind."}]))
         self.assertTrue(it.rules.startswith("- search(kind, "))
-        self.assertTrue(it.rules.endswith("the one open on screen.\n\nTalk\nBe brief.\n\nBe kind.\n\n"))
+        self.assertTrue(it.rules.endswith("\n\nTalk\nBe brief.\n\nBe kind.\n\n"))
 
     def test_two_neighbours_with_the_same_description_share_a_line(self):
         self.assertIn("\n- approve(task) and reject(task): give", P.PLAIN.rules)
@@ -59,6 +68,17 @@ class ReadTest(unittest.TestCase):
         it = read(changed(lambda file: (file["tools"].pop(0), file["notes"].pop(0))))
         self.assertEqual(it.rules, P.PLAIN.rules)
         self.assertEqual(it.note("working", seconds=2), P.PLAIN.note("working", seconds=2))
+
+    def test_an_older_profile_inherits_assignment_and_approval_notes(self):
+        def older(file):
+            file["tools"] = [one for one in file["tools"] if one["name"] != "assign"]
+            file["notes"] = [one for one in file["notes"] if one["id"] not in ("working-approval", "working-unsure")]
+        it = read(changed(older))
+        self.assertIn("\n- assign(task, agent): ", it.rules)
+        self.assertEqual(it.added("working-approval"), P.PLAIN.added("working-approval"))
+        self.assertEqual(it.added("working-unsure"), P.PLAIN.added("working-unsure"))
+        self.assertIn("until they approve it", it.added("working-approval"))
+        self.assertIn("may have to approve it", it.added("working-unsure"))
 
     def test_tools_and_notes_that_the_program_does_not_know_are_ignored_and_so_are_other_arguments(self):
         def change(file):

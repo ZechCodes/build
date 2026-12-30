@@ -19,10 +19,10 @@ CONTEXT, SPARE = 8_192, 1_000  # Tokens that Dory can hold in each of its places
 CHARACTERS = 3.7          # To a token, in what is found in Build. Plain English has more.
 MOST_ROOM = 16_000        # Characters of a conversation before the oldest part is forgotten.
 TOOLS = {"search": "kind, status, place, words, offset", "read": "name, what", "open": "name, kind", "send": "agent, message", "create": "task, project",
-         "answer": "request, answer", "approve": "task", "reject": "task", "set_status": "task, status", "say": "text"}
+         "answer": "request, answer", "approve": "task", "reject": "task", "set_status": "task, status", "assign": "task, agent", "say": "text"}
 # The notes, each with the word that it can't do without.
-NOTES = {"working": None, "working-approval": None, "update": "update", "interrupted": "last", "unheard": None, "while-working": "aside", "started": "called", "moved-on": None}
-ADDED = {"working-approval", "moved-on"}   # These follow another text, and may be empty.
+NOTES = {"working": None, "working-approval": None, "working-unsure": None, "update": "update", "interrupted": "last", "unheard": None, "while-working": "aside", "started": "called", "moved-on": None}
+ADDED = {"working-approval", "working-unsure", "moved-on"}   # These follow another text, and may be empty.
 NO_TEXT = re.compile("[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 MARKS = re.compile(r"<\|[^|\s]*\|>|</?(?:think|tool_call|tool_response)>")   # Dory would take them for the end of a message.
 ONE_LINE = ("id", "title", "name")
@@ -64,7 +64,9 @@ class Profile:
         return min(MOST_ROOM, int((CONTEXT - SPARE - (self.tokens or self.estimate)) * CHARACTERS))
 
     @property
-    def estimate(self): return sum(map(len, (self.rules, *(one["content"] for one in self.shown)))) // 3
+    def estimate(self):
+        """Use the same fallback token estimate as the Plain profile source."""
+        return int(sum(map(len, (self.rules, *(one["content"] for one in self.shown)))) / 3.15)
 
 
 def read(id, data):

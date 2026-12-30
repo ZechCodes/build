@@ -20,6 +20,9 @@ our own code and a list of the packages that it needs.
   else at that address alone. A unit or registration that somebody replaced stays as it is, and so does any file of yours.
 - No command interrupts a conversation, and a version that works goes only when another one is known to work, or when you remove the service.
 
+When sending messages by voice, “tell them” can pick the wrong agent. If you leave out what to say, the model can make up a message.
+In Build's voice permissions, set **Message an agent** to **Ask** and check the recipient and message in the preview before approving.
+
 ## Folders
 
 | | |

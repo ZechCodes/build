@@ -370,7 +370,7 @@ const followHeadLink = (link) => openInProject(routeFromHash(link.getAttribute("
 // A sub-task link stays in the task chat. A task link from an agent opens
 // the page, where alertWanted already scrolled if the address is unchanged.
 function followAlertSource(link) {
-  if (link.hasAttribute("data-alert-chat")) {
+  if (link.dataset.alertDestination === "chat") {
     const route = routeFromHash(link.hash);
     const { deviceId, projectId, taskId } = route;
     const row = { kind: TASK_ROW, deviceId, projectId, taskId, projectKey: routeProjectKey(route), route };

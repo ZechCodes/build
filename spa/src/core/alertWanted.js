@@ -11,27 +11,27 @@
 import { isInPlace } from "./alertTarget.js";
 import { esc } from "./text.js";
 
-const wanted = new Map(); // deviceId → { alertId, commentId, chat }
-const landings = new Map(); // deviceId → { target, chat, until }
+const wanted = new Map(); // deviceId → { alertId, commentId, destination }
+const landings = new Map(); // deviceId → { target, destination, until }
 const LANDING_MS = 20_000;
 const listeners = new Set();
 
 const announce = (deviceId) => { for (const listener of [...listeners]) listener(deviceId); };
 
-export function wantAlert(deviceId, alertId, commentId, chat = false) {
-  wanted.set(deviceId, { alertId, commentId, chat });
+export function wantAlert(deviceId, alertId, commentId, destination) {
+  wanted.set(deviceId, { alertId, commentId, destination });
   announce(deviceId);
 }
 
-function wantLanding(deviceId, target, chat) {
-  landings.set(deviceId, { target, chat, until: Date.now() + LANDING_MS });
+function wantLanding(deviceId, target, destination) {
+  landings.set(deviceId, { target, destination, until: Date.now() + LANDING_MS });
   announce(deviceId);
 }
 
 /** The landing wanted in `place`, or null. The same one is the same object. */
-export function wantedLanding(deviceId, place, inChat) {
+export function wantedLanding(deviceId, place, view) {
   const landing = landings.get(deviceId);
-  if (landing?.chat && !inChat) return null;
+  if (landing?.destination && landing.destination !== view) return null;
   return landing && Date.now() < landing.until && isInPlace(landing.target, place) ? landing : null;
 }
 
@@ -43,7 +43,7 @@ export function landingDone(deviceId, landing) {
  *  should take the wish. */
 export function takeWantedAlert(deviceId, holds) {
   const wish = wanted.get(deviceId);
-  if (!wish || !holds(wish.alertId, wish.commentId, wish.chat)) return null;
+  if (!wish || !holds(wish.alertId, wish.commentId, wish.destination)) return null;
   wanted.delete(deviceId);
   return wish.alertId;
 }
@@ -62,8 +62,8 @@ export const landsOn = (deviceId, target) => (target ? JSON.stringify({ deviceId
 
 const opensElsewhere = (event) => event.ctrlKey || event.metaKey || event.shiftKey || event.altKey;
 
-function takeLanding(link, { deviceId, target }, chat) {
-  if (chat || target.kind === "agent" || link.hash === location.hash) wantLanding(deviceId, target, chat);
+function takeLanding(link, { deviceId, target }, destination) {
+  if (destination === "chat" || target.kind === "agent" || link.hash === location.hash) wantLanding(deviceId, target, destination);
 }
 
 /** Take the wishes off any pressed alert link, before it navigates. */
@@ -71,10 +71,10 @@ export function installAlertLinks(root = document) {
   const onClick = (event) => {
     const link = event.target.closest?.("[data-wants-alert], [data-lands-on]");
     if (!link || opensElsewhere(event)) return;
-    const chat = link.hasAttribute("data-alert-chat");
+    const destination = link.dataset.alertDestination;
     const landing = link.dataset.landsOn && JSON.parse(link.dataset.landsOn);
-    if (link.dataset.wantsAlert) wantAlert(link.dataset.alertDevice, link.dataset.wantsAlert, landing?.target?.commentId, chat);
-    if (landing) takeLanding(link, landing, chat);
+    if (link.dataset.wantsAlert) wantAlert(link.dataset.alertDevice, link.dataset.wantsAlert, landing?.target?.commentId, destination);
+    if (landing) takeLanding(link, landing, destination);
   };
   root.addEventListener("click", onClick, true);
   return () => root.removeEventListener("click", onClick, true);

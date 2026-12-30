@@ -251,6 +251,24 @@ describe("a link to an alert from elsewhere", () => {
     } finally { page.dispose(); }
   });
 
+  it("leaves a commentless sub-task link for the page even with the child's chat open", async () => {
+    const alert = onTask({ source: { kind: "task", task_id: "task-1", number: 42 },
+      place: { project_id: "proj-1", task_ids: ["task-1", "root"] }, snooze: { until: null } });
+    await open([alert], TASK);
+    const pageHost = document.body.appendChild(document.createElement("div"));
+    const page = createAlertPanelSlot({ deviceId, surface: { taskId: "root" } });
+    try {
+      page.show(pageHost, { kind: "task", taskId: "root" });
+      pageHost.querySelector("[data-alert-fold]").click();
+      const link = pageHost.querySelector("[data-alert-source]");
+      link.addEventListener("click", (event) => event.preventDefault());
+      link.click();
+      page.show(pageHost, TASK);
+      expect(slot.querySelector("[data-alert-card]").hidden).toBe(true);
+      expect(pageHost.querySelector("[data-alert-card]").hidden).toBe(false);
+    } finally { page.dispose(); }
+  });
+
   it("leaves a link to a snoozed comment for the task page replacing the current one", async () => {
     const alert = onTask({ snooze: { until: null } });
     await open([alert], TASK);

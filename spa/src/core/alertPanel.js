@@ -70,6 +70,7 @@ const raisedHere = ({ source }, place) => source?.kind !== "task" || source.task
 
 function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible }) {
   const key = placeKey(deviceId, place);
+  const view = surface === inbox ? "chat" : "page";
   const memoryKey = surface === inbox ? key : `page:${key}`;
   const cardId = `alert-panel-${++panelsMounted}`;
   let state = remembered.get(memoryKey) || { id: null, index: 0, folded: false };
@@ -143,7 +144,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     setProps(parts.source, { hidden: !elsewhere });
     if (elsewhere) {
       setProps(parts.source, { textContent: `On #${alert.source.number}`, title: alert.title || "" });
-      parts.source.toggleAttribute("data-alert-chat", surface === inbox && place.kind === "task");
+      if (place.kind === "task") setAttribute(parts.source, "data-alert-destination", view);
       setAttribute(parts.source, "href", alertSourceHref(deviceId, alert));
       setAttribute(parts.source, "data-wants-alert", alert.id);
       setAttribute(parts.source, "data-alert-device", deviceId);
@@ -184,7 +185,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   /** A link that opened this place asked for one of its messages. Not within
    *  the paint that found it, since going there paints the surface too. */
   async function takeLanding() {
-    const wanted = wantedLanding(deviceId, place, surface === inbox);
+    const wanted = wantedLanding(deviceId, place, view);
     if (!wanted || wanted === landing) return;
     landing = wanted;
     await Promise.resolve();
@@ -195,9 +196,9 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
 
   function takeWanted() {
     // Only the requested surface at the source can take the link.
-    const wanted = takeWantedAlert(deviceId, (id, commentId, chat) => {
-      if (chat && surface !== inbox) return false;
-      if (!chat && commentId && surface.commentId !== commentId) return false;
+    const wanted = takeWantedAlert(deviceId, (id, commentId, destination) => {
+      if (destination && destination !== view) return false;
+      if (destination !== "chat" && commentId && surface.commentId !== commentId) return false;
       return alerts.some((alert) => alert.id === id && raisedHere(alert, place));
     });
     if (wanted) keep({ ...standOn(alerts, { id: wanted }), folded: false, asked: wanted });

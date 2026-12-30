@@ -4,8 +4,7 @@ import { el } from "../dom.js";
 import { esc } from "./text.js";
 import { consoleKey, consoleTakesKey, grownConsoleSize, toggledConsoleSize } from "./consoleModel.js";
 import { consoleHeadHtml, consoleToggleHtml, consoleTabHtml, consoleNewTerminalHtml, consoleGrowHtml, mountUserTerminalPane } from "./console.js";
-import { hideConsoleBody, watchConsoleFold } from "./consoleFold.js";
-import { reveal } from "./motion.js";
+import { hideConsoleBody, revealConsoleBody, watchConsoleFold } from "./consoleFold.js";
 import { terminalManager } from "../terminal/manager.js";
 import { directoryCacheId } from "./directoryScope.js";
 import { readCached, mergeCachedTogether, subscribeCache } from "./localCache.js";
@@ -85,7 +84,7 @@ export function mountProjectConsole(host, context) {
       hideConsoleBody(body, () => active() && fold.size === "collapsed", disposePane);
       return;
     }
-    reveal(body, { axis: "height" });
+    revealConsoleBody(body, fold.size);
     const tab = currentTab();
     if (state.supported && tab) {
       if (state.paneKey?.id !== tab.id) void mountPane(body, tab);

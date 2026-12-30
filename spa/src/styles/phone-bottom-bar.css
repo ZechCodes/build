@@ -113,9 +113,8 @@ body[data-panel-fills]:has(> #phone-bottom-bar:not([hidden])) #conversation-host
   position:fixed; z-index:50; inset-inline:0; bottom:var(--phone-bottom-clearance);
   background:var(--panel); border-top:1px solid var(--line); box-shadow:0 -8px 24px var(--shadow-soft);
 }
-#phone-bottom-bar #console-region[data-size="half"] .console-body { height:var(--phone-half-console); }
-#phone-bottom-bar #console-region[data-size="full"] .console-body { top:0; padding-top:env(safe-area-inset-top, 0px); }
-#phone-bottom-bar #console-region[data-size="collapsed"] .console-body { display:none; }
+#phone-bottom-bar .console-body[data-open-size="half"] { height:var(--phone-half-console); }
+#phone-bottom-bar .console-body[data-open-size="full"] { height:calc(100dvh - var(--phone-bottom-clearance)); padding-top:env(safe-area-inset-top, 0px); }
 body:has(> #phone-bottom-bar #console-region[data-size="half"] .console-body:not([hidden])) > #shell {
   margin-bottom:var(--phone-half-console);
 }

@@ -42,7 +42,7 @@ import { mergeCached, readCached, subscribeCache, writeCached } from "./localCac
 import { isTerminalSocketLost } from "../terminal/session.js";
 import { mountTerminalPane } from "../terminal/pane.js";
 import { attachUserTerminal } from "../terminal/userAttachment.js";
-import { hideConsoleBody, watchConsoleFold } from "./consoleFold.js";
+import { hideConsoleBody, revealConsoleBody, watchConsoleFold } from "./consoleFold.js";
 import { ICON_TERMINAL } from "./icons.js";
 import { newIcon } from "./newIcon.js";
 import "../styles/shell.css";
@@ -601,7 +601,7 @@ export function mountConsole(host, context) {
       hideConsoleBody(region, () => !disposed && fold.size === "collapsed", disposePane);
       return;
     }
-    reveal(region, { axis: "height" });
+    revealConsoleBody(region, drawn);
     // Only once the checkout has answered: a terminal remembered from an
     // earlier visit is not known to still exist until the list says so.
     if (terms?.has(selected)) {

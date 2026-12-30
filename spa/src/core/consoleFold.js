@@ -1,6 +1,6 @@
 import { consoleKey, consoleSize, DEFAULT_OPEN_SIZE } from "./consoleModel.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
-import { hide } from "./motion.js";
+import { hide, reveal } from "./motion.js";
 
 // Both consoles keep the last open height when the roster closes the panel.
 // Only the committed fold is painted, just as for a manual collapse.
@@ -51,6 +51,13 @@ function focusBarBeforeRemoval(host) {
   if (!host.contains(focused) || !focused.closest(".console-body, .console-tab, .console-grow")) return;
   const trigger = host.closest("[data-consoles-folded]")?.querySelector(".phone-console-count");
   (trigger || host.querySelector("#console-toggle"))?.focus({ preventScroll: true });
+}
+
+export function revealConsoleBody(region, size) {
+  // On phones the body is the drawer. Keep its height available to hide()
+  // after the region has already changed to the collapsed bar.
+  region.dataset.openSize = size;
+  reveal(region, { axis: "height" });
 }
 
 export function hideConsoleBody(region, stillClosed, disposePane) {

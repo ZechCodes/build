@@ -1,5 +1,4 @@
-// The open alerts raised beneath a parent task, as its sub-task strip and
-// sheet list them (#425): one row per alert, leading to where it was raised.
+// The Sub-tasks strip counts these alerts. Show all also lists their details.
 
 import { inAlertOrder } from "./alertModel.js";
 import { kindLabel } from "./alertPanelModel.js";

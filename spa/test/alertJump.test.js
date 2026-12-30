@@ -230,6 +230,45 @@ describe("a link to an alert from elsewhere", () => {
     if (!newTab) expect(slot.querySelector("[data-alert-text]").textContent).toBe(alert.text);
   });
 
+  it("opens a snoozed descendant in chat without moving the task page beside it", async () => {
+    const question = onTask({ place: { project_id: "proj-1", task_ids: ["task-1", "middle", "root"] }, snooze: { until: null } });
+    await open([question], { kind: "task", taskId: "root" });
+    const pageHost = document.body.appendChild(document.createElement("div"));
+    const pageJump = vi.fn();
+    const page = createAlertPanelSlot({ deviceId, goTo: pageJump, surface: { commentId: TO_COMMENT.commentId } });
+    try {
+      page.show(pageHost, TASK);
+      slot.querySelector("[data-alert-fold]").click();
+      const link = sourceLink();
+      expect(link.textContent).toBe("On #42");
+      link.addEventListener("click", (event) => event.preventDefault());
+      link.click();
+      panel.show(slot, TASK);
+      await vi.waitFor(() => expect(goTo).toHaveBeenCalledExactlyOnceWith(TO_COMMENT));
+      expect(pageJump).not.toHaveBeenCalled();
+      expect(pageHost.querySelector("[data-alert-card]").hidden).toBe(true);
+      expect(slot.querySelector("[data-alert-card]").hidden).toBe(false);
+    } finally { page.dispose(); }
+  });
+
+  it("leaves a commentless sub-task link for the page even with the child's chat open", async () => {
+    const alert = onTask({ source: { kind: "task", task_id: "task-1", number: 42 },
+      place: { project_id: "proj-1", task_ids: ["task-1", "root"] }, snooze: { until: null } });
+    await open([alert], TASK);
+    const pageHost = document.body.appendChild(document.createElement("div"));
+    const page = createAlertPanelSlot({ deviceId, surface: { taskId: "root" } });
+    try {
+      page.show(pageHost, { kind: "task", taskId: "root" });
+      pageHost.querySelector("[data-alert-fold]").click();
+      const link = pageHost.querySelector("[data-alert-source]");
+      link.addEventListener("click", (event) => event.preventDefault());
+      link.click();
+      page.show(pageHost, TASK);
+      expect(slot.querySelector("[data-alert-card]").hidden).toBe(true);
+      expect(pageHost.querySelector("[data-alert-card]").hidden).toBe(false);
+    } finally { page.dispose(); }
+  });
+
   it("leaves a link to a snoozed comment for the task page replacing the current one", async () => {
     const alert = onTask({ snooze: { until: null } });
     await open([alert], TASK);

@@ -69,6 +69,36 @@ beforeEach(async () => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("what the alerts' standing reads", () => {
+  it("follows cached parents when an alert on a task counts on an agent instead", async () => {
+    const project = "proj-1";
+    const child = taskIn(project);
+    const link = (id, parent) => wireTask({ id, project_id: project, level: "muted", links: { parent_task_id: parent } });
+    const move = (root) => cache.writeCached(tracker.tasksAddress(deviceId, project),
+      tracker.tasksRecord([link(child, "middle"), link("middle", root)], columns()));
+    await move("first");
+    await follow(taskAlert(project));
+    expect(held().parents.size).toBe(0);
+
+    await follow({ ...taskAlert(project), place: agentAlert().place });
+    expect(held().parents).toEqual(new Map([[child, "middle"], ["middle", "first"]]));
+    changed.mockClear();
+    await move("second");
+    await settled();
+    expect(changed).toHaveBeenCalledWith(deviceId);
+    expect(held().parents.get("middle")).toBe("second");
+    expect(pageReads).toEqual([]);
+  });
+
+  it("uses the source's cached page when the list lacks the task", async () => {
+    const project = "proj-1";
+    const id = taskIn(project);
+    await cache.deleteCached([tracker.tasksAddress(deviceId, project)]);
+    const child = wireTask({ id, project_id: project, links: { parent_task_id: "parent" } });
+    await cache.writeCached(tracker.taskAddress(deviceId, project, id), tracker.taskRecord(child, []));
+    await follow({ ...taskAlert(project), place: agentAlert().place });
+    expect(held().parents.get(id)).toBe("parent");
+  });
+
   it("reads no task list again when only agents changed", async () => {
     await follow(...PROJECTS.map(taskAlert), agentAlert());
     for (let turn = 0; turn < 20; turn += 1) await agentAt({ unread_count: turn });

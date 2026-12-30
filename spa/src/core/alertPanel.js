@@ -20,7 +20,7 @@ import { alertDraft, alertDrafts, loadAlertDrafts, onAlertDraftsChanged } from "
 import { isAsk, isOpen } from "./alertModel.js";
 import { hasSomethingToSay, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
 import { animateFold } from "./alertPanelMotion.js";
-import { afterAlertList, alertSnoozes, heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn, pendingAlertSources } from "./alertStore.js";
+import { afterAlertList, alertSnoozes, alertTaskParents, heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn, pendingAlertSources } from "./alertStore.js";
 import { alertLandsOn, alertSourceHref } from "./alertSource.js";
 import { alertTarget, isInPlace } from "./alertTarget.js";
 import { waitingText } from "./alertUnsent.js";
@@ -66,10 +66,11 @@ const frameHtml = (cardId) => `<div class="alert-panel-content" data-alert-conte
 
 const GO_NAMES = { agent: "Go to message", task: "Go to comment" };
 
-const raisedHere = ({ source }, place) => (place.kind === "task" || source?.kind !== "task");
+const raisedHere = ({ source }, place) => source?.kind !== "task" || source.task_id === place.taskId;
 
 function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible }) {
   const key = placeKey(deviceId, place);
+  const view = surface === inbox ? "chat" : "page";
   const memoryKey = surface === inbox ? key : `page:${key}`;
   const cardId = `alert-panel-${++panelsMounted}`;
   let state = remembered.get(memoryKey) || { id: null, index: 0, folded: false };
@@ -143,6 +144,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     setProps(parts.source, { hidden: !elsewhere });
     if (elsewhere) {
       setProps(parts.source, { textContent: `On #${alert.source.number}`, title: alert.title || "" });
+      if (place.kind === "task") setAttribute(parts.source, "data-alert-destination", view);
       setAttribute(parts.source, "href", alertSourceHref(deviceId, alert));
       setAttribute(parts.source, "data-wants-alert", alert.id);
       setAttribute(parts.source, "data-alert-device", deviceId);
@@ -183,7 +185,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   /** A link that opened this place asked for one of its messages. Not within
    *  the paint that found it, since going there paints the surface too. */
   async function takeLanding() {
-    const wanted = wantedLanding(deviceId, place);
+    const wanted = wantedLanding(deviceId, place, view);
     if (!wanted || wanted === landing) return;
     landing = wanted;
     await Promise.resolve();
@@ -193,9 +195,10 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   }
 
   function takeWanted() {
-    // An agent can display a task's alert too. Leave its link for the task.
-    const wanted = takeWantedAlert(deviceId, (id, commentId) => {
-      if (commentId && surface.commentId !== commentId) return false;
+    // Only the requested surface at the source can take the link.
+    const wanted = takeWantedAlert(deviceId, (id, commentId, destination) => {
+      if (destination && destination !== view) return false;
+      if (destination !== "chat" && commentId && surface.commentId !== commentId) return false;
       return alerts.some((alert) => alert.id === id && raisedHere(alert, place));
     });
     if (wanted) keep({ ...standOn(alerts, { id: wanted }), folded: false, asked: wanted });
@@ -295,7 +298,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     const hadActive = alerts.some(isActive);
     snoozes = new Map();
     alerts = keepsAlerts(deviceId) ? panelAlerts({
-      open: openAlertsOn(deviceId), drafts: alertDrafts(deviceId), place, snoozed: isSnoozed,
+      open: openAlertsOn(deviceId), parents: alertTaskParents(deviceId), drafts: alertDrafts(deviceId), place, snoozed: isSnoozed,
       held: (id) => heldAlert(deviceId, id), resolving: (id) => isResolving(deviceId, id),
     }) : [];
     // React once to a snooze, so confirmation respects a manual reopen.

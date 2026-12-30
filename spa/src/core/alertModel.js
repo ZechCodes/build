@@ -56,14 +56,31 @@ export const openAlerts = ({ alerts = {}, pending = {} } = {}) =>
 
 // ─── Where an alert shows ────────────────────────────────────────────────────
 
-/** Whether a panel shows it: an agent's shows what counts on that agent; a
- *  task's shows what was raised there, wherever it counts. */
+// A task alert placed on an agent has no task_ids. Follow the cached links
+// only in that case, stopping if records from different reads form a cycle.
+function inTaskPanel({ source, place }, { taskId }, parents) {
+  if (source?.kind !== "task") return false;
+  if (source.task_id === taskId) return true;
+  if (place?.task_ids?.length) return place.task_ids.includes(taskId);
+  return hasAncestor(source.task_id, taskId, parents);
+}
+
+function hasAncestor(sourceId, taskId, parents) {
+  const seen = new Set();
+  for (let id = parents?.get(sourceId); id && !seen.has(id); id = parents.get(id)) {
+    if (id === taskId) return true;
+    seen.add(id);
+  }
+  return false;
+}
+
+/** An agent shows what counts there. A task shows what was raised there or below it. */
 export const PANEL_PLACES = Object.freeze({
   agent: (alert, { agentId }) => alert.place?.agent_id === agentId,
-  task: (alert, { taskId }) => alert.source?.kind === "task" && alert.source.task_id === taskId,
+  task: inTaskPanel,
 });
 
-export const showsInPanel = (alert, place) => PANEL_PLACES[place.kind](alert, place);
+export const showsInPanel = (alert, place, parents) => PANEL_PLACES[place.kind](alert, place, parents);
 
 /** What a snooze is looked up by: the agent or task it was raised in. */
 export const sourceKey = ({ source } = {}) =>

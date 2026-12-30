@@ -24,8 +24,8 @@ const neverSnoozed = () => false;
 /** The alerts a place's panel holds, active before snoozed, asks before
  *  updates and newest first within each group.
  *  `held(id)` is an alert as last heard, open or not; the rest is `endedUnseen`'s. */
-export function panelAlerts({ open, place, snoozed = neverSnoozed, ...known }) {
-  return inAlertOrder([...open, ...endedUnseen(known)].filter((alert) => showsInPanel(alert, place)))
+export function panelAlerts({ open, place, parents, snoozed = neverSnoozed, ...known }) {
+  return inAlertOrder([...open, ...endedUnseen(known)].filter((alert) => showsInPanel(alert, place, parents)))
     .sort((left, right) => Number(snoozed(left)) - Number(snoozed(right)));
 }
 

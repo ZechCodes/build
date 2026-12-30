@@ -5,6 +5,7 @@
 //
 // The counts are the task record's own, so they are right before any list has
 // been read. A group's list is read only while its panel is open.
+import { bubbleHtml } from "./attentionBubble.js";
 import { mountFloatingPanels } from "./floatingPanels.js";
 import { notifyError } from "./notify.js";
 import { patchList } from "./patchList.js";
@@ -20,7 +21,8 @@ const PANEL_HTML = `<ul class="task-relations" data-task-relations></ul>
 
 const rowHtml = (row, { deviceId, projectId }, columns) => {
   const status = taskStatus(row);
-  return `<li class="task-relation"><a class="task-relation-link" href="${esc(subtaskHref({ deviceId, projectId }, row.id))}">${numberHtml(row)} <span class="task-relation-title">${esc(row.title)}</span></a>${status ? statusChipHtml(columns, status) : ""}</li>`;
+  const badge = row.alerts ? bubbleHtml(row.alerts, { key: `relation:${row.id}` }) : "";
+  return `<li class="task-relation"><a class="task-relation-link" href="${esc(subtaskHref({ deviceId, projectId }, row.id))}">${numberHtml(row)}${badge} <span class="task-relation-title">${esc(row.title)}</span></a>${status ? statusChipHtml(columns, status) : ""}</li>`;
 };
 
 // The divider follows the author even without a relations pill. Look through

@@ -2,7 +2,7 @@
 // parent's scoped list once it lands and the project's list before it.
 
 import { keepsAlerts, loadAlerts, onAlertsChanged } from "./alertStore.js";
-import { countAlerts, hasAlerts, NO_ALERTS } from "./attentionBubble.js";
+import { countAlerts, hasAlerts } from "./attentionBubble.js";
 import { alertsBeneath, subtaskAlertRows } from "./taskSubtaskAlerts.js";
 import { readCachedMany, subscribeCache } from "./localCache.js";
 import { patchInnerHtml } from "./domPatch.js";
@@ -71,14 +71,14 @@ function mountStrip(host, place, open, asksOnly, taskId) {
   const show = strip.querySelector("[data-subtasks-show]");
   show.onclick = () => open(show);
 
-  return (reading, asks, askCount, unread = 0, alerts = NO_ALERTS) => {
+  return (reading, asks, unread, alerts) => {
     const waiting = unread > 0 || hasAlerts(alerts);
-    strip.hidden = !reading.total && !askCount && !waiting;
+    strip.hidden = !reading.total && !asks.length && !waiting;
     paintStripProgress(progress, count, reading);
     patchInnerHtml(badge, unreadBubbleHtml(unread, { showUnit: true, description: "in sub-tasks", alerts, key: `strip:${place.deviceId}:${taskId}` }));
     show.hidden = asksOnly && asks.length <= MAX_STRIP_ASKS;
     const shown = asks.slice(0, MAX_STRIP_ASKS);
-    const extra = askCount - shown.length;
+    const extra = asks.length - shown.length;
     const notice = extra > 0 ? overflowNotice(extra, shown.length) : "";
     more.hidden = extra <= 0;
     if (more.textContent !== notice) more.textContent = notice;
@@ -143,10 +143,11 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     host.hidden = state.support.subtasks !== true;
     if (host.hidden) return;
     const beneath = alertsBeneath(deviceId, taskId);
-    const rows = keepsAlerts(deviceId) ? subtaskAlertRows(deviceId, beneath) : asks.read();
-    const askCount = rows.length;
+    // The panel shows the alerts' words. Only legacy asks need rows here.
+    const rows = asks.read();
+    const alerts = countAlerts(beneath);
     if (asksOnly) {
-      drawStrip(NO_PROGRESS, rows, askCount);
+      drawStrip(NO_PROGRESS, rows, 0, alerts);
       sheet?.sync({ asks: rows });
       return;
     }
@@ -154,8 +155,9 @@ export function mountTaskSubtasks(host, { deviceId, projectId, taskId, call, ask
     const progress = countsRows() ? listProgress(lists) : detailProgress(state.task);
     snoozes.follow([...branches.values()].flat());
     const unread = readSubtaskUnread(branches, details.read());
-    drawStrip(progress.total ? progress : listProgress(lists), rows, askCount, unread.total, countAlerts(beneath));
-    sheet?.sync({ ...state, columns: columns(), lists, asks: rows, ...unread });
+    drawStrip(progress.total ? progress : listProgress(lists), rows, unread.total, alerts);
+    sheet?.sync({ ...state, columns: columns(), lists, ...unread,
+      asks: keepsAlerts(deviceId) ? subtaskAlertRows(deviceId, beneath) : rows });
   }
 
   function open(opener) {

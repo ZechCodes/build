@@ -369,6 +369,92 @@ describe("opening a conversation with snoozed alerts", () => {
   });
 });
 
+describe("a parent's panel", () => {
+  const source = { kind: "task", task_id: "leaf", number: 73, comment_id: "question" };
+  const leaf = { source, place: { project_id: "proj-1", task_ids: ["leaf", "middle", TASK.taskId] } };
+  const own = { source: { kind: "task", task_id: TASK.taskId, number: 70, comment_id: "own" },
+    place: { project_id: "proj-1", task_ids: [TASK.taskId] } };
+
+  it("expands for a new descendant and switches between its link and the parent's jump", async () => {
+    await open([update(own)], { place: TASK });
+    part("fold").click();
+    await writeAlerts(deviceId, [free(leaf)]);
+    await vi.waitFor(() => expect(text()).toBe("What name?"));
+    expect(part("position").textContent).toBe("1 of 2");
+    expect(part("source").textContent).toBe("On #73");
+    expect(part("go").hidden).toBe(true);
+    next();
+    expect(part("go").hidden).toBe(false);
+    expect(part("source").hidden).toBe(true);
+  });
+
+  it("includes muted and snoozed alerts, leaving out the one an agent holds", async () => {
+    await writeTaskRecord(deviceId, "proj-1", "leaf", { task: wireTask({ id: "leaf", level: "muted" }), timeline: [] });
+    const hidden = single({ ...leaf, holder: { kind: "agent", agent_id: "other" } });
+    await open([hidden, multi({ ...leaf, snooze: { until: null } }), update(own), free(leaf)], { place: TASK });
+    expect(part("position").textContent).toBe("1 of 3");
+    expect(text()).toBe("What name?");
+    next();
+    expect(text()).toBe("It is live.");
+    next();
+    expect(text()).toBe("Which ones?");
+    expect(slot.classList.contains("is-snoozed")).toBe(true);
+  });
+
+  it("finds a muted child placed on an agent from its cached task link", async () => {
+    const task = wireTask({ id: "leaf", level: "muted", links: { parent_task_id: TASK.taskId } });
+    await writeTaskRecord(deviceId, "proj-1", task.id, { task, timeline: [] });
+    await open([free({ source })], { place: TASK });
+    expect(part("source").textContent).toBe("On #73");
+  });
+
+  it("records a reply only on the source and removes the question from both panels", async () => {
+    const { answerRows } = await import("../src/core/alertReplies.js");
+    const alert = free(leaf);
+    call.mockResolvedValue(answered(alert, true, { by: { kind: "user" }, at: minute(50), text: "Build" }));
+    await open([alert], { place: TASK });
+    const child = { kind: "task", taskId: source.task_id };
+    const page = createAlertPanelSlot({ deviceId, surface: child });
+    const host = document.body.appendChild(document.createElement("div"));
+    try {
+      page.show(host, child);
+      expect(host.querySelector("[data-alert-text]").textContent).toBe(alert.text);
+      write("Build");
+      part("send").click();
+      await vi.waitFor(() => expect(sent()).toEqual([["alerts.answer", { alert_id: alert.id, text: "Build" }]]));
+      await vi.waitFor(() => expect(slot.hidden && host.hidden).toBe(true));
+      await vi.waitFor(() => expect(answerRows(deviceId, child, [])).toMatchObject([{ target: source.comment_id }]));
+      expect(answerRows(deviceId, TASK, [])).toEqual([]);
+    } finally { page.dispose(); }
+  });
+
+  it("snoozes the descendant by id and opens it folded at the source", async () => {
+    const alert = free(leaf);
+    adoptDeviceSession(sessionAnswering({ call }, deviceId));
+    try {
+      const snoozed = { ...alert, snooze: { until: null }, revision: alert.revision + 1 };
+      call.mockResolvedValue({ applied: true, alert: snoozed });
+      await open([alert], { place: TASK, snooze: true });
+      part("snooze").click();
+      document.querySelectorAll('[role="menuitem"]').item(4).click();
+      await vi.waitFor(() => expect(sent()).toEqual([["alerts.snooze", { alert_id: alert.id, until: null }]]));
+      await vi.waitFor(async () => expect((await readAlertRecord(deviceId)).alerts[alert.id]).toEqual(snoozed));
+      expect(part("fold").getAttribute("aria-expanded")).toBe("false");
+      panel.show(slot, { kind: "task", taskId: source.task_id });
+      await vi.waitFor(() => expect(part("fold").getAttribute("aria-label")).toBe("Show alerts: 1 snoozed question"));
+    } finally { retireDeviceContext(deviceId); }
+  });
+
+  it("clears the original alert by id", async () => {
+    const alert = update(leaf);
+    call.mockResolvedValue({ applied: true, alert: { ...alert, state: "cleared", revision: alert.revision + 1 } });
+    await open([alert], { place: TASK });
+    part("clear").click();
+    await vi.waitFor(() => expect(sent()).toEqual([["alerts.clear", { alert_id: alert.id }]]));
+    await vi.waitFor(() => expect(slot.hidden).toBe(true));
+  });
+});
+
 describe("snoozing in the panel", () => {
   beforeEach(() => { adoptDeviceSession(sessionAnswering({ call }, deviceId)); });
   afterEach(() => { retireDeviceContext(deviceId); });

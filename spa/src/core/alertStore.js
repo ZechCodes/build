@@ -48,6 +48,9 @@ mirror.onChange((deviceId) => {
 /** The local lookup of the alerts' source rows, if still outstanding. */
 export const pendingAlertSources = standings.pending;
 
+/** A fallback for task panels when the alert counts on an agent. */
+export const alertTaskParents = (deviceId) => standings.of(deviceId).parents;
+
 // A row can be unsnoozed from its alert panel. Keep newer deadlines from
 // other devices even when an earlier Unsnooze is still in flight.
 function rowSnoozes(deviceId) {

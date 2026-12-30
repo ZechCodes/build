@@ -16,7 +16,7 @@ import { routeProjectKey } from "./deviceKey.js";
 import { followBackBadges } from "./backBadge.js";
 import { CHAT_SIDE, setFocusedSide } from "./focusedSide.js";
 import { CHAT_HEAD_LINK } from "./chatHeader.js";
-import { CHAT_ROW, chatRowKey } from "./inboxConversations.js";
+import { CHAT_ROW, chatRowKey, TASK_ROW, taskConversationKey } from "./inboxConversations.js";
 import { panelEndHtml } from "./hostedChatHead.js";
 import {
   layoutState, panelCoversPage, paneShown, revealFace, setConversationShown, setPanelOpen, subscribeLayout,
@@ -367,9 +367,15 @@ const closePanel = () => setPanelOpen(false, { restoreFocus: true });
 /** The head's project and scope names are links to their pages. */
 const followHeadLink = (link) => openInProject(routeFromHash(link.getAttribute("href")));
 
-// At the same address alertWanted already told the mounted task to scroll.
-// Remounting would restore focus to the old comment and scroll back to it.
+// A sub-task link stays in the task chat. A task link from an agent opens
+// the page, where alertWanted already scrolled if the address is unchanged.
 function followAlertSource(link) {
+  if (link.dataset.alertDestination === "chat") {
+    const route = routeFromHash(link.hash);
+    const { deviceId, projectId, taskId } = route;
+    const row = { kind: TASK_ROW, deviceId, projectId, taskId, projectKey: routeProjectKey(route), route };
+    return openConversation({ ...row, key: taskConversationKey(row) });
+  }
   if (link.hash === location.hash) collapseChatOverPage();
   else followHeadLink(link);
 }

@@ -74,7 +74,7 @@ it("leaves out a card whose words are scrolled away above its choices", async ()
   });
 }, 40_000);
 
-it("counts a sub-task's question in its parent's strip, but not its label alone", async () => {
+it("does not count a parent's sub-task bubble as reading the question", async () => {
   const alert = onChild({ text: "Which tables should move first?" });
   await withAlert(alert, async (page) => {
     await page.evaluate(async ({ DEVICE, PROJECT }) => {
@@ -83,12 +83,8 @@ it("counts a sub-task's question in its parent's strip, but not its label alone"
         call: () => new Promise(() => {}) });
       await strip.ready;
     }, { DEVICE, PROJECT });
-    const reason = page.locator("[data-subtask-strip-asks] .subtask-ask-reason");
-    expect(await reason.textContent()).toBe("Question · Which tables should move first?");
-    expect(await drawn(page)).toEqual([alert.id]);
-    // The strip gives the reason one line of up to half its width, which here ends in the label.
-    await resize(page, { width: "90px" });
-    expect((await reason.boundingBox()).width).toBeGreaterThan(10);
+    expect(await page.locator("[data-subtasks-unread] attention-pill.alert-ask").isVisible()).toBe(true);
+    expect(await page.locator("[data-subtask-strip-asks]").isVisible()).toBe(false);
     expect(await drawn(page)).toEqual([]);
   });
 }, 40_000);

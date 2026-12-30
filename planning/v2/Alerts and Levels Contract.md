@@ -250,8 +250,9 @@ does, and the agent is added to `surfaced`. `place` is that of `source`.
 
 - **It only moves towards the user.** The agent that raised it, the one whose thread it
   is in, and any that already passed it up are skipped.
-- **It shows only where it was asked.** The bubble, Inbox row, panel, push link and Needs
-  you row belong to `source`. The agents that passed it up show nothing for it.
+- **It stays where it was asked.** The bubble, Inbox row, panel, push link and Needs
+  you row belong to `source`. Parent tasks include the same alert in their panels
+  and bubble totals. The agents that passed it up show nothing for it.
 - **`note`** is one optional line of at most 200 characters. The panel shows it under the
   question, with the name of the agent that wrote it. It is never part of `text`. An agent handed
   the alert reads it quoted and escaped, as that agent's note and not an answer from the
@@ -386,8 +387,9 @@ level of their place, like any other.
 they paint offline and never disagree. Rows carry only `level`.
 
 - **Panel.** Above the composer in an agent's thread, a task's chat and its page,
-  finished tasks included. It shows open alerts whose `source` is that task, or whose
-  `place` names that agent, and that the user holds.
+  finished tasks included. It shows open alerts the user holds whose `source` is
+  that task or any descendant, or whose `place` names that agent. A descendant's
+  number opens its original comment in the same view. Answers stay on that task.
 - **An alert an agent holds is hidden from the user everywhere** (the user's rule,
   #578): no panel, even on the muted task or agent that raised it, no Needs you row,
   no bubble, count or push. Its message or comment stays in the conversation as plain
@@ -484,7 +486,8 @@ Opening it does not remove it. Nothing else puts a row in Needs you.
 - While either snooze applies, the alert contributes nothing to Inbox placement,
   counts, bubbles, Needs you, the Tasks dashboard, title, app icon or voice
   announcements. Other reasons to list the row still apply. A snoozed task
-  hides its own alerts from its parents. Its sub-tasks keep their own settings.
+  leaves its own alerts out of its parents' bubbles but keeps them in their panels.
+  Its sub-tasks keep their own settings.
 - Every device compares its clock with the end and repaints at the deadline
   and on resume. Nothing is queued for replay. A detached alert has no panel
   where an indefinite snooze could be lifted. Detaching clears an indefinite

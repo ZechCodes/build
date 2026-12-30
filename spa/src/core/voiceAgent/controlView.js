@@ -84,7 +84,7 @@ function paintButtons(controls, state, phone) {
 /** Where the focus goes when its control goes away. After Answer that is never
  *  Stop, which a second Enter would press. */
 function nextFocus(focused, controls, press) {
-  if (focused === controls.answer) return [controls.more || controls.mute, controls.settings];
+  if (focused === controls.answer) return [controls.mute, controls.settings];
   return [focused === controls["ptt-mode"] && !press.hidden ? press : controls.stop];
 }
 
@@ -114,7 +114,18 @@ function paintDetails(controls, state, blocked) {
   controls.more.toggleAttribute("data-ignored", Boolean(state.ignored));
   accessibleLabel(controls.more, `Voice ${status}. Open voice controls${state.ignored ? ". Review what voice heard" : ""}`);
   controls.more.disabled = blocked;
-  if (blocked) controls.start.disabled = controls.error.disabled = true;
+  controls.start.disabled = blocked || state.canStart === false;
+  controls.error.disabled = blocked;
+}
+
+function paintPhoneControls(controls, details, cue, state, blocked) {
+  paintDetails(controls, state, blocked);
+  const active = running(state);
+  const ptt = state.mode === "ptt";
+  controls["ptt-mode"].hidden = !active || ptt;
+  controls["press-large"].hidden = cue.hidden = !active || !ptt;
+  if (cue.textContent !== talkCue(state)) cue.textContent = talkCue(state);
+  details.paint(active && !blocked);
 }
 
 export function mountControlView(host, controller, { phone = false, menu }) {
@@ -128,9 +139,9 @@ export function mountControlView(host, controller, { phone = false, menu }) {
   const press = controls.press || controls["press-large"];
   const cue = host.querySelector(".voice-talk-cue");
   const pressBinding = mountPressControl(press, controller);
-  const details = phone ? mountVoiceDetails(host, controls.more, controller, menu) : null;
   const click = (name, action) => controls[name].addEventListener("click", action);
   const firstControl = () => [controls.start, controls.error, controls.stop].find(button => !button.disabled && !button.closest("[hidden]"));
+  const details = phone ? mountVoiceDetails(host, controls.more, controller, menu, firstControl) : null;
   for (const name of ["start", "error", "settings"]) click(name, () => menu.open(name, controls[name], firstControl));
   click("stop", () => controller.stop({ deliberate: true }));
   click("hold", () => controller.setHold(!controller.state().hold));
@@ -145,19 +156,12 @@ export function mountControlView(host, controller, { phone = false, menu }) {
     firstControl,
     paint(state, blocked = false) {
       const focused = host.contains(document.activeElement) ? document.activeElement : null;
-      const ptt = state.mode === "ptt";
       pressBinding.sync(state.pressed);
       active.hidden = !running(state);
       ignored.hidden = !state.ignored;
       active.dataset.connection = state.connection;
       paintButtons(controls, state, phone);
-      if (phone) {
-        paintDetails(controls, state, blocked);
-        details.paint(running(state) && !blocked);
-        controls["ptt-mode"].hidden = !running(state) || ptt;
-        press.hidden = cue.hidden = !running(state) || !ptt;
-        if (cue.textContent !== talkCue(state)) cue.textContent = talkCue(state);
-      }
+      if (details) paintPhoneControls(controls, details, cue, state, blocked);
       press.disabled = state.muted || state.connection !== "live";
       press.dataset.pressed = String(state.pressed && !state.opening);
       active.dataset.opening = String(Boolean(state.opening));

@@ -85,7 +85,7 @@ export function terminalTabsController() {
       terms = (tabs || []).filter((tab) => tab && tab.term_id);
     },
     /** The tab descriptors for the console head: ordinal-labeled, all closable. */
-    tabs: () => terms.map((t) => ({ id: t.term_id, label: labelOf(t.term_id) })),
+    tabs: () => terms.map((t) => ({ id: t.term_id, label: labelOf(t.term_id), menuLabel: t.name })),
     label: labelOf,
     has: (termId) => terms.some((t) => t.term_id === termId),
   };
@@ -125,13 +125,13 @@ export function consoleToggleHtml(size) {
   const open = size !== "collapsed";
   return `<button type="button" class="console-bar" id="console-toggle" aria-expanded="${open}"
       title="${open ? "Shut the console" : "Open the console (`)"}">
-      <span class="console-label">Console</span></button>`;
+      <span class="console-phone-icon" aria-hidden="true">${ICON_TERMINAL}</span><span class="console-label">Console</span></button>`;
 }
 
 export function consoleTabHtml(tab, selected) {
   return (
     `<span class="console-tab${tab.id === selected ? " active" : ""}" data-motion>` +
-    `<button type="button" class="console-tab-name" data-term="${esc(tab.id)}">${esc(tab.label)}</button>` +
+    `<button type="button" class="console-tab-name" data-term="${esc(tab.id)}"${tab.menuLabel ? ` data-menu-name="${esc(tab.menuLabel)}"` : ""}>${esc(tab.label)}</button>` +
     `<button type="button" class="tx" data-close="${esc(tab.id)}" title="Close this terminal" aria-label="Close ${esc(tab.label)}">×</button></span>`
   );
 }

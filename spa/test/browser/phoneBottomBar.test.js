@@ -1,33 +1,235 @@
 import { expect, it } from "vitest";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
-import { useLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { flowTerminalShim, openFlowAgent } from "./projectWorkspaceFlowFixture.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { update, voiceFixture, voiceModules } from "./voiceControlsFixture.mjs";
 
-const modules = { ...voiceModules, ring: "src/connectionStatus.js" };
+const modules = { ...voiceModules, ring: "src/connectionStatus.js", conversation: "src/core/conversationHost.js",
+  confirmations: "src/core/voiceAgent/toolPreview.js" };
 const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
+const footer = "#phone-bottom-bar";
+const input = "#agent-rail .thread-composer textarea";
+const status = "#connection-status-button";
+const LIVE = { connection: "live", mic: "ready", playback: "playing", outputLevel: 0.75, inputLevel: 0.6 };
 
-it("keeps the same device status on the phone over the page, conversation and Inbox", async () => {
+async function mount(page, basePath) {
+  await voiceFixture(page, basePath, modules);
+  await page.evaluate(() => window.__layoutModules.ring.mountConnectionStatus());
+  await page.locator(footer).waitFor();
+  await page.locator(status).waitFor();
+}
+
+function onTop(node) {
+  const { x, y, width, height } = node.getBoundingClientRect();
+  return width >= 1 && height >= 1 && node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+}
+
+async function openDeviceMenu(page) {
+  expect(await page.locator(status).evaluate(onTop)).toBe(true);
+  await page.locator(status).tap();
+  const menu = page.getByRole("group", { name: "Devices and settings" });
+  await menu.waitFor();
+  expect(await menu.getByRole("button", { name: "App settings" }).evaluate(onTop)).toBe(true);
+  return menu;
+}
+
+async function openTaskDiscussion(page) {
+  await page.evaluate(async () => {
+    const { tasks, conversation } = window.__layoutModules;
+    const deviceId = "flow-device";
+    const projectId = "p";
+    const taskId = "task-fixture";
+    await tasks.writeTasksRecord(deviceId, projectId, tasks.tasksRecord([
+      { id: taskId, number: 1, title: "Review the layout", project_id: projectId, state: "open", status: "in_progress" },
+    ], []));
+    conversation.openConversation({ kind: "task", key: `task:${taskId}`, taskId, projectId, deviceId, projectKey: `${deviceId}/${projectId}` });
+  });
+  await page.locator('#conversation-host[data-conversation="task"] #task-chat').waitFor();
+}
+
+it("keeps the same phone bar nodes and status targets over pages, chat, the Inbox, task discussion and settings", async () => {
   await session.withPage(async ({ page, basePath }) => {
-    await voiceFixture(page, basePath, modules);
-    await page.evaluate(() => window.__layoutModules.ring.mountConnectionStatus());
-    await update(page, { enabled: false });
-    const status = page.locator("#connection-status-button");
-    const original = await status.boundingBox();
-    await status.evaluate(node => { window.__originalPhoneStatus = node; });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34, right: 12 } });
+    await mount(page, basePath);
+    const selectors = [footer, status, "#console-region", "#status-tools", "#voice-mobile [data-voice-action=start]"];
+    await page.evaluate(selectors => { window.__phoneNodes = selectors.map(selector => document.querySelector(selector)); }, selectors);
+    const original = await page.locator(status).boundingBox();
+    expect(original).toEqual({ x: 334, y: 622, width: 44, height: 44 });
+    const sameBar = async () => {
+      expect(await page.locator(status).boundingBox()).toEqual(original);
+      expect(await page.evaluate(selectors => selectors.every((selector, index) =>
+        document.querySelector(selector) === window.__phoneNodes[index]), selectors)).toBe(true);
+    };
+    await openDeviceMenu(page);
+    await page.keyboard.press("Escape");
     await openFlowAgent(page, "project-pin");
-    expect(await status.boundingBox()).toEqual(original);
-    expect(await status.evaluate(node => {
-      const { x, y, width, height } = node.getBoundingClientRect();
-      return node === window.__originalPhoneStatus && node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    })).toBe(true);
-    await status.click();
-    await page.getByRole("group", { name: "Devices and settings" }).waitFor();
+    await sameBar();
+    await openDeviceMenu(page);
+    await captureLayout(page, "phone-390-device-menu.png");
     await page.keyboard.press("Escape");
     await page.evaluate(() => window.__layoutModules.layout.revealFace("list"));
-    expect(await status.boundingBox()).toEqual(original);
-    await status.click();
-    await page.getByRole("group", { name: "Devices and settings" }).waitFor();
+    await sameBar();
+    await openDeviceMenu(page);
+    await page.keyboard.press("Escape");
+    await openTaskDiscussion(page);
+    await sameBar();
+    const menu = await openDeviceMenu(page);
+    await menu.getByRole("button", { name: "App settings" }).tap();
+    await page.waitForFunction(() => window.__layoutModules.app.App.route.name === "account");
+    await sameBar();
+    expect(await page.locator("#console-region .console-head").count()).toBe(0);
+    await openDeviceMenu(page);
   }, { width: 390, height: 700, hasTouch: true });
+}, 40_000);
+
+async function seedTerminals(page, names) {
+  await page.evaluate(async (names) => {
+    const { cache, directory } = window.__layoutModules;
+    const { record, terminals } = window.__flowDevices["flow-device"];
+    const source = record.sources.find(({ id }) => id === "code");
+    const tabs = names.map((name, index) => ({ name, term_id: `term-${index}` }));
+    terminals.set("code", tabs);
+    const entityId = directory.directoryCacheId({ project_id: "p", source_id: source.id, source_path: source.path });
+    await cache.writeCached({ deviceId: "flow-device", entityId, kind: "terminals" }, { tabs });
+  }, names);
+  await expect.poll(() => page.locator(".console-tabs .console-tab").count()).toBe(names.length);
+}
+
+it("folds the tabs when voice needs the space and restores the same nodes when voice stops", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await seedTerminals(page, ["Shell"]);
+    const bar = page.locator("#phone-bottom-bar");
+    const tab = bar.locator(".console-tabs .console-tab-name");
+    const overflow = bar.getByRole("button", { name: "Consoles (1)" });
+    await tab.evaluate(node => { window.__phoneConsoleTab = node; });
+    await tab.waitFor();
+    await bar.getByRole("button", { name: "Start voice" }).tap();
+    await overflow.waitFor();
+    await tab.waitFor({ state: "hidden" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await bar.getByRole("button", { name: "Mute microphone" }).tap();
+    await bar.getByRole("button", { name: "Unmute microphone" }).waitFor();
+    await bar.getByRole("button", { name: "Stop voice" }).tap();
+    await tab.waitFor();
+    expect(await tab.evaluate(node => node === window.__phoneConsoleTab)).toBe(true);
+    await overflow.waitFor({ state: "hidden" });
+  }, { width: 390, height: 700, hasTouch: true });
+}, 40_000);
+
+const consoleMenu = (page) => page.getByRole("group", { name: "Consoles", exact: true });
+const showConsoles = (page, count) => page.getByRole("button", { name: `Consoles (${count})` }).tap();
+
+it("opens the page's consoles from over a conversation and the Inbox without losing the draft", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await page.evaluate(() => window.__flowGreet());
+    await seedTerminals(page, ["Shell", "Build output", "Watch", "Tests"]);
+    await openFlowAgent(page, "project-pin");
+    await page.locator(input).fill("Keep this draft while I check the logs.");
+    await update(page, LIVE);
+    const menu = consoleMenu(page);
+    await showConsoles(page, 4);
+    await menu.getByRole("button", { name: "Code · Build output", exact: true }).tap();
+    const terminal = page.locator('#console-region[data-size="half"] .console-body');
+    await terminal.waitFor();
+    await terminal.locator(".project-terminal-screen").waitFor();
+    expect(await page.locator(input).inputValue()).toContain("Keep this draft");
+    expect(await page.locator(input).evaluate(onTop)).toBe(true);
+    await captureLayout(page, "phone-390-half-console.png");
+    await openDeviceMenu(page);
+    await page.keyboard.press("Escape");
+    await showConsoles(page, 4);
+    expect(await menu.locator('[aria-current="true"]').innerText()).toContain("Build output");
+    await captureLayout(page, "phone-390-console-menu.png");
+    await menu.getByRole("button", { name: "Over the whole view" }).tap();
+    await page.locator('#console-region[data-size="full"] .console-body').waitFor();
+    await openDeviceMenu(page);
+    await page.keyboard.press("Escape");
+    expect(await page.locator('[data-voice-action="stop"]:visible').evaluate(onTop)).toBe(true);
+    await showConsoles(page, 4);
+    await menu.getByRole("button", { name: "Shut console" }).tap();
+    await terminal.waitFor({ state: "hidden" });
+    expect(await page.locator(input).inputValue()).toBe("Keep this draft while I check the logs.");
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("list"));
+    await showConsoles(page, 4);
+    await menu.getByRole("button", { name: "Close Code · Tests" }).tap();
+    await page.getByRole("button", { name: "Consoles (3)" }).waitFor();
+    expect(await menu.getByRole("button", { name: "Close Code · Tests" }).count()).toBe(0);
+    await menu.getByRole("button", { name: "New console" }).tap();
+    await expect.poll(() => page.evaluate(() => window.__flowCalls.some(call => call.method === "term.create" && call.params.source_id === "code"))).toBe(true);
+    expect(await page.locator("body").getAttribute("data-panel-face")).toBe("list");
+  }, { width: 390, height: 780, hasTouch: true });
+}, 40_000);
+
+it.each([[320, 568, 250], [390, 760, 286]])("keeps the last message, Send and voice above a %i px phone's keyboard", async (width, height, keyboard) => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await seedTerminals(page, ["Shell", "Logs"]);
+    await openFlowAgent(page, "project-pin");
+    await page.locator(input).fill("The phone layout looks good.");
+    const message = page.locator("#agent-rail .thread-message:visible").last();
+    await message.waitFor();
+    const send = page.locator("#agent-rail").getByRole("button", { name: "Send message", exact: true });
+    const visibleEnd = height - keyboard;
+    await page.evaluate(visibleEnd => {
+      const viewport = window.visualViewport;
+      Object.defineProperty(viewport, "height", { value: visibleEnd });
+      viewport.dispatchEvent(new Event("resize"));
+    }, visibleEnd);
+    for (const [name, state] of [["stopped", { connection: "off", playback: "idle" }], ["talking", LIVE]]) {
+      await update(page, state);
+      await expect.poll(() => page.locator(status).evaluate(node => node.getBoundingClientRect().bottom)).toBe(visibleEnd);
+      const bar = await page.locator(status).boundingBox();
+      expect(bar.x + bar.width).toBeLessThanOrEqual(width - 8);
+      for (const target of [page.locator(input), message, send, page.locator(status)]) {
+        expect(await target.evaluate(onTop)).toBe(true);
+        const box = await target.boundingBox();
+        expect(box.y + box.height).toBeLessThanOrEqual(visibleEnd);
+      }
+      const composer = page.locator("#rail-composer .composer");
+      await expect.poll(async () => (await composer.boundingBox()).y - (await message.boundingBox()).y - (await message.boundingBox()).height)
+        .toBeGreaterThanOrEqual(12);
+      await captureLayout(page, `phone-${width}-keyboard-${name}.png`);
+    }
+    await send.tap({ trial: true });
+    await openDeviceMenu(page);
+  }, { width, height, hasTouch: true });
+}, 40_000);
+
+it("keeps the device menu above voice controls and a voice approval over the conversation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mount(page, basePath);
+    await seedTerminals(page, ["Shell", "Build output"]);
+    await openFlowAgent(page, "project-pin");
+    await update(page, LIVE);
+    await captureLayout(page, "phone-390-dark.png");
+    const voice = page.locator("#voice-mobile");
+    await voice.getByRole("button", { name: /Open voice controls/ }).tap();
+    const controls = voice.getByRole("dialog", { name: "Voice controls" });
+    await controls.getByRole("button", { name: "Open mic" }).waitFor();
+    expect(await controls.getByRole("button", { name: "Push to talk", exact: true }).count()).toBe(1);
+    expect(await controls.getByRole("button", { name: /Mute|shortcut/ }).count()).toBe(0);
+    expect(await controls.getByRole("link", { name: "Voice settings" }).isVisible()).toBe(true);
+    await captureLayout(page, "phone-390-voice-menu.png");
+    await openDeviceMenu(page);
+    await page.keyboard.press("Escape");
+    await page.evaluate(async () => {
+      const { confirmations, preference } = window.__layoutModules;
+      const account = { id: "phone-bar-confirmation", current: () => true };
+      await preference.saveVoiceSettings(account, { enabled: true });
+      const { revision } = await preference.readVoiceSettings(account);
+      const life = { signal: new AbortController().signal, current: () => true, policyRevision: revision, waitForUser: ask => ask() };
+      void confirmations.createVoiceConfirmations(account).preview({ title: "Message an agent", target: "Project agent",
+        message: "Please check the layout at 320 pixels.", confirmLabel: "Send message" }, life);
+    });
+    const approval = page.getByRole("dialog", { name: "Message an agent" });
+    await approval.waitFor();
+    await captureLayout(page, "phone-390-voice-approval.png");
+    await openDeviceMenu(page);
+    expect(await approval.isVisible()).toBe(true);
+  }, { width: 390, height: 780, hasTouch: true });
 }, 40_000);

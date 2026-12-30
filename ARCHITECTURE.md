@@ -9195,6 +9195,31 @@ where focus goes. The list column's toggle stands at the navigation's end and
 hides where that column is a drawer. The shapes and widths are held by
 `spa/test/browser/headerNavigationLayout.test.js`.
 
+### Phone bottom bar
+
+Phones through 520 px have one `#phone-bottom-bar` outside `#shell` (#2148).
+`core/phoneBottomBar.js` moves the existing console region and status tools at
+the phone breakpoint. The page, Inbox, agent chat, task discussion and
+settings keep those same elements as the reader moves between them. Device
+status stays at the right edge with its menu above the current surface. The
+bar's 44 px controls and bottom safe area take space in the layout. Where only
+the visual viewport resizes, the footer also reserves the keyboard inset so
+the reading pane and composer fit above it.
+
+The console on the left still follows the page's cached project or workspace
+records. `core/phoneConsoleMenu.js` compares the console head's intrinsic width
+with the actual space left by voice and device status. The overflow menu shows
+the selected terminal and calls the same open, close, create and size actions
+as the inline controls. A half-height console takes space above the bar. A
+full-height console overlays the reading pane. Neither requires navigation.
+
+On phones, `mountVoiceControls` places Start in the bar and gives a running
+session its shared wave, microphone and Stop controls. The wave button opens
+the remaining controls, including Hold, push to talk, input settings and the
+offer to answer what voice heard. Voice approvals open over the conversation.
+Both presentations bind to the one voice controller. Of the bar's controls,
+only device status renders from the connection state machine.
+
 ### Project workspace surfaces
 
 The project view (`spa/src/views/projectView.js`) has Tasks, Changes and Files

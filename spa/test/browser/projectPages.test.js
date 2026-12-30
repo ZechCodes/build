@@ -473,7 +473,7 @@ const agentsButtonRow = (page) => page.evaluate(() => {
   const button = document.querySelector('[data-select="agents"]');
   const own = boxOf('[data-select="agents"]');
   const neighbours = { chip: boxOf("#toolbar .chat-head-device"), tabs: boxOf("#dir-rail"),
-    voice: boxOf("#voice-desktop .voice-controls, #voice-mobile .voice-strip") };
+    voice: boxOf("#voice-desktop .voice-controls, #voice-mobile .voice-controls") };
   const meets = (box) => box && box.left < own.right - 0.5 && own.left < box.right - 0.5 && box.top < own.bottom && own.top < box.bottom;
   return {
     head: document.querySelector("#view-head").clientWidth,
@@ -498,7 +498,7 @@ it.each([320, 390, 760, 1000, 1280])("keeps the Agents button whole beside page 
 
   await showLiveVoice(page);
   const voiceInBar = width > PHONE_UP_TO;
-  await page.locator(voiceInBar ? '#voice-desktop [data-voice-action="stop"]' : "#voice-mobile .voice-strip").waitFor();
+  await page.locator(`${voiceInBar ? "#voice-desktop" : "#voice-mobile"} [data-voice-action="stop"]`).waitFor();
   const live = await agentsButtonRow(page);
   await captureLayout(page, `project-agents-button-${width}-voice.png`);
   expect(live, JSON.stringify(live)).toMatchObject({ ...whole, voiceInBar, shown: ["chip", "tabs", "voice"] });

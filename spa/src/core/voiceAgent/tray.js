@@ -1,5 +1,5 @@
 /** The extra controls hang from the voice status in the phone's shared bar. */
-export function mountVoiceDetails(host, trigger, controller, menu) {
+export function mountVoiceDetails(host, trigger, controller, menu, firstControl) {
   const tray = host.querySelector("#voice-tray");
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
@@ -11,7 +11,10 @@ export function mountVoiceDetails(host, trigger, controller, menu) {
     trigger.setAttribute("aria-expanded", "false");
     controller.release();
     menu.close();
-    if (restoreFocus && hadFocus) trigger.focus({ preventScroll: true });
+    if (restoreFocus && hadFocus) {
+      const target = trigger.disabled || trigger.closest("[hidden]") ? firstControl() : trigger;
+      target?.focus({ preventScroll: true });
+    }
   }
 
   trigger.addEventListener("click", () => {
@@ -32,7 +35,7 @@ export function mountVoiceDetails(host, trigger, controller, menu) {
 
   return {
     paint(available) {
-      if (!available) close();
+      if (!available) close(true);
     },
     dispose() { close(); listeners.abort(); },
   };

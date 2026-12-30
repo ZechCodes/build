@@ -38,6 +38,7 @@ import { startFeed, stopFeed } from "../core/taskFeed.js";
 import { startCacheSync } from "../core/cacheSync.js";
 import { startGithubRepos } from "../core/githubRepos.js";
 import { initInboxRail } from "../core/inboxShell.js";
+import { initLayout } from "../core/layoutController.js";
 import { initToolbar } from "../core/toolbar.js";
 import { fieldTraits } from "../core/fieldTraits.js";
 import { isSettingsEntry } from "../core/settingsHistory.js";
@@ -87,6 +88,8 @@ function holdPage(paint) {
   if (!settingsAreStanding) setGate(true);
   App.gateScreen = paint;
   document.body.classList.add("gate-settings");
+  // App settings and its device menu can stand before a device is paired.
+  void initLayout();
   if (settingsAreStanding) return undefined;
   const painted = isSettingsEntry(App.route) ? undefined : paint();
   if (isSettingsEntry(App.route)) render();

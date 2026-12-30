@@ -396,8 +396,8 @@ async function renameStandingWorkspace(name) {
 }
 
 const VOICE_FORMS = [
-  { form: "phone-320", width: 320, height: 640, host: "#voice-mobile", control: ".voice-strip" },
-  { form: "phone-390", ...PHONE, host: "#voice-mobile", control: ".voice-strip" },
+  { form: "phone-320", width: 320, height: 640, host: "#voice-mobile", control: '[data-voice-action="stop"]' },
+  { form: "phone-390", ...PHONE, host: "#voice-mobile", control: '[data-voice-action="stop"]' },
   { form: "desktop-901", width: 901, height: 760, host: "#voice-desktop", control: '[data-voice-action="stop"]' },
   { form: "desktop", ...DESKTOP, host: "#voice-desktop", control: '[data-voice-action="stop"]' },
 ];
@@ -430,9 +430,13 @@ it.each(VOICE_FORMS)("opens the menu beside live voice and gives voice back at $
 
     await button.click();
     await agentRow(page, "Checker").waitFor();
-    expect(await isInert(voice)).toBe(true);
-    // Reduced motion gives every transition one frame, so hiding is waited for.
-    await control.waitFor({ state: "hidden" });
+    if (at.host === "#voice-mobile") {
+      await expect.poll(() => voice.locator('[data-voice-action="more"]').isDisabled()).toBe(true);
+      expect(await seenOnTop(control)).toBe(true);
+    } else {
+      expect(await isInert(voice)).toBe(true);
+      await control.waitFor({ state: "hidden" });
+    }
     expect(await seenOnTop(agentRow(page, "Checker"))).toBe(true);
     await captureLayout(page, `agents-voice-${at.form}-menu.png`);
 

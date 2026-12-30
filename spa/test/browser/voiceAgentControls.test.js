@@ -14,17 +14,6 @@ const session = await useLayoutSession([deviceShim, flowTerminalShim], fixtureGr
 
 const events = (page) => page.evaluate(() => window.__voiceFixture.events.map(([action]) => action));
 
-function swipe(page, selector, y) {
-  return page.locator(selector).evaluate((element, y) => {
-    const pointerId = 7;
-    const make = (type, clientY) => new PointerEvent(type, {
-      bubbles: true, pointerId, pointerType: "touch", isPrimary: true, button: 0, clientY,
-    });
-    element.dispatchEvent(make("pointerdown", 100));
-    element.dispatchEvent(make("pointerup", 100 + y));
-  }, y);
-}
-
 const workspaceHeaderControls = [
   ".tb-project", ".tb-workspace-link", '[data-select="agents"]',
   "[data-workspace-lock]", '[data-select="workspace-actions"]',
@@ -188,89 +177,68 @@ it("never ends voice when Enter is pressed again after Answer", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
     await update(page, { connection: "live", mic: "ready" });
-    await page.locator("#voice-mobile .voice-strip").tap();
-    const tray = page.locator("#voice-mobile").getByRole("dialog", { name: "Voice controls" });
-    for (const withdrawn of [false, true]) await pressesEnterOnAnswer(page, tray, withdrawn);
+    const phone = page.locator("#voice-mobile");
+    await action(phone, "more").tap();
+    for (const withdrawn of [false, true]) await pressesEnterOnAnswer(page, phone, withdrawn);
     expect(await events(page)).toEqual(["answer"]);
   }, { width: 375, height: 812, hasTouch: true, isMobile: true });
 }, 40_000);
 
-it("asks on a phone with the tray closed and open", async () => {
+it("marks unheard speech in the phone bar and lets the reader Answer in voice controls", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
     const phone = page.locator("#voice-mobile");
-    const strip = phone.locator(".voice-strip");
+    const more = action(phone, "more");
     const tray = phone.getByRole("dialog", { name: "Voice controls" });
-    await strip.waitFor();
     await update(page, { connection: "live", mic: "ready" });
-    const closed = phone.locator(".voice-strip + .voice-ignored");
-    const strips = [await strip.boundingBox(), await page.locator("#console-region").boundingBox()];
+    const before = await more.boundingBox();
     await update(page, { ignored: true });
-    expect(await closed.isVisible()).toBe(true);
-    expect([await strip.boundingBox(), await page.locator("#console-region").boundingBox()]).toEqual(strips);
-    const button = await action(closed, "answer").boundingBox();
-    expect(button.height).toBeGreaterThanOrEqual(38);
-    await captureLayout(page, "voice-ignored-phone-strip.png");
-    await closed.getByText(notice).evaluate((words) => {
-      const { left, top, height } = words.getBoundingClientRect();
-      document.elementFromPoint(left + 4, top + height / 2).click();
-    });
-    expect(await tray.isVisible()).toBe(true);
-    expect(await closed.isVisible()).toBe(false);
+    expect(await more.getAttribute("aria-label")).toContain("Review what voice heard");
+    expect(await more.boundingBox()).toEqual(before);
+    await captureLayout(page, "voice-ignored-phone-bar.png");
+    await more.tap();
     expect(await tray.getByText(notice).isVisible()).toBe(true);
     await captureLayout(page, "voice-ignored-phone-tray.png");
     await action(tray, "answer").tap();
     expect(await events(page)).toEqual(["answer"]);
     expect(await tray.getByText(notice).isVisible()).toBe(false);
-    await swipe(page, ".voice-tray-grip", 44);
-    await update(page, { ignored: true });
-    await action(closed, "answer").tap();
-    expect(await events(page)).toEqual(["answer", "answer"]);
-    expect(await tray.isVisible()).toBe(false);
-    expect(await closed.isVisible()).toBe(false);
-  }, { width: 375, height: 812, hasTouch: true, isMobile: true });
+    expect(await more.getAttribute("aria-label")).not.toContain("Review what voice heard");
+  }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
 
-it("shares one phone tray between Workspace and the full-screen Inbox", async () => {
+it("keeps Start, Mute and Stop in the phone bar and opens the same tray over the Inbox", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
     const phone = page.locator("#voice-mobile");
-    const strip = phone.locator(".voice-strip");
+    const more = action(phone, "more");
     const tray = phone.getByRole("dialog", { name: "Voice controls" });
-    const controls = tray.locator(".voice-controls");
-    await strip.waitFor();
     expect(await page.locator("#toolbar .chat-head-device").textContent()).toBe("Fixture computer");
     expect(await page.locator("#voice-desktop").isVisible()).toBe(false);
-    const visual = strip.locator(".voice-strip-track");
-    expect((await visual.boundingBox()).height).toBe(12);
-    expect((await strip.boundingBox()).height).toBeGreaterThanOrEqual(44);
-    expect((await page.locator("#console-region").boundingBox()).y
-      + (await page.locator("#console-region").boundingBox()).height).toBeLessThanOrEqual((await strip.boundingBox()).y);
+    const start = action(phone, "start");
+    await expectVoiceBubble(start, 18, 44, 44);
     await captureLayout(page, "voice-phone-workspace-stopped.png");
-    await swipe(page, ".voice-strip", -44);
-    await tray.waitFor();
-    await captureLayout(page, "voice-phone-workspace-stopped-tray.png");
-    await expectVoiceBubble(action(controls, "start"), 22, 44, 44);
-    await action(controls, "start").tap();
+    await start.tap();
+    expect(await more.getAttribute("data-status")).toBe("listening");
     await captureLayout(page, "voice-phone-workspace-listening.png");
     await update(page, { playback: "playing", outputLevel: 0.75, inputLevel: 0.5 });
+    expect(await more.getAttribute("data-status")).toBe("speaking");
     await captureLayout(page, "voice-phone-workspace-speaking.png");
-    await action(controls, "mute").tap();
+    await update(page, { playback: "idle" });
+    await action(phone, "mute").tap();
+    expect(await more.getAttribute("data-status")).toBe("muted");
     await captureLayout(page, "voice-phone-workspace-muted.png");
-    await action(controls, "hold").tap();
-    await captureLayout(page, "voice-phone-workspace-held.png");
-    await swipe(page, ".voice-tray-grip", 44);
-    expect(await tray.isVisible()).toBe(false);
+    await more.tap();
+    await action(tray, "hold").tap();
+    expect(await more.getAttribute("data-status")).toBe("held");
+    await more.tap();
     await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(true));
     await page.locator("body[data-panel-fills]").waitFor({ state: "attached" });
     await page.evaluate(sidePanelAtRest);
     expect(await page.locator("#view[inert]").count()).toBe(1);
-    await captureLayout(page, "voice-phone-inbox-held-strip.png");
-    await strip.tap();
-    expect(await tray.isVisible()).toBe(true);
-    await action(controls, "hold").tap();
-    await action(controls, "mute").tap();
-    await update(page, { mode: "ptt", mic: "muted" });
+    await more.tap();
+    await action(tray, "hold").tap();
+    await action(phone, "mute").tap();
+    await action(tray, "ptt-mode").tap();
     await captureLayout(page, "voice-phone-inbox-push-to-talk.png");
     const press = action(tray, "press-large");
     const box = await press.boundingBox();
@@ -281,12 +249,10 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     await page.mouse.down();
     expect(await cue.textContent()).toBe("Wait…");
     expect(await press.getAttribute("data-pressed")).toBe("false");
-    await captureLayout(page, "voice-phone-inbox-push-to-talk-opening.png");
     await update(page, { opening: false });
     expect(await cue.textContent()).toBe("Talk now");
     expect(await press.getAttribute("data-pressed")).toBe("true");
     await captureLayout(page, "voice-phone-inbox-push-to-talk-pressed.png");
-    // The words come and go without moving the button, and no screen reader speaks into the microphone.
     expect(await press.boundingBox()).toEqual(box);
     expect(await cue.evaluate((element) => element.closest("[aria-live], [role=status], [role=alert]"))).toBeNull();
     await press.dispatchEvent("lostpointercapture", { pointerId: 1, pointerType: "mouse" });
@@ -295,8 +261,7 @@ it("shares one phone tray between Workspace and the full-screen Inbox", async ()
     await page.keyboard.press("Escape");
     expect(await tray.isVisible()).toBe(false);
     expect(await page.locator("body[data-panel-fills]").count()).toBe(1);
-    await strip.tap();
-    await action(controls, "stop").tap();
+    await action(phone, "stop").tap();
     expect(await events(page)).toEqual(["start", "press", "release", "stop"]);
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
@@ -322,7 +287,7 @@ it("shows no words about a press that ended as the window became a phone's", asy
       await page.keyboard.down("Space");
       expect(await press.getAttribute("data-pressed")).toBe(String(!opening));
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.locator("#voice-mobile .voice-strip").waitFor();
+      await action(page.locator("#voice-mobile"), "more").waitFor();
       expect((await events(page)).at(-1)).toBe("release");
       expect(new Set(await page.evaluate(() => window.__cues))).toEqual(new Set([""]));
       expect(await action(page.locator("#voice-mobile"), "press-large").getAttribute("data-pressed")).toBe("false");
@@ -333,11 +298,12 @@ it("shows no words about a press that ended as the window became a phone's", asy
   }, { width: 1280, height: 800 });
 }, 40_000);
 
-it("keeps every notice off the phone voice strip", async () => {
+it("keeps notices clear of the phone voice controls", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
-    const strip = page.locator(".voice-strip");
-    await strip.waitFor();
+    await update(page, { connection: "live", mic: "ready" });
+    const more = action(page.locator("#voice-mobile"), "more");
+    await more.waitFor();
     for (const kind of ["success", "error"]) {
       await page.evaluate((kind) => {
         window.__layoutModules.notify[kind === "error" ? "notifyError" : "notifySuccess"]("Task 7 was filed");
@@ -345,10 +311,10 @@ it("keeps every notice off the phone voice strip", async () => {
       const notice = page.locator(`#notices .notice.${kind}`);
       await notice.waitFor();
       const box = await notice.boundingBox();
-      expect(box.y + box.height, kind).toBeLessThan((await strip.boundingBox()).y);
+      expect(box.y + box.height, kind).toBeLessThan((await more.boundingBox()).y);
     }
     await captureLayout(page, "voice-phone-notices.png");
-    await strip.tap();
+    await more.tap();
     expect(await page.getByRole("dialog", { name: "Voice controls" }).isVisible()).toBe(true);
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
@@ -367,8 +333,7 @@ it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i
     await voiceFixture(page, basePath);
     const phone = width === 375;
     const prefix = phone ? "voice-phone" : "voice-desktop";
-    const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
-    if (phone) await page.locator(".voice-strip").tap();
+    const controls = controlsAt(page, width);
     await update(page, { destination });
     await action(controls, "start").click();
     const disclosure = page.getByRole("dialog", { name: "Start voice" });
@@ -398,16 +363,12 @@ it.each([1280, 375])("shows safe recovery and confirms same-owner takeover at %i
 
 const focused = (locator) => locator.evaluate(element => element === document.activeElement);
 
-/** The voice controls at one width, with the phone tray open. */
-async function shownControls(page, width) {
-  if (width === 375) await page.locator(".voice-strip").tap();
-  return page.locator(width === 375 ? "#voice-tray" : "#voice-desktop");
-}
+const controlsAt = (page, width) => page.locator(width === 375 ? "#voice-mobile" : "#voice-desktop");
 
 it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar redraws at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
-    const controls = await shownControls(page, width);
+    const controls = controlsAt(page, width);
     await update(page, { destination });
     await action(controls, "start").click();
     const dialog = page.getByRole("dialog", { name: "Start voice" });
@@ -428,6 +389,7 @@ it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar
     expect(await page.evaluate(() => window.__voiceFixture.events)).toEqual([["start", { takeover: false, destination }]]);
 
     const settings = page.getByRole("dialog", { name: "Voice input settings" });
+    if (width === 375) await action(controls, "more").tap();
     await action(controls, "settings").click();
     const shortcut = settings.getByRole("button", { name: "Set shortcut" });
     await shortcut.click();
@@ -444,6 +406,7 @@ it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar
     expect(await focused(action(controls, "start"))).toBe(true);
 
     await update(page, { connection: "live", mic: "ready" });
+    if (width === 375) await action(controls, "more").tap();
     await action(controls, "settings").click();
     await update(page, { connection: "failed", mic: "released", error: "busy" });
     expect(await settings.count()).toBe(0);
@@ -454,7 +417,7 @@ it.each([1280, 375])("keeps an open voice dialog and its focus while the toolbar
 it.each([1280, 375])("closes Start and Retry when the machine's voice offer goes or changes at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
-    const controls = await shownControls(page, width);
+    const controls = controlsAt(page, width);
     const dialogs = {
       start: [page.getByRole("dialog", { name: "Start voice" }), { connection: "off", error: null }],
       error: [page.getByRole("dialog", { name: "Voice session" }), { connection: "failed", error: "busy" }],
@@ -483,36 +446,29 @@ it.each([1280, 375])("closes Start and Retry when the machine's voice offer goes
   }, { width, height: 812, hasTouch: width === 375 });
 }, 40_000);
 
-it("lifts the phone footer above an overlay keyboard and makes it inert behind sheets", async () => {
+it("lifts the phone bar above an overlay keyboard and keeps Mute and Stop above a sheet", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
     const host = page.locator("#voice-mobile");
-    const strip = host.locator(".voice-strip");
+    const more = action(host, "more");
     const tray = host.getByRole("dialog", { name: "Voice controls" });
-    await strip.tap();
+    await action(host, "start").tap();
+    await more.tap();
     await tray.waitFor();
     await page.evaluate(() => {
       const viewport = window.visualViewport;
       Object.defineProperty(viewport, "height", { value: 572 });
       viewport.dispatchEvent(new Event("resize"));
     });
-    expect(await strip.locator(".voice-strip-track").evaluate(element =>
-      Math.round(element.getBoundingClientRect().bottom))).toBe(572);
-    // Reduced motion shortens transitions rather than removing them, so the
-    // strip and the page above it land a frame after the resize. Both are read
-    // in one frame, once the strip stands on the keyboard.
-    await expect.poll(() => page.evaluate(() => {
-      const box = selector => document.querySelector(selector).getBoundingClientRect();
-      const stripBox = box("#voice-mobile .voice-strip");
-      return { onKeyboard: Math.round(stripBox.bottom) === 572, pageIsAbove: box("#console-region").bottom <= stripBox.top };
-    })).toEqual({ onKeyboard: true, pageIsAbove: true });
+    await expect.poll(() => more.evaluate(node => Math.round(node.getBoundingClientRect().bottom))).toBe(572);
     await captureLayout(page, "voice-phone-overlay-keyboard.png");
     await page.evaluate(() => document.querySelector("#scrim").classList.add("show"));
-    await page.locator("#voice-mobile[inert]").waitFor({ state: "attached" });
-    expect(await tray.isVisible()).toBe(false);
+    await tray.waitFor({ state: "hidden" });
+    expect(await more.isDisabled()).toBe(true);
+    await action(host, "mute").tap();
+    expect(await action(host, "mute").getAttribute("aria-pressed")).toBe("true");
     await page.evaluate(() => document.querySelector("#scrim").classList.remove("show"));
-    await strip.waitFor();
-    await strip.tap();
+    await more.tap();
     expect(await tray.isVisible()).toBe(true);
   }, { width: 375, height: 812, hasTouch: true });
 }, 40_000);
@@ -671,8 +627,7 @@ it.each([
     await clearFlowPage(page);
     await page.evaluate(mountRuntimeFixture, { kind });
     const phone = width === 375;
-    if (phone) await page.locator(".voice-strip").click();
-    const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
+    const controls = controlsAt(page, width);
     await controls.getByRole("button", { name: "Start voice" }).click();
     expect(await page.evaluate(() => window.__voiceRuntimeEvidence.stats.grants)).toBe(0);
     const disclosure = page.getByRole("dialog", { name: "Start voice" });
@@ -861,7 +816,7 @@ it("keeps the Start dialog through a reconnect that still offers voice, and clos
   }, { width: 1280, height: 800 });
 }, 40_000);
 
-it("keeps a spoken update clear of the phone's voice strip, push to talk, Hold and Stop", async () => {
+it("keeps a spoken update clear of the phone bar, push to talk, Hold and Stop", async () => {
   await session.withPage(async ({ page, basePath }) => {
     await voiceFixture(page, basePath);
     await update(page, { connection: "live", mode: "ptt", mic: "muted" });
@@ -877,13 +832,14 @@ it("keeps a spoken update clear of the phone's voice strip, push to talk, Hold a
         [left + width / 2, top + 3], [left + width / 2, top + height - 3]];
       return points.some(([x, y]) => !control.contains(document.elementFromPoint(x, y)));
     }), selectors);
-    const tray = ["press-large", "hold", "stop"].map((name) => `#voice-tray [data-voice-action="${name}"]`);
+    const detail = "#voice-mobile [data-voice-action=more]";
+    const tray = ["press-large", "hold", "stop"].map((name) => `#voice-mobile [data-voice-action="${name}"]`);
 
     // Touching the notice closes the tray, so open it afresh for each size of notice.
     for (const picture of ["voice-phone-update", "voice-phone-update-details"]) {
-      expect(await covered([".voice-strip"])).toEqual([]);
+      expect(await covered([detail])).toEqual([]);
       await captureLayout(page, `${picture}-tray-closed.png`);
-      await page.locator(".voice-strip").tap();
+      await page.locator(detail).tap();
       await page.locator("#voice-tray").waitFor();
       expect(await covered(tray)).toEqual([]);
       await captureLayout(page, `${picture}-tray-open.png`);
@@ -906,14 +862,14 @@ it.each([1280, 375])("speaks one summary after Hold and once the user stops talk
     await writeProjectTasks(page, [[41, "Older work", { status: "done", state: "closed", done_at: "2026-01-01" }]]);
     await page.evaluate(mountRuntimeFixture);
     const phone = width === 375;
-    if (phone) await page.locator(".voice-strip").click();
-    const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
+    const controls = controlsAt(page, width);
     await controls.getByRole("button", { name: "Start voice" }).click();
     await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
     await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);
     const announced = () => page.evaluate(() => window.__voiceRuntimeEvidence.announced);
     await page.waitForTimeout(500);
 
+    if (phone) await action(controls, "more").tap();
     await controls.getByRole("button", { name: "Hold voice" }).click();
     const older = [41, "Older work", { status: "done", state: "closed", done_at: "2026-01-01" }];
     const changedAt = new Date().toISOString();
@@ -1065,9 +1021,7 @@ it.each([1280, 375].flatMap((width) => cancellations.map((row) => [...row.slice(
         agentIdentities: { "project-pin": { thread_id: "thread-project-pin" } } });
       await clearFlowPage(page);
       await page.evaluate(mountRuntimeFixture, { permissions: { create: "ask", message: "ask" }, ...writable });
-      const phone = width === 375;
-      if (phone) await page.locator(".voice-strip").click();
-      const controls = page.locator(phone ? "#voice-tray" : "#voice-desktop");
+      const controls = controlsAt(page, width);
       await controls.getByRole("button", { name: "Start voice" }).click();
       await page.getByRole("dialog", { name: "Start voice" }).getByRole("button", { name: "Start voice" }).click();
       await page.waitForFunction(() => window.__voiceRuntimeEvidence.stats.pcm >= 2);

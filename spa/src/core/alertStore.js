@@ -79,6 +79,10 @@ export const keepsAlerts = (deviceId) => mirror.get(deviceId).supported === true
  *  an agent holds is the agent's to answer, and the user sees it nowhere. */
 export const openAlertsOn = (deviceId) => viewOf(deviceId).open;
 
+/** A full list refills the cache. Only changes newer than that snapshot
+ *  can be live arrivals in a panel that's already on screen. */
+export const afterAlertList = (deviceId, alert) => alert.revision > mirror.get(deviceId).revision;
+
 /** All the snoozes in effect, including both when their times overlap.
  *  Row actions name the source, even when the bubble is on another agent. */
 export function alertSnoozes(deviceId, alert) {

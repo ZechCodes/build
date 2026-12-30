@@ -11872,8 +11872,9 @@ greeting, trying a failed read again with the next read of the alerts.
   pages, finished tasks included. It shows one alert at a time with its place in
   the list and scrolls inside a height limit. The same button folds it to a
   pill counting open questions, or updates when there are no questions. Its
-  accessible name includes both counts when both are present. Only a press
-  animates the change (`alertPanelMotion.js`). A chat message with an alert shows no
+  accessible name includes both counts when both are present. A press or
+  a new active alert animates the change (`alertPanelMotion.js`) unless the
+  reader prefers reduced motion. A chat message with an alert shows no
   options of its own. The card is raised and tinted, orange for an ask and blue
   for an update. Snoozed alerts follow active ones.
   On each visit, the first open alerts decide whether the panel starts as a
@@ -11891,6 +11892,13 @@ greeting, trying a failed read again with the next read of the alerts.
   name includes the snoozed count even in a mixed panel. The quiet text action
   beside Clear opens the same presets as a row. Unsnooze acts on the source
   when only the row is snoozed. Overlapping snoozes have separate actions.
+- **New alerts during a visit.** A folded panel expands to show a new active
+  ask or update without moving focus. An expanded panel keeps its selection.
+  The visit remembers every alert ID it has seen, including snoozed alerts,
+  through remounts and gaps in the cache. The last complete list's revision
+  separates a cache refill from later arrivals. A folded panel checks the
+  source's cached snooze before expanding. If several alerts arrive together
+  it opens once on the first active arrival in panel order.
 - **To its message.** The card has a button to the message or comment the alert
   was raised with (`alertTarget.js`), when that is in the chat or task on
   screen. Each surface passes its own jump as `goTo`: the markers' in a chat, the

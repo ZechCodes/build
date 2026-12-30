@@ -20,7 +20,7 @@ import { alertDraft, alertDrafts, loadAlertDrafts, onAlertDraftsChanged } from "
 import { isAsk, isOpen } from "./alertModel.js";
 import { hasSomethingToSay, kindLabel, panelAlerts, panelSummary, standOn, standOnUnsent, stepFrom } from "./alertPanelModel.js";
 import { animateFold } from "./alertPanelMotion.js";
-import { alertSnoozes, heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn, pendingAlertSources } from "./alertStore.js";
+import { afterAlertList, alertSnoozes, heldAlert, isResolving, keepsAlerts, loadAlerts, onAlertsChanged, openAlertsOn, pendingAlertSources } from "./alertStore.js";
 import { alertLandsOn, alertSourceHref } from "./alertSource.js";
 import { alertTarget, isInPlace } from "./alertTarget.js";
 import { waitingText } from "./alertUnsent.js";
@@ -36,7 +36,7 @@ const remembered = new Map(); // place → { id, index, folded, asked, noticed, 
 // The Inbox can replace its rail without leaving a chat, or keep it mounted
 // while showing the list. A task page alongside it has its own route lifetime.
 const inbox = {};
-const opened = new WeakMap(); // surface → place whose opening was decided
+const visits = new WeakMap(); // surface → { key, seen } until the reader leaves
 
 const placeKey = (deviceId, place) => JSON.stringify([deviceId, place.kind, place.agentId || place.taskId]);
 
@@ -218,7 +218,7 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     if (document.activeElement === frame.parts.back) frame.parts.fold.focus();
   }
 
-  // Only an explicit press animates. Cache writes and restored panels paint in place.
+  // A press and a new active alert use the same motion.
   function toggleFold() {
     keep({ folded: !state.folded, foldedOnOpen: false });
     const { parts } = frame;
@@ -243,31 +243,50 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
   }
 
   let waitingForSources = null;
+  const currentVisit = () => {
+    const visit = visits.get(surface);
+    return visit?.key === key ? visit : null;
+  };
 
   function sourcesReady() {
-    if (opened.get(surface) === key) return true;
+    const visit = currentVisit();
+    if (visit && !state.folded) return true;
     // Even a conversation with no alerts ends the previous visit.
-    opened.delete(surface);
+    if (!visit) visits.delete(surface);
     // A cached alert and the row it inherits its snooze from are separate
-    // reads. Don't show an active card between them on a cold opening.
+    // reads. Don't show an active card between them, even for a new source.
     const reading = pendingAlertSources(deviceId);
     if (!reading) return true;
     if (waitingForSources !== reading) reading.then(paint, paint);
     waitingForSources = reading;
-    host.hidden = true;
+    if (!visit) host.hidden = true;
     return false;
   }
 
   function openOnce() {
-    if (opened.get(surface) === key || !alerts.some(isOpen)) return;
-    opened.set(surface, key);
+    if (!alerts.some(isOpen)) return;
+    visits.set(surface, { key, seen: new Set(alerts.map(({ id }) => id)) });
     if (frame?.card.isInUse()) return;
     if (!alerts.some(isActive)) keep({ folded: true, foldedOnOpen: true, asked: null });
     else if (state.foldedOnOpen) keep({ folded: false, foldedOnOpen: false });
   }
 
+  // Remember even the quiet arrivals and those the reader saw while expanded.
+  // A gap in the cache, an edit or a snooze ending cannot make them new again.
+  function newArrival() {
+    const visit = currentVisit();
+    if (!visit) return openOnce();
+    let arrival = null;
+    for (const alert of alerts) {
+      if (visit.seen.has(alert.id)) continue;
+      visit.seen.add(alert.id);
+      if (!arrival && state.folded && isActive(alert) && afterAlertList(deviceId, alert)) arrival = alert;
+    }
+    return arrival;
+  }
+
   function leave() {
-    if (opened.get(surface) === key) opened.delete(surface);
+    if (currentVisit()) visits.delete(surface);
     motion?.cancel();
     motion = null;
   }
@@ -296,9 +315,18 @@ function mountAlertPanel(host, { deviceId, place, nameOf, goTo, surface, visible
     if (!sourcesReady()) return;
     const folded = state.folded;
     readAlerts();
-    openOnce();
+    const arrival = newArrival();
     takeWanted();
     void takeLanding();
+    if (arrival && state.folded) {
+      keep({ ...standOn(alerts, arrival), asked: null });
+      if (frame) return toggleFold();
+      keep({ folded: false, foldedOnOpen: false });
+    }
+    paintFrame(folded);
+  }
+
+  function paintFrame(folded) {
     if (alerts.length) keep(standOnUnsent(alerts, state, { drafts: alertDrafts(deviceId), busy: isBusy() }));
     setProps(host, { hidden: !alerts.length });
     const alert = alerts[state.index];

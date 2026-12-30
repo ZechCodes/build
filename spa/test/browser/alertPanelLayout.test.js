@@ -640,10 +640,10 @@ describe.each(SIZES)("an active arrival on %s", (name, size) => {
       await reply.evaluate((field) => field.setSelectionRange(5, 5));
       if (name === "phone") await page.setViewportSize({ width: size.width, height: 480 });
       // Move off the live edge, as a reader looking back through messages.
-      await scroll.hover();
-      await page.mouse.wheel(0, -250);
-      await expect.poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeGreaterThan(100);
+      await scroll.dispatchEvent("wheel");
+      await scroll.evaluate((el) => { el.scrollTop = 150; });
       const before = await scroll.evaluate((el) => el.scrollTop);
+      expect(before).toBe(150);
       await watchExpansion(page);
       await page.evaluate(({ agent, arrival }) => agent
         ? window.__layoutModules.alerts.writeAlerts("mark-device", [arrival])
@@ -655,6 +655,13 @@ describe.each(SIZES)("an active arrival on %s", (name, size) => {
       expect(await reply.evaluate((el) => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd]))
         .toEqual([true, draft, 5, 5]);
       expect(await reply.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+      await scroll.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      const last = scroll.locator(agent ? ".thread-items > [data-key]" : "[data-task-chat-transcript] > [data-key]").last();
+      await expect.poll(async () => {
+        const row = await last.boundingBox();
+        return row.y + row.height - (await page.locator(".alert-panel").boundingBox()).y;
+      }).toBeLessThanOrEqual(1);
+      await captureLayout(page, `alert-arrival-${kind}-${name}.png`);
     }, { ...size, hasTouch: name === "phone" });
   }, 60_000);
 });

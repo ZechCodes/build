@@ -462,6 +462,12 @@ Opening it does not remove it. Nothing else puts a row in Needs you.
   decide this, even if they arrive later. A link to a specific alert opens
   that card. A saved draft stays behind the pill until the reader opens it.
   The panel then stays open through redraws and remounts during that visit.
+- A new active ask or update during a visit expands the pill once and shows
+  that alert. This works whether the reader folded the panel or a snooze did.
+  Expansion uses the usual motion, respects reduced motion and leaves the
+  composer's focus, text and selection alone. An open panel keeps the reader
+  on their current alert. Refilling the cache, editing an alert, receiving a
+  snoozed alert or reaching its deadline leaves the pill folded.
 - Active alerts come first. Snoozing the current alert shows the next active
   one or folds the panel if none remain. A snooze that arrives while an answer
   field has focus leaves it open. Reopening restores any draft and keeps the

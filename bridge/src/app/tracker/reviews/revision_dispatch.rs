@@ -1,26 +1,38 @@
 //! The daemon settles revision hand-offs through the ordinary task dispatcher.
 use crate::app::tracker::TaskWrite;
+use crate::app::transactions::AgentWrite;
+#[cfg(test)]
 use crate::app::AppState;
 use crate::tracker::TaskComment;
 use crate::tracker::{Actor, Assignee};
 
+#[cfg(test)]
 impl AppState {
     pub(in crate::app) fn drain_review_revision_dispatches(&mut self) -> Result<(), String> {
-        self.drain_review_revision_dispatches_at(crate::agent::now_ms() as i64)
+        AgentWrite::inline(self).drain_review_revision_dispatches()
     }
 
     pub(in crate::app) fn drain_review_revision_dispatches_at(
         &mut self,
         now_ms: i64,
     ) -> Result<(), String> {
-        let Some(store) = self.store.clone() else {
+        AgentWrite::inline(self).drain_review_revision_dispatches_at(now_ms)
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(in crate::app) fn drain_review_revision_dispatches(&mut self) -> Result<(), String> {
+        self.drain_review_revision_dispatches_at(crate::agent::now_ms() as i64)
+    }
+
+    fn drain_review_revision_dispatches_at(&mut self, now_ms: i64) -> Result<(), String> {
+        let excluded = self.archived_project_keys();
+        let Some(deliveries) =
+            self.with_store(|store| store.pending_review_revision_dispatches_at(now_ms, &excluded))
+        else {
             return Ok(());
         };
-        let excluded = self.archived_project_keys();
-        for delivery in store
-            .pending_review_revision_dispatches_at(now_ms, &excluded)
-            .map_err(|error| error.to_string())?
-        {
+        for delivery in deliveries.map_err(|error| error.to_string())? {
             let result = self.deliver_review_revision(&delivery);
             let recipient = result
                 .as_ref()
@@ -33,23 +45,26 @@ impl AppState {
                         .and_then(|_| self.revision_attempted_recipient(&delivery.task_id))
                 });
             let error = result.as_ref().err().map(String::as_str);
-            store
-                .settle_review_revision_dispatch_at(
+            self.with_store(|store| {
+                store.settle_review_revision_dispatch_at(
                     &delivery.snapshot_id,
                     recipient.as_deref(),
                     error,
                     error.is_some_and(transient_revision_error),
                     now_ms,
                 )
-                .map_err(|error| error.to_string())?;
+            })
+            .expect("revision dispatch came from the store")
+            .map_err(|error| error.to_string())?;
         }
-        for notice in store
-            .failed_review_revision_notices_excluding_projects(&excluded)
-            .map_err(|error| error.to_string())?
-        {
+        let notices = self
+            .with_store(|store| store.failed_review_revision_notices_excluding_projects(&excluded))
+            .expect("revision dispatch requires a store")
+            .map_err(|error| error.to_string())?;
+        for notice in notices {
             let result = self.post_revision_failure_notice(&notice).and_then(|()| {
-                store
-                    .finish_review_revision_notice(&notice.snapshot_id)
+                self.with_store(|store| store.finish_review_revision_notice(&notice.snapshot_id))
+                    .expect("revision notice came from the store")
                     .map_err(|error| error.to_string())
             });
             if let Err(error) = result {
@@ -129,7 +144,7 @@ impl AppState {
             created_at: now.clone(),
             author_context: None,
         });
-        self.commit_task_write(&project, write, &now)?;
+        self.commit_mcp_task_write(&project, write, &now)?;
         Ok(())
     }
 

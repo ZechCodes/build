@@ -8,6 +8,8 @@ pub(in crate::app) use read_lane::probe::{SqlReadProbe, SqlReadProbeEvent};
 
 use crate::app::read_context::ReadContextSlot;
 use crate::app::runtime::agents::scoped::mcp as scoped;
+#[cfg(unix)]
+use crate::app::session_summaries::UserActivityWrite;
 use crate::app::tracker::scoped::mutation::TaskAdmission;
 use crate::app::tracker::{AgentFilePlan, AgentFiles};
 use crate::app::transactions::AgentWrite;
@@ -337,11 +339,9 @@ pub(in crate::app) async fn apply_off_the_socket(
             .await
             .expect("the lifecycle job panicked");
         timer.record_pool_wait(pool_wait);
-        match done.lock_settlement(state, timer).apply_deferred_stage(
-            MCP_CONTROL_METHOD,
-            &Value::Null,
-            done,
-        ) {
+        let (next, _, activity) = done.settle_stage(state, timer, MCP_CONTROL_METHOD, &Value::Null);
+        UserActivityWrite::persist(activity);
+        match next {
             DeferredNext::Answered(answer) => return answer,
             DeferredNext::Again(next) => deferred = next.under(dispatch_scope.clone()),
         }

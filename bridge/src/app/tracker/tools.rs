@@ -798,6 +798,17 @@ impl AgentWrite<'_> {
         Ok(answered)
     }
 
+    pub(super) fn finish_reserved_deferred_comment_post(
+        &mut self,
+        post: &DeferredCommentPost,
+        result: Value,
+    ) -> Result<Value, String> {
+        if !wants_tracking(&post.action) {
+            return Ok(result);
+        }
+        self.also_track_reserved(&post.scope, &post.action, Ok(result))
+    }
+
     fn track_after_reserved_mcp_write(
         &mut self,
         scope: &TaskScope,

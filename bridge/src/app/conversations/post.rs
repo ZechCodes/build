@@ -97,6 +97,7 @@ impl AppState {
     }
 
     /// Admit a deferred task using its persisted conversation generation and origin.
+    #[cfg(test)]
     pub(in crate::app) fn thread_post_frozen_task(
         &mut self,
         frozen: &Value,

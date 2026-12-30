@@ -1,3 +1,4 @@
+use crate::app::transactions::AgentWrite;
 use crate::app::AppMutex;
 #[cfg(test)]
 use crate::app::OffLockGate;
@@ -26,6 +27,13 @@ pub(in crate::app) struct DeferredGit {
     pub(in crate::app) registry_change: bool,
     #[cfg(test)]
     pub(in crate::app) gate: Option<OffLockGate>,
+}
+
+pub(in crate::app) struct TrackerCommentSettlement<'a> {
+    pub task_id: &'a str,
+    pub caller: Option<&'a crate::app::mcp::McpConversationGeneration>,
+    pub may_notify_parent: bool,
+    pub has_files: bool,
 }
 
 impl GitCallScope for GitScope {
@@ -231,10 +239,12 @@ pub(in crate::app) trait DeferredGitWork: Send {
 
     /// A tracker comment settles against a fresh task and recipient grant.
     /// Git validation retains the filesystem lease, never the task grant.
-    fn tracker_comment(
-        &self,
-    ) -> Option<(&str, Option<&crate::app::mcp::McpConversationGeneration>)> {
+    fn tracker_comment(&self) -> Option<TrackerCommentSettlement<'_>> {
         None
+    }
+
+    fn settle_tracker_comment(&self, _writer: &mut AgentWrite<'_>) -> Result<Value, String> {
+        unreachable!("only an anchored tracker comment has a scoped settlement")
     }
 
     /// Both reclaim probes settle under the reclaim grant: every workspace

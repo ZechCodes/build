@@ -89,6 +89,106 @@ fn terminal_review_refuses_deferred_attachment_without_refreshing_retention() {
     assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
 }
 
+#[cfg(unix)]
+#[test]
+fn anchored_review_comment_releases_app_state_while_committing() {
+    use crate::app::mcp::{handle_authenticated_mcp_frame, ControlPlane, Turn};
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use rusqlite::functions::FunctionFlags;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let workspace = workspace(&mut app, &project, "anchored review comment");
+    let working = app.workspaces.get(&workspace).unwrap().directories[0]
+        .path
+        .clone();
+    std::fs::write(working.join("README.md"), "Review this change\n").unwrap();
+    git_in(&working, &["add", "README.md"]);
+    git_in(&working, &["commit", "-m", "Add review fixture"]);
+    let opened = wire_actions::open(&mut app, &workspace);
+    let (_, reviewer) = project_agent(&mut app, &project);
+    let token = "anchored-review-settlement-test";
+    app.test_install_mcp_token(reviewer.clone(), token.into());
+    let snapshot = &opened["review"]["snapshots"][0];
+    let directory = &snapshot["directories"][0];
+    let task = opened["task"]["id"].as_str().unwrap();
+    let anchor = json!({"snapshot_id":snapshot["id"],"directory_id":directory["id"],
+            "path":"README.md","line":1,"side":"new","commit":directory["head"]});
+    let frame = json!({
+        "task_id": reviewer,
+        "session_token": token,
+        "request": crate::mcp::BridgeAction::TrackerReviewCommentTask {
+            task_id: task.into(),
+            body: "Read line one".into(),
+            attachments: Vec::new(),
+            refs: Vec::new(),
+            track: Some(false),
+            alert: None,
+            anchor: Some(serde_json::from_value(anchor.clone()).unwrap()),
+            reply_to: None,
+            opinion: None,
+        },
+    });
+    let clock = app.frame_clock.clone();
+    let plane = ControlPlane::new(&app);
+    let shared = app.shared();
+    let store = shared.store().unwrap();
+    let (at_insert, inserting) = OffLockGate::new();
+    {
+        let connection = store.writer_for_test();
+        connection
+            .create_scalar_function("pause_comment", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+                at_insert.arrive();
+                Ok(0)
+            })
+            .unwrap();
+        connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER pause_before_comment_commit
+             AFTER INSERT ON tracker_comments BEGIN SELECT pause_comment(); END;",
+            )
+            .unwrap();
+    }
+    let (state_available, answer) = std::thread::scope(|threads| {
+        let inserting = inserting;
+        let settle = threads.spawn(|| {
+            let timer = clock.frame("mcp.control.review");
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let mut turn = Turn::take(&plane, &timer).await;
+                    handle_authenticated_mcp_frame(&shared, &frame, &timer, &mut turn)
+                        .await
+                        .expect("the reviewer is authenticated")
+                })
+        });
+        inserting.wait_for_arrival();
+        let discovery = ScopeSet::builder()
+            .shared(&OwnerChain::default(), ScopeLevel::Device)
+            .build();
+        let state_available = shared
+            .try_scoped("review.comment.writer.test", discovery)
+            .is_ok();
+        inserting.release();
+        (state_available, settle.join().unwrap())
+    });
+    assert!(
+        state_available,
+        "the comment held AppState through its commit"
+    );
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["result"]["comment"]["body"], "Read line one");
+    assert_eq!(answer["result"]["comment"]["anchor"], anchor);
+    assert!(!store
+        .load_tracker_task(task)
+        .unwrap()
+        .unwrap()
+        .trackers
+        .contains(&reviewer));
+}
+
 fn gates(shared: &Arc<AppMutex>) -> (OffLockGateHandle, OffLockGateHandle) {
     let (before, waiting) = OffLockGate::new();
     let (after, loaded) = OffLockGate::new();

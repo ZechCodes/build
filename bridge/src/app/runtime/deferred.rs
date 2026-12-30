@@ -3,6 +3,7 @@ use crate::app::device_lifecycle::RegistryJobLease;
 use crate::app::runtime::lifecycle::{LifecycleClaim, LifecycleOutcome, WorktreeLifecycleJob};
 use crate::app::scopes::ScopeSet;
 use crate::app::session_summaries::UserActivityWrite;
+use crate::app::transactions::AgentWrite;
 use crate::app::workspaces::filesystem_claims::FilesystemLease;
 use crate::app::{
     diff_file_edited_at, diff_file_rows, diff_json, entity_ids_of, off_the_workers, sha256_hex,
@@ -195,6 +196,55 @@ pub(in crate::app) struct DeferredDone {
 }
 
 impl DeferredDone {
+    pub(in crate::app) fn settle_stage(
+        self,
+        state: &AppMutex,
+        timer: &FrameTimer,
+        method: &str,
+        params: &Value,
+    ) -> (DeferredNext, bool, Option<UserActivityWrite>) {
+        let mut app = self.lock_settlement(state, timer);
+        if let DeferredOutcome::Git { git, .. } = &self.outcome {
+            if git
+                .call
+                .tracker_comment()
+                .is_some_and(|comment| !comment.has_files)
+                && !app.device_lifecycle_dirty.get()
+            {
+                let mut writer = AgentWrite::reserved_with_device_io(state, timer, app);
+                if writer.uses_candidate() {
+                    return self.settle_scoped_comment(&mut writer, method, params);
+                }
+                return writer.apply_deferred_stage_with_delivery(method, params, self);
+            }
+        }
+        app.apply_deferred_stage_with_delivery(method, params, self)
+    }
+
+    fn settle_scoped_comment(
+        self,
+        writer: &mut AgentWrite<'_>,
+        method: &str,
+        params: &Value,
+    ) -> (DeferredNext, bool, Option<UserActivityWrite>) {
+        let DeferredOutcome::Git { git, result } = self.outcome else {
+            unreachable!("a commit anchor has a Git validation stage");
+        };
+        drop(self.filesystem);
+        drop(self.registry);
+        // The comment publishes its own changes and queues notices only after
+        // the save. No global queue checkpoint may cross an unlocked write.
+        let saved = result.and_then(|_| git.call.settle_tracker_comment(writer));
+        let activity = if saved.is_ok() {
+            let observed = writer.observe_interaction_for(method, params);
+            UserActivityWrite::capture(writer.store.as_ref(), observed)
+        } else {
+            None
+        };
+        let answer = AppState::checked_reply(method, self.check, saved);
+        (DeferredNext::Answered(answer), false, activity)
+    }
+
     pub(in crate::app) fn lock_settlement<'a>(
         &self,
         state: &'a AppMutex,
@@ -241,13 +291,20 @@ fn lock_git_settlement<'a>(
     if let Some(removal) = git.call.removal_scope() {
         return removal.lock_settlement(state, timer);
     }
-    if let Some((task_id, caller)) = git.call.tracker_comment() {
-        if let Ok(app) =
-            state.dispatch_lock(timer, "tasks.comment", &json!({"task_id":task_id}), None)
-        {
-            return crate::app::tracker::scoped::mutation::Mutation::for_task(task_id, caller)
-                .claim(state, timer, app)
-                .unwrap_or_else(|| timer.lock(state));
+    if let Some(comment) = git.call.tracker_comment() {
+        if let Ok(app) = state.dispatch_lock(
+            timer,
+            "tasks.comment",
+            &json!({"task_id":comment.task_id}),
+            None,
+        ) {
+            return crate::app::tracker::scoped::mutation::Mutation::for_comment(
+                comment.task_id,
+                comment.caller,
+                comment.may_notify_parent,
+            )
+            .claim(state, timer, app)
+            .unwrap_or_else(|| timer.lock(state));
         }
     }
     timer.lock(state)

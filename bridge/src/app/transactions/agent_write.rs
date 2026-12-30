@@ -20,6 +20,7 @@ pub(in crate::app) enum AgentWrite<'a> {
         state: &'a AppMutex,
         timer: &'a FrameTimer,
         guard: Option<LockedFor<'a, AppState>>,
+        detach_device_io: bool,
     },
 }
 
@@ -56,13 +57,29 @@ impl<'a> AgentWrite<'a> {
             state,
             timer,
             guard: Some(guard),
+            detach_device_io: false,
+        }
+    }
+
+    /// For legacy paths that can build fully owned writes under Device, keep
+    /// the grant while letting the main mutex go during the save.
+    pub(in crate::app) fn reserved_with_device_io(
+        state: &'a AppMutex,
+        timer: &'a FrameTimer,
+        guard: LockedFor<'a, AppState>,
+    ) -> Self {
+        Self::Reserved {
+            state,
+            timer,
+            guard: Some(guard),
+            detach_device_io: true,
         }
     }
 
     pub(in crate::app) fn uses_candidate(&self) -> bool {
-        matches!(self, Self::Reserved {guard: Some(guard), ..}
-            if !guard.reservation().covers(&ScopeKey::Device,ScopeMode::Exclusive)
-            && guard.store.is_some())
+        matches!(self, Self::Reserved { guard: Some(guard), detach_device_io, .. }
+            if (*detach_device_io || !guard.reservation().covers(&ScopeKey::Device, ScopeMode::Exclusive))
+                && guard.store.is_some())
     }
 
     pub(in crate::app) fn edit_roster<T>(
@@ -228,19 +245,21 @@ impl<'a> AgentWrite<'a> {
         self.during_io(|| AppState::canonical_root(raw))
     }
 
-    fn during_io<T>(&mut self, work: impl FnOnce() -> T) -> T {
+    pub(in crate::app) fn during_io<T>(&mut self, work: impl FnOnce() -> T) -> T {
         let Self::Reserved {
             state,
             timer,
             guard,
+            detach_device_io,
         } = self
         else {
             return work();
         };
         let held = guard.take().expect("locked before I/O");
-        if held
-            .reservation()
-            .covers(&ScopeKey::Device, ScopeMode::Exclusive)
+        if !*detach_device_io
+            && held
+                .reservation()
+                .covers(&ScopeKey::Device, ScopeMode::Exclusive)
         {
             *guard = Some(held);
             return work();

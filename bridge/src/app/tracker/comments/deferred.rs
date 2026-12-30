@@ -1,9 +1,10 @@
 //! Commit anchors resolve immutable Git inputs under the app lock, validate
 //! off-lock, then write against the task and review metadata that exist now.
 use super::{comment_write, AnchorCommitCheck, CommentMetadata};
-use crate::app::git::deferred::DeferredGitWork;
+use crate::app::git::deferred::{DeferredGitWork, TrackerCommentSettlement};
 use crate::app::tracker::tools::DeferredCommentPost;
 use crate::app::tracker::{refs, TaskWrite};
+use crate::app::transactions::AgentWrite;
 use crate::app::VerbReply;
 use crate::app::{AppState, DeferredGit, DeferredWork};
 use crate::store::TaskSecretRequest;
@@ -34,12 +35,26 @@ impl DeferredGitWork for DeferredCommentWrite {
         )
     }
 
-    fn tracker_comment(
-        &self,
-    ) -> Option<(&str, Option<&crate::app::mcp::McpConversationGeneration>)> {
+    fn tracker_comment(&self) -> Option<TrackerCommentSettlement<'_>> {
         self.secret_request
             .is_none()
-            .then_some((self.comment.task_id.as_str(), self.caller.as_ref()))
+            .then_some(TrackerCommentSettlement {
+                task_id: &self.comment.task_id,
+                caller: self.caller.as_ref(),
+                may_notify_parent: self.comment.opinion.is_some(),
+                has_files: self.device_files.is_some() || !self.agent_files.is_empty(),
+            })
+    }
+
+    fn settle_tracker_comment(&self, writer: &mut AgentWrite<'_>) -> Result<Value, String> {
+        self.revalidate_caller(writer)?;
+        let now = crate::store::now_rfc3339();
+        let write = self.revalidate_write(writer, &now)?;
+        let answer = writer.commit_reserved_comment(&self.project_id, write, &now)?;
+        match &self.post {
+            Some(post) => writer.finish_reserved_deferred_comment_post(post, answer),
+            None => Ok(answer),
+        }
     }
 
     fn run(&self, _: &Value) -> Result<Value, String> {
@@ -50,14 +65,7 @@ impl DeferredGitWork for DeferredCommentWrite {
     fn invalidate(&self, _: &mut AppState) {}
 
     fn settle(&self, app: &mut AppState, _: Value) -> Result<crate::app::VerbReply, String> {
-        if let Some(caller) = &self.caller {
-            caller.guard(app)?;
-            app.refuse_archived_entity(&caller.entity_id)?;
-            app.refuse_run_recovery(&caller.entity_id)?;
-        }
-        if let Some(post) = &self.post {
-            app.validate_deferred_comment_caller(post, &self.comment.task_id)?;
-        }
+        self.revalidate_caller(app)?;
         if let Some(request) = &self.secret_request {
             app.recheck_task_secret_caller(request)?;
             if let Some(reply) = app.replay_secret_comment(request)? {
@@ -84,6 +92,18 @@ impl DeferredGitWork for DeferredCommentWrite {
 }
 
 impl DeferredCommentWrite {
+    fn revalidate_caller(&self, app: &AppState) -> Result<(), String> {
+        if let Some(caller) = &self.caller {
+            caller.guard(app)?;
+            app.refuse_archived_entity(&caller.entity_id)?;
+            app.refuse_run_recovery(&caller.entity_id)?;
+        }
+        if let Some(post) = &self.post {
+            app.validate_deferred_comment_caller(post, &self.comment.task_id)?;
+        }
+        Ok(())
+    }
+
     fn revalidate_write(&self, app: &mut AppState, now: &str) -> Result<TaskWrite, String> {
         let (project_id, task) = app.tracker_task(&self.comment.task_id)?;
         if project_id != self.project_id {

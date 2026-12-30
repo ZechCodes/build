@@ -6,6 +6,7 @@ use super::delivery_admission::{
 use super::delivery_settlement::DeliverySettlement;
 use super::StoredAnswer;
 use crate::app::scopes::{ActiveReservation, Reservation, ScopeSet};
+use crate::app::transactions::AgentWrite;
 use crate::app::{off_the_workers, AppMutex, AppState, DeliveryRunner};
 use crate::store::{DeliveryClaim, DeliveryIntent, Store};
 use crate::timing::{FrameClock, FrameTimer, LoggedAppLock};
@@ -144,10 +145,12 @@ pub(in crate::app) fn review_delivery_step(
             return Ok(());
         }
         {
-            // Legacy Device: review outboxes write device state; review fences stay out of scope until S9.
-            let mut app = timer.lock(&state);
-            app.drain_review_verdict_deliveries()?;
-            app.drain_review_revision_dispatches()?;
+            // Keep the legacy review fence across outbox updates. The worker
+            // releases the mutex while persisting each owned write.
+            let app = timer.lock(&state);
+            let mut writer = AgentWrite::reserved_with_device_io(&state, &timer, app);
+            writer.drain_review_verdict_deliveries()?;
+            writer.drain_review_revision_dispatches()?;
         }
         DeliveryRunner::drain(&state, &timer);
         Ok(())

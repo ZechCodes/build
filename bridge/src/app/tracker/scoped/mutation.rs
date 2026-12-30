@@ -77,6 +77,17 @@ impl<'a> Mutation<'a> {
         }
     }
 
+    pub(in crate::app) fn for_comment(
+        task_id: &str,
+        caller: Option<&'a McpConversationGeneration>,
+        may_notify_parent: bool,
+    ) -> Self {
+        Self {
+            may_notify_parent,
+            ..Self::for_task(task_id, caller)
+        }
+    }
+
     pub(in crate::app::tracker) fn for_assignment_followup(
         task_id: &str,
         caller: &'a McpConversationGeneration,

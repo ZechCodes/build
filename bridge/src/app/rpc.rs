@@ -731,9 +731,8 @@ fn routed(
             timer.mark_request("external_end");
             #[cfg(test)]
             timer.mark_request("apply_start");
-            let (applied, wake_delivery, activity) = done
-                .lock_settlement(state, timer)
-                .apply_deferred_stage_with_delivery(method, params, done);
+            let (applied, wake_delivery, activity) =
+                done.settle_stage(state, timer, method, params);
             #[cfg(test)]
             timer.mark_request("apply_end");
             UserActivityWrite::persist(activity);

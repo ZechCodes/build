@@ -2,6 +2,7 @@
 //! the author through the same durable operations as ordinary conversation input.
 use crate::api::v1::reviews::ReviewRetryDeliveryParams;
 use crate::app::tracker::TaskWrite;
+use crate::app::transactions::AgentWrite;
 use crate::app::AppState;
 use crate::operation::OperationStatus;
 use crate::store::ReviewVerdictDelivery;
@@ -12,23 +13,28 @@ const DELIVERY_PAGE: usize = 20;
 
 impl AppState {
     pub(in crate::app) fn drain_review_verdict_deliveries(&mut self) -> Result<(), String> {
-        let Some(store) = self.store.clone() else {
+        AgentWrite::inline(self).drain_review_verdict_deliveries()
+    }
+}
+
+impl AgentWrite<'_> {
+    pub(in crate::app) fn drain_review_verdict_deliveries(&mut self) -> Result<(), String> {
+        let excluded = self.archived_project_keys();
+        let after = self.device_signals.review_verdict_poll_after();
+        let Some(page) = self.with_store(|store| {
+            store.review_verdict_delivery_page(DELIVERY_PAGE, after, &excluded)
+        }) else {
             return Ok(());
         };
-        let excluded = self.archived_project_keys();
-        let (deliveries, next) = store
-            .review_verdict_delivery_page(
-                DELIVERY_PAGE,
-                self.device_signals.review_verdict_poll_after(),
-                &excluded,
-            )
-            .map_err(|error| error.to_string())?;
+        let (deliveries, next) = page.map_err(|error| error.to_string())?;
         self.device_signals.advance_review_verdict_poll(next);
         for delivery in deliveries {
             if let Err(error) = self.deliver_review_verdict(&delivery) {
-                store
-                    .fail_review_verdict_delivery(&delivery.comment_id, &error)
-                    .map_err(|error| error.to_string())?;
+                self.with_store(|store| {
+                    store.fail_review_verdict_delivery(&delivery.comment_id, &error)
+                })
+                .expect("verdict page came from the store")
+                .map_err(|error| error.to_string())?;
                 self.note_verdict_delivery_changed(&delivery);
             }
         }
@@ -41,8 +47,13 @@ impl AppState {
                 .verdict_agent_owner(&receipt.agent_id, &delivery.project_path)
                 .is_none()
                 && self
-                    .tracker_store()?
-                    .redirect_review_verdict_delivery(&delivery.comment_id, &delivery.operation_id)
+                    .with_store(|store| {
+                        store.redirect_review_verdict_delivery(
+                            &delivery.comment_id,
+                            &delivery.operation_id,
+                        )
+                    })
+                    .ok_or("reviews need a durable store")?
                     .map_err(|error| error.to_string())?
             {
                 let redirected = self
@@ -54,12 +65,14 @@ impl AppState {
             }
             return match receipt.status {
                 OperationStatus::Delivered if receipt.execution_error.is_none() => {
-                    self.tracker_store()?
-                        .finish_review_verdict_delivery(
+                    self.with_store(|store| {
+                        store.finish_review_verdict_delivery(
                             &delivery.comment_id,
                             Some(&receipt.agent_id),
                         )
-                        .map_err(|error| error.to_string())?;
+                    })
+                    .ok_or("reviews need a durable store")?
+                    .map_err(|error| error.to_string())?;
                     self.note_verdict_delivery_changed(delivery);
                     Ok(())
                 }
@@ -80,8 +93,8 @@ impl AppState {
                 "Nobody received the verdict: no author or workspace agent is available.".into(),
             );
         };
-        self.tracker_store()?
-            .bind_review_verdict_delivery(&delivery.comment_id, &agent)
+        self.with_store(|store| store.bind_review_verdict_delivery(&delivery.comment_id, &agent))
+            .ok_or("reviews need a durable store")?
             .map_err(|error| error.to_string())?;
         let mut outgoing = delivery.clone();
         if outgoing.retry_context.is_some() {
@@ -102,7 +115,9 @@ impl AppState {
         self.note_verdict_delivery_changed(delivery);
         Ok(())
     }
+}
 
+impl AppState {
     pub(in crate::app) fn review_verdict_recipient(
         &self,
         delivery: &ReviewVerdictDelivery,
@@ -159,7 +174,9 @@ impl AppState {
             .and_then(|id| self.projects.get(id))?;
         (project.project_key == project_path).then_some(owner)
     }
+}
 
+impl AgentWrite<'_> {
     fn note_unreceived_verdict(
         &mut self,
         project: &str,
@@ -167,8 +184,8 @@ impl AppState {
         delivery: &ReviewVerdictDelivery,
     ) -> Result<(), String> {
         let id = self
-            .tracker_store()?
-            .reserve_review_verdict_fallback_comment(&delivery.comment_id)
+            .with_store(|store| store.reserve_review_verdict_fallback_comment(&delivery.comment_id))
+            .ok_or("reviews need a durable store")?
             .map_err(|error| error.to_string())?;
         if self
             .tracker_store()?
@@ -204,10 +221,12 @@ impl AppState {
             created_at: now.clone(),
             author_context: None,
         });
-        self.commit_task_write(project, write, &now)?;
+        self.commit_mcp_task_write(project, write, &now)?;
         Ok(())
     }
+}
 
+impl AppState {
     pub(crate) fn review_retry_verdict_delivery(
         &mut self,
         params: ReviewRetryDeliveryParams,

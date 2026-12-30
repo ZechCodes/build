@@ -1,17 +1,21 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { chatOverviewModuleGroups } from "./chatOverviewSeed.mjs";
-import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { flowTerminalShim, openFlowAgent } from "./projectWorkspaceFlowFixture.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
 import { update, voiceFixture, voiceModules } from "./voiceControlsFixture.mjs";
 
 const modules = { ...voiceModules, ring: "src/connectionStatus.js", conversation: "src/core/conversationHost.js",
-  confirmations: "src/core/voiceAgent/toolPreview.js", folder: "src/sheets/folderBrowserDialog.js" };
-const session = await useLayoutSession([deviceShim, flowTerminalShim], chatOverviewModuleGroups(modules).map(Object.values));
+  confirmations: "src/core/voiceAgent/toolPreview.js", folder: "src/sheets/folderBrowserDialog.js", pane: "src/terminal/pane.js" };
+const bootModules = { app: "src/app.js", ring: modules.ring, gate: "src/views/gate.js" };
+const session = await useLayoutSession([deviceShim, flowTerminalShim],
+  [...chatOverviewModuleGroups(modules), bootModules].map(Object.values));
 const footer = "#phone-bottom-bar";
 const input = "#agent-rail .thread-composer textarea";
 const status = "#connection-status-button";
 const LIVE = { connection: "live", mic: "ready", playback: "playing", outputLevel: 0.75, inputLevel: 0.6 };
+const appBody = readFileSync(new URL("../../index.html", import.meta.url), "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
 
 async function mount(page, basePath) {
   await voiceFixture(page, basePath, modules);
@@ -24,6 +28,56 @@ function onTop(node) {
   const { x, y, width, height } = node.getBoundingClientRect();
   return width >= 1 && height >= 1 && node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
 }
+
+async function bootShell(page, basePath, hash) {
+  await page.goto(new URL(`${basePath}src/styles.css`, page.url()).href);
+  await mountLayout(page, appBody, { basePath });
+  await loadBrowserModules(page, bootModules, basePath);
+  await page.evaluate(hash => {
+    history.replaceState(null, "", hash);
+    const { app, ring, gate } = window.__layoutModules;
+    app.initRouter();
+    ring.mountConnectionStatus();
+    void gate.boot();
+  }, hash);
+}
+
+it("keeps the composer clear when the app boots on a cached chat link before the device answers", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const cold = Promise.withResolvers();
+    let reply = cold.promise;
+    await page.route("**/api/devices", async route => route.fulfill({ json: { devices: await reply } }));
+
+    const coldRequest = page.waitForRequest("**/api/devices");
+    await bootShell(page, basePath, "#/inbox");
+    await coldRequest;
+    expect(await page.locator(footer).isHidden()).toBe(true);
+    cold.resolve([{ id: "flow-device", name: "Fixture computer", fingerprint: "AABBCCDD", status: "offline" }]);
+    await page.getByRole("button", { name: "Transport", exact: true }).waitFor();
+    expect(await page.locator(status).evaluate(onTop)).toBe(true);
+
+    await page.goto(new URL(`${basePath}src/styles.css`, page.url()).href);
+    await voiceFixture(page, basePath, modules);
+    const cached = Promise.withResolvers();
+    reply = cached.promise;
+    const cachedRequest = page.waitForRequest("**/api/devices");
+    try {
+      await bootShell(page, basePath, "#/device/flow-device/project/p/changes?source=code&agent=project-pin");
+      await cachedRequest;
+      const field = page.locator(input);
+      await field.waitFor();
+      expect(await field.evaluate(onTop)).toBe(true);
+      await field.fill("A draft before the device answers");
+      const send = page.locator("#rail-composer .composer-send");
+      expect(await field.evaluate(onTop)).toBe(true);
+      expect(await send.evaluate(onTop)).toBe(true);
+      const composer = await page.locator("#rail-composer").boundingBox();
+      expect(composer.y + composer.height).toBeLessThanOrEqual((await page.locator(footer).boundingBox()).y);
+    } finally {
+      cached.resolve([]);
+    }
+  }, { width: 320, height: 568, hasTouch: true });
+}, 75_000);
 
 async function openDeviceMenu(page) {
   expect(await page.locator(status).evaluate(onTop)).toBe(true);
@@ -53,6 +107,11 @@ it("keeps the same phone bar nodes and status targets over pages, chat, the Inbo
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom: 34, right: 12 } });
     await mount(page, basePath);
+    await page.evaluate(() => window.__layoutModules.layout.revealFace("detail", { still: true }));
+    expect(await page.getByText("Select a conversation", { exact: true }).isVisible()).toBe(true);
+    const emptyPanel = await page.locator("#side-panel").boundingBox();
+    expect(emptyPanel.y + emptyPanel.height).toBeLessThan((await page.locator(footer).boundingBox()).y);
+    await page.evaluate(() => window.__layoutModules.layout.setPanelOpen(false));
     const selectors = [footer, status, "#console-region", "#status-tools", "#voice-mobile [data-voice-action=start]"];
     await page.evaluate(selectors => { window.__phoneNodes = selectors.map(selector => document.querySelector(selector)); }, selectors);
     const original = await page.locator(status).boundingBox();
@@ -189,15 +248,17 @@ it("keeps terminal keyboard focus across phone widths without moveBefore", async
     await page.evaluate(() => window.__flowGreet());
     await seedTerminals(page, ["Shell"]);
     await page.locator(".console-tab-name").click();
-    const screen = page.locator(".project-terminal-screen");
-    await screen.waitFor();
-    await screen.evaluate(element => {
+    const placeholder = page.locator(".project-terminal-screen");
+    await placeholder.evaluate(async element => {
       Element.prototype.moveBefore = undefined;
-      element.tabIndex = 0;
       window.__terminalKeys = [];
-      element.addEventListener("keydown", event => window.__terminalKeys.push(event.key));
-      element.focus();
+      const { terminal } = await window.__layoutModules.pane.mountTerminalPane(element.parentElement, {
+        attach: async () => {}, resize: async () => {}, input: async data => { window.__terminalKeys.push(data); },
+      });
+      terminal.focus();
     });
+    const screen = page.locator(".term-screen");
+    expect(await screen.evaluate(element => document.activeElement === element)).toBe(true);
     for (const width of [520, 521]) {
       await page.setViewportSize({ width, height: 780 });
       await page.waitForFunction(phone => Boolean(document.querySelector("#phone-bottom-bar #console-region")) === phone, width === 520);
@@ -227,9 +288,12 @@ it("keeps Mute and device status tappable around a folder chooser with trapped T
     await openDeviceMenu(page);
     expect(await dialog.isVisible()).toBe(true);
     await page.keyboard.press("Escape");
+    await page.getByRole("group", { name: "Devices and settings" }).waitFor({ state: "hidden" });
     await dialog.getByRole("button", { name: "Choose" }).focus();
     await page.keyboard.press("Tab");
     expect(await dialog.getByRole("textbox").evaluate(node => node === document.activeElement)).toBe(true);
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
   }, { width: 390, height: 780, hasTouch: true });
 }, 40_000);
 

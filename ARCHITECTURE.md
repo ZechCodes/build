@@ -9239,7 +9239,9 @@ Add folder and waiting-screen Transport use the app's focus trap while
 keeping device status and live voice controls reachable by pointer. Notices
 stack below open menus.
 
-The bar's 44 px controls and bottom safe area take space in the layout. Where only
+The initial stylesheet reserves space in the shell for the bar's 44 px
+controls and the bottom safe area. The empty conversation card sizes to
+that shell too, so it can open while a chat is still loading. Where only
 the visual viewport resizes, the footer also reserves the keyboard inset so
 the reading pane and composer fit above it. The phone chat lets the composer
 clearance scroll with the transcript. On a short scrollport the speaker line

@@ -9,7 +9,7 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-it("keeps device status above the waiting screen's transport sheet", async () => {
+it.each([390, 1280])("keeps device status above the waiting screen's transport sheet at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     const devices = [{ id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "offline" }];
     await page.route("**/api/devices", route => route.fulfill({ json: { devices } }));
@@ -21,7 +21,7 @@ it("keeps device status above the waiting screen's transport sheet", async () =>
       await gate.boot();
     });
     const transport = page.getByRole("button", { name: "Transport", exact: true });
-    await transport.tap();
+    await transport.click();
     const dialog = page.getByRole("dialog", { name: "Connection transport" });
     await dialog.waitFor();
     const status = page.locator("#connection-status-button");
@@ -29,10 +29,10 @@ it("keeps device status above the waiting screen's transport sheet", async () =>
       const { x, y, width, height } = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     })).toBe(true);
-    await status.tap();
+    await status.click();
     await page.getByRole("group", { name: "Devices and settings" }).waitFor();
     expect(await dialog.isVisible()).toBe(true);
-  }, { width: 390, height: 700, hasTouch: true });
+  }, { width, height: 700, hasTouch: width === 390 });
 }, 40_000);
 
 for (const width of [390, 1280]) {

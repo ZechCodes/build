@@ -175,6 +175,7 @@ it("keeps the routed card, draft, selection and pending sync through a board pus
     const dialog = page.getByRole("dialog", { name: "Add folder" });
     await dialog.getByRole("button", { name: "Use", exact: true }).waitFor();
     await dialog.getByRole("button", { name: "Back" }).click();
+    await dialog.waitFor({ state: "detached" });
     expect(await browse.evaluate(button => button === document.activeElement)).toBe(true);
     expect(await remote.evaluate(node => node === window.__heldSource.node)).toBe(true);
     expect(await remote.inputValue()).toBe(draft);

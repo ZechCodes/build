@@ -45,6 +45,7 @@ export { default as ICON_INBOX } from "lucide-static/icons/inbox.svg?raw";
 export { default as ICON_SEARCH } from "lucide-static/icons/search.svg?raw";
 export { default as ICON_ELLIPSIS } from "lucide-static/icons/ellipsis.svg?raw";
 export { default as ICON_PAPERCLIP } from "lucide-static/icons/paperclip.svg?raw";
+export { default as ICON_PENCIL } from "lucide-static/icons/pencil.svg?raw";
 export { default as ICON_COPY } from "lucide-static/icons/copy.svg?raw";
 export { default as ICON_WRAP_TEXT } from "lucide-static/icons/wrap-text.svg?raw";
 export { default as ICON_REPLY } from "lucide-static/icons/reply.svg?raw";

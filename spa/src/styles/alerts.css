@@ -56,7 +56,7 @@
 /* Even a one-line update needs room between the chevrons and corners. */
 .alert-panel:has(.alert-panel-steps:not([hidden])) {
   --alert-side:16px;
-  & .alert-card-body { min-height:34px; }
+  & .alert-card-body { min-height:54px; }
 }
 /* Keep navigation outside the scrolling body. The task page has only
    12px of gutter on a phone. */
@@ -71,19 +71,23 @@
 }
 .task-comment-bar .alert-panel-steps { inset-inline:-13px; }
 .task-comment-bar .alert-panel-steps button { width:24px; height:24px; }
-.alert-panel-nav { display:flex; align-items:center; align-self:stretch; gap:6px; margin-right:auto; }
+.alert-panel-nav { display:flex; align-items:center; align-self:stretch; gap:4px; margin-right:auto; }
+/* Extend equally above and below the controls to meet the bottom edge
+   without moving the symbol off the row's centre line. */
 .alert-panel-nav .alert-mark {
-  align-self:flex-end; width:28px; height:28px; margin-bottom:-6px;
+  align-self:stretch; width:28px; height:auto; margin-block:calc(-1 * var(--alert-bottom));
   border-radius:0 10px 0 13px; font-size:15px;
 }
 .alert-panel-source {
   display:inline-flex; align-items:center; min-height:32px; border-radius:8px; color:var(--accent);
   font-size:13px; white-space:nowrap;
 }
-.alert-panel-source:hover, .is-folded .alert-panel-fold:hover { background:var(--row-hover); }
-/* Outrank .btn.mini even when the release loads styles.css last (#654). */
-.alert-panel-nav .btn.mini { flex:none; place-items:center; width:30px; height:30px; padding:0; }
-.alert-panel-nav .btn:not([hidden]) { display:grid; }
+.alert-panel-go {
+  display:grid; place-items:center; flex:none; width:30px; height:30px; padding:0;
+  border:0; border-radius:8px; background:none; color:var(--ink); cursor:pointer;
+}
+.alert-panel-go:hover, .alert-panel-source:hover, .is-folded .alert-panel-fold:hover { background:var(--row-hover); }
+.alert-panel-go:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
 /* On its way to a message that is still loading: the app's small spinner. */
 .alert-panel-go[aria-busy="true"] { cursor:progress; }
 .alert-panel-go[aria-busy="true"] svg { display:none; }
@@ -171,7 +175,8 @@
   overflow-wrap:anywhere; cursor:pointer;
   transition:background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease);
 }
-.alert-option-custom { font-family:inherit; color:var(--secondary); background:none; border-radius:999px; }
+.alert-option-custom { font-family:inherit; color:var(--secondary); background:none; border-radius:999px; cursor:text; }
+.alert-option-custom svg { display:block; width:14px; height:14px; }
 .alert-option:hover { background:var(--row-hover); }
 .alert-option input { position:absolute; inset:0; margin:0; opacity:0; cursor:pointer; }
 .alert-option-mark { flex:none; display:none; }
@@ -186,6 +191,9 @@
   outline:2px solid var(--accent); outline-offset:1px;
 }
 .alert-card-words {
+  /* The scrolling body has only 2px below its last item. Leave room for
+     all 3px of the focus ring, including when focus scrolls the field in. */
+  margin-bottom:2px; scroll-margin-block:4px;
   box-sizing:border-box; width:100%; min-height:36px; max-height:112px; padding:7px 10px; resize:none; overflow-y:auto;
   border:1px solid var(--line3); border-radius:10px; background:var(--input, var(--panel)); color:var(--ink); font:inherit; font-size:14px; line-height:1.4;
 }
@@ -198,7 +206,8 @@
 .alert-card-actions { flex:none; display:flex; justify-content:flex-end; gap:6px; padding:8px var(--alert-side) 10px; }
 
 .alert-panel .alert-card-actions {
-  align-items:center; padding:6px var(--alert-side) 6px 0; min-height:32px;
+  --alert-bottom:3px;
+  align-items:center; padding:9px var(--alert-side) var(--alert-bottom) 0; min-height:32px;
 }
 .alert-card-actions > .btn { min-height:32px; white-space:nowrap; }
 .alert-card-actions [data-alert-send] svg { display:none; }
@@ -206,14 +215,14 @@
   .alert-option { padding-inline:8px; }
   .alert-card-actions { gap:4px; }
   .alert-card-actions [data-alert-send] span { display:none; }
-  .alert-card-actions [data-alert-send] svg { display:block; width:16px; height:16px; }
+  .alert-card-actions [data-alert-send] svg { display:block; width:16px; height:16px; margin-inline:auto; }
   .alert-card-actions .alert-snooze-action { padding-inline:3px; }
   .alert-panel-source { font-size:12px; }
 }
 @media (any-pointer: coarse) {
   /* Centre a 40px tap target on each border. Extend it across the outer
      gutter and stop at the inner inset, before the choices and links. */
-  .alert-panel:has(.alert-panel-steps:not([hidden])) .alert-card-body { min-height:36px; }
+  .alert-panel:has(.alert-panel-steps:not([hidden])) .alert-card-body { min-height:66px; }
   .alert-panel-steps { --step-gutter:var(--task-chat-side, 14px); }
   .task-comment-bar .alert-panel-steps { --step-gutter:var(--pane-gutter); }
   .alert-panel-steps button { position:relative; }
@@ -223,9 +232,10 @@
   }
   [data-alert-step="-1"]::before { left:calc(50% - var(--step-gutter)); }
   [data-alert-step="1"]::before { right:calc(50% - var(--step-gutter)); }
-  .alert-panel-nav .btn, .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
+  .alert-panel-source, .alert-panel-notice, .alert-option, .alert-card-actions .btn { min-height:44px; }
   .alert-snooze-action { min-height:44px; }
-  .alert-panel-nav .btn.mini { width:44px; }
+  .alert-panel-go { width:44px; height:44px; }
+  .alert-panel-source, .alert-card-actions .btn { min-width:44px; }
   /* Stop at the composer and at the seam between the two buttons. Borrow
      the rest from the space above, leaving any controls there on top. */
   .is-folded .alert-panel-fold, .is-folded .alert-panel-notice { position:relative; }

@@ -27,17 +27,21 @@ async function open(page, basePath, alert, text) {
   }, { alert, text });
 }
 
-const pill = (page) => page.getByRole("button", { name: "Your own answer", exact: true });
+const pill = (page) => page.getByRole("button", { name: "Say something", exact: true });
 const words = (page) => page.locator("[data-alert-words]");
 const focused = (locator) => locator.evaluate((element) => element === document.activeElement);
 
-it("adds Your own answer after the choices and opens it by click, Enter and Space", () => session.withPage(async ({ page, basePath }) => {
+it("adds Say something after the choices and opens it by click, Enter and Space", () => session.withPage(async ({ page, basePath }) => {
   await open(page, basePath, choice);
   expect(await words(page).isVisible()).toBe(false);
-  expect(await page.locator("[data-alert-options] .alert-option").allInnerTexts()).toEqual(["Yes", "No", "Your own answer"]);
+  expect(await page.locator("[data-alert-options] .alert-option").allInnerTexts()).toEqual(["Yes", "No", "Say something"]);
+  await pill(page).hover();
+  expect(await pill(page).evaluate((button) => getComputedStyle(button).cursor)).toBe("text");
+  expect(await pill(page).locator('[aria-hidden="true"] .lucide-pencil').isVisible()).toBe(true);
   await page.getByRole("radio", { name: "Yes" }).click();
   await pill(page).click();
-  expect(await focused(words(page))).toBe(true);
+  expect(await words(page).getAttribute("placeholder")).toBe("Say something");
+  expect(await focused(page.getByRole("textbox", { name: /Say something/ }))).toBe(true);
   await page.getByRole("button", { name: "Outside the card" }).click();
   expect(await words(page).isVisible()).toBe(false);
   for (const key of ["Enter", "Space"]) {
@@ -80,9 +84,10 @@ it("shows only the custom pill for a text ask and keeps a stored draft unfocused
   await words(page).focus();
   await page.evaluate((alert) => window.showAlert(alert), written);
   expect(await words(page).isVisible()).toBe(false);
-  expect(await page.locator("[data-alert-options] .alert-option").allInnerTexts()).toEqual(["Your own answer"]);
+  expect(await page.locator("[data-alert-options] .alert-option").allInnerTexts()).toEqual(["Say something"]);
   await pill(page).click();
-  expect(await focused(words(page))).toBe(true);
+  expect(await words(page).getAttribute("placeholder")).toBe("Say something");
+  expect(await focused(page.getByRole("textbox", { name: /Say something/ }))).toBe(true);
   await page.evaluate((alert) => window.showAlert(alert), choice);
   expect(await words(page).inputValue()).toBe("Keep it local");
   expect(await focused(words(page))).toBe(false);

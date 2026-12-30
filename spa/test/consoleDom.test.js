@@ -632,11 +632,24 @@ describe("original-source project console", () => {
   }
   const projectContext = (over = {}) => ({ kind: "project", projectId: "p1", deviceId: "dev-1", cacheScope: consoleCacheScope(over.deviceId || "dev-1"), ...over });
 
+  it("respects an explicit empty picker opened in another window", async () => {
+    await projectWorld();
+    await writeCached(address("docs", "/docs"), { tabs: [] });
+    await writeCached(address("code", "/code"), { tabs: [] });
+    await mount(projectContext());
+    await writeUiRecord(sizeAddress(projectContext()), { size: "half", reopenSize: "half" });
+    await flush();
+    expect(size()).toBe("half");
+    expect(region().textContent).toContain("Choose a source");
+  });
+
   it("waits for every source and lets the user deliberately open an empty panel", async () => {
     const { deleteCached } = await import("../src/core/localCache.js");
     await projectWorld();
     await mount(projectContext());
     await open();
+    const input = panes[0].host.appendChild(document.createElement("textarea"));
+    input.focus();
     manager.listTerminals.mockRejectedValue(new Error("list failed"));
     await deleteCached([address("docs", "/docs")]);
     await writeCached(address("code", "/code"), { tabs: [] });
@@ -645,6 +658,7 @@ describe("original-source project console", () => {
     await writeCached(address("docs", "/docs"), { tabs: [] });
     await flush();
     expect(size()).toBe("collapsed");
+    expect(document.activeElement).toBe(bar());
     await open();
     await writeCached(address("docs", "/docs"), { tabs: [] });
     await flush();

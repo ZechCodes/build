@@ -61,7 +61,7 @@ for (const kind of ["project", "workspace"]) {
 
       await add.click();
       await page.locator(".project-terminal-screen").waitFor();
-      expect(await size()).toBe(reopenSize);
+      await expect.poll(size).toBe(reopenSize);
     }, { width, height: 900 });
   });
 }

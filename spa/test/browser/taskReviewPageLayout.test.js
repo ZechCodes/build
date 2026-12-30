@@ -135,6 +135,24 @@ async function assertNoOverflow(page) {
   expect(size.page, JSON.stringify(size)).toBeLessThanOrEqual(size.viewport + 1);
 }
 
+async function assertStickyTabs(tabs) {
+  const { frame, strip, column, first } = await tabs.evaluate(nav => {
+    const pane = nav.closest("#task-pane");
+    const { x, y } = pane.getBoundingClientRect();
+    return {
+      frame: { x: x + pane.clientLeft, y: y + pane.clientTop, width: pane.clientWidth },
+      strip: nav.getBoundingClientRect().toJSON(),
+      column: nav.closest(".task-page").getBoundingClientRect().left,
+      first: nav.querySelector("button").getBoundingClientRect().left,
+    };
+  });
+  expect(strip.y).toBeCloseTo(frame.y, 0);
+  expect(strip.x).toBeCloseTo(frame.x, 0);
+  expect(strip.width).toBeCloseTo(frame.width, 0);
+  expect(first).toBeCloseTo(column, 0);
+  return strip;
+}
+
 async function openCommit(page, phone) {
   await page.locator('button[data-review-view="commits"]').click();
   const copy = page.getByRole("button", { name: "Copy head commit ID" });
@@ -307,9 +325,7 @@ for (const width of [320, 390, 768, 1024, 1440]) {
       await comment.waitFor();
       await comment.evaluate(el => el.closest("#task-pane").scrollBy(0, el.getBoundingClientRect().top + 30));
       const tabs = page.locator(".task-review-views");
-      const frame = await page.locator("#task-pane").boundingBox();
-      const box = await tabs.boundingBox();
-      expect(box.y).toBeCloseTo(frame.y, 0);
+      const box = await assertStickyTabs(tabs);
       const author = await comment.locator(".task-entry-head").boundingBox();
       expect(author.y).toBeGreaterThanOrEqual(box.y + box.height - 1);
       const icons = await comment.locator(".message-copy, .message-reply").evaluateAll(nodes => nodes.map(node => {
@@ -342,7 +358,7 @@ for (const width of [320, 390, 768, 1024, 1440]) {
         const pane = file.closest("#task-pane");
         pane.scrollTop = pane.scrollHeight;
       });
-      expect((await tabs.boundingBox()).y).toBeCloseTo(frame.y, 0);
+      await assertStickyTabs(tabs);
       await assertNoOverflow(page);
       await pressTab("comments");
       expect((await comment.boundingBox()).y).toBeCloseTo(before.y, 0);

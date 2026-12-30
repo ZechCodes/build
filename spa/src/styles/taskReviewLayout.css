@@ -45,6 +45,7 @@
 .review-task-template .task-review-actions details[open] > summary::after { transform:rotate(180deg); }
 .review-task-template .task-review-views {
   grid-area:3 / 1 / 4 / -1; display:flex; align-self:start; gap:8px; position:sticky; z-index:5;
+  margin-inline:calc(0px - var(--task-page-inset)); padding-inline:var(--task-page-inset);
   top:calc(0px - var(--pane-top, 0px)); background:var(--panel); border-bottom:1px solid var(--line); margin-bottom:20px;
 }
 .review-task-template .task-review-views button {

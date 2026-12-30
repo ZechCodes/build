@@ -540,6 +540,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   let gateOpen = false;
   let providerTools;
   let frames;
+  const readers = new Map();
   const announced = [];
   const called = [];
   navigator.mediaDevices.getUserMedia = async () => {
@@ -572,7 +573,7 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
     voiceSupport: () => offered, voiceOffered: () => offered, bridgeEpoch: { current: () => epoch },
     async openVoice(options) {
       providerTools = options;
-      frames = toolFrames.createToolFrames({ ...options, live: () => true });
+      frames = toolFrames.createToolFrames({ ...options, live: () => true, send: (body) => readers.get(body.item?.call_id)?.(body) });
       stats.openings++;
       if (refusal) throw new Error(refusal);
       return {
@@ -647,7 +648,10 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
     forbidLookup: () => preference.saveVoiceSettings(account, { permissions: { lookup: "never" } }),
     offered: () => providerTools.tools.map(({ name }) => name),
     call: (id, name) => providerTools.onToolCall({ id, name, arguments: {}, remainingMs: 12000 }),
-    receive: (frame, send = () => {}) => frames.receive(frame, () => {}, send),
+    receive(frame, readAnswer) {
+      if (readAnswer) readers.set(frame.call_id, readAnswer);
+      return frames.receive(frame, () => {});
+    },
     hide() {
       Object.defineProperty(document, "hidden", { configurable: true, value: true });
       document.dispatchEvent(new Event("visibilitychange"));

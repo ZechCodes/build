@@ -107,6 +107,8 @@ impl AppState {
             eprintln!("resume: provider failure notices remain pending: {error}");
         }
         let resumed = resume_entries(&roster, |entry| {
+            #[cfg(test)]
+            before_resume_entry::run();
             let (checkout, root) = checkouts
                 .get(&entry.entity_id)
                 .ok_or("its workspace is gone")?;
@@ -431,4 +433,23 @@ fn agents_to_resume_on(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+pub(in crate::app) mod before_resume_entry {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static NEXT: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::app) fn on_next(probe: impl FnOnce() + 'static) {
+        NEXT.with(|next| assert!(next.replace(Some(Box::new(probe))).is_none()));
+    }
+
+    pub(super) fn run() {
+        if let Some(probe) = NEXT.with(RefCell::take) {
+            probe();
+        }
+    }
 }

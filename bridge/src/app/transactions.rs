@@ -111,11 +111,12 @@ impl AppState {
         let roster = active.agents.agents();
         match acceptance {
             Some(acceptance) => store
-                .save_task_plan_accepting_operation_with_secrets(
+                .save_task_plan_accepting_post(
                     &record,
                     roster,
                     &acceptance.receipt,
                     acceptance.secrets.as_ref(),
+                    acceptance.webhook.as_ref(),
                 )
                 .map(|_| ()),
             None => store.save_task_plan_with_roster(&record, roster),

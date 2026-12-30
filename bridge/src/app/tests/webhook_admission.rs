@@ -27,6 +27,7 @@ struct Fixture {
     state: AppState,
     store: Store,
     project: String,
+    plan: String,
     run: String,
     agent: String,
 }
@@ -34,7 +35,7 @@ struct Fixture {
 fn fixture(goal: &str) -> Fixture {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());
-    let (_task, run) = planned_run_in_review(&mut state, goal);
+    let (plan, run) = planned_run_in_review(&mut state, goal);
     let agent = state.resolve_agent(&run, None).unwrap().id;
     let project = state
         .projects
@@ -48,6 +49,7 @@ fn fixture(goal: &str) -> Fixture {
         state,
         store,
         project,
+        plan,
         run,
         agent,
     }
@@ -157,6 +159,48 @@ impl AgentRoster for LostReply<'_> {
     ) -> Option<WebhookFailureCode> {
         self.0.webhook_target_refusal(project_id, target)
     }
+}
+
+#[test]
+fn a_revoked_webhook_cannot_post_to_a_plan_owned_conversation() {
+    let mut f = fixture("webhook plan conversation");
+    let canonical = primary_agent_id(&f.state, &f.plan);
+    f.state
+        .edit_agent_record("bind webhook conversation", &f.run, &f.agent, |agent| {
+            agent.bind_conversation(&canonical);
+        });
+    let address = f
+        .state
+        .resolve_conversation_address(&f.run, Some(&f.agent))
+        .unwrap();
+    assert_eq!(address.conversation_entity_id, f.plan);
+    let before = f
+        .state
+        .conversation_at(&address)
+        .unwrap()
+        .total_item_count();
+    let registry = f.hook();
+    let mut message = f.queued(&registry);
+    // The runner has resolved the destination. Revocation now has to be
+    // observed by the post transaction itself.
+    message.binding.target = f.run_target();
+    f.store
+        .webhook_hook_set_state("hk_1", WebhookHookState::Revoked)
+        .unwrap();
+
+    assert!(matches!(
+        f.state.enqueue(&message),
+        Err(EnqueueError::Refused(WebhookFailureCode::HookRevoked))
+    ));
+    assert!(f.store.operation(&message.operation_id).unwrap().is_none());
+    assert_eq!(
+        f.state
+            .conversation_at(&address)
+            .unwrap()
+            .total_item_count(),
+        before
+    );
+    assert_eq!(f.turns(&message.operation_id), 0);
 }
 
 #[test]

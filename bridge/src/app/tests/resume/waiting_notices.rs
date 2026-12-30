@@ -172,6 +172,131 @@ fn several_waiting_notices_wake_their_agent_once() {
 }
 
 #[test]
+fn a_user_post_between_roster_entries_keeps_the_post_and_restart_notice() {
+    use crate::app::runtime::resume::before_resume_entry;
+    use crate::harness::{test_session_factory, OpenedSession, SessionOutput};
+
+    const BODY: &str = "Check the newly arriving user message";
+    const OPERATION: &str = "posted-between-resume-entries";
+    let mut bridge = Bridge::started();
+    let another = bridge.another_agent();
+    let roster = bridge.with(|app| {
+        for agent in [&bridge.agent, &another] {
+            mark_session_live(app, &bridge.owner, agent);
+        }
+        app.resume_roster("previous")
+    });
+    assert_eq!(roster.agents.len(), 2);
+    let [first, second] = roster.agents.as_slice() else {
+        unreachable!()
+    };
+    let target = second.agent_id.clone();
+    bridge.crash();
+    roster.save(&bridge.root).unwrap();
+    let checkout = bridge.with(|app| {
+        install_harness(app, &bridge.owner, &first.agent_id);
+        app.entity_agent_root(&bridge.owner).unwrap()
+    });
+    let turns = SessionLog::default();
+    let factory_log = turns.clone();
+    let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let opens_at_factory = Arc::clone(&opens);
+    let _provider = test_session_factory::install(
+        checkout.clone(),
+        Arc::new(move |_, _| {
+            opens_at_factory.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let (activity, output) = tokio::sync::broadcast::channel(16);
+            Ok(OpenedSession {
+                session: Arc::new(
+                    DictatedSession::reporting(AgentStatus::Waiting)
+                        .reporting_activity(activity)
+                        .recording_into(&factory_log),
+                ),
+                output: SessionOutput::reporting(output, None),
+            })
+        }),
+    );
+
+    let handler = AppState::handler(Arc::clone(&bridge.state));
+    let state = Arc::clone(&bridge.state);
+    let key = TabKey::agent(&checkout, &target);
+    let during = turns.clone();
+    let owner = bridge.owner.clone();
+    let agent = target.clone();
+    before_resume_entry::on_next(move || {
+        before_resume_entry::on_next(move || {
+            assert!(state
+                .lock()
+                .unwrap()
+                .session_registry
+                .test_tab(&key)
+                .is_none());
+            let reply = handler.call(
+                SessionSender::detached("restart-race"),
+                req(
+                    "thread.post",
+                    json!({
+                        "entity_id":owner,"agent_id":agent,"body":BODY,"operation_id":OPERATION,
+                    }),
+                ),
+            );
+            assert_eq!(reply["ok"], true, "{reply}");
+            assert!(state
+                .lock()
+                .unwrap()
+                .session_registry
+                .test_tab(&key)
+                .is_some());
+            assert_eq!(during.turns().len(), 1);
+            assert!(during.turns()[0].contains(BODY));
+        });
+    });
+
+    assert_eq!(bridge.resume(), [first.agent_id.clone(), target.clone()]);
+    let sent = turns.turns();
+    assert!(
+        sent.len() <= 2,
+        "the restart may send at most one extra turn: {sent:?}"
+    );
+    assert_eq!(opens.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let receipt = bridge
+        .state
+        .store()
+        .unwrap()
+        .operation(OPERATION)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.status, crate::operation::OperationStatus::Delivered);
+    bridge.with(|app| {
+        let thread = app
+            .agent_conversation(&bridge.owner, Some(&target))
+            .unwrap();
+        let messages: Vec<_> = thread
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ThreadItem::Message(message) => Some(message),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message.body == BODY)
+                .count(),
+            1
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| message.body.contains("Build restarted at"))
+                .count(),
+            1
+        );
+    });
+}
+
+#[test]
 fn a_second_restart_before_delivery_still_wakes_the_agent() {
     let mut bridge = Bridge::started();
     bridge.notice("Task #1 moved to Done.");

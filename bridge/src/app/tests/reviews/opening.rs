@@ -88,6 +88,22 @@ fn mcp_open_review_refuses_a_workspace_only_base_without_leaving_a_claim() {
 }
 
 #[test]
+fn review_open_publishes_while_the_read_pool_is_full() {
+    let home = tempfile::tempdir().unwrap();
+    let (_repository, mut app, project) = tracked(home.path());
+    let workspace_id = workspace(&mut app, &project, "busy readers opening");
+    let pool = app.tracker_store().unwrap().read_pool();
+    let readers: Vec<_> = std::iter::from_fn(|| pool.try_acquire()).collect();
+    assert!(!readers.is_empty());
+    assert!(pool.try_acquire().is_none());
+
+    let opened = open_direct(&mut app, params(&workspace_id), Actor::User);
+    assert_eq!(opened["opening_state"], "published", "{opened}");
+    assert_eq!(opened["task"]["status"], "in_review");
+    drop(readers);
+}
+
+#[test]
 fn review_open_publishes_once_and_preserves_creator_and_push_contract() {
     let home = tempfile::tempdir().unwrap();
     let (_repository, mut state, project) = tracked(home.path());

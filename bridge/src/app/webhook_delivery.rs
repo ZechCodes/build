@@ -54,7 +54,9 @@ impl WebhookMessageSink for AppState {
             .map(|_| ())
             .map_err(|error| {
                 let code = error
-                    .strip_prefix("run store: webhook post refused: ")
+                    .strip_prefix("run store: ")
+                    .or_else(|| error.strip_prefix("task store: "))
+                    .and_then(|error| error.strip_prefix("webhook post refused: "))
                     .and_then(|code| code.parse().ok());
                 code.map_or(EnqueueError::Retry(error), EnqueueError::Refused)
             })

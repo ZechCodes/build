@@ -395,15 +395,16 @@ impl Store {
         record: &PersistedPlan,
         receipt: &OperationReceipt,
     ) -> Result<OperationReceipt, StoreError> {
-        self.save_task_plan_accepting_operation_with_secrets(record, &record.agents, receipt, None)
+        self.save_task_plan_accepting_post(record, &record.agents, receipt, None, None)
     }
 
-    pub(crate) fn save_task_plan_accepting_operation_with_secrets(
+    pub(crate) fn save_task_plan_accepting_post(
         &self,
         record: &PersistedPlan,
         agents: &[crate::agent::Agent],
         receipt: &OperationReceipt,
         secrets: Option<&crate::secrets::SecretPostBinding>,
+        webhook: Option<&super::webhook_hooks::WebhookPostAdmission>,
     ) -> Result<OperationReceipt, StoreError> {
         let clock = secrets
             .is_some()
@@ -412,6 +413,9 @@ impl Store {
             self.in_waiting_on_transaction_with_durability(secrets.is_some(), |tx| {
                 if let Some(existing) = existing_operation_or_conflict(tx, receipt)? {
                     return Ok((existing, Vec::new()));
+                }
+                if let Some(webhook) = webhook {
+                    webhook.check(tx)?;
                 }
                 secret_acceptance::claim_secrets_in(tx, secrets, receipt, clock)?;
                 write_task(tx, record)?;

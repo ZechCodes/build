@@ -16,11 +16,7 @@ impl Store {
     /// Read the monotonic counter, which survives reconciliation clearing a
     /// dirty marker. A caller holding another resource must not wait on the writer.
     pub(crate) fn device_dirty_generation(&self) -> Result<i64, SyncError> {
-        let mut source = self
-            .read_pool()
-            .try_acquire()
-            .ok_or_else(|| SyncError::Unavailable("registry reader is busy".into()))?;
-        Ok(source.read(|read| {
+        Ok(self.with_read(|read| {
             read.connection().query_row(
                 "SELECT CAST(value AS INTEGER) FROM meta WHERE key='device_dirty_generation'",
                 [],

@@ -184,3 +184,22 @@ it("tracks pointer focus until keyboard navigation takes over", () => {
   expect(player.classList.contains("video-player-pointer-focus")).toBe(false);
   dispose();
 });
+
+it("suspends frame paints when the bar fades and catches up when revealed", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { video, pending, dispose, seek, frame } = playbackClock();
+    const player = video.parentElement;
+    expect(pending.size).toBe(1);
+    vi.advanceTimersByTime(2100);
+    expect(player.classList.contains("video-player-controls-hidden")).toBe(true);
+    expect(pending.size).toBe(0);
+    frame(4.5);
+    player.dispatchEvent(new Event("pointermove"));
+    expect(seek.value).toBe("4.5");
+    expect(pending.size).toBe(1);
+    dispose();
+  } finally {
+    vi.useRealTimers();
+  }
+});

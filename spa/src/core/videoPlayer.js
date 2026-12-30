@@ -92,8 +92,10 @@ function paintProgress({ seek, time }) {
     if (elapsed === elapsedSecond && total === totalSecond) return;
     elapsedSecond = elapsed;
     totalSecond = total;
-    seek.setAttribute("aria-valuetext", `${timeLabel(elapsed)} of ${timeLabel(total)}`);
-    time.textContent = `${timeLabel(elapsed)} / ${timeLabel(total)}`;
+    const elapsedLabel = timeLabel(elapsed);
+    const totalLabel = timeLabel(total);
+    seek.setAttribute("aria-valuetext", `${elapsedLabel} of ${totalLabel}`);
+    time.textContent = `${elapsedLabel} / ${totalLabel}`;
   };
 }
 
@@ -102,8 +104,9 @@ function wireProgressFrames(video, paint, motion, on) {
   const view = doc.defaultView;
   let frame = null;
   let advancing;
+  let visible = true;
   const canAdvance = () => playing(video) && video.readyState >= video.HAVE_FUTURE_DATA;
-  const shouldAnimate = () => advancing && playing(video) && !doc.hidden && !motion?.matches;
+  const shouldAnimate = () => visible && advancing && playing(video) && !doc.hidden && !motion?.matches;
   const stop = () => {
     if (frame !== null) view.cancelAnimationFrame(frame);
     frame = null;
@@ -129,7 +132,14 @@ function wireProgressFrames(video, paint, motion, on) {
   on(doc, "visibilitychange", update);
   if (motion) on(motion, "change", update);
   setAdvancing(canAdvance());
-  return stop;
+  return {
+    stop,
+    setVisible(shown) {
+      if (visible === shown) return;
+      visible = shown;
+      update();
+    },
+  };
 }
 
 function wireProgress(video, ui, motion, on) {
@@ -159,7 +169,7 @@ function wireProgress(video, ui, motion, on) {
   on(doc.defaultView, "blur", finishDrag);
   on(ui.seek, "input", () => seekTo(Number(ui.seek.value)));
   for (const event of ["loadedmetadata", "durationchange", "timeupdate"]) on(video, event, sync);
-  return { seekTo, stop: wireProgressFrames(video, sync, motion, on) };
+  return { seekTo, ...wireProgressFrames(video, sync, motion, on) };
 }
 
 const POINTER_FOCUS = "video-player-pointer-focus";
@@ -174,17 +184,19 @@ function wirePointerFocus(player, visibility, on) {
   }, true);
 }
 
-function controlsVisibility(player, video) {
+function controlsVisibility(player, video, progress) {
   let timer;
   const stop = () => clearTimeout(timer);
   const reveal = () => {
     stop();
     player.classList.remove("video-player-controls-hidden");
+    progress.setVisible(true);
     if (!playing(video) || player.classList.contains("video-player-autoplay-muted")) return;
     timer = setTimeout(() => {
       if (!player.classList.contains(POINTER_FOCUS)
         && (player.matches(":focus-visible") || player.querySelector(":focus-visible"))) return;
       player.classList.add("video-player-controls-hidden");
+      progress.setVisible(false);
     }, HIDE_AFTER_MS);
   };
   return { reveal, stop };
@@ -320,7 +332,9 @@ export function bindVideoPlayer(video) {
   const listeners = new view.AbortController();
   const on = (element, event, handle, capture = false) =>
     element.addEventListener(event, handle, { capture, signal: listeners.signal });
-  const visibility = controlsVisibility(player, video);
+  const motion = view.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const progress = wireProgress(video, ui, motion, on);
+  const visibility = controlsVisibility(player, video, progress);
   const { toggleMute, showAutoplayMute } = wireVolume(video, player, ui, visibility, on);
   const playerPlayback = playback(video, showAutoplayMute);
   const syncPlayback = () => {
@@ -342,8 +356,6 @@ export function bindVideoPlayer(video) {
   player.tabIndex = 0;
   player.setAttribute("role", "group");
   player.setAttribute("aria-label", video.getAttribute("aria-label") || "Video player");
-  const motion = view.matchMedia?.("(prefers-reduced-motion: reduce)");
-  const progress = wireProgress(video, ui, motion, on);
   wirePointerFocus(player, visibility, on);
   for (const event of ["play", "pause", "ended"]) on(video, event, syncPlayback);
   for (const event of ["pointermove", "pointerdown", "focusin", "focusout"]) on(player, event, visibility.reveal);

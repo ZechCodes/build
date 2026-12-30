@@ -242,7 +242,7 @@ it("finishes a multi-day HTTPS catch-up within the device snapshot lease", async
     expect(await startEngine(session.rawCall)).toBe(true);
     fixture.advanceThreeDays();
     const [recovered] = await engine.foreground();
-    expect({ recovered, ...fixture.counts }).toEqual({ recovered: true, pages: 9, returned: 3501, expiries: 0, overBudget: 1 });
+    expect({ recovered, ...fixture.counts }).toEqual({ recovered: true, pages: 8, returned: 3501, expiries: 0, overBudget: 1 });
     const last = await cache.readCached({ ...address("sync-device-record"), sub: JSON.stringify(["identity", "agent-3499"]) });
     expect(last?.value?.row.name).toBe("Agent 3499");
   } finally { session.close(); }
@@ -253,7 +253,7 @@ it("settles the connection ring on HTTPS reconnect and starts a new snapshot on 
   const { greetLiveBridge } = await import("../src/connection.js");
   const sync = await import("../src/core/cacheSync.js");
   vi.stubGlobal("navigator", { locks: { request: (_name, acquire) => Promise.resolve().then(acquire) } });
-  // The tab pauses again after a 500-row continuation. Its next request
+  // The tab pauses again after the first 500-row page. Its next request
   // crosses the original lease, and the already-cleared cursor must allow
   // an immediate fresh lease before the connection pass releases the ring.
   let paused = false;
@@ -275,14 +275,14 @@ it("settles the connection ring on HTTPS reconnect and starts a new snapshot on 
     transitions.splice(1);
     await connect();
     await settled();
-    expect(fixture.counts).toMatchObject({ pages: 7, returned: 1251, overBudget: 1, expiries: 1 });
+    expect(fixture.counts).toMatchObject({ pages: 5, returned: 1151, overBudget: 1, expiries: 1 });
     // A new lock/engine owner starts without the old in-memory continuity
     // proof. Keep IndexedDB populated as it would be after a page reload.
     sync.stopCacheSync();
     transitions.splice(1);
     sync.startCacheSync();
     await settled();
-    expect(fixture.counts).toMatchObject({ pages: 10, returned: 1901, overBudget: 1, expiries: 1 });
+    expect(fixture.counts).toMatchObject({ pages: 7, returned: 1801, overBudget: 1, expiries: 1 });
     const held = await cache.readCached({ ...address("sync-cursor"), sub: JSON.stringify(scope) });
     expect(held?.value?.appliedHead).toBe("3601");
   } finally {

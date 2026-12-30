@@ -6,6 +6,7 @@
 // unread, and the outcome says so; its machine is then asked, so the next
 // click can mark it. That ask never opens the conversation.
 
+import { warmInboxThread } from "./cacheSync.js";
 import { verbCall, deviceCall } from "./inboxDevices.js";
 import { createInboxReadBounds, isBulkReadTarget } from "./inboxReadBounds.js";
 import { markSeen } from "./inboxSeen.js";
@@ -23,6 +24,7 @@ const threadAddress = (row) => ({ deviceId: row.deviceId, entityId: row.entityId
 /** The cache the rest of the app already keeps, and the reads that warm it.
  *  A task's detail is read on demand unless the caller brings its own read. */
 export const cachedReadSources = ({ refreshTask = createInboxTaskDetailDemand().refresh } = {}) => ({
+  warmChat: warmInboxThread,
   loadChat: async (row) => (await readCached(threadAddress(row)))?.value,
   loadTask: (row) => readTaskRecord(row.deviceId, row.projectId, row.taskId),
   refreshChat: (row) => syncThreadWindow({ deviceId: row.deviceId, call: verbCall(row), entityId: row.entityId,

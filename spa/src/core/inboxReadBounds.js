@@ -70,11 +70,11 @@ const signatureOf = (row) => JSON.stringify(isTask(row)
  * machine to bring that cache up to date. All four are asynchronous and may
  * fail; a failure only leaves the row unproven.
  */
-export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refreshTask }) {
+export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refreshTask, warmChat = refreshChat }) {
   const held = new Map(); // row key -> { signature, bound }
   const sources = {
-    chat: { bound: async (row) => chatBound(row, await loadChat(row)), refresh: refreshChat, warmsOnPaint: true },
-    task: { bound: async (row) => taskBound(row, await loadTask(row)), refresh: refreshTask, warmsOnPaint: false },
+    chat: { bound: async (row) => chatBound(row, await loadChat(row)), refresh: refreshChat, warm: warmChat },
+    task: { bound: async (row) => taskBound(row, await loadTask(row)), refresh: refreshTask },
   };
   const sourceOf = (row) => isTask(row) ? sources.task : sources.chat;
   const quietly = (work) => Promise.resolve().then(work).catch(() => null);
@@ -86,8 +86,8 @@ export function createInboxReadBounds({ loadChat, loadTask, refreshChat, refresh
     const ask = () => quietly(() => source.refresh(row));
     if (demanded) await ask();
     let bound = await read();
-    if (!bound && !demanded && source.warmsOnPaint) {
-      await ask();
+    if (!bound && !demanded && source.warm) {
+      await quietly(() => source.warm(row, () => held.get(row.key) === entry));
       bound = await read();
     }
     if (held.get(row.key) === entry) entry.bound = bound;

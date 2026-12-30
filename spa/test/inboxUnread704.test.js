@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
-vi.mock("../src/core/cacheSync.js", () => ({ syncDevice: vi.fn(), routeChanged() {} }));
+vi.mock("../src/core/cacheSync.js", () => ({ syncDevice: vi.fn(), routeChanged() {}, warmInboxThread: vi.fn() }));
 let cache, feed, last, unsubscribe;
 let cleanups;
 const deviceId = "unread-704";

@@ -10424,14 +10424,21 @@ Words written beside a staged secret are never sent without it.
   `s-active` (the routed workspace, realtime).
   The two all-scope watches can start together after mounted-thread
   admission and stale watch removal. HTTP waits for both replies before
-  releasing reads. If an unremoved watch could occupy a needed slot,
+  releasing the runtime lists. If an unremoved watch could occupy a needed slot,
   admission stays serial. A late acknowledgement still covers only its
   own watch and triggers the corresponding catch-up.
-  On a visibility or focus pass, the mounted chat with its own live watch
-  can fetch its forward page alongside the runtime board after scoped
-  recovery. The foreground phase shares that result only within the same
-  visit, session opening and conversation. A failure falls back to the
-  ordinary roster-based read.
+  On open, return and reconnect with all three scope families, Inbox,
+  alerts, the mounted chat and the open task or dashboard read independently
+  as soon as the greeting permits. They publish through their own cache
+  checks. The chat follows visit changes even while lists are pending.
+  An Inbox acknowledgement after an early read triggers a trailing scoped
+  recovery. A chat acknowledgement starts a new page coverage interval.
+  The planner reuses a successful forward page only within its visit,
+  session opening and conversation. Failed pages retain the roster fallback.
+  `visibleReadPriority.js` tracks pending reads per adapter. Runtime lists
+  wait behind visible recovery on that device. Background jobs check again
+  at admission when a new pane opens. A different device or replacement
+  greeting has independent admission.
   Unpushed metadata reads send `if_diff_key` only when the held record has the
   complete diff shape; the lighter pushed summary requires a full shape read.
   Commit patches exceeding the warming cap leave only a `patch-over-cap`
@@ -10459,8 +10466,8 @@ Words written beside a staged secret are never sent without it.
   transaction. Browsers without Web Locks retain legacy task reads.
   The engine stages snapshot pages before publication, then drains changes
   from the snapshot's opaque cursor through each fixed-head continuation.
-  Device snapshots start with the bridge's default page and request up to 500
-  rows per continuation under the same byte ceiling and five-minute lease.
+  Device and project task snapshots request up to 500 rows from page one,
+  under the same server byte limits and snapshot leases.
   An expired lease can retry even before any cursor has been committed.
   `scopedSnapshotStage.js` holds those unpublished pages. A timeout, lost
   carrier or transient refusal keeps them, and the next attempt asks for the
@@ -11831,6 +11838,8 @@ choice intact. Other tabs pick it up when they next load the Inbox.
 
 **Mark all read** (`inboxMarkAllRead.js`) takes a snapshot of matching unread
 rows and their cached thread sequences or task timeline cursors at each click.
+The sync owner warms missing chat bounds after the visible pass, through
+the two shared background slots. An explicit retry can still ask directly.
 Hidden rows and messages beyond those cursors stay unread. When a task lacks
 a current detail, the click leaves it unread. `inboxTaskDetailDemand.js`
 wakes the open task's sync or requests `tasks.get` without mounting a view.

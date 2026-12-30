@@ -15,13 +15,12 @@ const reconciling = (error) => (error?.code || error?.error_code) === "unavailab
   && error?.retryable === true && error?.message === "sync_reconciling";
 const MAX_RESTARTS = 3;
 const identity = (scope) => JSON.stringify(scope);
-// The bridge leases one device watermark for five minutes and enforces a
-// byte limit on every page. After the first page, use its full row allowance
-// to spend fewer round trips on the same staged snapshot.
-const snapshotParams = (scope, page) => {
-  if (!page) return {};
-  return scope.kind === "device" ? { page, limit: 500 } : { page };
-};
+// Both collections must land as a whole. Spend the full row allowance
+// from page one, still under the same byte ceiling and snapshot lease.
+const snapshotParams = (scope, page) => ({
+  ...(page ? { page } : {}),
+  ...(["device", "project_tasks"].includes(scope.kind) ? { limit: 500 } : {}),
+});
 const cursorParams = (held) => held?.cursor ? { cursor: held.cursor } : {};
 const cursorOf = (held) => held?.cursor ?? null;
 const caughtUp = (held, answer) => Boolean(held?.cursor && !held.snapshotRequired

@@ -6,6 +6,7 @@ import { supportsDeviceSync } from "./deviceSyncSupport.js";
 import { createScopedSyncEngine } from "./scopedSyncEngine.js";
 import { deviceSyncScope, registerScopedSync, projectSyncScope, trackedSyncScopes, scopeIsTracked } from "./scopedSyncRegistry.js";
 import { broadcastScopedSyncWake, subscribeScopedSyncWakes, subscribeScopedSyncScopes } from "./scopedSyncRegistry.js";
+import { trackVisibleRead } from "./visibleReadPriority.js";
 import { subscribeCache } from "./localCache.js";
 import { refreshScopedProjectColumns } from "./scopedProjectColumns.js";
 import { refreshScopedTaskBody } from "./scopedTaskBody.js";
@@ -93,7 +94,7 @@ function reconcileEntries(held, entries) {
     if (held.entries.has(key)) continue;
     held.entries.set(key, entry);
     held.engine.track(entry.scope);
-    void Promise.all([held.engine.catchUp(entry.scope), prepareScope(held, entry)]).catch(() => {});
+    startVisibleScope(held, entry);
   }
 }
 
@@ -148,9 +149,14 @@ function refreshOpening(held, opening, previous) {
   if (opening && previous && opening !== previous) {
     held.bodies.clear();
     for (const entry of held.entries.values()) {
-      void Promise.all([held.engine.catchUp(entry.scope), prepareScope(held, entry)]).catch(() => {});
+      startVisibleScope(held, entry);
     }
   }
+}
+
+function startVisibleScope(held, entry) {
+  const read = Promise.all([held.engine.catchUp(entry.scope), prepareScope(held, entry)]);
+  trackVisibleRead(held.context.adapter, read.catch(() => {}));
 }
 
 function prepareScope(held, entry) {

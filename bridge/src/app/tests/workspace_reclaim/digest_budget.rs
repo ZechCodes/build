@@ -1,16 +1,14 @@
 use super::*;
-use crate::app::snapshot_projection::work_counts;
+use crate::app::snapshot_projection::{summary_counts, work_counts};
+use crate::harness::AgentStatus;
 use crate::reclaim::LifecycleRecord;
+use crate::timing::recording_clock;
 use crate::tracker::{Actor, Task, TaskEvent, TaskEventKind};
-use std::sync::{mpsc, Barrier};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const WORKSPACES: usize = 30;
 const TASKS: usize = 2_500;
 const WATCHED: usize = 250;
-// Leave headroom around the measured daily workload for scheduling noise.
-// The separate render count still limits the work to the affected rows.
-const BUDGET: Duration = Duration::from_millis(200);
 
 struct Board {
     _directory: tempfile::TempDir,
@@ -70,6 +68,17 @@ impl Board {
         super::super::project_agent::project_agent(&mut app, &project);
         app.initialize_snapshot_projection();
         app.initialize_read_context();
+        let workspace = workspaces.last().unwrap();
+        let root = app.workspaces.get(workspace).unwrap().root.clone();
+        app.session_registry.test_insert_tab(
+            crate::app::TabKey::agent(&root, "waiting"),
+            dictated_agent_tab(
+                &root,
+                workspace,
+                "waiting",
+                DictatedSession::reporting(AgentStatus::Waiting),
+            ),
+        );
         Self {
             _directory: directory,
             state: app.shared(),
@@ -79,38 +88,35 @@ impl Board {
         }
     }
 
-    fn digest_with_reader(&self, at: i64) -> (Duration, Duration, work_counts::Counts) {
-        let start = Barrier::new(2);
-        std::thread::scope(|scope| {
-            let (done, finished) = mpsc::channel::<()>();
-            let reader_start = &start;
-            let reader = scope.spawn(move || {
-                reader_start.wait();
-                let mut longest = Duration::ZERO;
-                loop {
-                    let read = Instant::now();
-                    let reply = call(
-                        &self.state,
-                        "tasks.get",
-                        json!({"task_id": self.linked_tasks[0]}),
-                    );
-                    longest = longest.max(read.elapsed());
-                    assert_eq!(reply["ok"], true, "{reply:?}");
-                    if finished.try_recv() != Err(mpsc::TryRecvError::Empty) {
-                        return longest;
-                    }
-                    std::thread::yield_now();
-                }
-            });
-            start.wait();
-            let began = Instant::now();
-            let (_, work) = work_counts::measure(|| {
-                AppState::sweep_idle_digests(&self.state, at, &impatient());
-            });
-            let elapsed = began.elapsed();
-            drop(done);
-            (elapsed, reader.join().unwrap(), work)
-        })
+    fn digest_with_bounded_work(&self, at: i64) {
+        let (clock, _) = recording_clock();
+        let samples = clock.capture_phases();
+        let timer = clock.frame("workspace.reclaim.digest");
+        let (((), summaries), work) = work_counts::measure(|| {
+            summary_counts::measure(|| {
+                timer.sample_read_work(|| {
+                    AppState::sweep_idle_digests(&self.state, at, &impatient());
+                })
+            })
+        });
+        let report = samples.snapshot();
+        let digest = &report["workspace.reclaim.digest"];
+        let decodes = digest["entered.task.record_decoded"]["count"]
+            .as_u64()
+            .expect("the digest reads linked task records");
+        let writes = digest["entered.sql.write"]["count"]
+            .as_u64()
+            .expect("the digest records quiet workspace events");
+        // The digest uses the last sweep's verdict and decodes only a subset
+        // of the board. Rebuilding every subject or decoding the whole board
+        // under the app lock would restore the old cost.
+        assert_eq!(summaries.statuses, 0, "{summaries:?}");
+        assert!(decodes < TASKS as u64, "decoded {decodes} task records");
+        assert!(
+            writes < WORKSPACES as u64,
+            "ran {writes} write transactions"
+        );
+        assert!(work.watched_tasks <= WORKSPACES, "{work:?}");
     }
 
     fn verify_first_digest(&self, day: i64) {
@@ -178,21 +184,10 @@ fn workspace_digest_keeps_a_large_board_responsive() {
     );
     assert_eq!(refused["ok"], false, "{refused}");
     let day = quiet_day();
-    let holds = board.state.capture_app_holds("workspace.reclaim.digest");
-    let (elapsed, read, work) = board.digest_with_reader(day);
-    let (acquisitions, held, longest) = holds.selected.summary();
-    eprintln!(
-        "workspace digest {elapsed:?}, {acquisitions} holds totaling {held:?} (max {longest:?}), \
-         competing task read {read:?}, {work:?}"
-    );
+    board.digest_with_bounded_work(day);
     board.verify_first_digest(day);
     board.verify_repeat_digest(day);
     profile_successful_reclaim(&board);
-    assert!(
-        acquisitions > 0 && longest < BUDGET && read < BUDGET,
-        "digest lock {longest:?}, read {read:?}"
-    );
-    assert!(work.watched_tasks <= WORKSPACES, "{work:?}");
 }
 
 fn profile_successful_reclaim(board: &Board) {

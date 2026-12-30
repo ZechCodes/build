@@ -64,7 +64,7 @@ use build_bridge::carrier::FrameIntake;
 use build_bridge::config::{self, BridgeConfig};
 use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::execution::ExecutionService;
-use build_bridge::harness::HarnessContext;
+use build_bridge::harness::{run_pi_rpc_command, HarnessContext};
 use build_bridge::http::hosted::{self, LocalTransport};
 use build_bridge::http::settings::{HttpSettings, OriginMode};
 use build_bridge::liveness::DedicatedRuntime;
@@ -90,25 +90,11 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        #[cfg(target_os = "linux")]
-        Some(build_bridge::harness::pi_rpc::supervisor::COMMAND) => {
-            if build_bridge::harness::pi_rpc::supervisor::run().is_err() {
-                std::process::exit(1);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        Some(build_bridge::harness::pi_rpc::PROXY_COMMAND) => {
-            if build_bridge::harness::pi_rpc::run_mcp_proxy().is_err() {
-                std::process::exit(1);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        Some(build_bridge::harness::pi_rpc::SERVER_COMMAND) => {
-            if build_bridge::harness::pi_rpc::run_mcp_server().is_err() {
-                std::process::exit(1);
-            }
-        }
-        Some(command) if command != "serve" => run_main_runtime(dispatch(command)),
+        Some(command) if command != "serve" => match run_pi_rpc_command(command) {
+            Some(Ok(())) => (),
+            Some(Err(_)) => std::process::exit(1),
+            None => run_main_runtime(dispatch(command)),
+        },
         _ => {
             let config = bridge_config();
             // Take ownership before recovery can relaunch a helper that

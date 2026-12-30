@@ -65,6 +65,14 @@ pub(crate) mod pi;
 pub mod pi_compaction;
 #[cfg(target_os = "linux")]
 pub mod pi_rpc;
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use pi_rpc::run_internal_command as run_pi_rpc_command;
+#[cfg(not(target_os = "linux"))]
+#[doc(hidden)]
+pub fn run_pi_rpc_command(_: &str) -> Option<std::io::Result<()>> {
+    None
+}
 pub(crate) mod pi_rpc_harness;
 pub mod pi_telemetry;
 #[cfg(test)]

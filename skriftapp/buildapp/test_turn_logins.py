@@ -255,3 +255,76 @@ def test_never_releases_untrackable_credential(account, provider, monkeypatch, n
     response = mint(account)
     assert response.json() == {"iceServers": ice_servers.STUN_ONLY}
     assert PASSWORD not in response.text
+
+
+def install_cookie(client, values):
+    client.cookies.clear()
+    backend = client.session_backend
+    for cookie in backend._create_session_cookies(backend.dump_data(values)):
+        client.cookies.set(cookie.key, cookie.value, domain="testserver.local", path="/")
+
+
+def test_unbound_cookie_falls_back_without_sending_to_provider(account, provider):
+    from skrift.auth.session_keys import SESSION_USER_ID
+
+    install_cookie(account.client, {SESSION_USER_ID: str(account.user)})
+    assert mint(account).json() == {"iceServers": ice_servers.STUN_ONLY}
+    assert not rows(account)
+
+
+def test_legacy_cookie_uses_separate_logout_binding(account, provider):
+    from buildapp.desktop_auth import BRIDGE_ACCOUNT_KEY, BRIDGE_BINDING_KEY
+
+    client = account.client
+    session = client.get_session_data()
+    del session[BRIDGE_BINDING_KEY], session[BRIDGE_ACCOUNT_KEY]
+    install_cookie(client, session)
+    old = cookie_snapshot(client)
+    assert mint(account).json() == {"iceServers": servers(USERNAME)}
+    assert BRIDGE_BINDING_KEY not in client.get_session_data()
+    client.post("/auth/logout", data={"_csrf": csrf(client.get("/auth/logout"))}, follow_redirects=False)
+    sweep(account)
+    assert provider == [USERNAME]
+    restore(client, old)
+    assert mint(account).json() == {"iceServers": ice_servers.STUN_ONLY}
+
+
+def test_ambiguous_legacy_mints_revoked_with_either_device(account, provider):
+    async def pair(db):
+        db.add(Device(name="other", owner_user_id=account.user, approved=True,
+                      identity_public_key_b64="public", transport_public_key_b64="public"))
+        await db.commit()
+
+    on_database(account.client, pair)
+    assert account.client.post(ICE).json() == {"iceServers": servers(USERNAME)}
+    assert rows(account)[0].device_id is None
+    assert account.client.post(f"/api/devices/{account.device}/revoke").status_code == 201
+    sweep(account)
+    assert provider == [USERNAME]
+
+
+def test_tracking_write_failure_releases_no_login(account, provider, caplog):
+    from sqlalchemy import text
+
+    async def fail(db):
+        await db.execute(text("""
+            CREATE TRIGGER fail_record BEFORE UPDATE OF username ON turn_logins
+            BEGIN SELECT RAISE(ABORT, 'cannot persist'); END
+        """))
+        await db.commit()
+
+    on_database(account.client, fail)
+    assert mint(account).json() == {"iceServers": ice_servers.STUN_ONLY}
+    assert USERNAME not in caplog.text and PASSWORD not in caplog.text
+
+
+def test_failed_provider_attempt_is_retained_when_key_changes(account, provider, monkeypatch):
+    assert mint(account).status_code == 201
+    account.disable()
+    now = utc_now()
+    with monkeypatch.context() as wrong_key:
+        wrong_key.setenv(ice_servers.CF_TURN_KEY_ID_ENV, "other-key")
+        sweep(account, now)
+    assert not provider
+    sweep(account, now)
+    assert provider == [USERNAME]

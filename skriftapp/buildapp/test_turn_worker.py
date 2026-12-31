@@ -82,7 +82,7 @@ async def test_locked_queue_cannot_stall_or_roll_back_removal(postgres_sessions)
         await blocker.execute(text("LOCK TABLE turn_logins IN ACCESS EXCLUSIVE MODE"))
         async with asyncio.timeout(2), sessions.begin() as db:
             (await db.get(Device, device)).approved = False
-            await turn_logins.queue_loss(db, user, device_id=device)
+            await turn_logins.revoke_device(db, user, device)
     async with sessions() as db:
         assert not await db.scalar(select(Device.approved))
         assert await db.scalar(select(TurnLogin.retry_at)) is None
@@ -102,3 +102,43 @@ async def test_db_diagnostics_never_include_username(db, caplog):
     assert await turn_logins._claim(sessions, utc_now(), "key") == [(row, "sensitive-turn-login")]
     assert "turn_logins" in caplog.text
     assert "sensitive-turn-login" not in caplog.text
+
+
+async def test_postgres_disable_reenable_between_sweeps_still_revokes(postgres_sessions):
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from skrift.db.models.user import User
+
+    from buildapp.migration_test_support import load_migration, migration_path
+    from buildapp.turn_models import TurnDesktopSession
+
+    migration = load_migration(migration_path("20261231_174500_5bcafd8173eb_turn_logins.py"))
+
+    def install(connection):
+        TurnLogin.__table__.drop(connection)
+        TurnDesktopSession.__table__.drop(connection)
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.upgrade()
+            migration.downgrade()
+            migration.upgrade()
+
+    sessions = postgres_sessions
+    async with sessions.begin() as db:
+        await (await db.connection()).run_sync(install)
+    user, _, row = await setup(sessions)
+    async with sessions() as db:
+        assert await turn_logins.record(db, row, [{"username": "opaque"}])
+    for active in (False, True):
+        async with sessions.begin() as db:
+            (await db.get(User, user)).is_active = active
+    assert await turn_logins._claim(sessions, utc_now(), "key") == [(row, "opaque")]
+
+
+async def test_account_cutoff_cannot_stall_or_fail_caller(postgres_sessions):
+    sessions = postgres_sessions
+    user, _, _ = await setup(sessions)
+    async with sessions.begin() as blocker:
+        await blocker.execute(text("LOCK TABLE turn_logins IN ACCESS EXCLUSIVE MODE"))
+        async with asyncio.timeout(2), sessions.begin() as db:
+            assert await turn_logins.revoke_account(db, user) is False
+            assert await db.scalar(select(1)) == 1

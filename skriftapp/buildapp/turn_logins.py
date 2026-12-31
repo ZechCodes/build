@@ -66,36 +66,47 @@ def _queue(now, *filters):
     ).values(retry_at=now).execution_options(synchronize_session=False)
 
 
-async def revoke_account(db, user_id: UUID):
-    """Queue all active and pending logins in the caller's transaction (#883)."""
-    await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
-    await db.execute(_queue(utc_now(), TurnLogin.user_id == user_id))
+async def _enqueue(db, user_id, *filters, lock_account=False):
+    """Never roll back an access change if the optional queue is unavailable."""
+    try:
+        postgres = db.get_bind().dialect.name == "postgresql"
+        if not postgres:
+            # SQLite's first SAVEPOINT otherwise commits on release, even
+            # when our caller subsequently rolls back the outer transaction.
+            connection = await db.connection()
+            raw = await connection.get_raw_connection()
+            if not raw.driver_connection.in_transaction:
+                await connection.exec_driver_sql("BEGIN")
+        async with db.begin_nested():
+            if postgres:
+                previous = await db.scalar(text("SHOW lock_timeout"))
+                await db.execute(text("SET LOCAL lock_timeout = '100ms'"))
+            if lock_account:
+                await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
+            await db.execute(_queue(utc_now(), TurnLogin.user_id == user_id, *filters))
+            if postgres:
+                await db.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
+        return True
+    except Exception:
+        logger.warning("TURN revocation deferred")
+        return False
+
+
+async def revoke_account(db, user_id: UUID) -> bool:
+    """Queue active and pending logins in the cutoff transaction. Retry if False."""
+    return await _enqueue(db, user_id, lock_account=True)
 
 
 async def revoke_device(db, user_id: UUID, device_id: UUID):
     """An old unscoped login could have been used by any device of this owner."""
-    await db.execute(_queue(
-        utc_now(), TurnLogin.user_id == user_id,
-        or_(TurnLogin.device_id == device_id, TurnLogin.device_id.is_(None)),
-    ))
+    return await _enqueue(
+        db, user_id, or_(TurnLogin.device_id == device_id, TurnLogin.device_id.is_(None)),
+    )
 
 
-async def queue_loss(db, user_id, *, device_id=None):
-    """The access change always wins. A sweep repairs a missed enqueue."""
-    try:
-        async with db.begin_nested():
-            postgres = db.get_bind().dialect.name == "postgresql"
-            if postgres:
-                previous = await db.scalar(text("SHOW lock_timeout"))
-                await db.execute(text("SET LOCAL lock_timeout = '100ms'"))
-            if device_id is not None:
-                await revoke_device(db, user_id, device_id)
-            else:
-                await db.execute(_queue(utc_now(), TurnLogin.user_id == user_id, _lost_access()))
-            if postgres:
-                await db.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
-    except Exception:
-        logger.warning("TURN revocation deferred to reconciliation")
+async def queue_loss(db, user_id):
+    """A sweep repairs missed enqueues against committed authority."""
+    return await _enqueue(db, user_id, _lost_access())
 
 
 async def _pairings(db, user_id, target):

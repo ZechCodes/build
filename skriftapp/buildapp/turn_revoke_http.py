@@ -1,5 +1,6 @@
 """One private Cloudflare TURN revocation attempt, called off the event loop."""
 
+import ssl
 from contextlib import closing
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import quote
@@ -22,7 +23,12 @@ def revoke(key_id: str, api_token: str, username: str) -> bool:
     # logging, automatic redirects or retries. The durable worker owns retries.
     try:
         path = f"/v1/turn/keys/{_segment(key_id)}/credentials/{_segment(username)}/revoke"
-        with closing(HTTPSConnection("rtc.live.cloudflare.com", timeout=REQUEST_TIMEOUT_SECONDS)) as conn:
+        # Python >=3.13. Require CA and hostname checks explicitly. The wire
+        # test verifies both on the connection before sending the token.
+        # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected
+        with closing(HTTPSConnection(
+            "rtc.live.cloudflare.com", timeout=REQUEST_TIMEOUT_SECONDS, context=ssl.create_default_context(),
+        )) as conn:
             conn.set_debuglevel(0)
             conn.request("POST", path, headers={"Authorization": f"Bearer {api_token}"})
             with conn.getresponse() as response:

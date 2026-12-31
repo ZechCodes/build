@@ -1,6 +1,7 @@
 """Check the actual wire request without opening a network connection."""
 
 import logging
+import ssl
 from http.client import HTTPSConnection
 from io import BytesIO
 from unittest.mock import Mock
@@ -19,6 +20,8 @@ def provider(monkeypatch, caplog):
     def connect(connection):
         assert connection.host == "rtc.live.cloudflare.com"
         assert connection.port == 443
+        assert connection._context.check_hostname
+        assert connection._context.verify_mode == ssl.CERT_REQUIRED
         assert 0 < connection.timeout <= 10
         connection.sock = socket
 

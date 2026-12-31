@@ -37,7 +37,63 @@ def upgrade():
         sa.Column("expires_at", DateTimeUTC(timezone=True), nullable=False, index=True),
     )
 
+    if op.get_bind().dialect.name == "postgresql":
+        _track_membership()
+
+
+# These writes can come from outside Build. Check the final state at commit,
+# including role sync which removes and recreates permissions in one transaction.
+_MEMBERSHIP_TABLES = {
+    "users": "is_active",
+    "user_roles": "role_id, user_id",
+    "role_permissions": "role_id, permission",
+    "invites": "redeemed_by, revoked_at",
+}
+
+
+def _track_membership():
+    op.execute("""
+        CREATE FUNCTION build_turn_membership_loss() RETURNS trigger
+        LANGUAGE plpgsql SET lock_timeout = '100ms' AS $$
+        DECLARE affected uuid[];
+        BEGIN
+            CASE TG_TABLE_NAME
+                WHEN 'users' THEN affected := ARRAY[OLD.id];
+                WHEN 'user_roles' THEN affected := ARRAY[OLD.user_id];
+                WHEN 'invites' THEN affected := ARRAY[OLD.redeemed_by];
+                WHEN 'role_permissions' THEN
+                    IF OLD.permission <> 'administrator' THEN RETURN NULL; END IF;
+                    affected := ARRAY(SELECT user_id FROM user_roles WHERE role_id = OLD.role_id);
+            END CASE;
+            UPDATE turn_logins t SET retry_at = CURRENT_TIMESTAMP
+            WHERE t.user_id = ANY(affected) AND t.retry_at IS NULL AND t.revoked_at IS NULL
+              AND t.expires_at > CURRENT_TIMESTAMP
+              AND NOT EXISTS (
+                SELECT 1 FROM users u WHERE u.id = t.user_id AND u.is_active AND (
+                    EXISTS (SELECT 1 FROM invites WHERE redeemed_by = u.id AND revoked_at IS NULL)
+                    OR EXISTS (SELECT 1 FROM user_roles r JOIN role_permissions p USING (role_id)
+                               WHERE r.user_id = u.id AND p.permission = 'administrator')
+                )
+              );
+            RETURN NULL;
+        EXCEPTION WHEN OTHERS THEN
+            -- Never veto withdrawal. The issuer also reconciles committed state.
+            RETURN NULL;
+        END;
+        $$
+    """)
+    for table, columns in _MEMBERSHIP_TABLES.items():
+        op.execute(f"""
+            CREATE CONSTRAINT TRIGGER turn_membership_loss AFTER DELETE OR UPDATE OF {columns}
+            ON {table} DEFERRABLE INITIALLY DEFERRED
+            FOR EACH ROW EXECUTE FUNCTION build_turn_membership_loss()
+        """)
+
 
 def downgrade():
+    if op.get_bind().dialect.name == "postgresql":
+        for table in _MEMBERSHIP_TABLES:
+            op.execute(f"DROP TRIGGER turn_membership_loss ON {table}")
+        op.execute("DROP FUNCTION build_turn_membership_loss()")
     op.drop_table("turn_desktop_sessions")
     op.drop_table("turn_logins")

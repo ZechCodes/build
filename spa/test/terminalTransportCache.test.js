@@ -27,6 +27,8 @@ async function coldPane(terminalMode) {
     accountId, connections: [{ ...device, terminalMode }],
   });
   vi.resetModules();
+  const { App } = await import("../src/appState.js");
+  App.devices = [{ id: device.deviceId }];
   const { restoreHttpConnections } = await import("../src/core/httpConnections.js");
   const { attachConnectionOverlay, attachTransportLabel } = await import("../src/core/surfaceTabs.js");
   await restoreHttpConnections();
@@ -46,17 +48,17 @@ afterEach(() => {
   document.head.replaceChildren();
 });
 
-it("paints cached HTTP fallback on a fresh module before the first Opening", async () => {
+it("does not advertise stale WebRTC fallback for a saved HTTPS address", async () => {
   const pane = await coldPane("webrtc");
-  expect(pane.label()).toBe("Terminal over WebRTC");
+  expect(pane.label()).toBe("HTTPS terminal support has not been checked yet.");
   status.listener("connected");
-  expect(pane.label()).toBe("Terminal over WebRTC");
+  expect(pane.label()).toBe("HTTPS terminal support has not been checked yet.");
   pane.dispose();
 });
 
 it("suppresses the legacy reconnect chip on a cold WSS device", async () => {
   const pane = await coldPane("wss");
-  expect(pane.label()).toBeUndefined();
+  expect(pane.label()).toBe("HTTPS terminal support has not been checked yet.");
   expect(pane.hideChip()).toBe(true);
   status.listener("connected");
   expect(pane.hideChip()).toBe(true);
@@ -65,7 +67,7 @@ it("suppresses the legacy reconnect chip on a cold WSS device", async () => {
 
 it("uses the saved HTTPS preference when the terminal mode has never been cached", async () => {
   const pane = await coldPane(undefined);
-  expect(pane.label()).toBe("Terminal over WebRTC");
+  expect(pane.label()).toBe("HTTPS terminal support has not been checked yet.");
   pane.dispose();
 });
 
@@ -82,6 +84,8 @@ it.each([
     source: "hosted", rtc_allowed: false, origin: "https://127.0.0.1:8443", reason: null, assignment_revision: 11,
   } }];
   await restoreHttpConnections();
+  const { connectionOptionsFor, selectConnectionOption } = await import("../src/core/httpConnections.js");
+  await selectConnectionOption(device.deviceId, connectionOptionsFor(device.deviceId).options.find((row) => row.id === "hosted"));
   if (mode) await rememberHttpTerminalMode(device.deviceId, mode, () => true);
   resetHttpConnections();
   await restoreHttpConnections();

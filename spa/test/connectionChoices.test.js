@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+// @vitest-environment-options {"url":"https://app.example/app/"}
+import "fake-indexeddb/auto";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { App } from "../src/appState.js";
+import {
+  connectionOptionsFor, deviceTransportFor, forgetHttpConnection, httpEndpointFor,
+  resetHttpConnections, restoreHttpConnections, selectConnectionOption, selectHttpConnection,
+} from "../src/core/httpConnections.js";
+import { DEVICES_ADDRESS, mergeCachedTogether, wipeCache } from "../src/core/localCache.js";
+import { wipeUiRecords, writeUiRecord } from "../src/core/localUiStore.js";
+import { uiAddress } from "../src/core/localUiState.js";
+
+const id = "studio";
+const origin = "https://bridge.example";
+const device = { id, approved: true, transport_public_key_b64: "key", fingerprint: "pin" };
+const hosted = { ...device, transport: { origin, source: "hosted", rtc_allowed: false, assignment_revision: 1 } };
+const personal = { ...device, transport: { origin, source: "personal", rtc_allowed: true } };
+let accountId;
+function signIn() {
+  accountId = crypto.randomUUID();
+  document.head.innerHTML = `<meta name="build-account-id" content="${accountId}">`;
+  App.deviceTransportPolicy = { accountId, policyAware: true };
+  App.accountEpoch++;
+}
+const read = () => connectionOptionsFor(id);
+const offer = (key) => read().options.find((item) => item.id === key);
+const reload = async () => { resetHttpConnections(); await restoreHttpConnections(); };
+
+beforeEach(() => { signIn(); App.devices = []; });
+afterEach(async () => {
+  resetHttpConnections();
+  await wipeCache();
+  App.devices = [];
+  App.deviceTransportPolicy = null;
+  document.head.replaceChildren();
+  vi.unstubAllGlobals();
+});
+
+it("carries the last hosted route through the update without treating the notice as consent", async () => {
+  await mergeCachedTogether([DEVICES_ADDRESS, { ...DEVICES_ADDRESS, kind: "device-transport-policy" }],
+    () => [[hosted], { ...App.deviceTransportPolicy, tunnelAccess: true, promotionRevision: 5 }]);
+  await writeUiRecord(uiAddress({ entityId: accountId, view: "account", kind: "hosted-https-notice", sub: "5" }), true);
+  await restoreHttpConnections();
+  App.devices = [hosted];
+  expect(read()).toMatchObject({ selectedId: "hosted", needsConsent: true, selection: { kind: "http", origin } });
+  await reload();
+  expect(read().needsConsent).toBe(true);
+  await selectConnectionOption(id, offer("hosted"));
+  await reload();
+  expect(read()).toMatchObject({ selectedId: "hosted", needsConsent: false });
+  App.devices = [{ ...hosted, transport: { ...hosted.transport, assignment_revision: 2 } }];
+  expect(read()).toMatchObject({ selectedId: "hosted", selection: { kind: "blocked" } });
+});
+
+it("never migrates a new assignment into Automatic, including after reload and sign-out", async () => {
+  await restoreHttpConnections();
+  App.devices = [personal];
+  expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "webrtc" } });
+  App.devices = [hosted];
+  await reload();
+  expect(deviceTransportFor(id).kind).toBe("blocked");
+  await selectConnectionOption(id, offer("hosted"));
+  await selectConnectionOption(id, { id: "automatic" });
+  resetHttpConnections();
+  await wipeUiRecords();
+  await restoreHttpConnections();
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "blocked" } });
+  await expect(httpEndpointFor(id, () => true)).rejects.toMatchObject({ code: "scope_ended" });
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("persists explicit WebRTC, rejects stale picks and isolates the pairing and account", async () => {
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("webrtc"));
+  const previous = offer("personal");
+  App.devices = [hosted];
+  await reload();
+  expect(read()).toMatchObject({ selectedId: "webrtc", selection: { kind: "blocked" } });
+  await expect(selectConnectionOption(id, previous)).rejects.toMatchObject({ code: "binding_mismatch" });
+  await selectConnectionOption(id, offer("hosted"));
+  App.devices = [{ ...hosted, transport_public_key_b64: "different" }];
+  expect(deviceTransportFor(id).kind).toBe("blocked");
+  App.devices = [hosted];
+  await forgetHttpConnection(id);
+  expect(deviceTransportFor(id).kind).toBe("blocked");
+  signIn();
+  App.devices = [];
+  await restoreHttpConnections();
+  App.devices = [hosted];
+  expect(read().selectedId).toBe("automatic");
+});
+
+it("binds Add by URL to the current personal registration and refuses unlisted or mismatched devices", async () => {
+  App.devices = [personal];
+  await restoreHttpConnections();
+  const identity = { deviceId: id, origin, fingerprint: "pin", familyId: "family", endpointEpoch: "epoch" };
+  await expect(selectHttpConnection({ ...identity, origin: "https://elsewhere.example" })).rejects.toThrow();
+  await expect(selectHttpConnection({ ...identity, fingerprint: "different" })).rejects.toThrow();
+  await selectHttpConnection(identity);
+  await reload();
+  expect(read()).toMatchObject({ selectedId: "personal", needsConsent: false, selection: { kind: "http", wssOnly: true } });
+  App.devices = [{ ...personal, approved: false }];
+  expect(deviceTransportFor(id).kind).toBe("blocked");
+  App.devices = [];
+  expect(deviceTransportFor(id).kind).toBe("blocked");
+});
+
+it("notifies runtime owners only when a different tab changes the saved choice", async () => {
+  const { onConnectionChoicesChanged } = await import("../src/core/httpConnections.js");
+  const { readUiRecord } = await import("../src/core/localUiStore.js");
+  App.devices = [personal];
+  await restoreHttpConnections();
+  const changed = vi.fn();
+  const stop = onConnectionChoicesChanged(changed);
+  try {
+    await selectConnectionOption(id, offer("personal"));
+    expect(changed).not.toHaveBeenCalled();
+    const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+    const [row] = (await readUiRecord(address)).value;
+    await writeUiRecord(address, [{ ...row, writer: "another-tab", choice: { id: "automatic" } }]);
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledExactlyOnceWith(id));
+    expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "webrtc" } });
+  } finally { stop(); }
+});
+
+it("can reselect a saved address after leaving HTTPS on a legacy issuer", async () => {
+  App.deviceTransportPolicy.policyAware = false;
+  App.devices = [device];
+  await restoreHttpConnections();
+  await selectHttpConnection({ deviceId: id, origin, fingerprint: "pin" });
+  await selectConnectionOption(id, { id: "automatic" });
+  await selectConnectionOption(id, offer("manual"));
+  const { httpPreferenceFor } = await import("../src/core/httpConnections.js");
+  expect(httpPreferenceFor(id)).toMatchObject({ origin, selected: "http" });
+  await reload();
+  expect(read()).toMatchObject({ selectedId: "manual", needsConsent: false });
+  await selectConnectionOption(id, { id: "automatic" }, { removeAddress: true });
+  expect(read()).toMatchObject({ selectedId: "automatic", selection: { kind: "webrtc" } });
+  expect(offer("manual")).toBeUndefined();
+});
+
+it("will not retry an old selection after a switch, even through native discovery", async () => {
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  const stale = deviceTransportFor(id);
+  await selectConnectionOption(id, { id: "automatic" });
+  const discoverSaved = vi.fn();
+  window.buildBridgeHttp = { discoverSaved };
+  try {
+    await expect(httpEndpointFor(id, () => true, stale)).rejects.toMatchObject({ code: "scope_ended" });
+    expect(discoverSaved).not.toHaveBeenCalled();
+  } finally { delete window.buildBridgeHttp; }
+});
+
+it("forgets a pin on a complete newer device list even without a session", async () => {
+  const { refreshDevices } = await import("../src/devices.js");
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("personal"));
+  const listing = (devices) => new Response(JSON.stringify({ devices, transport_policy: { tunnel_access: false } }));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(listing([])).mockResolvedValueOnce(listing([personal])));
+  await refreshDevices();
+  await refreshDevices();
+  expect(read().selectedId).toBe("automatic");
+});
+
+it("refuses a disclosure opened for the same device under a different account", async () => {
+  App.devices = [personal];
+  await restoreHttpConnections();
+  const stale = offer("personal");
+  signIn();
+  await restoreHttpConnections();
+  await expect(selectConnectionOption(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selectedId).toBe("automatic");
+});
+
+it("requires another Add by URL disclosure when the same address has been reassigned", async () => {
+  const { captureHttpDisclosure } = await import("../src/core/httpConnections.js");
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  const identity = { deviceId: id, origin, fingerprint: "pin" };
+  expect(captureHttpDisclosure(identity)).toContain("Cloudflare");
+  App.devices = [{ ...hosted, transport: { ...hosted.transport, assignment_revision: 2 } }];
+  await expect(selectHttpConnection(identity)).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selection.kind).toBe("blocked");
+});
+
+it("loads a legacy address saved in another tab before reacting to its choice", async () => {
+  const { onConnectionChoicesChanged } = await import("../src/core/httpConnections.js");
+  const { choiceForOption, connectionOptions } = await import("../src/core/deviceTransportSelection.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  App.deviceTransportPolicy.policyAware = false;
+  App.devices = [device];
+  await restoreHttpConnections();
+  const preference = { deviceId: id, origin, selected: "http", fingerprint: "pin" };
+  const next = choiceForOption(connectionOptions(device, preference, false, null).selectedOption);
+  const changed = vi.fn(() => deviceTransportFor(id).kind);
+  const stop = onConnectionChoicesChanged(changed);
+  const address = (kind) => uiAddress({ entityId: accountId, view: "account", kind });
+  try {
+    await writeUiRecord(address("http-connections"), { accountId, connections: [preference] });
+    await writeUiRecord(address("connection-choices"), [{ deviceId: id, pairing: pairingOf(device), choice: next, writer: "other" }]);
+    await vi.waitFor(() => expect(changed).toHaveReturnedWith("http"));
+    expect(deviceTransportFor(id)).toMatchObject({ kind: "http", origin, wssOnly: true });
+  } finally { stop(); }
+});
+
+it("does not publish a changed legacy choice if saving the desktop address fails", async () => {
+  App.deviceTransportPolicy.policyAware = false;
+  App.devices = [device];
+  await restoreHttpConnections();
+  await selectHttpConnection({ deviceId: id, origin, fingerprint: "pin" });
+  await selectConnectionOption(id, { id: "automatic" });
+  window.buildBridgeHttp = { settingsWrite: async () => ({ ok: false, error: { code: "busy" } }) };
+  try {
+    await expect(selectConnectionOption(id, offer("manual"))).rejects.toMatchObject({ code: "busy" });
+    expect(read().selectedId).toBe("automatic");
+  } finally { delete window.buildBridgeHttp; }
+});
+
+it("retires the old route on a remote change even if desktop address settings are unavailable", async () => {
+  const { readUiRecord } = await import("../src/core/localUiStore.js");
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("personal"));
+  const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+  const [row] = (await readUiRecord(address)).value;
+  window.buildBridgeHttp = { settingsRead: async () => ({ ok: false, error: { code: "busy" } }) };
+  try {
+    await writeUiRecord(address, [{ ...row, writer: "another-tab", choice: { id: "automatic" } }]);
+    await vi.waitFor(() => expect(read().selectedId).toBe("automatic"));
+  } finally { delete window.buildBridgeHttp; }
+});
+
+it("acknowledges only the pending disclosure without changing the connection or notifying dialers", async () => {
+  const { keepConnection, onConnectionChoicesChanged } = await import("../src/core/httpConnections.js");
+  const { readUiRecord } = await import("../src/core/localUiStore.js");
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  const original = deviceTransportFor(id);
+  const option = offer("hosted");
+  const changed = vi.fn();
+  const stop = onConnectionChoicesChanged(changed);
+  try {
+    await keepConnection(id, option);
+    expect(read().needsConsent).toBe(false);
+    expect(deviceTransportFor(id)).toEqual(original);
+    expect(changed).not.toHaveBeenCalled();
+    await reload();
+    expect(read().needsConsent).toBe(false);
+    const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+    const [row] = (await readUiRecord(address)).value;
+    await writeUiRecord(address, [{ ...row, choice: { ...row.choice, consentPending: true } }]);
+    await vi.waitFor(() => expect(read().needsConsent).toBe(true));
+    await writeUiRecord(address, [row]);
+    await vi.waitFor(() => expect(read().needsConsent).toBe(false));
+    expect(changed).not.toHaveBeenCalled();
+  } finally { stop(); }
+});
+
+it("refuses Keep after reassignment at the same address or a switch to Automatic", async () => {
+  const { keepConnection } = await import("../src/core/httpConnections.js");
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  const stale = offer("hosted");
+  App.devices = [{ ...hosted, transport: { ...hosted.transport, assignment_revision: 2 } }];
+  await expect(keepConnection(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
+  await expect(keepConnection(id, offer("hosted"))).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selection.kind).toBe("blocked");
+  App.devices = [hosted];
+  await selectConnectionOption(id, { id: "automatic" });
+  await expect(keepConnection(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selectedId).toBe("automatic");
+});

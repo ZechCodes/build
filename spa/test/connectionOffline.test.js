@@ -11,34 +11,41 @@
 // when the gate takes the app back.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
 import { createBridgeEpoch } from "../src/core/bridgeEpoch.js";
 import { createBrowserHttpEndpoint } from "../src/core/httpBrowserEndpoint.js";
 import { createBridgeDiscovery } from "../src/core/httpDiscovery.js";
-import { selectDeviceTransport } from "../src/core/deviceTransportSelection.js";
+import { choiceForOption, connectionOptions, selectDeviceTransport } from "../src/core/deviceTransportSelection.js";
 import { configureTerminalPeerLinks, terminalPeerLink, terminalWebSocketOwner } from "../src/core/terminalPeerLinks.js";
 import manifest from "../../fixtures/api/http/resource-manifest.json";
 
 const terminals = vi.hoisted(() => ({ followTerminalDevice: vi.fn(), terminalDeviceId: vi.fn(() => null) }));
 const wire = vi.hoisted(() => ({ openSession: vi.fn(), openPeerLink: vi.fn() }));
-const http = vi.hoisted(() => ({ selected: new Set(), open: vi.fn(), endpoint: vi.fn() }));
+const http = vi.hoisted(() => ({
+  selected: new Set(), resolved: new Map(), choices: new Map(), open: vi.fn(), endpoint: vi.fn(), saveOption: vi.fn(), onRemoteChoice: null,
+}));
 vi.mock("../src/core/httpConnections.js", async (importOriginal) => ({
   ...(await importOriginal()),
-  usesHttp: (id) => http.selected.has(id),
-  deviceTransportFor: (id) => {
-    const row = App.devices.find((device) => device.id === id);
-    if (row?.transport) return selectDeviceTransport(row, null, true);
-    return http.selected.has(id) ? { kind: "http", key: "manual", wssOnly: false } : { kind: "webrtc", key: "webrtc" };
-  },
+  usesHttp: (id) => resolvedTransport(id).kind === "http",
+  deviceTransportFor: (id) => resolvedTransport(id),
   httpEndpointFor: (...args) => http.endpoint(...args),
   rememberHttpTerminalMode: async () => {},
-  httpRecoveryCandidates: (devices) => devices.map((device) => http.selected.has(device.id) ? { ...device, status: "online" } : device),
+  httpRecoveryCandidates: (devices) => devices.map((device) => resolvedTransport(device.id).kind === "http" ? { ...device, status: "online" } : device),
   forgetHttpConnection: async (id) => http.selected.delete(id),
-  resetHttpConnections: () => http.selected.clear(),
+  resetHttpConnections: () => { http.selected.clear(); http.resolved.clear(); http.choices.clear(); },
   restoreHttpConnections: async () => {},
   selectHttpConnection: async ({ deviceId }) => http.selected.add(deviceId),
-  selectWebRtcConnection: async (id) => http.selected.delete(id),
+  selectConnectionOption: (...args) => http.saveOption(...args),
+  onConnectionChoicesChanged: (listener) => { http.onRemoteChoice = listener; return () => {}; },
 }));
 vi.mock("../src/core/httpDeviceConnection.js", () => ({ openHttpDeviceConnection: (...args) => http.open(...args) }));
+
+function resolvedTransport(id) {
+  if (http.resolved.has(id)) return http.resolved.get(id);
+  const row = App.devices.find((device) => device.id === id);
+  if (row?.transport) return selectDeviceTransport(row, null, true, http.choices.get(id) || { id: "automatic" });
+  return http.selected.has(id) ? { kind: "http", key: "manual", wssOnly: false } : { kind: "webrtc", key: "webrtc" };
+}
 
 let devices = [];
 let boardRows = new Map();
@@ -115,7 +122,7 @@ const { openHttpDeviceConnection } = await vi.importActual("../src/core/httpDevi
 const { allDevicesOfflineText, deviceUnreachableText, devicesBlockedText } = await import("../src/core/text.js");
 const { mountInboxList, setInboxView, unmountInboxList } = await import("../src/core/inboxView.js");
 const { initCompose, openCompose } = await import("../src/core/composeView.js");
-const { holdAppWhileNoDeviceAnswers } = await import("../src/views/gate.js");
+const { boot, holdAppWhileNoDeviceAnswers } = await import("../src/views/gate.js");
 const { mountConnectionStatus, unmountConnectionStatus } = await import("../src/connectionStatus.js");
 const { deviceWatch } = await import("../src/core/deviceReconnect.js");
 const { createReadRetry } = await import("../src/core/transientRead.js");
@@ -343,6 +350,7 @@ beforeEach(async () => {
   App.selectedDeviceId = null;
   App.route = { name: "inbox" };
   http.open.mockReset();
+  http.saveOption.mockReset();
   terminals.followTerminalDevice.mockClear();
   captures.flush.mockClear();
   account.fetchDevices = vi.fn(async () => devices);
@@ -2365,6 +2373,104 @@ describe("a machine a page stands on, which the account calls offline", () => {
 });
 
 describe("explicit HTTP selection with independent relay presence", () => {
+  const hostedOption = { id: "hosted", origin: "https://127.0.0.1:8443" };
+  const hostedRoute = { ...hostedOption, kind: "http", source: "hosted", key: "hosted-7", wssOnly: true };
+  const hostedOffer = (device) => connectionOptions(device, null, true, { id: "automatic" }).options.find((option) => option.id === "hosted");
+
+  function onlyLaptop() {
+    devices = [online("dev-a", "Laptop")];
+    App.devices = devices;
+  }
+
+  it("can open the picker when the only available route requires a choice", async () => {
+    onlyLaptop();
+    clearMemoryCacheRecords();
+    document.body.innerHTML = readFileSync("index.html", "utf8").match(/<body>([\s\S]*)<\/body>/)[1];
+    App.gated = true;
+    http.resolved.set("dev-a", { kind: "blocked", key: "blocked", reason: "choose_connection" });
+    await boot();
+    await vi.advanceTimersByTimeAsync(3_000);
+    const picker = document.querySelector('#waitlist [data-transport-device="dev-a"]');
+    expect(picker).not.toBeNull();
+    picker.click();
+    expect(document.querySelector("#wait-transport h3")).not.toBeNull();
+    App.viewDispose?.();
+    expect(http.open).not.toHaveBeenCalled();
+    expect(wire.openSession).not.toHaveBeenCalled();
+  });
+
+  it("retires the old lifetime and retries only the newly pinned option", async () => {
+    onlyLaptop();
+    const previous = (await connectDevice("dev-a")).session;
+    http.saveOption.mockImplementation(async (deviceId) => http.resolved.set(deviceId, hostedRoute));
+    http.open.mockRejectedValue(Object.assign(new Error("Address unavailable"), { code: "network" }));
+
+    await expect(chooseDeviceTransport("dev-a", { option: hostedOption })).rejects.toThrow("Address unavailable");
+    expect(http.saveOption).toHaveBeenCalledWith("dev-a", hostedOption, { removeAddress: false });
+    expect(previous.close).toHaveBeenCalledOnce();
+    await expect(mints.provided("dev-a")).rejects.toMatchObject({ code: "scope_ended" });
+    await reachNextRecoveryAttempt();
+    expect(http.open).toHaveBeenCalledTimes(2);
+    expect(http.open.mock.calls.map(([, , { selection }]) => selection)).toEqual([hostedRoute, hostedRoute]);
+    expect(wire.openSession).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an unchanged connection when an unused address is removed", async () => {
+    onlyLaptop();
+    const context = await connectDevice("dev-a");
+    const session = context.session;
+    const option = { id: "automatic" };
+
+    await expect(chooseDeviceTransport("dev-a", { option, removeAddress: true })).resolves.toBe(context);
+    expect(http.saveOption).toHaveBeenCalledWith("dev-a", option, { removeAddress: true });
+    expect(wire.openSession).toHaveBeenCalledOnce();
+    expect(context.session).toBe(session);
+    expect(session.close).not.toHaveBeenCalled();
+  });
+
+  it("cancels an old dial when another tab changes the choice before greeting", async () => {
+    onlyLaptop();
+    const events = await import("../src/core/changeEvents.js");
+    const push = vi.spyOn(events, "dispatchChangeEvent");
+    const hello = Promise.withResolvers();
+    greetings.set("dev-a", () => hello.promise);
+    const previous = connectDevice("dev-a").catch((error) => error);
+    await flush();
+    const oldSession = lastSession("dev-a");
+    const oldLink = linksFor.get("dev-a");
+    http.open.mockImplementation(async (deviceId) => adoptDeviceConnection({ ...fakeSession(deviceId), transport: "http" }).context);
+    http.resolved.set("dev-a", hostedRoute);
+    http.onRemoteChoice("dev-a");
+    hello.resolve({});
+
+    await flush();
+    expect(http.open).toHaveBeenCalledOnce();
+    expect(await previous).toMatchObject({ message: "connection attempt cancelled" });
+    expect(oldSession.close).toHaveBeenCalledOnce();
+    expect(oldLink.close).toHaveBeenCalledOnce();
+    expect(contextFor("dev-a").session).toMatchObject({ transport: "http" });
+    expect(oldSession.call.mock.calls.some(([method]) => method === "changes.subscribe")).toBe(false);
+    openedFor("dev-a")[0].onPush({ type: "changes", items: [] });
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each(["account", "pairing"])("does not dial an address after the %s changes during the save", async (change) => {
+    onlyLaptop();
+    const persisted = Promise.withResolvers();
+    http.saveOption.mockReturnValue(persisted.promise);
+    const pending = chooseDeviceTransport("dev-a", { option: hostedOption }).catch((error) => error);
+    await flush();
+    if (change === "account") {
+      resetApplication();
+      onlyLaptop();
+    } else App.devices = [{ ...devices[0], transport_public_key_b64: "new-pairing" }];
+    persisted.resolve();
+
+    expect(await pending).toMatchObject({ code: "scope_ended" });
+    expect(wire.openSession).not.toHaveBeenCalled();
+    expect(http.open).not.toHaveBeenCalled();
+  });
+
   it("releases the saved HTTPS slot when the account retires the device", async () => {
     http.selected.add("dev-a");
     retireDevice("dev-a");
@@ -2535,7 +2641,7 @@ describe("explicit HTTP selection with independent relay presence", () => {
     await (await import("../src/devices.js")).refreshDevices();
     const pending = connectDevice("dev-a");
     if (permitted) await pending;
-    else await expect(pending).rejects.toThrow("Waiting for this device’s HTTPS setup to finish.");
+    else await expect(pending).rejects.toMatchObject({ blockedReason: "http-setup" });
     expect(wire.openSession).toHaveBeenCalledTimes(permitted ? 1 : 0);
     expect(http.open).not.toHaveBeenCalled();
   });
@@ -2546,6 +2652,7 @@ describe("explicit HTTP selection with independent relay presence", () => {
     configureTerminalPeerLinks({ open: terminalRtc, isCurrent: (context) => contextFor(context.deviceId) === context });
     const transport = { source: "hosted", rtc_allowed: false, origin: "https://127.0.0.1:8443", reason: null, assignment_revision: 7 };
     devices = [{ ...online("dev-a", "Laptop"), transport }];
+    http.choices.set("dev-a", choiceForOption(hostedOffer(devices[0])));
     const deviceStore = await import("../src/devices.js");
     await deviceStore.refreshDevices();
     expect((await readCached(DEVICES_ADDRESS)).value[0].transport).toEqual(transport);
@@ -2574,6 +2681,7 @@ describe("explicit HTTP selection with independent relay presence", () => {
     const transport = { source: "hosted", rtc_allowed: false, origin: "https://127.0.0.1:8443", reason: null, assignment_revision: 7 };
     const deviceStore = await import("../src/devices.js");
     devices = [{ ...online("dev-a", "Laptop"), transport }];
+    http.choices.set("dev-a", choiceForOption(hostedOffer(devices[0])));
     await deviceStore.refreshDevices();
     await connectDevice("dev-a");
     const session = contextFor("dev-a").session;
@@ -2582,8 +2690,11 @@ describe("explicit HTTP selection with independent relay presence", () => {
     await deviceStore.refreshDevices();
     expect(fixture.streams[0].signal.aborted).toBe(true);
     await expect(session.rawCall("ping")).rejects.toMatchObject({ code: "scope_ended" });
+    await expect(connectDevice("dev-a")).rejects.toMatchObject({ blockedReason: "http-setup" });
+    expect(http.open).toHaveBeenCalledOnce();
     http.open.mockRejectedValueOnce(new Error("Rotated endpoint is offline"));
-    await expect(connectDevice("dev-a")).rejects.toThrow("Rotated endpoint is offline");
+    http.saveOption.mockImplementation(async (deviceId, option) => http.choices.set(deviceId, choiceForOption(option)));
+    await expect(chooseDeviceTransport("dev-a", { option: hostedOffer(devices[0]) })).rejects.toThrow("Rotated endpoint is offline");
     expect(http.open.mock.lastCall[2].selection.origin).toBe(rotated.origin);
     expect(wire.openSession).not.toHaveBeenCalled();
   });
@@ -2792,7 +2903,8 @@ describe("explicit HTTP selection with independent relay presence", () => {
     });
     await connectDevice("dev-a");
     const previous = lastSession("dev-a");
-    await chooseDeviceTransport("dev-a", { transport: "webrtc" });
+    http.saveOption.mockImplementation(async (deviceId) => http.selected.delete(deviceId));
+    await chooseDeviceTransport("dev-a", { option: { id: "webrtc" } });
     expect(previous.close).toHaveBeenCalledOnce();
     expect(http.selected.has("dev-a")).toBe(false);
     expect(openedFor("dev-a")).toHaveLength(1);

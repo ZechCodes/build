@@ -107,8 +107,8 @@ vi.mock("../src/core/deviceContexts.js", () => ({
   existingDeviceLifecycle: (deviceId) => ({ snapshot: () => ({ securityStop: lifecycleSecurityStops.has(deviceId) ? securityStop : null }) }),
 }));
 vi.mock("../src/core/platform.js", () => ({ currentPlatformKey: () => "macos-arm64" }));
-vi.mock("../src/app.js", () => ({
-  App: { devices: [], selectedDeviceId: null },
+vi.mock("../src/app.js", async () => ({
+  App: (await import("../src/appState.js")).App,
   render: (...args) => render(...args),
   // The gate's hand-back. Whether a page already standing on the route is kept
   // is app.js's to say (reconnectKeepsRouteWire.test.js); here nothing is
@@ -259,6 +259,8 @@ describe("the device connection gate", () => {
 
   it("keeps the newer boot responsible for the usable shell when a shared connection attempt fails", async () => {
     devices = [{ id: "dev-a", name: "Studio", fingerprint: "AAAA", status: "online" }];
+    const { App } = await import("../src/app.js");
+    App.devices = devices;
     let rejectConnection;
     openSession = vi.fn(
       () =>
@@ -277,7 +279,6 @@ describe("the device connection gate", () => {
     expect(openSession).toHaveBeenCalledTimes(1);
     expect(document.body.classList.contains("gated")).toBe(false);
     expect(render).toHaveBeenCalledTimes(1);
-    const { App } = await import("../src/app.js");
     expect(App._watch).toBe(null);
   });
 

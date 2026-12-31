@@ -16,6 +16,7 @@ import { fetchDevices } from "./api.js";
 import { rememberDeviceFilter } from "./core/deviceFilter.js";
 import { deviceWentAway, openDeviceSessions, retireDevice, syncDeviceRecoveryPresence, syncHome } from "./connection.js";
 import { DEVICES_ADDRESS, mergeCachedAtomically, mergeCachedTogether, readCachedMany, subscribeCache, takeCachedCount } from "./core/localCache.js";
+import { forgetRetiredChoices } from "./core/httpConnections.js";
 import { writeAccountId } from "./core/writeOperationRuntime.js";
 import { trackBridgeUpdateDevices } from "./core/bridgeUpdates.js";
 import { accountReadCadence, onPairingChanged, pairingsLandedIn } from "./core/pendingPairing.js";
@@ -106,6 +107,9 @@ async function pullAccountList() {
   });
   if (!committed || !current()) throw new Error("stale device presence read");
   await latestDeviceRead;
+  if (accountId && current() && App.deviceTransportPolicy?.order === order) {
+    await forgetRetiredChoices(App.devices, current);
+  }
   if (!current()) throw new Error("stale device presence read");
   return App.devices;
 }

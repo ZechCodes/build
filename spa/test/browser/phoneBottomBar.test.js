@@ -54,7 +54,7 @@ it("keeps the composer clear when the app boots on a cached chat link before the
     await coldRequest;
     expect(await page.locator(footer).isHidden()).toBe(true);
     cold.resolve([{ id: "flow-device", name: "Fixture computer", fingerprint: "AABBCCDD", status: "offline" }]);
-    await page.getByRole("button", { name: "Transport", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Connection", exact: true }).waitFor();
     expect(await page.locator(status).evaluate(onTop)).toBe(true);
 
     await page.goto(new URL(`${basePath}src/styles.css`, page.url()).href);

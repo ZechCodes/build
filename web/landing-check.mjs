@@ -43,13 +43,29 @@ async function open(width, mode = "motion") {
   return { page, errors, media };
 }
 
+async function checkFirstScreen() {
+  const { page, errors } = await open(1635);
+  for (const [width, height] of [
+    [1635, 1015], [1440, 900], [1280, 720], [1920, 1080], [2560, 1440], [1280, 600],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const { y } = await page.locator(".dispatch").boundingBox();
+    assert.ok(y >= height, `Next section starts at y=${y}, inside the ${width}×${height} viewport`);
+    const tools = await page.locator(".hero .tools").boundingBox();
+    assert.ok(tools.y + tools.height <= height, `Tools fit the first screen at ${width}×${height}`);
+  }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
 async function checkLayout(page, width) {
   const phone = width <= 760;
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   const frame = await page.locator(".frames").boundingBox();
-  assert.ok(Math.abs(frame.width / frame.height - (phone ? 6 / 7 : 16 / 9)) < 0.001);
+  if (phone) assert.ok(Math.abs(frame.width / frame.height - 6 / 7) < 0.001);
   if (width <= 1920) assert.ok(Math.abs(frame.x + frame.width - width) < 1);
-  assert.ok(frame.width <= 1440);
+  assert.deepEqual(await page.locator(".frames img").boundingBox(), frame, "poster fills the frame");
+  assert.deepEqual(await page.locator(".frames video").boundingBox(), frame, "film fills the same frame");
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
   for (const pane of ["dashboard", "dashboard-review", "editor", "terminal", "review", "commented", "merged"]) {
     const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
@@ -342,6 +358,7 @@ async function checkSignup() {
 
 try {
   await mkdir(output, { recursive: true });
+  await checkFirstScreen();
   await checkDispatch();
 
   for (const width of widths) {

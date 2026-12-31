@@ -80,7 +80,7 @@ export function journey(scene, signal, jump) {
     const top = find(".tasks").offsetTop + find(".tasks .screens").offsetTop;
     // The #208 row in the two native Tasks layouts.
     origin = {
-      y: top + panel.offsetHeight * (phone ? .425 : 282 / 538) - stage.clientHeight / 2,
+      y: top + panel.offsetHeight * (phone ? 267.2 / 650 : 273.2 / 538) - stage.clientHeight / 2,
       scale: panel.offsetWidth * (phone ? .887 : 795 / 841) / row.offsetWidth,
     };
   }

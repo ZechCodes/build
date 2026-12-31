@@ -91,8 +91,8 @@ function camera() {
     // Anchors from the desktop Tasks crop and the 390 × 650 phone capture.
     const height = dashboard.offsetHeight;
     const top = find(".tasks").offsetTop + find(".tasks .screens").offsetTop;
-    endY = (top + height * (phone ? .425 : 282 / 538)) / h - .5;
-    rowHeight = height * (phone ? .094 : 61 / 538) / h;
+    endY = (top + height * (phone ? 267.2 / 650 : 273.2 / 538)) / h - .5;
+    rowHeight = height * (phone ? 60 / 650 : 60 / 538) / h;
   }
 
   function pose(el, x, y, scale, yaw, pitch, roll, opacity) {

@@ -296,8 +296,8 @@
 .dashboard { position: relative; container-type: inline-size; }
 .task-list, .task-list div { position: absolute; inset: 0; }
 .task-list {
-  --first: 32.3%;
-  --height: 7.8%;
+  --first: 31.2%;
+  --height: 7.69%;
   clip-path: inset(var(--first) 2.3% 5.7% 36.2%);
   background: #f4f4f4;
 }
@@ -311,8 +311,8 @@
   position: absolute;
   display: grid;
   place-items: center;
-  top: calc(100% * 194 / 538);
-  left: calc(100% * 200 / 841);
+  top: calc(100% * 185.25 / 538);
+  left: calc(100% * 199.53 / 841);
   width: 2cqw;
   height: 2cqw;
   border-radius: 50%;
@@ -323,13 +323,13 @@
 }
 @media (max-width: 760px) {
   .task-list {
-    --first: 37.8%;
-    --height: 9.38%;
+    --first: 36.52%;
+    --height: 9.23%;
     clip-path: inset(var(--first) 5.64% 7.5%);
   }
   .task-list div:last-child { clip-path: inset(calc(var(--first) + 2 * var(--height)) 0 7.5%); }
   .task-list div { background-image: url("/landing/generated/app/dashboard-phone.webp"); }
-  .active-count:not([hidden]) { left: 48.46%; top: 29%; width: 4cqw; height: 4cqw; font-size: 3.07cqw; }
+  .active-count:not([hidden]) { left: 48.53%; top: 27.58%; width: 4cqw; height: 4cqw; font-size: 3.07cqw; }
 }
 [data-waiting]:not([data-near]) .composer { display: none; }
 [data-waiting] .performance {

@@ -68,7 +68,7 @@
   position: absolute;
   inset: 0;
   border-radius: 6px;
-  background: #f4f4f4 url("/landing/generated/app/dashboard.webp") 94% 35.04% / 162.6% auto;
+  background: #f4f4f4 url("/landing/generated/app/dashboard.webp") 94% 33.85% / 162.6% auto;
   box-shadow: inset 4px 0 #30e6ac;
 }
 [data-motion] :is(.trail-intro, .review-intro, .decision, .bench) {
@@ -240,7 +240,7 @@
     width: min(85vw, 50svh);
     aspect-ratio: 5.67;
   }
-  .route-row::after { background-image: url("/landing/generated/app/dashboard-phone.webp"); background-size: 112.75% auto; background-position: 50% 41.7%; }
+  .route-row::after { background-image: url("/landing/generated/app/dashboard-phone.webp"); background-size: 112.75% auto; background-position: 50% 40.2%; }
   [data-motion] .trail-intro small { top: 3svh; }
   [data-motion] .trail-intro h2, [data-motion] .review-intro > div, [data-motion] .decision .choice, [data-motion] .work-intro {
     width: 88vw;

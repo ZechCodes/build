@@ -72,18 +72,20 @@ it("leads to the invite waitlist and scopes connection privacy", () => {
   assert.match(html, /waitlist-boot.js/);
   assert.match(html, /WebRTC encrypts traffic end to end between your app and bridge, including through TURN/);
   assert.match(html, /For personal HTTPS, who can read traffic depends on where your TLS or private tunnel ends/);
-  assert.match(html, /Cloudflare can read your code, prompts and terminal traffic on this connection/);
+  assert.match(html, /If you use hosted HTTPS, Cloudflare can read your code, prompts and terminal traffic on that connection/);
 });
 
 it("ships the phone layouts and describes access on each platform", () => {
   for (const name of ["dashboard", "dashboard-review", "review", "commented", "merged", "editor", "terminal"]) {
     assert.ok(html.includes(`/${name}-phone.webp`), name);
   }
-  assert.ok(html.includes("Voice is off by default. It uses a voice service you set up on one of your computers."));
+  assert.ok(html.includes("Voice is off by default. The recommended setup needs an NVIDIA GPU and a voice model licensed for noncommercial use."));
   assert.doesNotMatch(html, /runs on your own hardware/i);
   assert.match(html, /Apple silicon/);
   assert.match(html, /Intel/);
-  assert.match(html, /To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it\./);
+  assert.match(html, /Filter by status, assignee or label/);
+  assert.doesNotMatch(html, /Search or filter|Every email has a one-click unsubscribe/);
+  assert.match(html, /CPU, memory and disk usage on Linux/);
 });
 
 it("ships only the current homepage and fingerprints each film and poster", () => {

@@ -57,6 +57,10 @@ impl Catalog {
         Ok(catalog)
     }
 
+    pub fn metadata(files: &Files, home: &Path) -> std::io::Result<std::fs::Metadata> {
+        files.open(&home.join(FILE))?.metadata()
+    }
+
     /// The revision the next commit makes. It only goes up, so what is named
     /// by it is never named the same again, whatever was removed since.
     pub fn next_revision(&self) -> u64 {

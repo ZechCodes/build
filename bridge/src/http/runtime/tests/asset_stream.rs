@@ -30,6 +30,10 @@ async fn asset_stream_is_advertised_on_open_and_renewal() {
     assert_eq!(status, StatusCode::OK);
     for response in [opening, renewed] {
         assert_eq!(response["transport"]["asset_stream"], json!({"version":1}));
+        assert_eq!(
+            response["transport"]["library_asset_stream"],
+            json!({"version":1})
+        );
     }
 }
 
@@ -51,6 +55,7 @@ struct AssetFixture {
     _root: tempfile::TempDir,
     repo: PathBuf,
     project: String,
+    other_project: String,
     task: String,
     other_task: String,
     task_path: Value,
@@ -234,6 +239,7 @@ impl AssetFixture {
             _root: root,
             repo,
             project,
+            other_project,
             task,
             other_task,
             task_path,
@@ -283,6 +289,10 @@ impl AssetFixture {
     }
 
     async fn park(&mut self) -> TlsSocket {
+        self.park_asset(self.file("large.bin")).await
+    }
+
+    async fn park_asset(&mut self, locator: Value) -> TlsSocket {
         while self.outputs.try_recv().is_ok() {}
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.set_recv_buffer_size(64 * 1024).unwrap();
@@ -294,7 +304,7 @@ impl AssetFixture {
         let mut socket = self.connector.connect(name, socket).await.unwrap();
         let request = format!(
             "GET /v1/assets HTTP/1.1\r\nHost: localhost:{}\r\nOrigin: {ORIGIN}\r\nAuthorization: Bearer account-bound-token\r\nX-Build-Session: {}\r\nX-Build-Asset: {}\r\nConnection: close\r\n\r\n",
-            self.port, self.session, encode(self.file("large.bin"))
+            self.port, self.session, encode(locator)
         );
         socket.write_all(request.as_bytes()).await.unwrap();
         let output = tokio::time::timeout(Duration::from_secs(3), self.outputs.recv())
@@ -338,6 +348,185 @@ fn assert_asset_policy(response: &reqwest::Response) {
     assert_eq!(headers["cloudflare-cdn-cache-control"], "no-store");
     assert_eq!(headers[X_CONTENT_TYPE_OPTIONS], "nosniff");
     assert!(!headers.contains_key(LOCATION));
+}
+
+fn library_fixture(f: &AssetFixture) -> crate::project_library::ProjectLibrary {
+    use crate::project_library::{library_root, ProjectLibrary};
+    ProjectLibrary::new(library_root(f._root.path()))
+}
+
+fn library_version(
+    library: &crate::project_library::ProjectLibrary,
+    project: &str,
+    asset_id: Option<String>,
+    file_name: &str,
+    bytes: &[u8],
+) -> String {
+    library
+        .publish_asset(
+            project,
+            crate::project_library::NewVersion {
+                asset_id,
+                name: None,
+                file_name: file_name.into(),
+                mime: "image/svg+xml".into(),
+                content: bytes.to_vec(),
+                agent_id: "fixture-agent".into(),
+                task: None,
+                note: None,
+                created_at: "2026-12-31T00:00:00Z".into(),
+            },
+        )
+        .unwrap()
+        .id
+}
+
+fn project_asset(project: &str, id: &str, version: u64) -> Value {
+    json!({"kind":"project_asset","project_id":project,"asset_id":id,"version":version})
+}
+
+#[tokio::test]
+async fn asset_stream_http_reads_only_a_projects_exact_catalogued_version() {
+    for hosted in [false, true] {
+        let f = AssetFixture::start(hosted).await;
+        let library = library_fixture(&f);
+        let asset_id = library_version(&library, &f.project, None, "drawing.svg", b"<svg/>");
+        let asset = |version| f.asset(project_asset(&f.project, &asset_id, version));
+        let original = asset(1).send().await.unwrap();
+        assert_eq!(original.status(), StatusCode::OK);
+        assert_asset_policy(&original);
+        assert_eq!(original.headers()[CONTENT_TYPE], "application/octet-stream");
+        assert_eq!(original.headers()[CONTENT_DISPOSITION], "attachment");
+        let original_etag = original.headers()[ETAG].clone();
+        assert_eq!(original.bytes().await.unwrap(), "<svg/>");
+
+        library_version(
+            &library,
+            &f.project,
+            Some(asset_id.clone()),
+            "drawing.html",
+            b"<script/>",
+        );
+        let response = asset(1)
+            .header("range", "bytes=1-3")
+            .header("if-match", &original_etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[CONTENT_RANGE], "bytes 1-3/6");
+        assert_eq!(response.bytes().await.unwrap(), "svg");
+        let stale = asset(2)
+            .header("if-match", &original_etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(stale.status(), StatusCode::PRECONDITION_FAILED);
+        let new = asset(2).send().await.unwrap();
+        assert_eq!(new.status(), StatusCode::OK);
+        assert_eq!(new.headers()[CONTENT_DISPOSITION], "attachment");
+        assert_eq!(new.bytes().await.unwrap(), "<script/>");
+
+        for locator in [
+            project_asset(&f.other_project, &asset_id, 1),
+            project_asset("missing-project", &asset_id, 1),
+            project_asset(&f.project, &asset_id, 3),
+        ] {
+            for range in [None, Some("bytes=0-1")] {
+                let mut request = f.asset(locator.clone());
+                if let Some(range) = range {
+                    request = request.header("range", range);
+                }
+                let response = request.send().await.unwrap();
+                assert_asset_policy(&response);
+                assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            }
+        }
+
+        let legacy = f
+            .authenticated(f.client.post(f.url(&format!(
+                "/v1/projects/{}/assets/{asset_id}/content-queries",
+                f.project
+            ))))
+            .json(&json!({"version":1}))
+            .send()
+            .await
+            .unwrap()
+            .json::<Value>()
+            .await
+            .unwrap();
+        assert_eq!(
+            legacy["result"]["content_b64"],
+            crate::encoding::b64encode(b"<svg/>")
+        );
+
+        let home = library.project_home(&f.project);
+        let catalog_path = home.join("library.json");
+        let mut catalog: Value =
+            serde_json::from_slice(&std::fs::read(&catalog_path).unwrap()).unwrap();
+        catalog["assets"][0]["versions"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        std::fs::write(&catalog_path, serde_json::to_vec(&catalog).unwrap()).unwrap();
+        assert!(home.join("assets").join(&asset_id).join("v1").is_file());
+        let removed = asset(1)
+            .header("range", "bytes=0-1")
+            .header("if-match", original_etag)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(removed.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            asset(1).send().await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            asset(2).send().await.unwrap().bytes().await.unwrap(),
+            "<script/>"
+        );
+        f.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn asset_stream_http_library_stalls_leave_board_reads_free_and_stop_on_revocation() {
+    let mut f = AssetFixture::start(true).await;
+    let library = library_fixture(&f);
+    let bytes = vec![42; ASSET_SIZE as usize];
+    let asset = library_version(&library, &f.project, None, "large.bin", &bytes);
+    let locator = project_asset(&f.project, &asset, 1);
+    let mut revoked = f.park_asset(locator.clone()).await;
+    let cancelled = f.park_asset(locator.clone()).await;
+    assert_eq!(
+        f.asset(locator.clone()).send().await.unwrap().status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let board = tokio::time::timeout(
+        Duration::from_secs(2),
+        f.authenticated(f.client.get(f.url("/v1/board"))).send(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(board.status(), StatusCode::OK);
+    drop(cancelled);
+
+    f.live.store(false, Ordering::SeqCst);
+    let response = read_response(&mut revoked).await;
+    assert_eq!(response.content_length, bytes.len());
+    assert!(response.received < response.content_length);
+    assert_eq!(
+        f.asset(locator)
+            .header("range", "bytes=0-1")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    f.wait_for_capacity().await;
+    f.stop().await;
 }
 
 #[tokio::test]

@@ -120,7 +120,7 @@ pub(in crate::app) struct ObservationService {
     github: crate::github::GithubCli,
     device_metrics: Arc<DeviceMetricsService>,
     project_details: Arc<ProjectDetails>,
-    project_library: Arc<ProjectLibrary>,
+    pub(super) project_library: Arc<ProjectLibrary>,
     transcription: Option<Arc<TranscriptionService>>,
     rift_install: Option<Arc<RiftInstallService>>,
     #[cfg(test)]

@@ -898,11 +898,10 @@ impl FrameIntake {
             carrier,
             verified_device,
         )?;
-        let envelope = transport::build_session_accept(
+        let envelope = transport::rtc_session_accept(
             &opened.session_key_b64,
             session_id,
             &session_route(session_id),
-            None,
         )?;
         // A carrier already gone takes its accept with it; the session it just
         // opened ends with that carrier by the teardown rule.
@@ -1817,6 +1816,9 @@ mod intake_tests {
         transport::verify_session_accept(&key, accept, "s-1")
             .expect("the accept proves the device unwrapped the key");
         assert_eq!(accept.route_to, "session:s-1");
+        let bytes = transport::decrypt_frame_bytes(&key, accept).unwrap();
+        let sealed: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(sealed["turn_renewal"], true);
     }
 
     /// Rule 7: the accept goes back over the carrier the `session_init` arrived

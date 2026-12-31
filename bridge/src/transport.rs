@@ -281,6 +281,17 @@ pub fn build_session_accept(
     secretbox_envelope(session_key_b64, session_id, route_to, &plaintext, nonce_b64)
 }
 
+/// The bridge announces support before the client chooses a login. Keep
+/// build_session_accept for old peers and the cross-language vectors.
+pub(crate) fn rtc_session_accept(
+    session_key_b64: &str,
+    session_id: &str,
+    route_to: &str,
+) -> Result<Envelope> {
+    let plaintext = canonical_json(&json!({"session_id": session_id, "turn_renewal": true}));
+    secretbox_envelope(session_key_b64, session_id, route_to, &plaintext, None)
+}
+
 /// Verify a `session_accept` (client side): decrypt and confirm the embedded
 /// `session_id` matches what we expect.
 pub fn verify_session_accept(

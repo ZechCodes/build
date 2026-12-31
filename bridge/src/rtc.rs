@@ -242,8 +242,8 @@ impl SessionPeers {
         Self::built(factory, None, DeviceAuthority::default())
     }
 
-    /// Peers whose work runs on `driver` and which end, all of them, whenever
-    /// `authority` is withdrawn.
+    /// Run peer work and sign-in checks on the liveness driver.
+    /// Device refusal ends every peer. Silence ends only legacy peers.
     pub fn with_authority(
         factory: Arc<dyn SessionPeerFactory>,
         driver: tokio::runtime::Handle,
@@ -254,7 +254,9 @@ impl SessionPeers {
         driver.spawn(async move {
             let end = || match held.upgrade() {
                 Some(peers) => {
-                    peers.close_every_peer();
+                    peers.close_matching(|opening| {
+                        peers.authority.withdrawn_for(opening.renewable_turn())
+                    });
                     Watching::On
                 }
                 None => Watching::Done,
@@ -425,20 +427,57 @@ impl SessionPeers {
         }
     }
 
-    /// Close every peer. Each on its own task, so a peer busy negotiating does
-    /// not keep the others open.
-    fn close_every_peer(&self) {
-        let registered = {
-            let mut peers = self.peers.lock().unwrap();
-            for (_, peer, _) in peers.values() {
+    /// Invalidate the matching sign-ins before asynchronous teardown. A
+    /// queued restart cannot bring a refused opening back into the map.
+    fn close_matching(&self, matches: impl Fn(&Opening) -> bool) {
+        let removed: Vec<_> = self
+            .peers
+            .lock()
+            .unwrap()
+            .extract_if(|_, (opening, peer, _)| {
+                if !matches(opening) {
+                    return false;
+                }
+                if opening.renewable_turn() {
+                    opening.invalidate();
+                }
                 peer.retire_voice();
-            }
-            std::mem::take(&mut *peers)
-        };
-        for (session_id, (_, peer, _)) in registered {
+                true
+            })
+            .collect();
+        for (session_id, (_, peer, _)) in removed {
             diagnostic(&session_id, "device_unauthorized_closing_peer");
             self.spawn_off(async move { peer.close().await });
         }
+    }
+
+    /// Start at registration, including peers still negotiating. Removing
+    /// a peer drops its JoinSet, cancelling any poll still in flight.
+    fn watch_sign_in(&self, opening: &Opening) -> HeldPeer {
+        let mut held = self.authority.holding_peer();
+        let (Some(id), Some(check), Some(driver)) = (
+            opening.rtc_session(),
+            self.authority.sessions.clone(),
+            &self.driver,
+        ) else {
+            return held;
+        };
+        let registry = self.me.clone();
+        held.checks.spawn_on(
+            async move {
+                loop {
+                    if check.refused(id).await {
+                        if let Some(peers) = registry.upgrade() {
+                            peers.close_matching(|current| current.rtc_session() == Some(id));
+                        }
+                        return;
+                    }
+                    tokio::time::sleep(crate::presence::HEARTBEAT_INTERVAL).await;
+                }
+            },
+            driver,
+        );
+        held
     }
 
     /// This session's peer and whether this call is the one that opened it.
@@ -468,7 +507,7 @@ impl SessionPeers {
     ) -> Result<(Arc<dyn SessionPeer>, bool), RtcError> {
         {
             let peers = self.peers.lock().unwrap();
-            if self.authority.is_withdrawn() {
+            if self.authority.withdrawn_for(opening.renewable_turn()) {
                 return Err(RtcError::Unauthorized);
             }
             if let Some((riding, peer, _)) = peers.get(session_id) {
@@ -482,7 +521,7 @@ impl SessionPeers {
             let mut peers = self.peers.lock().unwrap();
             if !opening.is_open() {
                 Registered::Ended
-            } else if self.authority.is_withdrawn() {
+            } else if self.authority.withdrawn_for(opening.renewable_turn()) {
                 Registered::Unauthorized
             } else {
                 match peers.get(session_id) {
@@ -491,7 +530,7 @@ impl SessionPeers {
                     }
                     Some((riding, ..)) if riding.is_open() => Registered::Ended,
                     _ => {
-                        let held = self.authority.holding_peer();
+                        let held = self.watch_sign_in(opening);
                         let displaced = peers.insert(
                             session_id.to_string(),
                             (opening.clone(), opened.clone(), held),
@@ -625,7 +664,9 @@ impl SessionPeers {
     fn voice_peer(&self, sender: &SessionSender) -> Option<Arc<dyn SessionPeer>> {
         if sender.verified_device().is_none()
             || !sender.read_is_live()
-            || self.authority.is_withdrawn()
+            || self
+                .authority
+                .withdrawn_for(sender.opening().renewable_turn())
         {
             return None;
         }
@@ -1043,6 +1084,7 @@ impl SessionPeer for WebrtcPeer {
         if self.ice.retired.load(Ordering::SeqCst) {
             return Err(RtcError::Retired(self.session_id.clone()));
         }
+        let renewable_turn = signaling.opening().renewable_turn();
         self.signaling.hold(signaling);
         let connection = match negotiation.as_ref() {
             Some(open) => {
@@ -1052,7 +1094,7 @@ impl SessionPeer for WebrtcPeer {
                 open.connection.clone()
             }
             None => {
-                let opened = self.connect(configuration.clone()).await?;
+                let opened = self.connect(configuration.clone(), renewable_turn).await?;
                 let connection = opened.connection.clone();
                 *negotiation = Some(opened);
                 connection
@@ -1182,7 +1224,11 @@ impl WebrtcPeer {
     /// Build this session's peer connection: the two negotiated channels, the
     /// candidates it trickles back, and the one line it logs about the path
     /// that won.
-    async fn connect(&self, configuration: RTCConfiguration) -> Result<Negotiation, RtcError> {
+    async fn connect(
+        &self,
+        configuration: RTCConfiguration,
+        renewable_turn: bool,
+    ) -> Result<Negotiation, RtcError> {
         let (opening_id, opening_key) = self.signaling.turn_diagnostic_context(&self.session_id);
         let (connected, first_connect) = mpsc::unbounded_channel();
         let (sweeps, sweep_events) = mpsc::channel(256);
@@ -1200,6 +1246,7 @@ impl WebrtcPeer {
         let mut engine = self.policy.setting_engine(MulticastDnsMode::Disabled);
         engine.set_check_pending_direct_pairs(self.check_pending_direct_pairs);
         engine.set_host_candidate_sweep(self.host_candidate_sweep);
+        engine.set_turn_renewal(renewable_turn);
         engine.set_turn_diagnostic_context_with_key(
             opening_id,
             self.signaling.generation.clone(),
@@ -1465,7 +1512,10 @@ impl PeerConnectionEventHandler for PeerEvents {
             .unwrap()
             .count(&event.candidate.typ.to_string());
         match event.candidate.to_json() {
-            Ok(candidate) => self.signaling.trickle(json!(candidate)),
+            Ok(mut candidate) => {
+                candidate.username_fragment = event.username_fragment;
+                self.signaling.trickle(json!(candidate));
+            }
             Err(e) => eprintln!(
                 "rtc: session {} dropped its own candidate: {e}",
                 self.session_id

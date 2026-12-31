@@ -91,9 +91,19 @@ old and new values and actor. Usage never gates a connection.
 After the usual RTC eligibility check, `turn_tags.py` gets or creates a
 random 128-bit tag per channel and account. Only the issuer database links
 it to a user. Cloudflare gets the opaque tag as `customIdentifier`. If the
-mapping fails, the issuer sends the original TTL-only request. If a tagged
-mint fails, it retries once without the tag. Credentials still last 86,400
-seconds. The original STUN-only and 502 paths remain.
+mapping fails on a legacy request, the issuer sends the original TTL-only
+request. If a legacy tagged mint fails, it retries once without the tag.
+Those logins last 86,400 seconds.
+
+A bridge supporting #897 adds `turn_renewal: true` to the encrypted
+`session_accept`. The app can opt in with `turn_renewal=1` and a device ID.
+The issuer binds an opaque `rtc_session_id` to the account, pairing epoch and
+sign-in in the transaction that reserves the tagged login. It records the
+result and rechecks authority in a second transaction. Each successful
+renewable mint carries `turn_ttl_s: 600` and the account's usage tag goes to
+the provider. Missing tags, tracking failures and temporary provider failures
+return STUN, a checked session ID and a `retry` notice without a TURN lifetime.
+Unconfigured TURN also returns STUN. Sign-in loss is an authorization error.
 
 For each configured TURN mint, `turn_logins.py` commits a reservation under
 the account and pairing locks, releases the locks for the provider call,
@@ -1831,12 +1841,18 @@ runtime that starts them.
   on it (#1929). The api's exact refusal, a 401 whose detail is
   `heartbeat not authorized` (`bridge/tests/fixtures/heartbeat_refusal.txt`,
   read by both test suites), ends every peer at once: the device was revoked, or
-  its account disabled or removed. Every other failure, another 401 included,
-  ends nothing until an hour (`LONGEST_UNCONFIRMED`) has passed since the first
-  beat not accepted, on a timer that neither `Retry-After` nor a replaced beat
-  moves. Until a beat is accepted again, `rtc.offer` is refused. Closing a peer
-  is final, whoever closes it: an offer still waiting on it is refused too, and
-  never rebuilds the connection.
+  its account disabled or removed. Legacy peers still end after one hour
+  (`LONGEST_UNCONFIRMED`) without an accepted beat. A peer with a sign-in
+  handle survives issuer silence, even past that hour.
+- **Sign-in authority** (#897). The first sealed `rtc.offer` pins the opaque
+  handle or the legacy choice for this opening. The bridge independently
+  signs a POST to `/api/rtc/session` at registration and every 30 seconds
+  after each response. This check continues with the app asleep or the relay
+  gone. A complete 200 response with `active: false` invalidates matching
+  openings, including pending answers, and closes their peers and voice.
+  An outage can leave a removed device or signed-out client using an existing
+  direct connection until the issuer answers. The next explicit refusal ends
+  access. TURN renewal separately needs a successful mint.
 - **Signaling**: the `rtc_offer`, `rtc_ice` and `rtc_close` handlers in
   `bridge/src/app/rtc.rs`. The ICE policy is `bridge/src/rtc/policy.rs`, set by
   `BRIDGE_ICE_POLICY`, `BRIDGE_ICE_RELAY_MIN_WAIT_MS` and `BRIDGE_ICE_INTERFACES`.

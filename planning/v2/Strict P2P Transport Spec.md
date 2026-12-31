@@ -103,7 +103,12 @@ Stated once each. Every stage's review checks them.
   client says so. Relay carrier loss under a live channel is already benign.
 - The chunker, `DC_BUFFERED_HIGH`, the 8 MiB `MAX_REASSEMBLED_BYTES` on the channel
   (now its own constant, no longer "the relay's frame cap").
-- Cloudflare TURN minting (`ice_servers.py`), TTL, and where the credentials travel.
+- Cloudflare TURN minting and where the credentials travel. Amendment #897
+  adds an opt-in ten-minute lifetime. The sealed session acceptance advertises
+  support, and the first sealed offer binds the sign-in for independent bridge
+  checks. Older peers keep the 24-hour login until both minimum supported
+  versions understand renewal and the last legacy login has expired. See
+  [connection usage](../../ARCHITECTURE.md#connection-usage).
 - Device pairing, push notifications, transport telemetry: all already api-direct.
 
 ## Relay after this plan

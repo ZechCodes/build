@@ -322,3 +322,31 @@ async fn an_offer_without_an_sdp_or_ice_servers_is_refused() {
     assert_eq!(no_servers["error"], "missing required param: ice_servers");
     assert_eq!(factory.opened_count(), 0);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn renewal_binds_one_sign_in_for_every_offer_on_an_opening() {
+    let (dir, repo) = init_repo();
+    let (_state, handler, factory) = signaling_fixture(&repo, dir.path());
+    let sender = SessionSender::detached("bound");
+    let mut first = offer("v=0");
+    first["rtc_session_id"] = json!(uuid::Uuid::new_v4().to_string());
+    for _ in 0..2 {
+        let answer = signal(&handler, &sender, "rtc.offer", first.clone()).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+    }
+    let mut replaced = first.clone();
+    replaced["rtc_session_id"] = json!(uuid::Uuid::new_v4().to_string());
+    for wrong in [replaced, offer("v=0")] {
+        let answer = signal(&handler, &sender, "rtc.offer", wrong).await;
+        assert_eq!(answer["ok"], false);
+    }
+    assert_eq!(factory.peer_of("bound").unwrap().offers().len(), 2);
+
+    let legacy = SessionSender::detached("legacy");
+    let mut invalid = offer("v=0");
+    invalid["rtc_session_id"] = json!("bad");
+    for (params, ok) in [(invalid, false), (offer("v=0"), true), (first, false)] {
+        let answer = signal(&handler, &legacy, "rtc.offer", params).await;
+        assert_eq!(answer["ok"], ok, "{answer}");
+    }
+}

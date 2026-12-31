@@ -8662,7 +8662,10 @@ references. Keys stay in their original files. A present origin reserves
 the personal slot even when disabled. The daemon leaves the old service
 environment and endpoint record format intact for rollback. The settings
 store shares the endpoint transaction lock and durable replacement code,
-with its own lock file. Invalid settings keep HTTPS off.
+with its own lock file. A digest of the imported environment detects
+changes and removal at startup. Only saved settings control the listener.
+Invalid settings keep HTTPS off at startup. If a hosted first start cannot
+create the file, the bridge runs hosted and retries on the next start.
 
 The optional HTTPS listener prepares on the liveness runtime, independently of
 relay, MCP and agent startup (`http/supervisor.rs`). The bridge registers its

@@ -1501,6 +1501,9 @@ async fn install_service() {
         env: daemon_environment(&cfg),
     };
 
+    if let Some(warning) = Connections::install_warning(&cfg.state_root, &config.env) {
+        eprintln!("{warning}");
+    }
     let ctx = service_context(home);
     let unit_path =
         service::install(&*manager, &ctx, &config, &mut run_shell).unwrap_or_else(|error| {

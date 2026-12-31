@@ -7,6 +7,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::discovery::CanonicalOrigin;
 use super::endpoint_state::{persist_bytes, StateTransaction};
@@ -14,6 +15,29 @@ use super::settings::{HttpSettings, OriginMode};
 
 const FILE: &str = "connections.json";
 const LIMIT: u64 = 65536;
+const IMPORT_WARNING: &str = "Saved HTTPS settings take precedence. Changing or removing BRIDGE_HTTP_* has no effect. Use build-bridge connections to check or change the listener.";
+
+// Compare against the original import even after local edits. Keep no extra
+// copies of the TLS paths, including when a profile is later removed.
+fn environment_digest(lookup: impl Fn(&str) -> Option<String>) -> Option<[u8; 32]> {
+    let mut digest = None;
+    for name in [
+        "BRIDGE_HTTP_ENABLED",
+        "BRIDGE_HTTP_BIND",
+        "BRIDGE_HTTP_ORIGIN",
+        "BRIDGE_HTTP_ALLOWED_ORIGINS",
+        "BRIDGE_HTTP_TLS_CERT",
+        "BRIDGE_HTTP_TLS_KEY",
+    ] {
+        if let Some(value) = lookup(name) {
+            let hash = digest.get_or_insert_with(Sha256::new);
+            hash.update(name);
+            hash.update((value.len() as u64).to_be_bytes());
+            hash.update(value);
+        }
+    }
+    digest.map(|hash| hash.finalize().into())
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +53,8 @@ pub struct Direct {
 pub struct Connections {
     version: u32,
     pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    imported_environment: Option<[u8; 32]>,
     pub mode: OriginMode,
     pub direct: Vec<Direct>,
 }
@@ -38,8 +64,26 @@ impl Connections {
         root: &Path,
         lookup: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, String> {
+        Self::initialize_reporting(root, lookup, |message| eprintln!("{message}"))
+    }
+
+    pub fn install_warning(root: &Path, env: &[(String, String)]) -> Option<&'static str> {
+        (env.iter().any(|(key, _)| key.starts_with("BRIDGE_HTTP_"))
+            && root.join(FILE).symlink_metadata().is_ok())
+        .then_some(IMPORT_WARNING)
+    }
+
+    fn initialize_reporting(
+        root: &Path,
+        lookup: impl Fn(&str) -> Option<String>,
+        warn: impl FnOnce(&str),
+    ) -> Result<Self, String> {
         let current = Self::load(root)?;
+        let imported_environment = environment_digest(&lookup);
         if current.revision != 0 {
+            if current.imported_environment != imported_environment {
+                warn(IMPORT_WARNING);
+            }
             return Ok(current);
         }
         let mode = OriginMode::resolve(|name| lookup(name).is_some());
@@ -50,13 +94,25 @@ impl Connections {
         let mut imported = Self {
             mode,
             direct,
+            imported_environment,
             ..current
         };
         if imported.active().is_none() && imported.validate_profile().is_err() {
             imported.direct.clear();
         }
-        imported.commit(root)?;
-        imported.revision = 1;
+        match imported.commit(root) {
+            Ok(()) => imported.revision = 1,
+            Err(_)
+                if mode == OriginMode::Hosted
+                    && root
+                        .join(FILE)
+                        .symlink_metadata()
+                        .is_err_and(|error| error.kind() == ErrorKind::NotFound) =>
+            {
+                warn("Could not save initial HTTPS settings. Continuing with hosted HTTPS and retrying the import on next startup.");
+            }
+            Err(error) => return Err(error),
+        }
         Ok(imported)
     }
 
@@ -75,6 +131,7 @@ impl Connections {
                 return Ok(Self {
                     version: 1,
                     revision: 0,
+                    imported_environment: None,
                     mode: OriginMode::Hosted,
                     direct: Vec::new(),
                 })

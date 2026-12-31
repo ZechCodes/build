@@ -592,6 +592,97 @@ fn dev_backup_copies_populated_schema_26_without_migration_or_config() {
 }
 
 #[test]
+fn serving_creates_private_channel_state_and_missing_parents() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    for (channel, directories) in [
+        ("prod", &[".build"][..]),
+        (
+            "dev",
+            &[".local", ".local/state", ".local/state/build-dev"][..],
+        ),
+    ] {
+        let home = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        // Stop startup before reading the identity or connecting to a service.
+        let worktrees = home.path().join("not-a-directory");
+        fs::write(&worktrees, b"fixture").unwrap();
+        let output = cli_command(home.path(), Some(channel))
+            .env("BRIDGE_WORKTREES", worktrees)
+            .arg("serve")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot create worktrees root"), "{stderr}");
+        for directory in directories {
+            let path = home.path().join(directory);
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{channel} {directory} has mode {mode:o}");
+        }
+    }
+}
+
+#[test]
+fn serving_makes_only_its_own_real_state_root_owner_only() {
+    use std::fs;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    for (state_mode, use_symlink) in [(0o755, false), (0o775, false), (0o777, true)] {
+        let home = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let parent = home.path().join(".local/state");
+        fs::create_dir_all(&parent).unwrap();
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o775)).unwrap();
+        let channel_root = parent.join("build-dev");
+        let state = if use_symlink {
+            home.path().join("user-supplied-state")
+        } else {
+            channel_root.clone()
+        };
+        let external_tasks = home.path().join("task-state-override");
+        for (directory, mode) in [(&state, state_mode), (&external_tasks, 0o777)] {
+            fs::create_dir(directory).unwrap();
+            fs::set_permissions(directory, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        if use_symlink {
+            symlink(&state, &channel_root).unwrap();
+        }
+        let worktrees = home.path().join("not-a-directory");
+        fs::write(&worktrees, b"fixture").unwrap();
+        let output = cli_command(home.path(), Some("dev"))
+            .env("BRIDGE_WORKTREES", worktrees)
+            .env("BRIDGE_TASKS_DIR", external_tasks.join("tasks"))
+            .arg("serve")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("cannot create worktrees root"), "{stderr}");
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&parent), 0o775);
+        assert_eq!(mode(&external_tasks), 0o777);
+        assert_eq!(mode(&state), if use_symlink { state_mode } else { 0o700 });
+        if use_symlink {
+            assert!(channel_root.is_symlink());
+            assert!(
+                stderr.contains(&*channel_root.to_string_lossy()),
+                "{stderr}"
+            );
+            assert_eq!(
+                stderr
+                    .matches("permissions were left as-is because it is a symlink")
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
 fn a_state_directory_owner_blocks_serve_before_startup_touches_state() {
     use rustix::fs::{fcntl_lock, FlockOperation};
     use std::fs::{self, File};

@@ -100,9 +100,9 @@ fn main() {
             // Take ownership before recovery can relaunch a helper that
             // changes state. A lock error defers recovery until startup can
             // establish that no other bridge is serving that state.
-            let (_state_locks, tasks_dir) =
+            let (_state_locks, tasks_dir, channel_root) =
                 state_instance_lock::acquire(&config).unwrap_or_else(|error| exit_startup(error));
-            run_main_runtime(serve(config, tasks_dir));
+            run_main_runtime(serve(config, tasks_dir, &channel_root));
         }
     }
 }
@@ -262,7 +262,7 @@ fn provision() {
     println!("{}", serde_json::to_string_pretty(&bundle).unwrap());
 }
 
-async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
+async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf, channel_root: &std::fs::File) {
     // Capture this daemon's image before recovery, pairing or a queued update.
     // Each new process (including a candidate or rollback) starts afresh.
     let startup_digest = build_bridge::update::provenance::startup_digest(config.channel);
@@ -292,7 +292,7 @@ async fn serve(config: BridgeConfig, tasks_dir: std::path::PathBuf) {
     build_bridge::harness::inventory::start(runtime.tasks_dir.join("harness-inventory.json"));
     // How the identity came to be paired is `pair`'s business to report; serve
     // only needs the keys.
-    let loaded = match load_device_identity(&runtime.config).await {
+    let loaded = match load_device_identity(&runtime.config, channel_root).await {
         Ok(loaded) => loaded,
         Err(error) => exit_startup(error),
     };
@@ -541,17 +541,25 @@ struct LoadedIdentity {
 ///
 /// The transport keypair travels beside the identity, not inside it: its one
 /// owner is the intake that opens session keys with it (`carrier.rs`).
-async fn load_device_identity(config: &BridgeConfig) -> Result<LoadedIdentity, String> {
+async fn load_device_identity(
+    config: &BridgeConfig,
+    channel_root: &std::fs::File,
+) -> Result<LoadedIdentity, String> {
     match provisioned_identity(config.channel) {
         Some(provisioned) => Ok(provisioned),
-        None => load_stored_identity(config).await,
+        None => load_stored_identity(config, Some(channel_root)).await,
     }
 }
 
 /// The file-backed identity, minted on first use, paired before it returns.
-async fn load_stored_identity(config: &BridgeConfig) -> Result<LoadedIdentity, String> {
+async fn load_stored_identity(
+    config: &BridgeConfig,
+    channel_root: Option<&std::fs::File>,
+) -> Result<LoadedIdentity, String> {
     let identity_path = &config.identity_file;
-    let stored = identity::load_or_generate(identity_path, &identity::default_device_name())
+    let identity_file = identity::IdentityFile::for_bridge(config, channel_root);
+    let stored = identity_file
+        .load_or_generate(&identity::default_device_name())
         .map_err(|error| {
             format!("could not load or create identity at {identity_path:?}: {error}")
         })?;
@@ -562,7 +570,7 @@ async fn load_stored_identity(config: &BridgeConfig) -> Result<LoadedIdentity, S
         &client,
         &config.api_url,
         &config.web_url,
-        identity_path,
+        identity_file,
         stored,
         pairing::ApprovalPolls::AFTER_SHOWING_A_CODE,
         pairing_code_override.as_deref(),
@@ -1425,6 +1433,7 @@ async fn pair_device(
             provisioned.identity.device_id
         ));
     }
+    cfg.repair_state_root(None);
     let retired = pairing::retire_lapsed_approval(
         &pairing::status_client(),
         &cfg.api_url,
@@ -1436,7 +1445,7 @@ async fn pair_device(
     if let Some(retired) = retired {
         eprintln!("{}", retired.notice(&cfg.home));
     }
-    let loaded = load_stored_identity(cfg).await?;
+    let loaded = load_stored_identity(cfg, None).await?;
     let owner = approved_owner(cfg, PairingStatusCheck::Once).await?;
     Ok(loaded.outcome.paired_to(&owner))
 }
@@ -1483,6 +1492,7 @@ async fn install_service() {
 
     let home = cfg.home.clone();
     let log_dir = cfg.log_dir.clone();
+    cfg.create_state_root().expect("create state dir");
     std::fs::create_dir_all(&log_dir).expect("create log dir");
     let config = service::ServiceConfig {
         binary_path: std::env::current_exe().expect("current executable path"),

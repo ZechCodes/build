@@ -28,7 +28,10 @@
 // 2026-09-26). If a limit is ever wanted, its shape is: once a body passes
 // 16 MB, drop the pages furthest from where the reader is.
 
+import { bytesOfBase64 } from "./base64.js";
 import { cachedSubKeys, deleteCached, readCachedMany, subscribeCache, writeCached, writeCachedIfStill } from "./localCache.js";
+
+export { bytesOfBase64 };
 
 /** The most one page asks for: a quarter of a megabyte, the same as the
  *  largest commit patch a single record holds. */
@@ -229,8 +232,6 @@ export function base64Of(bytes) {
   }
   return btoa(binary);
 }
-
-export const bytesOfBase64 = (b64) => Uint8Array.from(atob(b64 || ""), (char) => char.charCodeAt(0));
 
 /** Bytes read whole, as pages of at most `bytes` each, base64 in each record. */
 export function bytePagesOf(b64, { of, total, bytes = BODY_PAGE_BYTES }) {

@@ -38,7 +38,7 @@ impl ScopeReadContext {
         }))
     }
 
-    fn file_root(
+    pub(in crate::app) fn file_root(
         &self,
         scope: &FileScope,
         fence: &mut ScopeReadFence,

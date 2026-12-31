@@ -18,6 +18,7 @@ use tokio_tungstenite::{
 
 use super::super::tests::FixtureUpgrade;
 use super::*;
+use crate::test_support::private_tempdir;
 use crate::voice::{ToolDefinitions, VoiceDestination, VoiceService};
 
 const SHORT: Duration = Duration::from_millis(90);
@@ -100,7 +101,7 @@ impl Line {
     }
 
     async fn with_consent(features: Value, tools: ToolDefinitions, consent: bool) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_tempdir();
         let directory = root.path().join("voice.d");
         fs::create_dir(&directory).unwrap();
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();

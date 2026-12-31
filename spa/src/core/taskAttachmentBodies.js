@@ -2,6 +2,7 @@
 // read back from the cache before the lightbox creates its Blob URL.
 
 import { attachmentRange } from "./attachmentRange.js";
+import { base64ByteLength } from "./base64.js";
 import { createCachedBodies } from "./cachedBodies.js";
 import { bytePagesOf, dropBodyPages } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_PAGED_MAX_BYTES, ATTACHMENT_RECORD_KIND } from "./cacheThresholds.js";
@@ -87,7 +88,7 @@ function splitPieces(pieces, total, of = "whole") {
 function partAt(answer, held, size) {
   if (Number(answer?.offset ?? held) !== held) throw new Error("Attachment page starts at the wrong offset.");
   const content = answer?.content_b64 || "";
-  const length = atob(content).length;
+  const length = base64ByteLength(content);
   if (!length && held < size) throw new Error("Attachment download ended before the file was complete.");
   if (length > size - held) throw new Error("Attachment page exceeds the file size.");
   return { content, length };
@@ -114,7 +115,7 @@ function hasAllBytes(body) {
   if (!body) return false;
   if (body.pages?.complete !== undefined) return body.pages.complete;
   const parts = Array.isArray(body.content_b64) ? body.content_b64 : [body.content_b64 || ""];
-  return parts.reduce((size, part) => size + atob(part).length, 0) >= Number(body.size);
+  return parts.reduce((size, part) => size + base64ByteLength(part), 0) >= Number(body.size);
 }
 
 function loadedMedia(body) {

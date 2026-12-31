@@ -220,7 +220,7 @@ impl ScopeReadJob {
 }
 
 impl ScopeReadFence {
-    fn new(moved: &'static str) -> Self {
+    pub(in crate::app) fn new(moved: &'static str) -> Self {
         Self {
             bindings: Vec::new(),
             moved,

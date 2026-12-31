@@ -1,5 +1,7 @@
 //! Integration tests for the pairing HTTP client against a mock api (wiremock).
 
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Duration;
 
 use build_bridge::identity;
@@ -83,8 +85,6 @@ async fn fetch_status_parses_response() {
 async fn run_install_with_status_responses(
     responses: Vec<ResponseTemplate>,
 ) -> (bool, String, usize) {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = tempfile::tempdir().unwrap();
     let id = identity::generate("installer-fixture");
     identity::save(
@@ -473,6 +473,168 @@ async fn poll_until_approved_ends_on_a_forbidden_device() {
 }
 
 #[tokio::test]
+async fn standalone_pair_repairs_the_default_channel_root() {
+    pair_with_old_channel_permissions(PairingState::Managed).await;
+}
+
+#[tokio::test]
+async fn standalone_pair_warns_and_preserves_a_custom_identity_parent() {
+    pair_with_old_channel_permissions(PairingState::CustomIdentity).await;
+}
+
+#[tokio::test]
+async fn standalone_pair_reports_a_symlinked_state_root_once_and_preserves_its_mode() {
+    pair_with_old_channel_permissions(PairingState::Symlink).await;
+}
+
+#[derive(PartialEq, Eq)]
+enum PairingState {
+    Managed,
+    CustomIdentity,
+    Symlink,
+}
+
+async fn pair_with_old_channel_permissions(state: PairingState) {
+    let home = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let channel_root = home.path().join(".local/state/build-dev");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&channel_root)
+        .unwrap();
+    let root = if state == PairingState::Symlink {
+        let supplied = home.path().join("linked-state");
+        fs::rename(&channel_root, &supplied).unwrap();
+        std::os::unix::fs::symlink(&supplied, &channel_root).unwrap();
+        supplied
+    } else {
+        channel_root.clone()
+    };
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
+    let custom = home.path().join("supplied");
+    let identity_path = if state == PairingState::CustomIdentity {
+        fs::create_dir(&custom).unwrap();
+        fs::set_permissions(&custom, fs::Permissions::from_mode(0o775)).unwrap();
+        custom.join("identity.json")
+    } else {
+        root.join("identity.json")
+    };
+
+    let server = approval_with_old_permissions_restored(root.clone()).await;
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_build-bridge"));
+    command
+        .env_clear()
+        .env("HOME", home.path())
+        .env("BRIDGE_CHANNEL", "dev")
+        .env("BRIDGE_API_URL", server.uri())
+        .env("BRIDGE_DEVICE_NAME", "pairing-fixture")
+        .arg("pair")
+        .kill_on_drop(true);
+    if state == PairingState::CustomIdentity {
+        command.env("BRIDGE_IDENTITY_FILE", &identity_path);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+        .await
+        .expect("pairing must finish after mock approval")
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("paired to account fixture-owner"));
+
+    let saved = identity::load(&identity_path)
+        .unwrap()
+        .expect("identity is persisted");
+    assert!(saved.approved);
+    assert_eq!(saved.approved_by.as_deref(), Some(server.uri().as_str()));
+    assert_eq!(
+        fs::metadata(identity_path).unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+    assert_paired_state_mode(state, &channel_root, &custom, &output.stderr);
+    server.verify().await;
+}
+
+fn assert_paired_state_mode(
+    state: PairingState,
+    root: &std::path::Path,
+    custom: &std::path::Path,
+    stderr: &[u8],
+) {
+    let mode = fs::metadata(root).unwrap().permissions().mode() & 0o7777;
+    if state == PairingState::Symlink {
+        assert!(root.is_symlink());
+        assert_eq!(mode, 0o775);
+        let stderr = String::from_utf8_lossy(stderr);
+        assert!(stderr.contains(&*root.to_string_lossy()), "{stderr}");
+        assert_eq!(
+            stderr
+                .matches("permissions were left as-is because it is a symlink")
+                .count(),
+            1,
+            "{stderr}"
+        );
+    } else {
+        assert_eq!(mode, 0o700);
+    }
+    if state == PairingState::CustomIdentity {
+        assert_custom_identity_warning(custom, stderr);
+    }
+}
+
+async fn approval_with_old_permissions_restored(root: std::path::PathBuf) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/devices/register"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let approved = || {
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"approved": true, "owner_user_id": "fixture-owner"}))
+    };
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/devices/.+/status$"))
+        .respond_with(move |_: &wiremock::Request| {
+            // Permissions can change while pairing is waiting for approval.
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
+            approved()
+        })
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/devices/.+/status$"))
+        .respond_with(approved())
+        .with_priority(2)
+        .expect(1)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn assert_custom_identity_warning(custom: &std::path::Path, stderr: &[u8]) {
+    assert_eq!(
+        fs::metadata(custom).unwrap().permissions().mode() & 0o7777,
+        0o775
+    );
+    let stderr = String::from_utf8_lossy(stderr);
+    assert!(stderr.contains(&*custom.to_string_lossy()), "{stderr}");
+    assert!(
+        stderr.contains("Remove group and other write permissions"),
+        "{stderr}"
+    );
+}
+
+#[tokio::test]
 async fn ensure_paired_uses_the_injected_pairing_code() {
     // Compose/dev automation injects a known code (BRIDGE_PAIRING_CODE) so a
     // scripted approver can complete the real pairing flow. The register payload
@@ -502,7 +664,7 @@ async fn ensure_paired_uses_the_injected_pairing_code() {
         &client,
         &server.uri(),
         &server.uri(),
-        &path,
+        identity::IdentityFile::at(&path),
         id,
         Duration::from_millis(10),
         Some("FIXED-CODE"),
@@ -540,7 +702,7 @@ async fn ensure_paired_short_circuits_when_already_approved() {
         &client,
         &server.uri(),
         &server.uri(),
-        &path,
+        identity::IdentityFile::at(&path),
         id.clone(),
         Duration::from_millis(10),
         None,
@@ -1003,7 +1165,7 @@ async fn a_new_approval_records_the_api_that_gave_it() {
         &reqwest::Client::new(),
         &api,
         &server.uri(),
-        &path,
+        identity::IdentityFile::at(&path),
         identity::generate("my-box"),
         Duration::from_millis(10),
         None,

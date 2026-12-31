@@ -1670,8 +1670,16 @@ before changing it.
 
 ### Bridge memory diagnostics
 
+Periodic watched-task maintenance retains only the comment fields needed by
+inbox rows. It reuses those fields while the SQLite comment revision stays the
+same. Inserts, edits and deletions advance that revision in the same
+transaction. Each pass still reads task and event changes and resolves live
+actor labels when it installs the rows. Task detail reads canonical comments.
+
+
 Every ten minutes the daemon's `bridge-memory` thread writes a
-`bridge_memory` line with numeric process and collection measurements.
+`bridge_memory` line with a UTC timestamp and numeric process and collection
+measurements.
 On Linux, `VmRSS`, `RssAnon` and `VmSwap` come from `/proc/self/status`.
 Anonymous RSS is a cheap proxy for private residency. It excludes private
 file-backed pages and lacks the precision of a page-table walk.
@@ -1970,6 +1978,14 @@ Recovery after restart requires fresh verification and a new Opening.
 A bridge on either channel mounts one voice registry and one conversation slot.
 It reads the channel state root's private `voice.d/` directory and independently
 accepts the original owner-only `voice.json` for the reserved legacy entry.
+New channel state directories are created with owner-only permissions. Startup
+removes all group and other access from an existing channel state root
+when it is a real directory owned by the bridge user. Parent directories and
+provider-owned paths keep their own permissions. Pairing repeats the state root
+check before saving an identity. A custom identity directory keeps its existing
+permissions and logs a warning if other accounts can write there. Voice debug
+logging identifies the directory that failed its path checks when it cannot
+open its storage.
 The bridge rescans every five seconds and before listing or admitting a service.
 Invalid registrations are reported with a generic warning. Each entry names a
 fixed loopback port or a Unix socket. Before each probe and session the bridge
@@ -9828,7 +9844,11 @@ Engines without that observer retain the per-paint measurement fallback.
 Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
-download controls serve all three. Message role and connection status do not
+download controls serve all three. The task and thread readers validate each
+base64 range and count its bytes from the encoded text. `mediaBlob.js` decodes
+cached pages with `base64.js`, builds one Blob and releases the in-memory pages
+once that Blob is ready. Large previews yield between batches of pages so the
+browser can handle input during preparation. Message role and connection status do not
 gate attachment display. Until a picture or video is here, and whenever it will
 not be, one placeholder card stands for it (`mediaPlaceholder.js`): loading,
 waiting for the computer, or failed with a reason and a Retry, which a file that

@@ -59,13 +59,18 @@ export function coverMedia(element, { loading = false, onRetry, onFailure, failu
     cardAfter(element)?.remove();
     if (state) element.after(mediaCardElement(element.ownerDocument, state, { ...card, onRetry: retry }));
   });
-  element.addEventListener(mediaKindOf(element) === "video" ? "loadedmetadata" : "load", () => {
-    if (cardAfter(element)) show(null);
-  });
-  element.addEventListener("error", () => {
-    if (!element.isConnected || !element.hasAttribute("src")) return;
+  const fail = () => {
+    if (!element.isConnected) return;
     show(failure);
     onFailure?.(cardAfter(element));
+  };
+  const reveal = () => {
+    if (cardAfter(element)) show(null);
+  };
+  element.addEventListener(mediaKindOf(element) === "video" ? "loadedmetadata" : "load", reveal);
+  element.addEventListener("error", () => {
+    if (element.hasAttribute("src")) fail();
   });
   if (loading) show(LOADING);
+  return { fail, reveal };
 }

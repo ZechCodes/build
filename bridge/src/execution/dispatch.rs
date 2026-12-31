@@ -61,6 +61,7 @@ pub struct FrameHandler {
     output_cleanup: Arc<dyn Fn() -> Option<Duration> + Send + Sync>,
     pub(crate) sql: Option<SqlHandler>,
     pub(crate) observations: Option<ObservationHandler>,
+    pub(crate) assets: Option<Arc<AssetOpen>>,
     pub(crate) read_executors: Arc<OnceLock<super::sql::ReadExecutors>>,
     #[cfg(test)]
     legacy_task_secret_request: Option<fn(&str, &Value) -> bool>,
@@ -71,6 +72,12 @@ pub struct FrameHandler {
     #[cfg(test)]
     pub(crate) sql_observer: Option<super::sql_measurements::SqlObserver>,
 }
+
+type AssetOpen = dyn Fn(
+        crate::app::asset_reads::AssetLocator,
+    ) -> Result<crate::app::asset_reads::AssetReader, ApiError>
+    + Send
+    + Sync;
 
 type GreetingRead = dyn Fn(&str) -> Value + Send + Sync;
 
@@ -183,6 +190,7 @@ impl FrameHandler {
             session_end: Arc::new(|_| {}),
             sql: None,
             observations: None,
+            assets: None,
             read_executors: Arc::new(OnceLock::new()),
             #[cfg(test)]
             legacy_task_secret_request: None,
@@ -197,6 +205,19 @@ impl FrameHandler {
             #[cfg(test)]
             sql_observer: None,
         }
+    }
+
+    pub(crate) fn with_asset_reads(
+        mut self,
+        open: impl Fn(
+                crate::app::asset_reads::AssetLocator,
+            ) -> Result<crate::app::asset_reads::AssetReader, ApiError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.assets = Some(Arc::new(open));
+        self
     }
 
     pub(crate) fn with_secret_management(mut self, rollout: secrets::ManagementRollout) -> Self {

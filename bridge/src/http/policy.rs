@@ -8,7 +8,7 @@ use axum::{
 };
 use tower_http::cors::CorsLayer;
 
-use super::{discovery::CanonicalOrigin, limits::MAX_HEADER_BYTES};
+use super::{discovery::CanonicalOrigin, limits::MAX_HEADER_BYTES, runtime::assets};
 
 const INVALID_ALLOWED_ORIGIN: &str = "invalid configured HTTP allowed origin";
 
@@ -21,7 +21,7 @@ const RESOURCE_METHODS: [Method; 5] = [
     Method::DELETE,
 ];
 
-const REQUEST_HEADERS: [&str; 10] = [
+const REQUEST_HEADERS: [&str; 13] = [
     "authorization",
     "content-type",
     "accept",
@@ -32,6 +32,9 @@ const REQUEST_HEADERS: [&str; 10] = [
     "x-build-request-id",
     "x-build-priority",
     "last-event-id",
+    assets::LOCATOR,
+    "range",
+    "if-match",
 ];
 
 #[derive(Clone)]
@@ -79,6 +82,10 @@ impl HttpPolicy {
                 HeaderName::from_static("x-request-id"),
                 header::LOCATION,
                 header::RETRY_AFTER,
+                header::ETAG,
+                header::ACCEPT_RANGES,
+                header::CONTENT_RANGE,
+                header::CONTENT_DISPOSITION,
             ]);
         router
             .layer(cors)
@@ -125,10 +132,11 @@ impl HttpPolicy {
                 "content_encoding_unsupported",
             ));
         }
-        if request
-            .headers()
-            .get(header::ORIGIN)
+        let mut origins = request.headers().get_all(header::ORIGIN).iter();
+        if origins
+            .next()
             .is_some_and(|origin| !self.origins.contains(origin))
+            || (request.uri().path() == assets::PATH && origins.next().is_some())
         {
             return Err((StatusCode::FORBIDDEN, "origin_forbidden"));
         }
@@ -238,6 +246,7 @@ fn policy_refusal(status: StatusCode, code: &'static str) -> Response {
 }
 
 async fn guard(State(policy): State<HttpPolicy>, mut request: Request, next: Next) -> Response {
+    let asset = request.uri().path() == assets::PATH;
     let mut response = match policy.check(&request) {
         Ok(()) => {
             request.extensions_mut().insert(policy);
@@ -245,9 +254,7 @@ async fn guard(State(policy): State<HttpPolicy>, mut request: Request, next: Nex
         }
         Err((status, code)) => policy_refusal(status, code),
     };
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    set_cache_policy(response.headers_mut(), asset);
     response.headers_mut().insert(
         header::REFERRER_POLICY,
         HeaderValue::from_static("no-referrer"),
@@ -262,6 +269,25 @@ async fn guard(State(policy): State<HttpPolicy>, mut request: Request, next: Nex
             .insert(header::VARY, HeaderValue::from_static("Origin"));
     }
     response
+}
+
+fn set_cache_policy(headers: &mut axum::http::HeaderMap, asset: bool) {
+    let cache_control = if asset {
+        "private, no-store, no-transform"
+    } else {
+        "no-store"
+    };
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(cache_control),
+    );
+    if asset {
+        headers.insert("cdn-cache-control", HeaderValue::from_static("no-store"));
+        headers.insert(
+            "cloudflare-cdn-cache-control",
+            HeaderValue::from_static("no-store"),
+        );
+    }
 }
 
 #[cfg(test)]

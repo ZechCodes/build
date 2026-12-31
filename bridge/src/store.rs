@@ -97,6 +97,7 @@ pub use mutations::{
     ProjectDeletionPlan,
 };
 pub use writer::StoreWriter;
+mod attachment_reads;
 mod notice_wakes;
 mod operations;
 mod read_agents;
@@ -136,6 +137,7 @@ pub mod webhook_inbox;
 pub mod webhook_outcome_rejections;
 pub(crate) use task_observation::{
     TaskEditFootprint, ToldAs, TrackerNoticeAnchor, TrackerTaskObservation, TrackerTaskPublication,
+    WatchedCommentCache,
 };
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,

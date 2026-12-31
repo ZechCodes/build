@@ -9,7 +9,7 @@ import { downloadAttachment, revealForKeyboard, wireDownloadChip } from "./attac
 import { attachmentOfChip, attachmentOfTile, attachmentTileHtml, OPENS_PREVIEW } from "./attachmentTiles.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { patchElement } from "./domPatch.js";
-import { attachMediaSource, createMediaBody, releaseMediaSource } from "./mediaBlob.js";
+import { attachMediaSource, createMediaBody, prepareLargeMediaBody, releaseMediaSource } from "./mediaBlob.js";
 import { mediaFailure, undecodableMedia, WAITING } from "./mediaPlaceholder.js";
 import { paintKeepingPlaceAround } from "./paintKeepingPlace.js";
 import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
@@ -41,6 +41,8 @@ const heldAs = (path, how) => (how?.firstPart ? firstPartOf(path) : path);
 const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async () => {
   const answer = await load(path, how);
   const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, answer.onBlob);
+  const pending = prepareLargeMediaBody(body);
+  if (pending) await pending;
   const value = { mime: answer.mime, size: answer.size, body, partial: Boolean(answer.partial) };
   states.rememberAttachment(heldAs(path, how), value);
   return value;

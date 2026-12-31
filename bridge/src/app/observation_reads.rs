@@ -116,7 +116,7 @@ impl ObservationContext {
 #[derive(Clone)]
 pub(in crate::app) struct ObservationService {
     view: ReadViewSlot,
-    admission: Option<Arc<crate::update::AdmissionGate>>,
+    pub(super) admission: Option<Arc<crate::update::AdmissionGate>>,
     github: crate::github::GithubCli,
     device_metrics: Arc<DeviceMetricsService>,
     project_details: Arc<ProjectDetails>,
@@ -355,7 +355,7 @@ impl ObservationService {
         scopes.prepare(method, params)
     }
 
-    fn context(&self) -> Result<Arc<ObservationContext>, ApiError> {
+    pub(super) fn context(&self) -> Result<Arc<ObservationContext>, ApiError> {
         self.view
             .load()
             .observations

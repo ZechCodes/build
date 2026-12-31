@@ -18,7 +18,7 @@ import { modalDialogHtml, openModal } from "./modal.js";
 import { ICON_CHEVRON_LEFT, ICON_CHEVRON_RIGHT, ICON_DOWNLOAD, ICON_TRASH_2, ICON_X } from "./icons.js";
 import { wirePreviewDownload } from "./attachmentDownload.js";
 import { wirePreviewFilename } from "./previewFilename.js";
-import { createMediaBody } from "./mediaBlob.js";
+import { createMediaBody, prepareLargeMediaBody } from "./mediaBlob.js";
 import { formatAttachmentSize } from "./composer.js";
 import { focusMediaCard, mediaCardElement } from "./mediaCover.js";
 import { LOADING, mediaFailure, NOT_LOADED, WAITING } from "./mediaPlaceholder.js";
@@ -162,6 +162,8 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     if (!awaited(turn)) return;
     // One body for the view and its download: reading raw pages empties them.
     const body = bodyOf(src);
+    await prepareLargeMediaBody(body);
+    if (!awaited(turn)) return;
     if (src.partial) download.landedPart(wholeOf(item));
     else download.landed(body);
     const { open, undecodable, ...wanted } = attachmentView(item.kind);
@@ -221,10 +223,8 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     put(item, LOADING);
     Promise.resolve()
       .then(() => item.source(limit && item.size > limit ? { ...how, firstPart: true } : how))
-      .then(
-        (src) => (src ? land(item, turn, src) : refuse(item, turn, NOT_LOADED)),
-        (error) => refuse(item, turn, mediaFailure(error)),
-      );
+      .then((src) => (src ? land(item, turn, src) : refuse(item, turn, NOT_LOADED)))
+      .catch((error) => refuse(item, turn, mediaFailure(error)));
   }
   const step = (by) => {
     if (by && items.length > 1) show(current + by);

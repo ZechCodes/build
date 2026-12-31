@@ -441,6 +441,17 @@ def test_bridge_operations_share_migration_lock(tmp_path):
                 pass
 
 
+def test_dev_management_creates_private_state_ancestors(tmp_path):
+    from buildctl.bridge import management_lock
+    from buildctl.registry import load_registry
+
+    registry = Path(__file__).parents[1] / 'environments.toml'
+    env = load_registry(registry, tmp_path)['dev']
+    with management_lock(env):
+        for path in (tmp_path / '.local', env.state_root.parent, env.state_root):
+            assert path.stat().st_mode & 0o777 == 0o700
+
+
 def add_operation(db, status, delivery):
     db.execute('CREATE TABLE operations (operation_id TEXT PRIMARY KEY, status TEXT, delivery TEXT)')
     db.execute('INSERT INTO operations VALUES (?, ?, ?)', ('operation-1', status, json.dumps(delivery)))

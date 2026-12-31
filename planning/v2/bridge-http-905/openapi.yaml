@@ -273,6 +273,73 @@ paths:
           $ref: '#/components/responses/InvalidConfiguration'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /v1/assets:
+    get:
+      operationId: stream_asset
+      summary: Stream one authorized file or one range
+      description: >-
+        Available when transport.asset_stream.version is 1. See the HTTPS
+        asset stream wire contract for locator objects and byte semantics.
+        A replacement after the final post-read check can leave the response
+        complete with the checked version.
+        Request authority is checked through socket flush.
+        All responses have private, no-store, no-transform Cache-Control and
+        no-store on both CDN cache-control headers.
+      security:
+        - deviceBearer: []
+      parameters:
+        - in: header
+          name: X-Build-Session
+          required: true
+          schema:
+            $ref: '#/components/schemas/Handle'
+        - in: header
+          name: X-Build-Asset
+          required: true
+          description: Unpadded base64url encoding of a UTF-8 JSON asset locator.
+          schema:
+            type: string
+        - in: header
+          name: Range
+          description: One bytes range in closed, open-ended, or suffix form.
+          schema:
+            type: string
+        - in: header
+          name: If-Match
+          description: Exact quoted ETag of the version to read.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Complete binary file with Content-Length, ETag, and Accept-Ranges.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Selected bytes with exact Content-Length, ETag, Accept-Ranges, and Content-Range.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Invalid request or locator.
+        '401':
+          description: Invalid credential or Opening.
+        '403':
+          description: Disallowed Origin or missing read scope.
+        '404':
+          description: Missing asset or attachment owner.
+        '412':
+          description: The requested file version changed.
+        '416':
+          description: Invalid or unsatisfiable range with Content-Range bytes */size.
+        '429':
+          description: Retryable download capacity refusal.
+        '503':
+          description: Reader or credential verifier unavailable.
   /v1/subscriptions:
     post:
       operationId: createApplicationSubscription
@@ -875,6 +942,14 @@ components:
         durable_events:
           type: boolean
           const: false
+        asset_stream:
+          type: object
+          additionalProperties: false
+          required: [version]
+          properties:
+            version:
+              type: integer
+              const: 1
         terminal_websocket:
           type: object
           additionalProperties: false

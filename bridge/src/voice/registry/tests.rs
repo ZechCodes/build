@@ -4,7 +4,6 @@ use std::path::Path;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tempfile::TempDir;
 use tokio::net::TcpListener;
 use tokio::time::{timeout, Duration};
 use tokio_tungstenite::{
@@ -13,16 +12,13 @@ use tokio_tungstenite::{
 };
 
 use crate::api::v1::voice_services::ServiceState;
+use crate::test_support::private_tempdir;
 use crate::voice::edgeinstant::tests::{
     synthetic_provider_sequence_with, synthetic_provider_with_ready_delay,
 };
 use crate::voice::{ToolDefinitions, VoiceService};
 
 use super::{VoiceDestination, VoiceRefusal, VoiceSelection};
-
-fn root() -> TempDir {
-    tempfile::tempdir().unwrap()
-}
 
 fn write(root: &Path, id: &str, body: Value) {
     use std::io::Write;
@@ -88,7 +84,7 @@ fn bindings(result: &crate::api::v1::voice_services::ListResult) -> Vec<(&str, &
 async fn mixed_registry_preserves_the_deployed_store_and_bindings_across_restart() {
     use std::io::Write;
 
-    let root = root();
+    let root = private_tempdir();
     legacy(root.path(), 18741);
     register(root.path(), "desk", "Desk", 18742);
     let legacy_store = root.path().join("voice-bindings.json");
@@ -146,7 +142,7 @@ async fn mixed_registry_preserves_the_deployed_store_and_bindings_across_restart
 
 #[tokio::test]
 async fn each_observed_adapter_switch_retires_the_previous_binding_at_the_same_address() {
-    let root = root();
+    let root = private_tempdir();
     register(root.path(), "desk", "Desk", 18742);
     register(root.path(), "lab", "Lab", 18743);
     let service = VoiceService::load(root.path());
@@ -206,7 +202,7 @@ async fn each_observed_adapter_switch_retires_the_previous_binding_at_the_same_a
 
 #[tokio::test]
 async fn a_fault_retiring_the_old_binding_defers_only_the_affected_adapter_switch() {
-    let root = root();
+    let root = private_tempdir();
     register(root.path(), "desk", "Desk", 18742);
     register(root.path(), "lab", "Lab", 18743);
     register_build(root.path(), "sample", 18744);
@@ -243,7 +239,7 @@ async fn brief_registration_faults_preserve_each_binding_but_invalidate_active_s
         ("unreadable directory", &[][..]),
         ("too many registrations", &[][..]),
     ] {
-        let root = root();
+        let root = private_tempdir();
         register(root.path(), "alpha", "Alpha", 18371);
         register(root.path(), "beta", "Beta", 18372);
         if fault == "too many registrations" {
@@ -317,7 +313,7 @@ async fn brief_registration_faults_preserve_each_binding_but_invalidate_active_s
 #[tokio::test]
 async fn a_refused_registration_rotates_after_endpoint_change_or_observed_removal() {
     for removed in [false, true] {
-        let root = root();
+        let root = private_tempdir();
         register(root.path(), "alpha", "Alpha", 18371);
         let service = VoiceService::load(root.path());
         let original = service.list("epoch", false).await;
@@ -351,7 +347,7 @@ async fn a_refused_registration_rotates_after_endpoint_change_or_observed_remova
 #[tokio::test]
 async fn restarting_during_a_file_or_directory_refusal_keeps_saved_choices() {
     for refuse_directory in [false, true] {
-        let root = root();
+        let root = private_tempdir();
         register(root.path(), "alpha", "Alpha", 18371);
         legacy(root.path(), 18372);
         let service = VoiceService::load(root.path());
@@ -381,7 +377,7 @@ async fn restarting_during_a_file_or_directory_refusal_keeps_saved_choices() {
 
 #[tokio::test]
 async fn disabling_legacy_keeps_its_binding_but_requires_a_fresh_legacy_offer() {
-    let root = root();
+    let root = private_tempdir();
     legacy(root.path(), 18372);
     let service = VoiceService::load(root.path());
     let before = service.list("epoch", false).await;
@@ -401,7 +397,7 @@ async fn disabling_legacy_keeps_its_binding_but_requires_a_fresh_legacy_offer() 
 #[tokio::test]
 async fn legacy_and_selected_services_get_the_full_start_readiness_budget() {
     for is_legacy in [true, false] {
-        let root = root();
+        let root = private_tempdir();
         let (port, provider) = synthetic_provider_with_ready_delay(Duration::from_secs(2)).await;
         if is_legacy {
             legacy(root.path(), port);
@@ -431,7 +427,7 @@ async fn legacy_and_selected_services_get_the_full_start_readiness_budget() {
 
 #[tokio::test]
 async fn discovery_keeps_its_short_readiness_deadline() {
-    let root = root();
+    let root = private_tempdir();
     let (port, provider) = synthetic_provider_with_ready_delay(Duration::from_secs(2)).await;
     register(root.path(), "alpha", "Alpha", port);
     let result = VoiceService::load(root.path()).list("epoch", true).await;
@@ -442,7 +438,7 @@ async fn discovery_keeps_its_short_readiness_deadline() {
 
 #[tokio::test]
 async fn checked_list_finishes_with_partial_observations_when_31_services_are_silent() {
-    let root = root();
+    let root = private_tempdir();
     let (fast, provider) = synthetic_provider_with_ready_delay(Duration::ZERO).await;
     let silent = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
@@ -479,7 +475,7 @@ async fn checked_list_finishes_with_partial_observations_when_31_services_are_si
 #[tokio::test]
 async fn a_binding_store_fault_keeps_unchanged_sessions_but_refuses_new_identities() {
     for unsafe_mode in [false, true] {
-        let root = root();
+        let root = private_tempdir();
         register(root.path(), "alpha", "Alpha", 18371);
         register(root.path(), "beta", "Beta", 18372);
         legacy(root.path(), 18373);
@@ -554,7 +550,7 @@ async fn a_binding_store_fault_keeps_unchanged_sessions_but_refuses_new_identiti
 
 #[tokio::test]
 async fn reloads_empty_and_partial_registries_and_pins_each_identity() {
-    let root = root();
+    let root = private_tempdir();
     let service = VoiceService::load(root.path());
     let empty = service.list("epoch", false).await;
     assert!(empty.services.is_empty());
@@ -633,7 +629,7 @@ async fn reloads_empty_and_partial_registries_and_pins_each_identity() {
 
 #[tokio::test]
 async fn legacy_omission_uses_only_its_original_offer() {
-    let root = root();
+    let root = private_tempdir();
     let service = VoiceService::load(root.path());
     let mut greeting = json!({"capabilities":[]});
     assert!(service.advertise(&mut greeting).is_none());
@@ -701,7 +697,7 @@ fn bound_request_requires_two_non_null_canonical_fields() {
 
 #[tokio::test]
 async fn list_without_check_does_not_dial_and_observations_advance_revision() {
-    let root = root();
+    let root = private_tempdir();
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .unwrap();
@@ -793,7 +789,7 @@ async fn start_test_stream(service: &VoiceService, selection: VoiceSelection) {
 
 #[tokio::test]
 async fn choosing_a_b_a_uses_the_shared_slot_and_negotiates_flags_each_time() {
-    let root = root();
+    let root = private_tempdir();
     let offered = json!({"owns_calls":true,"input_gate":true});
     let (a, mut upstream_a) =
         synthetic_provider_sequence_with(ToolDefinitions::default(), offered).await;

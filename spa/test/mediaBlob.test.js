@@ -2,12 +2,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as mediaBlob from "../src/core/mediaBlob.js";
 import { attachMediaSource, releaseMediaSource } from "../src/core/mediaBlob.js";
+import { attachPreviewMedia } from "../src/core/previewMedia.js";
 import { openAttachmentLightbox } from "../src/core/threadAttachmentLightbox.js";
 
 const originalCreate = URL.createObjectURL;
 const originalRevoke = URL.revokeObjectURL;
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   URL.createObjectURL = originalCreate;
   URL.revokeObjectURL = originalRevoke;
   document.body.replaceChildren();
@@ -52,7 +54,7 @@ describe("cached media Blob URLs", () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:failed");
   });
 
-  it("reuses one incrementally assembled Blob and drops its source pages", async () => {
+  it("builds one Blob, reuses it and drops its source pages", async () => {
     const OriginalBlob = globalThis.Blob;
     const parts = [];
     globalThis.Blob = class extends OriginalBlob {
@@ -63,8 +65,10 @@ describe("cached media Blob URLs", () => {
     };
     try {
       const create = vi.spyOn(URL, "createObjectURL");
-      const pages = ["YWI=", "Y2Q=", "ZWY="];
-      const body = mediaBlob.createMediaBody(pages, "video/webm");
+      const pages = ["YWI=", { body: "Y2Q=" }, undefined, "ZWY="];
+      delete pages[2];
+      const onBuilt = vi.fn();
+      const body = mediaBlob.createMediaBody(pages, "video/webm", onBuilt);
       const tile = document.createElement("video");
       const lightbox = document.createElement("video");
       document.body.append(tile, lightbox);
@@ -74,15 +78,73 @@ describe("cached media Blob URLs", () => {
       expect(create).toHaveBeenCalledTimes(2);
       expect(create.mock.calls[0][0]).toBe(create.mock.calls[1][0]);
       expect(await create.mock.calls[0][0].text()).toBe("abcdef");
-      expect(parts).toHaveLength(3);
-      expect(parts.map((step) => step.length)).toEqual([1, 2, 2]);
-      expect(parts[1][0]).toBeInstanceOf(OriginalBlob);
+      expect(parts).toHaveLength(1);
+      expect(parts[0]).toHaveLength(4);
+      expect(parts[0].every((part) => part instanceof Uint8Array)).toBe(true);
       expect(pages).toHaveLength(0);
       expect(body.pages).toBeNull();
+      expect(onBuilt).toHaveBeenCalledOnce();
       create.mockRestore();
     } finally {
       globalThis.Blob = OriginalBlob;
     }
+  });
+
+  it("preserves the source pages when decoding fails", async () => {
+    const pages = ["YWI=", "Y==="];
+    const onBuilt = vi.fn();
+    const body = mediaBlob.createMediaBody(pages, "video/webm", onBuilt);
+    await expect(mediaBlob.mediaBodyBytes(body)).rejects.toMatchObject({ name: "InvalidCharacterError" });
+    expect(body.blob).toBeNull();
+    expect(body.pages).toEqual(["YWI=", "Y==="]);
+    expect(onBuilt).not.toHaveBeenCalled();
+  });
+
+  it("yields during a large build and shares the result between consumers", async () => {
+    const page = "YWJj".repeat(512 * 1024);
+    const pages = Array(5).fill(page);
+    const onBuilt = vi.fn();
+    const body = mediaBlob.createMediaBody(pages, "video/webm", onBuilt);
+    let resume;
+    const firstYield = new Promise((resolve) => { resume = resolve; });
+    const giveBrowserTurn = vi.fn().mockResolvedValue().mockReturnValueOnce(firstYield);
+    vi.stubGlobal("scheduler", { yield: giveBrowserTurn });
+
+    const preparing = mediaBlob.prepareLargeMediaBody(body);
+    expect(mediaBlob.prepareLargeMediaBody(body)).toBe(preparing);
+    expect(giveBrowserTurn).toHaveBeenCalledOnce();
+    expect(body.pages).toHaveLength(5);
+    expect(body.blob).toBeNull();
+    resume();
+    await preparing;
+
+    expect(body.blob.size).toBe(5 * 3 * 512 * 1024);
+    expect(await body.blob.slice(-3).text()).toBe("abc");
+    expect(pages).toHaveLength(0);
+    expect(body.pages).toBeNull();
+    expect(onBuilt).toHaveBeenCalledOnce();
+    expect(mediaBlob.prepareLargeMediaBody(body)).toBeUndefined();
+  });
+
+  it("does not attach a prepared preview after its source is released", async () => {
+    const page = "YWJj".repeat(512 * 1024);
+    const body = mediaBlob.createMediaBody(Array(5).fill(page), "image/png");
+    const image = document.createElement("img");
+    document.body.append(image);
+    let resume;
+    const firstYield = new Promise((resolve) => { resume = resolve; });
+    const yieldTurn = vi.fn().mockResolvedValue().mockReturnValueOnce(firstYield);
+    vi.stubGlobal("scheduler", { yield: yieldTurn });
+
+    attachPreviewMedia(image, body, { path: "preview.png", file: { mime: "image/png" } });
+    const preparing = mediaBlob.prepareLargeMediaBody(body);
+    releaseMediaSource(image);
+    resume();
+    await preparing;
+
+    expect(image.isConnected).toBe(true);
+    expect(image.hasAttribute("src")).toBe(false);
+    expect(body.pages).toBeNull();
   });
 
   it("stops video immediately when dismissal starts, before removing the dialog", async () => {

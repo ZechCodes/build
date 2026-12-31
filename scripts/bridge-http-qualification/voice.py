@@ -63,18 +63,24 @@ def desktop_client(electron):
     return {"VOICE_ELECTRON": str(electron.resolve(strict=True)), **display}
 
 
+def private_voice_state(home):
+    directory = home
+    for name in (".local", "state", "build-dev"):
+        directory = directory / name
+        directory.mkdir(mode=0o700, exist_ok=True)
+    return directory
+
+
 def write_voice_config(home, port):
     """The operator's opt-in, where the dev bridge reads it once at startup."""
-    state_root = home / ".local/state/build-dev"
-    state_root.mkdir(parents=True, exist_ok=True)
-    path = state_root / "voice.json"
+    path = private_voice_state(home) / "voice.json"
     path.touch(mode=0o600)
     path.write_text(json.dumps({"enabled": True, "adapter": "edgeinstant", "model": MODEL, "port": port}))
 
 
 def write_build_service(home, port):
-    directory = home / ".local/state/build-dev/voice.d"
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    directory = private_voice_state(home) / "voice.d"
+    directory.mkdir(mode=0o700, exist_ok=True)
     path = directory / "speech-fixture.tmp"
     path.touch(mode=0o600)
     path.write_text(json.dumps({"version": 1, "name": BUILD_SERVICE, "adapter": "build", "port": port}))
@@ -201,7 +207,7 @@ def main():
     run_dir = Path(tempfile.mkdtemp(prefix="voice-", dir=args.scratch_root))
     print(f"Evidence: {run_dir}", flush=True)
     for name in ["home", "tmp", "empty-ca-dir"]:
-        (run_dir / name).mkdir()
+        (run_dir / name).mkdir(mode=0o700)
     write_recording(run_dir / "microphone.wav")
     env = run.base_environment(run_dir)
     script_dir = Path(__file__).resolve().parent

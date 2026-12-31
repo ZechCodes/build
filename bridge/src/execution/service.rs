@@ -6,11 +6,14 @@ use crate::timing::WaitTimer;
 use crate::transport::Frame;
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
+
+const MAX_ASSET_READS: usize = 8;
 
 pub struct ExecutionService {
     pub(crate) dispatcher: Arc<Dispatcher>,
     sessions: Arc<ClientSessions>,
+    asset_reads: Arc<Semaphore>,
 }
 
 /// The caller keeps this handle through writing its response. Dropping it
@@ -70,8 +73,25 @@ impl ExecutionService {
         Arc::new(Self {
             dispatcher,
             sessions,
+            asset_reads: Arc::new(Semaphore::new(MAX_ASSET_READS)),
         })
     }
+    pub(crate) fn try_asset_read(&self) -> Option<OwnedSemaphorePermit> {
+        self.asset_reads.clone().try_acquire_owned().ok()
+    }
+
+    pub(crate) fn open_asset(
+        &self,
+        locator: crate::app::asset_reads::AssetLocator,
+    ) -> Result<crate::app::asset_reads::AssetReader, crate::api::ApiError> {
+        let handler = self.dispatcher.handler();
+        let open = handler
+            .assets
+            .as_ref()
+            .ok_or_else(|| crate::api::ApiError::unavailable("asset reader unavailable"))?;
+        open(locator)
+    }
+
     pub fn sessions(&self) -> Arc<ClientSessions> {
         self.sessions.clone()
     }

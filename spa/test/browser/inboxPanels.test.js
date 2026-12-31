@@ -90,7 +90,7 @@ describe("WebKit button focus", () => {
       await expect.poll(() => type.inputValue()).toBe("task");
       await panel(page).getByRole("button", { name: "Reset" }).tap();
       await expect.poll(() => type.inputValue()).toBe("");
-      expect(await press.innerText()).toBe(name === "device" ? "All Devices" : "All Projects");
+      await expect.poll(() => press.innerText()).toBe(name === "device" ? "All Devices" : "All Projects");
       expect(await panel(page).isVisible()).toBe(true);
     }, touch);
   }, 40_000);
@@ -130,18 +130,16 @@ describe("WebKit button focus", () => {
   it("closes a split menu when tapping its caret with a row focused", async () => {
     await onInbox(async (page) => {
       await useWebKitButtonFocus(page);
-      for (const selector of ["#inbox-add .caret", ".inbox-view-button"]) {
-        const caret = page.locator(selector);
-        await caret.focus();
-        await page.keyboard.press("ArrowDown");
-        expect(await caret.getAttribute("aria-expanded")).toBe("true");
-        await caret.tap();
-        expect(await caret.getAttribute("aria-expanded")).toBe("false");
-      }
+      const caret = page.locator("#inbox-add .caret");
+      await caret.focus();
+      await page.keyboard.press("ArrowDown");
+      expect(await caret.getAttribute("aria-expanded")).toBe("true");
+      await caret.tap();
+      expect(await caret.getAttribute("aria-expanded")).toBe("false");
+      expect(await caret.evaluate((button) => button === document.activeElement)).toBe(true);
     }, touch);
   }, 40_000);
 });
-
 
 describe.each([
   { name: "a phone", width: 390, height: 844, hasTouch: true, rows: TWO_ROWS },

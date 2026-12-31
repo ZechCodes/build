@@ -58,7 +58,7 @@ import { buildNoticeLine } from "./buildNoticeLine.js";
 import { activityLineHtml } from "./activityLine.js";
 import { eventIcon, noticeIcon, taskIcon } from "./activityIcons.js";
 import { compactAgentMessage } from "./conversationDetail.js";
-import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
+import { cacheMessageSecrets, messageSecretsHtml, provisionalSecrets, secretSummary } from "./sentSecrets.js";
 import {
   chatAvatarHtml, chatDateDividerHtml, chatDayKey, chatMessageHeadHtml, chatSpeakerHtml, chatTimeHtml, chatUnreadDividerHtml,
   continuesSpeakerRun, refreshChatTimes,
@@ -216,7 +216,7 @@ export const provisionalThreadItem = ({ operationId, message = {}, sequence = nu
     sequence,
     body: message.body || "",
     attachments: message.attachments || [],
-    ...(Array.isArray(message.secret_ids) ? { secret_ids: [...message.secret_ids] } : {}),
+    ...provisionalSecrets(message),
     ...(message.viewing_context ? { viewing_context: message.viewing_context } : {}),
     ...(message.reply_to ? { reply_to: message.reply_to } : {}),
     created_at: new Date().toISOString(),
@@ -285,7 +285,7 @@ export function mergeThreadItems(held = [], arriving = []) {
     for (const [key, item] of standIns) {
       if (standsInFor(item, arrived) && standIns.delete(key)) byKey.delete(key);
     }
-    if (!olderThanHeld(arrived, byKey.get(threadItemKey(arrived)))) put(arrived);
+    if (!olderThanHeld(arrived, byKey.get(threadItemKey(arrived)))) put(cacheMessageSecrets(arrived));
   }
   return [...byKey.values()].sort((one, other) => orderingSequence(one) - orderingSequence(other));
 }
@@ -428,7 +428,7 @@ export function threadPageFloor(items = [], digests = []) {
  *  way of refreshing a persisted conversation without owning one. Null for a
  *  payload holding nothing: an empty window is not worth a seed. */
 export function windowFromThreadPayload(threadPayload) {
-  const items = (threadPayload && threadPayload.items) || [];
+  const items = (threadPayload?.items || []).map(cacheMessageSecrets);
   if (!items.length && !threadPayload?.thread_id) return null;
   const deliveredSequence = items.reduce(
     (highest, item) => Math.max(highest, item.data?.sequence || 0, item.data?.updated_sequence || 0),
@@ -702,26 +702,6 @@ function outcomeMarkerHtml(outcome, agentLabel) {
 const messageContextHtml = (message) => message.viewing_context?.items?.length
   ? `<div class="message-viewing-context">${viewingContextChipsHtml(message.viewing_context)}</div>` : "";
 
-const secretMetadataById = (source, secretId) => {
-  if (source instanceof Map) return source.get(secretId);
-  if (Array.isArray(source)) return source.find((entry) => entry?.secret_id === secretId);
-  return source && typeof source === "object" ? source[secretId] : null;
-};
-
-/** Sent rows name only secret ids. Metadata and display copy come from the
- * cache snapshot supplied by the surface; history cannot fabricate a chip. */
-function messageSecretsHtml(message, secretMetadata) {
-  if (!Array.isArray(message.secret_ids)) return "";
-  const chips = message.secret_ids.flatMap((secretId) => {
-    const metadata = secretMetadataById(secretMetadata, secretId);
-    const label = secretChipLabel(metadata);
-    const entries = secretMetadata instanceof Map ? [...secretMetadata.values()] : Object.values(secretMetadata || {});
-    const override = secretOverridesEnvironment(metadata, entries) ? ' <span class="badge secret-override-chip">overrides environment</span>' : "";
-    return label ? [`<span class="thread-secret-chip">${esc(label)}${override}</span>`] : [];
-  });
-  return chips.length ? `<div class="thread-secret-chips">${chips.join("")}</div>` : "";
-}
-
 const DELIVERY_STATUS_META = {
   sending: { label: "Sending", description: "Sending to Build" },
   queued: { label: "Queued", description: "Queued for the agent" },
@@ -960,7 +940,8 @@ function replyContext(items, canReply, olderOnBridge) {
 
 function messageActionsHtml(message, context, written) {
   const canReply = context.canReply && message.sequence && !message.provisional && !message.retired_post_thread_id;
-  return messageButtonsHtml(isReaderMessage(message) ? "" : written, canReply ? message.id : null);
+  const reader = isReaderMessage(message);
+  return messageButtonsHtml(reader ? "" : written, canReply ? message.id : null, reader ? null : message.secrets);
 }
 
 function messageReplyHtml(message, context) {
@@ -1116,9 +1097,9 @@ function sentMessageHtml(message, context) {
   // markdownHtml escapes all input before adding its fixed safe tag set.
   return `<article class="thread-message thread-sent chat-msg"${agentMessageSequenceAttribute(message, context)}>
     ${chatSpeakerHtml(destination, messageActionsHtml(message, context, body))}
-    ${compact ? "" : sentPressHtml(key, bodyId, open, firstLine(body).trim())}
+    ${compact ? "" : sentPressHtml(key, bodyId, open, firstLine(body).trim() || secretSummary(message.secrets))}
     <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
-      ${attachmentsHtml(message.attachments, threadState)}
+      ${attachmentsHtml(message.attachments, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
       ${compact ? linksHtml(message.links) : ""}
     </div>
   </article>`;

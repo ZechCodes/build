@@ -104,8 +104,8 @@ export function writeProvisionalMessage(address, operationId, message, localPost
 
 /** Resolve only a fresh send. Claims, retries and earlier pending posts keep
  * their saved generation even when another tab has since cleared the chat. */
-export const stageProvisionalMessage = (address, operationId, localPost) =>
-  writeLocalPost(address, operationId, localPost, localPost.message, true);
+export const stageProvisionalMessage = (address, operationId, localPost, secrets) =>
+  writeLocalPost(address, operationId, localPost, { ...localPost.message, secrets }, true);
 
 async function writeLocalPost(address, operationId, localPost, message, resolveGeneration = false) {
   const { deviceId } = address;

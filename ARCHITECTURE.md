@@ -10131,8 +10131,12 @@ scope preselected (one: direct; several: choose; none: unavailable). Settings
 never uploads or sends a message; the user's own send activates a grant.
 Available project grants with a live inherited name show “overrides environment”. The composer
 menu reads cached support, and current-greeting capability checks authorize
-the actual create/revoke/post calls. Draft and sent chips resolve exact IDs from
-the metadata cache; `secrets.changed` only invalidates a scope and causes an
+the actual create/revoke/post calls. Sent chips paint from the public references
+on the cached message. Pending posts project those same fields from the draft,
+keeping them separate from the secret IDs used for dispatch. The bridge echo
+replaces them with its frozen references. A matching inventory ID supplies
+current metadata and status. Without it, the frozen name, scope, lifetime and
+expiry still render. `secrets.changed` only invalidates a scope and causes an
 authoritative `secrets.list` refresh. No value enters IndexedDB, thread history,
 push content or chip markup.
 

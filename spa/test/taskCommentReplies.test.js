@@ -27,6 +27,23 @@ const render = (timeline, reading = context) => {
 };
 
 describe("task comment reply quotes", () => {
+  it("quotes a secret-only comment and copies just its public summary", () => {
+    const ref = { secret_id: "sec_old", name: "<b>TEST</b>", scope: "project", ttl_seconds: null, expires_at: null };
+    const timeline = [{ ...parent, body: "", secrets: [ref] }, between, { ...reply, body: "", secrets: [ref] }];
+    const host = render(timeline);
+    const quote = host.querySelector(".reply-excerpt");
+    expect(quote.textContent).toContain(ref.name);
+    expect(quote.querySelector("b")).toBeNull();
+    const copy = host.querySelector("#comment-tc-parent .message-copy").dataset.copyText;
+    expect(copy).toContain(ref.name);
+    expect(copy).not.toContain(ref.secret_id);
+    expect(host.querySelector("#comment-tc-reply .secret-chip-icon svg")).not.toBeNull();
+    expect(host.querySelector("#comment-tc-reply .message-copy")).toBeNull();
+    const hidden = render(timeline, { ...context, taskSecrets: { hidden: true } });
+    expect(hidden.querySelector(".reply-excerpt").textContent).not.toContain(ref.name);
+    expect(hidden.querySelector(".message-copy")).toBeNull();
+  });
+
   it("omits only the task page quote directly below its source", () => {
     const direct = render([parent, reply]);
     expect(direct.querySelector(".reply-quote")).toBeNull();

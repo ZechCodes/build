@@ -58,6 +58,7 @@ class RtcController(Controller):
         return Response(payload, headers=PRIVATE)
 
 
+
 async def _mint(db, user_id, binding, target, *, renewable):
     key_id = os.environ.get(ice_servers.CF_TURN_KEY_ID_ENV)
     api_token = os.environ.get(ice_servers.CF_TURN_KEY_API_TOKEN_ENV)
@@ -68,10 +69,11 @@ async def _mint(db, user_id, binding, target, *, renewable):
     if renewable:
         lifetime = timedelta(seconds=ice_servers.RENEWABLE_TTL_SECONDS)
         options.update(ttl_seconds=ice_servers.RENEWABLE_TTL_SECONDS, require_tag=True)
-    reservation = await turn_logins.reserve(db, user_id, binding, target, key_id, lifetime=lifetime)
+    mint = turn_tags.Mint()
+    reservation = await turn_logins.reserve(db, user_id, binding, target, key_id, mint=mint, lifetime=lifetime)
     if not reservation:
         return ice_servers.STUN_ONLY
-    tag = await turn_tags.for_mint(db, user_id)
+    tag = mint.tag
     if renewable and not tag:
         raise HTTPException(status_code=503, detail="TURN attribution unavailable")
     try:

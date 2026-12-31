@@ -15,9 +15,12 @@ DB imports, so a test needs no network.
 
 from __future__ import annotations
 
+import logging
 from copy import deepcopy
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "CF_TURN_KEY_API_TOKEN_ENV",
@@ -91,6 +94,7 @@ def ice_servers(
             # Tag support is optional. Only the original request decides the
             # user-visible failure, and its TTL and errors stay unchanged.
             pass
+        logger.warning("Cloudflare tagged TURN mint failed, retrying without attribution")
     return _mint(key_id, api_token, {"ttl": ttl_seconds}, REQUEST_TIMEOUT_SECONDS, send)
 
 

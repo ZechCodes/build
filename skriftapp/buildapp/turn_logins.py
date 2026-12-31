@@ -13,7 +13,7 @@ from skrift.db.models.user import User
 from skrift.hooks import APP_SHUTDOWN, APP_STARTUP, action
 from sqlalchemy import delete, or_, select, text, update
 
-from buildapp import ice_servers, turn_revoke_http
+from buildapp import ice_servers, turn_revoke_http, turn_tags
 from buildapp.alpha_membership import current_alpha_members
 from buildapp.bridge_http_auth import _client_active
 from buildapp.bridge_http_models import BridgeHttpClient
@@ -169,16 +169,24 @@ async def _reserve(db, user_id, binding, target, key, lifetime):
     await db.flush()
     if await db.scalar(select(TurnLogin.id).where(TurnLogin.id == row.id, lost_access())):
         return None
-    login_id = row.id
-    await db.commit()
-    return login_id
+    return row.id
 
 
-async def reserve(db, user_id, binding, target, key, *, lifetime=LIFETIME):
+async def reserve(db, user_id, binding, target, key, *, mint=None, lifetime=LIFETIME):
     if not binding:
         return None
     try:
-        return await _reserve(db, user_id, binding, target, key, lifetime)
+        login_id = await _reserve(db, user_id, binding, target, key, lifetime)
+        if login_id and mint is not None:
+            mint.tag = await turn_tags.for_mint(db, user_id)
+            if mint.tag:
+                return login_id
+            # The optional mapping failed and rolled back our pending login.
+            # Re-check authority and reserve again before the plain request.
+            login_id = await _reserve(db, user_id, binding, target, key, lifetime)
+        if login_id:
+            await db.commit()
+        return login_id
     except (NotAuthorizedException, ValueError):
         return None
     except Exception:

@@ -1,0 +1,312 @@
+.route-row, .wave { display: none; }
+
+/* The next four chapters share the morning stage and its moving daylight.
+   Outside this opt-in the same elements flow normally in document order. */
+[data-motion] :is(.walk, .conversation, .bench, .code) {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  margin: 0;
+  padding: 0;
+  max-width: none;
+  border: none;
+  opacity: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, #fff 3%, #f5fcffed 32%, #eef7ff66 62%, transparent);
+}
+[data-motion] [data-current] { pointer-events: auto; }
+[data-motion] :is(.walk, .conversation, .bench, .code) p { color: #233b41; }
+[data-motion] :is(.answer, .workspace, .changes) .capture { transition: none; }
+[data-motion] :is(.answer, .workspace, .changes) .screens, [data-motion] .sound {
+  position: relative;
+  isolation: isolate;
+}
+[data-motion] :is(.answer, .workspace, .changes) .screens::before,
+[data-motion] .sound::before, [data-motion] .route-row::before {
+  content: "";
+  position: absolute;
+  inset: calc(-1 * var(--rim));
+  border: 2px solid white;
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse 19% 6px at 25% 0%, white, #ffd3a7 24%, #c7a8ff 43%, transparent),
+    radial-gradient(ellipse 20% 6px at 78% 100%, white, #ffbd9d 20%, #9ae7ff 49%, transparent),
+    linear-gradient(118deg, #efffffb8, #9ecde08c 16%, #ffffffee 18%, #fff6 55%, #ffe5a580 70%, #fff 72%, #c5dfff75);
+  box-shadow: inset 0 -4px 4px #7c98a675, inset 0 0 0 3px #88adbf68, inset 0 2px 8px white,
+              0 3px 0 #608ba9a1, 0 6px 1px white, 0 22px 65px -12px #00384944;
+  z-index: -1;
+  pointer-events: none;
+}
+[data-motion] :is(.answer, .workspace, .changes) .steps {
+  position: relative;
+  z-index: 1;
+  margin-bottom: calc(var(--rim) + 1.7svh);
+  justify-content: center;
+}
+[data-motion] :is(.answer, .workspace, .changes) .steps label {
+  font-size: clamp(13px, 1.1vw, 16px);
+  padding: .76em 1.05em;
+  box-shadow: 0 1px 3px #182a3722;
+  white-space: nowrap;
+}
+
+/* Lift the real first row from Tasks and let the question open beneath it. */
+[data-motion] .route-row {
+  display: block;
+  position: absolute;
+  pointer-events: none;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: min(45vw, 78svh);
+  aspect-ratio: 13.04;
+  z-index: 4;
+}
+.route-row::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background: #f4f4f4 url("/landing/generated/app/dashboard.webp") 94% 35.04% / 162.6% auto;
+  box-shadow: inset 4px 0 #30e6ac;
+}
+[data-motion] :is(.trail-intro, .review-intro, .decision, .bench) {
+  display: block;
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  aspect-ratio: auto;
+  min-height: 0;
+  color: var(--ink);
+}
+[data-motion] .trail-intro :is(small,h2), [data-motion] .decision .choice,
+[data-motion] .work-intro, [data-motion] .pair {
+  position: absolute;
+  left: var(--edge);
+  width: 39vw;
+  max-width: 650px;
+  margin: 0;
+}
+[data-motion] .trail-intro small { top: 13svh; color: var(--green); }
+[data-motion] .trail-intro h2 { top: 19svh; font-size: min(6.1vw, 11svh); }
+[data-motion] .choice { top: 50svh; }
+[data-motion] .choice h3 { font-size: min(3.4vw, 6svh); }
+[data-motion] :is(.choice,.work-intro,.review-intro,.voice-intro) p { font-size: min(1.65vw, 2.55svh, 24px); margin-top: 2svh; }
+[data-motion] .answer {
+  position: absolute;
+  margin: 0;
+  width: min(38vw, 57svh, 600px);
+  max-width: none;
+  top: 49%;
+  left: 73%;
+  translate: -50% -50%;
+}
+[data-motion] .answer:not([data-manual]) .screens::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  left: var(--tap-x);
+  top: var(--tap-y);
+  translate: -50% -50%;
+  width: 25%;
+  aspect-ratio: 1;
+  border: 3px solid #027e60;
+  background: #5cffce3b;
+  border-radius: 50%;
+  transform: scale(var(--tap));
+  opacity: var(--ring);
+}
+[data-motion] .answer:not([data-manual]) .answered {
+  clip-path: inset(0 0 calc(74% * (1 - var(--sent))) 0);
+}
+
+/* Concentric sound fronts give way to a wave of mint glass, with one
+   speaker in focus. All four transcript lines stay in the reading order. */
+[data-motion] .conversation {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: linear-gradient(#f9ffff 0%, #f7fcfff0 36%, #ebf9ffa1 62%, #f1fcff44 80%, #fff);
+}
+[data-motion] .voice-intro { gap: 6vw; }
+[data-motion] .voice-intro h2 { font-size: min(5.85vw, 9svh); }
+[data-motion] .exchange { gap: 2.3svh 1.2vw; }
+[data-motion] .exchange dd { font-size: min(2.1vw, 3.35svh); color: #142e32; }
+[data-motion] .exchange [data-speaking] { color: #006348; }
+[data-motion] .sound {
+  margin: 10svh auto 5svh;
+  padding: 0;
+  width: min(37vw, 55svh);
+}
+[data-motion] .voice { width: 100%; }
+[data-motion] .sound::after { display: none; }
+[data-motion] .wave {
+  display: flex;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  width: 105vw;
+  height: 28svh;
+  justify-content: space-between;
+  z-index: -2;
+}
+.wave i {
+  width: 1.42%;
+  border: 1px solid #fff;
+  border-radius: 100vw;
+  background: linear-gradient(96deg, white, #adfff4 14%, #00be99c2 38%, #007d7266 52%, #e0fff8 87%, white);
+  box-shadow: inset -1px -6px 3px #02808177, 1px 3px 4px #0d576b49;
+}
+[data-motion] .conversation .aside { position: relative; margin: 0 auto; border-radius: 14px; background: #ffffffde; box-shadow: 0 0 0 7px #ffffffde; max-width: 85%; font-size: min(1.7svh, 17px); }
+
+/* The console rises out of the editor. Only its output is masked. */
+[data-motion] .work-intro { left: min(var(--edge), 7vw); top: 12svh; width: 29vw; }
+[data-motion] .work-intro h2 { font-size: min(4.45vw, 7.2svh); }
+[data-motion] .pair { left: min(var(--edge), 7vw); top: 54svh; width: min(27vw, 37svh); }
+[data-motion] .pair p { font-size: min(1.35vw, 1.95svh); margin-top: 2svh; }
+[data-motion] .workspace {
+  position: absolute;
+  width: min(56vw, 102svh);
+  right: 5vw;
+  top: 49%;
+  translate: 0 -50%;
+}
+[data-motion] .workspace:not([data-manual]) .screens { clip-path: inset(-12% -10% calc(-1 * var(--rim) - 6px)); }
+[data-motion] .workspace:not([data-manual]) .terminal {
+  position: relative;
+  background: white url("/landing/generated/app/editor.webp") center / cover;
+}
+[data-motion] .workspace:not([data-manual]) .terminal picture {
+  clip-path: inset(58.4% 0 0);
+  transform: translateY(var(--console));
+}
+[data-motion] .workspace:not([data-manual]) .terminal::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: inset(var(--printed) 0 0);
+  background: #131313;
+  transform: translateY(var(--console));
+}
+
+/* The review takes the place of the workspace on the same glass surface. */
+[data-motion] .review-intro > div { display: block; margin: 0; width: 86%; position: absolute; left: 7%; top: 6svh; }
+[data-motion] .review-intro small { margin-bottom: 1svh; }
+[data-motion] .review-intro h2 { font-size: min(4.2vw, 6svh); }
+[data-motion] .review-intro p { position: absolute; left: 49%; top: 0; max-width: 31em; margin: 0; }
+[data-motion] .code { background: linear-gradient(#fff, #f6fcffff 17%, #f5faff44 55%, transparent); }
+[data-motion] .changes {
+  position: absolute;
+  margin: 0;
+  width: min(84vw, 119svh, 1560px);
+  bottom: 7svh;
+  left: 50%;
+  translate: -50% 0;
+}
+[data-motion] .changes .capture { padding: 0; position: relative; }
+[data-motion] .changes:not([data-manual]) .review::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  clip-path: inset(var(--diff) 28.36% 41.09% 18.16%);
+  background: white;
+}
+[data-motion] .changes:not([data-manual]) .commented picture {
+  /* Reveal below line 18 and below the existing sidebar comment. Keep
+     the capture's white background in place as the new comment opens. */
+  --inline: calc(50.22% + 49.78% * var(--comment));
+  --sidebar: calc(70% + 30% * var(--comment));
+  clip-path: polygon(0 0, 100% 0, 100% var(--sidebar), 72.5% var(--sidebar), 72.5% var(--inline), 0 var(--inline));
+}
+[data-motion] .changes:not([data-manual]) .merged {
+  clip-path: circle(calc(100% * var(--merge)) at 46% 54%);
+}
+[data-motion] .changes:not([data-manual]) .merged::after {
+  content: "";
+  position: absolute;
+  inset: 48% 3% 39% 37%;
+  border: 2px solid #00a477;
+  border-radius: 7px;
+  background: #45ffd128;
+  opacity: var(--done);
+}
+
+@media (max-width: 760px) {
+  [data-motion] :is(.walk,.bench,.code) { background: linear-gradient(#fff 1%, #fafcfffa 25%, #ecfaff9e 53%, transparent); }
+  [data-motion] .route-row {
+    width: min(85vw, 50svh);
+    aspect-ratio: 5.67;
+  }
+  .route-row::after { background-image: url("/landing/generated/app/dashboard-phone.webp"); background-size: 112.75% auto; background-position: 50% 41.7%; }
+  [data-motion] .trail-intro small { top: 3svh; }
+  [data-motion] .trail-intro h2, [data-motion] .review-intro > div, [data-motion] .decision .choice, [data-motion] .work-intro {
+    width: 88vw;
+    left: 6vw;
+    top: 3svh;
+  }
+  [data-motion] .trail-intro h2 { top: 6.5svh; }
+  [data-motion] :is(.trail-intro,.voice-intro,.work-intro,.review-intro) h2 { font-size: min(8.2vw, 4.5svh); }
+  [data-motion] .trail-intro br { display: none; }
+  [data-motion] .trail-intro h2 { font-size: min(7.7vw, 4.2svh); }
+  [data-motion] .decision .choice { top: 13svh; }
+  [data-motion] .choice h3 { font-size: min(5.7vw, 3svh); }
+  [data-motion] :is(.choice,.work-intro,.review-intro,.voice-intro) p {
+    font-size: min(4vw, 1.97svh);
+    line-height: 1.4;
+    max-width: none;
+    margin-top: 1svh;
+    position: static;
+  }
+  [data-motion] :is(.answer,.workspace,.changes) {
+    top: auto;
+    bottom: 5svh;
+    left: 50%;
+    right: auto;
+    translate: -50% 0;
+    width: min(88vw, 43svh);
+    max-width: none;
+  }
+  [data-motion] :is(.answer,.workspace,.changes) .steps label { font-size: min(3.6vw, 1.82svh); padding: .8em .91em; }
+  [data-motion] .voice-intro { gap: 4svh; }
+  [data-motion] .exchange { gap: 1.7svh 4vw; }
+  [data-motion] .exchange dd { font-size: min(5.2vw, 2.6svh); }
+  [data-motion] .exchange dt { font-size: min(3vw, 1.6svh); }
+  [data-motion] .sound { width: min(83vw, 41svh); margin: 13svh auto 4svh; }
+  [data-motion] .wave { top: -5svh; height: 12svh; }
+  [data-motion] .conversation .aside { padding: 0; }
+  [data-motion] .workspace { width: min(88vw, 30svh); bottom: 4svh; }
+  [data-motion] .workspace:not([data-manual]) .terminal { background-image: url("/landing/generated/app/editor-phone.webp"); }
+  [data-motion] .workspace:not([data-manual]) .terminal picture { clip-path: inset(59% 0 0); }
+  [data-motion] .workspace:not([data-manual]) .terminal::after { clip-path: inset(var(--printed) 0 6.8%); }
+  [data-motion] .pair { width: min(82vw, 46svh); left: 50%; translate: -50% 0; top: 37svh; }
+  [data-motion] .pair p { font-size: min(4.2vw, 2.1svh); background: #ffffffe8; padding: 1em; border-radius: 14px; }
+  [data-motion] .changes { width: min(88vw, 39.5svh); }
+  [data-motion] .changes:not([data-manual]) .review::after { clip-path: inset(var(--diff) 3.28% 21.14%); }
+  [data-motion] .changes:not([data-manual]) .commented picture { clip-path: inset(0 0 calc(32.37% * (1 - var(--comment))) 0); }
+  [data-motion] .changes:not([data-manual]) .merged::after { inset: 42% 4% 43%; }
+}
+
+[data-motion] .signal {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  height: 53vmin;
+  aspect-ratio: 1;
+  pointer-events: none;
+  z-index: 4;
+}
+.signal i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: inset 0 0 0 4px #acfff899, inset 1px 1px 0 5px #008e9770, 0 2px 3px #158ba996, 0 0 18px #fff;
+  background: radial-gradient(closest-side, transparent 86%, #c0fff744 93%, #b3f8fe55 96%, #ffffffe0 98%, #acf5d9a6 99%);
+}
+@media (max-width: 760px) {
+  [data-motion] .workspace { transform-origin: center bottom; }
+}

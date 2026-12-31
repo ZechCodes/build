@@ -81,7 +81,7 @@ function ignoredByContext(target) {
 }
 
 test("finds the page's sources and the landing stage", () => {
-  assert.ok(sourceFiles(sourceDir).length > 10);
+  assert.ok(sourceFiles(sourceDir).includes(path.join(sourceDir, "pages", "index.astro")));
   assert.ok(landingStageCopies().some(([source]) => source === "landing"), "the stage copies landing/");
 });
 

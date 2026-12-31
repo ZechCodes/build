@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 220" preserveAspectRatio="none">
+  <defs>
+    <pattern id="levels" width="12" height="5" patternUnits="userSpaceOnUse">
+      <path stroke="#059b72" stroke-opacity=".65" stroke-width="1.5" d="M0 0.75h8"/>
+    </pattern>
+  </defs>
+  <path fill="url(#levels)" d="M0 106Q64 108 84 95T128 91C151 102 155 54 170 65S191 116 215 77 244 -29 265 22 276 119 299 77 321 26 338 57 357 106 389 94 409 60 429 85 449 94 494 102H720V118H494C455 125 427 114 402 133S371 128 350 161 331 198 303 143 277 131 264 162 245 235 220 166 209 119 172 150 141 129 119 124 89 142 62 125L0 113Z"/>
+</svg>

@@ -1,0 +1,343 @@
+/* In the still version both sections stay in reading order. */
+.dispatch { --rim: clamp(9px, 1.25vw, 23px); }
+.stage { position: relative; overflow: clip; isolation: isolate; }
+.sky, .portal, .morning-control[hidden] { display: none; }
+.brief { display: grid; grid-template-columns: 44% 46%; align-items: center; justify-content: space-between; padding-block: var(--chapter); }
+.intro { align-self: end; }
+.assignments { list-style: none; padding: 0; margin: 40px 0 0; display: grid; gap: 20px; align-self: start; }
+.timber { grid-area: 1 / 2 / 3; }
+.glass { position: relative; width: min(100%, 480px); margin: auto; }
+.face { position: relative; container-type: inline-size; }
+.project { border-radius: 2%; }
+.assignments li { position: relative; }
+.task-face {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  padding: 1em;
+  font-size: clamp(16px, 1.4vw, 22px);
+  letter-spacing: -.025em;
+}
+.task-face i { display: flex; }
+.task-face svg { width: 1.8em; height: 1.8em; }
+.task-face span { color: var(--green); }
+.task-face b { display: block; font-size: .76em; font-weight: 500; color: #394e57; margin-top: .24em; }
+@media (max-width: 760px) {
+  .brief { display: block; }
+  .timber { margin-top: 42px; }
+  .glass { width: min(96%, 390px); }
+  .task-face { font-size: clamp(13px, 3.75vw, 18px); }
+}
+
+/* Each slab has a back face, a refracting edge and a polished front.
+   Use the atrium again at a different angle behind the transparent bevel. */
+.bevel, .tasks .screens::before {
+  position: absolute;
+  inset: calc(-1 * var(--rim));
+  pointer-events: none;
+  border: 2px solid white;
+  border-radius: 16px;
+  background: linear-gradient(116deg, #fffc, #badaf34d 30%, #fff4 52%, #fffffff2 54%, #fff3 56%, #c5dce93d);
+  box-shadow: inset 0 0 0 2px #7191a575, inset 0 0 8px 5px white, 0 3px 0 #65758480, 0 5px 1px #ffffffd4, 0 23px 45px -10px #1e4a7045;
+}
+.bevel::before, .bevel::after {
+  content: "";
+  position: absolute;
+  border-radius: inherit;
+  inset: 0;
+}
+.bevel::before {
+  border: 1px solid #ffffffb5;
+  box-shadow: inset 0 2px 4px white, inset -4px -2px 6px #53718b61;
+  transform: translate3d(calc(-.55 * var(--rim)), calc(.55 * var(--rim)), -15px);
+}
+.bevel::after {
+  background:
+    radial-gradient(ellipse 16% 4px at 73% 0, white 10%, #fff7d7 23%, #fe946b99 42%, #9b88fe77 64%, transparent),
+    radial-gradient(ellipse 5px 25% at 100% 40%, white 5%, #ffffb3 20%, #eda978b8 35%, #71c6ffaf 55%, transparent),
+    radial-gradient(ellipse 19% 6px at 22% 100%, #fff 15%, #ffebc7 26%, #fda567ad 36%, #b8b5ff75 58%, transparent);
+}
+[data-motion] .bevel::before {
+  background: linear-gradient(135deg,#e0ffff60,#fff1 46%,#ffd792aa 48%,#fff8 49%,#95cced52 51%),
+              url("/landing/generated/app/atrium.webp") 70% 20% / cover;
+  padding: var(--rim);
+  mask: linear-gradient(white 0 0) content-box exclude, linear-gradient(white 0 0);
+}
+[data-motion] .face, [data-motion] .task-face { background: linear-gradient(112deg,#f8fdfff0,#edf7ffcd 62%,#fffefaf5); }
+.face { border-radius: 10px; }
+[data-motion] .project { box-shadow: none; opacity: .94; }
+[data-motion] .face { opacity: .97; }
+[data-motion] .glass { transform-style: preserve-3d; }
+[data-motion] .glass::after, [data-motion] .assignments li::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: calc(-1 * var(--rim));
+  border-radius: 16px;
+  box-shadow: inset 1px 1px 2px white, inset -2px -2px 3px #ffffffae;
+}
+
+/* The pin is entirely native scrolling. No wheel/touch handlers or scroll snap. */
+[data-motion] { height: 1410svh; }
+[data-motion] .stage {
+  position: sticky;
+  top: 0;
+  height: 100svh;
+  background: #e5f4ff;
+}
+[data-motion] .sky, [data-motion] .portal { display: block; position: absolute; inset: 0; pointer-events: none; }
+.sky img { width: 100%; height: 100%; object-fit: cover; }
+.portal i {
+  position: absolute;
+  inset: 5% 11%;
+  border: 2px solid #ffffffe6;
+  border-radius: 5vmin;
+  box-shadow: inset 0 0 0 3px #9ed5ff73, inset 0 0 0 6px #fff9, inset 0 0 0 7px #ffe1a896, 0 0 10px #ffffffcc;
+}
+[data-motion] .bevel i {
+  display: block;
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  transform: translateZ(1px);
+}
+[data-motion] .bevel i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 8% 5% at 51% 0%, #fff 12%, #fff29d 24%, #ff9985a6 36%, #9f96ff87 48%, transparent),
+    radial-gradient(ellipse 9% 4% at 33% 100%, #fff 12%, #fffcde 24%, #f69f828f 40%, #88c7ff70 58%, transparent),
+    linear-gradient(110deg, transparent 31%, #ffffff52 45%, #feefba4f 46%, #a6d6ff4d 48%, transparent 57%);
+  transform: translate3d(var(--shine),0,0);
+}
+@media (max-width: 760px) {
+  /* Keep the lit edges, but avoid three full-screen frames and a
+     second masked copy of the vault for each moving pane on phones. */
+  [data-motion] .portal { display: none; }
+  [data-motion] :is(.sky img, .glass, .intro, .overview, .assignments li, .bevel i::after) { will-change: transform; }
+  [data-motion] .face { opacity: 1; }
+  [data-motion] .glass, [data-motion] .assignments li { transform-style: flat; backface-visibility: hidden; }
+  [data-motion] .bevel::before { mask: none; background: none; }
+}
+[data-motion] .brief, [data-motion] .timber, [data-motion] .overview { margin: 0; padding: 0; display: block; position: absolute; inset: 0; }
+[data-motion] .intro {
+  position: absolute;
+  top: 48%;
+  left: var(--edge);
+  width: 43%;
+  translate: 0 -50%;
+  z-index: 1;
+}
+[data-motion] .intro::before, [data-motion] .overview::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset: -100svh -35% -100svh -40vw;
+  background: linear-gradient(90deg, #fff 35%, #f6fbffef 49%, #f3faffce 69%, #edf7ff00);
+}
+[data-motion] .intro h2 { font-size: min(6.25vw, 12svh, 110px); }
+[data-motion] .intro p { color: #20343e; max-width: 23em; }
+[data-motion] .timber { display: grid; place-items: center; }
+[data-motion] .glass { width: min(40vw, 60svh, 680px); }
+.morning-control {
+  position: absolute;
+  z-index: 3;
+  left: var(--edge);
+  bottom: 9%;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  box-shadow: 0 3px 10px #1733471a;
+  border: 1px solid #294d6933;
+  background: #fff;
+}
+.morning-control:hover { color: var(--green); }
+.morning-control path { display: none; }
+[data-playing] .pause, [data-paused] .resume, [data-complete] .replay { display: block; }
+[data-motion] .assignments { position: absolute; inset: 0; height: 100%; margin: 0; display: block; pointer-events: none; z-index: 2; }
+[data-motion] .assignments li {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(60vw, 112svh);
+  --rim: clamp(6px, 1.15vw, 18px);
+}
+[data-motion] .task-face {
+  font-size: min(3.15vw, 5svh);
+  padding: .48em .7em;
+  border-radius: 6px;
+  gap: .68em;
+  letter-spacing: -.052em;
+  white-space: nowrap;
+}
+[data-motion] .task-face b { font-size: .55em; letter-spacing: -.02em; }
+[data-motion] .task-face svg { width: 1.45em; height: 1.45em; }
+[data-motion] .overview {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  z-index: 1;
+}
+[data-motion] .overview::before { inset: 0; opacity: var(--heading); background: linear-gradient(#fff 0%, #f5faffec 14%, transparent 35%); }
+[data-motion] .overview > :is(h2,p), [data-motion] .tasks .steps { opacity: var(--heading); }
+[data-motion] .overview > :is(h2,p), [data-motion] .tasks { width: min(87vw, 118svh, 1600px); }
+[data-motion] .overview h2 { font-size: min(3.4vw, 5svh); }
+[data-motion] .overview p { font-size: min(1.32vw, 1.94svh); margin-top: 1svh; max-width: none; padding-right: min(32vw, 310px); color: #13252b; }
+[data-motion] .tasks { position: relative; max-width: none; margin: 4svh 0 0; }
+[data-motion] .tasks .steps { position: absolute; bottom: 100%; right: 0; margin-bottom: 5svh; }
+[data-motion] .steps label:not(:has(:checked)) { background: #fff; }
+[data-motion] .tasks .screens { position: relative; }
+[data-motion] .tasks .screens::before { content: ""; }
+[data-motion] .tasks .capture { border-radius: 6px; }
+
+[data-motion] .tasks .steps { z-index: 1; }
+
+@media (max-width: 760px) {
+  [data-motion] .intro { top: 4svh; width: 88%; translate: none; }
+  [data-motion] .intro::before { inset: -5svh -7vw -11svh; background: linear-gradient(white 13%, #f8fbfff5 52%, #edf5ffdb 76%, transparent); }
+  [data-motion] small { margin-bottom: 1.5svh; }
+  [data-motion] .intro h2 { font-size: min(11vw, 5.6svh); }
+  [data-motion] .intro p, [data-motion] .overview p { font-size: min(4.1vw, 2svh); margin-top: 1.4svh; max-width: 100%; line-height: 1.42; }
+  [data-motion] .glass { width: min(83vw, 41svh); }
+  .morning-control { top: 2.5svh; left: auto; right: 6vw; }
+  [data-motion] .assignments li { width: 84vw; }
+  [data-motion] .task-face { font-size: min(4.54vw, 3.6svh); padding: .9em .7em; gap: .6em; }
+  [data-motion] .task-face b { font-size: .72em; }
+  [data-motion] .overview > :is(h2,p) { width: 88vw; padding-right: 0; }
+  [data-motion] .overview h2 { font-size: min(8vw, 4svh); }
+  [data-motion] .overview::before { background: linear-gradient(#fff, #f8fcffeb 20%, transparent 35%); }
+  [data-motion] .tasks { width: min(88vw, 39svh); margin-top: 2svh; }
+  [data-motion] .tasks .steps { position: static; margin-bottom: 2.4svh; }
+  [data-motion] .tasks .steps label { font-size: 14px; padding-block: 10px; }
+}
+/* Exact boundaries in the 390 × 510 project capture. Keep all moving parts
+   in the image's coordinate system, independent of the surrounding grid. */
+.performance { display: none; pointer-events: none; }
+:is([data-playing], [data-paused]) .performance {
+  display: block;
+  position: absolute;
+  inset: 23% 0 0;
+  border-radius: 0 0 3.6cqw 3.6cqw;
+  background: white url("/landing/generated/app/project.webp") center bottom / 100% auto no-repeat;
+  overflow: hidden;
+}
+.performance::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 17%;
+  background: white;
+}
+.outgoing, .reply, .composer {
+  position: absolute;
+  width: 100%;
+  background: white url("/landing/generated/app/project.webp") top / 100% auto no-repeat;
+}
+.outgoing { top: 5.5cqw; height: 23cqw; background-position-y: -35.5cqw; }
+.reply { top: 32cqw; height: 46cqw; background-position-y: -62cqw; }
+.stream {
+  position: absolute;
+  inset: 8cqw 0 auto;
+  height: 9cqw;
+  background: white;
+  font-size: 3.59cqw;
+  line-height: 5.4cqw;
+  padding-left: 3.59cqw;
+  color: #1a1a1a;
+}
+.stream + .stream { top: 16.7cqw; height: 15cqw; }
+.stream:last-child { top: 31.7cqw; }
+.stream b { display: block; font-weight: 700; margin-bottom: .4cqw; }
+.composer {
+  bottom: 0;
+  height: 34.872cqw;
+  background-image: url("/landing/generated/app/composer.webp");
+}
+.draft {
+  position: absolute;
+  inset: 4.1cqw 5.39cqw auto;
+  padding: 2.56cqw;
+  height: 15.39cqw;
+  font: 400 4.103cqw/1.45 Inter, sans-serif;
+  color: #1a1a1a;
+  background: #f8f8f8;
+}
+.composer i {
+  position: absolute;
+  width: 9.23cqw;
+  height: 9.23cqw;
+  right: 5.38cqw;
+  bottom: 5.13cqw;
+  border-radius: 40%;
+  box-shadow: 0 0 0 3px #0a986e;
+}
+/* Reveal the real rows in order, with the rest of the list pushed down.
+   Each layer samples the same already-loaded dashboard as the picture. */
+/* Focus both desktop frames on the same Tasks pane (x449, y0).
+   Enlarge still opens the full 1290 × 780 app. The moving rows share
+   the crop so their original capture coordinates remain valid. */
+@media (min-width: 761px) {
+  .tasks .capture { position: relative; aspect-ratio: 841 / 538; }
+  .tasks .capture picture, .tasks .task-list {
+    position: absolute;
+    inset: 0 0 auto auto;
+    width: calc(100% * 1290 / 841);
+    aspect-ratio: 1290 / 780;
+  }
+}
+.dashboard { position: relative; container-type: inline-size; }
+.task-list, .task-list div { position: absolute; inset: 0; }
+.task-list {
+  --first: 32.3%;
+  --height: 7.8%;
+  clip-path: inset(var(--first) 2.3% 5.7% 36.2%);
+  background: #f4f4f4;
+}
+.task-list div {
+  background: url("/landing/generated/app/dashboard.webp") center / 100% 100%;
+  clip-path: inset(calc(var(--first) + 2 * var(--height)) 0 5.7%);
+}
+.task-list div:first-child { z-index: 1; clip-path: inset(var(--first) 0 calc(100% - var(--first) - var(--height))); }
+.task-list div:nth-child(2) { clip-path: inset(calc(var(--first) + var(--height)) 0 calc(100% - var(--first) - 2 * var(--height))); }
+.active-count:not([hidden]) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: calc(100% * 194 / 538);
+  left: calc(100% * 200 / 841);
+  width: 2cqw;
+  height: 2cqw;
+  border-radius: 50%;
+  background: #f4f4f4;
+  color: #666;
+  font: 400 1.43cqw/1 Inter, sans-serif;
+  translate: -50% -50%;
+}
+@media (max-width: 760px) {
+  .task-list {
+    --first: 37.8%;
+    --height: 9.38%;
+    clip-path: inset(var(--first) 5.64% 7.5%);
+  }
+  .task-list div:last-child { clip-path: inset(calc(var(--first) + 2 * var(--height)) 0 7.5%); }
+  .task-list div { background-image: url("/landing/generated/app/dashboard-phone.webp"); }
+  .active-count:not([hidden]) { left: 48.46%; top: 29%; width: 4cqw; height: 4cqw; font-size: 3.07cqw; }
+}
+[data-waiting]:not([data-near]) .composer { display: none; }
+[data-waiting] .performance {
+  position: absolute;
+  display: block;
+  inset: 23% 0 0;
+  border-radius: 0 0 3.6cqw 3.6cqw;
+  background: white;
+  overflow: hidden;
+}
+[data-waiting] :is(.outgoing,.reply,.composer i) { visibility: hidden; }

@@ -6,8 +6,7 @@ two slots that cannot be static: the activity feed and the repository link. Thes
 checks own that boundary — the document is not re-wrapped, no slot survives into the
 response, an unbuilt tree says so plainly, and every same-origin asset is routable.
 
-The page's own composition (acts, copy, choreography) is the landing project's test
-suite (`landing/test/`), not Python's.
+The landing project's tests (`landing/test/`) cover the page's layout and copy.
 """
 
 from __future__ import annotations
@@ -55,10 +54,9 @@ CANONICAL_REPOSITORY_URL = "https://github.com/ZechCodes/build"
 # so these checks run on a tree that has never run `npm run build`.
 GENERATED_DOCUMENT = (
     "<!doctype html><html lang=\"en\"><head><title>Build</title></head>"
-    '<body><main><div class="hero-field notification-wall" data-hero-field aria-hidden="true">'
-    '<div data-wall-routine><div data-wall-first-note>Reading auth.ts</div></div>'
-    "</div>Your agents. Your machine. Your call.</main>"
-    '<div class="practical">{{activity_section}}</div>'
+    '<body><main><picture><img src="/landing/generated/_astro/day.a1B2c3D4.webp" alt=""></picture>'
+    '<video muted loop data-film="/landing/generated/_astro/day.1Ab-x93W.mp4"></video>'
+    "{{activity_section}}</main>"
     '<footer><a href="{{repository_url}}">GitHub</a></footer>'
     "</body></html>\n"
 )
@@ -75,45 +73,13 @@ VERIFIED_ACTIVITY = {
     ],
 }
 
-# Every device and screen asset the story hands to the browser. Each is a same-origin
-# file with a hard size ceiling: the page is the first thing a stranger loads.
-ASSET_SIZE_LIMIT = 2_000_000
-HOST_ASSETS = (
-    "assets/devices/laptop-low.glb",
-    "assets/devices/tablet.glb",
-    "assets/devices/phone.glb",
-    "assets/devices/metadata.json",
-    "assets/devices/laptop.webp",
-    "assets/devices/tablet.webp",
-    "assets/devices/phone.webp",
-    *(
-        f"assets/devices/scene-0{act}-{profile}.webp"
-        for act in range(1, 9)
-        for profile in ("desktop", "mobile")
-    ),
-    "assets/screens/ui10-editor-macbook.webp",
-    "assets/screens/ui12-tasks-macbook.webp",
-    "assets/screens/ui13-team-macbook.webp",
-    "assets/screens/ui14-git-macbook.webp",
-    "assets/screens/ui15-triage-ipad.webp",
-    "assets/screens/ui16-builder-macbook.webp",
-    "assets/screens/ui05-merged-macbook.webp",
-    "assets/screens/ui05-merged-ipad.webp",
-    "assets/screens/ui05-merged-iphone.webp",
-    "assets/screens/ui05-approval-ipad.webp",
-    "assets/screens/ui03-question-iphone.webp",
-    "assets/screens/ui03-answer-iphone.webp",
-    "assets/screens/ui03-resumed-iphone.webp",
-)
 MEDIA_TYPES = (
     ("cinematic.css", "text/css"),
     ("waitlist-form.js", "text/javascript"),
     ("brand-mark.svg", "image/svg+xml"),
     ("favicon.svg", "image/svg+xml"),
     ("favicon.png", "image/png"),
-    ("assets/devices/laptop.webp", "image/webp"),
-    ("assets/devices/laptop-low.glb", "model/gltf-binary"),
-    ("assets/devices/metadata.json", "application/json"),
+    ("assets/build-anywhere.png", "image/png"),
     ("content.json", "application/json"),
     ("fonts/inter-400-latin.woff2", "font/woff2"),
 )
@@ -122,6 +88,11 @@ GENERATED_MEDIA_TYPES = (
     ("generated/_astro/index.Dd5lpgnm.js", "text/javascript"),
     ("generated/_astro/index.CngaKg5u.css", "text/css"),
     ("generated/waitlist-boot.js", "text/javascript"),
+    ("generated/_astro/day.1Ab-x93W.mp4", "video/mp4"),
+    ("generated/_astro/day-phone.r83f9_aP.mp4", "video/mp4"),
+    ("generated/_astro/day.a1B2c3D4.webp", "image/webp"),
+    ("generated/_astro/day-phone.BDfCZbZK.webp", "image/webp"),
+    ("generated/app/review.webp", "image/webp"),
 )
 
 
@@ -150,8 +121,6 @@ def test_root_serves_the_generated_document_with_only_its_two_slots_filled(built
     assert response.content == GENERATED_DOCUMENT.replace(
         "{{activity_section}}", slots["activity_section"]
     ).replace("{{repository_url}}", slots["repository_url"])
-    assert 'class="hero-field notification-wall" data-hero-field aria-hidden="true"' in response.content
-    assert "data-wall-first-note>Reading auth.ts" in response.content
     assert "{{" not in response.content
 
 
@@ -348,18 +317,13 @@ def test_the_generated_document_is_not_offered_as_a_second_homepage(monkeypatch,
     assert response.media_type == "application/octet-stream"
 
 
-def test_every_device_asset_in_the_handoff_exists_and_is_bounded():
-    for name in HOST_ASSETS:
-        asset = LANDING_DIR / name
-        assert asset.is_file(), name
-        assert asset.stat().st_size < ASSET_SIZE_LIMIT, name
-
-
 @pytest.mark.skipif(
     not GENERATED_PAGE.is_file(), reason="the landing project has not been built here"
 )
 def test_every_same_origin_landing_asset_in_the_built_document_exists():
-    paths = set(re.findall(r'(?:src|href)="/landing/([^"?#]+)', render_landing_page()))
+    paths = set(re.findall(
+        r'(?:src|srcset|href|data-phone-film|data-film)="/landing/([^"?# ,]+)', render_landing_page()
+    ))
     assert paths
     for path in paths:
         assert (LANDING_DIR / path).is_file(), path
@@ -380,15 +344,23 @@ def test_only_the_shell_is_a_complete_html_document():
     assert documents == [SHELL_NAME]
 
 
-def test_deploy_smoke_checks_the_new_story_and_critical_assets():
+def test_the_app_image_ships_the_generated_page_and_assets():
+    containerfile = (Path(__file__).resolve().parents[1] / "Containerfile").read_text()
+    assert (
+        "COPY --from=landing /build/repo/skriftapp/buildapp/landing/generated "
+        "./buildapp/landing/generated"
+    ) in containerfile
+
+
+def test_deploy_smoke_checks_the_homepage_and_critical_assets():
     workflow = CI_WORKFLOW_PATH.read_text()
     for expected in (
-        "Build: know what your coding agents need from you",
-        "/landing/assets/devices/laptop-low.glb",
-        "/landing/assets/screens/ui10-editor-macbook.webp",
-        "/landing/assets/devices/scene-01-desktop.webp",
+        "Build — Build software from anywhere",
+        "for stem in day day-phone",
+        "for ext in mp4 webp",
+        "/landing/generated/_astro/",
+        "--range 0-1",
+        "/landing/generated/app/review.webp",
         "/landing/generated/waitlist-boot.js",
     ):
         assert expected in workflow, expected
-    for retired in ("/landing/cinematic.css", "/landing/vendor/three-device-runtime.js"):
-        assert retired not in workflow, retired

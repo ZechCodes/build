@@ -352,6 +352,10 @@ it("keeps expiry buttons reachable with WebKit button focus in the dialog", asyn
     await clock.tap();
     await page.locator('[data-expiry-choice="custom"]').tap();
     expect(await page.locator("[data-expiry-custom]").isVisible()).toBe(true);
+    await page.locator("[data-expiry-preview]").tap();
+    expect(await page.locator("[data-expiry-custom]").isVisible()).toBe(true);
+    await page.locator(".secret-expiry-fields label").filter({ hasText: "Duration" }).tap({ position: { x: 8, y: 6 } });
+    expect(await page.locator("[data-expiry-duration]:focus").count()).toBe(1);
     await page.locator("[data-expiry-back]").tap();
     await page.locator('[data-expiry-choice="3600"]').tap();
     expect(await clock.getAttribute("aria-label")).toBe("Expiry: 1 hour");

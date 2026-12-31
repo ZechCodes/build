@@ -100,3 +100,75 @@ it("leaves the optional channel idle with a legacy greeting", async () => {
     expect(app.assetChannel).not.toHaveBeenCalled();
   } finally { session.close(); }
 });
+
+const etag = `"${"a".repeat(64)}"`;
+const locator = { kind: "file", path: "clip.webm" };
+const metadata = (size, offset = 0, length = size) => ({ size, offset, length, etag, mime: "video/webm" });
+
+async function boundFixture() {
+  const { session, app, channel, bridge } = await fixture();
+  await session.peer(app);
+  session.acceptGreeting({ ...greeting, bridge_epoch: "bridge" });
+  let index = 0;
+  const receive = async () => {
+    await vi.waitFor(() => expect(channel.sent.length).toBeGreaterThan(index));
+    return bridge.receive(channel.sent[index++]);
+  };
+  const say = async (id, control) => channel.reply(await bridge.control(id, control));
+  expect(await receive()).toEqual({ id: 0, control: { type: "bind" } });
+  await say(0, { type: "bound" });
+  await vi.waitFor(() => expect(session.assets).not.toBeNull());
+  return { session, channel, bridge, receive, say };
+}
+
+it("cancels a queued seek and a slow reader with no remaining credit", async () => {
+  const { session, channel, bridge, receive, say } = await boundFixture();
+  try {
+    const first = session.assets.open(locator);
+    const next = session.assets.open(locator, { range: { start: 40, end: 43 }, etag });
+    const seek = new AbortController();
+    const queued = session.assets.open(locator, { range: { start: 70 }, etag, signal: seek.signal });
+    const cancelled = expect(queued).rejects.toMatchObject({ name: "AbortError" });
+    expect(await receive()).toEqual({ id: 1, control: { type: "open", locator, credit: 8 } });
+    expect(await receive()).toEqual({ id: 2, control: { type: "open", locator, credit: 8, range: { start: 40, end: 43 }, etag } });
+    seek.abort();
+    await cancelled;
+    await say(1, { type: "opened", asset: metadata(128) });
+    await say(2, { type: "opened", asset: metadata(128, 40, 3) });
+    const [slow, range] = await Promise.all([first, next]);
+    for (let offset = 0; offset < 8; offset++) {
+      channel.reply(await bridge.data(1, offset, Uint8Array.of(offset)));
+    }
+    await slow.stream.cancel();
+    expect(await receive()).toEqual({ id: 1, control: { type: "cancel" } });
+    channel.reply(await bridge.data(2, 40, Uint8Array.of(40, 41, 42)));
+    await say(2, { type: "finished" });
+    const reader = range.stream.getReader();
+    expect(await reader.read()).toEqual({ done: false, value: Uint8Array.of(40, 41, 42) });
+    expect(await reader.read()).toEqual({ done: true, value: undefined });
+  } finally { session.close(); }
+});
+
+it("requires an explicit finish even for an empty asset and ends stalled work on disconnect", async () => {
+  const { session, channel, receive, say } = await boundFixture();
+  try {
+    const empty = session.assets.open(locator);
+    expect((await receive()).id).toBe(1);
+    await say(1, { type: "opened", asset: metadata(0) });
+    const read = vi.fn();
+    const emptyEnd = (await empty).stream.getReader().read().then(read);
+    expect(read).not.toHaveBeenCalled();
+    await say(1, { type: "finished" });
+    await emptyEnd;
+    expect(read).toHaveBeenCalledWith({ done: true, value: undefined });
+
+    const stalled = session.assets.open(locator);
+    expect((await receive()).id).toBe(2);
+    await say(2, { type: "opened", asset: metadata(128) });
+    const next = (await stalled).stream.getReader().read();
+    const ended = expect(next).rejects.toMatchObject({ code: "network" });
+    channel.close();
+    await ended;
+    expect(session.assets).toBeNull();
+  } finally { session.close(); }
+});

@@ -104,6 +104,16 @@ describe("frozen timeline secret references", () => {
     expect(document.querySelectorAll(".thread-secret-chip .secret-chip-icon")).toHaveLength(2);
   });
 
+  it("uses the frozen expiry until a staged grant is replaced, and copies only the public name", () => {
+    const expired = { ...ref, expires_at: "2010-01-01T00:00:00Z" };
+    const item = sent([expired], { role: "agent" });
+    const staged = { ...metadata({ id: ref.secret_id, name: "BEFORE", scope: "agent", ttl: null }), status: "staged" };
+    expect(labels(threadHtml({ items: [item] }, { secretMetadata: [staged] }))).toEqual([
+      "TOKEN · Environment · 1 hour after sending · Expired",
+    ]);
+    expect(document.querySelector(".message-copy").dataset.copyText).toBe("TOKEN");
+  });
+
   it("keeps only public fields in a fresh window, a merge and a durable post overlay", () => {
     const dirty = { ...ref, value: "discard-me", sealed: "discard-me" };
     const item = sent([dirty]);

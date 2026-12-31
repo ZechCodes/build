@@ -16,7 +16,7 @@ export function secretTtlLabel(ttlSeconds) {
 /** Exact visible chip copy from a validated cache descriptor. */
 export function secretChipLabel(metadata) {
   const name = metadata?.name;
-  const scope = { agent: "Agent", project: "Project", environment: "Environment" }[metadata?.grant?.scope];
+  const scope = { agent: "Agent", project: "Project", environment: "Environment" }[metadata?.grant?.scope ?? metadata?.scope];
   const ttl = secretTtlLabel(metadata?.ttl_seconds);
   if (![name, scope, ttl].every(Boolean)) return "";
   return `${name} · ${scope} · ${ttl}`;

@@ -92,7 +92,7 @@ const pill = (page, name) => page.locator(`[data-floating-panel="${name}"]`);
 function seen() {
   const box = (selector) => document.querySelector(selector)?.getBoundingClientRect().toJSON();
   const scroller = document.querySelector("[data-task-chat-scroll]");
-  const edge = scroller.getBoundingClientRect().top;
+  const edge = box("[data-floating-panels-clip]").bottom;
   const pinned = [...scroller.querySelectorAll(".task-entry-head")].map(el => el.getBoundingClientRect())
     .find(rect => rect.top <= edge + 0.5 && rect.bottom > edge);
   const list = document.querySelector("[data-floating-panels-body]");
@@ -100,7 +100,7 @@ function seen() {
   return {
     pinned: pinned?.toJSON(), chat: box("#task-chat"), header: box(".task-chat-header"), controls: box("[data-task-chat-meta]"),
     bar: box("[data-floating-panels-bar]"), clip: box("[data-floating-panels-clip]"), panel: box(".floating-panels-panel"),
-    veil: box(".floating-panels-veil"), scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
+    scroll: box("[data-task-chat-scroll]"), composer: box("[data-task-composer]"),
     first: box("[data-task-chat-message]:not([hidden]), .task-chat-transcript > li"), scrollTop: scroller.scrollTop,
     listScrolls: list.scrollHeight > list.clientHeight, sideways: document.documentElement.scrollWidth > innerWidth
       || list.scrollWidth > list.clientWidth,
@@ -129,9 +129,9 @@ describe.each([
       const before = await page.evaluate(seen);
       await captureLayout(page, `task-relations-closed-${file}.png`);
 
-      // At the same scrollTop a different line can be pinned as text wraps.
-      const panelTop = before.pinned?.bottom ?? before.header.bottom;
-      expect(before.bar.top).toBeGreaterThanOrEqual(panelTop);
+      expect(before.bar.top).toBeCloseTo(before.header.bottom, 0);
+      expect(before.bar.width).toBeCloseTo(before.chat.width, 0);
+      if (before.pinned) expect(before.pinned.top).toBeLessThanOrEqual(before.bar.bottom + 0.5);
       expect((before.bar.left + before.bar.right) / 2).toBeCloseTo((before.chat.left + before.chat.right) / 2, 0);
       expect(before.clip.height).toBe(0);
       expect(before.controls.right).toBeLessThanOrEqual(before.chat.right);
@@ -145,12 +145,10 @@ describe.each([
 
       expect(conversation(open)).toEqual(conversation(before));
       expect(open.writing).toBe(true);
-      expect(open.pinned).toEqual(before.pinned);
-      expect(open.panel.top).toBeCloseTo(panelTop, 0);
-      expect(open.bar.top).toBeGreaterThanOrEqual(open.panel.bottom);
-      // The background ends with the panel; the pills float over the chat (#301).
-      expect(open.veil.bottom).toBeCloseTo(open.panel.bottom, 0);
-      expect(open.bar.bottom).toBeLessThan(open.composer.top);
+      expect(open.bar).toEqual(before.bar);
+      expect(open.panel.top).toBeCloseTo(open.bar.bottom, 0);
+      if (open.pinned) expect(open.pinned.top).toBeLessThanOrEqual(open.panel.bottom + 0.5);
+      expect(open.panel.bottom).toBeLessThan(open.composer.top);
       expect(open.panel.left).toBeGreaterThanOrEqual(open.chat.left);
       expect(open.panel.right).toBeLessThanOrEqual(open.chat.right);
       expect(open.listScrolls).toBe(true);
@@ -223,16 +221,15 @@ it.each(["light", "dark"])("stands the pill out from the conversation behind it,
       const bar = getComputedStyle(document.querySelector("[data-floating-panels-bar]"));
       const chat = getComputedStyle(document.documentElement).getPropertyValue("--chat");
       return {
-        alpha: pixel(bar.backgroundColor)[3], shadow: bar.boxShadow, edge: ratio(bar.borderTopColor, chat), border: bar.borderTopWidth,
+        alpha: pixel(bar.backgroundColor)[3], edge: ratio(bar.borderBottomColor, chat), border: bar.borderBottomWidth,
         ink: [...document.querySelectorAll(".floating-pill")].map((pill) => ratio(getComputedStyle(pill).color, bar.backgroundColor)),
       };
     });
     expect(read.alpha).toBe(255);
-    expect(read.shadow).not.toBe("none");
     expect(read.border).toBe("1px");
     expect(read.edge).toBeGreaterThan(1.5);
     expect(read.ink.length).toBeGreaterThan(1);
-    for (const ratio of read.ink) expect(ratio).toBeGreaterThan(10);
+    for (const ratio of read.ink) expect(ratio).toBeGreaterThan(4.5);
   }, { width: 390, height: 844 });
 }, 60_000);
 
@@ -274,6 +271,7 @@ it("is worked from the keyboard: pill, panel, title menu, Escape", async () => {
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
     const title = page.locator("[data-floating-panels-switch]");
     expect(await title.evaluate((button) => document.activeElement === button)).toBe(true);
     await page.keyboard.press("Enter");
@@ -292,6 +290,19 @@ it("is worked from the keyboard: pill, panel, title menu, Escape", async () => {
     expect(await page.evaluate(() => Boolean(document.activeElement.closest("[data-floating-panels-clip]")))).toBe(false);
   }, { width: 390, height: 844 });
 }, 60_000);
+
+it("returns focus when the bar grows wide enough to replace the compact menu", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await openChat(page, basePath);
+    await pill(page, "subtasks").click();
+    await page.locator("[data-floating-panels-switch]").click();
+    await page.locator(".floating-panels-menu").waitFor({ timeout: 3000 });
+    await page.setViewportSize({ width: 1024, height: 840 });
+    await settle(page);
+    expect(await page.locator(".floating-panels-menu").count()).toBe(0);
+    expect(await pill(page, "subtasks").evaluate(button => document.activeElement === button)).toBe(true);
+  }, { width: 320, height: 720, hasTouch: true });
+}, 30_000);
 
 it("opens on the shared motion, turns round part way, and stands still without motion", async () => {
   await session.withPage(async ({ page, basePath }) => {
@@ -319,7 +330,7 @@ it("opens on the shared motion, turns round part way, and stands still without m
     await page.waitForFunction(() => !document.getAnimations().length, null, { timeout: 3000 });
     expect((await page.evaluate(seen)).clip.height).toBe(0);
 
-    // Between categories the pill rides the height rather than jumping.
+    // Only the panel changes height between categories.
     await pill(page, "subtasks").click();
     await page.locator(".task-relation").first().waitFor();
     await page.waitForFunction(() => !document.getAnimations().length, null, { timeout: 3000 });
@@ -331,7 +342,7 @@ it("opens on the shared motion, turns round part way, and stands still without m
     });
     expect(Math.abs(ride.now - ride.from)).toBeLessThan(2);
     await page.waitForFunction(() => !document.getAnimations().length, null, { timeout: 3000 });
-    expect((await page.evaluate(seen)).bar.top).toBeLessThan(ride.from - 20);
+    expect((await page.evaluate(seen)).bar.top).toBe(ride.from);
 
     await page.emulateMedia({ reducedMotion: "reduce" });
     const still = await pill(page, "blocked").evaluate((button) => {

@@ -44,12 +44,19 @@ async function inspect(row) {
   const scroller = row.closest(".rail-body");
   const box = el => el.getBoundingClientRect();
   const panel = document.querySelector(".rail-head");
-  const edge = box(panel).bottom;
+  const edge = Math.max(box(panel).bottom, box(document.querySelector(".floating-panels-layer")).bottom);
   const pill = document.querySelector("[data-floating-panels-bar]");
   const start = row.offsetHeight;
   scroller.scrollTop += box(row).top - edge + 100;
   await new Promise(requestAnimationFrame);
   const head = row.querySelector(".thread-speaker");
+  if (row.matches(".thread-comment.agent")) {
+    return {
+      time: panel.querySelector("time")?.dateTime === head.querySelector("time").dateTime,
+      unpinned: !head.hasAttribute("data-pinned") && box(head).bottom <= edge,
+      stable: start === row.offsetHeight,
+    };
+  }
   if (!head || !head.offsetHeight) return "missing author";
   const paint = getComputedStyle(head, "::before");
   const pieces = head.querySelectorAll(".chat-avatar, .chat-author, .thread-from, .thread-sent-label, time");
@@ -63,7 +70,7 @@ async function inspect(row) {
   return {
     flush: Math.abs(box(head).top - edge) < 1,
     solid: paint.backgroundColor === getComputedStyle(panel).backgroundColor && paint.backdropFilter === "none",
-    clear: !pill.offsetHeight || box(pill).top >= box(head).bottom,
+    clear: !pill.offsetHeight || box(pill).bottom <= box(head).top + 0.5,
     visible: visible && pieces.length >= 2,
     stable: start === row.offsetHeight,
     current: scroller.querySelectorAll(".thread-speaker[data-pinned]").length === 1 && head.hasAttribute("data-pinned"),
@@ -75,7 +82,7 @@ async function inspect(row) {
 async function answerHandoff(row) {
   const scroller = row.closest(".rail-body");
   const box = el => el.getBoundingClientRect();
-  const edge = box(document.querySelector(".rail-head")).bottom;
+  const edge = Math.max(box(document.querySelector(".rail-head")).bottom, box(document.querySelector(".floating-panels-layer")).bottom);
   const quote = row.querySelector(".reply-quote");
   const head = row.querySelector(".thread-speaker");
   const end = row.offsetHeight;
@@ -93,7 +100,7 @@ async function answerHandoff(row) {
 }
 
 for (const { layout, size } of LAYOUTS) {
-  it.each(["dark", "light"])(`keeps every ${layout} %s chat author above the activity pill`, async theme => {
+  it.each(["dark", "light"])(`keeps every ${layout} %s chat author below the activity bar`, async theme => {
     await session.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(5000);
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -131,7 +138,10 @@ for (const { layout, size } of LAYOUTS) {
           await page.locator("[data-floating-panels-bar]").waitFor();
         }
         for (const [label, row] of rows) {
-          expect.soft(await row.evaluate(inspect), `${label}, activity ${activity}`).toEqual({
+          const own = ["question", "open ask", "update", "dismissed", "expired", "summary", "grouped agent", "quote"].includes(label);
+          expect.soft(await row.evaluate(inspect), `${label}, activity ${activity}`).toEqual(own ? {
+            time: true, unpinned: true, stable: true,
+          } : {
             flush: true, solid: true, clear: true, visible: true, stable: true, current: true,
           });
         }

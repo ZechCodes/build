@@ -34,3 +34,45 @@ export function trackRoom(host) {
   observer?.observe(conversation);
   return { measure, dispose: () => observer?.disconnect() };
 }
+
+/** Only the closed bar needs space before the first message. The rest of
+ *  the layer overlays the transcript. Sticky offsets and jumps follow its
+ *  actual height, including every frame of a reversal or category change. */
+export function trackPanelEdge(host, scroller, onEdge) {
+  const layer = host.querySelector(".floating-panels-layer");
+  const bar = host.querySelector("[data-floating-panels-bar]");
+  const sync = () => {
+    const { top, width } = scroller.getBoundingClientRect();
+    if (width) onEdge(Math.max(top, layer.getBoundingClientRect().bottom));
+  };
+  let height = 0;
+  const observer = new ResizeObserver(entries => {
+    // A panel opening with the side rail can still be scaled. The sticky
+    // offsets are layout lengths, independent of the entrance transform.
+    const next = bar.offsetHeight;
+    if (next !== height) {
+      const top = scroller.scrollTop;
+      scroller.style.setProperty("--activity-bar-height", `${next}px`);
+      // The agent transcript opts out of browser scroll anchoring.
+      if (top > 0 && scroller.matches(".rail-body")) scroller.scrollTop = top + next - height;
+      height = next;
+    }
+    const activity = entries.find(entry => entry.target === layer);
+    if (activity) scroller.style.setProperty("--activity-height", `${activity.contentRect.height}px`);
+    sync();
+  });
+  observer.observe(layer);
+  observer.observe(scroller);
+  const content = scroller.querySelector("[data-task-chat-content]");
+  if (content) observer.observe(content);
+  scroller.addEventListener("scroll", sync);
+  return {
+    sync,
+    dispose() {
+      observer.disconnect();
+      scroller.removeEventListener("scroll", sync);
+      scroller.style.removeProperty("--activity-height");
+      scroller.style.removeProperty("--activity-bar-height");
+    },
+  };
+}

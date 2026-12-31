@@ -193,8 +193,8 @@ async function compareDivider(page, head, parts, scroll, author) {
   expect((await row.boundingBox()).y).toBeCloseTo(edge, 0);
   expect(await row.evaluate(el => {
     const paint = getComputedStyle(el, "::before");
-    return [paint.backgroundColor, paint.borderBottomWidth, paint.borderBottomColor];
-  })).toEqual([rest.background, "1px", rest.line[2]]);
+    return [paint.backgroundColor, paint.maskImage.includes("linear-gradient"), parseFloat(paint.bottom) <= -12];
+  })).toEqual([rest.background, true, true]);
   await rewind();
   expect((await look(head, parts)).line).toEqual(rest.line);
   return rest;
@@ -289,8 +289,8 @@ it.each(["light", "dark"].flatMap((theme) => PLACES.slice(0, 4).map((place) => (
       expect(agent.bottom).toBeCloseTo(task.bottom, 0);
       for (const { gap } of [agent, task]) {
         expect(gap).toBeGreaterThan(0);
-        // The day and, in an agent's chat, the place its activity pill hangs in.
-        expect(gap).toBeLessThan(110);
+        // Only the day separates the two when there is no activity.
+        expect(gap).toBeLessThan(75);
       }
     }, { width, height });
   }, 60_000);

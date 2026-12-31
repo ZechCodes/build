@@ -47,6 +47,11 @@
 :is(.chat-head-scope, .chat-head-project) svg { flex:none; display:block; width:13px; height:13px; }
 :is(.chat-head-scope, .chat-head-project):hover > span:last-child { color:var(--accent); text-decoration:underline; }
 .chat-head-identity:has(.rail-who-name) + .chat-head-scope::before { content:"·"; flex:none; margin-right:1px; }
+.rail-head .chat-time { font-size:inherit; font-weight:400; white-space:nowrap; }
+.rail-head .chat-time::before { content:"·"; margin-inline-end:5px; }
+.rail-who:has(> .chat-time) { display:grid; grid-template-columns:minmax(0, max-content) auto; align-items:center; }
+.rail-who > .chat-time { margin-inline-start:5px; font-size:13px; }
+.rail-who > .chat-head-meta { grid-column:1 / -1; }
 .rail-head .chat-head-meta .rail-who-name { color:inherit; font-size:inherit; font-weight:500; line-height:inherit; }
 .rail-head .chat-head-meta .rail-harness-icon { width:14px; height:14px; color:inherit; }
 .rail-head .chat-head-meta .rail-harness-icon svg { width:14px; height:14px; }

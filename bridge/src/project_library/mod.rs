@@ -21,6 +21,7 @@ pub mod page_source;
 mod tests;
 pub mod wire;
 
+use std::fs::{File, Metadata};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -164,19 +165,7 @@ impl ProjectLibrary {
     pub fn asset_piece(&self, params: &AssetParams) -> Result<AssetPiece, LibraryError> {
         let home = self.project_home(&params.project_id);
         let catalog = Catalog::load(&self.files, &home)?;
-        let asset = catalog
-            .asset(&params.asset_id)
-            .ok_or_else(|| no_asset(&params.asset_id))?;
-        let version = asset
-            .versions
-            .iter()
-            .find(|it| it.version == params.version)
-            .ok_or_else(|| {
-                LibraryError::NotFound(format!(
-                    "unknown version {} of {}",
-                    params.version, asset.name
-                ))
-            })?;
+        let (asset, version) = find_asset_version(&catalog, params)?;
         let length = params
             .length
             .unwrap_or(ASSET_READ_CHUNK_BYTES)
@@ -195,6 +184,23 @@ impl ProjectLibrary {
             offset: params.offset,
             content_b64: crate::encoding::b64encode(&piece),
         })
+    }
+
+    pub(crate) fn asset_version(&self, params: &AssetParams) -> Result<AssetVersion, LibraryError> {
+        let catalog = Catalog::load(&self.files, &self.project_home(&params.project_id))?;
+        let (_, version) = find_asset_version(&catalog, params)?;
+        Ok(version.clone())
+    }
+
+    /// Called after the exact version has been found in the current catalog.
+    pub(crate) fn open_asset_file(&self, params: &AssetParams) -> std::io::Result<File> {
+        let home = self.project_home(&params.project_id);
+        self.files
+            .open(&asset_path(&home, &params.asset_id, params.version))
+    }
+
+    pub(crate) fn asset_catalog_metadata(&self, project_id: &str) -> std::io::Result<Metadata> {
+        Catalog::metadata(&self.files, &self.project_home(project_id))
     }
 
     /// Keep a file as a new asset or the next version of one. Publishing the
@@ -443,6 +449,26 @@ fn changed_at(asset: &Asset) -> &str {
         .versions
         .last()
         .map_or("", |version| version.created_at.as_str())
+}
+
+fn find_asset_version<'a>(
+    catalog: &'a Catalog,
+    params: &AssetParams,
+) -> Result<(&'a Asset, &'a AssetVersion), LibraryError> {
+    let asset = catalog
+        .asset(&params.asset_id)
+        .ok_or_else(|| no_asset(&params.asset_id))?;
+    let version = asset
+        .versions
+        .iter()
+        .find(|it| it.version == params.version)
+        .ok_or_else(|| {
+            LibraryError::NotFound(format!(
+                "unknown version {} of {}",
+                params.version, asset.name
+            ))
+        })?;
+    Ok((asset, version))
 }
 
 fn asset_path(home: &Path, asset_id: &str, version: u64) -> PathBuf {

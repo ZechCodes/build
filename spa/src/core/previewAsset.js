@@ -13,16 +13,20 @@ const isLargeVideo = ({ mime, size }) => mime.startsWith("video/") && size > ATT
  * video played from the bridge. Null where the caller should read pages: this
  * device's session has no streams, or `wants` turned the file down before its
  * bytes were read. A refusal is thrown, never retried another way. `signal`
- * ends the read, from its wait for a turn to its last byte.
+ * ends the read, from its wait for a turn to its last byte. A caller supplying
+ * `assertCurrent` also owns the subsequent video ranges through that signal.
  */
-export async function readPreviewAsset(deviceId, locator, { wants = () => true, signal } = {}) {
-  const assets = assetStreams(deviceId);
+export async function readPreviewAsset(deviceId, locator, { wants = () => true, signal, assertCurrent } = {}) {
+  const assets = assetStreams(deviceId, locator);
   if (!assets) return null;
   const asset = await assets.open(locator, { signal });
   const { mime, size, etag, stream } = asset;
   if (isLargeVideo(asset) && await canStreamMedia()) {
     await stream.cancel();
-    return { mime, size, etag, partial: true, body: streamedMediaBody({ deviceId, locator, size, etag, mime }) };
+    const body = streamedMediaBody({
+      deviceId, locator, size, etag, mime, assertCurrent, ownerSignal: assertCurrent && signal,
+    });
+    return { mime, size, etag, partial: true, body };
   }
   if (!wants(asset)) {
     await stream.cancel();

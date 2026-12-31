@@ -12,7 +12,7 @@ impl MixedReadContext {
         match kind {
             AssetKind::ThreadAttachment => self.thread_asset(params, path, transaction),
             AssetKind::TaskAttachment => self.task_asset(params, path, transaction),
-            AssetKind::File => unreachable!("file reads use scope admission"),
+            AssetKind::File | AssetKind::ProjectAsset => unreachable!("expected an attachment"),
         }
     }
 

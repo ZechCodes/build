@@ -62,12 +62,13 @@ fn count_sampling_skips_a_busy_app_and_keeps_published_counts() {
     assert!(busy.contains(" published_history_items=0"));
     assert!(!busy.contains(" runs="));
     assert!(!busy.contains(" allocator_"));
-    assert!(busy.split_whitespace().skip(1).all(|field| field
-        .split_once('=')
-        .unwrap()
-        .1
-        .parse::<u64>()
-        .is_ok()));
+    let mut fields = busy.split_whitespace();
+    let stamp = fields.next().expect("sample timestamp");
+    let stamp = time::OffsetDateTime::parse(stamp, &time::format_description::well_known::Rfc3339)
+        .expect("RFC3339 sample timestamp");
+    assert_eq!(stamp.offset(), time::UtcOffset::UTC);
+    assert_eq!(fields.next(), Some("bridge_memory"));
+    assert!(fields.all(|field| field.split_once('=').unwrap().1.parse::<u64>().is_ok()));
 }
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]

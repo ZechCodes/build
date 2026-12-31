@@ -1291,19 +1291,30 @@ impl ReadTransaction<'_> {
             .map_err(StoreError::from)
     }
     pub fn load_tracker_timeline(&self, task_id: &str) -> Result<Vec<TimelineEntry>, StoreError> {
-        let conn = self.connection();
-        let mut entries = read_records(
-            conn,
+        self.load_tracker_timeline_with_comments(task_id, self.load_tracker_comments(task_id)?)
+    }
+
+    pub(super) fn load_tracker_comments(
+        &self,
+        task_id: &str,
+    ) -> Result<Vec<TaskComment>, StoreError> {
+        read_records(
+            self.connection(),
             "SELECT id, record FROM tracker_comments WHERE task_id = ?1",
             task_id,
             "tracker_comments",
-        )?
-        .into_iter()
-        .map(TimelineEntry::Comment)
-        .collect::<Vec<_>>();
+        )
+    }
+
+    pub(super) fn load_tracker_timeline_with_comments(
+        &self,
+        task_id: &str,
+        comments: impl IntoIterator<Item = TaskComment>,
+    ) -> Result<Vec<TimelineEntry>, StoreError> {
+        let mut entries: Vec<_> = comments.into_iter().map(TimelineEntry::Comment).collect();
         entries.extend(
             read_records(
-                conn,
+                self.connection(),
                 "SELECT id, record FROM tracker_events WHERE task_id = ?1",
                 task_id,
                 "tracker_events",

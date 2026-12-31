@@ -10,6 +10,8 @@ const OPENING_SLOTS = 2;
 const BUSY_RETRY_MS = [250, 500, 1000, 2000, 4000];
 /** The resumes one stream may make over its whole life, however far it got. */
 const RESUME_WAITS_MS = [250, 500, 1000, 2000, 4000];
+/** The longest one read waits on the network. */
+const STALL_MS = 30_000;
 const ERROR_BYTES = 64 * 1024;
 const QUOTED_ETAG = /^"[^"\r\n]{1,256}"$/;
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
@@ -24,6 +26,16 @@ const wait = (delay, signal) => new Promise((resolve, reject) => {
   const timer = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, delay);
   signal.addEventListener("abort", stop, { once: true });
 });
+
+/** `work`, or a dropped connection once it has been silent too long. `giveUp`
+ *  then ends it. */
+function unlessStalled(work, giveUp) {
+  let timer;
+  const stalled = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => { reject(droppedConnection()); giveUp(); }, STALL_MS);
+  });
+  return Promise.race([work, stalled]).finally(() => clearTimeout(timer));
+}
 
 /** Turns are taken in order. A waiter that gives up leaves the queue. */
 function createSlots(count) {
@@ -130,12 +142,15 @@ function verifiedStream(request, { response, opened, signal, release, answer }) 
   let reader = response.body?.getReader();
   let held = 0;
   const waits = [...RESUME_WAITS_MS];
+  const cancelled = new AbortController();
+  const wanted = AbortSignal.any([signal, cancelled.signal]);
+  const quit = () => void reader.cancel().catch(() => {});
   const readOn = async () => {
     for (;;) {
       let part;
-      try { part = await reader.read(); } catch {
-        signal.throwIfAborted();
-        reader = await resumed(request, { opened, at: opened.offset + held, waits, signal, answer });
+      try { part = await unlessStalled(reader.read(), quit); } catch {
+        wanted.throwIfAborted();
+        reader = await resumed(request, { opened, at: opened.offset + held, waits, signal: wanted, answer });
         continue;
       }
       if (part.done) throw httpFailure("asset_incomplete");
@@ -159,7 +174,7 @@ function verifiedStream(request, { response, opened, signal, release, answer }) 
     async pull(controller) {
       try {
         const bytes = await readOn();
-        signal.throwIfAborted();
+        wanted.throwIfAborted();
         held += bytes.byteLength;
         if (held > opened.length) throw httpFailure("protocol");
         controller.enqueue(bytes);
@@ -167,15 +182,16 @@ function verifiedStream(request, { response, opened, signal, release, answer }) 
         settle();
         controller.close();
       } catch (error) {
-        // An abort has already ended this stream and let its slot go.
-        if (signal.aborted) return;
+        // Whoever ended this stream has let its slot go.
+        if (wanted.aborted) return;
         settle();
-        void reader.cancel().catch(() => {});
+        quit();
         controller.error(error);
       }
     },
     cancel(reason) {
       settle();
+      cancelled.abort(reason);
       return reader?.cancel(reason).catch(() => {});
     },
   }, { highWaterMark: 0 });
@@ -186,17 +202,23 @@ function verifiedStream(request, { response, opened, signal, release, answer }) 
  * authorized GET, and `lifetime` ends with the opening.
  *
  * `open(locator, { range: { start, end }, etag, signal })` answers
- * `{ size, etag, mime, offset, length, stream }`; `end` is exclusive.
+ * `{ size, etag, mime, offset, length, stream, signal }`; `end` is exclusive,
+ * and `signal` ends with the opening or the caller's own, never at the last byte.
  */
 export function createAssetStreams({ fetchAsset, lifetime }) {
   const takeSlot = createSlots(OPENING_SLOTS);
-  const send = async (request, signal) => {
+  const accepted = async (request, signal) => {
     let response;
     try { response = await fetchAsset(headersFor(request), signal); } catch (error) {
       signal.throwIfAborted();
       throw error?.code ? error : droppedConnection();
     }
     if (!response.ok) throw await refusalOf(response);
+    return response;
+  };
+  const send = async (request, signal) => {
+    const stalled = new AbortController();
+    const response = await unlessStalled(accepted(request, AbortSignal.any([signal, stalled.signal])), () => stalled.abort());
     try { return { response, opened: describe(response, request) }; } catch (error) {
       void response.body?.cancel().catch(() => {});
       throw error;
@@ -218,7 +240,7 @@ export function createAssetStreams({ fetchAsset, lifetime }) {
       const release = await takeSlot(signal);
       try {
         const { response, opened } = await answer(request, signal);
-        return { ...opened, stream: verifiedStream(request, { response, opened, signal, release, answer }) };
+        return { ...opened, signal, stream: verifiedStream(request, { response, opened, signal, release, answer }) };
       } catch (error) {
         release();
         throw error;

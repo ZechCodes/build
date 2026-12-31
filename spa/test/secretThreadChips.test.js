@@ -90,6 +90,13 @@ describe("frozen timeline secret references", () => {
   const ref = { name: "TOKEN", secret_id: "sec_one", scope: "environment", ttl_seconds: 3600, expires_at: null };
   const sent = (secrets, more) => ({ type: "message", data: { id: "m1", role: "user", sequence: 1, body: "", secrets, ...more } });
 
+  it("names a secret-only message in its compact line and retains the chip inside", () => {
+    const item = sent([ref], { role: "agent", sent_to: { id: "other", name: "Reviewer" } });
+    const detail = { activity: true, otherAgents: false };
+    expect(labels(threadHtml({ items: [item] }, { detail }))).toEqual(["TOKEN · Environment · 1 hour after sending"]);
+    expect(document.querySelector(".thread-compact-message summary").textContent).toContain("To Reviewer · TOKEN");
+  });
+
   it("draws the frozen labels and cached status in message order, with untrusted names as text", () => {
     const name = '<img src=x onerror="bad()">';
     const secrets = [{ ...ref, name, expires_at: "2010-01-01T00:00:00Z" }, { ...ref, secret_id: "sec_two" }];

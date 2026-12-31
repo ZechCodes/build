@@ -203,9 +203,9 @@ describe("it is a message like any other", () => {
 
   // "Treated as a message from the agent, so it should show up in all
   // conversation view modes."
-  it("survives all three detail levels", () => {
-    for (const level of ["all", "messages", "agent"]) {
-      const kept = itemsAtDetailLevel(items(), level);
+  it("survives all four switch combinations", () => {
+    for (const activity of [false, true]) for (const otherAgents of [false, true]) {
+      const kept = itemsAtDetailLevel(items(), { activity, otherAgents });
       expect(kept.some((one) => one.data?.task_action)).toBe(true);
     }
   });
@@ -215,7 +215,7 @@ describe("it is a message like any other", () => {
   // set alongside it.
   it("survives Agent only even when the record also carries a from_agent", () => {
     const withSender = acted({}, { from_agent: { id: "agent-01M2OTHER" } });
-    expect(itemsAtDetailLevel([withSender], "agent")).toHaveLength(1);
+    expect(itemsAtDetailLevel([withSender], { activity: false, otherAgents: false })).toHaveLength(1);
   });
 
   it("rides its sequence, so it reads in order and counts as unread", () => {

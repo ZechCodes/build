@@ -65,7 +65,7 @@ describe("automated task notices in chat", () => {
     const generated = message({
       operation_id: "op-a83fbae7-a40c-407d-ae7f-94623833b4ad", body: assignmentBody, from_agent,
     });
-    expect(itemsAtDetailLevel([generated], "agent")).toEqual([generated]);
+    expect(itemsAtDetailLevel([generated], { activity: false, otherAgents: false })).toEqual([generated]);
     expectLine(generated, words);
     expectLine(generated, words, { place: { ...place, projectName: "Delivery project" } });
 
@@ -305,8 +305,8 @@ describe("task event identity in cached chat", () => {
     document.querySelector(".thread-message[data-sequence='2']").getBoundingClientRect = () => ({ top: 101, bottom: 130 });
     document.querySelector("[data-activity-run='1']").getBoundingClientRect = () => ({ top: 1, bottom: 18 });
     expect(firstSequenceInView(scroller)).toBe(1);
-    expect(readThroughHiddenItems(readThroughSequence(scroller), items, "all")).toBe(1);
-    expect(readThroughHiddenItems(2, items, "all")).toBe(3);
+    expect(readThroughHiddenItems(readThroughSequence(scroller), items, { activity: true, otherAgents: true })).toBe(1);
+    expect(readThroughHiddenItems(2, items, { activity: true, otherAgents: true })).toBe(3);
     expect(document.querySelector(".thread-unread-line + [data-activity-run='1']")).not.toBeNull();
     render(items, { unreadFrom: 2 });
     expect(document.querySelector(".thread-unread-line + [data-sequence='2']")).not.toBeNull();

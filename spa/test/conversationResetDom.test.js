@@ -263,6 +263,19 @@ it.each(["workspace", "project"])("resets %s atomically with old model, effort, 
   expect((await readCached({ deviceId: DEVICE_ID, entityId: owner, kind: "thread", sub: `conversation-${id}` })).value).toMatchObject({ thread_id: "fresh-thread", items: [] });
   expect((await readUiRecord(uiAddress({ deviceId: DEVICE_ID, entityId: owner, view: "thread", kind: "filter", sub: `conversation-${id}` }))).value.level).toBe(oldLevel);
 });
+it("keeps compact correspondence when starting fresh", async () => {
+  await writeCached({ deviceId: DEVICE_ID, entityId: "", kind: "conversation-reset-support", sub: "" }, { supported: true });
+  const address = uiAddress({ deviceId: DEVICE_ID, entityId: "run-workspace", view: "thread", kind: "filter", sub: "conversation-wa-1" });
+  const compact = { activity: true, otherAgents: false, level: "all" };
+  await writeUiRecord(address, compact);
+  await mountWorkspaceRail();
+  await beginReset();
+  expect(panel().querySelector("[data-clear-detail]").value).toBe("compact");
+  panel().querySelector("[data-clear-start]").click();
+  await vi.waitFor(() => expect(panel().querySelector("[data-clear-start]")).toBeNull());
+  expect((await readUiRecord(address)).value).toEqual(compact);
+});
+
 it("retains the transcript and picker after a reset refusal", async () => {
   failReset = true;
   await writeCached({ deviceId: DEVICE_ID, entityId: "", kind: "conversation-reset-support", sub: "" }, { supported: true });

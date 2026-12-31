@@ -4,6 +4,7 @@
   --line: #dfe4df;
   --green: #006547;
   --edge: max(7vw, (100vw - 1380px) / 2);
+  --header-height: calc(41px + clamp(44px, 4vw, 72px));
   --mono: "JetBrains Mono", monospace;
   font-family: Inter, Arial, sans-serif;
   color: var(--ink);
@@ -35,13 +36,16 @@ a:hover, summary:hover { color: var(--green); }
   align-items: center;
 }
 .bar { justify-content: space-between; padding-block: clamp(22px, 2vw, 36px); }
+@media (width > 760px) {
+  header.bar { height: var(--header-height); padding-block: 0; }
+}
 .brand { gap: 10px; font-weight: 600; font-size: 28px; letter-spacing: -.065em; }
 nav { gap: clamp(22px, 2.6vw, 48px); font-size: 15px; font-weight: 500; letter-spacing: -.02em; }
-nav span { color: #58645e; }
+nav svg { display: inline-block; width: .78em; height: .78em; vertical-align: baseline; }
 .signin { padding: 10px 20px; border: 1px solid #ccd2cd; border-radius: 100px; }
 .signin:hover { border-color: var(--green); }
 h1, h2, h3 { font-weight: 500; text-wrap: balance; }
-h1 { font-size: clamp(48px, 5.9vw, 98px); line-height: 1.02; letter-spacing: -.077em; }
+h1 { font-size: clamp(42px, 5.4vw, 98px); line-height: 1.02; letter-spacing: -.077em; }
 h2 { font-size: clamp(40px, 4.1vw, 68px); line-height: 1.06; letter-spacing: -.067em; }
 h3 { font-size: clamp(24px, 2.1vw, 34px); line-height: 1.16; letter-spacing: -.05em; }
 p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px); letter-spacing: -.019em; text-wrap: pretty; }
@@ -61,15 +65,17 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
 .cta:hover { background: #124e3c; color: white; }
 .cta span { font-size: 23px; font-weight: 400; }
 .hero {
+  --hero-width: min(100vw, 2560px);
   display: grid;
   align-items: center;
-  max-width: 1920px;
+  max-width: var(--hero-width);
   margin-inline: auto;
+  margin-bottom: clamp(40px, 5vw, 88px);
 }
 .hero > * { grid-area: 1 / 1; }
 .hero .wrap {
   margin-right: auto;
-  margin-left: max(7%, (min(100vw, 1920px) - 1380px) / 2);
+  margin-left: max(7%, (var(--hero-width) - 1380px) / 2);
   position: relative;
   z-index: 1;
   padding-block: 40px;
@@ -84,7 +90,17 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
 .tools li { gap: 7px; font-size: 14px; letter-spacing: -.02em; font-weight: 500; }
 .tools svg { width: 19px; height: 19px; }
 .tools .pi svg { width: 27px; height: 27px; margin: 0 -4px; }
-.day { position: relative; width: 75%; justify-self: end; aspect-ratio: 16 / 9; }
+.day { position: relative; justify-self: end; }
+@media (width > 760px) {
+  /* The copy can grow the grid row. Limit the film to a full hero width
+     at 16:9, and narrow its box on short screens to avoid a vertical crop. */
+  .day {
+    --film-height: clamp(420px, 100svh - var(--header-height), var(--hero-width) * 9 / 16);
+    height: var(--film-height);
+    width: min(70%, var(--film-height) * 16 / 9);
+  }
+  .day img, .day video { object-position: 95% center; }
+}
 .frames, .day picture, .day video {
   position: absolute;
   inset: 0;
@@ -97,7 +113,7 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
      Leave the hand and the three other edges at full contrast. */
   mask-image: linear-gradient(90deg,
     transparent, #00000001 2%, #00000005 4%, #0000000b 6%, #00000013 8%,
-    #00000028 12%, #00000042 16%, #0000005c 20%, #00000080 25%,
+    #0000001a 12%, #00000028 16%, #00000042 20%, #00000070 25%,
     #000000b0 32%, #000000d5 39%, #000000ee 46%, #000000fb 52%, black 58%
   );
 }
@@ -251,8 +267,7 @@ footer .brand { font-size: 22px; }
 @media (max-width: 1000px) {
   :root { --edge: 5vw; }
   .hero .wrap { margin-left: var(--edge); }
-  .hero p { max-width: 43vw; }
-  .day { width: 82%; }
+  .hero p { max-width: 38vw; }
   .steps label { padding-inline: 12px; font-size: 14px; }
   .bench { grid-template-columns: 37% minmax(0, 1fr); }
   .review-intro h2 { font-size: 4.95vw; }
@@ -263,7 +278,7 @@ footer .brand { font-size: 22px; }
   .bar { padding-block: 19px; }
   .brand, footer .brand { font-size: 22px; gap: 7px; }
   .brand img { width: 18px; height: 22px; }
-  nav { gap: 17px; font-size: 13px; }
+  nav { gap: 17px; font-size: 13px; line-height: 16px; }
   .signin { padding: 8px 13px; }
   .hero { display: block; }
   .hero .wrap { padding-block: 36px; margin-inline: var(--edge); }

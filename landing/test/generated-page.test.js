@@ -23,6 +23,15 @@ it("ships one self-contained page with the server slots and same-origin assets",
   assert.ok(html.includes('href="{{repository_url}}"'));
 });
 
+it("draws the GitHub arrow in the link colour without a fallback glyph", () => {
+  const header = html.match(/<header\b[^>]*>(.*?)<\/header>/s)[1];
+  const link = header.match(/<a href="{{repository_url}}"[^>]*>(.*?)<\/a>/s)[1];
+  const visible = link.replace(/<span class="sr-only"[^>]*>.*?<\/span>/s, "");
+  assert.doesNotMatch(visible, /[\p{Emoji}--[\d#*]]/v);
+  assert.match(visible, /GitHub\s*<svg\b[^>]*aria-hidden="true"[^>]*stroke="currentColor"/);
+  assert.equal(link.replace(/<[^>]+>/g, ""), "GitHub ↗");
+});
+
 it("shares the same 1200 by 630 walking image on Open Graph and Twitter", () => {
   const path = "assets/build-anywhere.png";
   const url = `https://getbuild.ing/landing/${path}`;

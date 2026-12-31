@@ -122,7 +122,8 @@ body:not([data-layout="two"]) #conversation-host { --chat-top-left-radius:0px;
 
 /* The floating panel reaches into the safe area. The list already clears it
    in its own padding, and the conversation needs the same clearance. */
-body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-inset-left, 0px); }
+body[data-layout="workspace"] #conversation-host {
+  padding-left:env(safe-area-inset-left, 0px); --corner-inset:var(--corner-edge); }
 #conversation-host > * { grid-area:1 / 1; min-width:0; min-height:0; }
 #conversation-host:not([data-conversation="agent"]) > #agent-rail,
 #conversation-host:not([data-conversation="task"]) > #task-chat,
@@ -142,10 +143,11 @@ body[data-layout="workspace"] #conversation-host { padding-left:env(safe-area-in
 /* The head that stands in while a conversation is found (core/hostedChatHead.js
    `waitingHeadHtml`): Back only where the list and the conversation share one
    panel. */
-.chat-back { flex:none; display:inline-flex; align-items:center; gap:4px; height:28px;
-  margin-left:-6px; padding:0 6px; border:0; border-radius:8px; background:none;
+.chat-back { flex:none; display:inline-flex; align-items:center; height:var(--corner-row);
+  width:var(--corner-slot); justify-content:center; padding:0; border:0; border-radius:8px; background:none;
   color:var(--secondary, var(--ink2)); font:inherit; font-size:13px; cursor:pointer; }
-#conversation-host .rail-head:not([data-chat-header]) { padding-inline-start:var(--chat-head-side, 20px); }
+#conversation-host .rail-head:not([data-chat-header]) {
+  padding-inline-start:var(--corner-inset); height:var(--corner-height, calc(2 * var(--corner-top) + var(--corner-row))); min-height:0; }
 .chat-back:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
 /* Keep Back's 28px for a mark and two digits. A head that forms its own
    controls (core/chatHeader.js) lays itself out. */

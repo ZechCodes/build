@@ -2,7 +2,10 @@
    panels its header opens are inboxPanels.css. Colours and motion read the shared tokens (#1663) and fall
    back to the tokens every theme already has. */
 #inbox-add { margin-left:auto; }
+/* The inline split button's baseline must not add a font-dependent descender
+   to the row and shift the grouping icon off centre. */
 #inbox-header #inbox-add { margin-left:0; }
+#inbox-add > .splitbtn { display:flex; }
 :where(#inbox-add) .caret { width:30px; height:30px; color:var(--secondary, var(--ink2)); }
 #inbox-add .caret { display:grid; place-items:center; padding:0; }
 :where(#inbox-add) .caret:is(:hover,[aria-expanded=true]) { background:var(--selected, var(--accent-soft)); color:var(--accent); }
@@ -17,24 +20,26 @@
 /* The menu's first row shares the two buttons' dimensions. Its border and
    padding sit outside the row so opening it leaves the icon and word still. */
 #inbox-header { container:inbox-head / inline-size; }
-.inbox-views { --view-height:30px; --view-icon-width:var(--view-height);
-  display:flex; flex:none; margin-right:auto; color:var(--text); }
+.inbox-views { display:flex; flex:none; margin-right:auto; color:var(--text); }
 .inbox-views h2 { margin:0; font:inherit; }
 .inbox-views button, .inbox-views .splitmenu .mi { display:flex; align-items:center; flex-direction:row;
-  height:var(--view-height); gap:4px; padding:0; border:0; border-radius:6px; background:none; color:inherit;
+  height:var(--corner-target); gap:4px; padding:0; border:0; border-radius:6px; background:none; color:inherit;
   font:650 14px/20px var(--sans); white-space:nowrap; cursor:pointer; }
 .inbox-views button:hover { background:var(--hover); }
 .inbox-views button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.inbox-views .inbox-view-toggle { display:grid; place-items:center; width:var(--view-icon-width); }
+.inbox-views .inbox-view-toggle { display:grid; place-items:center; width:var(--corner-slot); }
 .inbox-view-toggle > svg { grid-area:1/1; pointer-events:none; }
-.inbox-view-toggle > svg, .inbox-views .mi > svg { width:16px; height:16px; }
-.inbox-views .inbox-view-button { padding:0 4px 0 0; border:0; border-radius:6px; }
+.inbox-view-toggle > svg, .inbox-views .mi > svg { width:var(--corner-icon); height:var(--corner-icon); }
+/* Outrank the shared .splitbtn .caret seam in either stylesheet order.
+   Keep the line and both gaps inside the menu button's hit area. */
+.inbox-views .inbox-view-button.caret { gap:0; padding:0 4px 0 0; border:0; border-radius:6px; }
 .inbox-title { display:grid; margin:0; text-align:left; font:inherit; color:inherit; }
-.inbox-view-button > svg { flex:none; width:13px; height:13px; stroke-width:2.5; opacity:.75; }
+.inbox-view-button > svg { flex:none; margin-left:4px; width:13px; height:13px; stroke-width:2.5; opacity:.75; }
 .inbox-view-button[aria-expanded=true] > svg { transform:rotate(180deg); position:relative; z-index:26; pointer-events:none; }
 .inbox-views .splitmenu { inset:-4px auto auto -4px; width:max-content; min-width:0; padding:3px; }
 .inbox-views .splitmenu .mi { gap:0; padding-right:22px; }
-.inbox-views .mi > svg { margin-inline:calc((var(--view-icon-width) - 16px) / 2); }
+.inbox-views .mi > svg { margin-inline:calc((var(--corner-slot) - var(--corner-icon)) / 2); }
+.inbox-view-label { margin-left:calc(var(--corner-before) + var(--corner-line) + var(--corner-gap)); }
 .inbox-views .mi[aria-checked=false] { font-weight:500; color:var(--secondary); }
 .inbox-views .mi:is(:hover,:focus-visible) { color:var(--text); background:var(--hover); }
 .inbox-views .mi:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
@@ -289,7 +294,6 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
       color var(--motion-fast, 120ms) var(--motion-ease, cubic-bezier(.2,0,0,1)); }
 }
 @media (pointer:coarse) {
-  .inbox-views { --view-height:40px; }
   .conversation-heading, .conversation-mark-read, #inbox-add .caret, .inbox-tool,
   [data-inbox-filter-reset] { min-height:40px; }
   .inbox-jump { height:44px; min-width:64px; padding-inline:13px; }
@@ -307,7 +311,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
    desktop window controls reserve part of the header. Keep the full height. */
 @media (pointer:coarse) and (width > 900px) {
   @container inbox-head (width < 310px) {
-    .inbox-views { --view-icon-width:32px; }
+    body[data-layout="two"] .inbox-views { --corner-slot:32px; }
   }
   @container inbox-head (width < 320px) {
     #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:32px; min-width:32px; }
@@ -316,21 +320,19 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
 }
 /* Leave room for Projects at full size in the 272px dock. The header
    queries its own content width, so halve its 4px gaps on the tools. */
-@container inbox-head (250px <= width < 280px) {
+@container inbox-head (width < 280px) {
   .inbox-divider { display:none; }
   #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:28px; min-width:28px; }
   #inbox-header :is(.inbox-tool, #inbox-add, [data-inbox-layout-slot]) { margin-left:-2px; }
 }
 @container inbox-head (width < 250px) {
-  .inbox-views { --view-icon-width:24px; }
+  body[data-layout="two"] .inbox-views { --corner-slot:24px; }
   #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:24px; min-width:24px; }
-  .inbox-divider { display:none; }
 }
 /* The name still fits inside the overlay, even when only the chevron
    fits beside the icon in the header. Keep both buttons in the row. */
 @container inbox-head (width < 236px) {
-  .inbox-views .inbox-view-button { width:24px; justify-content:center; padding:0; }
+  .inbox-views .inbox-view-button.caret { width:calc(24px + var(--corner-before) + var(--corner-line)); padding:0; }
   #inbox-header .inbox-title { display:none; }
-  .inbox-views .inbox-view-button[aria-expanded=true] { justify-content:flex-start; }
   #inbox-header [aria-expanded=true] .inbox-title { display:block; flex:none; }
 }

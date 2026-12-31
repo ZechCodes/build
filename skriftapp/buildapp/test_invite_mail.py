@@ -64,7 +64,7 @@ def test_the_subject_and_copy_are_verbatim():
     assert INVITE_SUBJECT == "You’re in: your Build invite"
     assert INVITE_HEADING == "You’re in."
     assert INVITE_PARAGRAPHS == (
-        "Thanks for waiting. Your spot in the Build alpha is ready.",
+        "Thanks for waiting. Your spot in the Build invite preview is ready.",
     )
     assert INVITE_ACTION_LABEL == "Create your account"
     assert INVITE_LINK_NOTE == (
@@ -89,7 +89,7 @@ def test_the_text_part_reads_top_to_bottom_as_the_copy_on_the_task():
         (
             "Build",
             "You’re in.",
-            "Thanks for waiting. Your spot in the Build alpha is ready.",
+            "Thanks for waiting. Your spot in the Build invite preview is ready.",
             f"Create your account: {INVITE_URL}",
             f"This link is just for you ({INVITED}). It works once, for the next 14 days.",
             "Getting started",

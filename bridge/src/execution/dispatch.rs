@@ -6,9 +6,10 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 
 use super::SessionSender;
 use crate::api::{v1::secrets, ApiError};
@@ -52,11 +53,12 @@ pub struct FrameHandler {
     pub(crate) clock: Arc<FrameClock>,
     dispatch: Arc<Dispatch>,
     secret_management: secrets::ManagementRollout,
+    #[cfg(test)]
     session_end: Arc<dyn Fn(&str) + Send + Sync>,
     snapshot: Option<Arc<dyn Fn(Frame) -> Value + Send + Sync>>,
     greeting: Option<Arc<GreetingRead>>,
     session_control: Option<Arc<SessionControl>>,
-    output_cleanup: Arc<dyn Fn() + Send + Sync>,
+    output_cleanup: Arc<dyn Fn() -> Option<Duration> + Send + Sync>,
     pub(crate) sql: Option<SqlHandler>,
     pub(crate) observations: Option<ObservationHandler>,
     pub(crate) read_executors: Arc<OnceLock<super::sql::ReadExecutors>>,
@@ -177,6 +179,7 @@ impl FrameHandler {
             clock,
             dispatch: Arc::new(dispatch),
             secret_management: Default::default(),
+            #[cfg(test)]
             session_end: Arc::new(|_| {}),
             sql: None,
             observations: None,
@@ -190,7 +193,7 @@ impl FrameHandler {
             snapshot: None,
             greeting: None,
             session_control: None,
-            output_cleanup: Arc::new(|| {}),
+            output_cleanup: Arc::new(|| None),
             #[cfg(test)]
             sql_observer: None,
         }
@@ -238,13 +241,14 @@ impl FrameHandler {
 
     pub(crate) fn with_output_cleanup(
         mut self,
-        cleanup: impl Fn() + Send + Sync + 'static,
+        cleanup: impl Fn() -> Option<Duration> + Send + Sync + 'static,
     ) -> Self {
         self.output_cleanup = Arc::new(cleanup);
         self
     }
-    pub(crate) fn cleanup_outputs(&self) {
-        (self.output_cleanup)();
+    /// Make one sweep attempt, returning how soon to retry if admission failed.
+    pub(crate) fn cleanup_outputs(&self) -> Option<Duration> {
+        (self.output_cleanup)()
     }
 
     pub(crate) fn with_greeting_reads(
@@ -425,7 +429,8 @@ impl FrameHandler {
         }
     }
 
-    /// Release opening-owned resources promptly, even if a reopened ID suppresses its close frame.
+    /// Observe the end before fencing the lanes or checking for a reopened ID.
+    #[cfg(test)]
     pub(crate) fn on_session_end(mut self, ended: impl Fn(&str) + Send + Sync + 'static) -> Self {
         self.session_end = Arc::new(ended);
         self
@@ -727,6 +732,7 @@ enum LaneMessage {
 /// stale and stays stale.
 pub(crate) struct Dispatcher {
     handler: FrameHandler,
+    output_cleanup: watch::Sender<()>,
     sql: OnceLock<super::sql::ReadDispatcher>,
     observations: OnceLock<super::sql::ReadDispatcher>,
     /// The two shared pool queues, foreground and background. Both bounded: a
@@ -793,8 +799,11 @@ impl Dispatcher {
                 Arc::clone(&folded_reads),
             ));
         }
+        let (output_cleanup, requests) = watch::channel(());
+        tokio::spawn(output_cleanup_worker(handler.clone(), requests));
         Dispatcher {
             handler,
+            output_cleanup,
             sql: OnceLock::new(),
             observations: OnceLock::new(),
             jobs: [foreground, background],
@@ -807,6 +816,10 @@ impl Dispatcher {
     /// without queueing at all (`FrameIntake::accept`).
     pub(crate) fn handler(&self) -> FrameHandler {
         self.handler.clone()
+    }
+
+    pub(crate) fn schedule_output_cleanup(&self) {
+        let _ = self.output_cleanup.send(());
     }
 
     async fn dispatch_sql(&self, sender: SessionSender, frame: Frame, arrived: WaitTimer) {
@@ -1124,10 +1137,9 @@ impl Dispatcher {
     /// This is the session's last frame and it is treated as one — it runs only
     /// after every frame that arrived before it, or an attach still sitting on a
     /// lane would register a sender into a session already closed and push
-    /// terminal output at a browser that is gone. Taking the lanes out of the
-    /// map is all of that this call does: draining them is a wait on however
-    /// slow the terminal's handler is, and the carrier teardown that reports the
-    /// end — the one a relay reconnect is queued behind — never waits on it.
+    /// terminal output at a browser that is gone. The output sweep is requested
+    /// independently of draining these lanes. The carrier teardown that reports
+    /// the end — the one a relay reconnect is queued behind — continues immediately.
     ///
     /// The frame goes out only if `still_ended` says so once the lanes have
     /// drained: the same id may have been opened again in the meantime, and
@@ -1137,6 +1149,7 @@ impl Dispatcher {
         session_id: &str,
         still_ended: impl FnOnce() -> bool + Send + 'static,
     ) {
+        self.schedule_output_cleanup();
         self.prune_sql();
         let session_lanes: Vec<mpsc::Sender<LaneMessage>> = {
             let mut lanes = self.lanes.lock().unwrap();
@@ -1151,9 +1164,12 @@ impl Dispatcher {
         let handler = self.handler.clone();
         let session_id = session_id.to_string();
         tokio::spawn(async move {
-            let ending = handler.clone();
-            let ended_id = session_id.clone();
-            let _ = tokio::task::spawn_blocking(move || (ending.session_end)(&ended_id)).await;
+            #[cfg(test)]
+            {
+                let ending = handler.clone();
+                let ended_id = session_id.clone();
+                let _ = tokio::task::spawn_blocking(move || (ending.session_end)(&ended_id)).await;
+            }
             for lane in session_lanes {
                 let (reply, wait) = tokio::sync::oneshot::channel();
                 if lane.send(LaneMessage::Fence(reply)).await.is_ok() {
@@ -1176,6 +1192,25 @@ impl Dispatcher {
             // No response: nobody is left to read one.
             let _ = tokio::task::spawn_blocking(move || handler.call(sender, closed)).await;
         });
+    }
+}
+
+async fn output_cleanup_worker(handler: FrameHandler, mut requests: watch::Receiver<()>) {
+    while requests.changed().await.is_ok() {
+        while requests.has_changed().is_ok() {
+            // All requests already present share this sweep. A close during
+            // the sweep still wakes a fresh pass after the current one.
+            drop(requests.borrow_and_update());
+            let handler = handler.clone();
+            match tokio::task::spawn_blocking(move || handler.cleanup_outputs()).await {
+                Ok(Some(delay)) => tokio::time::sleep(delay).await,
+                Ok(None) => break,
+                Err(error) => {
+                    eprintln!("cleanup bridge outputs: {error}");
+                    break;
+                }
+            }
+        }
     }
 }
 

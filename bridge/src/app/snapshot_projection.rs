@@ -571,6 +571,8 @@ mod environments;
 mod history;
 pub(in crate::app) mod incremental;
 mod maintenance;
+#[cfg(test)]
+pub(in crate::app) use maintenance::PeriodicMaintenance;
 mod native_reads;
 mod observations;
 mod ownership;

@@ -31,6 +31,14 @@ impl<'a, T> LoggedAppLock<'a, T, fn(&str)> {
         Self::with_sink(state, callsite, say_raw_hold)
     }
 
+    pub(crate) fn with_reservation(
+        state: &'a ScopedMutex<T>,
+        grant: crate::app::scopes::Reservation,
+        callsite: &'static str,
+    ) -> Self {
+        Self::acquired(state.lock_reserved(grant).unwrap(), callsite, say_raw_hold)
+    }
+
     pub(crate) fn lock_job(
         state: &'a ScopedMutex<T>,
         callsite: &'static str,

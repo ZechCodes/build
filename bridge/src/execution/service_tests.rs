@@ -138,6 +138,49 @@ fn single_worker(handler: FrameHandler) -> Arc<ExecutionService> {
 }
 
 #[tokio::test]
+async fn ended_openings_share_one_output_cleanup_that_retries_without_a_tick() {
+    let (started, mut attempts) = mpsc::unbounded_channel();
+    let (release, released) = blocking::channel();
+    let released = Mutex::new(released);
+    let count = AtomicUsize::new(0);
+    let handler = FrameHandler::new(FrameClock::new(), |_, _, _| {
+        panic!("a reopened ID suppresses its old close frame")
+    })
+    .with_output_cleanup(move || {
+        let attempt = count.fetch_add(1, Ordering::Relaxed);
+        started.send(attempt).unwrap();
+        match attempt {
+            0 => Some(Duration::from_millis(1)),
+            1 => {
+                released.lock().unwrap().recv_timeout(WATCHDOG).unwrap();
+                None
+            }
+            _ => None,
+        }
+    });
+    let service = single_worker(handler);
+    service
+        .dispatcher
+        .close_session("ended-before-reopen", || false);
+    for expected in [0, 1] {
+        assert_eq!(
+            timeout(WATCHDOG, attempts.recv()).await.unwrap(),
+            Some(expected)
+        );
+    }
+    for index in 0..8 {
+        service
+            .dispatcher
+            .close_session(&format!("ended-{index}"), || false);
+    }
+    release.send(()).unwrap();
+    assert_eq!(timeout(WATCHDOG, attempts.recv()).await.unwrap(), Some(2));
+    assert!(timeout(Duration::from_millis(30), attempts.recv())
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn reply_requires_sink_acceptance_and_live_authority_at_consumption() {
     for retirement in ["reject", "cancel", "close", "revoke", "none"] {
         let service = ExecutionService::new(FrameHandler::new(FrameClock::new(), |_, _, _| {

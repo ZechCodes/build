@@ -82,6 +82,68 @@ fn review_worker_posts_verdict_to_legacy_task_conversation() {
 }
 
 #[test]
+fn due_review_verdict_defers_behind_an_unrelated_owner_save() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::time::Duration;
+
+    let home = tempfile::tempdir().unwrap();
+    let (_repo, mut app, project) = tracked(home.path());
+    let (owner, author, review) = author_review(&mut app, &project);
+    let comment = verdict(&mut app, &review, "approve");
+    let store = app.tracker_store().unwrap().clone();
+    let delivery = store
+        .load_review_verdict_delivery(&comment)
+        .unwrap()
+        .unwrap();
+    let clock = app.frame_clock.clone();
+    let state = Arc::new(crate::app::AppMutex::new(app));
+    let weak = Arc::downgrade(&state);
+    let owner_save = ScopeSet::builder()
+        .exclusive(&OwnerChain::project("other project"), ScopeLevel::Project)
+        .build();
+    let grant = state
+        .scopes()
+        .try_reserve("test.owner_save", owner_save)
+        .unwrap();
+    let writer = store.writer_for_test();
+    let (complete, result) = std::sync::mpsc::channel();
+    let (poll, before) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let step = crate::app::tracker::review_delivery_step(&weak, &store, &clock);
+            let _ = complete.send(step);
+        });
+        let poll = result.recv_timeout(Duration::from_secs(2));
+        let before = store.operation(&delivery.operation_id).unwrap();
+        drop(writer);
+        drop(grant);
+        (poll, before)
+    });
+    poll.expect("due review worker waited behind the owner save")
+        .unwrap()
+        .unwrap();
+    assert!(
+        before.is_none(),
+        "a deferred verdict must not claim a receipt"
+    );
+
+    for _ in 0..2 {
+        crate::app::tracker::review_delivery_step(&weak, &store, &clock)
+            .unwrap()
+            .unwrap();
+    }
+    assert!(store.operation(&delivery.operation_id).unwrap().is_some());
+    assert_eq!(
+        receipt_messages(
+            &state.lock().unwrap(),
+            &owner,
+            &author,
+            &delivery.operation_id
+        ),
+        1
+    );
+}
+
+#[test]
 fn stopped_usage_limited_author_pending_survives_store_reopen_and_delivers_exactly_once() {
     let home = tempfile::tempdir().unwrap();
     let (_repo, mut state, project) = tracked(home.path());

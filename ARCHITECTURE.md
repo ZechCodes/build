@@ -944,6 +944,20 @@ Device as a shared ancestor, so an exclusive Device waiter holds later scoped
 requests behind it even while the app mutex is free. A try refuses behind a
 conflicting waiter. Only bookkeeping holds the table mutex.
 
+Output cleanup, restored recovery, review delivery and snapshot maintenance
+probe their existing scopes before each periodic phase. On a miss they retain
+one pending pass per service and retry after 25 ms. After 12 seconds of misses,
+a phase can use one FIFO ticket with a 25 ms scope deadline. Earlier conflicting
+work must drain inside that window for the ticket to acquire its grant. A missed
+window leaves the phase pending and starts another 12 seconds of probes.
+The timing log emits a deferral-count and duration summary when a phase resumes,
+and records each bounded queue attempt with its duration. Review discovery and
+writing have separate labels. A skipped review write leaves the durable outbox
+eligible, and delivery uses the existing receipt and recipient fences.
+Snapshot retries keep the pending install or publication with its version
+checks. Session retirement and periodic output cleanup share a single coalesced
+request, and upload pruning still checks the exact binding and resumability.
+
 The dependency worker checks for pending work on a reader. It tries the
 writer slot and starts SQLite before briefly trying shared Device and AppState
 to capture archived and deletion-pending projects. An independent lifecycle

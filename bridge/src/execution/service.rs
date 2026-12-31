@@ -5,14 +5,12 @@ use super::{dispatch::Dispatcher, CallContext, FrameHandler, Invocation};
 use crate::timing::WaitTimer;
 use crate::transport::Frame;
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
 pub struct ExecutionService {
     pub(crate) dispatcher: Arc<Dispatcher>,
     sessions: Arc<ClientSessions>,
-    cleanup_active: Arc<AtomicBool>,
 }
 
 /// The caller keeps this handle through writing its response. Dropping it
@@ -72,7 +70,6 @@ impl ExecutionService {
         Arc::new(Self {
             dispatcher,
             sessions,
-            cleanup_active: Arc::new(AtomicBool::new(false)),
         })
     }
     pub fn sessions(&self) -> Arc<ClientSessions> {
@@ -151,20 +148,7 @@ impl ExecutionService {
     /// after their cleanup hook has been handed off once.
     pub fn reap_expired(&self) -> usize {
         let ended = self.sessions.reap_expired().len();
-        if !self.cleanup_active.swap(true, Ordering::AcqRel) {
-            let handler = self.dispatcher.handler();
-            let active = self.cleanup_active.clone();
-            tokio::task::spawn_blocking(move || {
-                struct Reset(Arc<AtomicBool>);
-                impl Drop for Reset {
-                    fn drop(&mut self) {
-                        self.0.store(false, Ordering::Release);
-                    }
-                }
-                let _reset = Reset(active);
-                handler.cleanup_outputs();
-            });
-        }
+        self.dispatcher.schedule_output_cleanup();
         ended
     }
 }

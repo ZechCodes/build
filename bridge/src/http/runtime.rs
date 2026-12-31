@@ -42,6 +42,7 @@ use crate::execution::{
 use crate::{api::v1::voice_services, voice::VoiceSelection};
 
 mod admission;
+pub(super) mod assets;
 mod discovery;
 mod opening_diagnostics;
 mod renewal;
@@ -431,6 +432,7 @@ impl HttpRuntime {
         let router = Router::new()
             .route("/.well-known/build-bridge", post(discovery::discover))
             .route("/v1/sessions", post(open_session))
+            .route(assets::PATH, axum::routing::any(assets::get_asset))
             .route(
                 "/v1/sessions/{session_id}",
                 patch(renewal::renew).delete(close_session),
@@ -1244,6 +1246,7 @@ fn opening_body(
         "operation_ids": operation_ids,
         "terminal": "webrtc",
         "durable_events": false,
+        "asset_stream": {"version": 1},
     });
     if state.terminal_tickets.is_some() {
         transport["terminal_websocket"] = json!({
@@ -1456,6 +1459,7 @@ pub(crate) use tests::secret_qualification::HttpQualification;
 #[cfg(test)]
 mod tests {
     pub(super) mod advertised;
+    mod asset_stream;
     mod discovery;
     mod large_calls;
     mod project_details;

@@ -20,6 +20,16 @@ pub(in crate::app) struct AttachmentReadFence {
     generation: String,
 }
 
+impl AttachmentReadFence {
+    pub(in crate::app) fn conversation(&self) -> &str {
+        &self.binding.conversation
+    }
+
+    pub(in crate::app) fn generation(&self) -> &str {
+        &self.generation
+    }
+}
+
 impl AttachmentReadContext {
     pub(in crate::app) fn capture(app: &AppState) -> Self {
         let mut context = Self::default();

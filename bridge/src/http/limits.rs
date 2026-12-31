@@ -184,6 +184,7 @@ pub struct BufferBudget {
 }
 
 pub struct OpeningBudget {
+    asset_reads: Arc<Semaphore>,
     large_calls: Arc<Semaphore>,
     large_call_waiters: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
@@ -348,9 +349,16 @@ impl Default for BufferBudget {
     }
 }
 
+impl OpeningBudget {
+    pub(super) fn try_asset_read(&self) -> Option<OwnedSemaphorePermit> {
+        self.asset_reads.clone().try_acquire_owned().ok()
+    }
+}
+
 impl Default for OpeningBudget {
     fn default() -> Self {
         Self {
+            asset_reads: Arc::new(Semaphore::new(2)),
             large_calls: Arc::new(Semaphore::new(1)),
             large_call_waiters: Arc::new(Semaphore::new(MAX_OPENING_LARGE_CALL_WAITERS)),
             bytes: Arc::new(Semaphore::new(OPENING_BUFFER_BYTES)),

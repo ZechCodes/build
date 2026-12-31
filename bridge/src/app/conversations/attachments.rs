@@ -721,6 +721,13 @@ pub(in crate::app) fn read_attachment_page(
 }
 
 fn resolve_attachment(homes: AttachmentHomes, path: &str) -> Result<std::path::PathBuf, String> {
+    resolve_attachment_in_home(homes, path).map(|(_, _, target)| target)
+}
+
+pub(in crate::app) fn resolve_attachment_in_home(
+    homes: AttachmentHomes,
+    path: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), String> {
     let candidate = std::path::Path::new(path);
     let leaf = candidate.file_name().map(std::path::PathBuf::from);
     for home in homes.in_read_order() {
@@ -750,7 +757,7 @@ fn resolve_attachment(homes: AttachmentHomes, path: &str) -> Result<std::path::P
                     .and_then(|name| name.to_str())
                     .is_some_and(crate::scoped_upload::is_staging_name)
             {
-                return Ok(resolved);
+                return Ok((canonical_home, attempt, resolved));
             }
         }
     }

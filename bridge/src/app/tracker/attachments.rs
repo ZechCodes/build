@@ -195,6 +195,13 @@ pub(super) fn resolve_task_attachment(
     home: &std::path::Path,
     path: &str,
 ) -> Result<std::path::PathBuf, String> {
+    resolve_task_attachment_in_home(home, path).map(|(_, _, target)| target)
+}
+
+pub(in crate::app) fn resolve_task_attachment_in_home(
+    home: &std::path::Path,
+    path: &str,
+) -> Result<(std::path::PathBuf, std::path::PathBuf, std::path::PathBuf), String> {
     let canonical_home = std::fs::canonicalize(home)
         .map_err(|_| format!("not an attachment on this task: {path}"))?;
     let candidate = std::path::Path::new(path);
@@ -215,7 +222,7 @@ pub(super) fn resolve_task_attachment(
                 .and_then(|name| name.to_str())
                 .is_some_and(crate::scoped_upload::is_staging_name)
         {
-            return Ok(resolved);
+            return Ok((canonical_home, attempt, resolved));
         }
     }
     Err(format!("not an attachment on this task: {path}"))

@@ -1012,7 +1012,12 @@ impl AppState {
             FrameHandler::with_reply_work(clock, move |sender, frame, timer, after_reply| {
                 dispatch_frame(&state, &peers, sender, frame, timer, after_reply)
             });
+        let asset_pool = pool.clone();
+        let asset_observations = observations.clone();
         let handler = handler
+            .with_asset_reads(move |locator| {
+                asset_observations.open_asset(asset_pool.as_ref(), locator)
+            })
             .with_secret_management(management)
             .with_observation_reply_work(pool.clone(), move |frame, connection| {
                 observations.prepare_reply(frame, connection)

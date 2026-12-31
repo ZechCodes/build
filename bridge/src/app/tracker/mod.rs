@@ -14,7 +14,7 @@
 mod activity;
 mod agent_files;
 mod aggregates;
-mod attachments;
+pub(in crate::app) mod attachments;
 mod bounded_detail;
 mod bounded_pages;
 pub(in crate::app) mod scoped;

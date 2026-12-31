@@ -94,7 +94,7 @@ def test_preview_boundary_legacy_and_rollback(client, mints, monkeypatch, size, 
 def test_backfill_does_not_hide_outage_or_trigger_cutoff(client, mints, monkeypatch, gaps, decision):
     user, calls = mints
     monkeypatch.setenv("TURN_PREVIEW_LIMITS", "1")
-    seed(client, user, 11*GB, gaps)
+    seed(client, user, 9*GB, gaps)
     result = client.post(ICE).json()
     assert result["turn_notice"]["decision"] == decision
     assert calls and result["iceServers"] == MINTED_SERVERS
@@ -144,9 +144,10 @@ def test_enforced_provider_failure_never_retries_plain(client, monkeypatch):
     assert calls[0]["customIdentifier"] == TAG and result["turn_notice"]["decision"] == "retry"
 
 
-def test_worker_revokes_without_waiting_for_reconnect(client, mints, monkeypatch):
+@pytest.mark.parametrize("gaps", [(), (5,), (1,), (1, 2, 3, 4, 5)])
+def test_worker_revokes_without_waiting_for_reconnect(client, mints, monkeypatch, gaps):
     user, _ = mints
-    seed(client, user, 10*GB)
+    seed(client, user, 10*GB, gaps)
     assert client.post(ICE).json()["iceServers"] == MINTED_SERVERS
     monkeypatch.setenv("TURN_PREVIEW_LIMITS", "1")
     sent = []
@@ -289,3 +290,36 @@ async def test_spend_alert_once_per_threshold_and_period(db, monkeypatch, caplog
     await db.commit()
     await turn_limits.candidates(db, NOW)
     assert "100%" in caplog.text
+
+
+@pytest.mark.parametrize("gaps", [(5,), (1,), (1, 2, 3, 4, 5)])
+def test_confirmed_usage_denies_despite_lag_old_gap_or_outage(client, mints, monkeypatch, gaps):
+    user, calls = mints
+    seed(client, user, 11*GB, gaps)
+    monkeypatch.setenv("TURN_PREVIEW_LIMITS", "1")
+    if len(gaps) > 1:
+        monkeypatch.setattr(turn_logins, "utc_now", lambda: NOW + timedelta(days=2))
+    body = client.post(ICE).json()
+    assert body["turn_notice"]["decision"] == "limit"
+    assert body["iceServers"] == ice_servers.STUN_ONLY and not calls
+
+
+@pytest.mark.asyncio
+async def test_midmonth_key_rotation_uses_previous_coverage_for_grace(db, monkeypatch):
+    monkeypatch.setenv("TURN_PREVIEW_LIMITS", "1")
+    monkeypatch.setenv("CF_TURN_KEY_ID", "new-key")
+    user = await add_account(db, "rotation@example.test")
+    await add_member(db, user, "rotation@example.test")
+    now = NOW + timedelta(days=15)
+    for env, age in [("dev", 30), ("prod", 0)]:
+        through = now - timedelta(minutes=age)
+        db.add(TurnBucket(environment=env, key_id="old-key", tag=PROVIDER,
+                          bucket=through - timedelta(minutes=5), polled_at=through, egress_bytes=0))
+    await db.commit()
+    decision = await turn_limits.evaluate(db, user, now)
+    assert decision.reason == "grace" and not decision.denied
+    assert decision.pause_at == now + timedelta(hours=23, minutes=30)
+    db.add(TurnBucket(environment="dev", key_id="new-key", tag=PROVIDER,
+                      bucket=now - timedelta(minutes=5), polled_at=now, egress_bytes=0))
+    await db.commit()
+    assert (await turn_limits.evaluate(db, user, now)).reason == "incomplete"

@@ -109,13 +109,18 @@ async def measure(db, user_id, now):
     def amount(condition):
         return func.coalesce(func.sum(case((condition, Bucket.egress_bytes), else_=0)), 0)
 
+    def newest(column):
+        # Until the first successful poll after rotation, retain the last
+        # coverage in this environment. Never borrow from another channel.
+        return func.coalesce(func.max(case((live, column))), func.max(case((provider, column))))
+
     used, total, detail, covered, latest, polled = (await db.execute(select(
         amount(Bucket.tag == tag), amount(provider), amount(~provider),
         func.count(case((provider, Bucket.bucket)).distinct()),
-        func.max(case((live, Bucket.bucket))), func.max(case((live, Bucket.polled_at))),
+        newest(Bucket.bucket), newest(Bucket.polled_at),
     ).where(month_filter(env, start, end)))).one()
-    # A recent backfill is not a live poll. A missing historical bucket
-    # prevents a quota cutoff but does not pause an otherwise healthy feed.
+    # A recent backfill is not a live poll. Bound freshness by the end of
+    # the latest covered interval, even if it was only just backfilled.
     through = min(latest + STEP, polled) if latest else start
     return Measurement(int(used), int(max(total, detail)), covered == expected, through,
                        covered < (through - start) // STEP)
@@ -133,16 +138,16 @@ def _gap_decision(reading, allowance, now):
 
 
 def _decision(reading, allowance, ceiling, now):
+    # A partial sum already over the allowance is sufficient for cutoff.
+    # Both the mint path and the active-login sweep use this decision.
+    if allowance is not None and reading.used >= allowance:
+        return Decision("limit")
     if ceiling is not None and reading.spend >= ceiling:
         return Decision("global")
-    if allowance == 0:
-        return Decision("limit")
     if not reading.complete or now - reading.through > STALE_AFTER:
         return _gap_decision(reading, allowance, now)
     if allowance is None:
         return Decision()
-    if reading.used >= allowance:
-        return Decision("limit")
     return Decision("warning" if reading.used * 5 >= allowance * 4 else None, True)
 
 

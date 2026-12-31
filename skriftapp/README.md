@@ -157,10 +157,12 @@ can share the provider bill. Use the manual stop for urgent intervention.
 Check the provider independently. Reporting and revocation delays allow
 overshoot. The worker rechecks active accounts without waiting for a login.
 
-Count completed five-minute intervals from UTC month start. A gap prevents
-a measured account cutoff. After 15 minutes of stale coverage, the app
-warns about the upcoming pause. Use the last covered interval end, or UTC
-month start if none exists. Pause issuance after one hour at or above 80%,
+Count completed five-minute intervals from UTC month start. Once tagged
+bytes reach the allowance, refuse new logins and queue active ones even
+when intervals are missing or stale. Below the limit, warn after 15 minutes
+of stale coverage. Measure from the last covered interval end on the current
+key. Until its first successful poll after rotation, use the latest coverage
+of any key in the same environment, or UTC month start if none exists. Pause issuance after one hour at or above 80%,
 otherwise after 24 hours. Refreshing the feed resumes eligible mints.
 A pause also affects renewals, so live relayed sessions may end within ten
 minutes. A refusal returns STUN with a reason and reset or retry time.

@@ -166,6 +166,8 @@ it.each(fixtures)("opens Insights at $width px in $theme with $state usage", asy
     expect(detail).toContain("3.5 GB");
     expect(detail).toContain("These limits are for the invite preview and may change.");
     await checkPanels(insights, touch);
+    // Include the monthly estimate below the fold in narrow review captures.
+    if (touch && process.env.BUILD_LAYOUT_SCREENSHOTS) await page.setViewportSize({ width, height: 1100 });
     await checkLayout(page, ".usage-insights", `${name}-page.png`);
     await page.goBack();
     await page.waitForFunction(() => location.hash === "#/inbox" && document.activeElement?.id === "connection-status-button");
@@ -180,6 +182,7 @@ it("keeps the same menu width when a single unavailable line gives way to long r
     const strip = menu.getByRole("button", { name: /Insights.*Usage unavailable/ });
     await strip.waitFor();
     expect((await strip.boundingBox()).height).toBeLessThanOrEqual(48);
+    await checkLayout(page, "#connection-device-menu", "usage-offline-menu.png");
     const { width } = await menu.boundingBox();
     const usage = accountUsage(10e9, 1);
     usage.plan.tunnel_limit = Number.MAX_SAFE_INTEGER;

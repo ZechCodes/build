@@ -58,11 +58,12 @@ def run_set(user_id, *options, env="dev"):
     return main(["set", "--env", env, "--user-id", str(user_id), "--actor", ACTOR, *options])
 
 
-def values(account_type="free", tunnel_access=False, promotion_revision=0):
+def values(account_type="member", tunnel_access=False, promotion_revision=0):
     return {
         "account_type": account_type,
         "tunnel_access": tunnel_access,
         "promotion_revision": promotion_revision,
+        "plan_id": None, "turn_limit_bytes": None, "tunnel_limit": None,
     }
 
 
@@ -89,20 +90,20 @@ def test_account_policy_independent_updates_revision_audit_and_offline_pairing(p
     assert run_set(user, "--tunnel-access", "on") == 0
     assert asyncio.run(snapshot(maker, user))[0] == values("admin", True, 1)
     assert run_set(user, "--tunnel-access", "on") == 0
-    assert run_set(user, "--type", "free") == 0
-    assert asyncio.run(snapshot(maker, user))[0] == values("free", True, 1)
+    assert run_set(user, "--type", "member") == 0
+    assert asyncio.run(snapshot(maker, user))[0] == values("member", True, 1)
     assert run_set(user, "--tunnel-access", "off") == 0
-    assert asyncio.run(snapshot(maker, user))[0] == values("free", False, 1)
+    assert asyncio.run(snapshot(maker, user))[0] == values("member", False, 1)
     assert run_set(user, "--tunnel-access", "on") == 0
     policy, audits = asyncio.run(snapshot(maker, user))
-    assert policy == values("free", True, 2)
+    assert policy == values("member", True, 2)
     assert [(row.actor, row.target_user_id) for row in audits] == [(ACTOR, user)] * 5
     assert [(row.old_policy, row.new_policy) for row in audits] == [
         (values(), values("admin")),
         (values("admin"), values("admin", True, 1)),
-        (values("admin", True, 1), values("free", True, 1)),
-        (values("free", True, 1), values("free", False, 1)),
-        (values("free", False, 1), values("free", True, 2)),
+        (values("admin", True, 1), values("member", True, 1)),
+        (values("member", True, 1), values("member", False, 1)),
+        (values("member", False, 1), values("member", True, 2)),
     ]
 
 
@@ -115,7 +116,7 @@ def test_account_policy_dry_run_and_default_noop_do_not_persist(policy_db, capsy
         "environment": "dev", "actor": ACTOR, "user_id": str(user), "dry_run": True,
         "changed": True, "old_policy": values(), "new_policy": values("admin", True, 1),
     }
-    assert run_set(user, "--type", "free", "--tunnel-access", "off") == 0
+    assert run_set(user, "--type", "member", "--tunnel-access", "off") == 0
     assert json.loads(capsys.readouterr().out)["changed"] is False
     assert asyncio.run(snapshot(maker, user)) == (values(), [])
 
@@ -200,7 +201,7 @@ def test_account_policy_can_withdraw_access_from_suspended_account(policy_db):
 
     asyncio.run(suspend())
     assert run_set(user, "--tunnel-access", "off") == 0
-    assert asyncio.run(snapshot(maker, user))[0] == values("free", False, 1)
+    assert asyncio.run(snapshot(maker, user))[0] == values("member", False, 1)
 
 
 def test_account_policy_concurrent_independent_updates_are_both_kept(policy_db):
@@ -371,3 +372,76 @@ def test_prod_lookup_only_reports_exact_match_on_stdout(prod_policy_db, tmp_path
     assert verify.await_count == 2
     assert asyncio.run(snapshot(maker, user)) == (values(), [])
     assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == existing_files
+
+
+def test_plan_lookup_is_independent_of_role_and_entitlement(monkeypatch):
+    from buildapp.accounts import AccountPolicyValues
+    from buildapp.plans import PLANS, Plan, plan_for
+
+    preview = Plan("invite_preview", "Invite preview", True, 10_000_000_000, 3)
+    assert plan_for(None) == preview
+    assert plan_for(AccountPolicyValues(account_type="admin", tunnel_access=True)) == preview
+    another = Plan("another", "Another plan", False, 30_000_000_000, 8)
+    monkeypatch.setitem(PLANS, another.id, another)
+    assert plan_for(AccountPolicyValues(plan_id="another")) == another
+
+
+def test_allowances_are_independently_overridden_reset_and_audited(policy_db, capsys):
+    from buildapp.models import AccountPolicy
+    from buildapp.plans import Plan, plan_for
+
+    maker, _ = policy_db
+    user = asyncio.run(seed(maker))
+    args = ["--plan", "invite_preview", "--turn-limit-bytes", "25000000000", "--tunnel-limit", "0"]
+    assert run_set(user, *args, "--dry-run") == 0
+    override = dict(values(), plan_id="invite_preview", turn_limit_bytes=25_000_000_000, tunnel_limit=0)
+    assert json.loads(capsys.readouterr().out)["new_policy"] == override
+    assert asyncio.run(snapshot(maker, user)) == (values(), [])
+    assert run_set(user, *args) == 0
+    assert run_set(user, "--type", "admin") == 0
+    assert run_set(user, *args) == 0  # No extra audit.
+
+    async def resolved():
+        async with maker() as db:
+            return plan_for(await db.get(AccountPolicy, user))
+
+    assert asyncio.run(resolved()) == Plan("invite_preview", "Invite preview", True, 25_000_000_000, 0)
+    assert run_set(user, "--turn-limit-bytes", "default") == 0
+    assert asyncio.run(resolved()).turn_limit_bytes == 10_000_000_000
+    assert asyncio.run(resolved()).tunnel_limit == 0
+    assert run_set(user, "--plan", "default", "--tunnel-limit", "default") == 0
+    assert asyncio.run(resolved()) == plan_for(None)
+    policy, audits = asyncio.run(snapshot(maker, user))
+    assert policy == values("admin")
+    assert [(a.actor, a.target_user_id) for a in audits] == [(ACTOR, user)] * 4
+    assert audits[0].old_policy == values()
+    assert audits[0].new_policy == override
+    assert audits[1].new_policy == dict(override, account_type="admin")
+    assert audits[-1].new_policy == policy
+
+
+@pytest.mark.parametrize("args", [
+    ("--type", "free"), ("--turn-limit-bytes", "-1"), ("--turn-limit-bytes", str(2**63)),
+    ("--tunnel-limit", str(2**31)), ("--plan", "invented"), ("--tunnel-limit", "1.5"),
+])
+def test_rejects_invalid_overrides_before_consulting_config(args):
+    with pytest.raises(SystemExit) as error:
+        run_set(uuid4(), *args)
+    assert error.value.code == 2
+
+
+def test_deny_unknown_plan_even_outside_the_operator_parser(policy_db):
+    from buildapp.account_policy import PolicyChangeRefused, set_policy
+
+    maker, config = policy_db
+    user = asyncio.run(seed(maker))
+    with pytest.raises(PolicyChangeRefused):
+        asyncio.run(set_policy(config.db.url, user, ACTOR, plan_id="other"))
+    assert asyncio.run(snapshot(maker, user)) == (values(), [])
+
+
+def test_tunnel_withdrawal_cannot_bypass_active_account_check_for_overrides(policy_db):
+    maker, _ = policy_db
+    suspended = asyncio.run(seed(maker, active=False))
+    assert run_set(suspended, "--tunnel-access", "off", "--tunnel-limit", "9") == 1
+    assert asyncio.run(snapshot(maker, suspended)) == (values(), [])

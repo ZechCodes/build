@@ -25,7 +25,7 @@ before the first deployment. Zech handles DNS; do not change it in this procedur
   the production-derived config), optional `WAITLIST_NOTIFY_ADDRESS`, and a
   separate `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Use a dedicated dev
   FastMail account/app password (smtp.fastmail.com:587 with STARTTLS). Optional `CF_TURN_KEY_ID`/`CF_TURN_KEY_API_TOKEN` enable TURN;
-  without them the API returns STUN-only configuration.
+  without them the API returns STUN-only configuration. See [TURN usage](#turn-usage) for optional metering credentials.
 - `build-relay`: `RELAY_INTERNAL_SECRET`, matching only the dev app's
   `INTERNAL_API_SECRET`.
 - `ghcr-pull`: namespace-local read credentials for the two dev image repos.
@@ -376,6 +376,69 @@ any stored value is ever logged.
 Production's manifest (`deploy/k8s/app.yaml`) does not yet pass
 `WEBHOOK_ROTATION_SECRET_KEY` to the app. Add the same optional
 `secretKeyRef` there before rotating production's `SECRET_KEY`.
+
+## TURN usage
+
+Use a dedicated dev TURN key so totals refer only to dev. Credential
+minting uses the existing key ID and secret. Account tagging begins on
+rollout even when the separate collection job is off.
+
+1. In the Cloudflare account that owns the dev TURN key, open **Account API
+   Tokens → Create Token → Custom token → Get started**. Name it for dev
+   TURN analytics. Select only **Account → Account Analytics → Read** and
+   scope it to that account. Review and create it. See
+   [Cloudflare's token instructions](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)
+   and [TURN analytics](https://developers.cloudflare.com/realtime/turn/analytics/).
+2. Through the private operator secret workflow, add two keys to the existing
+   **build-dev / build-app** Kubernetes Secret. Set `CF_TURN_ACCOUNT_ID` to the
+   Cloudflare account ID and `CF_TURN_ANALYTICS_TOKEN` to the new token.
+   Keep `CF_TURN_KEY_ID` and `CF_TURN_KEY_API_TOKEN` for minting. Keep all token
+   values out of commands, logs, task comments and Git. No DNS, zone or
+   write permissions are needed. [Per-host HTTP traffic](https://developers.cloudflare.com/analytics/graphql-api/tutorials/end-customer-analytics/)
+   uses zone analytics and is excluded.
+3. Apply the migrations before the new app as usual. The app reads the Secret
+   and the optional `build-hosted-tunnel` ConfigMap capacity on pod startup.
+   Roll the app after rotating or removing the token. A missing account,
+   analytics token or key ID leaves polling off. A missing capacity returns
+   null. The plan changes neither provisioning nor RTC eligibility.
+4. From an authorized operator terminal with `DEV_CONTEXT` set, run
+   `scripts/buildctl --env dev turn report`. For a past UTC month append
+   `--month YYYY-MM`. Before using the estimates for a limit, compare
+   `provider_bytes` with the same key and covered interval in Cloudflare.
+   Compare attributed, untagged and unknown bytes to the provider figure.
+   `reconciliation_delta_bytes` is the provider figure minus those three.
+   Adaptive sampling can produce a difference in either direction.
+
+The report lists account UUIDs with observed tag usage. Median and maximum
+use accounts with positive egress. `max_reporting_delay_seconds` measures
+time from bucket end to the poll that first saw or revised a nonzero
+estimate in the last-hour refresh. It includes collection delays and
+excludes older backfill. Check `last_poll_at`, `coverage_start` and
+`covered_buckets` before interpreting a low figure. A complete UTC day
+has 288 buckets. On key rotation the app retains earlier buckets but only
+polls the configured key. Allow for outstanding credentials on the old key
+when reconciling.
+
+**Gap recovery.** Each worker refreshes the previous hour first and then
+fills missing five-minute buckets, newest first, for the current UTC month.
+On days 1–3 it also checks the previous month. Empty buckets count as
+covered. Traffic before tagging began remains unattributed.
+
+Each round reads the account's [GraphQL settings](https://developers.cloudflare.com/analytics/graphql-api/features/discovery/settings/)
+for `callsTurnUsageAdaptiveGroups`. The worker respects `notOlderThan`
+(retention in seconds), `maxDuration` (seconds per query) and `maxPageSize`
+(rows). It makes at most 12 usage requests per round including retries,
+each covering at most six hours and 10,000 rows per grouping. A full page
+causes a shorter retry. If even one bucket fills a page, the job leaves it
+uncommitted and logs a poll failure. Missing settings defer historical
+recovery while the last-hour poll continues. Expired data cannot be
+recovered. [Cloudflare's default quota](https://developers.cloudflare.com/analytics/graphql-api/limits/)
+is 300 queries per five minutes, shared with other callers.
+
+Disabling collection needs no schema rollback. Downgrading the TURN revision
+deletes the estimates and private mappings. Downgrading the plan revision
+removes the override fields but preserves the policy audit. Keep operator
+policy writes paused across a version change.
 
 ## Hosted tunnel provisioner
 

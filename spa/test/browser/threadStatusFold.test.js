@@ -99,7 +99,9 @@ async function mountStatusThread(page, basePath, viewport, { showActivity = true
   if (!showActivity) return;
   // A project chat opens at "Agent only", which draws no activity.
   await page.locator(".rail-surface-menu .caret").click();
-  await page.locator('.rail-surface-menu [data-action="detail:all"]').click();
+  await page.locator('.rail-surface-menu [data-action="detail:activity"]').click();
+  await page.locator('.rail-surface-menu [data-action="detail:otherAgents"]').click();
+  await page.keyboard.press("Escape");
   await page.locator('.thread-items > [data-key="42"]').waitFor();
 }
 

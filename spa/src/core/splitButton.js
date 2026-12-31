@@ -15,6 +15,7 @@ export const SPLIT_BUTTON_SELECTOR = ".splitbtn";
 const CARET_SELECTOR = ".caret";
 const SPLIT_MENU_SELECTOR = ".splitmenu";
 const MENU_ITEM_SELECTOR = ".mi";
+const MENU_SWITCH_SELECTOR = '.mi[role="switch"]';
 const MENU_FOCUS_SELECTOR = `${MENU_ITEM_SELECTOR}, ${MENU_SLIDER_SELECTOR}`;
 
 /** The app's button vocabulary a split button can be painted in: the accent
@@ -29,11 +30,10 @@ const VARIANT_BUTTON_CLASS = {
 /** A row's word to assistive tech. One that carries a standing answer
  *  (`selected` is a boolean) is one of a radio set: the menu is a selection,
  *  and a screen reader says which answer stands. Any other row is a plain
- *  item. `toggled` (a boolean) is a switch of its own, on or off. */
+ *  item or a checkbox if `toggled` is a boolean. */
 const isAnswer = (option) => typeof option.selected === "boolean";
-const isSwitch = (option) => typeof option.toggled === "boolean";
 const roleAttributes = (option) => {
-  if (isSwitch(option)) return ` role="menuitemcheckbox" aria-checked="${option.toggled}"`;
+  if (typeof option.toggled === "boolean") return ` role="menuitemcheckbox" aria-checked="${option.toggled}"`;
   return isAnswer(option) ? ` role="menuitemradio" aria-checked="${option.selected}"` : ' role="menuitem"';
 };
 
@@ -50,21 +50,24 @@ const unavailableButton = (option) => (option.disabled ? " disabled data-unavail
  *  ones it is chosen over. `selected` marks the one in use — a menu that is a
  *  selection rather than a verb (the composer's model menu) has to say which
  *  answer is standing. `iconHtml` is trusted icon markup (core/icons.js) drawn
- *  before the name. */
+ *  before the name. With `switch: true`, `selected` is the switch's state. */
 function menuItemsHtml(options) {
-  return options
-    .map(
-      (o) =>
-        `<div class="mi${o.danger ? " danger" : ""}${o.selected ? " on" : ""}" data-action="${esc(o.id)}"${roleAttributes(o)}${unavailableRow(o)} tabindex="-1"><span class="mt">${o.iconHtml || ""}${esc(o.menuLabel ?? o.label)}</span><span class="md">${esc(o.description)}</span></div>`,
-    )
-    .join("");
+  return options.map((o) => {
+    const action = `data-action="${esc(o.id)}"`;
+    const availability = `${unavailableRow(o)} tabindex="-1"`;
+    const copy = `<span class="mt">${o.iconHtml || ""}${esc(o.menuLabel ?? o.label)}</span><span class="md">${esc(o.description)}</span>`;
+    if (o.switch === true) {
+      return `<button type="button" class="mi" ${action} role="switch" aria-checked="${o.selected === true}"${availability}><span class="menu-switch-copy">${copy}</span><span class="menu-switch-track" aria-hidden="true"></span></button>`;
+    }
+    return `<div class="mi${o.danger ? " danger" : ""}${o.selected ? " on" : ""}" ${action}${roleAttributes(o)}${availability}>${copy}</div>`;
+  }).join("");
 }
 
 /** A menu in sections. Each group `{ id, label, options }` is headed by what
  *  it holds, and named for assistive tech by the group itself, so the heading
  *  is read once rather than twice. The conversation head's …
  *  (core/agentRail.js) is one: what the agent opened, then the conversation's
- *  settings, each of those a radio set. */
+ *  settings. */
 function menuGroupsHtml(groups) {
   return groups
     .map(
@@ -407,9 +410,9 @@ function menuKeyboard({ caret, menu, isOpen, openMenu, closeMenu, choose }) {
 
 /** Wire the caret and the menu of a split button already in the DOM: the caret
  *  toggles it, a press outside closes it, focus leaving it closes it, the
- *  keyboard drives it (`menuKeyboard`), and choosing an item closes it and
- *  reports the option's id. Returns `{ closeMenu }` for a caller that has to
- *  shut it for its own reasons — a press that starts working, say. A container
+ *  keyboard drives it (`menuKeyboard`), and choosing an item reports the
+ *  option's id. A switch or slider keeps the menu open. Returns `{ closeMenu }`
+ *  for a caller that has to shut it when a press starts working. A container
  *  holding a lone button (no caret, no menu) wires nothing and the close is a
  *  no-op.
  *
@@ -493,8 +496,7 @@ export function mountSplitMenu(container, {
     };
   };
 
-  // Slider saves keep the menu and thumb focused through the cache repaint.
-  // Other choices shut the menu and return focus to its opener.
+  // Setting controls keep the menu open and focused through the cache repaint.
   const choose = (row) => {
     if (row.matches(MENU_SLIDER_SELECTOR)) {
       row.focus({ preventScroll: true });
@@ -502,6 +504,11 @@ export function mountSplitMenu(container, {
       return;
     }
     const optionId = row.dataset.action;
+    if (row.matches(MENU_SWITCH_SELECTOR)) {
+      row.focus({ preventScroll: true });
+      if (row.getAttribute("aria-disabled") !== "true") onChoose(optionId);
+      return;
+    }
     closeMenu();
     caret.focus({ preventScroll: true });
     onChoose(optionId);
@@ -528,6 +535,7 @@ export function mountSplitMenu(container, {
     };
     caret.onkeydown = keys.onCaretKey;
     menu.addEventListener("pointerdown", keepFocusOnMenuBackground);
+    menu.onmousedown = keepMenuFocus;
     menu.onkeydown = keys.onMenuKey;
     watchFocusLeaving(container, (event) => {
       if (menuIsOpen && !container.contains(event.relatedTarget)) closeMenu();

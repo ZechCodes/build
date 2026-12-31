@@ -5,7 +5,7 @@ from uuid import UUID
 
 from advanced_alchemy.types import DateTimeUTC, GUID
 from skrift.db.base import Base
-from sqlalchemy import JSON, BigInteger, ForeignKey, Integer, String, TypeDecorator
+from sqlalchemy import JSON, BigInteger, ForeignKey, Integer, String, TypeDecorator, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -94,3 +94,24 @@ class TurnDesktopSession:
     family_id: Mapped[str] = mapped_column(String(32), index=True)
     signed_out_at: Mapped[datetime | None] = mapped_column(DateTimeUTC(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTimeUTC(timezone=True), index=True)
+
+
+@Base.registry.mapped
+class RtcSession:
+    """One random handle for this pairing and sign-in, even when no TURN key exists."""
+
+    __tablename__ = "rtc_sessions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "environment", "device_id", "pairing_created_at",
+                         "device_epoch", "binding_hash", name="uq_rtc_session_pairing"),
+    )
+
+    id: Mapped[UUID] = mapped_column(GUID(length=16), primary_key=True)
+    environment: Mapped[str] = mapped_column(String(8))
+    user_id: Mapped[UUID] = mapped_column(GUID(length=16))
+    device_id: Mapped[UUID] = mapped_column(GUID(length=16))
+    pairing_created_at: Mapped[datetime] = mapped_column(DateTimeUTC(timezone=True))
+    device_epoch: Mapped[int] = mapped_column(Integer)
+    binding_hash: Mapped[str] = mapped_column(String(64))
+    desktop_jti: Mapped[str | None] = mapped_column(String(64))
+    family_id: Mapped[str | None] = mapped_column(String(32))

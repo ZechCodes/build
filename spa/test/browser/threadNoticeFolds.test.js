@@ -78,7 +78,7 @@ async function seedThread(history = 0) {
       const scroller = document.querySelector("#rail-body");
       return {
         sourceSequences: items.slice(-2).map((item) => item.data.sequence),
-        through: detail.readThroughHiddenItems(thread.readThroughSequence(scroller), items, "agent"),
+        through: detail.readThroughHiddenItems(thread.readThroughSequence(scroller), items, { activity: false, otherAgents: false }),
       };
     },
   };

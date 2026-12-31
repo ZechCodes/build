@@ -142,3 +142,27 @@ async def test_account_cutoff_cannot_stall_or_fail_caller(postgres_sessions):
         async with asyncio.timeout(2), sessions.begin() as db:
             assert await turn_logins.revoke_account(db, user) is False
             assert await db.scalar(select(1)) == 1
+
+
+async def test_concurrent_renewals_share_one_signin_handle_and_survive_turn_expiry(postgres_sessions):
+    from buildapp import rtc_sessions
+    from buildapp.bridge_http_auth import revoke_client
+    from buildapp.turn_models import RtcSession
+    from datetime import timedelta
+
+    user, device, _ = await setup(postgres_sessions)
+
+    async def bind():
+        async with postgres_sessions() as db:
+            return await rtc_sessions.bind(db, user, "turn:legacy", str(device))
+
+    handles = await asyncio.gather(*(bind() for _ in range(3)))
+    assert len(set(handles)) == 1
+    later = utc_now() + timedelta(days=90)
+    assert await turn_logins._claim(postgres_sessions, later, None) == []
+    async with postgres_sessions.begin() as db:
+        assert await db.scalar(select(RtcSession.id)) == handles[0]
+        await revoke_client(db, user, "turn:legacy", later)
+    assert await turn_logins._claim(postgres_sessions, later, None) == []
+    async with postgres_sessions() as db:
+        assert not await db.scalar(select(RtcSession.id))

@@ -204,7 +204,7 @@ describe("compaction on the conversation's menu", () => {
     control.value = "3";
     control.dispatchEvent(new Event("input", { bubbles: true }));
     if (gesture === "pointer release") pointer(control, "pointerup");
-    else if (gesture === "menu blur") panel().querySelector('.mi[data-action="detail:agent"]').focus();
+    else if (gesture === "menu blur") panel().querySelector('.mi[data-action="detail:otherAgents"]').focus();
     else control.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await flush();
     expect(settingsAsked).toHaveLength(1);

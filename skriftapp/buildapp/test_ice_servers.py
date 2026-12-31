@@ -158,3 +158,10 @@ def test_if_both_mints_fail_the_original_error_is_preserved():
     with pytest.raises(IceServersUnavailable, match="cloudflare answered 503 for TURN credentials"):
         ice_servers(KEY_ID, API_TOKEN, send=send, custom_identifier="ef" * 16)
     assert len(send.calls) == 2
+
+
+def test_short_turn_does_not_retry_without_usage_attribution():
+    send = RecordingSend(FakeResponse(503, {}))
+    with pytest.raises(IceServersUnavailable):
+        ice_servers(KEY_ID, API_TOKEN, 600, send, custom_identifier="ab" * 16, require_tag=True)
+    assert len(send.calls) == 1

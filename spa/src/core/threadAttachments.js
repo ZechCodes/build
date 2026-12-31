@@ -66,8 +66,9 @@ const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(pa
  * for a Retry. `keepPlace(figure, paint)` runs a paint that changes a tile's
  * height without moving the reader. `openerFor(path)` answers how to open the
  * whole file for a save, or null where it is saved by pages.
+ * `deferredDetails` matches disclosures whose previews load when opened.
  */
-export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow, openerFor = () => null } = {}) {
+export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow, openerFor = () => null, deferredDetails } = {}) {
   if (!root) return;
   const attachmentFor = reading(states, load);
   const downloads = { read: attachmentFor, load, active: states.active, held: states.attachment, openerFor, signal: states.attachmentSignal };
@@ -178,9 +179,18 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     elements.forEach((element) => void fetchInto(element, path, { fresh: true }));
   };
 
-  root.querySelectorAll(FIGURE).forEach((figure) => {
-    wireRetry(figure);
-    if (states.wantsBytes(attachmentOfTile(figure))) fill(mediaIn(figure));
+  const fillFigures = (container) => {
+    for (const figure of container.querySelectorAll(FIGURE)) {
+      wireRetry(figure);
+      if (deferredDetails && figure.closest(`${deferredDetails}:not([open])`)) continue;
+      if (states.wantsBytes(attachmentOfTile(figure))) fill(mediaIn(figure));
+    }
+  };
+  fillFigures(root);
+  if (deferredDetails) root.querySelectorAll(deferredDetails).forEach((details) => {
+    details.ontoggle = () => {
+      if (details.open) fillFigures(details);
+    };
   });
 
   /// One tile as the lightbox shows it. The source is the bytes already held,

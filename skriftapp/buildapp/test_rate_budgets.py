@@ -70,6 +70,7 @@ LANDING_VIEW = [
 ]
 # Two beats, and a session minted, carrying, then carrying again off TURN.
 BRIDGE_MINUTE = [
+    *[("POST", "/api/rtc/session")] * 6,
     ("POST", HEARTBEAT_ROUTE_PATH),
     ("POST", HEARTBEAT_ROUTE_PATH),
     ("POST", REPORT_ROUTE_PATH),

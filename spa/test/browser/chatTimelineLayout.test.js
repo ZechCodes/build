@@ -192,13 +192,19 @@ it("updates a cached sent secret at its deadline while the conversation is open"
     expect(await label(0)).toBe("TODAY · Agent · Expires 1:11 PM");
     expect(await label(1)).toBe("TOMORROW · Project · Expires Dec 20 at 9:30 AM");
     expect(await label(2)).toBe("OPEN · Environment · No expiry");
-    const expires = chips.first().getByRole("time", { name: /^Expires .*Dec 19, 2026.*1:11 PM/ });
-    expect(await expires.getAttribute("title")).toMatch(/^Expires .*Dec 19, 2026.*1:11 PM/);
+    const fullDate = await page.evaluate(date =>
+      new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long" }).format(new Date(date)), today);
+    const clock = chips.first().locator("time");
+    const cdp = await page.context().newCDPSession(page);
+    const accessibleNames = async () => (await cdp.send("Accessibility.getFullAXTree")).nodes
+      .map(node => node.name?.value);
+    expect(await clock.getAttribute("title", { timeout: 3000 })).toBe(fullDate);
+    expect(await accessibleNames()).toContain(`Expires ${fullDate}`);
 
     // The view stays mounted and receives no cache or connection event.
     await page.clock.fastForward(72 * 60_000);
     await expect.poll(() => label(0)).toBe("TODAY · Agent · Expired 1:11 PM");
-    const expired = chips.first().getByRole("time", { name: /^Expired .*Dec 19, 2026.*1:11 PM/ });
-    expect(await expired.getAttribute("title")).toMatch(/^Expired .*Dec 19, 2026.*1:11 PM/);
+    expect(await clock.getAttribute("title", { timeout: 3000 })).toBe(fullDate);
+    expect(await accessibleNames()).toContain(`Expired ${fullDate}`);
   }, { width: 390, height: 844 });
 }, 30_000);

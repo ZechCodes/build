@@ -113,6 +113,11 @@ async function expectSentChipFits(page, chip, surface) {
     }, NAME);
     expect(new Set(textLines.map(line => line.top)).size, theme).toBeGreaterThan(1);
     expect(textLines.every(line => line.fits), theme).toBe(true);
+    expect(await chip.locator("time").evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length;
+    }), theme).toBe(1);
     await expectFits(page);
   }
 }

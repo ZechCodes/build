@@ -2449,6 +2449,7 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   color:var(--ink2); font:11.5px/1.35 var(--mono); }
 .thread-secret-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
 .thread-secret-chip { box-sizing:border-box; min-width:0; overflow-wrap:anywhere; white-space:normal; }
+.thread-secret-chip time { display:inline-block; max-width:100%; }
 
 /* The live value exists only in this modal. Every colour follows the same
    tokens as the surrounding sheet/dialog vocabulary in both themes. */

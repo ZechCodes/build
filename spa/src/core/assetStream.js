@@ -5,7 +5,7 @@ import { contextFor } from "./deviceContexts.js";
 export { assetBytes } from "./assetRequests.js";
 
 /** This device's asset reads, or null where its session cannot stream files:
- *  an older bridge or desktop app, or WebRTC. */
+ *  an older bridge or desktop app, or an unbound WebRTC asset channel. */
 export const assetStreams = (deviceId, locator) => {
   const assets = contextFor(deviceId)?.session?.assets;
   if (locator?.kind === "project_asset" && assets?.library !== true) return null;

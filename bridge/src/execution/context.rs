@@ -86,6 +86,14 @@ impl CallContext {
     pub(crate) fn read_is_live(&self) -> bool {
         self.session_is_open() && (self.reply_live)() && (self.read_live)()
     }
+    /// Fence one nonblocking step of writing to a separate channel against
+    /// both Opening and app-carrier retirement.
+    pub(crate) fn while_read_live<T>(&self, action: impl FnOnce() -> T) -> Option<T> {
+        let _gate = self.gate.lock().unwrap();
+        self.opening
+            .while_open(|| self.read_is_live().then(action))
+            .flatten()
+    }
     /// Legacy admitted work survives one carrier closing while its opening lives.
     /// Per-request work additionally retains the initiating request's cancellation.
     pub(crate) fn execution_is_live(&self) -> bool {

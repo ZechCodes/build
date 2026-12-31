@@ -60,6 +60,7 @@ pub(crate) fn diagnostic_debug(session_id: &str, event: &str) {
     log::debug!(target: "build_bridge::rtc", "session={session_id:?} {event}");
 }
 
+mod assets;
 #[cfg(test)]
 mod backpressure_tests;
 pub mod binding;
@@ -160,15 +161,16 @@ pub trait SessionPeer: Send + Sync {
 
     /// Advertise voice only on this peer's own authenticated app channel.
     fn advertise_voice(&self, _sender: &SessionSender, _greeting: &mut Value) {}
+    fn advertise_assets(&self, _sender: &SessionSender, _greeting: &mut Value) {}
 
     /// The registry this peer offered to the caller, if it has greeted.
     fn voice_registry(&self, _sender: &SessionSender) -> Option<Arc<VoiceService>> {
         None
     }
 
-    /// Withdraw voice as soon as this peer loses its registry entry, before
+    /// Withdraw optional channels as soon as this peer loses its registry entry, before
     /// any asynchronous connection cleanup.
-    fn retire_voice(&self) {}
+    fn retire_features(&self) {}
 
     /// Tear this peer connection down for good: every later answer is refused
     /// with [`RtcError::Closed`], so an offer already waiting on this peer
@@ -431,7 +433,7 @@ impl SessionPeers {
         let registered = {
             let mut peers = self.peers.lock().unwrap();
             for (_, peer, _) in peers.values() {
-                peer.retire_voice();
+                peer.retire_features();
             }
             std::mem::take(&mut *peers)
         };
@@ -587,18 +589,19 @@ impl SessionPeers {
                 .get(&session_id)
                 .is_some_and(|(_, current, _)| Arc::ptr_eq(current, &peer))
             {
-                peer.retire_voice();
+                peer.retire_features();
                 registered.remove(&session_id);
             }
         })
     }
 
-    /// Offer voice in `greeting` when the greeted session is a verified
-    /// device's and rides a peer that carries a voice channel. This reply is
+    /// Offer optional channels when the greeted session is a verified
+    /// device's and rides the matching app carrier. This reply is
     /// the only place a WebRTC client learns of it.
-    pub(crate) fn advertise_voice(&self, sender: &SessionSender, greeting: &mut Value) {
+    pub(crate) fn advertise_peer_features(&self, sender: &SessionSender, greeting: &mut Value) {
         if let Some(peer) = self.voice_peer(sender) {
             peer.advertise_voice(sender, greeting);
+            peer.advertise_assets(sender, greeting);
         }
     }
 
@@ -656,7 +659,7 @@ impl SessionPeers {
         let mut peers = self.peers.lock().unwrap();
         match peers.get(session_id) {
             Some((riding, peer, _)) if riding.is(opening) => {
-                peer.retire_voice();
+                peer.retire_features();
                 peers.remove(session_id).map(|(_, peer, _)| peer)
             }
             _ => None,
@@ -866,6 +869,7 @@ impl SessionPeerFactory for WebrtcPeerFactory {
             host_candidate_sweep: self.host_candidate_sweep,
             voice: self.voice.clone(),
             peer_voice: Mutex::default(),
+            peer_assets: Mutex::default(),
             negotiation: Arc::new(tokio::sync::Mutex::new(None)),
             ice: Arc::default(),
         }))
@@ -884,6 +888,7 @@ struct WebrtcPeer {
     host_candidate_sweep: bool,
     voice: Option<Arc<VoiceService>>,
     peer_voice: Mutex<Option<Arc<PeerVoice>>>,
+    peer_assets: Mutex<Option<Arc<assets::PeerAssets>>>,
     negotiation: Arc<tokio::sync::Mutex<Option<Negotiation>>>,
     ice: Arc<IceHealth>,
 }
@@ -931,6 +936,7 @@ struct Negotiation {
     carriers: Vec<DataChannelCarrier>,
     /// Not a carrier: the session neither rides it nor ends with it.
     voice: Option<VoiceChannel>,
+    assets: Option<tokio::task::JoinHandle<()>>,
     path_report: tokio::task::JoinHandle<()>,
     sweep_report: tokio::task::JoinHandle<()>,
     /// Have-remote-offer events the core has queued, counted under the
@@ -965,6 +971,9 @@ impl Negotiation {
 impl Drop for Negotiation {
     fn drop(&mut self) {
         self.voice.take();
+        if let Some(assets) = self.assets.take() {
+            assets.abort();
+        }
         self.carriers.clear();
         self.path_report.abort();
         self.sweep_report.abort();
@@ -989,9 +998,18 @@ impl SessionPeer for WebrtcPeer {
         self.peer_voice()?.registry(sender)
     }
 
-    fn retire_voice(&self) {
+    fn advertise_assets(&self, sender: &SessionSender, greeting: &mut Value) {
+        if let Some(assets) = self.peer_assets.lock().unwrap().clone() {
+            assets.advertise(sender, greeting);
+        }
+    }
+
+    fn retire_features(&self) {
         if let Some(voice) = self.peer_voice.lock().unwrap().take() {
             voice.retire();
+        }
+        if let Some(assets) = self.peer_assets.lock().unwrap().take() {
+            assets.retire();
         }
     }
 
@@ -1153,7 +1171,7 @@ impl WebrtcPeer {
 
     /// Tear the negotiation down, with the lock every offer takes held.
     async fn close_negotiation(&self, negotiation: &mut Option<Negotiation>) {
-        self.retire_voice();
+        self.retire_features();
         let stats = match negotiation.as_ref() {
             Some(open) => Some(
                 open.connection
@@ -1233,24 +1251,32 @@ impl WebrtcPeer {
             let channel = connection
                 .create_data_channel(label, Some(negotiated_channel(id)))
                 .await?;
-            carriers.push(DataChannelCarrier::ride(
-                channel,
+            let carried = DataChannelCarrier::ride(
+                channel.clone(),
                 self.intake.clone(),
                 self.session_id.clone(),
                 label,
-            ));
-            let carrier = carriers.last().unwrap().handle.clone();
+            );
+            let carrier = carried.handle.clone();
             if label == "app" {
-                app = Some(carrier.clone());
+                app = Some((carrier.clone(), channel, carried.send.clone()));
             }
+            carriers.push(carried);
             self.signaling
                 .diagnostic_channel(self.intake.clone(), carrier);
         }
-        let voice = self.voice_channel(connection.as_ref(), app).await;
+        let voice = self
+            .voice_channel(
+                connection.as_ref(),
+                app.as_ref().map(|(app, ..)| app.clone()),
+            )
+            .await;
+        let assets = self.asset_channel(connection.as_ref(), app).await;
         Ok(Negotiation {
             connection,
             carriers,
             voice,
+            assets,
             path_report,
             sweep_report,
             offers_queued: 0,
@@ -1260,6 +1286,22 @@ impl WebrtcPeer {
 }
 
 impl WebrtcPeer {
+    async fn asset_channel(
+        &self,
+        connection: &dyn PeerConnection,
+        app: Option<(CarrierHandle, Arc<dyn DataChannel>, Arc<ChannelSend>)>,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let (app, app_channel, send) = app?;
+        let (label, id) = assets::CHANNEL;
+        let channel = connection
+            .create_data_channel(label, Some(negotiated_channel(id)))
+            .await
+            .ok()?;
+        let assets = assets::PeerAssets::new(self.intake.clone(), app);
+        *self.peer_assets.lock().unwrap() = Some(assets.clone());
+        Some(assets.serve(channel, app_channel, send))
+    }
+
     /// This peer's voice channel, idle until its client proves itself. A peer
     /// without one is a working peer with no voice, so nothing here can fail
     /// the connection.
@@ -1859,6 +1901,7 @@ fn field_or_empty(offered: &Value, field: &str) -> String {
 /// the session to this carrier.
 struct DataChannelCarrier {
     handle: CarrierHandle,
+    send: Arc<ChannelSend>,
     writer: tokio::task::JoinHandle<()>,
     reader: tokio::task::JoinHandle<()>,
     /// The stall watch, on the channel that gets one (task #30). The term
@@ -1879,6 +1922,7 @@ impl DataChannelCarrier {
         let send = Arc::new(ChannelSend::default());
         DataChannelCarrier {
             handle: carrier.clone(),
+            send: send.clone(),
             writer: tokio::spawn(write_envelopes(
                 channel.clone(),
                 envelopes,
@@ -1935,6 +1979,7 @@ fn watches_for_stalls(label: &str) -> bool {
 struct ChannelSend {
     handed: AtomicU64,
     opened_at: OnceLock<Instant>,
+    writing: AtomicBool,
 }
 
 impl ChannelSend {
@@ -2062,6 +2107,7 @@ async fn write_envelopes(
         let Some(json) = as_channel_text(&outbound) else {
             continue;
         };
+        send.writing.store(true, Ordering::Release);
         for message in chunk::split(&json) {
             if channel.send_text(&message).await.is_err() {
                 // What the frame was and how long the channel had carried, not
@@ -2085,6 +2131,7 @@ async fn write_envelopes(
             // from here.
             send.took(message.len());
         }
+        send.writing.store(!envelopes.is_empty(), Ordering::Release);
     }
 }
 
@@ -2896,6 +2943,7 @@ mod trickle_tests {
             ice: Arc::default(),
             voice: None,
             peer_voice: Mutex::default(),
+            peer_assets: Mutex::default(),
         };
         assert!(!outgoing.is_closed());
         peer.close().await;
@@ -3201,6 +3249,7 @@ mod ice_diagnostic_tests {
             ice: Arc::default(),
             voice: None,
             peer_voice: Mutex::default(),
+            peer_assets: Mutex::default(),
         };
         let signaling = SessionSender::detached("accepted-retry");
         let mut browser = RTCPeerConnectionBuilder::new().build().unwrap();

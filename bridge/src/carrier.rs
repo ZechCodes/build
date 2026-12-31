@@ -28,6 +28,7 @@ use crate::timing::WaitTimer;
 use crate::transport::{self, Envelope, Frame, KeyPairB64, OuterFields, SessionInit};
 use crate::transport_ledger::{StderrLedger, TransportEvent, TransportLedger};
 
+pub(crate) mod asset_cipher;
 #[cfg(test)]
 mod epoch_tests;
 #[cfg(test)]
@@ -109,6 +110,15 @@ pub(crate) fn session_accept_message(session_id: &str, envelope: &Envelope) -> V
 /// Compatibility exports; application callers and output no longer hold keys.
 pub use crate::execution::session::Opening;
 pub use crate::execution::CallContext as SessionSender;
+
+/// Authority for a separate asset lane on this greeted app carrier.
+pub(crate) struct AssetAuthorization(SessionSender);
+
+impl AssetAuthorization {
+    pub(crate) fn into_sender(self) -> SessionSender {
+        self.0
+    }
+}
 
 impl SessionSender {
     fn on_carrier(self, carrier: &CarrierHandle, binding: &CarrierBinding) -> Self {
@@ -761,6 +771,21 @@ impl FrameIntake {
         channel: &CarrierHandle,
     ) -> Option<SessionSender> {
         self.registry.channel_sender(opening, channel)
+    }
+
+    /// An asset channel inherits the verified app's read authority and never
+    /// registers as a carrier of its own.
+    pub(crate) fn authorize_asset_read(
+        &self,
+        sender: &SessionSender,
+        app_carrier: &CarrierHandle,
+    ) -> Option<AssetAuthorization> {
+        let app = self.registry.channel_sender(sender, app_carrier)?;
+        (app.verified_device().is_some()
+            && app.opening().has_greeted()
+            && app.read_scope() == sender.read_scope()
+            && app.read_is_live())
+        .then_some(AssetAuthorization(app))
     }
 
     /// An intake whose ledger is the daemon's stderr.

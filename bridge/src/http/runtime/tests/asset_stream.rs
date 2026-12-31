@@ -38,6 +38,7 @@ async fn asset_stream_is_advertised_on_open_and_renewal() {
 }
 
 use crate::app::AppState;
+use crate::http::limits::OpeningBudget;
 use crate::http::policy::HttpPolicy;
 use axum::http::header::{
     ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS,
@@ -320,21 +321,24 @@ impl AssetFixture {
         self.server.await.unwrap().unwrap();
     }
 
-    async fn wait_for_capacity(&self) {
-        tokio::time::timeout(Duration::from_secs(3), async {
-            loop {
-                let opening = self.runtime.state.openings.lock().unwrap()[&self.session]
-                    .budget
-                    .clone();
-                if let (Some(_), Some(_)) = (opening.try_asset_read(), opening.try_asset_read()) {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("both per-Opening permits return after the sockets close");
+    fn opening_budget(&self) -> Arc<OpeningBudget> {
+        self.runtime.state.openings.lock().unwrap()[&self.session]
+            .budget
+            .clone()
     }
+}
+
+async fn wait_for_capacity(budget: &OpeningBudget) {
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let (Some(_), Some(_)) = (budget.try_asset_read(), budget.try_asset_read()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both per-Opening permits return after the sockets close");
 }
 
 fn encode(locator: Value) -> String {
@@ -510,6 +514,7 @@ async fn asset_stream_http_library_stalls_leave_board_reads_free_and_stop_on_rev
     .unwrap()
     .unwrap();
     assert_eq!(board.status(), StatusCode::OK);
+    let budget = f.opening_budget();
     drop(cancelled);
 
     f.live.store(false, Ordering::SeqCst);
@@ -525,7 +530,9 @@ async fn asset_stream_http_library_stalls_leave_board_reads_free_and_stop_on_rev
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    f.wait_for_capacity().await;
+    f.runtime.state.reap_ended();
+    assert_eq!(f.runtime.opening_count(), 0);
+    wait_for_capacity(&budget).await;
     f.stop().await;
 }
 
@@ -781,7 +788,7 @@ async fn asset_stream_http_replacement_revocation_and_cancel_release_stalled_rea
         response.received < response.content_length,
         "old stream was cut after replacement"
     );
-    f.wait_for_capacity().await;
+    wait_for_capacity(&f.opening_budget()).await;
 
     f.prepare_large();
     let mut revoked = f.park().await;

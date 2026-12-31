@@ -427,9 +427,7 @@ fn secretbox_envelope(
             n
         }
     };
-    let mut ciphertext = vec![0u8; plaintext.len() + MAC_BYTES];
-    crypto_secretbox_easy(&mut ciphertext, plaintext.as_bytes(), &nonce, &key)
-        .map_err(|e| TransportError::Protocol(e.to_string()))?;
+    let ciphertext = seal_bytes(&key, &nonce, plaintext.as_bytes())?;
     Ok(Envelope {
         version: PROTOCOL_VERSION,
         session_id: session_id.to_string(),
@@ -443,11 +441,51 @@ fn secretbox_open_envelope(session_key_b64: &str, envelope: &Envelope) -> Result
     let key = validate_session_key(session_key_b64)?;
     let nonce = fixed::<24>(&b64decode(&envelope.nonce)?, "nonce")?;
     let ciphertext = b64decode(&envelope.ciphertext)?;
+    open_bytes(&key, &nonce, &ciphertext)
+}
+
+/// Session secretbox with its nonce prefixed to the raw ciphertext.
+pub(crate) fn seal_session_bytes(session_key: &str, plaintext: &[u8]) -> Result<Vec<u8>> {
+    let key = validate_session_key(session_key)?;
+    let nonce: [u8; NONCE_BYTES] = randombytes_buf(NONCE_BYTES)
+        .try_into()
+        .expect("nonce length");
+    let ciphertext = seal_bytes(&key, &nonce, plaintext)?;
+    let mut packet = Vec::with_capacity(NONCE_BYTES + ciphertext.len());
+    packet.extend_from_slice(&nonce);
+    packet.extend_from_slice(&ciphertext);
+    Ok(packet)
+}
+
+pub(crate) fn open_session_bytes(session_key: &str, packet: &[u8]) -> Result<Vec<u8>> {
+    let key = validate_session_key(session_key)?;
+    let (nonce, ciphertext) = packet
+        .split_at_checked(NONCE_BYTES)
+        .ok_or_else(|| TransportError::InvalidInput("missing nonce".into()))?;
+    open_bytes(&key, &fixed::<NONCE_BYTES>(nonce, "nonce")?, ciphertext)
+}
+
+fn seal_bytes(
+    key: &[u8; SESSION_KEY_BYTES],
+    nonce: &[u8; NONCE_BYTES],
+    plaintext: &[u8],
+) -> Result<Vec<u8>> {
+    let mut ciphertext = vec![0u8; plaintext.len() + MAC_BYTES];
+    crypto_secretbox_easy(&mut ciphertext, plaintext, nonce, key)
+        .map_err(|e| TransportError::Protocol(e.to_string()))?;
+    Ok(ciphertext)
+}
+
+fn open_bytes(
+    key: &[u8; SESSION_KEY_BYTES],
+    nonce: &[u8; NONCE_BYTES],
+    ciphertext: &[u8],
+) -> Result<Vec<u8>> {
     if ciphertext.len() < MAC_BYTES {
         return Err(TransportError::InvalidInput("ciphertext too short".into()));
     }
     let mut plaintext = vec![0u8; ciphertext.len() - MAC_BYTES];
-    crypto_secretbox_open_easy(&mut plaintext, &ciphertext, &nonce, &key)
+    crypto_secretbox_open_easy(&mut plaintext, ciphertext, nonce, key)
         .map_err(|_| TransportError::Decryption)?;
     Ok(plaintext)
 }

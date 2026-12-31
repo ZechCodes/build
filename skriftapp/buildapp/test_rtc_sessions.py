@@ -11,6 +11,7 @@ from sqlalchemy import update
 from buildapp import ice_servers
 from buildapp.bridge_http_test_support import cookie_snapshot, csrf, real_login, restore
 from buildapp.clock import utc_now
+from buildapp.ice_servers import ice_servers as provider_ice_servers
 from buildapp.models import Device
 from buildapp.skrift_app_test_support import on_database
 from buildapp.test_disabled_account_access import account as account, skrift_app as skrift_app
@@ -108,6 +109,7 @@ def test_bridge_rechecks_authority_after_all_turn_logins_expire(account, provide
 
 def test_direct_session_refusal_is_signin_scoped_even_with_no_key(account, monkeypatch):
     monkeypatch.delenv(ice_servers.CF_TURN_KEY_ID_ENV, raising=False)
+    monkeypatch.setattr(ice_servers, "ice_servers", provider_ice_servers)
     client = account.client
     response = issue(account).json()
     session = response.pop("rtc_session_id")
@@ -150,7 +152,7 @@ def test_desktop_session_follows_refresh_but_never_other_signins(account, provid
     check(account, unrelated, True)
 
 
-def test_check_distinguishes_bad_proofs_and_missing_tracking_from_refusal(account, provider):
+def test_check_distinguishes_bad_proofs_from_unknown_or_refused_sessions(account, provider):
     session = issue(account).json()["rtc_session_id"]
     proof = signed(account, session)
     client = account.client
@@ -182,3 +184,19 @@ def test_logout_while_renewing_refuses_even_the_pending_credential(account, prov
     check(account, session, False)
     sweep(account)
     assert len(provider) == 2 and "raced" in provider
+
+
+def test_explicit_desktop_logout_is_independent_of_turn_queue_availability(account, provider, monkeypatch):
+    tokens = account.exchange_code().json()
+    account.client.cookies.clear()
+    headers = {"Authorization": "Bearer " + tokens["access_token"]}
+    session = issue(account, headers=headers).json()["rtc_session_id"]
+
+    def queue_unavailable(*args):
+        raise RuntimeError("queue unavailable")
+
+    monkeypatch.setattr("buildapp.turn_logins._queue", queue_unavailable)
+    assert account.client.post(
+        LOGOUT, json={}, headers={**headers, "X-Build-Sign-Out": "1"},
+    ).status_code == 204
+    check(account, session, False)

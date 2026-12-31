@@ -6,7 +6,7 @@ import os
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from litestar.exceptions import NotAuthorizedException
+from litestar.exceptions import HTTPException, NotAuthorizedException
 from skrift.db.models.revoked_family import RevokedFamily
 from skrift.db.models.revoked_token import RevokedToken
 from skrift.db.models.user import User
@@ -22,7 +22,7 @@ from buildapp.clock import utc_now
 from buildapp.device_transport import rtc_allowed
 from buildapp.models import Device
 from buildapp.token_hash import token_hash
-from buildapp.turn_models import TurnDesktopSession, TurnLogin
+from buildapp.turn_models import RtcSession, TurnDesktopSession, TurnLogin
 from buildapp.webhook_queue_provider import app_session_maker
 
 logger = logging.getLogger(__name__)
@@ -31,29 +31,29 @@ RETRY = timedelta(minutes=1)
 BATCH = 8
 
 
-def _lost_access():
+def lost_access(authority=TurnLogin):
     """Check committed authority, including direct database and Skrift changes."""
     pairing = select(Device.id).where(
-        Device.id == TurnLogin.device_id, Device.approved.is_(True),
-        Device.owner_user_id == TurnLogin.user_id,
-        Device.created_at == TurnLogin.pairing_created_at,
-        Device.authorization_epoch == TurnLogin.device_epoch,
+        Device.id == authority.device_id, Device.approved.is_(True),
+        Device.owner_user_id == authority.user_id,
+        Device.created_at == authority.pairing_created_at,
+        Device.authorization_epoch == authority.device_epoch,
     ).exists()
     logout = select(BridgeHttpClient.binding_hash).where(
-        BridgeHttpClient.user_id == TurnLogin.user_id,
+        BridgeHttpClient.user_id == authority.user_id,
         BridgeHttpClient.revoked_at.is_not(None),
-    ).correlate(TurnLogin)
+    ).correlate(authority)
     family_logout = select(TurnDesktopSession.binding_hash).where(
-        TurnDesktopSession.user_id == TurnLogin.user_id,
-        TurnDesktopSession.family_id == TurnLogin.family_id,
+        TurnDesktopSession.user_id == authority.user_id,
+        TurnDesktopSession.family_id == authority.family_id,
         TurnDesktopSession.signed_out_at.is_not(None),
     ).exists()
     return or_(
-        TurnLogin.user_id.not_in(current_alpha_members()),
-        TurnLogin.device_id.is_not(None) & ~pairing,
-        TurnLogin.binding_hash.in_(logout),
-        TurnLogin.desktop_jti.in_(select(RevokedToken.jti)),
-        TurnLogin.family_id.in_(select(RevokedFamily.family_id)),
+        authority.user_id.not_in(current_alpha_members()),
+        authority.device_id.is_not(None) & ~pairing,
+        authority.binding_hash.in_(logout),
+        authority.desktop_jti.is_not(None) & authority.desktop_jti.in_(select(RevokedToken.jti)),
+        authority.family_id.is_not(None) & authority.family_id.in_(select(RevokedFamily.family_id)),
         family_logout,
     )
 
@@ -66,7 +66,7 @@ def _queue(now, *filters):
     ).values(retry_at=now).execution_options(synchronize_session=False)
 
 
-async def _enqueue(db, user_id, *filters, lock_account=False, signed_out_binding=None):
+async def _enqueue(db, user_id, *filters, lock_account=False):
     """Never roll back an access change if the optional queue is unavailable."""
     try:
         postgres = db.get_bind().dialect.name == "postgresql"
@@ -83,13 +83,6 @@ async def _enqueue(db, user_id, *filters, lock_account=False, signed_out_binding
                 await db.execute(text("SET LOCAL lock_timeout = '100ms'"))
             if lock_account:
                 await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
-            # Desktop also retires individual access tokens on replacement.
-            # Only an explicit sign-out ends the whole refresh family.
-            if signed_out_binding:
-                await db.execute(update(TurnDesktopSession).where(
-                    TurnDesktopSession.user_id == user_id,
-                    TurnDesktopSession.binding_hash == token_hash(signed_out_binding),
-                ).values(signed_out_at=utc_now()))
             await db.execute(_queue(utc_now(), TurnLogin.user_id == user_id, *filters))
             if postgres:
                 await db.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
@@ -113,7 +106,15 @@ async def revoke_device(db, user_id: UUID, device_id: UUID):
 
 async def queue_loss(db, user_id, *, signed_out_binding=None):
     """A sweep repairs missed enqueues against committed authority."""
-    return await _enqueue(db, user_id, _lost_access(), signed_out_binding=signed_out_binding)
+    # Desktop token retirement alone leaves sibling tokens alive. An explicit
+    # sign-out ends the whole refresh family, even if the optional provider
+    # queue fails. Commit that decision in the caller's logout transaction.
+    if signed_out_binding:
+        await db.execute(update(TurnDesktopSession).where(
+            TurnDesktopSession.user_id == user_id,
+            TurnDesktopSession.binding_hash == token_hash(signed_out_binding),
+        ).values(signed_out_at=utc_now()))
+    return await _enqueue(db, user_id, lost_access())
 
 
 def _pairing_stamp(device):
@@ -131,10 +132,8 @@ async def _pairings(db, user_id, target):
     ))).all()
 
 
-async def _reserve(db, user_id, binding, target, key):
-    # Serialize with logout and the account-wide cutoff. Release every lock
-    # before network I/O. A pending row lets a concurrent withdrawal win.
-    now = utc_now()
+async def locked_sign_in(db, user_id, binding, now):
+    """Serialize with logout and resolve the verified access token's family."""
     if binding.startswith("turn:"):
         await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
     else:
@@ -143,9 +142,17 @@ async def _reserve(db, user_id, binding, target, key):
     family = await db.scalar(select(TurnDesktopSession.family_id).where(
         TurnDesktopSession.user_id == user_id, TurnDesktopSession.binding_hash == digest,
     ))
+    return digest, family
+
+
+async def _reserve(db, user_id, binding, target, key, lifetime):
+    # Release every lock before network I/O. A pending row lets a concurrent
+    # withdrawal win.
+    now = utc_now()
+    digest, family = await locked_sign_in(db, user_id, binding, now)
     row = TurnLogin(
         id=uuid4(), environment=provide_build_channel(), key_id=key, user_id=user_id,
-        binding_hash=digest, family_id=family, issued_at=now, expires_at=now + LIFETIME,
+        binding_hash=digest, family_id=family, issued_at=now, expires_at=now + lifetime,
         desktop_jti=binding.split(":")[1] if binding.startswith("desktop:") else None,
     )
     devices = await _pairings(db, user_id, target)
@@ -160,21 +167,23 @@ async def _reserve(db, user_id, binding, target, key):
         row.legacy_pairings = [_pairing_stamp(device) for device in devices]
     db.add(row)
     await db.flush()
-    if await db.scalar(select(TurnLogin.id).where(TurnLogin.id == row.id, _lost_access())):
+    if await db.scalar(select(TurnLogin.id).where(TurnLogin.id == row.id, lost_access())):
         return None
     login_id = row.id
     await db.commit()
     return login_id
 
 
-async def reserve(db, user_id, binding, target, key):
+async def reserve(db, user_id, binding, target, key, *, lifetime=LIFETIME):
     if not binding:
         return None
     try:
-        return await _reserve(db, user_id, binding, target, key)
+        return await _reserve(db, user_id, binding, target, key, lifetime)
     except (NotAuthorizedException, ValueError):
         return None
     except Exception:
+        if lifetime != LIFETIME:
+            raise HTTPException(status_code=503, detail="TURN tracking unavailable") from None
         logger.warning("TURN tracking unavailable, using STUN")
         return None
 
@@ -188,7 +197,7 @@ def _username(servers):
     return name if isinstance(name, str) and 0 < len(name) <= 126 else None
 
 
-async def record(db, login_id, servers):
+async def record(db, login_id, servers, *, lifetime=LIFETIME):
     """Withhold anything we cannot durably track. Never surface driver parameters."""
     try:
         name = _username(servers)
@@ -197,13 +206,15 @@ async def record(db, login_id, servers):
         now = utc_now()
         # The UPDATE locks the reservation and never clears an earlier refusal.
         saved = await db.scalar(update(TurnLogin).where(TurnLogin.id == login_id).values(
-            username=name, issued_at=now, expires_at=now + LIFETIME,
+            username=name, issued_at=now, expires_at=now + lifetime,
         ).returning(TurnLogin.id))
-        await db.execute(_queue(now, TurnLogin.id == login_id, _lost_access()))
+        await db.execute(_queue(now, TurnLogin.id == login_id, lost_access()))
         pending = await db.scalar(select(TurnLogin.retry_at).where(TurnLogin.id == login_id))
         await db.commit()
         return saved is not None and pending is None
     except Exception:
+        if lifetime != LIFETIME:
+            raise HTTPException(status_code=503, detail="TURN tracking unavailable") from None
         logger.warning("TURN login not released")
         return False
 
@@ -233,8 +244,13 @@ async def _reconcile_legacy(db, now):
 async def _claim(sessions, now, key):
     async with sessions.begin() as db:
         await db.execute(delete(TurnLogin).where(TurnLogin.expires_at <= now))
+        # A direct route may outlive every TURN login. Expire only bindings
+        # that lost authority, before removing any desktop logout evidence.
+        await db.execute(delete(RtcSession).where(
+            RtcSession.environment == provide_build_channel(), lost_access(RtcSession),
+        ).execution_options(synchronize_session=False))
         await db.execute(delete(TurnDesktopSession).where(TurnDesktopSession.expires_at <= now))
-        await db.execute(_queue(now, _lost_access()))
+        await db.execute(_queue(now, lost_access()))
         await _reconcile_legacy(db, now)
         if not key:
             return []

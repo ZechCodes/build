@@ -1,21 +1,14 @@
-"""The ICE servers a Build client opens its WebRTC peer connection to its bridge with.
+"""Authenticated ICE server minting and device-signed WebRTC sign-in checks.
 
-One route, authenticated by ``build_auth_guard`` with a browser session or desktop
-OAuth bearer and alpha membership, answering ``{"iceServers": [...]}``.
-The client fetches it once per peer connection and
-forwards the list to the bridge inside the sealed E2EE session, so the bridge
-needs no Cloudflare access and the relay never sees a credential.
-
-``CF_TURN_KEY_ID`` / ``CF_TURN_KEY_API_TOKEN`` are read from the environment (the
-``build-app`` Secret) and never leave this process; only the short-lived
-credentials Cloudflare mints from them are returned. Sibling of
-``PushController``.
+The client forwards the list and session ID to the bridge inside sealed
+signaling. The issuer keeps the Cloudflare key and account attribution private.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+from datetime import timedelta
 
 from litestar import Controller, Request, post
 from litestar.exceptions import HTTPException
@@ -23,48 +16,70 @@ from litestar.response import Response
 from litestar.status_codes import HTTP_502_BAD_GATEWAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp import ice_servers, turn_logins, turn_sessions, turn_tags
+from buildapp import ice_servers, rtc_sessions, turn_logins, turn_sessions, turn_tags
 from buildapp import turn_poll as turn_poll  # Register the optional analytics job.
+from buildapp.bridge_http_controller import fields
 from buildapp.desktop_auth import build_auth_guard
 from buildapp.device_transport import require_rtc_mint
 from buildapp.session_auth import require_user
 
 ICE_SERVERS_ROUTE_PATH = "/api/rtc/ice-servers"
+SESSION_ROUTE_PATH = "/api/rtc/session"
+PRIVATE = {"Cache-Control": "private, no-store"}
 
 
 class RtcController(Controller):
-    """WebRTC's one api surface: the ICE servers a peer connection needs."""
-
     path = ""
+
+    @post(SESSION_ROUTE_PATH, status_code=200)
+    async def check_session(self, request: Request, db_session: AsyncSession) -> Response:
+        body = await fields(request, ("device_id", "rtc_session_id", "timestamp", "signature_b64"), 1024)
+        active = await rtc_sessions.check(db_session, body)
+        return Response({"active": active}, headers=PRIVATE)
 
     @post(ICE_SERVERS_ROUTE_PATH, guards=[build_auth_guard])
     async def mint_ice_servers(self, request: Request, db_session: AsyncSession) -> Response:
-        """The ICE servers this user's peer connection should use."""
         user_id = require_user(request)
-        await require_rtc_mint(db_session, user_id, request.query_params.get("device_id"))
-        key_id = os.environ.get(ice_servers.CF_TURN_KEY_ID_ENV, "")
-        api_token = os.environ.get(ice_servers.CF_TURN_KEY_API_TOKEN_ENV, "")
-        tag = await turn_tags.for_mint(db_session, user_id) if key_id and api_token else None
-        if key_id and api_token:
-            reservation = await turn_logins.reserve(
-                db_session, user_id, turn_sessions.client_binding(request),
-                request.query_params.get("device_id"), key_id,
-            )
-            if not reservation:
-                return _response(ice_servers.STUN_ONLY)
-        try:
-            # requests is synchronous; keep the event loop free.
-            servers = await asyncio.to_thread(
-                ice_servers.ice_servers, key_id, api_token, custom_identifier=tag,
-            )
-        except ice_servers.IceServersUnavailable as exc:
-            raise HTTPException(
-                status_code=HTTP_502_BAD_GATEWAY, detail=str(exc)
-            ) from exc
-        if key_id and api_token and not await turn_logins.record(db_session, reservation, servers):
-            return _response(ice_servers.STUN_ONLY)
-        return _response(servers)
+        target = request.query_params.get("device_id")
+        await require_rtc_mint(db_session, user_id, target)
+        binding = turn_sessions.client_binding(request)
+        handle = None
+        # The app opts in only after the bridge advertises support in the
+        # sealed handshake. Legacy clients keep their original response shape.
+        if request.query_params.get("turn_renewal") == "1":
+            handle = await rtc_sessions.bind(db_session, user_id, binding, target)
+        servers = await _mint(db_session, user_id, binding, target, renewable=handle is not None)
+        payload = {"iceServers": servers}
+        if handle:
+            await rtc_sessions.require_active(db_session, handle)
+            payload["rtc_session_id"] = str(handle)
+            if servers != ice_servers.STUN_ONLY:
+                payload["turn_ttl_s"] = ice_servers.RENEWABLE_TTL_SECONDS
+        return Response(payload, headers=PRIVATE)
 
 
-def _response(servers):
-    return Response({"iceServers": servers}, headers={"Cache-Control": "private, no-store"})
+async def _mint(db, user_id, binding, target, *, renewable):
+    key_id = os.environ.get(ice_servers.CF_TURN_KEY_ID_ENV)
+    api_token = os.environ.get(ice_servers.CF_TURN_KEY_API_TOKEN_ENV)
+    if not key_id or not api_token:
+        return ice_servers.ice_servers(key_id or "", api_token or "", custom_identifier=None)
+    options = {}
+    lifetime = turn_logins.LIFETIME
+    if renewable:
+        lifetime = timedelta(seconds=ice_servers.RENEWABLE_TTL_SECONDS)
+        options.update(ttl_seconds=ice_servers.RENEWABLE_TTL_SECONDS, require_tag=True)
+    reservation = await turn_logins.reserve(db, user_id, binding, target, key_id, lifetime=lifetime)
+    if not reservation:
+        return ice_servers.STUN_ONLY
+    tag = await turn_tags.for_mint(db, user_id)
+    if renewable and not tag:
+        raise HTTPException(status_code=503, detail="TURN attribution unavailable")
+    try:
+        servers = await asyncio.to_thread(
+            ice_servers.ice_servers, key_id, api_token, custom_identifier=tag, **options,
+        )
+    except ice_servers.IceServersUnavailable as exc:
+        raise HTTPException(status_code=HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    if not await turn_logins.record(db, reservation, servers, lifetime=lifetime):
+        return ice_servers.STUN_ONLY
+    return servers

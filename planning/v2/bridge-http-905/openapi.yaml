@@ -280,6 +280,7 @@ paths:
       description: >-
         Available when transport.asset_stream.version is 1. See the HTTPS
         asset stream wire contract for locator objects and byte semantics.
+        The project_asset locator also requires transport.library_asset_stream.version to be 1.
         A replacement after the final post-read check can leave the response
         complete with the checked version.
         Request authority is checked through socket flush.
@@ -944,6 +945,15 @@ components:
           const: false
         asset_stream:
           type: object
+          additionalProperties: false
+          required: [version]
+          properties:
+            version:
+              type: integer
+              const: 1
+        library_asset_stream:
+          type: object
+          description: Present when the Opening supports project library asset locators.
           additionalProperties: false
           required: [version]
           properties:

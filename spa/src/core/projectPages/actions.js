@@ -35,15 +35,22 @@ export function pageActions({ place, pageId, project, feed, go, anchor, isListed
     };
     const assertCurrent = () => { recheck(); signal.throwIfAborted(); };
     active.add(recheck);
-    const stop = onDeviceStateChanged(recheck);
+    const stopDevice = onDeviceStateChanged(recheck);
+    const stop = () => {
+      stopDevice();
+      active.delete(recheck);
+    };
+    let watchingPlayback = false;
     try {
       assertCurrent();
       const result = await work({ signal, assertCurrent });
       assertCurrent();
+      // The lightbox will make further range reads for a streamed video.
+      watchingPlayback = Boolean(viewerSignal && result?.partial);
+      if (watchingPlayback) signal.addEventListener("abort", stop, { once: true });
       return result;
     } finally {
-      stop();
-      active.delete(recheck);
+      if (!watchingPlayback) stop();
     }
   }
 

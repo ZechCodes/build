@@ -29,7 +29,7 @@ export async function ask({ deviceId, projectId }, method, params, keep, needs =
   try {
     assertCurrent();
     const request = { project_id: projectId, ...params };
-    const answer = await (options ? context.rpc(method, request, options) : context.rpc(method, request));
+    const answer = await context.rpc(method, request, ...(options ? [options] : []));
     assertCurrent();
     if (deviceContextIdentity(deviceId) !== asked || !context.active()) return NOT_ASKED;
     await keep(answer);

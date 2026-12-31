@@ -39,9 +39,17 @@ function withLibrary(check) {
       const { actions, contexts, streams, support } = window.__layoutModules;
       window.paged = [];
       window.fetches = [];
-      window.excluded = new Set();
+      window.fetchRanges = [];
+      const excluded = new Set();
+      const pageReads = new AbortController();
+      window.disposeProjectPage = () => pageReads.abort();
+      window.removeVersion = (id, version) => {
+        excluded.add(`${id}:${version}`);
+        window.actions.libraryChanged();
+      };
       window.actions = actions.pageActions({ place, anchor: () => document.querySelector("main"),
-        isListed: (id) => !window.excluded.has(id),
+        isListed: (id, { version }) => !excluded.has(`${id}:${version}`),
+        signal: pageReads.signal,
       });
       window.connect = (library) => {
         const opening = new AbortController();
@@ -49,6 +57,7 @@ function withLibrary(check) {
           lifetime: opening.signal,
           fetchAsset(headers, signal) {
             window.fetches.push(signal);
+            window.fetchRanges.push(headers.Range);
             return fetch("/v1/assets", { headers, signal, cache: "no-store" });
           },
         });
@@ -154,10 +163,7 @@ it.each(["connection switch", "catalog eviction"])("ends an active read after %s
       await vi.waitFor(() => expect(server.requests).toHaveLength(1));
       await page.evaluate((change) => {
         if (change === "connection switch") window.connect(true);
-        else {
-          window.excluded.add("held");
-          window.actions.libraryChanged();
-        }
+        else window.removeVersion("held", 1);
       }, change);
       expect((await reading).error).toMatch(/connection has ended|no longer lists/);
       held.resolve();
@@ -219,3 +225,43 @@ it("refuses a seek from a library video after its first frame and lets a new ope
     await firstFrame();
   });
 }, 30_000);
+
+it.each(["catalog eviction", "page disposal", "another version removed"])(
+  "handles a pending video range when %s occurs after the first frame", async (change) => {
+    const clip = await readFile(new URL("../../../design/landing-review/devices-2025/desktop-animatic.webm", import.meta.url));
+    const video = fixture("playing", Buffer.concat([clip, Buffer.alloc(6 * 1024 * 1024)]), { mime: "video/webm" });
+    fixture("playing", clip, { version: 2, mime: "video/webm" });
+    const held = Promise.withResolvers();
+    try {
+      await withLibrary(async (page) => {
+        await outcome(page, "open", video);
+        await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage video")?.readyState >= 2);
+        const { size } = video.version;
+        const range = `bytes=${size - 4096}-${size - 1}`;
+        server.files.get(address("playing")).holdBody = held.promise;
+        await page.evaluate((range) => {
+          const video = document.querySelector(".thread-lightbox-stage video");
+          video.pause();
+          window.seek = fetch(video.src, { headers: { Range: range } }).then(({ status }) => status);
+        }, range);
+        await vi.waitFor(() => expect(server.requests).toContainEqual({ path: address("playing"), range, ifMatch: '"v1"' }));
+
+        await page.evaluate((change) => {
+          if (change === "page disposal") window.disposeProjectPage();
+          else window.removeVersion("playing", change === "catalog eviction" ? 1 : 2);
+        }, change);
+        const aborted = (range) => window.fetches[window.fetchRanges.indexOf(range)]?.aborted;
+        if (change === "another version removed") {
+          expect(await page.evaluate(aborted, range)).toBe(false);
+          held.resolve();
+          expect(await page.evaluate(() => window.seek)).toBe(206);
+        } else {
+          await page.waitForFunction(aborted, range, { timeout: 2_000 });
+          expect(await page.evaluate(() => window.seek)).toBe(502);
+        }
+      });
+    } finally {
+      held.resolve();
+    }
+  }, 30_000,
+);

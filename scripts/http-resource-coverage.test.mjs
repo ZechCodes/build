@@ -697,7 +697,7 @@ const sourceFingerprintParts = {
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
-  "core/httpSession.js": ["7ea83235", "5a7aaff9", "4904a327", "acc0a334", "61f7f41f", "6e142ff1", "134fef22", "d740fd05"],
+  "core/httpSession.js": ["eac6bb32", "76357d31", "0b074a33", "d0ff1806", "9866ac10", "c53a6156", "47b30b51", "c94ed2ca"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -774,11 +774,11 @@ const sourceFingerprintParts = {
   // #721: the four files.* names are local to the page port, like assets.* and requests.open.
   "core/projectPages/methods.js": ["103c9e26", "577f9f74", "9a3198cf", "f66d36fb", "1fe04df8", "0256e834", "cd6b576f", "695a34b8"],
   // #410: reads the library, a page and an asset's bytes through ask(), each method a literal.
-  "core/projectPages/records.js": ["2f5a2be8", "51ba75b4", "c4543249", "06049328", "a0506462", "a7e883b6", "3b2feca4", "b7fc07d8"],
+  "core/projectPages/records.js": ["ca439302", "9a170be1", "c177d102", "db83ae29", "e66250f1", "6521f433", "bdd7d82c", "f87a4b41"],
   // #721: the fallback filename is local to View code.
   "core/projectPages/toolbar.js": ["ee71ded2", "43d1fab2", "ace56f53", "79e9764f", "3b46e3c0", "c9f07fac", "71f6a73a", "e8ba458f"],
   // #410: ask() sends the literal its caller names, once the device is known to have it.
-  "core/projectRecords.js": ["0bf30b84", "eb67e94e", "b3d9c716", "719e2c26", "dadbbc6a", "fd16fae0", "8b7db3ce", "a6e04d6b"],
+  "core/projectRecords.js": ["c3a366db", "f5b57d95", "414922de", "ac5d37f0", "b5fd8353", "542c5195", "d11f3aff", "4ac5699b"],
   "core/projectTerminalRpc.js": ["b391c6dc", "aa385e26", "aadfb8b8", "f6ef5cc9", "9a8e7a79", "d9d757bb", "cdd1356c", "867cadea"],
   "core/pushKeySync.js": ["9c4a13ad", "28d06984", "f41e9569", "4d10c2a2", "3bc8bdc9", "e7abf450", "dccba048", "c536464d"],
   "core/railMode.js": ["78ae72b1", "f4196489", "fd2fde81", "d16d1745", "c3ea1bd6", "daea6653", "20c54bbc", "e9a29eb1"],

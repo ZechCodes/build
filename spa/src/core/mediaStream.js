@@ -60,8 +60,9 @@ export async function canStreamMedia(container = globalThis.navigator?.serviceWo
  * `playable()` is false on a connection that cannot stream, where the file is
  * to be read by pages instead. If supplied, `assertCurrent` binds playback to
  * the original owner's connection and requires an explicit reopen after it ends.
+ * `ownerSignal` cancels its pending ranges, including their wait for a slot.
  */
-export function streamedMediaBody({ deviceId, locator, size, etag, mime, assertCurrent }) {
+export function streamedMediaBody({ deviceId, locator, size, etag, mime, assertCurrent, ownerSignal }) {
   const account = deviceContextIdentity(deviceId);
   const sameAccount = () => deviceContextIdentity(deviceId) === account;
   const body = {
@@ -90,9 +91,10 @@ export function streamedMediaBody({ deviceId, locator, size, etag, mime, assertC
     body.failure = null;
     live.set(id, async (wanted, cancelled) => {
       if (wanted.start >= size) return { status: 416, size };
-      const signal = AbortSignal.any([released.signal, cancelled]);
+      const view = AbortSignal.any([released.signal, cancelled]);
+      const signal = ownerSignal ? AbortSignal.any([view, ownerSignal]) : view;
       try { return await readPart(wanted, signal); } catch (error) {
-        if (!signal.aborted) body.failure = error;
+        if (!view.aborted) body.failure = error;
         return { status: 502 };
       }
     });

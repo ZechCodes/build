@@ -74,9 +74,10 @@ One bridge writer serves the asset channel. It reserves credit and capacity
 before dispatching a chunk read and checks capacity again before handing the
 sealed record to SCTP. The association can have at most 64 KiB outstanding
 from asset records, with 16 KiB reserved from that cap for asset controls.
-With app output pending it waits for the asset backlog to drain and permits
-at most one new bulk frame per 12 ms. It yields between frames. The app
-and terminal use their existing writers and keep their existing order.
+It includes the next complete frame in the budget. Data can use up to 48 KiB
+while app output is idle and up to 32 KiB while app output is pending. The
+writer yields between frames. The app and terminal use their existing
+writers and keep their existing order.
 
 The browser serializes up to 12 outbound controls and up to 32 inbound
 records, including in-flight crypto work, and limits native outbound controls

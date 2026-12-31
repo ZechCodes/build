@@ -2,9 +2,17 @@ use super::wire::FRAME_MAX;
 
 pub(super) const BACKLOG_MAX: usize = 64 * 1024;
 const IDLE_BULK_MAX: usize = BACKLOG_MAX - FRAME_MAX;
+const ACTIVE_BULK_MAX: usize = IDLE_BULK_MAX - FRAME_MAX;
 
+/// Reserve a complete frame before reading. Backlogged app output leaves
+/// space for fewer asset frames even when both writers share a fast path.
 pub(super) fn room_for_bulk(outstanding: usize, app_active: bool) -> bool {
-    outstanding <= IDLE_BULK_MAX - FRAME_MAX && (!app_active || outstanding == 0)
+    let limit = if app_active {
+        ACTIVE_BULK_MAX
+    } else {
+        IDLE_BULK_MAX
+    };
+    outstanding <= limit - FRAME_MAX
 }
 
 #[cfg(test)]

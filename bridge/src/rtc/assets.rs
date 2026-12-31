@@ -1,5 +1,6 @@
 //! One optional encrypted byte lane beside a verified peer's app carrier.
 
+mod budget;
 mod transfer;
 mod wire;
 
@@ -14,26 +15,20 @@ use std::{
 
 use bytes::BytesMut;
 use serde_json::{json, Value};
-use tokio::{
-    sync::Notify,
-    task::JoinSet,
-    time::{self, Instant},
-};
+use tokio::{sync::Notify, task::JoinSet, time};
 use uuid::Uuid;
 use webrtc::data_channel::{DataChannel, DataChannelEvent};
 
 use super::ChannelSend;
 use crate::carrier::{CarrierHandle, FrameIntake, SessionSender};
+use budget::{room_for_bulk, BACKLOG_MAX};
 use transfer::{Metadata, Part, Reader, Rejection, Transfer};
-use wire::{Control, Open, Wire, FRAME_MAX};
+use wire::{Control, Open, Wire};
 
 pub(super) const CHANNEL: (&str, u16) = ("assets", 3);
 const OPENING_SLOTS: usize = 2;
-const BACKLOG_MAX: usize = 64 * 1024;
-const BULK_MAX: usize = BACKLOG_MAX - FRAME_MAX;
 const IDLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(4);
-const BUSY_PACE: Duration = Duration::from_millis(12);
 
 pub(super) struct PeerAssets {
     intake: Arc<FrameIntake>,
@@ -134,7 +129,6 @@ async fn serve(
         peer,
         app,
         wire,
-        last_bulk: None,
     };
     line.control(0, json!({"type": "bound"})).await?;
     let opening = line.app.opening();
@@ -167,7 +161,6 @@ struct Line<'a> {
     peer: &'a PeerAssets,
     app: SessionSender,
     wire: Wire,
-    last_bulk: Option<Instant>,
 }
 
 impl Line<'_> {
@@ -175,10 +168,7 @@ impl Line<'_> {
         let Ok(outstanding) = self.channel.outstanding_bytes().await else {
             return false;
         };
-        if outstanding + FRAME_MAX > BULK_MAX {
-            return false;
-        }
-        let interactive = self
+        let app_active = self
             .app_send
             .writing
             .load(std::sync::atomic::Ordering::Acquire)
@@ -188,8 +178,7 @@ impl Line<'_> {
                 .await
                 .unwrap_or(usize::MAX)
                 > 0;
-        !interactive
-            || (outstanding == 0 && self.last_bulk.is_none_or(|at| at.elapsed() >= BUSY_PACE))
+        room_for_bulk(outstanding, app_active)
     }
 
     async fn control(&mut self, id: u32, value: Value) -> Option<()> {
@@ -199,9 +188,7 @@ impl Line<'_> {
 
     async fn data(&mut self, id: u32, part: &Part) -> Option<()> {
         let frame = self.wire.data(id, part.offset, &part.bytes)?;
-        self.write(frame).await?;
-        self.last_bulk = Some(Instant::now());
-        Some(())
+        self.write(frame).await
     }
 
     async fn write(&self, frame: BytesMut) -> Option<()> {

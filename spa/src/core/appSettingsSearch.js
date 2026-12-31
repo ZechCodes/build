@@ -4,6 +4,7 @@ import { setting, settingsSearch } from "./settingsSearch.js";
 const SETTINGS = [
   setting("account", "Sign out", "#account-sign-out a", "log out logout leave session"),
   setting("account", "Who can read this connection?", "#account-connection-privacy h2", "privacy encryption security webrtc https turn"),
+  setting("insights", "TURN and tunnel usage", null, "plan limits tunnels relay month history reset estimate"),
   setting("appearance", "Appearance", "#themepick button", "theme dark light system colour color mode night"),
   setting("notifications", "Notifications", "#pushtoggle", "push alerts nudge browser permission"),
   setting("new-work", "Creation device", "#creationdev", "home default machine new projects captures"),

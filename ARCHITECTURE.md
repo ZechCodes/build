@@ -11758,6 +11758,15 @@ categories. `APP_SETTINGS_SECTIONS` in `spa/src/views/appSettings/sections.js`
 gives each category its scope text and its mount, and a new control also gets an
 entry in `appSettingsSearch.js`. Search covers names and synonyms, never values.
 
+The device menu links to App settings → Insights. Both read the same
+account-scoped usage record. `accountUsage.js` refreshes it from `GET /api/usage`
+when the menu or Insights opens, and every five minutes while visible.
+App settings also checks for support so that the link and search result can
+appear before the menu is opened. A server without the endpoint supplies
+neither. The issuer owns the plan, allowances, UTC reset and estimates.
+A missing TURN measurement leaves tunnel slots visible. The device list
+supplies names, including any renames that land while Insights is open.
+
 Opening App settings, a category from the index, or a device's settings adds one
 history entry. `settingsHistory.js` keeps on it how many steps back the page
 that was left is, so Back and the page's own Back link return there and restore

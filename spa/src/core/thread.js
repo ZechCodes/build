@@ -1858,6 +1858,17 @@ function runSpan(run, digests) {
 const previewDigestsOf = (run, digests, sourceItems, limit) =>
   digestsUnder(run.slice(-limit), digests).filter((digest) => !heldRunComplete(digest, sourceItems));
 
+// Compact messages can join several bridge runs. The expanded group can
+// show those runs together, while automatic previews only read the live tail.
+function automaticPreviewDigestsOf(run, digests, sourceItems, previewDigests) {
+  const lastCompact = run.findLastIndex((row) => row.activity.compact);
+  if (lastCompact < 0) return previewDigests;
+  const tail = run.slice(lastCompact + 1);
+  const limit = activityRunSummary(digests, tail).count <= FULL_ACTIVITY_PREVIEW_ROWS
+    ? FULL_ACTIVITY_PREVIEW_ROWS : ACTIVITY_PREVIEW_ROWS;
+  return previewDigestsOf(tail, digests, sourceItems, limit);
+}
+
 // A previewed parent already carries the actions in its own detail fold.
 const actionRowCount = (rows) => rows.reduce((count, row) => count + (row.activity?.rows.length ?? 0), 0);
 
@@ -1870,12 +1881,13 @@ function runEntry(run, digests, view, trailing) {
   const showAll = trailing && readSummary().count <= FULL_ACTIVITY_PREVIEW_ROWS;
   const limit = showAll ? FULL_ACTIVITY_PREVIEW_ROWS : ACTIVITY_PREVIEW_ROWS;
   const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems, limit) : [];
+  const automaticDigests = trailing && !open ? automaticPreviewDigestsOf(run, digests, view.sourceItems, previewDigests) : [];
   const agentSequences = run.flatMap((row) => row.agentSequences ?? (isAgentMessage(row.item) ? [Number(row.key)] : []));
   let rows;
   const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view, limit, readSummary().count) : [];
   const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view) : collapsedRows();
   const createdAt = run[0].item?.data?.created_at;
-  const entry = withLazyHtml({ key: span.key, createdAt, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
+  const entry = withLazyHtml({ key: span.key, createdAt, agentSequences, open, previewDigests: automaticDigests }, () => {
     const summary = readSummary();
     const preview = open ? collapsedRows() : runRows();
     const hiddenCount = summary.count - actionRowCount(preview);
@@ -2142,6 +2154,7 @@ function statusLineActivity(message, context) {
   let meat;
   return {
     sequence,
+    compact,
     statusLine: true,
     get meat() {
       return meat ??= compact ? compactMessagePreview(message, context) : statusLineText(message, notice, reading);

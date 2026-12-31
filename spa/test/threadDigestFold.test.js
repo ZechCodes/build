@@ -188,6 +188,23 @@ describe("a folded run drawn from its digest", () => {
     ).toEqual(["See 40 past actions", "See 299 past actions"]);
   });
 
+  it("joins compact messages to activity without requesting extra preview digests", () => {
+    const sent = message(5, "I reviewed it.");
+    sent.data.sent_to = { id: "reviewer", name: "Reviewer" };
+    const digests = [digest(1, 4, 4), digest(6, 10, 5)];
+    const items = [toolCall(4, "Read the diff"), sent, toolCall(10, "Run the tests")];
+    const { entries, previewDigests } = timelineEntries(items, "Agent", "thread", digests, {
+      detail: { activity: true, otherAgents: false },
+      previewItemsOf: () => [toolCall(3, "Check the branch")],
+    });
+    expect(previewDigests).toEqual([digests[1]]);
+    document.body.innerHTML = entries.map((entry) => entry.html).join("");
+    const group = document.querySelector(".thread-activity-group");
+    expect(group.dataset.activityDigests).toBe("1:4 6:10");
+    expect(rowText(group, 3)).toBe("Check the branch");
+    expect(group.querySelector('details[data-sequence="5"] summary').textContent).toContain("To Reviewer");
+  });
+
   // A conversation shipped whole, and every run written since the page was
   // cut: nothing has a digest, so the rows in hand are the count.
   it("counts the rows in hand when no digest reaches the run", () => {

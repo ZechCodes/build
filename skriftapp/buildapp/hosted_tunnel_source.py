@@ -24,27 +24,39 @@ from buildapp.hosted_tunnel_credentials import (
 from buildapp.hosted_tunnel_models import HostedTunnelAssignment
 from buildapp.models import Device, HostedModeReport
 
+
+def _hosted_reports(*columns):
+    return select(*columns).select_from(HostedModeReport).join(
+        Device, Device.id == HostedModeReport.device_id,
+    ).where(
+        Device.approved.is_(True),
+        Device.owner_user_id == HostedModeReport.owner_user_id,
+        Device.created_at == HostedModeReport.pairing_created_at,
+        Device.authorization_epoch == HostedModeReport.authorization_epoch,
+        HostedModeReport.mode == "hosted",
+        HostedModeReport.hosted_capable.is_(True),
+    )
+
+
 class SqlHostedModeSource(HostedModeSource):
     async def hosted_pairings(self, db_session: AsyncSession) -> Collection[PairingIdentity]:
         """Return the complete current pairing set or propagate the read failure."""
-        rows = await db_session.execute(
-            select(
-                HostedModeReport.device_id,
-                HostedModeReport.owner_user_id,
-                HostedModeReport.pairing_created_at,
-                HostedModeReport.authorization_epoch,
-            )
-            .join(Device, Device.id == HostedModeReport.device_id)
-            .where(
-                Device.approved.is_(True),
-                Device.owner_user_id == HostedModeReport.owner_user_id,
-                Device.created_at == HostedModeReport.pairing_created_at,
-                Device.authorization_epoch == HostedModeReport.authorization_epoch,
-                HostedModeReport.mode == "hosted",
-                HostedModeReport.hosted_capable.is_(True),
-            )
-        )
+        rows = await db_session.execute(_hosted_reports(
+            HostedModeReport.device_id,
+            HostedModeReport.owner_user_id,
+            HostedModeReport.pairing_created_at,
+            HostedModeReport.authorization_epoch,
+        ))
         return {PairingIdentity(*row) for row in rows}
+
+    async def revision(self, db, pairing: PairingIdentity):
+        """Bind setup consent to the exact signed report for this pairing."""
+        return await db.scalar(_hosted_reports(HostedModeReport.revision).where(
+            Device.id == pairing.device_id,
+            Device.owner_user_id == pairing.owner_user_id,
+            Device.created_at == pairing.pairing_created_at,
+            Device.authorization_epoch == pairing.authorization_epoch,
+        ))
 
 
 hosted_mode_source = SqlHostedModeSource()
@@ -76,7 +88,7 @@ async def current_assignment(db, device) -> HostedTunnelAssignment | None:
         row is None
         or pairing != PairingIdentity.from_assignment(row)
         or not _valid_assignment_address(row, prefix)
-        or not _issuer_has_credentials()
+        or not issuer_has_credentials()
     ):
         return None
     return row
@@ -95,7 +107,7 @@ def _host_prefix() -> str | None:
     return prefix if HOST_PREFIX.fullmatch(prefix) else None
 
 
-def _issuer_has_credentials() -> bool:
+def issuer_has_credentials() -> bool:
     path = os.environ.get("HOSTED_TUNNEL_WRAPPING_KEY_FILE")
     if not path or not os.environ.get("HOSTED_TUNNEL_ACCOUNT_ID"):
         return False

@@ -75,7 +75,7 @@ import { dispatchChangeEvent, greetBridge } from "./core/changeEvents.js";
 import { refreshBridgeUpdateStatus } from "./core/bridgeUpdates.js";
 import { deliverFeed, joinFeed } from "./core/taskFeed.js";
 import { syncRestoredDevice } from "./core/cacheSync.js";
-import { forgetRtcClientHints, rememberRtcClientSupport, rtcClientId } from "./core/rtcClientHint.js";
+import { forgetRtcClientHints, rememberRtcClientSupport, rtcClientId, turnRenewalHint } from "./core/rtcClientHint.js";
 import { openHttpDeviceConnection } from "./core/httpDeviceConnection.js";
 import { pairingOf } from "./core/connectionChoices.js";
 import {
@@ -109,7 +109,7 @@ const rendezvousLifecycle = createRendezvousLifecycle((deviceId) =>
 
 configureTerminalPeerLinks({
   open: ({ deviceId, signal }) => openRtcTerminalLink({
-    deviceId, signal, transport, fetchIceServers: () => fetchIceServers(deviceId),
+    deviceId, signal, transport, fetchIceServers: (renew, abort) => fetchIceForBridge(deviceId, renew, abort),
     acquireRendezvous: () => rendezvousLifecycle.forDevice(deviceId).acquire(),
     clientId: () => rtcClientId(deviceId, pairedTransportKey(deviceId)),
   }),
@@ -319,16 +319,36 @@ async function mintAppSession(deviceId, rendezvous, authority) {
   }
 }
 
-// The account authorizes ICE independently of the relay. Wait for
-// the pinned session before creating a peer or signaling anything.
+const fetchIceForBridge = (deviceId, renew, signal) =>
+  renew ? fetchIceServers(deviceId, { turnRenewal: true, signal }) : fetchIceServers(deviceId);
+
+function preloadIceForBridge(deviceId, renew) {
+  const requestedAt = Date.now();
+  const pending = fetchIceForBridge(deviceId, renew);
+  pending.catch(() => {}); // A cancelled or mismatched mint has no consumer.
+  return async (signal) => {
+    const login = await pending;
+    if (!login?.turn_ttl_s) return login;
+    // The device may have slept during the handshake.
+    if (Date.now() - requestedAt >= login.turn_ttl_s * 1000) return fetchIceForBridge(deviceId, renew, signal);
+    return { ...login, requestedAt };
+  };
+}
+
+// First dials overlap the mint with the handshake on known pairings. A
+// bridge upgrade or rollback discards the prediction on this same dial.
 function iceForLink(deviceId, preload) {
-  let initial = preload ? fetchIceServers(deviceId) : null;
-  // A failed or cancelled mint may leave nobody to consume this result.
-  initial?.catch(() => {});
-  return () => {
-    const servers = initial ?? fetchIceServers(deviceId);
-    initial = null; // a restart always mints its own fresh credentials
-    return failingAs("ice-servers", servers);
+  const hint = turnRenewalHint(listedDevice(deviceId));
+  let initial = preload && hint.known !== null ? preloadIceForBridge(deviceId, hint.known) : null;
+  return (session) => {
+    const renew = session.turnRenewal === true;
+    hint.remember(renew);
+    if (hint.known !== renew) initial = null;
+    return (signal) => {
+      const servers = initial ? initial(signal) : fetchIceForBridge(deviceId, renew, signal);
+      initial = null;
+      return failingAs("ice-servers", servers);
+    };
   };
 }
 
@@ -425,14 +445,14 @@ async function connectOverChannels(deviceId, attempt, candidate, preloadIce) {
     lose: () => lifetime && loseEstablishedConnection(deviceId, lifetime),
   };
   try {
-    const getIceServers = iceForLink(deviceId, preloadIce);
+    const prepareIce = iceForLink(deviceId, preloadIce);
     session = await mintAppSession(deviceId, sessionLease.rendezvous, authority);
     if (!authority.current()) {
       closeQuietly(session);
       throw new Error(`connection attempt for ${deviceId} was cancelled`);
     }
     if (!attempt.own(session, closeQuietly)) throw new Error(`connection attempt for ${deviceId} was cancelled`);
-    link = await openDirectLink(deviceId, session, sessionLease, authority, candidate, getIceServers);
+    link = await openDirectLink(deviceId, session, sessionLease, authority, candidate, prepareIce(session));
     // The session's path probe stands down while the link is putting the path
     // right itself (#30): a restart keeps the channels open and owns its own
     // verdict, and two things judging one path reach it twice.

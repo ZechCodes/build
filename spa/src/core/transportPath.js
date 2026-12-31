@@ -33,13 +33,18 @@ function entriesOf(stats) {
  *  The transport's `selectedCandidatePairId` is authoritative: a browser can
  *  retain old nominated pairs after an ICE restart. Nomination is the fallback
  *  when no transport points to a pair present in this report. */
-function selectedPair(entries) {
+function selectedPair(entries, strict) {
   const pairs = entries.filter((entry) => entry.type === "candidate-pair");
   const selected = entries
     .filter((entry) => entry.type === "transport")
     .map((transport) => pairs.find((pair) => transport.selectedCandidatePairId && pair.id === transport.selectedCandidatePairId))
     .find(Boolean);
-  return selected || pairs.find((pair) => pair.state === "succeeded" && pair.nominated) || null;
+  if (selected) return selected;
+  const nominations = pairs.filter((pair) => pair.state === "succeeded" && pair.nominated);
+  // The status label may fall back to a previous nomination. A renewal or
+  // expiry decision needs one unambiguous current selection.
+  if (strict && (nominations.length !== 1 || entries.some((entry) => entry.selectedCandidatePairId))) return null;
+  return nominations[0] || null;
 }
 
 const candidateById = (entries, id) =>
@@ -54,11 +59,21 @@ const candidateById = (entries, id) =>
  * reader is told plainly, and a wrong word here would be read as fact.
  */
 export function classifyTransportPath(stats) {
+  return selectedTransportPair(stats)?.path ?? null;
+}
+
+// Opaque IDs are local to a native peer. Never include them in diagnostics.
+export function selectedTransportPair(stats, strict) {
   const entries = entriesOf(stats);
-  const pair = selectedPair(entries);
+  const pair = selectedPair(entries, strict);
   if (!pair) return null;
   const local = candidateById(entries, pair.localCandidateId);
   const remote = candidateById(entries, pair.remoteCandidateId);
   if (!local?.candidateType || !remote?.candidateType) return null;
-  return local.candidateType === RELAY || remote.candidateType === RELAY ? TURN : DIRECT;
+  const path = local.candidateType === RELAY || remote.candidateType === RELAY ? TURN : DIRECT;
+  return {
+    id: pair.id, path,
+    localRelay: local.candidateType === RELAY ? local.id : null,
+    remoteRelay: remote.candidateType === RELAY ? remote.id : null,
+  };
 }

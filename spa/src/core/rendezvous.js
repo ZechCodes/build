@@ -211,11 +211,12 @@ export function createRelayRendezvous({
       JSON.stringify({ type: "session_init", session_id: id, route_to: `device:${deviceId}`, session_init: init.sessionInit }),
     );
     const { envelope } = await answer;
-    await atStep("session-accept", Promise.resolve().then(async () => {
+    const turnRenewal = await atStep("session-accept", Promise.resolve().then(async () => {
       const opened = await transport.openSessionAccept({ sessionKeyB64: init.sessionKeyB64, envelope });
       if (opened?.sessionId !== id) throw new Error("session accept did not match the pending session");
+      return opened.turnRenewal === true;
     }));
-    return { sessionId: id, sessionKeyB64: init.sessionKeyB64, deviceId };
+    return { sessionId: id, sessionKeyB64: init.sessionKeyB64, deviceId, ...(turnRenewal ? { turnRenewal } : {}) };
   }
 
   /** The session init, sealed to the key the api pinned for this device. */

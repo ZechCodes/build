@@ -11421,12 +11421,29 @@ estimate and cannot confirm display or arrival from the bridge.
 
 ### Connection state machine
 
-On the first WebRTC dial for a transport selection, the app can request
-the device's ICE servers from the authenticated account alongside the
-relay mint. The pinned session must still succeed before peer creation,
-signaling or application traffic. Only that first opening can consume
-the response. Speculative wake attempts and retries fetch servers after
-minting, and an ICE restart always fetches fresh credentials.
+On the first WebRTC dial, a cached capability prediction lets the app
+request ICE servers alongside the relay handshake. The prediction is a
+boolean scoped to the account, device and paired keys. Only the current
+sealed session acceptance chooses the protocol. A mismatch discards the
+prediction's mint and fetches again. Without a prediction the app waits
+for acceptance. A peer cannot change sign-in handles or switch between
+legacy and renewable credentials across restarts. A fresh dial can.
+Speculative wake attempts and retries fetch after acceptance.
+
+On a ten-minute login the app checks the selected candidate pair at
+6½–7½ minutes from the request, and rechecks overdue timers on wake.
+Only evidence of TURN prompts a renewal. A direct path keeps carrying.
+The app reattaches sealed signaling, requests a fresh login and checks
+the path again before restarting ICE. A new nomination with a fresh
+relay allocation and a successful channel probe must confirm the switch.
+The same peer keeps the app, terminal and voice channels. Renewal does
+not send another greeting or replay work.
+
+A transient failure before switching can retry within the current
+login's lifetime. A refused TURN grant, expired login or failed switch
+on a relay path goes through normal reconnect, which can dial with STUN
+alone. Losing account access closes the peer. The independent bridge
+check covers an app that has gone offline.
 
 After both a minute away and a minute without peer traffic, a visible
 WebRTC return checks the old carrier with a 1.5 s ping and starts a fresh

@@ -18,6 +18,7 @@ from buildapp.desktop_auth import build_auth_guard
 from buildapp.hosted_tunnel_models import HostedTunnelAssignment
 from buildapp.plans import plan_for
 from buildapp.session_auth import require_user
+from buildapp.turn_usage import account_history, month_bounds
 
 
 async def held_slots(db: AsyncSession, owner: UUID, now: datetime) -> dict:
@@ -33,7 +34,7 @@ async def held_slots(db: AsyncSession, owner: UUID, now: datetime) -> dict:
 
 
 def selected_month(history: list[dict], start: datetime, end: datetime) -> dict:
-    month = start.strftime("%Y-%m")
+    month = start.date().isoformat()[:7]
     estimate = next((row for row in history if row["month"] == month), None)
     if estimate is None:
         estimate = {
@@ -48,8 +49,6 @@ class UsageController(Controller):
 
     @get("/api/usage", guards=[build_auth_guard])
     async def usage(self, request: Request, db_session: NamedDependency[AsyncSession]) -> Response:
-        from buildapp.turn_usage import account_history, month_bounds
-
         user_id = require_user(request)
         now = utc_now()
         try:

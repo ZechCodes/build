@@ -78,6 +78,7 @@ def test_no_measurements_is_not_an_estimate_of_zero(client):
         "history": [],
     }
     assert client.get("/api/usage?month=2026-13").status_code == 400
+    assert client.get("/api/usage?month=0999-12").json()["turn"]["month"] == "0999-12"
 
 
 def assignment(owner, state):
@@ -89,9 +90,9 @@ def assignment(owner, state):
     )
 
 
-def bucket(tag, egress_bytes, polled_at=NOW):
+def bucket(tag, egress_bytes, polled_at=NOW, environment="dev"):
     return TurnBucket(
-        environment="dev", key_id="provider-key", tag=tag, bucket=polled_at - timedelta(minutes=5),
+        environment=environment, key_id="provider-key", tag=tag, bucket=polled_at - timedelta(minutes=5),
         polled_at=polled_at, egress_bytes=egress_bytes,
     )
 
@@ -110,6 +111,8 @@ def test_selected_month_and_history_are_scoped_to_the_session_and_keep_live_slot
                 *slots, assignment(other, "ready"),
                 TurnTag(environment="dev", user_id=owner, tag=mine),
                 TurnTag(environment="dev", user_id=other, tag=theirs),
+                TurnTag(environment="prod", user_id=owner, tag="c" * 32),
+                bucket(PROVIDER, 7000, environment="prod"), bucket("c" * 32, 7000, environment="prod"),
                 bucket(PROVIDER, 5000), bucket(mine, 900), bucket(theirs, 4100),
                 bucket(PROVIDER, 100, old), bucket(mine, 100, old),
             ])

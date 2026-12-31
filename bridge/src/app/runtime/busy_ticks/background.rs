@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 /// The normal path never queues. If probes keep losing to short foreground
 /// operations, one expiring FIFO ticket gives the phase a turn.
-pub(in crate::app) const BACKGROUND_RETRY: Duration = Duration::from_millis(25);
+const BACKGROUND_RETRY: Duration = Duration::from_millis(25);
 const BACKGROUND_FAIR_AFTER: Duration = Duration::from_secs(12);
 const BACKGROUND_QUEUE_LIMIT: Duration = Duration::from_millis(25);
 

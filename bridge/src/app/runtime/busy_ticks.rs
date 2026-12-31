@@ -12,7 +12,7 @@ use crate::timing::AppGuard;
 use std::sync::TryLockError;
 
 mod background;
-pub(in crate::app) use background::{BackgroundAdmission, BACKGROUND_RETRY};
+pub(in crate::app) use background::BackgroundAdmission;
 
 /// Consecutive skipped ticks before a monitor waits for the device.
 pub(in crate::app) const SKIP_LIMIT: u32 = 5;

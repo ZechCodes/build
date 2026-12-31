@@ -3,7 +3,7 @@ use super::incremental::PeriodicProjection;
 use super::AppState;
 use crate::app::off_the_workers;
 use crate::app::read_view::SnapshotDelta;
-use crate::app::runtime::busy_ticks::{BackgroundAdmission, BACKGROUND_RETRY};
+use crate::app::runtime::busy_ticks::BackgroundAdmission;
 use crate::app::runtime::deferred::ClaimedJobs;
 use crate::app::AppMutex;
 use crate::changes::BoardLists;
@@ -92,14 +92,11 @@ pub(in crate::app) struct PeriodicMaintenance {
     publish: BackgroundAdmission,
     loaded: Option<LoadedMaintenance>,
     prepared: Option<PreparedMaintenance>,
-    retry_rejected_publication: bool,
 }
 
 impl PeriodicMaintenance {
     pub(in crate::app) fn run(&mut self, state: &AppMutex, sink: impl FnOnce(&str)) -> bool {
-        let publication_was_deferred = self.prepared.is_some();
-        self.retry_rejected_publication = false;
-        if !publication_was_deferred && !self.prepare(state) {
+        if self.prepared.is_none() && !self.prepare(state) {
             return false;
         }
         let mut prepared = self.prepared.take().expect("maintenance was prepared");
@@ -109,9 +106,8 @@ impl PeriodicMaintenance {
             self.prepared = Some(prepared);
             return false;
         };
-        // A newer projection can win while the prepared delta is deferred.
-        // Reobserve promptly once, then return to the normal cadence.
-        self.retry_rejected_publication = publication_was_deferred && publish.outcome == "rejected";
+        // A superseded publication completed the pass. The next periodic
+        // capture will observe any receipts the winning projection left pending.
         prepared.finish(publish, sink)
     }
 
@@ -137,12 +133,7 @@ impl PeriodicMaintenance {
     }
 
     fn delay(&mut self, period: Duration) -> Duration {
-        let idle = if self.retry_rejected_publication {
-            BACKGROUND_RETRY
-        } else {
-            period
-        };
-        let delay = self.publish.delay(idle);
+        let delay = self.publish.delay(period);
         let delay = self.install.delay(delay);
         self.capture.delay(delay)
     }
@@ -410,6 +401,35 @@ mod tests {
 
         WorkspaceReviewReader::before_next_load_for_test(|| panic!("retry reloaded the inputs"));
         assert!(maintenance.run(&state, |_| {}), "retry must publish");
+    }
+
+    #[test]
+    fn a_superseded_deferred_publication_keeps_the_normal_capture_interval() {
+        use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(root.path(), "main", true, "unused");
+        app.initialize_snapshot_projection();
+        let state = AppMutex::new(app);
+        let mut maintenance = PeriodicMaintenance::default();
+        let period = Duration::from_secs(10);
+        assert!(maintenance.prepare(&state));
+        let read = ScopeSet::builder()
+            .shared(&OwnerChain::default(), ScopeLevel::Device)
+            .build();
+        let held = state.scopes().reserve("device read", read, None).unwrap();
+        assert!(!maintenance.run(&state, |_| panic!("publication must defer")));
+        assert_eq!(maintenance.delay(period), Duration::from_millis(25));
+        drop(held);
+
+        state
+            .lock()
+            .unwrap()
+            .publish_owner_snapshot_projection("sibling");
+        let mut outcome = String::new();
+        assert!(!maintenance.run(&state, |line| outcome = line.to_owned()));
+        assert!(outcome.contains("outcome=rejected"), "{outcome}");
+        assert_eq!(maintenance.delay(period), period);
     }
 
     fn short_tick(state: &AppMutex) -> String {

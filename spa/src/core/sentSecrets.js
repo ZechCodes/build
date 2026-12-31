@@ -1,6 +1,6 @@
 // The bridge freezes these five public fields on each message. Keep the same
 // shape on the local row, separate from the IDs used to post or retry it.
-import { ICON_SECRET } from "./icons.js";
+import { ICON_LOCK } from "./icons.js";
 import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
 import { esc } from "./text.js";
 
@@ -16,7 +16,13 @@ function publicRef(ref) {
   return [{ secret_id, name, scope, ttl_seconds, expires_at: text(expires_at) ? expires_at : null }];
 }
 
-export const messageSecretRefs = refs => Array.isArray(refs) ? refs.flatMap(publicRef) : [];
+const messageSecretRefs = refs => Array.isArray(refs) ? refs.flatMap(publicRef) : [];
+
+export function provisionalSecrets({ secret_ids, secrets }) {
+  if (!Array.isArray(secret_ids)) return {};
+  const refs = messageSecretRefs(secrets).filter(ref => secret_ids.includes(ref.secret_id));
+  return { secret_ids: [...secret_ids], ...(refs.length ? { secrets: refs } : {}) };
+}
 
 export function cacheMessageSecrets(item) {
   if (item?.type !== "message" || !Object.hasOwn(item.data || {}, "secrets")) return item;
@@ -34,7 +40,7 @@ export function sentSecretChipHtml(metadata, suffix = "", overrides = false) {
   const label = secretChipLabel(metadata) || secretSummary([metadata]) || "Secret attachment";
   const status = suffix ? ` · ${suffix}` : "";
   const badge = overrides ? ' <span class="badge secret-override-chip">overrides environment</span>' : "";
-  return `<span class="thread-secret-chip"><span class="secret-chip-icon" aria-hidden="true">${ICON_SECRET}</span><span>${esc(label + status)}${badge}</span></span>`;
+  return `<span class="thread-secret-chip"><span class="secret-chip-icon" aria-hidden="true">${ICON_LOCK}</span><span>${esc(label + status)}${badge}</span></span>`;
 }
 
 function statusLabel(entry, ref) {

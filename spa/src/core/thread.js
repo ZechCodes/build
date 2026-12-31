@@ -57,7 +57,7 @@ import { scrollWithin } from "./scrollWithin.js";
 import { buildNoticeLine } from "./buildNoticeLine.js";
 import { activityLineHtml } from "./activityLine.js";
 import { eventIcon, noticeIcon, taskIcon } from "./activityIcons.js";
-import { cacheMessageSecrets, messageSecretRefs, messageSecretsHtml, secretSummary } from "./sentSecrets.js";
+import { cacheMessageSecrets, messageSecretsHtml, provisionalSecrets, secretSummary } from "./sentSecrets.js";
 import {
   chatAvatarHtml, chatDateDividerHtml, chatDayKey, chatMessageHeadHtml, chatSpeakerHtml, chatTimeHtml, chatUnreadDividerHtml,
   continuesSpeakerRun, refreshChatTimes,
@@ -215,8 +215,7 @@ export const provisionalThreadItem = ({ operationId, message = {}, sequence = nu
     sequence,
     body: message.body || "",
     attachments: message.attachments || [],
-    ...(message.secrets?.length ? { secrets: messageSecretRefs(message.secrets) } : {}),
-    ...(Array.isArray(message.secret_ids) ? { secret_ids: [...message.secret_ids] } : {}),
+    ...provisionalSecrets(message),
     ...(message.viewing_context ? { viewing_context: message.viewing_context } : {}),
     ...(message.reply_to ? { reply_to: message.reply_to } : {}),
     created_at: new Date().toISOString(),

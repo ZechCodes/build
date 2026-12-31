@@ -101,7 +101,7 @@ describe("frozen timeline secret references", () => {
     ]);
     expect(document.querySelector(".thread-message").textContent).toContain("With text");
     expect(document.querySelector(".thread-secret-chip img, [data-secret-remove]")).toBeNull();
-    expect(document.querySelectorAll(".thread-secret-chip .secret-chip-icon")).toHaveLength(2);
+    expect(document.querySelectorAll(".thread-secret-chip .secret-chip-icon .lucide-lock")).toHaveLength(2);
   });
 
   it("uses the frozen expiry until a staged grant is replaced, and copies only the public name", () => {

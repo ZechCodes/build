@@ -454,7 +454,7 @@ it.each([390, 1180].flatMap(width => ["light", "dark"].map(theme => ({ width, th
       await setTheme();
       await expect.poll(() => page.locator(".delivery-status.sent").count()).toBe(1);
       expect(await labels(), "reload").toEqual(expected);
-      expect(await chip.locator("svg").isVisible()).toBe(true);
+      expect(await chip.locator("svg.lucide-lock").isVisible()).toBe(true);
       expect(await chip.locator("button").count()).toBe(0);
       expect(await chip.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth)).toBe(true);
       await captureLayout(page, `sent-secret-${width}-${theme}.png`);

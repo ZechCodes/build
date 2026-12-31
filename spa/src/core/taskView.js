@@ -19,6 +19,7 @@
 // The pure pieces live in taskModel.js (decisions) and taskRender.js
 // (markup); this file is the wiring.
 
+import { COMMENT_MARK } from "./textIcons.js";
 import { el } from "../dom.js";
 import { esc } from "./text.js";
 import { createAgentSelection } from "./agentSelection.js";
@@ -295,7 +296,8 @@ export function mountTaskView(
       marker.className = parts.className;
       marker.dataset.marker = group.key;
       marker.title = parts.title;
-      marker.textContent = parts.label;
+      marker.innerHTML = COMMENT_MARK;
+      marker.append(" ", parts.label);
       target.prepend(marker);
     }
   };

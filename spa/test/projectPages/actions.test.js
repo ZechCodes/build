@@ -15,13 +15,13 @@ const [hero, brief] = libraryOf().assets;
 const go = vi.fn();
 const actionsWith = (project = { projectId: "p" }) =>
   pageActions({ place, pageId: "assets", project: () => project, feed: () => ({ workspaces: [] }), go, anchor: () => null });
-beforeEach(() => { vi.clearAllMocks(); mocks.readAsset.mockResolvedValue(new Blob(["x"])); });
+beforeEach(() => { vi.clearAllMocks(); mocks.readAsset.mockResolvedValue(new Blob([new Uint8Array(68)], { type: "image/png" })); });
 
 it("saves the version pressed under its own file name, once for two presses", async () => {
   const actions = actionsWith();
   const about = { asset: hero, version: hero.versions[0] };
   await Promise.all([actions.download(about), actions.download(about)]);
-  expect(mocks.readAsset).toHaveBeenCalledExactlyOnceWith(place, "hero", 1);
+  expect(mocks.readAsset).toHaveBeenCalledExactlyOnceWith(place, "hero", 1, Infinity, expect.objectContaining({ signal: expect.any(AbortSignal) }));
   expect(mocks.saveMediaBody).toHaveBeenCalledExactlyOnceWith(expect.anything(), "hero-v1.png");
   await actions.download(about);
   expect(mocks.saveMediaBody).toHaveBeenCalledTimes(2);

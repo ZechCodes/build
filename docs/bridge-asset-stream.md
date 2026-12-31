@@ -3,8 +3,9 @@
 Hosted and personal HTTPS Openings advertise `transport.asset_stream: {"version":1}`
 on the session POST and PATCH. Clients can keep using `fs.read`,
 `thread.attachment`, and `tasks.attachment` as JSON resources on any bridge.
-The optional asset transport has its own version. The existing JSON operation
-manifest and wire version stay compatible.
+Library streaming additionally requires `transport.library_asset_stream: {"version":1}`.
+Clients without this offer can use `project.asset_read` in pages. The existing
+JSON operation manifest and wire version stay compatible.
 
 ## Request
 
@@ -21,6 +22,7 @@ existing selectors for the source.
 | `file` | Scope-relative `path` and the selection accepted by `fs.read`. An explicit workspace uses `workspace_id` and `source_id`. An original source uses `project_id` and `source_id`, with optional `source_path` to reject a moved source. The older project, run and external-worktree scopes work too. |
 | `thread_attachment` | `entity_id` and `path`, with optional `agent_id`, `conversation_id` and `thread_id` from the conversation address. Pass the attachment's exact stored path. The current generation must own a registered upload or the path in a retained message. |
 | `task_attachment` | `task_id` and the exact attachment `path` on the task or one of its comments. An upload that has yet to be attached to the task becomes eligible when its task or comment is saved. |
+| `project_asset` | Exact `project_id`, `asset_id` and numeric `version` from the project's library. Each full or range request checks that the project is present and the catalog still lists that version. Earlier versions remain readable as long as the catalog retains them. |
 
 A file locator before encoding.
 
@@ -74,6 +76,8 @@ detected through the final post-read check ends the body before the affected
 bytes are sent. Once the final requested bytes pass that check, a later file
 replacement can leave the response complete with the checked version. Reusing
 its ETag in `If-Match` against the replacement returns `412 asset_changed`.
+Library reads also recheck project presence and catalog changes while the body
+is open. The ETag binds the open file to the exact catalog entry.
 
 Request authority remains in force through the final socket flush and can
 end output even after the final read. Discard a failed body or one shorter
@@ -103,3 +107,24 @@ buffers and Application SSE. The HTTPS listener enforces the existing
 stalled-write timeout and checks the exact request authority through
 socket flush. Closing the body releases the stream slot once outstanding
 file work and socket output have settled.
+
+## Desktop app
+
+The desktop app uses this endpoint through its trusted Electron IPC. It
+requires preload `assetStream: 1` and the same Opening offers as the browser.
+Without both offers, the existing paged reads serve that asset kind. Main
+validates the selector and uses the discovered HTTPS origin, current bearer
+and exact Opening. Only the trusted top-level document can open, pull from
+or close a read. Main returns passive media or octet-stream metadata and
+at most 256 KiB per pull. It disables HTTP caching and redirects and cancels
+open readers when their document or account authority retires.
+
+The SPA keeps using the account cache for preview rendering and its service
+worker for video ranges. Small saves go through the download manager. For a
+large save, main displays the system Save dialog, writes one verified body
+to a temporary file beside the selected destination and renames it after a
+complete read. For Files downloads without a recorded size, the SPA closes
+the first body after reading its headers. Main uses that ETag on the full
+GET after the destination is selected. Dismissing the picker starts no save
+request. A canceled, incomplete or changed stream discards the temporary
+file.

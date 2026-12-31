@@ -65,20 +65,26 @@ export function followPage(place, pageId, paint) {
 }
 
 /** Read `length` bytes of an asset version, or all of it, as a Blob. */
-export async function readAsset(place, assetId, version, length = Infinity) {
+export async function readAsset(place, assetId, version, length = Infinity, options) {
   const pieces = [];
   let offset = 0;
   let mime = "";
+  let size;
   let end = length;
   while (offset < end) {
     const params = { asset_id: assetId, version, offset, length: Math.min(PIECE_BYTES, end - offset) };
     const { answered, error } = await ask(place, "project.asset_read", params, (answer) => {
       const bytes = bytesOfBase64(answer.content_b64);
+      size ??= answer.size;
+      end = Math.min(length, size);
+      if (answer.asset_id !== assetId || answer.version !== version || answer.offset !== offset
+        || answer.size !== size || bytes.length !== Math.min(params.length, end - offset)) {
+        throw new Error("The asset changed or could not be read completely.");
+      }
       pieces.push(bytes);
       mime = answer.mime;
-      end = bytes.length ? Math.min(length, answer.size) : offset;
       offset += bytes.length;
-    });
+    }, undefined, options);
     if (error) throw error;
     if (!answered) throw new Error("The project's device isn't connected. Try again once it is.");
   }
@@ -88,8 +94,11 @@ export async function readAsset(place, assetId, version, length = Infinity) {
 export const heldPreview = async (place, assetId, version) =>
   (await readCached(previewAddress(place, previewSub(assetId, version))))?.value;
 
-export async function keepPreview(place, assetId, version, preview) {
+export async function keepPreview(place, assetId, version, preview, assertCurrent) {
   const address = previewAddress(place, previewSub(assetId, version));
-  await writeCached(address, preview);
+  await mergeCachedAtomically(address, () => {
+    assertCurrent?.();
+    return preview;
+  });
   await keepNewest(address, PREVIEWS_KEPT);
 }

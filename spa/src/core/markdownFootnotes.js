@@ -93,7 +93,7 @@ function footnoteRenderer(definitions, scope) {
     const notes = Array.from(used, ([id, note]) => {
       const definition = definitions.get(id);
       const body = render(definition.lines, definition.offsets);
-      const backlinks = Array.from({ length: note.count }, (_, index) => `<a class="md-footnote-backref" href="#${refId(note.number, index + 1)}" aria-label="Back to reference ${note.number}${note.count > 1 ? ` (${index + 1})` : ""}">↩</a>`).join(" ");
+      const backlinks = Array.from({ length: note.count }, (_, index) => `<a class="md-footnote-backref" href="#${refId(note.number, index + 1)}" aria-label="Back to reference ${note.number}${note.count > 1 ? ` (${index + 1})` : ""}"><span class="sr-only">↩</span></a>`).join(" ");
       return `<li id="${noteId(note.number)}">${appendBacklinks(body, backlinks)}</li>`;
     }).join("");
     return `<section class="md-footnotes" aria-label="Footnotes"><ol>${notes}</ol></section>`;

@@ -133,7 +133,7 @@ function footnoteHrefAllowed(element, value, ids) {
   const back = FOOTNOTE_REF_ID.exec(value.slice(1));
   return Boolean(back) && element.className === "md-footnote-backref" && !element.hasAttribute("id")
     && element.closest("li")?.id === `md-fn:${back[1]}:${back[2]}` && target[0].parentElement?.className === "md-footnote-ref"
-    && element.textContent === "↩" && [ `Back to reference ${back[2]}`, `Back to reference ${back[2]} (${back[3]})` ].includes(element.getAttribute("aria-label"));
+    && element.innerHTML === '<span class="sr-only">↩</span>' && [ `Back to reference ${back[2]}`, `Back to reference ${back[2]} (${back[3]})` ].includes(element.getAttribute("aria-label"));
 }
 
 // Test the grammar independently of the renderer's validator.
@@ -158,6 +158,8 @@ function hrefAllowed(element, value, ids) {
 }
 
 function spanClassAllowed(element) {
+  if (element.className === "sr-only") return element.parentElement?.className === "md-footnote-backref"
+    && element.outerHTML === '<span class="sr-only">↩</span>';
   if (["md-document", "md-ref-code", "md-ref-missing", "md-task-label", "md-task-label sr-only"].includes(element.className)) return true;
   // Markdown's nested fenced-code alias is sanitized by Prism to this grammar.
   const tokenClasses = [...element.classList].slice(1);

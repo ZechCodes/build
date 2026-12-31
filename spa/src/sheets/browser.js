@@ -4,6 +4,7 @@
 // gitOnly → only git repos are "Choose"-able and the footer adds the current
 // repo; otherwise every folder is selectable (used to pick the projects dir).
 
+import { UP_MARK } from "../core/textIcons.js";
 import { watchSheetLifetime } from "../core/sheetLifetime.js";
 import { $ } from "../dom.js";
 import { ICON_FOLDER, ICON_REPOSITORY } from "../core/icons.js";
@@ -70,7 +71,7 @@ function listingHtml(data, opts, showHidden, cancelHtml) {
   return `<div class="browse-path">${esc(data.path)}</div>
       <label class="toggle browse-toggle"><input type="checkbox" id="showhidden" ${showHidden ? "checked" : ""}> Show hidden${hiddenCount && !showHidden ? ` (${hiddenCount})` : ""}</label>
       <div class="browse-list">
-        ${data.parent ? `<div class="browse-row"><button type="button" class="bname browse-nav dim" data-path="${esc(data.parent)}">⬆ up — parent folder</button></div>` : ""}
+        ${data.parent ? `<div class="browse-row"><button type="button" class="bname browse-nav dim" data-path="${esc(data.parent)}">${UP_MARK} up — parent folder</button></div>` : ""}
         ${rows || '<div class="dim" style="font-size:13px;padding:10px">No subfolders here.</div>'}
       </div>
       ${createDirectoryHtml(opts.allowCreateDirectory)}

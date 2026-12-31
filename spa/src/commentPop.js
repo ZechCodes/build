@@ -6,6 +6,7 @@
 // text, and is dismissed by tapping away — one popover at a time, and a draft
 // with text in it survives the first tap outside and warns.
 
+import { COMMENT_MARK } from "./core/textIcons.js";
 import { esc } from "./core/text.js";
 import { fieldTraits } from "./core/fieldTraits.js";
 
@@ -164,7 +165,7 @@ const COMMENT_COMPOSER = { placeholder: "Comment on this passage…", confirmLab
  */
 export function showCommentPop(rect, onAdd, owner) {
   const pop = openPop(rect, owner);
-  pop.innerHTML = `<button class="cp-add">💬 Comment</button>`;
+  pop.innerHTML = `<button class="cp-add">${COMMENT_MARK} Comment</button>`;
   pop.querySelector(".cp-add").onclick = () => mountComposer(pop, { ...COMMENT_COMPOSER, onSubmit: onAdd });
 }
 

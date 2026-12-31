@@ -9,6 +9,7 @@
 // column is whichever stage doc is open, with the comments already on it and
 // its stable diff.
 
+import { COMMENT_MARK } from "./textIcons.js";
 import "../styles/surfaces.css";
 import { esc } from "./text.js";
 import { markdownHtml } from "./markdown.js";
@@ -30,7 +31,7 @@ export function docErrorPaneHtml(kind) {
   return `<div class="plan-empty warn">Couldn't load ${what}. <button class="btn mini" id="${buttonId}">Retry</button></div>`;
 }
 
-const commentBadge = (n) => (Number(n) > 0 ? `<span class="cbadge">${esc(String(n))} 💬</span>` : "");
+const commentBadge = (n) => (Number(n) > 0 ? `<span class="cbadge">${esc(String(n))} ${COMMENT_MARK}</span>` : "");
 
 const stateChip = (token) =>
   `<span class="chip stagechip ${stageStateChipClass(token)}">${esc(STAGE_STATE_LABEL[token] || String(token || "").toUpperCase())}</span>`;
@@ -118,7 +119,7 @@ export function docMarkerParts(group) {
   const settled = group.open === 0;
   return {
     className: `docmarker${settled ? " addressed" : ""}`,
-    label: `💬 ${group.total}`,
+    label: String(group.total),
     title: `${group.total} comment${group.total === 1 ? "" : "s"}${settled ? " · addressed" : ""}`,
   };
 }

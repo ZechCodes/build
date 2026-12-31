@@ -665,7 +665,8 @@ const sourceFingerprintParts = {
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
-  "core/fileDownload.js": ["90695265", "11f911c7", "6f8b2f36", "72432bd1", "24001626", "4584a11d", "0b45c4e4", "3373eaa7"],
+  // #2175: Gets the scoped stream and optional desktop saver. The legacy fs.read parameters are unchanged.
+  "core/fileDownload.js": ["e50b93a9", "d7db375f", "69947bcc", "5b820b25", "3f7ca205", "07e95ce1", "73793019", "28936a8a"],
   // #860 routes panel drops into the existing scoped upload queue. Folder
   // creation still calls NEW_ENTRIES[kind].method using the same root scope.
   "core/filesUploadActions.js": ["e4e6d539", "55603a72", "83a9482b", "ee5dd2e9", "f5892820", "7732cb28", "e016ae63", "57e2f0c4"],
@@ -697,7 +698,8 @@ const sourceFingerprintParts = {
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
-  "core/httpSession.js": ["7ea83235", "5a7aaff9", "4904a327", "acc0a334", "61f7f41f", "6e142ff1", "134fef22", "d740fd05"],
+  // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
+  "core/httpSession.js": ["1d7809a6", "e6b7989c", "0302f051", "f287ad09", "183aa271", "281c8d21", "edfd8140", "e8d2daf5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -774,11 +776,11 @@ const sourceFingerprintParts = {
   // #721: the four files.* names are local to the page port, like assets.* and requests.open.
   "core/projectPages/methods.js": ["103c9e26", "577f9f74", "9a3198cf", "f66d36fb", "1fe04df8", "0256e834", "cd6b576f", "695a34b8"],
   // #410: reads the library, a page and an asset's bytes through ask(), each method a literal.
-  "core/projectPages/records.js": ["2f5a2be8", "51ba75b4", "c4543249", "06049328", "a0506462", "a7e883b6", "3b2feca4", "b7fc07d8"],
+  "core/projectPages/records.js": ["ca439302", "9a170be1", "c177d102", "db83ae29", "e66250f1", "6521f433", "bdd7d82c", "f87a4b41"],
   // #721: the fallback filename is local to View code.
   "core/projectPages/toolbar.js": ["ee71ded2", "43d1fab2", "ace56f53", "79e9764f", "3b46e3c0", "c9f07fac", "71f6a73a", "e8ba458f"],
   // #410: ask() sends the literal its caller names, once the device is known to have it.
-  "core/projectRecords.js": ["0bf30b84", "eb67e94e", "b3d9c716", "719e2c26", "dadbbc6a", "fd16fae0", "8b7db3ce", "a6e04d6b"],
+  "core/projectRecords.js": ["c3a366db", "f5b57d95", "414922de", "ac5d37f0", "b5fd8353", "542c5195", "d11f3aff", "4ac5699b"],
   "core/projectTerminalRpc.js": ["b391c6dc", "aa385e26", "aadfb8b8", "f6ef5cc9", "9a8e7a79", "d9d757bb", "cdd1356c", "867cadea"],
   "core/pushKeySync.js": ["9c4a13ad", "28d06984", "f41e9569", "4d10c2a2", "3bc8bdc9", "e7abf450", "dccba048", "c536464d"],
   "core/railMode.js": ["78ae72b1", "f4196489", "fd2fde81", "d16d1745", "c3ea1bd6", "daea6653", "20c54bbc", "e9a29eb1"],
@@ -923,7 +925,7 @@ const sourceFingerprintParts = {
   // #1228: Mark later / Promote / Detach (tasks.update) and Add sub-task (tasks.create); a refusal re-reads the cached lists and summary (no RPC).
   "core/taskSubtaskActions.js": ["9641ccf3", "f14e04d5", "761f38dc", "cbe7912b", "6e3ba3e1", "6c0f0a1c", "f21a404d", "5e09c264"],
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
-  "core/taskView.js": ["a0d33122", "69f0e302", "f681ae3c", "89bdf6d1", "ae39e249", "7491c131", "606c31f4", "980f2674"],
+  "core/taskView.js": ["2fab5d41", "33a542ce", "feb2cb7b", "e02b0faf", "c677d037", "17dcf628", "7568a10f", "69fc60b6"],
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
@@ -948,7 +950,8 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["80b720e4", "62c82d32", "f035d412", "d0966fcb", "97dd19af", "b6b81bf6", "2c4b46b3", "b092043e"],
+  // #906 refreshes cached secret times on the page clock. RPC calls are unchanged.
+  "core/trackerTaskPage.js": ["547d65f7", "97c48705", "49a248fc", "3bd78146", "05ead7b3", "eb83dc9a", "2c7834a4", "b5aca1ce"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.
@@ -1083,7 +1086,7 @@ const sourceFingerprintParts = {
   "push.js": ["db12600b", "f62bc315", "b24af0c7", "8d28b42d", "e7624b01", "0ac3ec3a", "d5efdc06", "9818f06a"],
   // #1065: browser teardown follows its containing overlay or page host; filesystem RPC edges are unchanged.
   // #1488: Opt-in Cancel markup for the wizard leaves filesystem methods and arguments unchanged.
-  "sheets/browser.js": ["56c0a13a", "24c5ef29", "61e7bfde", "55499279", "44abb4ea", "b00c86c7", "d6f4ad1c", "f2a25437"],
+  "sheets/browser.js": ["a3fd845b", "a85db68a", "8d83cb17", "b6a9ee03", "0f792797", "b464fc95", "d48effd7", "fb9f4759"],
   "sheets/newRepo.js": ["2aa62eb9", "1256b93f", "6d69e55c", "9aadf051", "0ca4505a", "35eb191a", "7c08d8f9", "f4a68f66"],
   // #997 projectSettings.js:232: the existing project.list loader delegates to owned device recovery.
   // #1065: positive ownership evidence gates both card rendering and editing.save.

@@ -15,7 +15,7 @@ const modules = {
   tracker: "src/core/trackerCache.js", chat: "src/core/taskChat.js",
 };
 const VALUE = "synthetic-task-chat-value";
-const NAME = "DEPLOY_TOKEN_FOR_THE_STAGING_ENVIRONMENT";
+const NAME = "DEPLOY_TOKEN_FOR_THE_STAGING_ENVIRONMENT_AND_VALIDATION_SERVICE";
 /** A public curve point nobody holds the key to: a seal needs a valid one. */
 const PUBLIC_KEY = `CQ${"A".repeat(41)}`;
 const CHIP = "[data-task-composer] .secret-chip";
@@ -96,18 +96,69 @@ const SURFACES = [
   ["desktop", 480, { width: 1280, height: 800 }],
 ];
 
+// Measure the actual text so a separator left behind on the first line fails.
+function chipLines(chip) {
+  const range = document.createRange();
+  const top = (text, offset) => {
+    range.setStart(text, offset);
+    range.setEnd(text, offset + 1);
+    return Math.round(range.getBoundingClientRect().top);
+  };
+  const walker = document.createTreeWalker(chip, NodeFilter.SHOW_TEXT);
+  let name, separator;
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    if (text.data.startsWith("OLD_TOKEN")) name = top(text, 0);
+    if (text.data.includes("·")) separator = top(text, text.data.lastIndexOf("·"));
+  }
+  return { name, separator, time: top(chip.querySelector("time").firstChild, 0) };
+}
+
+async function expectSentChipFits(page, chip, surface) {
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await captureLayout(page, `task-chat-secret-sent-${surface}-${theme}.png`);
+    const textLines = await chip.evaluate((node, name) => {
+      const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
+        acceptNode: text => text.data.startsWith(name) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP,
+      }).nextNode();
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, name.length);
+      return [...range.getClientRects()].map(({ top, right }) => ({
+        top, fits: right <= node.getBoundingClientRect().right + 1,
+      }));
+    }, NAME);
+    expect(new Set(textLines.map(line => line.top)).size, theme).toBeGreaterThan(1);
+    expect(textLines.every(line => line.fits), theme).toBe(true);
+    expect(await chip.locator("time").evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length;
+    }), theme).toBe(1);
+    await expectFits(page);
+  }
+}
+
 it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async (surface, width, viewport) => {
   await session.withPage(async ({ page, basePath }) => {
+    const { now, deadline } = await page.evaluate(() => ({
+      now: new Date(2026, 11, 19, 12).toISOString(),
+      deadline: new Date(2026, 11, 19, 13, 11).toISOString(),
+    }));
+    await page.clock.install({ time: new Date(now) });
     await openChat(page, basePath, width);
     const option = await openAttachMenu(page);
     await captureLayout(page, `task-chat-secret-menu-${surface}.png`);
     await option.click();
     await page.locator("#secret-key").fill(NAME);
     await page.locator("#secret-value").fill(VALUE);
+    await page.locator("[data-expiry-clock]").click();
+    await page.locator('[data-expiry-choice="3600"]').click();
     await captureLayout(page, `task-chat-secret-modal-${surface}.png`);
     await page.locator("[data-secret-submit]").click();
     await page.locator(".modal-secret").waitFor({ state: "detached" });
     await page.locator(CHIP).waitFor();
+    expect(await page.locator(CHIP).textContent()).toContain("1 hour after sending");
     // Discard stands with the open box's controls, as on the task page.
     await page.locator("[data-task-composer] textarea").focus();
     await page.locator("[data-task-comment-discard]").waitFor({ state: "visible" });
@@ -118,6 +169,7 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
     await page.locator(PENDING).waitFor();
     const pending = page.locator(PENDING);
     expect(await pending.innerText()).toContain(NAME);
+    expect(await pending.locator(".thread-secret-chip").textContent()).toContain("1 hour after sending");
     expect(await pending.locator(".secret-chip-icon svg").isVisible()).toBe(true);
     expect(await pending.locator("[data-secret-remove]").count()).toBe(0);
     expect(await page.locator("[data-task-composer] textarea").evaluate((field) => field.readOnly)).toBe(true);
@@ -132,7 +184,7 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
     await page.evaluate((answer) => window.__fileComment(answer), {
       task, comment: wireComment({
         id: "tc-filed", task_id: taskId, body: "",
-        secrets: [{ secret_id: descriptor.secret_id, name: NAME, scope: "project", ttl_seconds: null, expires_at: null }],
+        secrets: [{ secret_id: descriptor.secret_id, name: NAME, scope: "project", ttl_seconds: 3600, expires_at: deadline }],
       }),
     });
     await page.locator('[data-task-chat-rows="tc-filed"]').waitFor();
@@ -140,6 +192,10 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
     await page.locator(CHIP).waitFor({ state: "detached" });
     await expectFits(page);
     const filed = page.locator('[data-task-chat-rows="tc-filed"]');
+    const sentChip = filed.locator(".thread-secret-chip");
+    const sentLabel = async () => (await sentChip.textContent()).trim();
+    expect(await sentLabel()).toBe(`${NAME} · Project · Expires 1:11 PM`);
+    await expectSentChipFits(page, sentChip, surface);
     expect(await filed.locator(".secret-chip-icon svg").isVisible()).toBe(true);
     expect(await filed.innerText()).toContain(NAME);
     expect(await filed.innerText()).not.toContain("Staged");
@@ -148,7 +204,12 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
     expect(await description.locator(".secret-chip-icon svg").isVisible()).toBe(true);
     expect(await description.innerText()).toContain("OLD_TOKEN");
     expect(await description.innerText()).toContain("Expired");
-    await captureLayout(page, `task-chat-secret-sent-${surface}.png`);
+    const lines = await description.locator(".thread-secret-chip").evaluate(chipLines);
+    if (surface === "desktop") expect(lines.time).toBe(lines.name);
+    else expect(lines.time).toBeGreaterThan(lines.name);
+    expect(lines.separator).toBe(lines.time);
+    await page.clock.fastForward(72 * 60_000);
+    await expect.poll(sentLabel).toBe(`${NAME} · Project · Expired 1:11 PM`);
     expect(await browserSinkContains(page, VALUE)).toBe(false);
     // The sweep can see a value that was kept.
     await page.evaluate((value) => localStorage.setItem("negative-control", value), VALUE);

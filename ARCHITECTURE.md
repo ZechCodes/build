@@ -4926,7 +4926,15 @@ Editing the source takes effect on republishing.
 
 The app asks through three reads. `project.library` lists pages and assets,
 `project.page` answers one page's HTML and `project.asset_read` answers up to
-1 MiB of one version. `project.library_changed` says to read again.
+1 MiB of one version. Hosted and personal HTTPS also offer
+[`library_asset_stream`](docs/bridge-asset-stream.md) on the shared
+`GET /v1/assets` route. The project, asset and exact catalog version are sent
+in a header. Library cards read small previews, large videos use bounded
+ranges for playback and seeks on the connection that opened them, and a save
+uses one full GET. Switching the connection requires reopening a library video.
+The legacy
+paged read serves clients or Openings without the library stream capability.
+`project.library_changed` says to read the catalog again.
 New publications keep a copy of the manifest and its local files beside
 the versioned HTML. The publisher records the workspace and source it used,
 the project source path when available, and the relative page folder.

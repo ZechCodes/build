@@ -1,7 +1,8 @@
 // The bridge freezes these five public fields on each message. Keep the same
 // shape on the local row, separate from the IDs used to post or retry it.
 import { ICON_LOCK } from "./icons.js";
-import { secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
+import { secretTimeHtml } from "./chatPresentation.js";
+import { secretChipIdentity, secretChipLabel, secretOverridesEnvironment } from "./secretLabels.js";
 import { esc } from "./text.js";
 
 const text = value => typeof value === "string" && value.length > 0 && value.length <= 256;
@@ -32,22 +33,28 @@ export function cacheMessageSecrets(item) {
 export const secretSummary = secrets => Array.isArray(secrets)
   ? secrets.map(ref => ref?.name).filter(text).join(", ") : "";
 
-// A frozen deadline can outlive its inventory record. Where present, the
-// inventory's server-clock status takes precedence.
-export const secretExpired = ref => typeof ref?.expires_at === "string" && Date.parse(ref.expires_at) <= Date.now();
-
-export function sentSecretChipHtml(metadata, suffix = "", overrides = false) {
-  const label = secretChipLabel(metadata) || secretSummary([metadata]) || "Secret attachment";
-  const status = suffix ? ` · ${suffix}` : "";
-  const badge = overrides ? ' <span class="badge secret-override-chip">overrides environment</span>' : "";
-  return `<span class="thread-secret-chip"><span class="secret-chip-icon" aria-hidden="true">${ICON_LOCK}</span><span>${esc(label + status)}${badge}</span></span>`;
+function lifetimeHtml(metadata) {
+  if (metadata.revoked_at != null || metadata.status === "revoked") {
+    return secretTimeHtml(metadata.revoked_at, "Revoked") || "Revoked";
+  }
+  if (metadata.status === "expired") return secretTimeHtml(metadata.expires_at, "Expired") || "Expired";
+  return secretTimeHtml(metadata.expires_at, metadata.status ? "Expires" : "");
 }
 
-function statusLabel(entry, ref) {
-  if (!entry) return secretExpired(ref) ? "Expired" : "";
-  if (entry.revoked_at != null || entry.status === "revoked") return "Revoked";
-  if (entry.status === "expired") return "Expired";
-  return entry.status === "unavailable" ? "Unavailable" : "";
+export function sentSecretChipHtml(metadata, { overrides, revoking, fallbackStatus } = {}) {
+  const lifetime = lifetimeHtml(metadata);
+  const identity = lifetime ? secretChipIdentity(metadata) : secretChipLabel(metadata);
+  const label = identity || secretSummary([metadata]) || "Secret attachment";
+  const suffix = statusLabel(metadata, revoking, lifetime ? "" : fallbackStatus);
+  const status = suffix ? ` · ${esc(suffix)}` : "";
+  const badge = overrides ? ' <span class="badge secret-override-chip">overrides environment</span>' : "";
+  const timing = lifetime ? ` <span class="secret-chip-lifetime">· ${lifetime}</span>` : "";
+  return `<span class="thread-secret-chip"><span class="secret-chip-icon" aria-hidden="true">${ICON_LOCK}</span><span>${esc(label)}${timing}${status}${badge}</span></span>`;
+}
+
+function statusLabel(metadata, revoking, fallback) {
+  if (revoking) return "Revoking";
+  return metadata.status === "unavailable" ? "Unavailable" : fallback;
 }
 
 function messageSecretIds(message, refs) {
@@ -66,7 +73,7 @@ export function messageSecretsHtml(message, inventory) {
     // Older outboxes may only know a name, or just that there was a secret.
     const name = message.local_post?.secret_names?.[index];
     if (!entry && !ref && !name && message.body) return "";
-    return sentSecretChipHtml(entry || ref || { name }, statusLabel(entry, ref), secretOverridesEnvironment(entry, entries));
+    return sentSecretChipHtml(entry || ref || { name }, { overrides: secretOverridesEnvironment(entry, entries) });
   }).join("");
   return chips ? `<div class="thread-secret-chips">${chips}</div>` : "";
 }

@@ -8,7 +8,7 @@ const refuse = (response, status, error_code) => {
   response.end(JSON.stringify({ error: error_code, error_code, retryable: false }));
 };
 
-function send(request, response, { bytes, etag, mime }) {
+function send(request, response, { bytes, etag, mime, holdBody }) {
   const [, from, to] = RANGE.exec(request.headers.range || "") || [];
   const start = Number(from || 0);
   const end = to ? Math.min(Number(to) + 1, bytes.length) : bytes.length;
@@ -17,17 +17,19 @@ function send(request, response, { bytes, etag, mime }) {
   response.setHeader("Content-Type", mime);
   response.setHeader("Content-Length", end - start);
   if (request.headers.range) response.setHeader("Content-Range", `bytes ${start}-${end - 1}/${bytes.length}`);
-  response.end(bytes.subarray(start, end));
+  if (!holdBody) return response.end(bytes.subarray(start, end));
+  response.write(bytes.subarray(start, start + 1));
+  return holdBody.then(() => { if (!response.destroyed) response.end(bytes.subarray(start + 1, end)); });
 }
 
-export function assetServer() {
+export function assetServer({ key = ({ path }) => path } = {}) {
   const files = new Map();
   const requests = [];
   const plugin = {
     name: "test-asset-server",
     configureServer(server) {
       server.middlewares.use("/v1/assets", async (request, response) => {
-        const { path } = JSON.parse(Buffer.from(request.headers["x-build-asset"], "base64url"));
+        const path = key(JSON.parse(Buffer.from(request.headers["x-build-asset"], "base64url")));
         requests.push({ path, range: request.headers.range, ifMatch: request.headers["if-match"] });
         const file = files.get(path);
         await file?.held;

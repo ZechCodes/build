@@ -412,3 +412,36 @@ describe("attachments", () => {
     expect(saved).toEqual([]);
   });
 });
+
+describe("the native desktop sink", () => {
+  it("chooses a sink without a preliminary read for a known large file", async () => {
+    const open = vi.fn();
+    open.save = vi.fn(async () => false);
+    await saveAsset({ open, name: "clip.webm", size: LARGE });
+    expect(open).not.toHaveBeenCalled();
+    expect(open.save).toHaveBeenCalledExactlyOnceWith({ name: "clip.webm", size: LARGE, signal: expect.any(AbortSignal) });
+    expect(saved).toEqual([]);
+  });
+
+  it("closes a probe and pins the version when a large file had no recorded size", async () => {
+    const cancel = vi.fn();
+    const open = vi.fn(async () => ({ size: LARGE, etag: '"original"', stream: { cancel } }));
+    open.save = vi.fn(async () => {
+      expect(cancel).toHaveBeenCalledOnce();
+      throw httpFailure("asset_changed");
+    });
+    await expect(saveAsset({ open, name: "clip.webm" })).rejects.toThrow(/changed/);
+    expect(open.save).toHaveBeenCalledExactlyOnceWith({
+      name: "clip.webm", size: LARGE, etag: '"original"', signal: expect.any(AbortSignal),
+    });
+    expect(saved).toEqual([]);
+  });
+
+  it("keeps a small file on the download-manager path", async () => {
+    const { open } = assetOf([Uint8Array.of(1, 2)]);
+    open.save = vi.fn();
+    await saveAsset({ open, name: "image.png" });
+    expect(open.save).not.toHaveBeenCalled();
+    expect(saved[0].name).toBe("image.png");
+  });
+});

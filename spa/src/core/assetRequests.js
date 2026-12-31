@@ -148,8 +148,9 @@ function verifiedStream(request, { response, opened, signal, release, answer }) 
   const readOn = async () => {
     for (;;) {
       let part;
-      try { part = await unlessStalled(reader.read(), quit); } catch {
+      try { part = await unlessStalled(reader.read(), quit); } catch (error) {
         wanted.throwIfAborted();
+        if (error?.error_code && error.code !== "network") throw error;
         reader = await resumed(request, { opened, at: opened.offset + held, waits, signal: wanted, answer });
         continue;
       }
@@ -209,7 +210,7 @@ export function createAssetStreams({ fetchAsset, lifetime }) {
   const takeSlot = createSlots(OPENING_SLOTS);
   const accepted = async (request, signal) => {
     let response;
-    try { response = await fetchAsset(headersFor(request), signal); } catch (error) {
+    try { response = await fetchAsset(headersFor(request), signal, request); } catch (error) {
       signal.throwIfAborted();
       throw error?.code ? error : droppedConnection();
     }
@@ -236,7 +237,7 @@ export function createAssetStreams({ fetchAsset, lifetime }) {
   return {
     async open(locator, { range, etag, signal: wanted } = {}) {
       const signal = wanted ? AbortSignal.any([lifetime, wanted]) : lifetime;
-      const request = { asset: base64Url(locator), range, etag };
+      const request = { asset: base64Url(locator), locator, range, etag };
       const release = await takeSlot(signal);
       try {
         signal.throwIfAborted();

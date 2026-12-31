@@ -3625,15 +3625,11 @@ mod tests {
                         assert!(peer.selected_ice_candidates().is_none());
                         assert!(peer.local_ice_candidates().is_empty());
                     }
-                    bridge
-                        .data_channel(app)
-                        .unwrap()
-                        .send_text("app".into())
-                        .unwrap();
+                    bridge.data_channel(app).unwrap().send_text("app").unwrap();
                     browser
                         .data_channel(client)
                         .unwrap()
-                        .send_text("client".into())
+                        .send_text("client")
                         .unwrap();
                     deliver(&mut browser, written(&mut bridge), far, local);
                     deliver(&mut bridge, written(&mut browser), local, far);

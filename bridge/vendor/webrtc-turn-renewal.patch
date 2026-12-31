@@ -1,5 +1,5 @@
 diff --git a/webrtc/src/peer_connection/driver.rs b/webrtc/src/peer_connection/driver.rs
-index 5b678c194..ae608c2b7 100644
+index 5b678c194..e5accab20 100644
 --- a/webrtc/src/peer_connection/driver.rs
 +++ b/webrtc/src/peer_connection/driver.rs
 @@ -6,7 +6,9 @@ use super::host_sweep::{HostSweep, SweepCredentials, SweepSubnet, binding_indica
@@ -377,7 +377,7 @@ index 5b678c194..ae608c2b7 100644
          fn sent_to_peer(msgs: &[StunMessage]) -> Vec<Vec<u8>> {
              msgs.iter()
                  .filter(|msg| is(msg, METHOD_SEND, CLASS_INDICATION))
-@@ -3493,6 +3587,97 @@ mod tests {
+@@ -3493,6 +3587,93 @@ mod tests {
              texts
          }
  
@@ -419,15 +419,11 @@ index 5b678c194..ae608c2b7 100644
 +                        assert!(peer.selected_ice_candidates().is_none());
 +                        assert!(peer.local_ice_candidates().is_empty());
 +                    }
-+                    bridge
-+                        .data_channel(app)
-+                        .unwrap()
-+                        .send_text("app".into())
-+                        .unwrap();
++                    bridge.data_channel(app).unwrap().send_text("app").unwrap();
 +                    browser
 +                        .data_channel(client)
 +                        .unwrap()
-+                        .send_text("client".into())
++                        .send_text("client")
 +                        .unwrap();
 +                    deliver(&mut browser, written(&mut bridge), far, local);
 +                    deliver(&mut bridge, written(&mut browser), local, far);

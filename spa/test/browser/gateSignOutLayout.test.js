@@ -24,6 +24,8 @@ it.each([390, 1280])("keeps device status above the waiting screen's connection 
     });
     const connection = page.getByRole("button", { name: "Connection", exact: true });
     expect(await connection.count()).toBe(1);
+    expect(await page.locator("#waittitle").textContent()).toBe("Choose a connection");
+    expect(await page.locator("#watchmsg").textContent()).not.toContain("come online");
     await captureLayout(page, `hosted-only-waiting-${width}.png`);
     await connection.click();
     const dialog = page.getByRole("dialog", { name: "Connection options" });

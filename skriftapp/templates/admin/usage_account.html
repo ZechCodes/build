@@ -1,0 +1,71 @@
+{% extends "admin/_usage_base.html" %}
+{% block title %}Account usage - Admin - {{ site_name() }}{% endblock %}
+{% block back %}<a href="/admin/usage?{{ back_query }}#accounts">← All accounts</a>{% endblock %}
+{% block heading %}{{ account.email or account.account_id }}{% endblock %}
+{% block subtitle %}{% if account.name %}{{ account.name }} · {% endif %}{{ account.plan.name }} · {{ now.strftime('%B %Y') }} · UTC
+    {% if account.email %}<small>{{ account.account_id }}</small>{% endif %}
+{% endblock %}
+{% block report %}
+<section class="sk-stats">
+    {% call stat("TURN estimate", display.volume(turn.egress_bytes)) %}
+        of {{ display.volume(account.plan.turn_limit_bytes) }}
+    {% endcall %}
+    {% call stat("Share of limit", display.share(turn.egress_bytes, account.plan.turn_limit_bytes)) %}
+        {{ flag(turn.egress_bytes, account.plan.turn_limit_bytes) }}
+    {% endcall %}
+    {% call stat("Tunnels in use", account.tunnels ~ ' / ' ~ account.plan.tunnel_limit) %}
+        {{ flag(account.tunnels, account.plan.tunnel_limit) }}
+    {% endcall %}
+    {% call stat("Devices", account.devices) %}Paired with this account{% endcall %}
+</section>
+<div class="pairs inventory">
+    <section class="sk-panel">
+        <div class="sk-panel-head"><h2>Monthly TURN estimates</h2></div>
+        <table class="sk-admin-table">
+            <thead><tr><th>Month</th><th>Used</th><th>Last update</th></tr></thead>
+            <tbody>
+            {% for item in history %}
+            <tr>
+                <td>{{ item.month }}</td><td>{{ display.volume(item.egress_bytes) }}</td>
+                <td>{{ display.timestamp(item.updated_at) }}{% if display.incomplete(item, now) %}<small>Incomplete</small>{% endif %}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3">No TURN history.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    <section class="sk-panel">
+        <div class="sk-panel-head"><h2>Limit overrides</h2></div>
+        <div class="sk-panel-body">
+            {% for override in account.overrides %}
+            <p>
+                <strong>{% if override.field == "tunnel_limit" %}Tunnels · {{ override.value }}
+                {% else %}Monthly TURN · {{ display.volume(override.value) }}{% endif %}</strong>
+                <small>Set by {{ override.actor or 'unknown operator' }}{% if override.created_at %} · {{ display.timestamp(override.created_at) }}{% endif %}</small>
+            </p>
+            {% else %}
+            <p>This account uses the plan limits.</p>
+            {% endfor %}
+            <p class="note">Only the operator command can change limits.</p>
+        </div>
+    </section>
+    <section class="sk-panel">
+        <div class="sk-panel-head"><h2>Devices and hosted tunnels</h2></div>
+        <table class="sk-admin-table">
+            <thead><tr><th>Device</th><th>Last connection</th><th>Tunnel</th></tr></thead>
+            <tbody>
+            {% for device in account.inventory %}
+            <tr>
+                <td>{{ device.name if device.name is not none else 'Unpaired device' }}<small>{{ device.id }}</small></td>
+                <td>{{ display.timestamp(device.last_connection) if device.name is not none else '—' }}</td>
+                <td>{{ device.tunnel|capitalize if device.tunnel else 'None' }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="3">No devices or tunnels.</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </section>
+</div>
+{% endblock %}

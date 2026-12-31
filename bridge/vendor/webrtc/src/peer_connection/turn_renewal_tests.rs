@@ -15,6 +15,7 @@ impl PeerConnectionEventHandler for Candidates {
 struct Side {
     peer: Box<dyn PeerConnection>,
     app: Arc<dyn DataChannel>,
+    assets: Arc<dyn DataChannel>,
     candidates: Receiver<RTCIceCandidate>,
     previous_port: u16,
 }
@@ -44,7 +45,19 @@ impl Side {
             )
             .await
             .unwrap();
+        let assets = peer
+            .create_data_channel(
+                "assets",
+                Some(RTCDataChannelInit {
+                    negotiated: Some(3),
+                    ordered: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
         Self {
+            assets,
             peer: Box::new(peer),
             app,
             candidates,
@@ -60,10 +73,21 @@ impl Side {
     }
     async fn send(&self, other: &Self, content: &str) {
         self.app.send_text(content).await.unwrap();
+        Self::receive(&*other.app, content.as_bytes()).await;
+    }
+    async fn download(&self, other: &Self, index: usize) {
+        let chunk = vec![index as u8; 16_000];
+        self.assets
+            .send(bytes::BytesMut::from(&chunk[..]))
+            .await
+            .unwrap();
+        Self::receive(&*other.assets, &chunk).await;
+    }
+    async fn receive(channel: &dyn DataChannel, expected: &[u8]) {
         loop {
-            match other.app.poll().await {
+            match channel.poll().await {
                 Some(DataChannelEvent::OnMessage(msg)) => {
-                    assert_eq!(&msg.data[..], content.as_bytes());
+                    assert_eq!(&msg.data[..], expected);
                     return;
                 }
                 Some(
@@ -149,6 +173,7 @@ fn exercise_switches(
                 if restart {
                     a.send(&b, "during rotation").await;
                     b.send(&a, "during rotation reply").await;
+                    b.download(&a, 2 * round - 1).await;
                 }
                 b.peer.add_ice_candidate(from_a).await.unwrap();
                 a.peer.add_ice_candidate(from_b).await.unwrap();
@@ -156,12 +181,15 @@ fn exercise_switches(
                 b.wait_for_nomination().await;
                 if !restart {
                     for side in [&a, &b] {
-                        assert!(matches!(
-                            side.app.poll().await,
-                            Some(DataChannelEvent::OnOpen)
-                        ));
+                        for channel in [&side.app, &side.assets] {
+                            assert!(matches!(
+                                channel.poll().await,
+                                Some(DataChannelEvent::OnOpen)
+                            ));
+                        }
                     }
                 }
+                b.download(&a, 2 * round).await;
                 a.send(&b, "on new path").await;
                 b.send(&a, "on new path reply").await;
                 eprintln!("generation {round} carried in both directions");

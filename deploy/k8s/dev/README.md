@@ -409,15 +409,31 @@ rollout even when the separate collection job is off.
    `reconciliation_delta_bytes` is the provider figure minus those three.
    Adaptive sampling can produce a difference in either direction.
 
-A poll reads the previous hour in complete five-minute buckets. The report
-lists account UUIDs with observed tag usage. Median and maximum use accounts
-with positive egress. `max_reporting_delay_seconds` measures time from bucket
-end to the poll that first saw or revised a nonzero estimate, including
-startup backfill and collection delays. It cannot isolate provider delay.
-Check `last_poll_at`, `coverage_start` and `covered_buckets` before interpreting
-a low figure. Outages longer than an hour can leave gaps. On key rotation
-the app retains earlier buckets but only polls the configured key. Allow for
-outstanding credentials on the old key when reconciling.
+The report lists account UUIDs with observed tag usage. Median and maximum
+use accounts with positive egress. `max_reporting_delay_seconds` measures
+time from bucket end to the poll that first saw or revised a nonzero
+estimate in the last-hour refresh. It includes collection delays and
+excludes older backfill. Check `last_poll_at`, `coverage_start` and
+`covered_buckets` before interpreting a low figure. A complete UTC day
+has 288 buckets. On key rotation the app retains earlier buckets but only
+polls the configured key. Allow for outstanding credentials on the old key
+when reconciling.
+
+**Gap recovery.** Each worker refreshes the previous hour first and then
+fills missing five-minute buckets, newest first, for the current UTC month.
+On days 1–3 it also checks the previous month. Empty buckets count as
+covered. Traffic before tagging began remains unattributed.
+
+Each round reads the account's [GraphQL settings](https://developers.cloudflare.com/analytics/graphql-api/features/discovery/settings/)
+for `callsTurnUsageAdaptiveGroups`. The worker respects `notOlderThan`
+(retention in seconds), `maxDuration` (seconds per query) and `maxPageSize`
+(rows). It makes at most 12 usage requests per round including retries,
+each covering at most six hours and 10,000 rows per grouping. A full page
+causes a shorter retry. If even one bucket fills a page, the job leaves it
+uncommitted and logs a poll failure. Missing settings defer historical
+recovery while the last-hour poll continues. Expired data cannot be
+recovered. [Cloudflare's default quota](https://developers.cloudflare.com/analytics/graphql-api/limits/)
+is 300 queries per five minutes, shared with other callers.
 
 Disabling collection needs no schema rollback. Downgrading the TURN revision
 deletes the estimates and private mappings. Downgrading the plan revision

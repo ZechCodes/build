@@ -125,8 +125,11 @@ holds its slot until deleted. The capacity comes from the provisioner's
 are null. A measured zero is distinct. `stale` means the last poll trails
 the earlier of now and month end by more than 15 minutes. `available`
 indicates recent coverage. Check `coverage_start` and `covered_buckets`
-for partial months or gaps. Collection cannot recover data older than the
-overlap window automatically.
+for partial months or gaps. After refreshing the last hour, the job scans
+for missing buckets in the current UTC month and, on days 1–3, the previous
+month. It fills the newest gaps first within Cloudflare's retention window.
+A stored provider total, including zero, marks each complete bucket. The
+next poll resumes from those markers even after a restart.
 
 ---
 

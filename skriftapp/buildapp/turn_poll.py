@@ -3,7 +3,6 @@
 import asyncio
 import logging
 import os
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 import requests
@@ -13,87 +12,15 @@ from sqlalchemy import delete, insert, select, text
 from buildapp.build_channel import provide_build_channel
 from buildapp.clock import utc_now
 from buildapp.ice_servers import CF_TURN_KEY_ID_ENV
+from buildapp.turn_analytics import Config, FullPage, Limits, STEP, LIMIT, read_limits, read_window
 from buildapp.turn_models import PROVIDER, UNKNOWN, UNTAGGED, TurnBucket, TurnTag
 from buildapp.webhook_queue_provider import app_session_maker
 
 logger = logging.getLogger(__name__)
 LOCK = int.from_bytes(b"turnpoll", "big")
-STEP = timedelta(minutes=5)
 WINDOW = timedelta(hours=1)
-LIMIT = 10000
-QUERY = """
-query Turn($account: string!, $key: string!, $start: Time!, $end: Time!) {
-  viewer {
-    accounts(filter: {accountTag: $account}) {
-      detail: callsTurnUsageAdaptiveGroups(
-        filter: {keyId: $key, datetime_geq: $start, datetime_lt: $end}, limit: 10000
-      ) {
-        dimensions { keyId datetimeFiveMinutes customIdentifier }
-        sum { egressBytes }
-      }
-      totals: callsTurnUsageAdaptiveGroups(
-        filter: {keyId: $key, datetime_geq: $start, datetime_lt: $end}, limit: 10000
-      ) {
-        dimensions { keyId datetimeFiveMinutes }
-        sum { egressBytes }
-      }
-    }
-  }
-}
-"""
-
-
-@dataclass(frozen=True)
-class Config:
-    environment: str
-    account: str
-    key: str
-    token: str = field(repr=False)
-
-
-def _read(config, start, end, send):
-    variables = dict(account=config.account, key=config.key,
-                     start=start.isoformat(), end=end.isoformat())
-    response = send(
-        "https://api.cloudflare.com/client/v4/graphql",
-        headers={"Authorization": f"Bearer {config.token}"},
-        json={"query": QUERY, "variables": variables}, timeout=10, allow_redirects=False,
-    )
-    if response.status_code != 200:
-        raise ValueError("analytics HTTP error")
-    data = response.json()
-    if data.get("errors"):
-        raise ValueError("incomplete analytics")
-    try:
-        account, = data["data"]["viewer"]["accounts"]
-        detail = _groups(account["detail"], config.key, start, end, True)
-        totals = _groups(account["totals"], config.key, start, end, False)
-    except (KeyError, TypeError, AttributeError) as exc:
-        raise ValueError("invalid analytics result") from exc
-    if {t for t, _ in detail} - {t for t, _ in totals}:
-        raise ValueError("missing key totals")
-    return detail, totals
-
-
-def _groups(rows, key, start, end, detail):
-    # Cloudflare's adaptive sums are already estimates. Never scale by a sample rate.
-    if not isinstance(rows, list) or len(rows) >= LIMIT:
-        raise ValueError("missing or potentially truncated groups")
-    groups = {}
-    for row in rows:
-        dims = row["dimensions"]
-        t = datetime.fromisoformat(dims["datetimeFiveMinutes"])
-        if dims["keyId"] != key or not start <= t < end or (t - start) % STEP:
-            raise ValueError("group outside requested key or window")
-        tag = dims["customIdentifier"] if detail else PROVIDER
-        if tag is None:
-            tag = UNTAGGED
-        size = row["sum"]["egressBytes"]
-        if not isinstance(tag, str) or type(size) is not int or not 0 <= size < 2**63:
-            raise ValueError("invalid group")
-        if groups.setdefault((t, tag), size) != size:
-            raise ValueError("conflicting duplicate")
-    return groups
+BACKFILL_SPAN = timedelta(hours=6)
+MAX_WINDOWS = 12  # includes retries of potentially truncated pages
 
 
 async def _series(db, config, start, end, detail, totals):
@@ -114,10 +41,7 @@ async def _series(db, config, start, end, detail, totals):
     return series
 
 
-async def collect(sessions, config: Config, now: datetime, send=requests.post):
-    end = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
-    start = end - WINDOW
-    detail, totals = await asyncio.to_thread(_read, config, start, end, send)
+async def _store(sessions, config, now, start, end, detail, totals):
     # Hold a database connection only while applying the complete result.
     async with sessions.begin() as db:
         if db.get_bind().dialect.name == "postgresql":
@@ -134,12 +58,78 @@ async def collect(sessions, config: Config, now: datetime, send=requests.post):
         for (bucket, tag), amount in series.items():
             old = previous.get((bucket, tag))
             delay = old.delay_seconds if old else None
-            if amount and (old is None or amount != old.egress_bytes):
+            if amount and now - bucket - STEP < WINDOW and (old is None or amount != old.egress_bytes):
                 delay = int((now - bucket - STEP).total_seconds())
             values.append(dict(environment=config.environment, bucket=bucket, key_id=config.key,
                                tag=tag, egress_bytes=amount, polled_at=now, delay_seconds=delay))
         await db.execute(delete(TurnBucket).where(*scope).execution_options(synchronize_session=False))
         await db.execute(insert(TurnBucket), values)
+
+
+def _earliest(now, end, retention):
+    month = end.replace(day=1, hour=0, minute=0)
+    if end.day <= 3:
+        month = (month - timedelta(days=1)).replace(day=1)
+    # Round inward and leave a little time for the request to reach the provider.
+    steps = (retention - (now - end) - timedelta(seconds=1)) // STEP
+    return max(month, end - steps * STEP)
+
+
+async def _missing(sessions, config, earliest, end):
+    # Only the independent provider series marks a complete bucket. Empty
+    # intervals count, so a quiet month makes progress and survives restarts.
+    async with sessions() as db:
+        covered = set(await db.scalars(select(TurnBucket.bucket).where(
+            TurnBucket.environment == config.environment, TurnBucket.key_id == config.key,
+            TurnBucket.bucket >= earliest, TurnBucket.bucket < end, TurnBucket.tag == PROVIDER,
+        )))
+    while end > earliest:
+        if end - STEP in covered:
+            end -= STEP
+            continue
+        start = end - STEP
+        while start > earliest and start - STEP not in covered:
+            start -= STEP
+        yield start, end
+        end = start
+
+
+async def _windows(sessions, config, now, limits):
+    end = now.replace(minute=now.minute // 5 * 5, second=0, microsecond=0)
+    earliest = _earliest(now, end, limits.retention)
+    if earliest >= end or limits.duration < STEP:
+        raise ValueError("no complete bucket within provider limits")
+    # Always refresh recent traffic first. Then resume with the newest hole.
+    start = max(earliest, end - WINDOW)
+    yield start, end
+    async for gap in _missing(sessions, config, earliest, start):
+        yield gap
+
+
+async def collect(sessions, config: Config, now: datetime, send=requests.post):
+    try:
+        limits = await asyncio.to_thread(read_limits, config, send)
+    except (requests.RequestException, ValueError, TypeError, KeyError, AttributeError):
+        # Failure to discover older boundaries must not stop the live poll.
+        logger.warning("TURN analytics limits unavailable, deferring backfill")
+        limits = Limits(WINDOW + STEP, WINDOW, LIMIT)
+    span = min(limits.duration, BACKFILL_SPAN) // STEP
+    remaining = MAX_WINDOWS
+    async for earliest, end in _windows(sessions, config, now, limits):
+        while end > earliest:
+            if not remaining:
+                return
+            remaining -= 1
+            start = max(earliest, end - span * STEP)
+            try:
+                groups = await asyncio.to_thread(read_window, config, send, start, end, limits.page_size)
+            except FullPage:
+                if end - start == STEP:
+                    raise
+                span = (end - start) // STEP // 2
+                continue
+            await _store(sessions, config, now, start, end, *groups)
+            end = start
 
 
 async def _run(sessions, config):

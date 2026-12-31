@@ -121,7 +121,7 @@ Version pre-dial reports separately from [application wire capabilities](../../A
 
 ### TURN
 
-Observe immediately with an opaque random tag per environment and account, separate read-only analytics access and no behavior change. Poll short windows per key and tag, replace overlapping buckets and reconcile against provider totals including untagged use. Measure typical and high usage, reporting delay and aggregate exposure before enforcing the preview limits.
+Observe immediately with an opaque random tag per environment and account, separate read-only analytics access and no behavior change. Poll short windows per key and tag, replace overlapping buckets and reconcile against provider totals including untagged use. Recover missing five-minute buckets within provider retention in bounded batches for this UTC month and, on days 1–3, the previous month. Measure typical and high usage, reporting delay and aggregate exposure before enforcing the preview limits.
 
 **Preview exposure.** At 10 GB (10,000,000,000 bytes) each, 100 fully used allowances consume the shared 1,000 GB if nothing else draws on it. Beyond the pool, 10 GB costs $0.50 per account at list price. Sampling and reporting delay allow overshoot. The observation release does not warn, deny or shorten credentials.
 

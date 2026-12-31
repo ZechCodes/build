@@ -37,6 +37,10 @@ class Cloudflare:
         assert not allow_redirects and timeout <= 15
         assert headers == {"Authorization": f"Bearer {TOKEN}"}
         assert json["variables"]["account"] == "cf-account"
+        if "settings" in json["query"]:
+            limits = dict(enabled=True, notOlderThan=3900, maxDuration=3600, maxPageSize=10000)
+            settings = {"settings": {"callsTurnUsageAdaptiveGroups": limits}}
+            return SimpleNamespace(status_code=200, json=lambda: {"data": {"viewer": {"accounts": [settings]}}})
         assert json["variables"]["key"] == "dev-key"
         query = json["query"]
         assert query.count("callsTurnUsageAdaptiveGroups") == 2
@@ -141,3 +145,109 @@ async def test_job_disabled_without_token_and_errors_redacted(monkeypatch, caplo
     assert not task.done()
     await poll.stop_polling(app)
     assert task.done() and "TURN" in caplog.text and TOKEN not in caplog.text
+
+
+class History:
+    """One TURN key with usage every five minutes and account-specific query limits."""
+
+    def __init__(self, retention, duration=21600, limit=10000):
+        self.settings = dict(enabled=True, notOlderThan=retention, maxDuration=duration, maxPageSize=limit)
+        self.requests = []
+
+    def __call__(self, url, *, headers, json, **kwargs):
+        assert headers == {"Authorization": f"Bearer {TOKEN}"}
+        if "settings" in json["query"]:
+            assert json["variables"] == {"account": "cf-account"}
+            account = {"settings": {"callsTurnUsageAdaptiveGroups": self.settings}}
+        else:
+            variables = json["variables"]
+            start, end = (datetime.fromisoformat(variables[key]) for key in ("start", "end"))
+            self.requests.append((start, end))
+            assert 0 < (end-start).total_seconds() <= self.settings["maxDuration"]
+            assert variables["limit"] <= self.settings["maxPageSize"]
+            account = {"detail": [], "totals": []}
+            while start < end and len(account["detail"]) < variables["limit"]:
+                minutes = int((NOW-start).total_seconds() / 60)
+                account["detail"].append(group(1, TAG, minutes))
+                account["totals"].append(group(1, minutes=minutes))
+                start += poll.STEP
+        payload = {"data": {"viewer": {"accounts": [account]}}}
+        return SimpleNamespace(status_code=200, json=lambda: payload)
+
+
+@pytest.mark.asyncio
+async def test_late_start_is_bounded_and_resumes_including_previous_month(sessions):
+    fake = History(retention=40 * 86400)
+    now = NOW + timedelta(hours=12)
+    await collect(sessions, fake, now)
+    assert 1 < len(fake.requests) <= 12
+    assert fake.requests[0] == (now - poll.WINDOW, now)
+    assert min(t for t, _ in fake.requests) < NOW.replace(minute=0)
+    earlier = set(fake.requests[1:])
+    fake.requests.clear()
+    await collect(sessions, fake, now + poll.STEP)
+    assert earlier.isdisjoint(fake.requests[1:])
+    assert min(t for t, _ in fake.requests) < min(t for t, _ in earlier)
+    saved = await rows(sessions)
+    assert all(t >= datetime(2026, 12, 1, tzinfo=UTC) for t, tag in saved)
+    assert all(delay is None for (t, tag), (_, delay) in saved.items() if t < now - poll.WINDOW)
+
+
+@pytest.mark.asyncio
+async def test_outage_repaired_without_crossing_retention_or_replacing_covered_buckets(sessions):
+    fake = History(retention=4 * 3600 + 60, duration=1800)
+    await collect(sessions, fake, NOW)
+    now = NOW + timedelta(hours=3)
+    fake.requests.clear()
+    await collect(sessions, fake, now)
+    assert all(start >= NOW for start, _ in fake.requests)
+    saved = await rows(sessions)
+    assert min(t for t, tag in saved) == NOW - timedelta(hours=4)
+    assert len(saved) == 2 * 7 * 12
+    assert all(amount == 1 for amount, delay in saved.values())
+
+
+@pytest.mark.asyncio
+async def test_late_in_month_backfill_stops_at_month_start_and_splits_full_pages(sessions):
+    fake = History(retention=90 * 86400, duration=3600, limit=10)
+    now = NOW + timedelta(days=4)
+    await collect(sessions, fake, now)
+    assert len(fake.requests) <= 12
+    assert all(t >= NOW.replace(minute=0) for t, _ in fake.requests)
+    saved = await rows(sessions)
+    assert (now - poll.STEP, TAG) in saved
+    assert len(saved) > 2 * 10  # Full pages must split and advance within the budget.
+
+
+@pytest.mark.asyncio
+async def test_covered_zeroes_survive_restarts_and_only_internal_gaps_are_fetched(sessions):
+    from sqlalchemy import delete
+
+    class Quiet(History):
+        def __call__(self, url, **kwargs):
+            response = super().__call__(url, **kwargs)
+            if "settings" not in kwargs["json"]["query"]:
+                response.json()["data"]["viewer"]["accounts"][0] = {"detail": [], "totals": []}
+            return response
+
+    fake = Quiet(retention=86400 + 60)
+    await collect(sessions, fake)
+    first = NOW - timedelta(hours=9)
+    async with sessions.begin() as db:
+        await db.execute(delete(TurnBucket).where(TurnBucket.bucket == first))
+    fake.requests.clear()
+    await collect(sessions, fake, NOW + poll.STEP)
+    assert fake.requests == [(NOW + poll.STEP - poll.WINDOW, NOW + poll.STEP), (first, first + poll.STEP)]
+    assert not await rows(sessions)
+
+
+@pytest.mark.asyncio
+async def test_no_settings_keeps_fresh_poll_without_guessing_history(sessions, caplog):
+    def provider(url, **kwargs):
+        if "settings" in kwargs["json"]["query"]:
+            return SimpleNamespace(status_code=403, json=lambda: {"errors": [TOKEN]})
+        return Cloudflare()(url, **kwargs)
+
+    await collect(sessions, provider)
+    assert (NOW - poll.STEP, TAG) in await rows(sessions)
+    assert "deferring backfill" in caplog.text and TOKEN not in caplog.text

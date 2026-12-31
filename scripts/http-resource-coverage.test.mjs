@@ -752,7 +752,8 @@ const sourceFingerprintParts = {
   "core/pathProbe.js": ["1518fd69", "692eec10", "f8018014", "c81c6ee1", "4edda84e", "efee05d6", "472437de", "73c96fea"],
   "core/peerIceQueue.js": ["0cd05f87", "5def0e05", "b95fd35a", "3498571e", "7a93f83e", "8da1d594", "8022f75f", "0870be3b"],
   // #1909: a lazy voice DataChannel outside the RPC carriers; signaling calls are unchanged.
-  "core/peerLink.js": ["bda7ba33", "877c46f5", "2fda583b", "b83de202", "2d64e8df", "099b41b0", "734e1134", "03275d57"],
+  // #2176: the app carrier can open the negotiated asset channel after hello.
+  "core/peerLink.js": ["ac5380b1", "9efe2ac9", "ea60c9a4", "a2f76d0b", "e96f4bd9", "931ff326", "152b5c95", "7a073edf"],
   // #997 projectAgentsCache.js:57: load runtime authority only for Web Locks reads; live callbacks fence upgrades without import side effects.
   // #2131: gate agent.list detail on the current greeting and preserve the compact legacy read.
   "core/projectAgentsCache.js": ["b420335d", "ac3be5f9", "9a12aef7", "bafd3488", "e5accbd4", "871f5a73", "c95c9ed8", "869a46e4"],
@@ -823,7 +824,8 @@ const sourceFingerprintParts = {
   "core/taskSecretDrafts.js": ["e12799df", "d1c00ac5", "5a6e3e6b", "6bbcaea2", "f41187ec", "146e94c2", "feb6e49b", "6a0a56f2"],
   // #205: The local compaction check also receives the harness-default capability; adapter.call is unchanged.
   // #1909: voice over the peer's own channel; no RPC method or push is involved.
-  "core/session.js": ["eb0dbf61", "fb6379a7", "6057b00e", "aca6a85e", "dd91ad4b", "524f38b9", "cb35461b", "a0af2715"],
+  // #2176: the accepted hello configures the asset lane without extra RPC calls.
+  "core/session.js": ["6ca2f560", "e903bd2b", "3f3ea549", "dce34b29", "65131f96", "896d3c2f", "30f6243a", "a28ae5f6"],
   // #1943: reads rtc.diagnostics before the greeting, like rtc.ice; RPC call sites are unchanged.
   "core/sessionRpc.js": ["6ce22a9e", "6a4a83b1", "87cfab90", "6c041215", "631f54ba", "8460f2e4", "aa0d7ce3", "c558d278"],
   "core/sessionSwitch.js": ["dc232a71", "5b006195", "d7910b8e", "8c59e611", "a36dd264", "8bbcfcc8", "0d8739f3", "371accc7"],

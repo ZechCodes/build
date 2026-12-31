@@ -24,10 +24,14 @@ const media = envPath("RTC_BENCH_MEDIA");
 const issuer = envPath("RTC_BENCH_ISSUER");
 const python = envPath("RTC_BENCH_PYTHON");
 const root = fileURLToPath(new URL("../../", import.meta.url));
+const digest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+if (!legacy) {
+  const worker = resolve(issuer, "../../../spa/public/sw.js");
+  assert.equal(digest(worker), digest(join(root, "spa/public/sw.js")), "The issuer must serve this browser build's service worker");
+}
 const isolated = mkdtempSync(join(output, `${route}-${legacy || "stream"}-`));
 const repo = join(isolated, "repo");
 const stops = [];
-const digest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const record = (check, details) => console.log(JSON.stringify({ route, legacy: legacy || undefined, check, ...details }));
 
 function start(program, args, extra = {}) {

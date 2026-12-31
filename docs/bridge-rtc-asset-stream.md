@@ -97,7 +97,8 @@ with the repository's pinned toolchain first.
 Set `RTC_RESULT_DIR` to an existing scratch directory on Projects. Set
 `RTC_BENCH_BINARY` to the example executable, `RTC_BENCH_MEDIA` to the
 generated media directory, `RTC_BENCH_ISSUER` to the benchmark's `http.py`,
-and `RTC_BENCH_PYTHON` to the fixture Python. The TURN case also needs
+and `RTC_BENCH_PYTHON` to the fixture Python. Use the issuer in the prepared
+checkout that contains the current `spa/public/sw.js`. The TURN case also needs
 `TURN` and `TURN_LIBS` pointing to the local coturn executable and libraries.
 
 ```sh

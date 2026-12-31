@@ -30,7 +30,7 @@ async function refusal(read, codes) {
   try {
     await read();
   } catch (error) {
-    const code = error.code ?? error.name;
+    const code = typeof error.code === "string" ? error.code : error.name;
     if (codes.includes(code)) return code;
     throw error;
   }

@@ -22,6 +22,8 @@ TAG_TIMEOUT_SECONDS = 1.5
 @dataclass
 class Mint:
     tag: str | None = field(default=None, repr=False)
+    renewable: bool = False
+    session_id: UUID | None = field(default=None, repr=False)
 
 
 async def _insert_tag(db, statement):

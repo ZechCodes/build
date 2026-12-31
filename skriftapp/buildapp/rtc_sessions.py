@@ -5,7 +5,7 @@ check, never authenticates the caller. A bridge proves device key possession on
 every read, including while its signaling socket and client are offline.
 """
 
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from litestar.exceptions import ClientException, NotAuthorizedException, PermissionDeniedException
 from sqlalchemy import select
@@ -15,7 +15,6 @@ from buildapp.build_channel import provide_build_channel
 from buildapp.clock import utc_now
 from buildapp.device_transport import rtc_allowed
 from buildapp.models import Device
-from buildapp.token_hash import token_hash
 from buildapp.turn_models import RtcSession
 
 
@@ -38,20 +37,7 @@ async def bind(db, user_id, binding, target):
         raise NotAuthorizedException("Fresh authentication required")
     digest, family = await turn_logins.locked_sign_in(db, user_id, binding, utc_now())
     device = await _pairing(db, user_id, target)
-    # Routine desktop token replacement retires the exact token, while only
-    # explicit logout ends the corresponding refresh family. Older grants
-    # without a known family can be checked only by their exact token.
-    scope = dict(
-        environment=provide_build_channel(), user_id=user_id, device_id=device.id,
-        pairing_created_at=device.created_at, device_epoch=device.authorization_epoch,
-        binding_hash=token_hash(f"family:{family}") if family else digest,
-    )
-    handle = await db.scalar(select(RtcSession.id).filter_by(**scope))
-    if handle is None:
-        handle = uuid4()
-        jti = binding.split(":")[1] if not family and binding.startswith("desktop:") else None
-        db.add(RtcSession(id=handle, **scope, family_id=family, desktop_jti=jti))
-        await db.flush()
+    handle = await turn_logins.bind_locked(db, user_id, binding, digest, family, device)
     await require_active(db, handle)
     await db.commit()
     return handle

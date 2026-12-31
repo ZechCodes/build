@@ -6,7 +6,7 @@ import os
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from litestar.exceptions import HTTPException, NotAuthorizedException
+from litestar.exceptions import NotAuthorizedException
 from skrift.db.models.revoked_family import RevokedFamily
 from skrift.db.models.revoked_token import RevokedToken
 from skrift.db.models.user import User
@@ -27,6 +27,7 @@ from buildapp.webhook_queue_provider import app_session_maker
 
 logger = logging.getLogger(__name__)
 LIFETIME = timedelta(seconds=ice_servers.TTL_SECONDS)
+RENEWABLE_LIFETIME = timedelta(seconds=ice_servers.RENEWABLE_TTL_SECONDS)
 RETRY = timedelta(minutes=1)
 BATCH = 8
 
@@ -139,15 +140,40 @@ async def locked_sign_in(db, user_id, binding, now):
     else:
         await _client_active(db, user_id, binding, now)
     digest = token_hash(binding)
+    if not binding.startswith("desktop:"):
+        return digest, None
     family = await db.scalar(select(TurnDesktopSession.family_id).where(
         TurnDesktopSession.user_id == user_id, TurnDesktopSession.binding_hash == digest,
     ))
     return digest, family
 
 
-async def _reserve(db, user_id, binding, target, key, lifetime):
+async def bind_locked(db, user_id, binding, digest, family, device):
+    """Use the sign-in and pairing locks already held for this request."""
+    # Routine desktop token replacement retires the exact token, while only
+    # explicit logout ends the corresponding refresh family. Older grants
+    # without a known family can be checked only by their exact token.
+    scope = dict(
+        environment=provide_build_channel(), user_id=user_id, device_id=device.id,
+        pairing_created_at=device.created_at, device_epoch=device.authorization_epoch,
+        binding_hash=token_hash(f"family:{family}") if family else digest,
+    )
+    handle = await db.scalar(select(RtcSession.id).filter_by(**scope))
+    if handle is None:
+        handle = uuid4()
+        jti = binding.split(":")[1] if not family and binding.startswith("desktop:") else None
+        db.add(RtcSession(id=handle, **scope, family_id=family, desktop_jti=jti))
+        await db.flush()
+    return handle
+
+
+async def _reserve(db, user_id, binding, target, key, mint=None):
     # Release every lock before network I/O. A pending row lets a concurrent
     # withdrawal win.
+    renewable = mint is not None and mint.renewable
+    if renewable and not target:
+        return None
+    lifetime = RENEWABLE_LIFETIME if renewable else LIFETIME
     now = utc_now()
     digest, family = await locked_sign_in(db, user_id, binding, now)
     row = TurnLogin(
@@ -169,29 +195,33 @@ async def _reserve(db, user_id, binding, target, key, lifetime):
     await db.flush()
     if await db.scalar(select(TurnLogin.id).where(TurnLogin.id == row.id, lost_access())):
         return None
+    if renewable:
+        mint.session_id = await bind_locked(db, user_id, binding, digest, family, devices[0])
     return row.id
 
 
-async def reserve(db, user_id, binding, target, key, *, mint=None, lifetime=LIFETIME):
+async def reserve(db, user_id, binding, target, key, *, mint=None):
     if not binding:
         return None
     try:
-        login_id = await _reserve(db, user_id, binding, target, key, lifetime)
+        login_id = await _reserve(db, user_id, binding, target, key, mint)
         if login_id and mint is not None:
             mint.tag = await turn_tags.for_mint(db, user_id)
             if mint.tag:
                 return login_id
+            if mint.renewable:
+                # No untagged fallback. The app still gets a direct route
+                # after rechecking authority outside the rolled-back mint.
+                return None
             # The optional mapping failed and rolled back our pending login.
             # Re-check authority and reserve again before the plain request.
-            login_id = await _reserve(db, user_id, binding, target, key, lifetime)
+            login_id = await _reserve(db, user_id, binding, target, key)
         if login_id:
             await db.commit()
         return login_id
     except (NotAuthorizedException, ValueError):
         return None
     except Exception:
-        if lifetime != LIFETIME:
-            raise HTTPException(status_code=503, detail="TURN tracking unavailable") from None
         logger.warning("TURN tracking unavailable, using STUN")
         return None
 
@@ -221,8 +251,6 @@ async def record(db, login_id, servers, *, lifetime=LIFETIME):
         await db.commit()
         return saved is not None and pending is None
     except Exception:
-        if lifetime != LIFETIME:
-            raise HTTPException(status_code=503, detail="TURN tracking unavailable") from None
         logger.warning("TURN login not released")
         return False
 

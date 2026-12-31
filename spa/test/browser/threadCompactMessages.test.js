@@ -67,8 +67,8 @@ it("keeps each message's disclosure in a mixed run through paging, collapse and 
     const incomingLine = incoming.locator("summary");
     const outgoingLine = outgoing.locator("summary");
     const lastParagraph = incoming.getByText("Last paragraph.");
-    expect(await incomingLine.allTextContents()).toEqual(["From Review agent · Review ready."]);
-    expect(await outgoingLine.allTextContents()).toEqual(["To Review agent · I will read it."]);
+    expect(await incomingLine.locator(".thread-activity-text").allTextContents()).toEqual(["From Review agent · Review ready."]);
+    expect(await outgoingLine.locator(".thread-activity-text").allTextContents()).toEqual(["To Review agent · I will read it."]);
     expect(await lastParagraph.isVisible()).toBe(false);
     expect(await page.evaluate(() => window.__compactRun.read())).toBe(8);
     const attachmentReads = () => page.evaluate(() => window.__compactRun.attachmentReads());

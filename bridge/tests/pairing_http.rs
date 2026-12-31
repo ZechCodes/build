@@ -1,5 +1,7 @@
 //! Integration tests for the pairing HTTP client against a mock api (wiremock).
 
+use std::fs;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::time::Duration;
 
 use build_bridge::identity;
@@ -83,8 +85,6 @@ async fn fetch_status_parses_response() {
 async fn run_install_with_status_responses(
     responses: Vec<ResponseTemplate>,
 ) -> (bool, String, usize) {
-    use std::os::unix::fs::PermissionsExt;
-
     let home = tempfile::tempdir().unwrap();
     let id = identity::generate("installer-fixture");
     identity::save(
@@ -473,6 +473,120 @@ async fn poll_until_approved_ends_on_a_forbidden_device() {
 }
 
 #[tokio::test]
+async fn standalone_pair_repairs_the_default_channel_root() {
+    pair_with_old_channel_permissions(false).await;
+}
+
+#[tokio::test]
+async fn standalone_pair_warns_and_preserves_a_custom_identity_parent() {
+    pair_with_old_channel_permissions(true).await;
+}
+
+async fn pair_with_old_channel_permissions(custom_identity: bool) {
+    let home = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let root = home.path().join(".local/state/build-dev");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&root)
+        .unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
+    let custom = home.path().join("supplied");
+    let identity_path = if custom_identity {
+        fs::create_dir(&custom).unwrap();
+        fs::set_permissions(&custom, fs::Permissions::from_mode(0o775)).unwrap();
+        custom.join("identity.json")
+    } else {
+        root.join("identity.json")
+    };
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/devices/register"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let approved = || {
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"approved": true, "owner_user_id": "fixture-owner"}))
+    };
+    let root_before_approval = root.clone();
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/devices/.+/status$"))
+        .respond_with(move |_: &wiremock::Request| {
+            // Permissions can change while pairing is waiting for approval.
+            fs::set_permissions(&root_before_approval, fs::Permissions::from_mode(0o775)).unwrap();
+            approved()
+        })
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/devices/.+/status$"))
+        .respond_with(approved())
+        .with_priority(2)
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_build-bridge"));
+    command
+        .env_clear()
+        .env("HOME", home.path())
+        .env("BRIDGE_CHANNEL", "dev")
+        .env("BRIDGE_API_URL", server.uri())
+        .env("BRIDGE_DEVICE_NAME", "pairing-fixture")
+        .arg("pair")
+        .kill_on_drop(true);
+    if custom_identity {
+        command.env("BRIDGE_IDENTITY_FILE", &identity_path);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+        .await
+        .expect("pairing must finish after mock approval")
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("paired to account fixture-owner"));
+
+    let saved = identity::load(&identity_path)
+        .unwrap()
+        .expect("identity is persisted");
+    assert!(saved.approved);
+    assert_eq!(saved.approved_by.as_deref(), Some(server.uri().as_str()));
+    assert_eq!(
+        fs::metadata(identity_path).unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(root).unwrap().permissions().mode() & 0o7777,
+        0o755
+    );
+    if custom_identity {
+        assert_eq!(
+            fs::metadata(&custom).unwrap().permissions().mode() & 0o7777,
+            0o775
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&*custom.to_string_lossy()), "{stderr}");
+        assert!(
+            stderr.contains("Remove group and other write permissions"),
+            "{stderr}"
+        );
+    }
+    server.verify().await;
+}
+
+#[tokio::test]
 async fn ensure_paired_uses_the_injected_pairing_code() {
     // Compose/dev automation injects a known code (BRIDGE_PAIRING_CODE) so a
     // scripted approver can complete the real pairing flow. The register payload
@@ -502,7 +616,7 @@ async fn ensure_paired_uses_the_injected_pairing_code() {
         &client,
         &server.uri(),
         &server.uri(),
-        &path,
+        identity::IdentityFile::at(&path),
         id,
         Duration::from_millis(10),
         Some("FIXED-CODE"),
@@ -540,7 +654,7 @@ async fn ensure_paired_short_circuits_when_already_approved() {
         &client,
         &server.uri(),
         &server.uri(),
-        &path,
+        identity::IdentityFile::at(&path),
         id.clone(),
         Duration::from_millis(10),
         None,
@@ -1003,7 +1117,7 @@ async fn a_new_approval_records_the_api_that_gave_it() {
         &reqwest::Client::new(),
         &api,
         &server.uri(),
-        &path,
+        identity::IdentityFile::at(&path),
         identity::generate("my-box"),
         Duration::from_millis(10),
         None,

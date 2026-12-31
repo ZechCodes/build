@@ -1,8 +1,8 @@
 use super::*;
+use crate::test_support::private_tempdir;
 use std::cell::Cell;
 use std::fs;
-use std::os::unix::fs::{symlink, PermissionsExt};
-use tempfile::tempdir;
+use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 
 thread_local! {
     static REFUSE_PUBLICATION: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -29,7 +29,7 @@ fn voice(name: &str, endpoint: Endpoint) -> VoiceConfig {
 
 #[test]
 fn a_missing_state_root_is_quiet_while_the_registry_is_empty() {
-    let home = tempdir().unwrap();
+    let home = private_tempdir();
     let root = home.path().join("missing");
     let mut store = Store::load(&root, Adapter::Edgeinstant).unwrap();
     assert!(store
@@ -41,9 +41,9 @@ fn a_missing_state_root_is_quiet_while_the_registry_is_empty() {
 
 #[test]
 fn a_restored_state_root_does_not_restore_bindings_retired_while_it_was_missing() {
-    let home = tempdir().unwrap();
+    let home = private_tempdir();
     let root = home.path().join("state");
-    fs::create_dir(&root).unwrap();
+    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
     let entries = BTreeMap::from([("desk".into(), voice("Desk", Endpoint::Port(18741)))]);
     let mut store = Store::load(&root, Adapter::Edgeinstant).unwrap();
     let first = store
@@ -67,7 +67,7 @@ fn a_restored_state_root_does_not_restore_bindings_retired_while_it_was_missing(
 
 #[test]
 fn uses_independent_canonical_bindings_across_restarts_and_renames() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let mut entries = BTreeMap::from([
         ("desk".into(), voice("Desk", Endpoint::Port(18741))),
         ("lab".into(), voice("Desk", Endpoint::Port(18741))),
@@ -100,7 +100,7 @@ fn uses_independent_canonical_bindings_across_restarts_and_renames() {
 
 #[test]
 fn endpoint_changes_and_observed_removals_rotate_independently() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let mut entries = BTreeMap::from([
         ("desk".into(), voice("Desk", Endpoint::Port(18741))),
         ("lab".into(), voice("Lab", Endpoint::Port(18742))),
@@ -133,7 +133,7 @@ fn endpoint_changes_and_observed_removals_rotate_independently() {
 
 #[test]
 fn an_observed_removal_during_a_write_failure_cannot_restore_its_old_binding() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let mut entries = BTreeMap::from([("desk".into(), voice("Desk", Endpoint::Port(18741)))]);
     let mut store = Store::load(root.path(), Adapter::Edgeinstant).unwrap();
     let first = store
@@ -168,7 +168,7 @@ fn an_observed_removal_during_a_write_failure_cannot_restore_its_old_binding() {
 
 #[test]
 fn rejects_non_private_and_invalid_store() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let entries = BTreeMap::from([("desk".into(), voice("Desk", Endpoint::Port(18741)))]);
     Store::load(root.path(), Adapter::Edgeinstant)
         .unwrap()
@@ -176,6 +176,9 @@ fn rejects_non_private_and_invalid_store() {
         .unwrap();
     let path = root.path().join(FILE_NAME);
     let bytes = fs::read(&path).unwrap();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o770)).unwrap();
+    assert!(Store::load(root.path(), Adapter::Edgeinstant).is_err());
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(&path, "broken").unwrap();
     assert!(Store::load(root.path(), Adapter::Edgeinstant).is_err());
     fs::write(&path, &bytes).unwrap();
@@ -190,7 +193,7 @@ fn rejects_non_private_and_invalid_store() {
 
 #[test]
 fn equivalent_socket_spellings_keep_the_same_binding() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let mut entries = BTreeMap::from([(
         "desk".into(),
         voice(
@@ -220,7 +223,7 @@ fn a_switch_observed_by_a_downgraded_bridge_retires_the_old_v1_binding() {
         (Adapter::Build, true),
         (Adapter::Edgeinstant, false),
     ] {
-        let root = tempdir().unwrap();
+        let root = private_tempdir();
         let path = root.path();
         let mut config = voice("Desk", Endpoint::Port(18741));
         config.adapter = Adapter::Build;
@@ -268,7 +271,7 @@ fn a_switch_observed_by_a_downgraded_bridge_retires_the_old_v1_binding() {
 
 #[test]
 fn unreadable_v1_evidence_does_not_reuse_an_edgeinstant_grant_after_restart() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let path = root.path();
     let mut entries = BTreeMap::from([("desk".into(), voice("Desk", Endpoint::Port(18741)))]);
     let (original, refused) = Bindings::default().reconcile(path, &entries, |_| false);
@@ -291,7 +294,7 @@ fn unreadable_v1_evidence_does_not_reuse_an_edgeinstant_grant_after_restart() {
 #[test]
 fn a_downgraded_bridge_can_erase_the_edgeinstant_transition_from_its_document() {
     for (keep_edge, remove_document) in [(false, false), (false, true), (true, false)] {
-        let root = tempdir().unwrap();
+        let root = private_tempdir();
         let path = root.path();
         let mut config = voice("Desk", Endpoint::Port(18741));
         config.adapter = Adapter::Build;
@@ -331,7 +334,7 @@ fn a_downgraded_bridge_can_erase_the_edgeinstant_transition_from_its_document() 
 
 #[test]
 fn retirement_failure_cannot_mark_unverified_edgeinstant_history() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let path = root.path();
     let mut config = voice("Desk", Endpoint::Port(18741));
     config.adapter = Adapter::Build;
@@ -379,7 +382,7 @@ fn failed_v1_retirement_on_removal_cannot_revive_a_binding_across_restart() {
 }
 
 fn check_failed_v1_retirement(replacement: Option<VoiceConfig>) {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let path = root.path();
     let mut entries = BTreeMap::from([
         ("desk".into(), build_voice("Desk", 18741)),
@@ -418,7 +421,7 @@ fn check_failed_v1_retirement(replacement: Option<VoiceConfig>) {
 
 #[test]
 fn failed_disarm_still_publishes_a_v1_retirement_without_a_replacement() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let path = root.path();
     let mut entries = BTreeMap::from([
         ("desk".into(), build_voice("Desk", 18741)),
@@ -449,7 +452,7 @@ fn failed_disarm_still_publishes_a_v1_retirement_without_a_replacement() {
 
 #[test]
 fn a_failed_dual_retirement_holds_until_the_next_successful_save() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let path = root.path();
     let original_config = build_voice("Desk", 18741);
     let mut entries = BTreeMap::from([
@@ -491,7 +494,7 @@ fn a_failed_dual_retirement_holds_until_the_next_successful_save() {
 
 #[test]
 fn adding_a_v1_registration_and_a_temporary_refusal_do_not_disarm_history() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let path = root.path();
     let mut entries = BTreeMap::from([("desk".into(), build_voice("Desk", 18741))]);
     let mut bindings = Bindings::default();
@@ -529,7 +532,7 @@ fn build_voice(name: &str, port: u16) -> VoiceConfig {
 
 #[test]
 fn an_unwritable_edge_history_leaves_a_legacy_association_usable() {
-    let root = tempdir().unwrap();
+    let root = private_tempdir();
     let path = root.path();
     let mut entries = BTreeMap::from([("legacy".into(), voice("Legacy", Endpoint::Port(18741)))]);
     let mut bindings = Bindings::default();

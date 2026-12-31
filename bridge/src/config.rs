@@ -68,6 +68,23 @@ pub struct BridgeConfig {
 }
 
 impl BridgeConfig {
+    /// Create the channel's state directory and any missing private parents.
+    pub fn create_state_root(&self) -> io::Result<()> {
+        crate::private_dir::create_all(&self.state_root)
+    }
+
+    /// Repair permissions on the managed channel root before voice or identity
+    /// storage uses it. A serving bridge supplies the directory it locked.
+    pub fn repair_state_root(&self, locked: Option<&std::fs::File>) {
+        if let Err(error) = crate::private_dir::remove_other_writers(&self.state_root, locked) {
+            eprintln!(
+                "Voice state directory {:?} was refused: {error}. Use a real directory owned by \
+                 the bridge user and remove group and other write permissions.",
+                self.state_root,
+            );
+        }
+    }
+
     /// The task store and harness share the task directory's parent as state.
     pub fn task_state_root(&self) -> &Path {
         self.tasks_dir

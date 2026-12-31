@@ -297,6 +297,10 @@ installs_a_verified_tarball() {
     status="$(run_install "$root")"
     [ -x "$root/dest/.build-runtime/buildctl" ] || { fail "$name" "runtime launcher not installed"; return 1; }
     assert_exit "$name" "$root" "$status" 0 || return 1
+    if [ -z "$(find "$root/home/.build" -prune -perm 0700)" ]; then
+        fail "$name" "new bridge state directory is not owner-only"
+        return 1
+    fi
     if [ ! -x "$root/dest/build-bridge" ]; then
         fail "$name" "no executable build-bridge in the install directory"
         return 1

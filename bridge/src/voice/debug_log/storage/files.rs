@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::fs::{FileExt, MetadataExt};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{self, AtFlags, FileType, FlockOperation, Mode, OFlags, RenameFlags, Stat};
 use rustix::io::Errno;
@@ -18,17 +18,31 @@ const LOG_DIRECTORY_MODE: Mode = Mode::RWXU;
 const LOG_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 
 #[derive(Debug)]
-pub(super) struct Refused;
+pub(super) enum Refused {
+    Storage,
+    Directory(PathBuf, &'static str),
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Storage => output.write_str("could not safely write the voice log"),
+            Self::Directory(path, guidance) => {
+                write!(output, "check directory {path:?}. {guidance}")
+            }
+        }
+    }
+}
 
 impl From<Errno> for Refused {
     fn from(_: Errno) -> Self {
-        Self
+        Self::Storage
     }
 }
 
 impl From<io::Error> for Refused {
     fn from(_: io::Error) -> Self {
-        Self
+        Self::Storage
     }
 }
 
@@ -43,7 +57,7 @@ pub(super) fn append(
     }
     let bytes = record.len() as u64;
     if bytes > limit {
-        return Err(Refused);
+        return Err(Refused::Storage);
     }
     let owner = rustix::process::geteuid().as_raw();
     let log_dir = open_log_directory(state_root, owner)?;
@@ -60,37 +74,67 @@ pub(super) fn append(
 
 fn open_log_directory(state_root: &Path, owner: u32) -> Result<File, Refused> {
     let base = open_state_root(state_root, owner)?;
+    let refused = || {
+        Refused::Directory(
+            state_root.join(DIRECTORY),
+            "Use a real directory owned by the bridge user with mode 0700.",
+        )
+    };
     match fs::mkdirat(&base, DIRECTORY, LOG_DIRECTORY_MODE) {
         Ok(()) | Err(Errno::EXIST) => {}
-        Err(error) => return Err(error.into()),
+        Err(_) => return Err(refused()),
     }
-    let directory = File::from(fs::openat(&base, DIRECTORY, READ_DIRECTORY, Mode::empty())?);
-    let metadata = directory.metadata()?;
+    let directory = File::from(
+        fs::openat(&base, DIRECTORY, READ_DIRECTORY, Mode::empty()).map_err(|_| refused())?,
+    );
+    let metadata = directory.metadata().map_err(|_| refused())?;
     if metadata.uid() != owner || metadata.mode() & 0o7777 != 0o700 {
-        return Err(Refused);
+        return Err(refused());
     }
     Ok(directory)
 }
 
 fn open_state_root(path: &Path, owner: u32) -> Result<File, Refused> {
+    let state_refused = || {
+        Refused::Directory(
+            path.to_owned(),
+            "Use an absolute state directory owned by the bridge user without symlinks, \
+             and remove group and other write permissions.",
+        )
+    };
     let mut parts = path.components();
     if parts.next() != Some(Component::RootDir) {
-        return Err(Refused);
+        return Err(state_refused());
     }
+    let mut checked = PathBuf::from("/");
     let mut directory = File::from(fs::open("/", READ_DIRECTORY, Mode::empty())?);
     for part in parts {
         let Component::Normal(name) = part else {
-            return Err(Refused);
+            return Err(state_refused());
         };
-        directory = File::from(fs::openat(&directory, name, READ_DIRECTORY, Mode::empty())?);
-        let metadata = directory.metadata()?;
+        checked.push(name);
+        let refused = || {
+            if checked == path {
+                state_refused()
+            } else {
+                Refused::Directory(
+                    checked.clone(),
+                    "Use a directory owned by the bridge user or root without symlinks, \
+                     and remove group and other write permissions from non-sticky directories.",
+                )
+            }
+        };
+        directory = File::from(
+            fs::openat(&directory, name, READ_DIRECTORY, Mode::empty()).map_err(|_| refused())?,
+        );
+        let metadata = directory.metadata().map_err(|_| refused())?;
         if !trusted_ancestor(&metadata, owner) {
-            return Err(Refused);
+            return Err(refused());
         }
     }
-    let metadata = directory.metadata()?;
+    let metadata = directory.metadata().map_err(|_| state_refused())?;
     if metadata.uid() != owner || metadata.mode() & 0o022 != 0 || path == Path::new("/") {
-        return Err(Refused);
+        return Err(state_refused());
     }
     Ok(directory)
 }
@@ -112,7 +156,7 @@ fn inspect(directory: &File, name: &str, owner: u32, limit: u64) -> Result<Optio
     match fs::statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) if private_file(&stat, owner, limit) => Ok(Some(stat)),
         Err(Errno::NOENT) => Ok(None),
-        _ => Err(Refused),
+        _ => Err(Refused::Storage),
     }
 }
 
@@ -180,7 +224,7 @@ fn open_active(
                 != (current.st_dev, current.st_ino, current.st_size)
         })
     {
-        return Err(Refused);
+        return Err(Refused::Storage);
     }
     Ok(file)
 }
@@ -190,7 +234,7 @@ fn check_line_boundary(file: &File, previous_size: u64) -> Result<(), Refused> {
         let mut last = [0];
         file.read_exact_at(&mut last, previous_size - 1)?;
         if last[0] != b'\n' {
-            return Err(Refused);
+            return Err(Refused::Storage);
         }
     }
     Ok(())
@@ -207,7 +251,7 @@ fn append_line(
     }
     if file.write_all(bytes).is_err() {
         let _ = file.set_len(previous_size);
-        return Err(Refused);
+        return Err(Refused::Storage);
     }
     // A revocation racing the syscall also drops the in-flight record. The
     // descriptor lock remains held until the rollback finishes.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::private_tempdir;
 use std::{fs, path::Path, thread, time::Duration};
 
 fn wait_for_record(root: &Path, marker: &str) -> String {
@@ -19,7 +20,7 @@ fn wait_for_record(root: &Path, marker: &str) -> String {
 
 #[test]
 fn unqualified_transport_close_creates_no_end_record() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let writer = Writer::new(root.path());
     let log = DebugLog::start(&writer, Adapter::Build, None, || true);
     let following = writer.session();
@@ -34,7 +35,7 @@ fn unqualified_transport_close_creates_no_end_record() {
 
 #[test]
 fn opted_out_session_has_one_fixed_record_at_its_boundary() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let writer = Writer::new(root.path());
     let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
     let id = log.id().to_string();
@@ -82,7 +83,7 @@ fn proposal(turn: u64, title: &str, body: &str) -> ToolCall {
 
 #[test]
 fn only_a_clean_attributed_request_can_supply_dictated_arguments() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let writer = Writer::new(root.path());
     let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
     for turn in (1..40).step_by(3) {
@@ -118,7 +119,7 @@ fn only_a_clean_attributed_request_can_supply_dictated_arguments() {
 
 #[test]
 fn pre_close_input_remains_attributed_through_reply_and_tool_followup() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let writer = Writer::new(root.path());
     let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
     log.gate(true);
@@ -149,7 +150,7 @@ fn pre_close_input_remains_attributed_through_reply_and_tool_followup() {
 
 #[test]
 fn loss_before_call_delivery_and_legacy_speech_do_not_enable_text() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let writer = Writer::new(root.path());
     let call = proposal(1, "Safe only with current input", "");
     let mut v1 = DebugLog::start(&writer, Adapter::Build, None, || true);
@@ -191,7 +192,7 @@ fn result_summaries_use_fixed_codes() {
 
 #[test]
 fn lookup_does_not_suppress_ordinary_words_in_later_arguments() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let writer = Writer::new(root.path());
     let mut log = DebugLog::start(&writer, Adapter::Build, None, || true);
     log.gate(true);

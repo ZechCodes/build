@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import run
 from fixture import private_write
-from voice import Https, QualifiedBridge
+from voice import Https, QualifiedBridge, private_voice_state
 from voice_provider import write_recording
 
 HERE = Path(__file__).resolve().parent
@@ -73,8 +73,7 @@ def exercise(directory, binary, kit):
         (directory / name).mkdir(mode=0o700)
     issuer, bridge, *providers = disposable_ports(4)
     voice = SimpleNamespace(binary=binary, transport=Https(), bridge_port=bridge, permissions=False, adapter="build")
-    state = directory / "home/.local/state/build-dev"
-    state.mkdir(mode=0o700, parents=True)
+    state = private_voice_state(directory / "home")
     for name, port in zip(SERVICES, providers, strict=True):
         register(state / "voice.d", name, port)
     write_recording(directory / "microphone.wav")

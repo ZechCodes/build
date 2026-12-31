@@ -1,7 +1,7 @@
 use super::voice_service;
 use build_bridge::config::{self, BridgeConfig};
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 use std::process::Command;
 
@@ -9,6 +9,13 @@ const ENABLED: &str =
     r#"{"enabled":true,"adapter":"edgeinstant","model":"EdgeIn-Omni-2B-INT8","port":18611}"#;
 /// Set only for the child process whose log is read.
 const LOGGED_HOME: &str = "BUILD_VOICE_TEST_HOME";
+
+fn private_home() -> tempfile::TempDir {
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
 
 fn bridge(channel: &str, home: &Path) -> BridgeConfig {
     config::resolve(
@@ -18,8 +25,16 @@ fn bridge(channel: &str, home: &Path) -> BridgeConfig {
     .unwrap()
 }
 
+fn create_state_root(config: &BridgeConfig) {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&config.state_root)
+        .unwrap();
+}
+
 fn write(config: &BridgeConfig, text: &str, mode: u32) {
-    fs::create_dir_all(&config.state_root).unwrap();
+    create_state_root(config);
     let path = config.state_root.join("voice.json");
     fs::write(&path, text).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
@@ -28,7 +43,7 @@ fn write(config: &BridgeConfig, text: &str, mode: u32) {
 #[test]
 fn every_channel_reads_its_own_voice_json_under_the_same_checks() {
     for channel in ["prod", "dev"] {
-        let home = tempfile::tempdir().unwrap();
+        let home = private_home();
         let config = bridge(channel, home.path());
         let model = || voice_service(&config).legacy_model();
 
@@ -67,7 +82,7 @@ fn a_production_bridge_without_voice_json_logs_nothing() {
             .is_none());
         return;
     }
-    let home = tempfile::tempdir().unwrap();
+    let home = private_home();
     assert_eq!(production_log(home.path()), "");
 
     write(&bridge("prod", home.path()), ENABLED, 0o640);
@@ -80,11 +95,11 @@ fn a_production_bridge_without_voice_json_logs_nothing() {
 #[test]
 fn malformed_registrations_only_log_a_fixed_warning() {
     use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use std::os::unix::fs::OpenOptionsExt;
 
-    let home = tempfile::tempdir().unwrap();
+    let home = private_home();
     let config = bridge("prod", home.path());
-    fs::create_dir_all(&config.state_root).unwrap();
+    create_state_root(&config);
     let directory = config.state_root.join("voice.d");
     fs::DirBuilder::new()
         .mode(0o700)
@@ -109,9 +124,9 @@ fn a_damaged_binding_store_only_logs_its_fixed_warning() {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let home = tempfile::tempdir().unwrap();
+    let home = private_home();
     let config = bridge("prod", home.path());
-    fs::create_dir_all(&config.state_root).unwrap();
+    create_state_root(&config);
     let marker = b"private-broken-store-marker";
     for name in ["voice-bindings.json", "voice-bindings-v1.json"] {
         let store = config.state_root.join(name);

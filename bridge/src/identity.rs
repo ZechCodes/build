@@ -9,11 +9,12 @@
 //! Keys are security-sensitive, so the file is written atomically (temp + chmod +
 //! rename) and locked to the owner — never world- or group-readable.
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::config::BridgeConfig;
 use crate::relay::DeviceIdentity;
 use crate::transport::{self, KeyPairB64};
 
@@ -97,14 +98,19 @@ pub fn load(path: &Path) -> Result<Option<StoredIdentity>> {
 /// Atomically persist `identity` to `path` with `0600` permissions: create a sibling
 /// temp file that is owner-only from its **first byte** (`O_CREAT` with mode `0600`,
 /// not write-then-chmod — a chmod-after-write leaves a window where another local
-/// user could read the private keys), then rename over the target. Best-effort
-/// `0700` on the parent directory. Does not mutate `identity`.
+/// user could read the private keys), then rename over the target. Missing
+/// parents are created private. Existing parents retain their permissions.
 pub fn save(path: &Path, identity: &StoredIdentity) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
-        }
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    crate::private_dir::create_all(parent)?;
+    if std::fs::metadata(parent)?.mode() & 0o022 != 0 {
+        eprintln!(
+            "Identity directory {parent:?} is writable by other accounts. \
+             Remove group and other write permissions."
+        );
     }
 
     let json = serde_json::to_vec_pretty(identity)?;
@@ -161,12 +167,52 @@ pub(crate) fn is_plain_uuid(id: &str) -> bool {
 /// The stored identity at `path`, or a new unpaired one named `name`, saved
 /// there first so a pairing that is interrupted resumes on the same keys.
 pub fn load_or_generate(path: &Path, name: &str) -> Result<StoredIdentity> {
-    if let Some(stored) = load(path)? {
-        return Ok(stored);
+    IdentityFile::at(path).load_or_generate(name)
+}
+
+/// Where pairing persists its identity, with the channel's own state root
+/// supplied by the bridge. A custom identity path carries no chmod authority.
+pub struct IdentityFile<'a> {
+    path: &'a Path,
+    bridge: Option<&'a BridgeConfig>,
+    locked_state_root: Option<&'a std::fs::File>,
+}
+
+impl<'a> IdentityFile<'a> {
+    pub fn at(path: &'a Path) -> Self {
+        Self {
+            path,
+            bridge: None,
+            locked_state_root: None,
+        }
     }
-    let fresh = generate(name);
-    save(path, &fresh)?;
-    Ok(fresh)
+
+    pub fn for_bridge(
+        config: &'a BridgeConfig,
+        locked_state_root: Option<&'a std::fs::File>,
+    ) -> Self {
+        Self {
+            path: &config.identity_file,
+            bridge: Some(config),
+            locked_state_root,
+        }
+    }
+
+    pub fn load_or_generate(&self, name: &str) -> Result<StoredIdentity> {
+        if let Some(stored) = load(self.path)? {
+            return Ok(stored);
+        }
+        let fresh = generate(name);
+        self.save(&fresh)?;
+        Ok(fresh)
+    }
+
+    pub(crate) fn save(&self, identity: &StoredIdentity) -> Result<()> {
+        if let Some(config) = self.bridge {
+            config.repair_state_root(self.locked_state_root);
+        }
+        save(self.path, identity)
+    }
 }
 
 /// Build the runtime [`DeviceIdentity`] the relay client needs from a stored identity.
@@ -182,6 +228,7 @@ pub fn to_device_identity(stored: &StoredIdentity) -> DeviceIdentity {
 mod tests {
     use super::*;
     use crate::transport;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn load_missing_returns_none() {
@@ -221,6 +268,27 @@ mod tests {
         save(&path, &generate("my-box")).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "identity file must be owner-only");
+    }
+
+    #[test]
+    fn saving_an_identity_leaves_permissions_on_its_supplied_parent_alone() {
+        let dir = crate::test_support::private_tempdir();
+        let target = dir.path().join("supplied");
+        std::fs::create_dir(&target).unwrap();
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&target, &alias).unwrap();
+        let path = alias.join("identity.json");
+
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o775)).unwrap();
+        let original = generate("my-box");
+        save(&path, &original).unwrap();
+        assert_eq!(load(&path).unwrap(), Some(original));
+        let mode = || std::fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(), 0o775);
+
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        save(&path, &generate("my-box")).unwrap();
+        assert_eq!(mode(), 0o755);
     }
 
     #[test]

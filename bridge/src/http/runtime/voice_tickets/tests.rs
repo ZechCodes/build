@@ -3,6 +3,7 @@ mod selections;
 use super::*;
 use crate::execution::{session::HttpIdentity, ExecutionService, FrameHandler};
 use crate::http::{auth::AuthError, listener::OutputAuthority, policy::HttpPolicy};
+use crate::test_support::private_tempdir;
 use crate::timing::FrameClock;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, HOST, ORIGIN};
 use std::net::IpAddr;
@@ -264,7 +265,7 @@ async fn tickets_are_bound_to_scope_exact_opening_and_initiating_origin() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[tokio::test]
 async fn redeemed_debug_consent_expires_with_the_exact_owner() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     selections::set_legacy(root.path(), 1024);
     let voice = VoiceService::load(root.path());
     let inventory = voice.list("disposable", false).await;

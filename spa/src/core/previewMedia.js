@@ -3,8 +3,9 @@
 // once the bytes are here, it covers only what the browser cannot decode.
 
 import { formatAttachmentSize } from "./composer.js";
-import { attachMediaSource, releaseMediaSource } from "./mediaBlob.js";
+import { attachMediaSource, attachMediaSourceWhenReady, createMediaBody, prepareLargeMediaBody, releaseMediaSource } from "./mediaBlob.js";
 import { coverMedia, focusMediaCard, mediaCardElement } from "./mediaCover.js";
+import { notifyError } from "./notify.js";
 import { bindVideoPlayer } from "./videoPlayer.js";
 
 const PICTURE_PATH = /\.(?:png|jpe?g|gif|webp|ico|bmp|svg|mp4|m4v|webm|mov)$/i;
@@ -23,7 +24,8 @@ export function showMediaCard(pane, path, state, onRetry) {
 }
 
 /** Give a preview's `element` its bytes. `onRetry` reads the file again. */
-export function attachPreviewMedia(element, body, { path, file, onRetry }) {
+export function attachPreviewMedia(element, pagesOrBody, { path, file, onRetry }) {
+  const body = Array.isArray(pagesOrBody) ? createMediaBody(pagesOrBody, file.mime) : pagesOrBody;
   const name = fileName(path);
   const video = element.tagName === "VIDEO";
   const onFailure = (card) => {
@@ -31,7 +33,15 @@ export function attachPreviewMedia(element, body, { path, file, onRetry }) {
     if (element.parentElement.contains(element.ownerDocument.activeElement)) focusMediaCard(card);
     releaseMediaSource(element);
   };
-  coverMedia(element, { name, size: formatAttachmentSize(file.size), onRetry, onFailure: video ? onFailure : undefined });
+  const pending = prepareLargeMediaBody(body);
+  const fail = coverMedia(element, {
+    loading: Boolean(pending), name, size: formatAttachmentSize(file.size), onRetry, onFailure: video ? onFailure : undefined,
+  });
   if (video) element.setAttribute("aria-label", name);
-  attachMediaSource(element, body, file.mime, video ? bindVideoPlayer : undefined);
+  const bind = video ? bindVideoPlayer : undefined;
+  if (!pending) attachMediaSource(element, body, file.mime, bind);
+  else void attachMediaSourceWhenReady(element, body, pending, bind).catch((error) => {
+    if (fail) fail();
+    else if (element.isConnected) notifyError(`Could not preview ${name}`, error?.message || String(error));
+  });
 }

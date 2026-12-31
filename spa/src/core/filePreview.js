@@ -1,4 +1,5 @@
 // Pure file preview classification and HTML shared by live Files and reviews.
+import { bytesOfBase64 } from "./base64.js";
 import { langForPath } from "./highlight.js";
 import { sourceRowsHtml } from "./pagedFileView.js";
 import { esc } from "./text.js";
@@ -20,8 +21,7 @@ export function previewModeFor(mime, truncated) {
 export const previewHasSourceToggle = (mode) => ["markdown", "html", "svg"].includes(mode);
 
 export function decodeBase64Text(contentB64) {
-  const bytes = Uint8Array.from(atob(contentB64 || ""), (character) => character.charCodeAt(0));
-  return new TextDecoder().decode(bytes);
+  return new TextDecoder().decode(bytesOfBase64(contentB64));
 }
 
 export function htmlPreviewHtml(contentB64) {

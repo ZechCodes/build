@@ -3,6 +3,7 @@
 // how its upload stands, and what can be done with it — look at it, try the
 // upload again, or take it off.
 
+import { bytesOfBase64 } from "./base64.js";
 import { attachmentKind, attachmentNote } from "./composer.js";
 import { openComposerPopover } from "./composerPopover.js";
 import { mediaBodyOfBlob } from "./mediaBlob.js";
@@ -12,7 +13,7 @@ import { openAttachmentLightbox } from "./threadAttachmentLightbox.js";
 const VIEWABLE = new Set(["image", "video"]);
 
 const bytesOfDataUrl = (dataUrl) =>
-  Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(",") + 1)), (character) => character.charCodeAt(0));
+  bytesOfBase64(dataUrl.slice(dataUrl.indexOf(",") + 1));
 
 // A draft restored from the cache has the picture's data URL but not its File.
 const blobOf = (entry) => entry.file || (entry.dataUrl && new Blob([bytesOfDataUrl(entry.dataUrl)], { type: entry.mime }));

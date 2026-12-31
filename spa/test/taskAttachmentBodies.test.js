@@ -51,6 +51,12 @@ describe("reading attachment byte pages", () => {
     const read = vi.fn(async (offset) => ({ mime: "video/mp4", size: 4, offset: offset ? 1 : 0, content_b64: b64("ab") }));
     await expect(bodies.readAttachmentPages(read)).rejects.toThrow("wrong offset");
   });
+
+  it("rejects malformed base64 before advancing to another range", async () => {
+    const read = vi.fn(async () => ({ mime: "image/png", size: 4, content_b64: "YWJj=" }));
+    await expect(bodies.readAttachmentPages(read)).rejects.toMatchObject({ name: "InvalidCharacterError" });
+    expect(read).toHaveBeenCalledOnce();
+  });
 });
 
 describe("a task page's attachment bodies", () => {

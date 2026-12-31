@@ -84,6 +84,47 @@ const settled = (page) => page.waitForFunction(() => {
   return still > 20;
 });
 
+it.each(["native", "fallback"])("renders paged media with the %s base64 decoder", async (decoder) => {
+  await withPage(async ({ page, basePath }) => {
+    const nativeAvailable = await page.evaluate((decoder) => {
+      if (decoder === "fallback") delete Uint8Array.fromBase64;
+      const decode = Uint8Array.fromBase64;
+      if (!decode) return false;
+      window.__nativeBase64Calls = 0;
+      Uint8Array.fromBase64 = function (...args) {
+        window.__nativeBase64Calls++;
+        return decode.apply(this, args);
+      };
+      return true;
+    }, decoder);
+    expect(nativeAvailable).toBe(decoder === "native");
+
+    const { dialog, next, tile } = parts(page);
+    await mountPostedAttachments(page, basePath, "chat", wireOf([SHOT, CLIP]));
+    await wirePosted(page);
+    await tile(0).click();
+    await page.waitForFunction(() => document.querySelector(".thread-lightbox img")?.naturalWidth > 0);
+    await next.click();
+    await page.waitForFunction(() => document.querySelector(".thread-lightbox video")?.readyState >= 2);
+    expect(await dialog.locator("video").isVisible()).toBe(true);
+    const videoReads = await page.evaluate((path) => window.__reads.filter((read) => read.path === path).length, CLIP.path);
+    expect(videoReads).toBeGreaterThan(1);
+
+    if (decoder === "native") {
+      // The stand-in bridge itself calls the native decoder once per read.
+      const appDecodes = await page.evaluate(() => window.__nativeBase64Calls - window.__reads.length);
+      expect(appDecodes).toBeGreaterThan(0);
+    }
+
+    const errorName = await page.evaluate(async () => {
+      const load = async () => ({ offset: 0, size: 1, content_b64: "YQ=!" });
+      try { await window.__layoutModules.pages.readThreadAttachment(load, "broken.png", true); }
+      catch (error) { return error.name; }
+    });
+    expect(errorName).toBe("InvalidCharacterError");
+  });
+}, 30_000);
+
 /** Runs in the page: which of a chip and its download icon a scrolling
  *  ancestor or the window still cuts off. */
 const outsideItsRow = (chip) => {

@@ -29,6 +29,26 @@ describe("thread attachment pages", () => {
     expect(load).toHaveBeenCalledWith("clip.mp4");
   });
 
+  it("measures forgiving base64 ranges without decoding them", async () => {
+    const load = vi.fn()
+      .mockResolvedValueOnce({ mime: "text/plain", size: 3, offset: 0, content_b64: " YQ==\n" })
+      .mockResolvedValueOnce({ mime: "text/plain", size: 3, offset: 1, content_b64: "YmM" });
+    const decode = vi.spyOn(globalThis, "atob");
+    try {
+      expect((await readThreadAttachment(load, "log.txt", true)).pages).toEqual([" YQ==\n", "YmM"]);
+      expect(load.mock.calls[1][1]).toBe(1);
+      expect(decode).not.toHaveBeenCalled();
+    } finally {
+      decode.mockRestore();
+    }
+  });
+
+  it("rejects malformed base64 before advancing to another range", async () => {
+    const load = vi.fn(async () => ({ mime: "text/plain", size: 3, offset: 0, content_b64: "YQ=" }));
+    await expect(readThreadAttachment(load, "log.txt", true)).rejects.toMatchObject({ name: "InvalidCharacterError" });
+    expect(load).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])("reconstructs more than the default 5 MiB cap with paging advertised=%s", async (canPage) => {
     const bytes = Buffer.alloc(5 * 1024 * 1024 + 123, 0xa7);
     bytes[bytes.length - 1] = 0x31;

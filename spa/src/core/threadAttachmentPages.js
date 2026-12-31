@@ -1,6 +1,6 @@
 import { attachmentRange } from "./attachmentRange.js";
+import { base64ByteLength } from "./base64.js";
 import { ATTACHMENT_PAGED_MAX_BYTES } from "./cacheThresholds.js";
-import { bytesOfBase64 } from "./bodyPages.js";
 import { threadGenerationParam } from "./threadSync.js";
 import { requestPriorityFields } from "./readRequests.js";
 
@@ -23,7 +23,7 @@ function validatePageMetadata(answer, first, path, offset) {
 }
 
 function pageProgress(answer, offset, size) {
-  const count = bytesOfBase64(answer.content_b64 || "").length;
+  const count = base64ByteLength(answer.content_b64 || "");
   if (size === null) return count;
   if (offset + count > size) throw new Error("Attachment page exceeds its size");
   if (!count && offset < size) throw new Error("Incomplete attachment");

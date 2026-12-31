@@ -9836,7 +9836,11 @@ Engines without that observer retain the per-paint measurement fallback.
 Thread attachment tiles use cached message descriptors and held media bodies
 for user messages, agent replies and expanded outgoing agent messages (#696).
 The shared attachment loader fills missing bodies; the same image lightbox and
-download controls serve all three. Message role and connection status do not
+download controls serve all three. The task and thread readers validate each
+base64 range and count its bytes from the encoded text. `mediaBlob.js` decodes
+cached pages with `base64.js`, builds one Blob and releases the in-memory pages
+once that Blob is ready. Large previews yield between batches of pages so the
+browser can handle input during preparation. Message role and connection status do not
 gate attachment display. Until a picture or video is here, and whenever it will
 not be, one placeholder card stands for it (`mediaPlaceholder.js`): loading,
 waiting for the computer, or failed with a reason and a Retry, which a file that

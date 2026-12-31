@@ -1,11 +1,12 @@
 // Pane identity and callbacks are independent of the wire.
+import { bytesOfBase64 } from "../core/base64.js";
 import { withAttachmentCancellation } from "./attachmentLifetime.js";
 
 const noop = () => {};
 export const ORPHAN_FRAME_LIMIT = 64;
 const TERM_ACK_THROTTLE_MS = 250;
 
-export const decodeSnapshot = (value) => Uint8Array.from(atob(value || ""), (byte) => byte.charCodeAt(0));
+export { bytesOfBase64 as decodeSnapshot };
 
 /**
  * The socket was not there for a caller that needed it.

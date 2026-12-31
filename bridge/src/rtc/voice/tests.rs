@@ -1197,3 +1197,5 @@ async fn stopping_during_a_network_stall_leaves_voice_ready() {
 async fn a_long_network_stall_ends_the_session_and_not_voice() {
     talks_again_after(crate::voice::LONGEST_STALL, Duration::from_secs(1)).await;
 }
+
+mod renewal_soak;

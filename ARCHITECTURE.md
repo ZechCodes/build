@@ -1670,6 +1670,13 @@ before changing it.
 
 ### Bridge memory diagnostics
 
+Periodic watched-task maintenance retains only the comment fields needed by
+inbox rows. It reuses those fields while the SQLite comment revision stays the
+same. Inserts, edits and deletions advance that revision in the same
+transaction. Each pass still reads task and event changes and resolves live
+actor labels when it installs the rows. Task detail reads canonical comments.
+
+
 Every ten minutes the daemon's `bridge-memory` thread writes a
 `bridge_memory` line with a UTC timestamp and numeric process and collection
 measurements.

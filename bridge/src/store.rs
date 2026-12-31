@@ -136,6 +136,7 @@ pub mod webhook_inbox;
 pub mod webhook_outcome_rejections;
 pub(crate) use task_observation::{
     TaskEditFootprint, ToldAs, TrackerNoticeAnchor, TrackerTaskObservation, TrackerTaskPublication,
+    WatchedCommentCache,
 };
 pub use task_summaries::{
     SubtaskDigest, TaskCounts, TaskFilterChoice, TaskQueryFilter, TaskQueryOrder,

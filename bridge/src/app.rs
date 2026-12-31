@@ -141,7 +141,9 @@ pub(in crate::app) use self::runtime::deferred::{
     DeferredJob, DeferredNext, DeferredRead, DeferredWork, OffLockJob, ProjectListRow, ReadSubject,
 };
 pub(in crate::app) use self::runtime::delivery::preflight::{chosen_option_id, deliver};
-pub(in crate::app) use self::runtime::delivery::runner::{DeliveryRunner, AGENT_DELIVERY_METHOD};
+pub(in crate::app) use self::runtime::delivery::runner::{
+    BackgroundDrain, DeliveryRunner, AGENT_DELIVERY_METHOD,
+};
 pub(in crate::app) use self::runtime::delivery::types::{
     DeliveryOutcome, DeliveryPreflight, ImplementationTarget, PendingAgentTurn, PendingTurns,
     TurnText, AGENT_START_DECLINED_SESSION_OVER, NO_TERMINAL_LEFT, SPAWN_NEVER_OPENED,
@@ -1250,7 +1252,7 @@ impl AppState {
         }));
         startup.phase("snapshot_projection");
         let state = Arc::new(AppMutex::new(self));
-        let (changes, watchers, push_runtime) = {
+        let (changes, watchers, push_runtime, recovery_clock) = {
             let mut app = state.lock().unwrap();
             app.self_handle = Some(Arc::downgrade(&state));
             app.changes
@@ -1264,6 +1266,7 @@ impl AppState {
                 Arc::clone(&app.changes),
                 Arc::clone(&app.watchers),
                 app.push_runtime.clone(),
+                Arc::clone(&app.frame_clock),
             )
         };
         startup.phase("shared_state");
@@ -1313,7 +1316,7 @@ impl AppState {
         // runs off this mutex.
         ChangeBus::spawn_flusher_on(Arc::clone(&changes), push_runtime);
         WorktreeWatchers::spawn_reconciler(watchers, changes);
-        Self::spawn_restored_recovery_service(&state);
+        Self::spawn_restored_recovery_service(&state, recovery_clock);
         Self::spawn_waiting_on_service(&state);
         Self::spawn_task_delivery_service(&state);
         startup.phase("services");

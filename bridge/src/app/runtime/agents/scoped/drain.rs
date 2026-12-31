@@ -11,14 +11,17 @@ pub(in crate::app) fn discover<'a>(
     state: &'a AppMutex,
     timer: &'a FrameTimer,
 ) -> LockedFor<'a, AppState> {
-    let set = ScopeSet::builder()
-        .shared(&OwnerChain::default(), ScopeLevel::Device)
-        .build();
     let grant = state
         .scopes()
-        .reserve(timer.family(), set, None)
+        .reserve(timer.family(), discovery_set(), None)
         .expect("unbounded reservation");
     timer.lock_reserved(state, grant)
+}
+
+pub(in crate::app) fn discovery_set() -> ScopeSet {
+    ScopeSet::builder()
+        .shared(&OwnerChain::default(), ScopeLevel::Device)
+        .build()
 }
 
 /// Recheck both ownership and global work on every acquisition. The returned
@@ -29,16 +32,11 @@ pub(in crate::app) fn claim<'a>(
     mut app: LockedFor<'a, AppState>,
 ) -> Result<LockedFor<'a, AppState>, &'static str> {
     let mut claims = 0;
-    while let Some(owners) = batch_owners(&app) {
-        if owners
-            .iter()
-            .all(|owner| covers_owner(app.reservation(), owner))
-        {
-            return Ok(app);
+    while let Some(set) = missing_batch_scope(&app) {
+        if set == ScopeSet::legacy_exclusive() {
+            drop(app);
+            return Ok(timer.lock(state));
         }
-        let Some(set) = roster_set(&owners) else {
-            break;
-        };
         // The first recipient claim can be replaced up to three times.
         if claims > 3 {
             return Err("scope ownership changed during delivery admission");
@@ -49,8 +47,23 @@ pub(in crate::app) fn claim<'a>(
             .expect("unbounded reservation");
         app = timer.lock_reserved(state, grant);
     }
-    drop(app);
-    Ok(timer.lock(state))
+    Ok(app)
+}
+
+/// Discover the extra coverage a drain needs, or confirm its current grant.
+/// A fresh check after admission keeps changed owners in the queue.
+pub(in crate::app) fn missing_batch_scope(app: &LockedFor<'_, AppState>) -> Option<ScopeSet> {
+    let grant = app.reservation();
+    if grant.covers(&ScopeKey::Device, ScopeMode::Exclusive) {
+        return None;
+    }
+    let Some(owners) = batch_owners(app) else {
+        return Some(ScopeSet::legacy_exclusive());
+    };
+    if owners.iter().all(|owner| covers_owner(grant, owner)) {
+        return None;
+    }
+    Some(roster_set(&owners).unwrap_or_else(ScopeSet::legacy_exclusive))
 }
 
 /// An empty list needs only discovery. Unresolved addresses, compactions

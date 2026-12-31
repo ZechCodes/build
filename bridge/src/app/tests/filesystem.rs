@@ -2675,6 +2675,81 @@ fn signed_begin(session: &SessionSender, mut params: Value, key: &str, seed: u8)
 }
 
 #[test]
+fn output_cleanup_steps_aside_and_retries_retired_uploads() {
+    use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let (dir, repo) = init_repo();
+    let mut app = qa_state(&repo, dir.path());
+    let project = app.project_at(0).id.clone();
+    let retired = SessionSender::detached("retired");
+    let live = SessionSender::detached("live");
+    let resumable = SessionSender::detached("resumable");
+    let mut begin = |session: &SessionSender, resumable| {
+        let mut params = json!({
+            "project_id": project, "parent": "", "name": format!("{}.bin", session.session_id()),
+            "size": 3,
+        });
+        if resumable {
+            params = signed_begin(session, params, &uuid::Uuid::new_v4().to_string(), 1);
+        }
+        let reply = upload_call(&mut app, session, "fs.uploadBegin", params);
+        assert_eq!(reply["ok"], true, "{reply}");
+        reply["result"]["upload_id"].as_str().unwrap().to_string()
+    };
+    let retired_id = begin(&retired, false);
+    let live_id = begin(&live, false);
+    let resumable_id = begin(&resumable, true);
+    retired.opening().invalidate();
+    resumable.opening().invalidate();
+
+    let state = app.shared();
+    let handler = AppState::handler(state.clone());
+    let narrow = state
+        .scopes()
+        .try_reserve(
+            "test.owner.commit",
+            ScopeSet::builder()
+                .exclusive(&OwnerChain::project(&project), ScopeLevel::Project)
+                .build(),
+        )
+        .unwrap();
+    let (done, finished) = mpsc::channel();
+    let cleanup = handler.clone();
+    let worker = std::thread::spawn(move || {
+        let _ = cleanup.cleanup_outputs();
+        done.send(()).unwrap();
+    });
+    let stepped_aside = finished.recv_timeout(Duration::from_secs(1)).is_ok();
+    let read = state.try_scoped(
+        "test.device.read",
+        ScopeSet::builder()
+            .shared(&OwnerChain::default(), ScopeLevel::Device)
+            .build(),
+    );
+    let read_passed = read.is_ok();
+    drop(read);
+    drop(narrow);
+    worker.join().unwrap();
+    assert!(
+        stepped_aside,
+        "periodic cleanup waited behind the held owner"
+    );
+    assert!(
+        read_passed,
+        "periodic cleanup queued ahead of a device read"
+    );
+    assert!(state.lock().unwrap().uploads.contains_key(&retired_id));
+
+    let _ = handler.cleanup_outputs();
+    let app = state.lock().unwrap();
+    assert!(!app.uploads.contains_key(&retired_id));
+    assert!(app.uploads.contains_key(&live_id));
+    assert!(app.uploads.contains_key(&resumable_id));
+}
+
+#[test]
 fn large_upload_reconnect_recovers_a_lost_ack_and_fences_the_old_session() {
     let (dir, repo) = init_repo();
     let mut state = qa_state(&repo, dir.path());

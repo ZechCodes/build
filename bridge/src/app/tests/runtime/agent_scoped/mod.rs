@@ -1,4 +1,5 @@
 //! Interleaving tests for scoped agent operations.
+mod background_admission;
 mod choose;
 mod deferred_settlement;
 mod lineage;

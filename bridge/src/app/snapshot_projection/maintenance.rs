@@ -2,15 +2,21 @@
 use super::incremental::PeriodicProjection;
 use super::AppState;
 use crate::app::off_the_workers;
+use crate::app::read_view::SnapshotDelta;
+use crate::app::runtime::busy_ticks::BackgroundAdmission;
 use crate::app::runtime::deferred::ClaimedJobs;
 use crate::app::AppMutex;
 use crate::changes::BoardLists;
-use crate::timing::{ClockSample, LoggedAppLock};
+use crate::timing::{AppGuard, ClockSample, Elapsed, LoggedAppLock};
 use std::sync::Arc;
 use std::time::Duration;
 
 mod timings;
 use timings::{InstallTimings, PublishTimings};
+
+const CAPTURE: &str = "snapshot.maintenance.capture";
+const INSTALL: &str = "snapshot.maintenance.install";
+const PUBLISH: &str = "snapshot.maintenance.publish";
 
 pub(in crate::app) struct MaintenanceInputs {
     board: crate::app::board::BoardRefresh,
@@ -74,6 +80,116 @@ impl MaintenanceInstall<'_> {
         self.0.install_project_task_refresh(results.tasks);
         results.projects.install(self.0);
         self.0.install_device_isolation(results.device_isolation);
+    }
+}
+
+/// The exclusive phases can contend independently. Keep one pass in flight
+/// and resume at the deferred phase, with the original inputs and receipts.
+#[derive(Default)]
+pub(in crate::app) struct PeriodicMaintenance {
+    capture: BackgroundAdmission,
+    install: BackgroundAdmission,
+    publish: BackgroundAdmission,
+    loaded: Option<LoadedMaintenance>,
+    prepared: Option<PreparedMaintenance>,
+}
+
+impl PeriodicMaintenance {
+    pub(in crate::app) fn run(&mut self, state: &AppMutex, sink: impl FnOnce(&str)) -> bool {
+        if self.prepared.is_none() && !self.prepare(state) {
+            return false;
+        }
+        let mut prepared = self.prepared.take().expect("maintenance was prepared");
+        let Some(publish) = PublishTimings::with_admission(&mut prepared.delta, || {
+            self.publish.device(state, PUBLISH)
+        }) else {
+            self.prepared = Some(prepared);
+            return false;
+        };
+        // A superseded publication completed the pass. The next periodic
+        // capture will observe any receipts the winning projection left pending.
+        prepared.finish(publish, sink)
+    }
+
+    fn prepare(&mut self, state: &AppMutex) -> bool {
+        if self.loaded.is_none() {
+            let Some(app) = self.capture.device(state, CAPTURE) else {
+                return false;
+            };
+            self.loaded = Some(LoadedMaintenance::capture_and_load(app));
+        }
+        let Some(app) = self.install.device(state, INSTALL) else {
+            return false;
+        };
+        // Installation still checks registrations, observation generations
+        // and workspace probe versions against the live state.
+        self.prepared = Some(
+            self.loaded
+                .take()
+                .expect("maintenance was loaded")
+                .install(app),
+        );
+        true
+    }
+
+    fn delay(&mut self, period: Duration) -> Duration {
+        let delay = self.publish.delay(period);
+        let delay = self.install.delay(delay);
+        self.capture.delay(delay)
+    }
+}
+
+struct LoadedMaintenance {
+    capture: Elapsed,
+    results: MaintenanceResults,
+}
+
+impl LoadedMaintenance {
+    fn capture_and_load(mut app: AppGuard<'_, AppState>) -> Self {
+        // Capture can retire plan documents. Observation loading is off-lock.
+        let inputs = app.capture_maintenance_inputs();
+        let capture = app.release();
+        Self {
+            capture,
+            results: inputs.load(),
+        }
+    }
+
+    fn install(self, mut app: AppGuard<'_, AppState>) -> PreparedMaintenance {
+        let mut jobs = ClaimedJobs::default();
+        let (captured, timings) = app.timed_install_maintenance_results(self.results, &mut jobs);
+        let install = app.release();
+        jobs.dispatch();
+        let (mode, delta) = captured.map_or(("none", None), |candidate| {
+            (candidate.mode, Some(candidate.assemble()))
+        });
+        PreparedMaintenance {
+            mode,
+            capture: self.capture,
+            install,
+            timings,
+            delta,
+        }
+    }
+}
+
+struct PreparedMaintenance {
+    mode: &'static str,
+    capture: Elapsed,
+    install: Elapsed,
+    timings: InstallTimings,
+    delta: Option<SnapshotDelta>,
+}
+
+impl PreparedMaintenance {
+    fn finish(self, publish: PublishTimings, sink: impl FnOnce(&str)) -> bool {
+        let accepted = publish.outcome == "accepted";
+        sink(
+            &self
+                .timings
+                .line(self.mode, self.capture, self.install, publish),
+        );
+        accepted
     }
 }
 
@@ -175,27 +291,13 @@ impl AppState {
 
     /// Answers whether clients now read what this pass observed.
     fn maintenance_tick(state: &AppMutex, sink: impl FnOnce(&str)) -> bool {
-        // Capture can retire plan documents. Install updates device-wide
-        // registries before the prepared projection replaces the read view.
-        let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.capture");
-        let inputs = app.capture_maintenance_inputs();
-        let capture = app.release();
-        let results = inputs.load();
-        let mut jobs = ClaimedJobs::default();
-        let mut app = LoggedAppLock::lock(state, "snapshot.maintenance.install");
-        let (captured, timings) = app.timed_install_maintenance_results(results, &mut jobs);
-        let install = app.release();
-        jobs.dispatch();
-        let (mode, publish) = match captured {
-            Some(candidate) => (
-                candidate.mode,
-                PublishTimings::publish(state, candidate.assemble()),
-            ),
-            None => ("none", PublishTimings::skipped()),
-        };
-        let accepted = publish.outcome == "accepted";
-        sink(&timings.line(mode, capture, install, publish));
-        accepted
+        let loaded = LoadedMaintenance::capture_and_load(LoggedAppLock::lock(state, CAPTURE));
+        let mut prepared = loaded.install(LoggedAppLock::lock(state, INSTALL));
+        let publish = PublishTimings::with_admission(&mut prepared.delta, || {
+            Some(LoggedAppLock::lock(state, PUBLISH))
+        })
+        .expect("foreground publication waits for Device");
+        prepared.finish(publish, sink)
     }
 
     /// Observe isolation again now rather than on the next periodic pass, and
@@ -222,16 +324,19 @@ impl AppState {
             .unwrap_or(period);
         let state = Arc::downgrade(state);
         runtime.spawn(async move {
-            let mut interval = tokio::time::interval(period);
-            interval.tick().await;
+            let mut maintenance = PeriodicMaintenance::default();
             loop {
-                interval.tick().await;
+                let delay = maintenance.delay(period);
+                tokio::time::sleep(delay).await;
                 let Some(state) = state.upgrade() else {
                     return;
                 };
-                off_the_workers(move || {
-                    Self::maintenance_tick(&state, |line| crate::logline::say(line));
-                    crate::app::board::report_diff_refresh_apply_totals();
+                maintenance = off_the_workers(move || {
+                    maintenance.run(&state, |line| crate::logline::say(line));
+                    if delay == period {
+                        crate::app::board::report_diff_refresh_apply_totals();
+                    }
+                    maintenance
                 })
                 .await;
             }
@@ -242,6 +347,90 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn periodic_maintenance_retries_install_without_queuing_device() {
+        use super::super::workspace_reviews::WorkspaceReviewReader;
+        use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+
+        let root = tempfile::tempdir().unwrap();
+        let repo = crate::git_fixture::init_repo_named(root.path(), "repo");
+        let mut app = AppState::new_unrooted(root.path().join("wt"), "main", true, "unused");
+        let project = app.add_project(repo.clone(), "main".into());
+        let source = app.project_at(0).sources[0].id.clone();
+        app.workspaces.adopt_root(
+            &project,
+            "fixture".into(),
+            "fixture".into(),
+            repo,
+            source,
+            true,
+        );
+        app.initialize_snapshot_projection();
+        assert!(!app.workspaces.list(None).is_empty());
+        let (gate, loading) = crate::app::OffLockGate::new();
+        let state = Arc::new(AppMutex::new(app));
+        let worker = state.clone();
+        let (finished, done) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            WorkspaceReviewReader::before_next_load_for_test(move || {
+                gate.arrive();
+                Ok(())
+            });
+            let mut maintenance = PeriodicMaintenance::default();
+            let accepted = maintenance.run(&worker, |_| {});
+            finished.send(accepted).unwrap();
+            maintenance
+        });
+
+        loading.wait_for_arrival();
+        let read = || {
+            ScopeSet::builder()
+                .shared(&OwnerChain::default(), ScopeLevel::Device)
+                .build()
+        };
+        let held = state.scopes().reserve("held commit", read(), None).unwrap();
+        loading.release();
+        let while_held = done.recv_timeout(Duration::from_secs(1));
+        let independent_read = state.scopes().try_reserve("device read", read());
+        drop(held);
+        let mut maintenance = thread.join().unwrap();
+        assert_eq!(while_held, Ok(false), "install must promptly defer");
+        assert!(independent_read.is_some(), "install must not queue Device");
+        drop(independent_read);
+
+        WorkspaceReviewReader::before_next_load_for_test(|| panic!("retry reloaded the inputs"));
+        assert!(maintenance.run(&state, |_| {}), "retry must publish");
+    }
+
+    #[test]
+    fn a_superseded_deferred_publication_keeps_the_normal_capture_interval() {
+        use crate::app::scopes::{OwnerChain, ScopeLevel, ScopeSet};
+
+        let root = tempfile::tempdir().unwrap();
+        let mut app = AppState::new_unrooted(root.path(), "main", true, "unused");
+        app.initialize_snapshot_projection();
+        let state = AppMutex::new(app);
+        let mut maintenance = PeriodicMaintenance::default();
+        let period = Duration::from_secs(10);
+        assert!(maintenance.prepare(&state));
+        let read = ScopeSet::builder()
+            .shared(&OwnerChain::default(), ScopeLevel::Device)
+            .build();
+        let held = state.scopes().reserve("device read", read, None).unwrap();
+        assert!(!maintenance.run(&state, |_| panic!("publication must defer")));
+        assert_eq!(maintenance.delay(period), Duration::from_millis(25));
+        drop(held);
+
+        state
+            .lock()
+            .unwrap()
+            .publish_owner_snapshot_projection("sibling");
+        let mut outcome = String::new();
+        assert!(!maintenance.run(&state, |line| outcome = line.to_owned()));
+        assert!(outcome.contains("outcome=rejected"), "{outcome}");
+        assert_eq!(maintenance.delay(period), period);
+    }
 
     fn short_tick(state: &AppMutex) -> String {
         // Each sample advances one millisecond even on a loaded host.

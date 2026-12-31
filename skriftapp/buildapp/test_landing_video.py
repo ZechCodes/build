@@ -150,3 +150,46 @@ def test_movie_paths_cannot_be_symlinks(client, tmp_path, alias, target):
 def test_missing_film_returns_not_found(client, tmp_path):
     (tmp_path / "landing/generated/_astro/day-phone.r83f9_aP.mp4").unlink()
     assert client.get(PHONE, headers={"Range": "bytes=0-1"}).status_code == 404
+
+
+@pytest.mark.parametrize("request_range", ["", "bytes=12-"])
+@pytest.mark.asyncio
+async def test_disconnect_closes_a_partly_sent_film(tmp_path, monkeypatch, request_range):
+    import asyncio
+    from pathlib import Path
+
+    from buildapp.root_controller import _film_response
+
+    path = tmp_path / "film.mp4"
+    path.write_bytes(bytes(range(256)) * 1024)
+    original_open = Path.open
+    opened = []
+
+    def track_open(self, *args, **kwargs):
+        film = original_open(self, *args, **kwargs)
+        opened.append(film)
+        return film
+
+    monkeypatch.setattr(Path, "open", track_open)
+    response = _film_response(path, request_range)
+    assert not opened
+    first = asyncio.Event()
+    start = 12 if request_range else 0
+
+    async def receive():
+        await first.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(event):
+        if event["type"] == "http.response.body":
+            data = event["body"]
+            assert 0 < len(data) <= 65536
+            assert data[0] == start
+            assert opened[0].tell() == start + len(data)
+            first.set()
+            await asyncio.Event().wait()
+
+    app = response.to_asgi_response(app=None, request=None)
+    await asyncio.wait_for(app({}, receive, send), timeout=3)
+    assert first.is_set()
+    assert opened[0].closed

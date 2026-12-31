@@ -27,6 +27,7 @@ __all__ = [
     "CF_TURN_KEY_ID_ENV",
     "STUN_ONLY",
     "TTL_SECONDS",
+    "RENEWABLE_TTL_SECONDS",
     "IceServersUnavailable",
     "ice_servers",
 ]
@@ -34,9 +35,9 @@ __all__ = [
 CF_TURN_KEY_ID_ENV = "CF_TURN_KEY_ID"
 CF_TURN_KEY_API_TOKEN_ENV = "CF_TURN_KEY_API_TOKEN"
 
-# How long a minted credential lives. The one home of this number: a session that
-# outlives it does an ICE restart with a freshly fetched list.
+# Only pairs that negotiated renewal use the shorter lifetime.
 TTL_SECONDS = 86400
+RENEWABLE_TTL_SECONDS = 600
 
 CREDENTIALS_URL = (
     "https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}"
@@ -73,6 +74,14 @@ def ice_servers(
     if not key_id or not api_token:
         return deepcopy(STUN_ONLY)
 
+    if require_tag:
+        if not custom_identifier:
+            raise IceServersUnavailable("TURN attribution unavailable")
+        return _mint(
+            key_id, api_token, {"ttl": ttl_seconds, "customIdentifier": custom_identifier},
+            REQUEST_TIMEOUT_SECONDS, send,
+        )
+
     if custom_identifier:
         try:
             servers = _mint(
@@ -85,11 +94,7 @@ def ice_servers(
             # Tag support is optional. Only the original request decides the
             # user-visible failure, and its TTL and errors stay unchanged.
             pass
-        if not require_tag:
-            logger.warning("Cloudflare tagged TURN mint failed, retrying without attribution")
-    if require_tag:
-        logger.warning("Tagged TURN mint unavailable, withholding credentials")
-        raise IceServersUnavailable("TURN attribution unavailable")
+        logger.warning("Cloudflare tagged TURN mint failed, retrying without attribution")
     return _mint(key_id, api_token, {"ttl": ttl_seconds}, REQUEST_TIMEOUT_SECONDS, send)
 
 

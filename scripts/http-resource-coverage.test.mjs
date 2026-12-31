@@ -569,7 +569,8 @@ const sourceFingerprintParts = {
   // #724: The shared pill replaces rail count markup and amber canvas ink. No RPC or producer changes.
   // #736: omit the extra project chip when the bar links the project. No RPC or producer changes.
   // #2172: attachment previews and saves keep the conversation they were drawn from; thread.attachment is unchanged.
-  "core/agentRail.js": ["9fe29a98", "223d5c0e", "b232066c", "67456c17", "022c8094", "5756c94b", "7a9f435d", "98d2cd93"],
+  // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
+  "core/agentRail.js": ["5f5517d8", "8b89a96c", "3d9a8302", "e1c2da3f", "a0543561", "d9de93fa", "901616c4", "7e72263a"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],

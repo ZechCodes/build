@@ -81,7 +81,7 @@ it("names the secrets of an undelivered message without keeping what could send 
     operationId: "with-secret",
     address: { entityId: address.entityId, conversationId: address.sub, agentId: "agent-1", threadId: old.threadId },
     message: { body: "use the key", secret_ids: ["sec_1"] },
-    originalDraft: { body: "use the key", secrets: [{ secret_id: "sec_1", name: "API_KEY" }] },
+    originalDraft: { body: "use the key", secrets: [{ secret_id: "sec_1", name: "API_KEY", grant: { scope: "project" }, ttl_seconds: null }] },
   }).persisted;
   const beforeNames = provisionalThreadItem({ operationId: "older-app", message: { body: "older", secret_ids: ["sec_2"] } });
   const window = (await readCached(address)).value;

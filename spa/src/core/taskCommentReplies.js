@@ -23,7 +23,7 @@ export function commentReplyIndex(rows) {
 function commentQuote(parent, context) {
   return {
     message_id: parent.key, author: actorName(parent.actor, context),
-    excerpt: replyExcerpt(parent.body, parent.attachments, context, context.identities),
+    excerpt: replyExcerpt(parent.body, parent.attachments, context, context.identities, context.taskSecrets?.hidden ? null : parent.secrets),
   };
 }
 

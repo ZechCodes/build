@@ -1566,7 +1566,7 @@ function mountRailOnContext(host, context, swap) {
   let surfaceOverlay = null; // the surface a menu option opened, over the panel
 
   const secretMetadataSignature = () => secretMetadata
-    .map((entry) => `${entry.secret_id}:${entry.revision}`).sort().join(",");
+    .map((entry) => `${entry.secret_id}:${entry.revision}:${entry.status}`).sort().join(",");
 
   const secretMetadataBinding = createSecretMetadataBinding({
     cache: context.secretMetadataCache,
@@ -3974,7 +3974,7 @@ function mountRailOnContext(host, context, swap) {
     const author = quotedAuthor(message);
     replyComposer?.choose({
       message_id: id, sequence: message.sequence, author,
-      excerpt: replyExcerpt(message.body, message.attachments, conversationPlace()),
+      excerpt: replyExcerpt(message.body, message.attachments, conversationPlace(), undefined, message.secrets),
     });
   }
 

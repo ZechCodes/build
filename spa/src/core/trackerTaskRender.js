@@ -164,7 +164,7 @@ const commentDismissButtonHtml = (row, context) => row.askPending && mentionsSta
 const commentHeaderHtml = (row, context, opening = false) =>
   `<div class="task-entry-head"${reservesReadOnlyReply(row, context) ? " data-review-reply-footprint" : ""}>
     <div class="task-comment-author">${taskAvatarHtml(row.actor, context)}<strong>${actorIdentityHtml(row.actor, context, { openChat: true })}</strong></div>
-    ${commentStampHtml(row, whenHtml(row))}${opening ? '<span class="review-opening-author">Author</span>' : ""}${commentCopyButtonHtml(row)}${opening ? "" : commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
+    ${commentStampHtml(row, whenHtml(row))}${opening ? '<span class="review-opening-author">Author</span>' : ""}${commentCopyButtonHtml(row, context)}${opening ? "" : commentReplyButtonHtml(row, context, Boolean(row.anchor || row.opinion || row.replyTo))}${commentDismissButtonHtml(row, context)}
   </div>`;
 
 /// The id an action line in a conversation lands on: a comment is linked as
@@ -430,7 +430,7 @@ function reviewPageParts(task, context) {
       { name: "timeline", key: "review-comments", html: REVIEW_COMMENTS_FRAME },
     ],
     body: [
-      { name: "opening", html: commentHeaderHtml({ actor: task.created_by, body: task.body, at: task.created_at }, context, true) },
+      { name: "opening", html: commentHeaderHtml({ actor: task.created_by, body: task.body, secrets: task.secrets, at: task.created_at }, context, true) },
       ...taskBodyParts(task, context),
       { name: "attachments", html: taskAttachmentsHtml(task.attachments, context) },
     ],

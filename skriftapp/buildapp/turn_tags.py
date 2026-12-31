@@ -25,6 +25,8 @@ class Mint:
     tag: str | None = field(default=None, repr=False)
     decision: Decision = Decision()
     notice: dict | None = None
+    renewable: bool = False
+    session_id: UUID | None = field(default=None, repr=False)
 
 
 async def _insert_tag(db, statement):

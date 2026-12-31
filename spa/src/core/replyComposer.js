@@ -1,14 +1,15 @@
 // The selected message lives in the surface's draft. Updating the preview
 // never replaces the text field, its selection, or the attachment tray.
+import { secretSummary } from "./sentSecrets.js";
 import { ICON_X } from "./icons.js";
 import { replyQuoteHtml } from "./replyQuote.js";
 import { markdownHtml } from "./markdown.js";
 
-export function replyExcerpt(body, attachments, place, identities) {
+export function replyExcerpt(body, attachments, place, identities, secrets) {
   const words = markdownHtml(body || "", { mode: "plain", limit: 120, place, identities });
   if (words) return words;
   const file = attachments?.[0];
-  return file?.mime?.startsWith("audio/") ? "Voice message" : file?.name || "Attachment";
+  return file?.mime?.startsWith("audio/") ? "Voice message" : file?.name || secretSummary(secrets) || "Attachment";
 }
 
 export function mountReplyComposer(field, change) {

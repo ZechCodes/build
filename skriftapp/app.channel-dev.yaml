@@ -153,6 +153,16 @@ rate_limit:
       limits:
         - limit: 300
           per: minute
+    # Independent, signed RTC checks must not exhaust the SPA's budget.
+    # 50 bridges checking three sign-ins four times each in the same minute.
+    - name: bridge_rtc_session
+      match:
+        path: /api/rtc/session
+        method: POST
+      key: ip
+      limits:
+        - limit: 600
+          per: minute
     # About 5 reports per session (minted, carrying, a carrying again for an
     # ICE restart or the move off TURN, channels lost, ended). 50 people whose
     # sessions all drop and redial in the same minute, two devices each, is

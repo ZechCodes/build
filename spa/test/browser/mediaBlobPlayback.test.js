@@ -88,6 +88,44 @@ it("plays cached byte pages through the production lightbox and Files viewer", a
   }, { width: 1200, height: 800 });
 }, 90_000);
 
+it("lets a large file video be played while metadata delivery is held", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountLayout(page, "<main></main>", { basePath, styles: "main { width: 480px; }" });
+    await loadBrowserModules(page, { preview: "src/core/filePreview.js", media: "src/core/previewMedia.js" }, basePath);
+    const padding = Array(16).fill(Buffer.alloc(pageBytes).toString("base64"));
+    const paddedPages = [...pages.map(({ body }) => body), ...padding];
+    const loading = await page.evaluate(({ paddedPages, size }) => {
+      const { preview, media } = window.__layoutModules;
+      const host = document.querySelector("main");
+      host.innerHTML = preview.mediaPreviewHtml("video");
+      const video = host.querySelector("video");
+      // Chromium can preload Blob URLs anyway. Hold metadata delivery to the cover.
+      video.preload = "none";
+      video.addEventListener("loadedmetadata", (event) => event.stopImmediatePropagation(), { capture: true });
+      media.attachPreviewMedia(video, paddedPages, {
+        path: "large.webm", file: { mime: "video/webm", size }, onRetry() {},
+      });
+      return Boolean(host.querySelector('[data-media-phase="loading"]'));
+    }, { paddedPages, size: recording.length + padding.length * pageBytes });
+    expect(loading).toBe(true);
+
+    await page.waitForFunction(() => document.querySelector("video").src.startsWith("blob:"));
+    const video = page.locator("video");
+    expect(await video.evaluate((node) => ({
+      paused: node.paused, error: node.error?.message ?? null,
+      cover: node.nextElementSibling?.getAttribute("data-media-phase") ?? null,
+    }))).toEqual({ paused: true, error: null, cover: null });
+    expect(await video.isVisible()).toBe(true);
+    const player = page.getByRole("group", { name: "large.webm" });
+    const play = player.getByRole("button", { name: "Play", exact: true });
+    await page.keyboard.press("Tab");
+    expect(await player.evaluate((node) => document.activeElement === node)).toBe(true);
+    await play.click();
+    await page.waitForFunction(() => document.querySelector("video").currentTime > 0);
+  });
+});
+
 it("leaves only the failure card and Retry accessible for an undecodable file video", async () => {
   await withLayoutPage(async ({ page, basePath }) => {
     await mountLayout(page, "<main></main>", { basePath });

@@ -64,12 +64,13 @@ export function coverMedia(element, { loading = false, onRetry, onFailure, failu
     show(failure);
     onFailure?.(cardAfter(element));
   };
-  element.addEventListener(mediaKindOf(element) === "video" ? "loadedmetadata" : "load", () => {
+  const reveal = () => {
     if (cardAfter(element)) show(null);
-  });
+  };
+  element.addEventListener(mediaKindOf(element) === "video" ? "loadedmetadata" : "load", reveal);
   element.addEventListener("error", () => {
     if (element.hasAttribute("src")) fail();
   });
   if (loading) show(LOADING);
-  return fail;
+  return { fail, reveal };
 }

@@ -34,14 +34,19 @@ export function attachPreviewMedia(element, pagesOrBody, { path, file, onRetry }
     releaseMediaSource(element);
   };
   const pending = prepareLargeMediaBody(body);
-  const fail = coverMedia(element, {
+  const cover = coverMedia(element, {
     loading: Boolean(pending), name, size: formatAttachmentSize(file.size), onRetry, onFailure: video ? onFailure : undefined,
   });
   if (video) element.setAttribute("aria-label", name);
-  const bind = video ? bindVideoPlayer : undefined;
+  const bind = video ? (node) => {
+    const dispose = bindVideoPlayer(node);
+    // Some browsers wait for a play gesture before reading video metadata.
+    cover.reveal();
+    return dispose;
+  } : undefined;
   if (!pending) attachMediaSource(element, body, file.mime, bind);
   else void attachMediaSourceWhenReady(element, body, pending, bind).catch((error) => {
-    if (fail) fail();
+    if (cover) cover.fail();
     else if (element.isConnected) notifyError(`Could not preview ${name}`, error?.message || String(error));
   });
 }

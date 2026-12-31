@@ -1,5 +1,5 @@
 // A bridge's asset GET, served beside the layout page. A test changes `file`
-// to replace, refuse or withhold it, and reads `requests` back.
+// to replace, refuse, withhold or be `busy` for it, and reads `requests` back.
 
 const RANGE = /^bytes=(\d+)-(\d*)$/;
 
@@ -32,6 +32,10 @@ export function assetServer() {
         const file = files.get(path);
         await file?.held;
         if (!file) return refuse(response, 404, "not_found");
+        if (file.busy > 0) {
+          file.busy -= 1;
+          return refuse(response, 429, "busy");
+        }
         if (file.refusal) return refuse(response, ...file.refusal);
         const wanted = request.headers["if-match"];
         if (wanted && wanted !== file.etag) return refuse(response, 412, "asset_changed");

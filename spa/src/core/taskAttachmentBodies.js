@@ -5,7 +5,7 @@ import { attachmentRange } from "./attachmentRange.js";
 import { taskAttachmentAsset } from "./assetStream.js";
 import { base64ByteLength, base64OfBytes } from "./base64.js";
 import { createCachedBodies } from "./cachedBodies.js";
-import { bytePagesOf, dropBodyPages } from "./bodyPages.js";
+import { BODY_PAGE_BYTES, bytePagesOf, dropBodyPages } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_PAGED_MAX_BYTES, ATTACHMENT_RECORD_KIND } from "./cacheThresholds.js";
 import { cachedAddresses, deleteCached, readCached, readCachedMany, recordWriteOf, writeCached } from "./localCache.js";
 import { mediaBodyOfBlob } from "./mediaBlob.js";
@@ -18,8 +18,6 @@ export const DEVICE_VIDEO_RECORDS = 4;
 export const TASK_VIDEO_TTL_MS = 72 * 60 * 60 * 1000;
 export const TASK_VIDEO_META_KIND = "attachment-video";
 const WIRE_RANGE_BYTES = 1_048_576;
-/** A multiple of three, so each piece encodes without padding inside the file. */
-const ENCODED_PIECE_BYTES = 786_432;
 
 const isLargeVideo = (record) => record.value?.mime?.startsWith("video/")
   && Number(record.value.size) > ATTACHMENT_BODY_MAX_BYTES;
@@ -117,9 +115,9 @@ export async function readAttachmentPages(read) {
 }
 
 function pagesOfBytes({ mime, size, bytes }) {
-  const pieces = [];
-  for (let at = 0; at < size; at += ENCODED_PIECE_BYTES) pieces.push(base64OfBytes(bytes.subarray(at, at + ENCODED_PIECE_BYTES)));
-  return { mime, size, pages: splitPieces(pieces.length ? pieces : [""], size).map((page) => page.body) };
+  const pages = [];
+  for (let at = 0; at < size; at += BODY_PAGE_BYTES) pages.push(base64OfBytes(bytes.subarray(at, at + BODY_PAGE_BYTES)));
+  return { mime, size, pages: pages.length ? pages : [""] };
 }
 
 function hasAllBytes(body) {

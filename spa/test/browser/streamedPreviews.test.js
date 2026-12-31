@@ -41,8 +41,8 @@ async function mountThread(page, basePath, { worker = true, attachments }) {
     const root = document.querySelector("#thread");
     window.paged = [];
     const call = async (method, params) => { window.paged.push(params.path); throw new Error("No pages in this fixture"); };
-    window.repaint = () => {
-      root.innerHTML = thread.threadHtml({ items: [{ type: "message", data: { id: "m", sequence: 1, role: "agent", body: "Files", created_at: "2026-01-01T00:00:00Z", attachments } }] }, { threadState: state });
+    window.repaint = (shown = attachments) => {
+      root.innerHTML = thread.threadHtml({ items: [{ type: "message", data: { id: "m", sequence: 1, role: "agent", body: "Files", created_at: "2026-01-01T00:00:00Z", attachments: shown } }] }, { threadState: state });
       thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(
         call, "run", path, true, { deviceId: "asset-device", threadId: "thread" }, how), state);
     };
@@ -109,6 +109,40 @@ it("reads a large video for the open player only", async () => {
     expect(asked(VIDEO)).toHaveLength(read);
     await openVideo(page);
     await canShowFrame(page);
+  });
+});
+
+it("shows a gallery and seeks a video while a save holds one of the two reads", async () => {
+  const gallery = Array.from({ length: 6 }, (_, index) => ({ ...imageFile, path: `/store/${index}.png`, name: `${index}.png` }));
+  gallery.forEach(({ path }, index) => server.files.set(path, { bytes: picture, etag: `"g${index}"`, mime: "image/png", busy: index === 2 ? 1 : 0 }));
+  server.files.set("/store/saved.bin", { bytes: LARGE, etag: '"s1"', mime: "application/octet-stream" });
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await page.evaluate(async () => {
+      const { assets } = window.__layoutModules.contexts.contextFor("asset-device").session;
+      const save = await assets.open({ kind: "file", path: "/store/saved.bin" });
+      window.saving = save.stream.getReader();
+      window.saved = (await window.saving.read()).value.byteLength;
+    });
+    await page.evaluate((attachments) => window.repaint(attachments), [videoFile, ...gallery]);
+    await openVideo(page);
+    await canShowFrame(page);
+    await player(page).evaluate((video) => { video.pause(); video.currentTime = video.duration * 0.7; });
+    await page.waitForFunction(() => {
+      const video = document.querySelector(".thread-lightbox-stage video");
+      return !video.seeking && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.currentTime > video.duration * 0.6;
+    });
+    await page.waitForFunction((count) => [...document.querySelectorAll("#thread img.thread-attachment-image")]
+      .filter((image) => image.naturalWidth > 0).length === count, gallery.length);
+    expect(gallery.map(({ path }) => asked(path).length)).toEqual([1, 1, 2, 1, 1, 1]);
+    const saved = await page.evaluate(async () => {
+      for (;;) {
+        const { value, done } = await window.saving.read();
+        if (done) return window.saved;
+        window.saved += value.byteLength;
+      }
+    });
+    expect(saved).toBe(LARGE.length);
+    expect(asked("/store/saved.bin")).toHaveLength(1);
   });
 });
 

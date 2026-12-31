@@ -185,4 +185,82 @@ describe("asset streams", () => {
     await expect(assets.open(locator)).rejects.toMatchObject({ code: "scope_ended" });
     expect(fetchAsset).toHaveBeenCalledOnce();
   });
+
+  describe("without an answer", () => {
+    const never = () => new Promise(() => {});
+    // A pull that adds nothing leaves the read that asked for it pending.
+    const hangs = () => {};
+    /** A body that sends `text` and then neither more nor an end. */
+    const opened = (status, text, headers = {}) => new Response(bodyOf([new TextEncoder().encode(text)], hangs), { status, headers });
+    const pullHangs = { cutAt: 300, end: hangs };
+    const code = (promise) => promise.then(() => "answered", (error) => error.code);
+
+    it("carries a silent stream on from its last byte", async () => {
+      const { assets, sent } = harness(pullHangs);
+      expect(await settle(assets.open(locator).then(assetBytes))).toEqual(FILE);
+      expect(sent[1]).toMatchObject({ Range: "bytes=300-999", "If-Match": '"v1"' });
+    });
+
+    it("gives up on a stream that stays silent, and lets its slot go", async () => {
+      const { assets, fetchAsset } = harness(pullHangs, {}, ...Array(5).fill(never));
+      const silent = code(assets.open(locator).then(assetBytes));
+      await assets.open(locator);
+      const third = assets.open(locator);
+      await vi.runAllTimersAsync();
+      expect(await silent).toBe("network");
+      expect(await assetBytes(await third)).toEqual(FILE);
+      expect(fetchAsset).toHaveBeenCalledTimes(8);
+    });
+
+    it("leaves a reader alone that asks for nothing", async () => {
+      const { assets, fetchAsset } = harness({ cutAt: 300, end: closes, change: { "Content-Length": "300" } });
+      const { stream } = await assets.open(locator);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect((await stream.getReader().read()).value).toHaveLength(300);
+      expect(fetchAsset).toHaveBeenCalledOnce();
+    });
+
+    it("gives up on headers that never come", async () => {
+      const { assets } = harness(never);
+      expect(await settle(code(assets.open(locator)))).toBe("network");
+    });
+
+    it("lets go of refusals that never finish", async () => {
+      const { assets, fetchAsset } = harness(() => opened(404, "{"), () => opened(404, "{"));
+      const refused = [assets.open(locator), assets.open(locator)].map(code);
+      const third = assets.open(locator);
+      await vi.advanceTimersByTimeAsync(35_000);
+      expect(await assetBytes(await third)).toEqual(FILE);
+      expect(await Promise.all(refused)).toEqual(["network", "network"]);
+      expect(fetchAsset).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      ["waits to resume", 200, 1],
+      ["is resuming", 400, 2],
+    ])("asks nothing more once cancelled while it %s", async (_name, after, calls) => {
+      const { assets, fetchAsset } = harness({ cutAt: 300 }, never);
+      const reader = (await assets.open(locator)).stream.getReader();
+      await reader.read();
+      void reader.read();
+      await vi.advanceTimersByTimeAsync(after);
+      expect(fetchAsset).toHaveBeenCalledTimes(calls);
+      await reader.cancel();
+      expect(calls === 1 || fetchAsset.mock.calls[1][1].aborted).toBe(true);
+      await vi.runAllTimersAsync();
+      expect(fetchAsset).toHaveBeenCalledTimes(calls);
+    });
+  });
+
+  it("answers one signal for the session and the caller, whatever its requests do", async () => {
+    const { assets, session } = harness({ cutAt: 300 });
+    const caller = new AbortController();
+    const [bare, asked] = [await assets.open(locator), await assets.open(locator, { signal: caller.signal })];
+    await settle(assetBytes(bare));
+    expect([bare.signal.aborted, asked.signal.aborted]).toEqual([false, false]);
+    caller.abort();
+    expect([bare.signal.aborted, asked.signal.aborted]).toEqual([false, true]);
+    session.abort();
+    expect(bare.signal.aborted).toBe(true);
+  });
 });

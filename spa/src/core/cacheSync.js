@@ -124,6 +124,7 @@ import { coordinatedRead, requestPriorityFields, rpcReadKey } from "./readReques
 import { onSyncReturn } from "./visibility.js";
 import { dropBodyPages } from "./bodyPages.js";
 import { isMediaPath } from "./fileViewer.js";
+import { readFileAsset } from "./previewAsset.js";
 import { writeUsageLimits } from "./usageLimits.js";
 import { prepareDraftPrune, removedOwnerId } from "./uiDraftLifetime.js";
 import {
@@ -2897,7 +2898,12 @@ function backgroundPageReader(context, scope, path, mime = "") {
  *  alone (the store reads it), where the bridge can page; anything else is
  *  read whole, as it was opened. Unlike ask(), the refusal is kept, so
  *  recovery can tell a missing file apart. */
-const freshFileAnswer = (context, scope, path, heldFile, readPage) => {
+const freshFileAnswer = async (context, scope, path, heldFile, readPage) => {
+  const asset = isMediaPath(path) ? await readFileAsset(context.deviceId, scope, path, heldFile) : null;
+  return asset ?? pagedOrWholeAnswer(context, scope, path, heldFile, readPage);
+};
+
+const pagedOrWholeAnswer = (context, scope, path, heldFile, readPage) => {
   if (heldFile?.paged && readPage) return heldFile;
   const raw = filePagesReadable(context.deviceId)
     && bridgeCapabilities(context.deviceId)?.bodies?.mediaRawPages === true

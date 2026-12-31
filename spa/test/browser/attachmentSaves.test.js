@@ -59,22 +59,16 @@ async function mountSurface(page, basePath, surface) {
         root.innerHTML = thread.threadHtml({ items: [{ type: "message", data: {
           id: "m", sequence: 1, role: "agent", body: "Files", created_at: "2026-01-01T00:00:00Z", attachments,
         } }] }, { threadState: state });
-        // Stand-ins until #2172 answers both signals itself.
-        const owner = new AbortController();
-        window.__release = () => { state.dispose(); owner.abort(); };
-        const openerFor = (path) => {
-          const open = streams.assetOpener(deviceId, streams.threadAttachmentAsset(identity, path));
-          return open && (async (how) => ({ ...await open(how), signal: window.dispatched.at(-1) }));
-        };
-        thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(call, "run", path, true, identity, how),
-          { ...state, attachmentSignal: owner.signal },
-          { openerFor });
+        window.__release = () => state.dispose();
+        thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(call, "run", path, true, identity, how), state,
+          { openerFor: (path) => streams.assetOpener(deviceId, streams.threadAttachmentAsset(identity, path)) });
       },
       task(attachments) {
         window.__tiles?.dispose();
         window.__tiles = taskTiles.createTaskAttachmentTiles({ deviceId, taskId: "task", call, root: () => root });
         root.innerHTML = tiles.attachmentListHtml(attachments, { stateOf: window.__tiles.stateOf });
         window.__tiles.wire();
+        window.__release = () => window.__tiles.dispose();
       },
     };
     window.__reopen = (sizes = {}) => open[surface](attachments.map((one) => ({ ...one, size: sizes[one.path] ?? one.size })));
@@ -200,23 +194,28 @@ it("saves the bridge's bytes in place of a stored task picture its preview shows
   });
 });
 
-it("ends the running saves of a released conversation, and never asks for a queued one", async () => {
-  let answer;
-  const held = new Promise((resolve) => { answer = resolve; });
-  QUEUED.forEach(({ path }) => { server.files.get(path).held = held; });
-  await withSurface("thread", async (page) => {
-    await page.waitForFunction(() => document.querySelector("img.thread-attachment-image")?.naturalWidth > 0);
-    await page.evaluate(() => { window.dispatched = []; });
-    for (const one of QUEUED) await chip(page, one).click();
-    await page.waitForFunction(() => window.dispatched.length === 2);
-    await page.evaluate(() => window.__release());
-    await page.waitForFunction(() => window.dispatched.every((signal) => signal.aborted));
-    answer();
-    await page.waitForTimeout(500);
-    expect(await page.evaluate(() => window.dispatched.length)).toBe(2);
-    expect(asked(QUEUED[2])).toEqual([]);
-  }).finally(answer);
-});
+it.each(SURFACES.flatMap((surface) => [[surface, "large", QUEUED]]))(
+  "ends the running saves of a released %s's %s files, and never asks for a queued one", async (surface, _, files) => {
+    let answer;
+    const held = new Promise((resolve) => { answer = resolve; });
+    files.forEach(({ path }) => { server.files.get(path).held = held; });
+    await withSurface(surface, async (page) => {
+      const downloads = [];
+      page.on("download", (download) => downloads.push(download));
+      await page.waitForFunction(() => document.querySelector("img.thread-attachment-image")?.naturalWidth > 0);
+      await page.evaluate(() => { window.dispatched = []; });
+      for (const one of files) await chip(page, one).click();
+      await page.waitForFunction(() => window.dispatched.length === 2);
+      await page.evaluate(() => window.__release());
+      await page.waitForFunction(() => window.dispatched.every((signal) => signal.aborted));
+      answer();
+      await page.waitForTimeout(300);
+      expect(await page.evaluate(() => window.dispatched.length)).toBe(2);
+      expect(asked(files[2])).toEqual([]);
+      // Chromium lists a large save once its stream begins, and drops it here.
+      for (const download of downloads) expect(await download.failure()).toBeTruthy();
+    }).finally(answer);
+  });
 
 /** Offer a picker whose file already says "old" and whose last write waits. */
 const pickHeldFile = (page, size) => page.evaluate(async (size) => {
@@ -245,11 +244,11 @@ const pickHeldFile = (page, size) => page.evaluate(async (size) => {
 
 it.each([
   ["the reader signs out", "__signOut", "abort", "old"],
-  ["the conversation is released", "__release", "abort", "old"],
+  ["its owner is released", "__release", "abort", "old"],
   ["nothing ends", null, "close", 6 * MIB],
-])("settles the chosen file when %s during its last write", async (_, ending, how, kept) => {
+].flatMap((row) => SURFACES.map((surface) => [surface, ...row])))("settles a chosen %s file when %s during its last write", async (surface, _, ending, how, kept) => {
   const [one] = QUEUED;
-  await withSurface("thread", async (page) => {
+  await withSurface(surface, async (page) => {
     await pickHeldFile(page, one.bytes.length);
     await chip(page, one).click();
     await page.waitForFunction(() => window.__finishWrite);

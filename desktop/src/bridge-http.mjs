@@ -445,9 +445,10 @@ export function createBridgeHttp({
   }
   /** Ends every bridge sign-in the server holds, or is about to create,
    * under these access tokens. */
-  async function revoke(accessTokens) {
+  async function revoke(accessTokens, { signingOut = false } = {}) {
     clear();
-    if (!used) return { failed: 0 };
+    // The renderer can mint TURN credentials without ever using this HTTP bridge.
+    if (!used && !signingOut) return { failed: 0 };
     used = false;
     const results = await Promise.allSettled(
       accessTokens.map((accessToken) =>

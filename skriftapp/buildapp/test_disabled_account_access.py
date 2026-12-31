@@ -135,7 +135,7 @@ def skrift_app(tmp_path, monkeypatch):
 @pytest.fixture()
 def account(skrift_app, monkeypatch) -> Iterator[Account]:
     monkeypatch.setenv("INTERNAL_API_SECRET", RELAY["x-internal-secret"])
-    monkeypatch.setattr(ice_servers, "ice_servers", lambda *_: [])
+    monkeypatch.setattr(ice_servers, "ice_servers", lambda *_, custom_identifier=None: [])
     devices_controller.reset_replay_guard_for_tests()
     key = Ed25519PrivateKey.generate()
     public = key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
@@ -174,6 +174,7 @@ def account(skrift_app, monkeypatch) -> Iterator[Account]:
     ("method", "path"),
     [
         ("GET", "/api/devices"),
+        ("GET", "/api/usage"),
         ("POST", "/api/gateway-token"),
         ("POST", "/api/rtc/ice-servers"),
     ],

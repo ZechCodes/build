@@ -20,6 +20,7 @@ import {
   TASKS_ENTRY_KIND,
   WORKFLOW_ENTRY_KIND,
 } from "./agentSurfacesModel.js";
+import { trackPanelEdge } from "./floatingPanelsMotion.js";
 import { mountFloatingPanels } from "./floatingPanels.js";
 import { ICON_AGENT, ICON_LIST_CHECKS, ICON_TASK, ICON_TERMINAL, ICON_WORKFLOW } from "./icons.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
@@ -32,7 +33,12 @@ const ICONS = {
   [CHECKLIST_ENTRY_KIND]: ICON_LIST_CHECKS,
 };
 
-const categoryOf = ({ kind, label, count, progress }) => ({ id: kind, label, icon: ICONS[kind], count: progress ?? count });
+function categoryOf({ kind, label, count, progress }) {
+  const noun = count === 1 && !progress ? label.slice(0, -1) : label;
+  const running = count > 0 && !progress && kind !== TASKS_ENTRY_KIND;
+  const words = noun.toLowerCase() + (running ? " running" : "");
+  return { id: kind, label, icon: ICONS[kind], count: progress ?? count, words };
+}
 
 /** Resolves when the panel holding `body` has finished closing. A close the
  *  reader turned round part way counts as finished too. */
@@ -61,72 +67,62 @@ function rememberChoice(key, onChange) {
   };
 }
 
-// Leave room for one speaker above the pill. Ease into that space over
-// the first few pixels of history, then leave the overlay still even as
-// one speaker pushes out another. The transcript never changes size.
-const SPEAKER_ROOM = 36;
-
-const speakerOf = (row) => row.querySelector(":scope > .thread-speaker");
-
-// A single hit test finds the row at a height without scanning the
-// transcript. Look through any open menus in the same spot.
-function signedRowAt(scroller, y) {
+// Hit-test once through the overlay. The row, rather than its author line,
+// also finds a continuation whose repeated name is hidden in the flow.
+function speakerAtEdge(scroller, edge) {
+  if (scroller.hasAttribute("data-short-phone-chat")) return null;
   const { left, width } = scroller.getBoundingClientRect();
-  return scroller.ownerDocument.elementsFromPoint(left + width / 2, y)
-    .find(el => scroller.contains(el) && speakerOf(el)) ?? null;
+  const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 0.5);
+  const row = stack.find(el => scroller.contains(el) && el.querySelector(":scope > .thread-speaker"));
+  return row?.querySelector(":scope > .thread-speaker");
 }
 
-/** The speaker to pin under the head, and whether the activity layer leaves
- *  room for one. The bare pill always does, so it stands still as rows pass.
- *  An open panel does through the gap between two messages, but not over a row
- *  nobody signs, such as a notice, where the room would show as a gap. */
-function speakerAtEdge(scroller, panelOpen) {
-  const head = scroller.parentElement.querySelector(".rail-head");
-  const { width, top } = scroller.getBoundingClientRect();
-  if (!head || !width) return { speaker: null, room: false };
-  const edge = Math.max(top, head.getBoundingClientRect().bottom);
-  const row = signedRowAt(scroller, edge + 1);
-  // A grouped row starts with words. Let its first line scroll past before
-  // revealing the repeated name over the body. An open panel covers those
-  // words anyway, so there the name fills the room at once.
-  const waits = row?.matches(".thread-continues") && !panelOpen && row.getBoundingClientRect().top > edge - SPEAKER_ROOM;
-  return { speaker: row && !waits ? speakerOf(row) : null, room: !panelOpen || !!(row || signedRowAt(scroller, edge + SPEAKER_ROOM)) };
+// A grouped message begins with text. Let its first line pass before
+// showing the repeated name, without changing the height of the row.
+function pinnedSpeaker(speaker, edge) {
+  const row = speaker?.parentElement;
+  if (row?.matches(".thread-continues") && row.getBoundingClientRect().top > edge - 36) return null;
+  return speaker;
 }
 
 function trackActivity(host) {
   const scroller = host.parentElement.querySelector(".rail-body");
   if (!scroller || typeof ResizeObserver !== "function") return null;
-  const layer = host.querySelector(".floating-panels-layer");
-  let pinned = null;
-  function sync() {
-    const { speaker, room } = scroller.hasAttribute("data-short-phone-chat")
-      ? { speaker: null, room: false }
-      : speakerAtEdge(scroller, host.hasAttribute("data-open"));
-    if (speaker !== pinned) {
-      pinned?.removeAttribute("data-pinned");
-      pinned = speaker;
-      pinned?.setAttribute("data-pinned", "");
-    }
-    if (!host.hidden) layer.style.top = `${room ? Math.min(SPEAKER_ROOM, Math.max(0, scroller.scrollTop)) : 0}px`;
+  let pinned = null, clock = null;
+
+  function showTime(name, time) {
+    if (!clock && !time) return;
+    if (clock && clock.previousElementSibling === name && clock.dateTime === time?.dateTime) return;
+    clock?.remove();
+    clock = time?.cloneNode(true);
+    if (clock) name.after(clock);
   }
-  const observer = new ResizeObserver(entries => {
-    const activity = entries.find(entry => entry.target === layer);
-    if (activity) {
-      const height = activity.contentRect.height;
-      scroller.style.setProperty("--rail-activity-height", `${height ? height + SPEAKER_ROOM : 0}px`);
-    }
-    sync();
-  });
-  observer.observe(layer);
-  observer.observe(scroller);
-  scroller.addEventListener("scroll", sync);
+
+  function sync(edge) {
+    const head = host.parentElement.querySelector(".rail-head");
+    edge = Math.max(edge, head?.getBoundingClientRect().bottom ?? 0);
+    const speaker = speakerAtEdge(scroller, edge);
+    const name = head?.querySelector(".rail-who-name");
+    const own = name && speaker?.matches(".thread-comment.agent > .thread-speaker");
+    showTime(name, own ? speaker.querySelector("time") : null);
+    const next = own ? null : pinnedSpeaker(speaker, edge);
+    pin(next);
+  }
+
+  function pin(next) {
+    if (next === pinned) return;
+    pinned?.removeAttribute("data-pinned");
+    pinned = next;
+    pinned?.setAttribute("data-pinned", "");
+  }
+
+  const tracking = trackPanelEdge(host, scroller, sync);
   return {
-    sync,
+    sync: tracking.sync,
     dispose() {
-      observer.disconnect();
-      scroller.removeEventListener("scroll", sync);
+      tracking.dispose();
       pinned?.removeAttribute("data-pinned");
-      scroller.style.removeProperty("--rail-activity-height");
+      clock?.remove();
     },
   };
 }

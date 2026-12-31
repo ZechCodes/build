@@ -241,7 +241,7 @@ def test_docs_publish_current_host_and_harness_status():
         releases.install_command(public_base_url, desktop=True)
     ) in html
     assert (
-        "Installer downloads are public. Alpha access is required to pair and use a host."
+        "Installer downloads are public. You need invite preview access to pair and use a host."
         in html
     )
     assert "authenticated installer" not in html

@@ -45,7 +45,8 @@ impl AppState {
         if worker.is_err() {
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "bridge_memory worker_start_failed=1"
+                "{} bridge_memory worker_start_failed=1",
+                crate::logline::stamp()
             );
             return None;
         }
@@ -93,7 +94,7 @@ fn takes_allocator_sample(channel: Channel, tick: u64) -> bool {
 }
 
 fn sample_line(app: &AppMutex, intake: Option<&FrameIntake>, with_allocator: bool) -> String {
-    let mut line = String::from("bridge_memory");
+    let mut line = format!("{} bridge_memory", crate::logline::stamp());
     append_process_memory(&mut line);
     append_published_counts(app, &mut line);
     append_app_counts(app, &mut line);

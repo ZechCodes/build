@@ -68,6 +68,32 @@
   background-color:var(--bg); }
 #verbar:not([hidden]) ~ #shell #status-edge { display:none; }
 
+/* The list and the conversation replace one another inside the side panel.
+   Both centre their first icon in the same slot. The line stands 20px from
+   its centre, even when touch enlarges the slot. */
+:root {
+  --corner-edge:10px;
+  --corner-inset:calc(var(--corner-edge) + env(safe-area-inset-left, 0px));
+  --corner-top:10px;
+  --corner-row:28px;
+  --corner-target:30px;
+  --corner-slot:var(--corner-target);
+  --corner-icon:16px;
+  --corner-line:1px;
+  --corner-gap:6px;
+  --corner-distance:20px;
+}
+@media (pointer:coarse) {
+  :root { --corner-target:40px; }
+}
+/* The narrow two-column list can shorten its slot without moving the menu. */
+:is(.inbox-views, .chat-head-bar, .task-chat-bar) {
+  --corner-before:calc(var(--corner-distance) - var(--corner-slot) / 2); }
+.inbox-view-rule, .chat-head-bar > .chat-head-rule, .task-chat-bar > .task-chat-rule {
+  margin-inline:var(--corner-before) var(--corner-gap); }
+:is(.inbox-view-rule, .chat-head-rule, .task-chat-rule) {
+  flex:none; width:var(--corner-line); height:var(--corner-icon); background:var(--line); }
+
 /* Inside the shell's band of page, on the toolbar's own row: the toolbar
    starts one --region-gap in from the frame, and so does the toggle over it. */
 #global-controls { position:absolute; z-index:48;
@@ -92,9 +118,9 @@
 /* Docked, this is the left end of the view toolbar: one height, one fill and no
    seam at the column edge. */
 .inbox-head { flex:none; display:flex; align-items:center; gap:4px;
-  /* 10px above the controls, and the list's own 10px below them: the same
-     room on both sides, rather than a fixed head that centred them short. */
-  padding:10px 10px 0 calc(10px + env(safe-area-inset-left, 0px));
+  /* Centre the taller list targets on the chat row without moving the list. */
+  --corner-extra:calc((var(--corner-target) - var(--corner-row)) / 2);
+  padding:calc(var(--corner-top) - var(--corner-extra)) 10px var(--corner-extra) var(--corner-inset);
   margin:0; background:inherit; border-radius:inherit; }
 .inbox-head[hidden] { display:none; }
 /* The global controls centre the opener's box in --inbox-open-slot. */
@@ -847,20 +873,14 @@
    nothing on a tick that says nothing; this is the belt beside it. (Chrome and
    Android honour it; Safari ignores the property and loses nothing.) */
 .rail-body { flex:1 1 auto; min-height:0; overflow-y:auto; overflow-anchor:none;
-  --rail-top:calc(var(--surface-head) + var(--rail-activity-room, 0px));
+  --rail-top:var(--surface-head);
   --rail-top-gap:14px;
   padding:calc(var(--rail-top) + var(--rail-top-gap)) 20px calc(18px + var(--rail-composer-clearance, 0px));
-  --rail-activity-extra:calc(var(--rail-activity-height, 0px) - var(--rail-activity-room, 0px));
-  /* A jump can leave the preceding speaker pinned above the activity
-     layer. Reserve that line throughout the jump, even as speakers change. */
-  scroll-padding-top:calc(var(--rail-top) + max(0px, var(--rail-activity-extra)));
+  scroll-padding-top:calc(var(--rail-top) + var(--activity-height, 0px));
   scroll-padding-bottom:var(--rail-composer-clearance, 0px); }
-/* What the agent is doing (core/agentActivity.js) hangs under the head and
-   takes no room in the column. The conversation starts below its pill whether
-   or not the pill is up, so its arrival never moves what is being read. */
 .rail-panel > .floating-panels { margin:var(--surface-head) 0 calc(-1 * var(--surface-head)); }
-.floating-panels + .rail-body { --rail-activity-room:42px; }
-@media (any-pointer: coarse) { .floating-panels + .rail-body { --rail-activity-room:50px; } }
+.floating-panels + .rail-body { isolation:isolate; }
+.floating-panels + .rail-body::before { content:""; display:block; height:var(--activity-bar-height, 0px); }
 /* A harness out of usage on this machine (#58, core/usageLimits.js): one line
    per harness, under the head, amber like the device strip because it is the
    same kind of news — about the machine, not the conversation. It sits in the
@@ -878,7 +898,7 @@
 .usage-limit-banner summary::-webkit-details-marker { display:none; }
 .usage-limit-said { margin:6px 0 0; color:var(--ink2); overflow-wrap:anywhere; }
 :is(.usage-limit-banners, .rail-project-agents-update) ~ .floating-panels { margin:0; }
-:is(.usage-limit-banners, .rail-project-agents-update) ~ .rail-body { --rail-top:var(--rail-activity-room, 0px); }
+:is(.usage-limit-banners, .rail-project-agents-update) ~ .rail-body { --rail-top:0px; }
 :is(.usage-limit-banners, .rail-project-agents-update) ~ .rail-body-tui { margin-top:0; }
 /* The PTY takes the whole panel: no padding, no scrolling of its own — the
    terminal is its own viewport, and the pane sizes it to this box. The

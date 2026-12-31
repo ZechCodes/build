@@ -1,6 +1,4 @@
-// The open activity panel against the chat (#2132). It hangs directly under
-// the heading, or under the name pinned there, whatever the reader has scrolled
-// to: a grouped message keeps its name, and a row nobody signs keeps no room for one.
+// The panel stays against the bar over signed, grouped and unsigned messages.
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
 import { longChatModules, mountLongChat } from "./longChatSeed.mjs";
@@ -17,7 +15,6 @@ const replies = {
 };
 const ALERT = { id: "alert-1", kind: "ask", text: "Which one?", raised_at: "2026-01-01T00:05:00Z",
   source: { kind: "thread", run_id: "mark-run", project_id: "mark-project", agent_id: "mark-agent", message_id: "message-2" } };
-const HEAD_ROOM = 36;
 
 /** Runs in the page: `rows` rows for each panel, and no harness sub-agents. */
 async function seedPanels({ rows, tasks }) {
@@ -46,16 +43,20 @@ const settle = page => page.evaluate(async () => {
  *  between the panel and what it hangs from. */
 async function roomAbove(page, sequence, distance) {
   await page.locator(`.thread-message[data-sequence="${sequence}"]`).evaluate((row, by) => {
-    const edge = document.querySelector(".rail-head").getBoundingClientRect().bottom;
+    const edge = document.querySelector("[data-floating-panels-clip]").getBoundingClientRect().bottom;
     row.closest(".rail-body").scrollTop += row.getBoundingClientRect().top - edge + by;
   }, distance);
   await settle(page);
   return page.evaluate(() => {
     const box = element => element.getBoundingClientRect();
     const head = box(document.querySelector(".rail-head")).bottom;
-    const names = [...document.querySelectorAll("#rail-body .thread-speaker")].map(box)
-      .filter(({ top, bottom, height }) => height && top < head + 1 && bottom > head);
-    return { named: names.length, room: box(document.querySelector("[data-floating-panels-clip]")).top - Math.max(head, ...names.map(({ bottom }) => bottom)) };
+    const bar = box(document.querySelector("[data-floating-panels-bar]"));
+    const panel = box(document.querySelector("[data-floating-panels-clip]"));
+    return {
+      room: Math.abs(bar.top - head) + Math.abs(panel.top - bar.bottom),
+      time: !!document.querySelector(".rail-head time"),
+      pinned: !!document.querySelector(".thread-speaker[data-pinned]"),
+    };
   });
 }
 
@@ -95,15 +96,16 @@ it.each([
     for (const panel of ["subagents", "shells", "tasks"]) {
       await page.locator(`[data-floating-panel="${panel}"]`).click();
       await page.locator(`.surface-${panel} .surface-row`).nth(rows - 1).waitFor();
-      for (const [place, sequence, distance] of [["signed", 2, 200], ["grouped start", 3, 20], ["grouped", 3, 200], ["unsigned", 4, 80]]) {
+      for (const [place, sequence, distance] of [["signed", 2, 200], ["grouped start", 3, 20], ["grouped", 3, 200], ["unsigned", 4, 80], ["user", 5, 200]]) {
         seen[`${panel}, ${place}`] = await roomAbove(page, sequence, distance);
         if (panel === "subagents") await captureLayout(page, `panel-gap-${name}-${place}.png`.replaceAll(/[ ,]+/g, "-"));
       }
       expect.soft(await roomBelowHead(page), `${panel}: first row under the panel's heading`).toBeLessThanOrEqual(10);
     }
-    for (const [place, { named, room }] of Object.entries(seen)) {
-      expect.soft(named, `${place}: names pinned`).toBe(place.endsWith("unsigned") ? 0 : 1);
-      expect.soft(Math.abs(room), `${place}: ${JSON.stringify(seen)}`).toBeLessThan(HEAD_ROOM / 3);
+    for (const [place, { pinned, time, room }] of Object.entries(seen)) {
+      expect.soft(pinned, place).toBe(place.endsWith("user"));
+      expect.soft(time, place).toBe(!place.endsWith("unsigned") && !place.endsWith("user"));
+      expect.soft(Math.abs(room), `${place}: ${JSON.stringify(seen)}`).toBeLessThan(1);
     }
   }, viewport);
 }, 60_000);

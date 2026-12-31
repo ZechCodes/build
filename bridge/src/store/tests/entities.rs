@@ -770,7 +770,15 @@ fn the_roster_reads_name_every_agent_the_full_reads_do_without_a_conversation() 
 
     let runs = store.load_all_runs().expect("runs load");
     let run_rosters = store.load_all_run_rosters().expect("run rosters load");
+    let before = Store::agent_read_counts();
     let plans = store.load_all_plans().expect("plans load");
+    let after = Store::agent_read_counts();
+    assert_eq!(
+        after.1 - before.1,
+        plans.len(),
+        "loading plans reads each plan's conversation tails once"
+    );
+    assert_eq!(plans[0].agents[0].thread.items, plan.agents[0].thread.items);
     let plan_rosters = store.load_all_plan_rosters().expect("plan rosters load");
 
     let members = |runs: &[PersistedRun]| -> Vec<_> {

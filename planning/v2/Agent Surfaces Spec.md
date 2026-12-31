@@ -24,6 +24,23 @@ removed in wire 3.0; use current `changes` and conversation APIs. Do not restore
 removed verbs to implement worker activity surfaces.
 
 
+## Activity bar — #873 implementation amendment
+
+The activity bar sits flush under the chat header and spans the conversation
+column. Categories show an icon, count or progress, and a short label. When
+the labels exceed the available width, the bar keeps the icons and counts,
+and the open panel title offers a category menu. The bar chevron opens the
+first category or closes the current one. Picking a category opens its panel
+directly below the bar, over the transcript.
+
+The message time follows the agent's name in the chat header while that
+agent's row is at the transcript edge. Other author labels pin below the
+bar or open panel. Task chat shares the bar for related tasks and pins its
+entry headers below it. The first message has room for the closed bar, and
+scroll targets and sticky labels follow the measured panel edge.
+
+The earlier SPA revisions below record the previous controls and placements.
+
 Status: locked design, 2026-09-01. Implementation tracked on this branch.
 
 ## What this is
@@ -35,9 +52,8 @@ stream the headless carrier already reads carries all of it and the bridge
 throws it away.
 
 This spec adds **surfaces**: one structured snapshot per agent, keyed by kind,
-that the SPA renders as toggle pills under the chat composer. Clicking a pill
-opens a viewer above the pills. A pill exists only when toggling it would show
-something.
+that the SPA renders as categories in the activity bar. Each category opens a
+viewer for its kind.
 
 ## Design rules
 

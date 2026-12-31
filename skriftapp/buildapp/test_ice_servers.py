@@ -114,3 +114,45 @@ def test_an_unreachable_cloudflare_fails_fast_with_context():
     with pytest.raises(IceServersUnavailable) as raised:
         ice_servers(KEY_ID, API_TOKEN, send=unreachable)
     assert isinstance(raised.value.__cause__, requests.exceptions.RequestException)
+
+
+def test_turn_tag_only_changes_the_credentials_body():
+    send = _created({"iceServers": CLOUDFLARE_SERVERS})
+    tag = "ab" * 16
+    servers = ice_servers(KEY_ID, API_TOKEN, send=send, custom_identifier=tag)
+    assert servers == CLOUDFLARE_SERVERS
+    [(url, kwargs)] = send.calls
+    assert url == CREDENTIALS_URL
+    assert kwargs["headers"] == {"Authorization": f"Bearer {API_TOKEN}"}
+    assert kwargs["json"] == {"ttl": SPEC_TTL_SECONDS, "customIdentifier": tag}
+
+
+@pytest.mark.parametrize("failure", [
+    FakeResponse(400, {}),
+    FakeResponse(201, {}),
+    FakeResponse(201, {"iceServers": None}),
+    FakeResponse(201, {"iceServers": []}),
+    requests.exceptions.ReadTimeout(),
+])
+def test_tagging_failures_retry_the_original_request_once(failure):
+    bodies = []
+    tag = "cd" * 16
+
+    def send(url, **kwargs):
+        bodies.append(kwargs["json"])
+        if len(bodies) == 1:
+            if isinstance(failure, Exception):
+                raise failure
+            return failure
+        return FakeResponse(201, {"iceServers": CLOUDFLARE_SERVERS})
+
+    servers = ice_servers(KEY_ID, API_TOKEN, 600, send, custom_identifier=tag)
+    assert servers == CLOUDFLARE_SERVERS
+    assert bodies == [{"ttl": 600, "customIdentifier": tag}, {"ttl": 600}]
+
+
+def test_if_both_mints_fail_the_original_error_is_preserved():
+    send = RecordingSend(FakeResponse(503, {}))
+    with pytest.raises(IceServersUnavailable, match="cloudflare answered 503 for TURN credentials"):
+        ice_servers(KEY_ID, API_TOKEN, send=send, custom_identifier="ef" * 16)
+    assert len(send.calls) == 2

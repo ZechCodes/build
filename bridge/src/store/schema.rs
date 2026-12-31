@@ -312,6 +312,26 @@ CREATE TABLE IF NOT EXISTS tracker_comments (
     created_at TEXT NOT NULL,
     record     TEXT NOT NULL
 );
+-- Cache only inbox comment metadata. A committed edit invalidates it in the
+-- same transaction, including edits made by imports and ask resolution.
+CREATE TRIGGER IF NOT EXISTS tracker_comment_revision_insert
+    AFTER INSERT ON tracker_comments
+    BEGIN
+        INSERT INTO meta(key,value) VALUES('tracker_comment_revision','1')
+        ON CONFLICT(key) DO UPDATE SET value=CAST(meta.value AS INTEGER)+1;
+    END;
+CREATE TRIGGER IF NOT EXISTS tracker_comment_revision_update
+    AFTER UPDATE ON tracker_comments
+    BEGIN
+        INSERT INTO meta(key,value) VALUES('tracker_comment_revision','1')
+        ON CONFLICT(key) DO UPDATE SET value=CAST(meta.value AS INTEGER)+1;
+    END;
+CREATE TRIGGER IF NOT EXISTS tracker_comment_revision_delete
+    AFTER DELETE ON tracker_comments
+    BEGIN
+        INSERT INTO meta(key,value) VALUES('tracker_comment_revision','1')
+        ON CONFLICT(key) DO UPDATE SET value=CAST(meta.value AS INTEGER)+1;
+    END;
 -- Installed additively on open. Only a new writer knows who tracked the task
 -- at insertion. No audience row means unknown, including a rollback's writes.
 CREATE TABLE IF NOT EXISTS tracker_comment_audiences (

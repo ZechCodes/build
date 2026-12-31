@@ -76,19 +76,20 @@ for (const width of [390, 1440]) for (const theme of ["light", "dark"]) {
       expect(await pinned.innerText()).toContain("You answered");
       const transcript = await page.locator("[data-task-chat-scroll]").boundingBox();
       const speaker = await pinned.boundingBox();
-      expect(speaker.y).toBeCloseTo(transcript.y, 0);
+      const bar = await page.locator("[data-floating-panels-bar]").boundingBox();
+      expect(bar.y).toBeCloseTo(transcript.y, 0);
+      expect(speaker.y).toBeCloseTo(bar.y + bar.height, 0);
       const fill = await page.locator(".task-chat-header").evaluate(el => getComputedStyle(el).backgroundColor);
       expect(await pinned.evaluate(el => {
         const { backgroundColor, backdropFilter } = getComputedStyle(el);
         return { backgroundColor, backdropFilter };
       })).toEqual({ backgroundColor: fill, backdropFilter: "none" });
-      const bar = page.locator("[data-floating-panels-bar]");
-      await expect.poll(async () => (await bar.boundingBox()).y).toBeGreaterThanOrEqual(speaker.y + speaker.height);
       await captureLayout(page, `task-answer-chat-${width}-${theme}.png`);
       await page.locator('[data-floating-panel="subtasks"]').click();
+      await page.locator("[data-task-relation-note]").waitFor({ timeout: 5000 });
       const panel = await page.locator(".floating-panels-panel").boundingBox();
-      expect(panel.y).toBeGreaterThanOrEqual(speaker.y + speaker.height);
-      expect(await pinned.boundingBox()).toEqual(speaker);
+      expect(panel.y).toBeCloseTo(bar.y + bar.height, 0);
+      await expect.poll(async () => (await pinned.boundingBox()).y).toBeCloseTo(panel.y + panel.height, 0);
     }, viewport);
   }, 60_000);
 }

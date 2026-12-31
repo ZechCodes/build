@@ -1,9 +1,9 @@
-// The pill of categories that floats under a conversation's header, and the
+// The bar of categories under a conversation's header, and the
 // one panel it opens over the transcript (#231). The task conversation shows
 // its related tasks in it (core/taskChatRelations.js).
 //
 //   const panels = mountFloatingPanels(host, {
-//     label,                  // what the pill is, to assistive tech
+//     label,                  // what the bar is, to assistive tech
 //     paintPanel(body, id),   // patch the open category's rows into `body`
 //     onOpenChange(id|null),
 //   });
@@ -11,7 +11,7 @@
 //   panels.open(id); panels.close(); panels.openId(); panels.dispose();
 //
 // `host` is an empty element between the header and the scroller, in the
-// conversation's own column. It takes no height there: the pill and the panel
+// conversation's own column. It takes no height there: the bar and the panel
 // lie over the transcript, so opening one never moves what is being read.
 //
 // `paintPanel` runs when a category opens and again on every `sync` while it
@@ -43,6 +43,7 @@ function createTitle(host, { categories, openId, onChoose }) {
   const menu = createAnchoredMenu(document, {
     title: "Show",
     className: "floating-panels-menu",
+    refocusOnMove: true,
     ownerSelector: "[data-floating-panels-switch]",
     align: "start",
     itemsFor: () => categories().map(({ id, label }) => ({ id, label, description: "", selected: id === openId() })),
@@ -61,6 +62,7 @@ function createTitle(host, { categories, openId, onChoose }) {
       words.hidden = switches;
       button.hidden = !switches;
     },
+    focused: () => document.activeElement === button || menu.contains(document.activeElement),
     close: menu.close,
     dispose: menu.dispose,
   };
@@ -93,7 +95,8 @@ export function mountFloatingPanels(host, { label, paintPanel, onOpenChange = ()
   host.classList.add("floating-panels");
   host.hidden = true;
   host.innerHTML = floatingPanelsFrameHtml({ label, regionId });
-  const bar = host.querySelector("[data-floating-panels-bar]");
+  const bar = host.querySelector(".floating-categories");
+  const toggle = host.querySelector("[data-floating-panels-toggle]");
   const clip = host.querySelector("[data-floating-panels-clip]");
   const panel = clip.firstElementChild;
   const room = trackRoom(host);
@@ -103,12 +106,30 @@ export function mountFloatingPanels(host, { label, paintPanel, onOpenChange = ()
   const pillOf = (id) => [...bar.children].find((pill) => pill.dataset.floatingPanel === id);
   const body = () => panel.lastElementChild;
 
+  // Measure the words without hiding a focused title or its popup. The
+  // allocated width of the category row is independent of its contents.
+  function fit() {
+    if (host.hidden) return;
+    bar.removeAttribute("data-compact");
+    const compact = bar.scrollWidth > bar.clientWidth;
+    bar.toggleAttribute("data-compact", compact);
+    if (!compact && host.hasAttribute("data-compact")) {
+      const focused = title.focused();
+      title.close();
+      if (focused) pillOf(openId)?.focus({ preventScroll: true });
+    }
+    host.toggleAttribute("data-compact", compact);
+  }
+  const sizing = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+  sizing?.observe(bar);
+
   function paintBar() {
     patchList(bar, categories, {
       keyOf: ({ id }) => id,
       render: (category) => floatingPillHtml(category, { regionId, open: category.id === openId }),
     });
     host.toggleAttribute("data-open", openId !== null);
+    toggle.setAttribute("aria-expanded", String(openId !== null));
     clip.inert = openId === null;
   }
 
@@ -142,18 +163,21 @@ export function mountFloatingPanels(host, { label, paintPanel, onOpenChange = ()
   /** Answers whether there was a panel to close. */
   function close() {
     if (openId === null) return false;
-    const pill = pillOf(openId);
-    const heldFocus = clip.contains(host.ownerDocument.activeElement);
+    const previousId = openId;
+    const heldFocus = clip.contains(host.ownerDocument.activeElement) || title.focused();
     openId = null;
     title.close();
     paintBar();
-    if (heldFocus) pill?.focus({ preventScroll: true });
+    if (heldFocus) (pillOf(previousId) ?? bar.firstElementChild)?.focus({ preventScroll: true });
     onOpenChange(null);
     return true;
   }
 
   const onClick = (event) => {
-    if (event.target.closest("[data-floating-panels-close]")) return void close();
+    if (event.target.closest("[data-floating-panels-toggle]")) {
+      if (!close()) open(categories[0]?.id);
+      return;
+    }
     const id = event.target.closest("[data-floating-panel]")?.dataset.floatingPanel;
     if (!id) return;
     if (id === openId) close();
@@ -175,6 +199,7 @@ export function mountFloatingPanels(host, { label, paintPanel, onOpenChange = ()
       if (openId !== null && !categoryOf(openId)) close();
       host.hidden = !categories.length;
       paintBar();
+      fit();
       if (openId !== null) resizeWith(panel, paintOpenPanel);
     },
     open,
@@ -184,6 +209,7 @@ export function mountFloatingPanels(host, { label, paintPanel, onOpenChange = ()
       if (disposed) return;
       disposed = true;
       stopEscape();
+      sizing?.disconnect();
       room.dispose();
       title.dispose();
       host.removeEventListener("click", onClick);

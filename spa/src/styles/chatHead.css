@@ -10,7 +10,7 @@
   --chat-head-side:20px;
   /* The bar's last control stands closer to the edge than the words do. */
   --chat-head-end:9px;
-  --chat-head-row:28px;
+  --chat-head-row:var(--corner-row);
   --chat-head-title:22px;
 }
 @media (max-width:720px) {
@@ -20,13 +20,13 @@
 .rail-panel:has(> [data-chat-header="compact"]), .task-chat[data-header="compact"] { --chat-head-title:17px; }
 
 :is(.rail-head[data-hosted-chat-head], .task-chat-header) {
-  padding:10px var(--chat-head-side) 12px; border-bottom:1px solid var(--line); background:var(--chat, var(--panel)); }
+  padding:var(--corner-top) var(--chat-head-side) 12px; border-bottom:1px solid var(--line); background:var(--chat, var(--panel)); }
 :is(.rail-head[data-hosted-chat-head], .task-chat-header:has(> .task-chat-bar)) { padding-inline-end:var(--chat-head-end); }
 :is(.rail-head[data-hosted-chat-head] > .rail-who, .task-chat-bar + .task-chat-heading) {
   padding-block-start:8px; padding-inline-end:calc(var(--chat-head-side) - var(--chat-head-end)); }
 
 /* ── The bar ───────────────────────────────────────────────────────────── */
-:is(.chat-head-bar, .task-chat-bar) { flex:none; display:flex; align-items:center; gap:6px; min-width:0;
+:is(.chat-head-bar, .task-chat-bar) { flex:none; display:flex; align-items:center; min-width:0;
   min-height:var(--chat-head-row); }
 :is(.chat-head-actions, .chat-head-menus, .task-chat-header-actions, .task-chat-bar .task-meta-actions) {
   flex:none; display:flex; align-items:center; gap:4px; }
@@ -37,13 +37,19 @@
   border:0; border-radius:8px; background:none; color:var(--secondary, var(--ink2)); font:inherit; font-size:13px;
   cursor:pointer; -webkit-tap-highlight-color:transparent;
   transition:background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease); }
-:is(.chat-head-back, .task-chat-back) { margin-left:-6px; }
+.task-chat-header > .task-chat-back { margin-left:-6px; }
+:is(.chat-head-bar, .task-chat-bar) > :is(.chat-head-back, .task-chat-back) {
+  width:var(--corner-slot); padding:0; justify-content:center;
+  margin-left:calc(var(--corner-inset) - var(--chat-head-side)); }
 :is(.chat-head-back, .task-chat-back, .task-chat-open):hover {
   background:var(--hover, var(--row-hover)); color:var(--text, var(--ink)); }
 :is(.chat-head-back, .task-chat-back, .task-chat-open, .chat-head-project, .chat-head-scope):focus-visible {
   outline:2px solid var(--accent); outline-offset:1px; }
 :is(.chat-head-back, .task-chat-back, .task-chat-open) svg { flex:none; width:16px; height:16px; }
-:is(.chat-head-rule, .task-chat-rule) { flex:none; width:1px; height:16px; background:var(--line); }
+
+/* Only the space beside the actions contracts on narrow bars. */
+:is(.chat-head-bar, .task-chat-bar) > :is(.chat-head-crumbs, .task-chat-crumb) {
+  margin-inline-end:var(--chat-action-gap, 6px); }
 
 /* It fills the bar, so the names in it share the bar's own free width. */
 :is(.chat-head-crumbs, .task-chat-crumb) { flex:1 1 auto; display:flex; align-items:center; gap:6px; min-width:0;

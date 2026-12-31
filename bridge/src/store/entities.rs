@@ -1042,11 +1042,7 @@ impl Store {
     }
     /// Every Task's own record, oldest first, without its implementations.
     pub fn load_all_plans(&self) -> Result<Vec<PersistedPlan>, StoreError> {
-        Ok(self
-            .load_all_tasks()?
-            .into_iter()
-            .map(|task| task.task)
-            .collect())
+        self.with_read(|read| Store::read_task_records(read.connection(), Store::read_agents))?
     }
     pub fn delete_run(&self, run_id: &str) -> Result<(), StoreError> {
         let retired = self.in_transaction(|tx| {

@@ -78,6 +78,59 @@ See [Connection state machine](#connection-state-machine) for selection policy,
 [REST and Application SSE](#rest-and-application-sse) for the HTTP lifecycle
 and [Terminal WebSockets](#terminal-websockets) for the terminal route.
 
+### Connection usage
+
+The issuer reports the **Invite preview** allowances of 10 GB of TURN egress
+per UTC month and three hosted tunnels. These preview limits may change.
+`skriftapp/buildapp/plans.py` resolves the plan and any per-account overrides
+from `AccountPolicy`. The Build role (member or admin), Skrift permissions,
+alpha membership, tunnel access and promotion revision are independent.
+[Operator changes](tools/buildctl/README.md#hosted-account-policy) retain the
+old and new values and actor. Usage never gates a connection.
+
+After the usual RTC eligibility check, `turn_tags.py` gets or creates a
+random 128-bit tag per channel and account. Only the issuer database links
+it to a user. Cloudflare gets the opaque tag as `customIdentifier`. If the
+mapping fails, the issuer sends the original TTL-only request. If a tagged
+mint fails, it retries once without the tag. Credentials still last 86,400
+seconds. The original STUN-only and 502 paths remain.
+
+With [analytics configured](deploy/k8s/dev/README.md#turn-usage),
+`turn_poll.py` runs at startup and every five minutes. It fetches the last
+hour of completed five-minute UTC buckets for the configured key, grouped
+by tag and independently by key. It replaces a complete window atomically
+under a PostgreSQL transaction lock and discards older responses. Failed
+or truncated polls leave the last estimates intact. Only locally known
+tags are stored individually. Deleting an account removes its mapping and
+leaves its egress unattributed. Monthly views sum stored buckets across keys.
+The job never sees a credential username or session content.
+
+Both read APIs accept `?month=YYYY-MM` (default current UTC month), return
+`Cache-Control: no-store` and report the current plan and live assignments
+even for a historical TURN month. A pending, idle or removing assignment
+holds its slot until deleted. The capacity comes from the provisioner's
+`HOSTED_TUNNEL_CAPACITY` ConfigMap entry.
+
+- `GET /api/usage` uses the browser or desktop membership guard and derives
+  the owner from that identity. It returns `plan`, `turn` (estimated bytes,
+  coverage, update and reset times), `history` and `tunnels` with device IDs.
+- `GET /api/admin/usage` requires an active Skrift administrator session.
+  It returns key totals, attributed, unknown and untagged bytes, sampling
+  difference and delay under `turn`, current `tunnels` count and capacity,
+  `total_accounts` and a page of `accounts` by UUID. Use `page` (from 1),
+  `page_size` (1–100), `sort` (turn, tunnels, account) and `order`
+  (asc, desc). Default order is highest TURN first, 50 per page.
+
+`unavailable` means no successful poll covers the month and byte counts
+are null. A measured zero is distinct. `stale` means the last poll trails
+the earlier of now and month end by more than 15 minutes. `available`
+indicates recent coverage. Check `coverage_start` and `covered_buckets`
+for partial months or gaps. After refreshing the last hour, the job scans
+for missing buckets in the current UTC month and, on days 1–3, the previous
+month. It fills the newest gaps first within Cloudflare's retention window.
+A stored provider total, including zero, marks each complete bucket. The
+next poll resumes from those markers even after a restart.
+
 ---
 
 ## The bridge
@@ -1670,8 +1723,16 @@ before changing it.
 
 ### Bridge memory diagnostics
 
+Periodic watched-task maintenance retains only the comment fields needed by
+inbox rows. It reuses those fields while the SQLite comment revision stays the
+same. Inserts, edits and deletions advance that revision in the same
+transaction. Each pass still reads task and event changes and resolves live
+actor labels when it installs the rows. Task detail reads canonical comments.
+
+
 Every ten minutes the daemon's `bridge-memory` thread writes a
-`bridge_memory` line with numeric process and collection measurements.
+`bridge_memory` line with a UTC timestamp and numeric process and collection
+measurements.
 On Linux, `VmRSS`, `RssAnon` and `VmSwap` come from `/proc/self/status`.
 Anonymous RSS is a cheap proxy for private residency. It excludes private
 file-backed pages and lacks the precision of a page-table walk.
@@ -8589,7 +8650,7 @@ not the protocol, sessions or network behavior.
   enabled HTTPS endpoint registration is acknowledged. That acknowledgement
   closes signaling and fences new dials, and the persisted latch restores the
   fence for the same pairing after restart. Established WebRTC channels can
-  finish. Free and personal bridges retain the existing reconnect behavior.
+  finish. Bridges without hosted access and personal bridges retain the existing reconnect behavior.
 - **Relay broker**: `bridge/src/bin/relay.rs` and `bridge/src/relay_server.rs`
   serve `/ws/device`, `/ws/client` and `/health`. They validate against skriftapp
   over `/internal/*` and forward opaque envelopes for WebRTC signaling.
@@ -11640,8 +11701,8 @@ every cached device with its status, is `settingsScopeMenu.js` beside it.
 | Shared chat presentation | `spa/src/core/chatPresentation.js` formats day dividers and speaker times. Visible conversations refresh labels in place with `timeUpdates.js`. `chatArrival.js` checks which new rows follow the previous end of the conversation. Hidden panels, reduced motion, first paint, older history and batches over three rows skip the animation. `outgoingMotion.js` moves a message the reader sends from the composer to its row: `captureOutgoingMessage(box)` before the composer is cleared, then `play(row)` once after the paint. Only the row moves, by transform and opacity. In the agent chat `createOutgoingSends` holds each capture under its operation until that row is painted. Acknowledgements, retries, history and repaints have no capture, so they never play. A row being sent is keyed by its operation, and `thread.js` moves it to its sequence key when the receipt arrives, so the element survives. |
 | Message composer | `spa/src/core/composer.js`; `composerExpansion.js`, `composerSettings.js`, `composerSettingsOptions.js`, `composerPopover.js`, `composerAction.js`, `composerVoice.js`, `voiceRecorder.js` in `spa/src/core/`; `spa/src/styles/composer.css`; recordings into text in `recordingText.js`, `transcriptionJob.js`, `wavRecording.js`, `transcriptionSettings.js`; live dictation in `composerDictation.js`, `dictationCapture.js`, `liveTranscription.js`; when and on which device in `chosenTranscription.js`, `transcriptionChoice.js` |
 | Task discussion in chat | `spa/src/core/taskChat.js` mounts the transcript and composer. `taskChatControls.js` puts the task page's own status, priority, labels, assignee, notification level and More menu in its header (`trackerTaskHeader.js`, `trackerTaskInfo.js`), beside the branch; page and chat write through `taskMetadataActions.js`, so an edit shows from the cache at once and a refused one goes back, and both show and set the level through `taskLevelControl.js`. `taskChatMessage.js` paints the task's own message above the comments, with the page's body, fold, editor and checklist writes; a first visit, or a task without comments, opens there. `taskChatRelations.js` offers the task's sub-tasks, prerequisites and the tasks it blocks under the header; each group is a source in `taskRelationSources.js`, counted from the task record and read further only while its panel is open. `taskChatModel.js` groups only events attributed to an agent on this task. `taskChatReadMarks.js` checks the full task timeline for unread gaps. The chat and task page share `taskActionDispatch.js`, the task draft, the draft's secrets (`taskCommentSecrets.js`) and the `tasks.comment` write operation. |
-| Floating panels under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a centred pill of counted categories and one panel that opens over the transcript without moving it. The caller gives the categories and paints the open one's rows. Focus in the reply box, Escape, the category menu, reduced motion and closing are the module's. |
-| What an agent is doing: its agents, shells, tasks, workflows and todos | `spa/src/core/agentActivity.js` puts the kinds of `agentSurfacesModel.js` in those floating panels, with the viewers of `agentSurfaces.js` as their rows. The conversation panel hangs it in `#rail-activity`, between the header and the scroller, so opening it moves neither the transcript nor the composer. |
+| Activity bar under a conversation's header | `spa/src/core/floatingPanels.js` (+ `floatingPanelsRender.js`, `floatingPanelsMotion.js`) and `spa/src/styles/floatingPanels.css`: a full-width, opaque bar with counted categories. One panel opens below the bar and overlays the transcript. The caller supplies the categories and paints the open panel's rows. When the words no longer fit, the bar shows icons and counts and the panel title offers a category menu. |
+| Agent activity and related tasks | `spa/src/core/agentActivity.js` mounts the bar in `#rail-activity` and pairs the kinds of `agentSurfacesModel.js` with the viewers of `agentSurfaces.js`. `taskChatRelations.js` uses the same bar for related tasks in task chat. |
 | How long the agent has worked | `paintRuntime` in `spa/src/core/agentRail.js`. `#rail-runtime` ticks in the footer over the room the composer keeps for it, never inside the composer (#138). The status row above the composer holds only the session's starting line and the git facts, and is hidden without either. |
 | Workspace navigation | linked project ancestry, the project's Agents menu in `spa/src/core/toolbar.js` (+ `agentMenuModel.js`, `agentMenuView.js`, `toolbarModel.js`, `toolbarRender.js`, `toolbarBreadcrumbs.js`, `navigationModel.js`, `navigationRoutes.js`), whose agents go through `pickAgent` in `agentPick.js`, which keeps a page the agent goes with, and otherwise, like the + links, through `openConversationPage` in `conversationHost.js` so the owner's page opens the chat as it stands (`showChatWhenStood` in `shell.js`); the global search in `spa/src/core/globalSearch.js` (+ `globalSearchSources.js`, `globalSearchModel.js`, `globalSearchRows.js`, `globalSearchView.js`, `searchShortcut.js`); the header navigation (Changes, Files, Tasks, Settings and the list column's toggle) in `spa/src/core/workspaceRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/workspaceView.js`; inside Changes, the per-directory tab row in `spa/src/views/workspaceChanges.js` |
 | Project navigation | the header navigation (Tasks, Changes, Files, Settings) in `spa/src/core/projectRail.js` over `directoryRail.js` ([Header navigation](#header-navigation)), mounted from `spa/src/views/projectView.js` and `spa/src/views/trackerTaskView.js`; local return state in `spa/src/core/projectRailState.js` |
@@ -12498,17 +12559,18 @@ status is asked for again each second while an install runs.
 `chatSpeakerHtml` in `chatPresentation.js` wraps the header of each authored
 row, including projected answers and messages sent between agents. The
 message bounds its sticky `.thread-speaker` against the conversation panel.
-`agentActivity.js` samples that edge to identify the current speaker. When
-a continuation reaches it, the repeated name shares the body's grid cell
-and the existing buttons keep their place in the text flow as they pin.
-The activity layer and jump targets leave room for a pinned speaker. An
-open panel leaves none over a row with no speaker, such as a notice, and pins a
-continuation's name as soon as the row reaches the edge. `domPatch.js` keeps the pinned mark when a message repaints.
+`agentActivity.js` samples the transcript at the lower edge of the bar or
+open panel. When the speaker is the agent already named in the chat header,
+its message time appears beside that name. Other speakers pin below the
+activity layer with their row actions. A grouped row lets its first line pass
+before pinning its repeated name. `domPatch.js` keeps the pinned mark when a
+message repaints.
 
-Task chat uses `.task-entry-head` for the task description, comments,
-answers and action lists with a named actor. Its related tasks panel
-follows the visible author at the transcript edge. Task detail pages keep
-their own header offset.
+`trackPanelEdge` reserves the closed bar's height before the first message
+and measures the whole layer for sticky offsets and jump targets, including
+during transitions. Task chat uses the same tracking for `.task-entry-head`
+on the task description, comments, answers and action lists with a named
+actor. Task detail pages keep their own header offset.
 
 ### Message replies (#693)
 

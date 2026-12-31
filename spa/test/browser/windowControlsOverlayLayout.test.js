@@ -110,8 +110,11 @@ it("fits the grouping toggle and Layout beside native controls in the narrowest 
     await page.keyboard.press("Escape");
     expect(await menuButton.getAttribute("aria-expanded")).toBe("false");
     expect(await header.locator(".inbox-title").isVisible()).toBe(false);
-    const layout = await header.locator("[data-layout-menu]").boundingBox();
-    expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    for (const x of [104, 84]) {
+      await changeWindowControls(page, { x });
+      const layout = await header.locator("[data-layout-menu]").boundingBox();
+      expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    }
 
     // A dock with 226px free after the native controls and padding would
     // fit Inbox alone. Wait until either title fits before showing it.
@@ -372,7 +375,7 @@ it.each([
       return { samples, moving, rowHeight, last: read() };
     }, choices);
     const docked = { height: 44, paddingTop: "0px" };
-    const floating = { height: result.rowHeight + 10, paddingTop: "10px" };
+    const floating = { height: result.rowHeight + 10, paddingTop: "9px" };
     expect(result.samples.length).toBeGreaterThan(6);
     expect(result.samples.filter(({ layout, ...worn }) =>
       JSON.stringify(worn) !== JSON.stringify(layout === "one" ? docked : floating))).toEqual([]);
@@ -418,7 +421,7 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
       item.click();
       return changed;
     });
-    expect(firstFrame).toEqual({ height: 10, paddingTop: "10px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
+    expect(firstFrame).toEqual({ height: 10, paddingTop: "9px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
   }, { width: 1280, height: 800 });
 }, 30_000);
 

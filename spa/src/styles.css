@@ -2635,9 +2635,6 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 }
 /* The scrollport already pads for the heading and the initial gap. */
 .rail-body { --speaker-top:calc(var(--activity-height, 0px) - var(--rail-top-gap)); }
-.rail-head:has(.rail-who-name) ~ .rail-body .thread-comment.agent > .thread-speaker {
-  position:relative; top:auto;
-}
 .rail-body .thread-speaker {
   position:sticky; z-index:3; top:var(--speaker-top);
   margin-top:-10px; padding-top:10px;

@@ -74,42 +74,19 @@ function speakerAtEdge(scroller, edge) {
   const { left, width } = scroller.getBoundingClientRect();
   const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 0.5);
   const row = stack.find(el => scroller.contains(el) && el.querySelector(":scope > .thread-speaker"));
-  return row?.querySelector(":scope > .thread-speaker");
-}
-
-// A grouped message begins with text. Let its first line pass before
-// showing the repeated name, without changing the height of the row.
-function pinnedSpeaker(speaker, edge) {
-  const row = speaker?.parentElement;
+  // Let a grouped message's first line pass before repeating the name.
   if (row?.matches(".thread-continues") && row.getBoundingClientRect().top > edge - 36) return null;
-  return speaker;
+  return row?.querySelector(":scope > .thread-speaker");
 }
 
 function trackActivity(host) {
   const scroller = host.parentElement.querySelector(".rail-body");
   if (!scroller || typeof ResizeObserver !== "function") return null;
-  let pinned = null, clock = null;
-
-  function showTime(name, time) {
-    if (!clock && !time) return;
-    if (clock && clock.previousElementSibling === name && clock.dateTime === time?.dateTime) return;
-    clock?.remove();
-    clock = time?.cloneNode(true);
-    if (clock) name.after(clock);
-  }
+  let pinned = null;
 
   function sync(edge) {
     const head = host.parentElement.querySelector(".rail-head");
-    edge = Math.max(edge, head?.getBoundingClientRect().bottom ?? 0);
-    const speaker = speakerAtEdge(scroller, edge);
-    const name = head?.querySelector(".rail-who-name");
-    const own = name && speaker?.matches(".thread-comment.agent > .thread-speaker");
-    showTime(name, own ? speaker.querySelector("time") : null);
-    const next = own ? null : pinnedSpeaker(speaker, edge);
-    pin(next);
-  }
-
-  function pin(next) {
+    const next = speakerAtEdge(scroller, Math.max(edge, head?.getBoundingClientRect().bottom ?? 0));
     if (next === pinned) return;
     pinned?.removeAttribute("data-pinned");
     pinned = next;
@@ -122,7 +99,6 @@ function trackActivity(host) {
     dispose() {
       tracking.dispose();
       pinned?.removeAttribute("data-pinned");
-      clock?.remove();
     },
   };
 }

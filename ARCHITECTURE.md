@@ -9676,9 +9676,10 @@ the file. Drawing a message never fetches an oversized attachment body.
 `assetSave.js` saves a file from one stream when its caller passes an opener.
 It checks the length, holds the last bytes back until the stream ends cleanly
 and discards the output if the stream fails, the file changed or the owner has
-let go. A refused stream is never retried as pages. Files saves use a stream
-whenever the connection offers one. Callers without an opener save by pages. Bytes the page already holds are saved without a request, but
-only when they are the whole file.
+let go. A refused stream is never retried as pages. Files, chat and task saves
+use a stream whenever the connection offers one, and pages otherwise. Bytes the
+page already holds, and a task file's stored copy, are saved without a request,
+but only when they are the whole file.
 
 ### References and diff links
 

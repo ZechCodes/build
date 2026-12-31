@@ -221,8 +221,8 @@ def test_an_unauthenticated_request_is_rejected_by_the_guard(
     assert mint_calls == []
 
 
-def test_blocked_tag_lookup_keeps_the_legacy_mint(client, monkeypatch):
-    sign_in_member(client)
+def test_blocked_tag_lookup_keeps_the_legacy_mint(client, monkeypatch, caplog):
+    user = sign_in_member(client)
     _configure_key(monkeypatch)
     asked = []
 
@@ -238,3 +238,31 @@ def test_blocked_tag_lookup_keeps_the_legacy_mint(client, monkeypatch):
     monkeypatch.setattr(ice_servers_module, "ice_servers", mint)
     assert client.post(ICE_SERVERS_ROUTE_PATH).json() == {"iceServers": MINTED_SERVERS}
     assert asked == [None]
+    assert "TURN tag skipped (timeout)" in caplog.text
+    assert str(user) not in caplog.text and "minted-username" not in caplog.text
+
+
+def test_cold_tag_shares_the_pending_login_transaction(client, monkeypatch):
+    from buildapp import turn_tags
+    from buildapp.turn_models import TurnLogin
+    from sqlalchemy import select
+
+    sign_in_member(client)
+    _configure_key(monkeypatch)
+    original = turn_tags._account_tag
+    pending = []
+    tags = []
+
+    async def cold(db, user):
+        pending.append(await db.scalar(select(TurnLogin.id)))
+        await asyncio.sleep(0.55)
+        return await original(db, user)
+
+    def mint(*args, custom_identifier):
+        tags.append(custom_identifier)
+        return MINTED_SERVERS
+
+    monkeypatch.setattr(turn_tags, "_account_tag", cold)
+    monkeypatch.setattr(ice_servers_module, "ice_servers", mint)
+    assert client.post(ICE_SERVERS_ROUTE_PATH).json() == {"iceServers": MINTED_SERVERS}
+    assert pending[0] and tags[0]

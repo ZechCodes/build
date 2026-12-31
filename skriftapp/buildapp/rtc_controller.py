@@ -44,18 +44,18 @@ class RtcController(Controller):
         await require_rtc_mint(db_session, user_id, request.query_params.get("device_id"))
         key_id = os.environ.get(ice_servers.CF_TURN_KEY_ID_ENV, "")
         api_token = os.environ.get(ice_servers.CF_TURN_KEY_API_TOKEN_ENV, "")
-        tag = await turn_tags.for_mint(db_session, user_id) if key_id and api_token else None
+        mint = turn_tags.Mint()
         if key_id and api_token:
             reservation = await turn_logins.reserve(
                 db_session, user_id, turn_sessions.client_binding(request),
-                request.query_params.get("device_id"), key_id,
+                request.query_params.get("device_id"), key_id, mint=mint,
             )
             if not reservation:
                 return _response(ice_servers.STUN_ONLY)
         try:
             # requests is synchronous; keep the event loop free.
             servers = await asyncio.to_thread(
-                ice_servers.ice_servers, key_id, api_token, custom_identifier=tag,
+                ice_servers.ice_servers, key_id, api_token, custom_identifier=mint.tag,
             )
         except ice_servers.IceServersUnavailable as exc:
             raise HTTPException(

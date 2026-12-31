@@ -109,6 +109,15 @@ async fn expiry_and_renewal(imported: bool) {
     } else {
         std::fs::remove_file(&listener.key_path).unwrap();
     }
+    check_expiry_and_recovery(listener, issuer, &ca, near_expiry).await;
+}
+
+async fn check_expiry_and_recovery(
+    mut listener: Listener,
+    mut issuer: Issuer,
+    ca: &TestCa,
+    near_expiry: time::OffsetDateTime,
+) {
     let pending = issuer.next(&listener, false).await;
     assert!(time::OffsetDateTime::now_utc() >= near_expiry.replace_nanosecond(0).unwrap());
     listener.wait_ready(false).await;
@@ -129,7 +138,7 @@ async fn expiry_and_renewal(imported: bool) {
     listener.assert_not_listening().await;
     let epoch = registration.acknowledge();
     listener.wait_ready(true).await;
-    listener.assert_serves(&ca, &recovered, &epoch).await;
+    listener.assert_serves(ca, &recovered, &epoch).await;
     listener.stop(&mut issuer).await;
 }
 

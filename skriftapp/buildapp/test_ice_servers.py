@@ -134,7 +134,7 @@ def test_turn_tag_only_changes_the_credentials_body():
     FakeResponse(201, {"iceServers": []}),
     requests.exceptions.ReadTimeout(),
 ])
-def test_tagging_failures_retry_the_original_request_once(failure):
+def test_tagging_failures_retry_the_original_request_once(failure, caplog):
     bodies = []
     tag = "cd" * 16
 
@@ -148,6 +148,8 @@ def test_tagging_failures_retry_the_original_request_once(failure):
 
     servers = ice_servers(KEY_ID, API_TOKEN, 600, send, custom_identifier=tag)
     assert servers == CLOUDFLARE_SERVERS
+    assert "retrying without attribution" in caplog.text
+    assert tag not in caplog.text and API_TOKEN not in caplog.text
     assert bodies == [{"ttl": 600, "customIdentifier": tag}, {"ttl": 600}]
 
 

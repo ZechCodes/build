@@ -570,7 +570,8 @@ const sourceFingerprintParts = {
   // #736: omit the extra project chip when the bar links the project. No RPC or producer changes.
   // #2172: attachment previews and saves keep the conversation they were drawn from; thread.attachment is unchanged.
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
-  "core/agentRail.js": ["5f5517d8", "8b89a96c", "3d9a8302", "e1c2da3f", "a0543561", "d9de93fa", "901616c4", "7e72263a"],
+  // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
+  "core/agentRail.js": ["54c5548e", "1ccecef5", "f0e15e2f", "635f8b15", "a0aeb83e", "6c86a0a4", "be671cdb", "d551ebee"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -650,8 +651,6 @@ const sourceFingerprintParts = {
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
-  // #463: adds a pure filter for activity digests by detail level; the settings call is unchanged.
-  "core/conversationDetail.js": ["36f12ee4", "f2196396", "a4a3795e", "3a91da0f", "d91199c5", "f379ea96", "a9a0a5f1", "a2a5630c"],
   "core/defaultHarness.js": ["f4834450", "eed968f6", "0d743dc6", "a9fbc03f", "b1bfd023", "b92cbc52", "0cc67283", "0c364584"],
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
@@ -1304,9 +1303,6 @@ const dynamicSites = {
   ],
   "core/conversationCompaction.js": [
     "ask ( entityId )"
-  ],
-  "core/conversationDetail.js": [
-    "producer \"build.conversation.detail.\""
   ],
   "core/deviceContexts.js": [
     "? transport ( ) ( ... asked )",

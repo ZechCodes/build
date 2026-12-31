@@ -207,36 +207,36 @@ describe("a handed-over task at each detail level", () => {
   const idsAt = (level) => itemsAtDetailLevel(both(), level).map((item) => item.data.id);
 
   it("keeps both at All", () => {
-    expect(idsAt("all")).toEqual(["message-9", "message-10"]);
+    expect(idsAt({ activity: true, otherAgents: true })).toEqual(["message-9", "message-10"]);
   });
 
   // Both are messages, whoever sent them; only the activity goes.
   it("keeps both at All messages", () => {
-    expect(idsAt("messages")).toEqual(["message-9", "message-10"]);
+    expect(idsAt({ activity: false, otherAgents: true })).toEqual(["message-9", "message-10"]);
   });
 
   // The one the reader assigned is the reader talking to this agent. Hiding it
   // at the level called "this agent's messages and yours" would hide the
   // instruction the agent is working from.
   it("keeps the one the user assigned at Agent only", () => {
-    expect(idsAt("agent")).toEqual(["message-9"]);
+    expect(idsAt({ activity: false, otherAgents: false })).toEqual(["message-9"]);
   });
 
   // The one another agent assigned is correspondence, and goes with the rest
   // of it.
   it("drops the one another agent assigned at Agent only", () => {
-    expect(idsAt("agent")).not.toContain("message-10");
+    expect(idsAt({ activity: false, otherAgents: false })).not.toContain("message-10");
   });
 
   it("still draws the card on what Agent only kept", () => {
-    const card = paint(itemsAtDetailLevel(both(), "agent"));
+    const card = paint(itemsAtDetailLevel(both(), { activity: false, otherAgents: false }));
     expect(card).not.toBeNull();
     expect(card.querySelector(".thread-task-link").textContent).toBe("#12");
     expect(document.querySelectorAll(".thread-task")).toHaveLength(1);
   });
 
   it("draws both cards at All messages, one of them as an arrival", () => {
-    paint(itemsAtDetailLevel(both(), "messages"));
+    paint(itemsAtDetailLevel(both(), { activity: false, otherAgents: true }));
     expect(document.querySelectorAll(".thread-task")).toHaveLength(2);
     expect(document.querySelectorAll(".thread-message.from-agent")).toHaveLength(1);
   });

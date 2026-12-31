@@ -272,8 +272,8 @@ describe("the row, in the timeline", () => {
 
   // A line nobody can see is a line nobody can press.
   it("survives every detail level", () => {
-    for (const level of ["all", "messages", "agent"]) {
-      expect(itemsAtDetailLevel([item()], level)).toHaveLength(1);
+    for (const activity of [false, true]) for (const otherAgents of [false, true]) {
+      expect(itemsAtDetailLevel([item()], { activity, otherAgents })).toHaveLength(1);
     }
   });
 
@@ -282,7 +282,7 @@ describe("the row, in the timeline", () => {
   // bridge happens to set on it.
   it("survives the narrowest level even when it names another conversation", () => {
     const relayed = { type: "message", data: { id: "m-2", sequence: 2, ...notice({ from_agent: { id: "agent-elsewhere" } }) } };
-    expect(itemsAtDetailLevel([relayed], "agent")).toHaveLength(1);
+    expect(itemsAtDetailLevel([relayed], { activity: false, otherAgents: false })).toHaveLength(1);
   });
 });
 

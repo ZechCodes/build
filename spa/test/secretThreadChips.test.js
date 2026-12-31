@@ -136,6 +136,13 @@ describe("frozen timeline secret references", () => {
     expect(render({ status: "available", expires_at: null, ttl_seconds: null })).toEqual(["TOKEN · Agent · No expiry"]);
   });
 
+  it("names a secret-only message in its compact line and retains the chip inside", () => {
+    const item = sent([ref], { role: "agent", sent_to: { id: "other", name: "Reviewer" } });
+    const detail = { activity: true, otherAgents: false };
+    expect(labels(threadHtml({ items: [item] }, { detail }))).toEqual(["TOKEN · Environment · 1 hour after sending"]);
+    expect(document.querySelector(".thread-compact-message summary").textContent).toContain("To Reviewer · TOKEN");
+  });
+
   it("draws the frozen labels and cached status in message order, with untrusted names as text", () => {
     const name = '<img src=x onerror="bad()">';
     const secrets = [{ ...ref, name, expires_at: localDate(7, 9, 2010).toISOString() }, { ...ref, secret_id: "sec_two" }];

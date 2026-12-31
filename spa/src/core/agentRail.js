@@ -198,11 +198,15 @@ import { createTaskCompletionTracker } from "./taskCompletionModel.js";
 import { mountTaskCompletionToast } from "./taskCompletionToast.js";
 import { surfaceMenuGroup, surfacesAfterGrace } from "./agentSurfacesModel.js";
 import {
-  detailLevelMenuGroup,
-  detailLevelOfOptionId,
+  compactAgentMessage,
+  defaultDetail,
+  detailFromRecord,
+  detailMenuGroup,
+  detailToRecord,
+  freshDetailOptions,
+  toggledDetail,
   digestsAtDetailLevel,
   itemsAtDetailLevel,
-  defaultDetailLevel,
   readThroughHiddenItems,
 } from "./conversationDetail.js";
 import { uiAddress, watchUiState } from "./localUiState.js";
@@ -1715,7 +1719,7 @@ function mountRailOnContext(host, context, swap) {
     return `${controller.identity.entityId || key}:${controller.identity.agentId || controller.identity.draftId || AGENT_NOT_YET_BORN}${controller.identity.threadId ? `:${controller.identity.threadId}` : ""}`;
   };
 
-  /** What a detail level is remembered against: the conversation's own id, or —
+  /** Where the detail switches are remembered: the conversation's own id, or —
    *  for an agent that has not been born yet, and so has no conversation to
    *  have an id — the key its draft is held under, which the real id replaces
    *  the moment the daemon answers with one. */
@@ -1729,7 +1733,7 @@ function mountRailOnContext(host, context, swap) {
    *  moves between conversations without being torn down, so one variable
    *  would carry the last conversation's choice into the next one.
    */
-  const chosenDetailLevels = new Map();
+  const chosenDetails = new Map();
   const detailRecords = new Map();
 
   const detailRecord = (id) => {
@@ -1742,9 +1746,9 @@ function mountRailOnContext(host, context, swap) {
       sub: id,
     });
     const record = watchUiState(address, (saved) => {
-      if (!saved || !["all", "messages", "agent"].includes(saved.level)) return;
-      chosenDetailLevels.set(id, saved.level);
-      paintedChat = null;
+      const detail = detailFromRecord(saved);
+      if (!detail) return;
+      chosenDetails.set(id, detail);
       paintChat();
       paintSurfaceMenu();
     });
@@ -1752,11 +1756,11 @@ function mountRailOnContext(host, context, swap) {
     return record;
   };
 
-  const detailLevel = () => {
+  const conversationDetail = () => {
     const id = conversationDetailId();
-    if (!chosenDetailLevels.has(id)) chosenDetailLevels.set(id, defaultDetailLevel(entity.kind));
+    if (!chosenDetails.has(id)) chosenDetails.set(id, defaultDetail(entity.kind));
     detailRecord(id);
-    return chosenDetailLevels.get(id);
+    return chosenDetails.get(id);
   };
 
   // ---- the agent that does not exist yet -------------------------------------
@@ -3228,13 +3232,26 @@ function mountRailOnContext(host, context, swap) {
     notify: notifyError,
   });
 
+  // A reply or deep link may point into a past activity group. Its message
+  // is already cached, so draw that group synchronously for goToMessage.
+  const revealMessage = (sequence) => {
+    drawDownTo(sequence);
+    const item = paintedThreadItems.find((held) => held.data?.sequence === Number(sequence));
+    if (!compactAgentMessage(item, conversationDetail())) return;
+    const body = host.querySelector("#rail-body");
+    const key = runKeyHolding(body, sequence);
+    if (!key || activityRunOpenKeysAt(body, key).length) return;
+    conversationRuns().toggle(key);
+    paintChat();
+  };
+
   /// To the message an alert was raised with (#538), whoever sent it.
   const messageArrival = createArrivalMark("thread-message-target");
   const goToAlertMessage = createMessageJump({
     jump: userMarkJump,
     load: loadHistoryUntil,
     land(sequence) {
-      const row = goToMessage(host.querySelector("#rail-body"), sequence, { reveal: drawDownTo });
+      const row = goToMessage(host.querySelector("#rail-body"), sequence, { reveal: revealMessage });
       if (row) messageArrival.show(row);
       return Boolean(row);
     },
@@ -3502,7 +3519,7 @@ function mountRailOnContext(host, context, swap) {
       selectedAgentId: selectedId,
       agentLabel,
       unreadFrom,
-      detailLevel: detailLevel(),
+      detail: conversationDetail(),
       agentLabels: `${agentLabelsSignature()}:${agentModelsSignature(conversationAgentModels())}:${isProjectPin(agentOf(selectedId))}:${projectBadgeSignature(standingProjectBadge())}`,
       secretMetadata: secretMetadataSignature(),
       slice: `${timelineSlice.signature()}:${threadCache.hasOlderItems()}:${historyStart().key}:${userMarksSignature(thread)}`,
@@ -3556,18 +3573,19 @@ function mountRailOnContext(host, context, swap) {
       loadPaintedPreview(runs);
       return;
     }
-    const digests = digestsAtDetailLevel(digestsOf(thread), detailLevel());
+    const detail = conversationDetail();
+    const digests = digestsAtDetailLevel(digestsOf(thread), detail);
     // The conversation an option reply is keyed under: the controller's, since
     // the record holds the window and not the name of the thread it is over.
     const controller = controllerInFocus();
     const conversationId = controller.identity.conversationId;
-    // The level reads the cached thread; it never changes what was cached.
     const held = threadItems(thread);
     for (const edit of displacedPostEdits(body, held)) controller.preserveLostPostEdit(edit.operationId, edit.body);
     const newest = newestRowSequence(held);
     const activityChanged = newest !== newestRowSequence(paintedThreadItems);
-    const shown = itemsAtDetailLevel(held, detailLevel());
+    const shown = itemsAtDetailLevel(held, detail);
     const built = timelineEntries(shown, agentLabel, conversationId, digests, {
+      detail,
       openRuns: runs.openKeys(),
       runItemsOf: fetchedRunItems,
       runStateOf: (key, digestStarts) => runs.stateOf(key, digestStarts),
@@ -3583,7 +3601,7 @@ function mountRailOnContext(host, context, swap) {
       agentLabels: conversationAgentLabels(),
       agentModels: conversationAgentModels(),
       secretMetadata,
-      // So a timeline the level emptied says so, rather than claiming the
+      // So a filtered timeline says so, rather than claiming the
       // conversation has nothing on the record.
       hiddenByLevel: held.length - shown.length,
       slice: timelineSlice.request(),
@@ -4245,13 +4263,13 @@ function mountRailOnContext(host, context, swap) {
    *  how much of the thread to draw, and when it compacts. What the agent
    *  opened comes first because it is what a menu on a conversation is opened
    *  FOR; the settings sit under it as settings do, each under its own name,
-   *  and the group of surfaces is absent when there are none. The levels are
+   *  and the group of surfaces is absent when there are none. The switches are
    *  always there, which is what makes the menu itself always there — it used
    *  to vanish with the last surface, and the toggle has to be reachable from
    *  a conversation that has none. */
   const surfaceMenuGroupsInFocus = () => [
     surfaceMenuGroup(surfacesWithTasks(surfacesSeen().surfaces)),
-    detailLevelMenuGroup(detailLevel()),
+    detailMenuGroup(conversationDetail()),
     compactionMenuGroupInFocus(),
     conversationMenuGroup(),
   ].filter(Boolean);
@@ -4291,7 +4309,7 @@ function mountRailOnContext(host, context, swap) {
     });
     if (!confirmed || !standing() || selectedId !== agent.id) return;
     const threadId = identity.threadId || await cachedConversationThreadId(bindConversationCache().address());
-    resettingConversation = { agent, identity, threadId, level: detailLevel(),
+    resettingConversation = { agent, identity, threadId, detail: conversationDetail(),
       maxContextTokens: agent.max_context_tokens ?? null, choice: {
         provider: agent.provider, model: controller.choice().requestedModel || "", effort: controller.choice().effort || "",
       } };
@@ -4319,7 +4337,7 @@ function mountRailOnContext(host, context, swap) {
       await applyConversationReset({ deviceId: context.deviceId, active: cacheScope?.active || standing }, answer);
       if (!standing()) return;
       chatRepository.observeThreadGeneration(reset.identity.conversationId, answer.thread_id, answer.thread_generation_revision);
-      await detailRecord(reset.identity.conversationId).write({ level: reset.level });
+      await detailRecord(reset.identity.conversationId).write(detailToRecord(reset.detail));
       cancelConversationReset();
       await refresh();
     } catch (error) {
@@ -4337,7 +4355,10 @@ function mountRailOnContext(host, context, swap) {
       <p>Choose the fresh conversation</p>
       <div class="rail-harness-picker" role="group" aria-label="Agent harness">${harnessChoicesHtml(creatable().providers, chosen)}</div>
       <label>Detail <select data-clear-detail aria-label="Fresh conversation detail">
-        ${["all", "messages", "agent"].map((level) => `<option value="${level}"${level === reset.level ? " selected" : ""}>${level === "all" ? "All" : level === "messages" ? "Messages" : "Agent replies"}</option>`).join("")}
+        ${freshDetailOptions.map(({ value, label, detail }) => {
+          const selected = detail.activity === reset.detail.activity && detail.otherAgents === reset.detail.otherAgents;
+          return `<option value="${value}"${selected ? " selected" : ""}>${label}</option>`;
+        }).join("")}
       </select></label>
       <label>Compact at <select data-clear-compact aria-label="Fresh conversation compact at">
         ${compactionMenuOptions({ ...reset.agent, max_context_tokens: reset.maxContextTokens }, bridgeCapabilities(context.deviceId).compaction).map((option) => `<option value="${esc(option.id)}"${option.selected ? " selected" : ""}${option.disabled ? " disabled" : ""}>${esc(option.label)}</option>`).join("")}
@@ -4347,7 +4368,9 @@ function mountRailOnContext(host, context, swap) {
         <button class="btn primary danger" data-clear-start>Clear and start fresh</button></div>
     </div>`;
     body.dataset.resetProvider = chosen;
-    body.querySelector("[data-clear-detail]").onchange = (event) => { reset.level = event.target.value; };
+    body.querySelector("[data-clear-detail]").onchange = (event) => {
+      reset.detail = freshDetailOptions[event.target.selectedIndex].detail;
+    };
     body.querySelector("[data-clear-compact]").onchange = (event) => {
       reset.maxContextTokens = compactionLimitOfOptionId(event.target.value).maxContextTokens;
     };
@@ -4508,13 +4531,13 @@ function mountRailOnContext(host, context, swap) {
   };
 
   /** One menu, four kinds of choice: a conversation verb acts on it, a detail
-   *  level is a way of reading what is already here, a compaction row is when
+   *  switch changes the timeline, a compaction row is when
    *  the conversation compacts, a surface kind opens what the agent made. */
   const chooseFromSurfaceMenu = (optionId) => {
-    const level = detailLevelOfOptionId(optionId);
+    const detail = toggledDetail(conversationDetail(), optionId);
     const compaction = compactionLimitOfOptionId(optionId);
     if (Object.hasOwn(conversationVerbs, optionId)) conversationVerbs[optionId]();
-    else if (level) chooseDetailLevel(level);
+    else if (detail) chooseDetail(detail);
     else if (compaction) return chooseCompaction(compaction.maxContextTokens);
     else openSurfaceOverlayForKind(optionId);
   };
@@ -4530,18 +4553,13 @@ function mountRailOnContext(host, context, swap) {
     return compactionChoice.choose({ entityId: entity.entityId, agent, maxContextTokens });
   };
 
-  /** Read this conversation at a different level: remembered for it alone, and
-   *  the timeline redrawn from the same cached items.
-   *
-   *  The menu's own tick is repainted after the press has finished shutting it
-   *  — remounting the menu mid-animation would swap the closing box for a fresh
-   *  one and lose the movement. */
-  const chooseDetailLevel = (level) => {
+  // Keep the menu responsive to a second press while the first write is in
+  // flight. The thread repaints from the newest committed preference.
+  const chooseDetail = (detail) => {
     const id = conversationDetailId();
-    if (chosenDetailLevels.get(id) === level) return;
-    chosenDetailLevels.set(id, level);
-    void detailRecord(id).write({ level });
-    motionSettled().then(paintSurfaceMenu);
+    chosenDetails.set(id, detail);
+    void detailRecord(id).write(detailToRecord(detail));
+    paintSurfaceMenu();
   };
 
   const openSurfaceOverlayForKind = (kind) => {
@@ -4596,15 +4614,15 @@ function mountRailOnContext(host, context, swap) {
     if (!controller || !threadReaderIsHere({ ...controller.identity, deviceId: context.deviceId })) return;
     const thread = threadFor();
     // The drawn rows are all `readThroughSequence` can ask, so the items this
-    // level left out are folded back in: a reader who has scrolled past where a
+    // view left out are folded back in: a reader who has scrolled past where a
     // hidden item would have been has read it, and without this the cursor
     // would stall under a conversation whose tail is activity.
     //
     // One reading serves both the marker and the report: they are the same
     // question. The marker still anchors on agent MESSAGES alone, and the walk
     // stops at the first drawn row the reader has not reached, so nothing a
-    // level hides can carry the line past something they have yet to read.
-    const read = readThroughHiddenItems(readThroughSequence(body), threadItems(thread), detailLevel());
+    // view hides can carry the line past something they have yet to read.
+    const read = readThroughHiddenItems(readThroughSequence(body), threadItems(thread), conversationDetail());
     unreadFrom = unreadLineFor(thread, read);
     if (!hasReadProgress(agent, read)) return;
     if (!controller.identity.entityId || !controller.identity.agentId) return;

@@ -12,7 +12,7 @@ import { markdownHtml } from "./markdown.js";
 import { trackDraftInput } from "./draftEdits.js";
 import { referenceIndexVersion } from "./referenceIndex.js";
 import { conversationRoute, hashFromRoute } from "./router.js";
-import { KEYED_LIST_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
+import { KEYED_LIST_ATTRIBUTE, RENDERED_FOLD_ATTRIBUTE, patchElement, patchInnerHtml } from "./domPatch.js";
 import { patchList, rekeyEntry } from "./patchList.js";
 import { followConversation, paintKeepingPlace, readerIsMoving, writeScrollTop } from "./paintKeepingPlace.js";
 import { createActivityPreviewMotion, paintActivityPreview } from "./activityPreviewMotion.js";
@@ -39,7 +39,7 @@ import { providerLabel } from "./modelPicker.js";
 import { viewingContextChipsHtml } from "./viewingContext.js";
 import { contextGateHtml } from "./chatContextGate.js";
 import { watchArrivals } from "./chatArrival.js";
-import { ICON_CHECK } from "./icons.js";
+import { ICON_CHAT, ICON_CHECK } from "./icons.js";
 import {
   deliveryIssueHeadHtml, hasDeliveryIssue, isUnconfirmedRecording, unconfirmedRecordingActionsHtml, undeliveredPostActionsHtml,
 } from "./undeliveredPost.js";
@@ -57,6 +57,7 @@ import { scrollWithin } from "./scrollWithin.js";
 import { buildNoticeLine } from "./buildNoticeLine.js";
 import { activityLineHtml } from "./activityLine.js";
 import { eventIcon, noticeIcon, taskIcon } from "./activityIcons.js";
+import { compactAgentMessage } from "./conversationDetail.js";
 import { cacheMessageSecrets, messageSecretsHtml, provisionalSecrets, secretSummary } from "./sentSecrets.js";
 import {
   chatAvatarHtml, chatDateDividerHtml, chatDayKey, chatMessageHeadHtml, chatSpeakerHtml, chatTimeHtml, chatUnreadDividerHtml,
@@ -537,6 +538,7 @@ export function createThreadState({ ownerId = "" } = {}) {
   const sendingChoices = new Set();
   const openSentMessages = new Set();
   const openArrivals = new Set();
+  const openCompactMessages = new Set();
   const lostPostEdits = new Map();
   let live = true;
 
@@ -555,6 +557,12 @@ export function createThreadState({ ownerId = "" } = {}) {
       if (!live) return;
       if (open) openArrivals.add(key);
       else openArrivals.delete(key);
+    },
+    compactMessageIsOpen: (key) => openCompactMessages.has(key),
+    openCompactMessage(key, open) {
+      if (!live) return;
+      if (open) openCompactMessages.add(key);
+      else openCompactMessages.delete(key);
     },
     lostPostEdit: (operationId) => lostPostEdits.get(operationId),
     rememberLostPostEdit(operationId, edit) {
@@ -585,6 +593,7 @@ export function createThreadState({ ownerId = "" } = {}) {
       sendingChoices.clear();
       openSentMessages.clear();
       openArrivals.clear();
+      openCompactMessages.clear();
       lostPostEdits.clear();
     },
   });
@@ -1022,11 +1031,11 @@ const arrivalPressHtml = (key, cardId, open) =>
 function arrivedMessageHtml(message, context, { written, actions, card }) {
   const key = messageKey(message);
   const cardId = `thread-arrival-${esc(key)}`;
-  const long = bodyRunsLong(written);
+  const long = !context.compact && bodyRunsLong(written);
   const open = !long || context.threadState.arrivalIsOpen(key);
   const sender = `${senderAvatarHtml(message.from_agent)}
     <div class="thread-from">${conversationLinksHtml(message.from_agent, context.place, "thread-from", context.agentModels)}${chatTimeHtml(message.created_at, context.now)}</div>`;
-  return `<article class="thread-message thread-comment from-agent chat-msg"${sequenceAttribute(message)}>
+  return `<article class="thread-message thread-comment from-agent chat-msg"${agentMessageSequenceAttribute(message, context)}>
     ${chatSpeakerHtml(sender, actions)}
     <div class="thread-comment-card${open ? "" : " thread-arrival-folded"}" id="${cardId}">${card}</div>
     ${long ? arrivalPressHtml(key, cardId, open) : ""}
@@ -1037,6 +1046,28 @@ function arrivedMessageHtml(message, context, { written, actions, card }) {
 /// arrival, anything else that folds. The id, which is stable across every
 /// repaint; the sequence for a conversation rendered without one.
 const messageKey = (message) => String(message.id || message.sequence || "");
+
+const COMPACT_MESSAGE_SELECTOR = "details.thread-compact-message";
+
+const agentMessageSequenceAttribute = (message, { compact }) => compact ? "" : sequenceAttribute(message);
+
+function compactMessagePreview(message, { agentLabels, agentModels, place }) {
+  const other = message.sent_to || message.from_agent;
+  const direction = message.sent_to ? "To" : "From";
+  const name = agentName(other) || agentLabels[other.id] || topicLabel(other, agentModels[other.id]);
+  const preview = message.body || message.attachments?.length
+    ? replyExcerpt(firstLine(message.body), message.attachments, place, undefined, message.secrets)
+    : secretSummary(message.secrets);
+  return `${direction} ${name}${preview ? ` · ${preview}` : ""}`;
+}
+
+function compactMessageHtml(message, agentLabel, context, { icon, meat, createdAt }) {
+  const key = messageKey(message);
+  return `<details class="thread-compact-message thread-quiet-row" ${RENDERED_FOLD_ATTRIBUTE} data-compact-message="${esc(key)}"${sequenceAttribute(message)}${context.threadState.compactMessageIsOpen(key) ? " open" : ""}>
+    ${activityLineHtml({ tag: "summary", icon, textHtml: esc(meat), createdAt, now: context.now })}
+    ${messageHtml(message, agentLabel, context)}
+  </details>`;
+}
 
 /// The second line of a sent message, which is the press that opens it: the
 /// first line of what was sent, or — once it is open — the way to shut it
@@ -1054,21 +1085,22 @@ const sentPressHtml = (key, bodyId, open, preview) =>
 /// Open, the second line is the press that shuts it again rather than the first
 /// line a second time: the body underneath already starts with those words.
 function sentMessageHtml(message, context) {
-  const { place, threadState, agentModels } = context;
+  const { place, threadState, agentModels, compact } = context;
   const key = messageKey(message);
   const bodyId = `thread-sent-${esc(key)}`;
-  const open = threadState.sentIsOpen(key);
+  const open = compact || threadState.sentIsOpen(key);
   const body = String(message.body || "");
   const destination = `<div class="thread-sent-head">
     <span class="thread-sent-label">Sent a message to ${conversationLinksHtml(message.sent_to, place, "thread-sent", agentModels)}</span>
     ${timeHtml(message.created_at)}
   </div>`;
   // markdownHtml escapes all input before adding its fixed safe tag set.
-  return `<article class="thread-message thread-sent chat-msg"${sequenceAttribute(message)}>
+  return `<article class="thread-message thread-sent chat-msg"${agentMessageSequenceAttribute(message, context)}>
     ${chatSpeakerHtml(destination, messageActionsHtml(message, context, body))}
-    ${sentPressHtml(key, bodyId, open, firstLine(body).trim() || secretSummary(message.secrets))}
+    ${compact ? "" : sentPressHtml(key, bodyId, open, firstLine(body).trim() || secretSummary(message.secrets))}
     <div class="thread-body markdown" id="${bodyId}"${open ? "" : " hidden"}>${/* nosemgrep: javascript.express.security.injection.raw-html-format.raw-html-format */ markdownHtml(body, { place, taskLabelScope: `message:${messageKey(message)}` })}
       ${attachmentsHtml(message.attachments, threadState)}${messageSecretsHtml(message, context.secretMetadata)}
+      ${compact ? linksHtml(message.links) : ""}
     </div>
   </article>`;
 }
@@ -1450,9 +1482,10 @@ function scrollToUserMessage(thread, row, behavior, room = 0) {
  *  its row, or null when it has none. */
 export function goToMessage(within, sequence, { reveal } = {}) {
   const thread = within?.querySelector(".review-thread");
-  const drawn = () => thread?.querySelector(`.thread-items article.thread-message[data-sequence="${Number(sequence)}"]`) ?? null;
+  const selector = `:is(article.thread-message, ${COMPACT_MESSAGE_SELECTOR}):not([data-exiting])[data-sequence="${Number(sequence)}"]`;
+  const drawn = () => thread?.querySelector(`.thread-items ${selector}`);
   if (thread && !drawn()) reveal?.(sequence);
-  const row = drawn();
+  const row = compactMessageBody(drawn());
   if (!row) return null;
   openAround(row, thread);
   scrollToUserMessage(thread, row, "auto", MESSAGE_ROOM);
@@ -1462,10 +1495,16 @@ export function goToMessage(within, sequence, { reveal } = {}) {
 /// Room above a message gone to, for the outline that marks it.
 const MESSAGE_ROOM = 12;
 
+const compactMessageBody = (row) => row?.matches(COMPACT_MESSAGE_SELECTOR) ? row.querySelector("article.thread-message") : row;
+
 function openAround(row, within) {
+  const compact = row.closest(COMPACT_MESSAGE_SELECTOR);
+  if (compact) showCompactMessage(compact, true);
   for (let node = row; node && node !== within; node = node.parentElement) {
     if (node.tagName === "DETAILS") node.open = true;
   }
+  const list = compact?.closest(".thread-activity-group-list");
+  if (list && list.scrollHeight > list.clientHeight) scrollWithin(list, row, { behavior: "auto" });
 }
 
 /// A tick's row, drawn down to first when it is above the slice and the caller
@@ -1800,6 +1839,17 @@ function runSpan(run, digests) {
 const previewDigestsOf = (run, digests, sourceItems, limit) =>
   digestsUnder(run.slice(-limit), digests).filter((digest) => !heldRunComplete(digest, sourceItems));
 
+// Compact messages can join several bridge runs. The expanded group can
+// show those runs together, while automatic previews only read the live tail.
+function automaticPreviewDigestsOf(run, digests, sourceItems, previewDigests) {
+  const lastCompact = run.findLastIndex((row) => row.activity.compact);
+  if (lastCompact < 0) return previewDigests;
+  const tail = run.slice(lastCompact + 1);
+  const limit = activityRunSummary(digests, tail).count <= FULL_ACTIVITY_PREVIEW_ROWS
+    ? FULL_ACTIVITY_PREVIEW_ROWS : ACTIVITY_PREVIEW_ROWS;
+  return previewDigestsOf(tail, digests, sourceItems, limit);
+}
+
 // A previewed parent already carries the actions in its own detail fold.
 const actionRowCount = (rows) => rows.reduce((count, row) => count + (row.activity?.rows.length ?? 0), 0);
 
@@ -1812,12 +1862,13 @@ function runEntry(run, digests, view, trailing) {
   const showAll = trailing && readSummary().count <= FULL_ACTIVITY_PREVIEW_ROWS;
   const limit = showAll ? FULL_ACTIVITY_PREVIEW_ROWS : ACTIVITY_PREVIEW_ROWS;
   const previewDigests = trailing || open ? previewDigestsOf(run, digests, view.sourceItems, limit) : [];
+  const automaticDigests = trailing && !open ? automaticPreviewDigestsOf(run, digests, view.sourceItems, previewDigests) : [];
   const agentSequences = run.flatMap((row) => row.agentSequences ?? (isAgentMessage(row.item) ? [Number(row.key)] : []));
   let rows;
   const collapsedRows = () => trailing ? runPreviewRows(run, previewDigests, view, limit, readSummary().count) : [];
   const runRows = () => rows ??= open ? openRunRows(run, span, previewDigests, view) : collapsedRows();
   const createdAt = run[0].item?.data?.created_at;
-  const entry = withLazyHtml({ key: span.key, createdAt, agentSequences, open, previewDigests: open ? [] : previewDigests }, () => {
+  const entry = withLazyHtml({ key: span.key, createdAt, agentSequences, open, previewDigests: automaticDigests }, () => {
     const summary = readSummary();
     const preview = open ? collapsedRows() : runRows();
     const hiddenCount = summary.count - actionRowCount(preview);
@@ -1854,8 +1905,7 @@ function runLoadStateHtml(key, state) {
   return `<div class="thread-activity-state" role="alert">Could not load this activity. <button class="btn" data-activity-retry="${esc(key)}">Retry</button></div>`;
 }
 
-/// Fold everything between two messages into one entry, and leave the messages
-/// exactly where they were.
+/// Fold each stretch of quiet rows into one entry, between full messages.
 function foldActivityRuns(rows, digests, view) {
   const entries = [];
   let run = [];
@@ -1986,10 +2036,11 @@ function threadFolding(items, agentLabel, { place, now }) {
 export function revealThreadSequence(scroller, sequence) {
   const wanted = Number(sequence ?? NaN);
   if (!scroller || !Number.isFinite(wanted)) return false;
-  const row = scroller.querySelector(`[data-sequence="${wanted}"], [data-thread-task-aliases~="${wanted}"]`);
+  const target = scroller.querySelector(`:is([data-sequence="${wanted}"], [data-thread-task-aliases~="${wanted}"]):not([data-exiting])`);
+  const row = compactMessageBody(target);
   if (!row) return false;
   openAround(row, scroller);
-  scrollWithin(scroller, row, { block: "center" });
+  scrollWithin(scroller, row, { block: target === row ? "center" : "start" });
   return true;
 }
 
@@ -2077,13 +2128,19 @@ function statusLineText(message, notice, reading) {
   return message.task_action ? taskActionLineText(message.task_action, reading) : buildNoticeLine(message, reading).text;
 }
 
-function statusLineActivity(message, { place, agentLabels, notice }) {
+function statusLineActivity(message, context) {
+  const { place, agentLabels, notice, compact } = context;
   const reading = { agentLabels, projectName: place?.projectName || "" };
   const { sequence } = message;
+  let meat;
   return {
     sequence,
+    compact,
     statusLine: true,
-    meat: statusLineText(message, notice, reading),
+    get meat() {
+      return meat ??= compact ? compactMessagePreview(message, context) : statusLineText(message, notice, reading);
+    },
+    icon: compact ? ICON_CHAT : undefined,
     createdAt: message.created_at,
     rows: [{ sequence }],
     toolCalls: [],
@@ -2102,13 +2159,15 @@ function messageRow(item, index, agentLabel, { threadId, spoken, continues, view
   const live = spoken && !threadState.isSending(offer);
   const event = view.taskEvents.events.get(item);
   const { notice, aliases, agentSequences } = event || {};
+  const compact = compactAgentMessage(item, view.detail);
   const context = {
     ...view.replies,
-    live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases,
+    live, offer, threadState, place, agentLabels, agentModels, secretMetadata, canDismissFailed, speakers, now, continues, notice, aliases, compact,
   };
-  const row = withLazyHtml({ key: rowKey(message, index), item, agentSequences }, () => messageHtml(message, agentLabel, context));
-  if (isStatusLine(message, notice)) row.activity = statusLineActivity(message, context);
-  return [row];
+  const activity = compact || isStatusLine(message, notice) ? statusLineActivity(message, context) : undefined;
+  return [withLazyHtml({ key: rowKey(message, index), item, agentSequences, activity }, () => compact
+    ? compactMessageHtml(message, agentLabel, context, activity)
+    : messageHtml(message, agentLabel, context))];
 }
 
 /// Every top-level row a set of items draws, in order.
@@ -2171,11 +2230,12 @@ const sliceAnchor = (data, index) => {
 
 /// Where each entry of a timeline starts, and the span of the conversation it
 /// stands for, read off the items without drawing any of them — the same
-/// entries `foldActivityRuns` makes of the rows: a message is one, and
-/// everything between two messages is one however long. Also how many rows the
+/// entries `foldActivityRuns` makes of the rows: a full message is one, and
+/// each stretch of quiet rows is one. Also how many rows the
 /// whole of it draws, which is what the title counts.
-const itemIsFoldable = (item, { taskEvents, answerNotices }) =>
-  item.type !== "message" || (!answerNotices.has(item) && isStatusLine(item.data || {}, taskEvents.events.get(item)?.notice));
+const itemIsFoldable = (item, { detail, taskEvents, answerNotices }) =>
+  item.type !== "message" || (!answerNotices.has(item)
+    && (compactAgentMessage(item, detail) || isStatusLine(item.data || {}, taskEvents.events.get(item)?.notice)));
 
 function entrySpansOf(topLevelItems, view) {
   const spans = [];
@@ -2265,14 +2325,14 @@ export function timelineEntries(
     threadState = createThreadState(),
     unreadFrom,
     place = NOWHERE_IN_PARTICULAR,
-    // What this project's agents are called. Only one row reads them — a
-    // tracking notice's "X did Y" — and X has to be a name the reader knows.
+    // Names from the project's roster for task notices and correspondence.
     agentLabels = {},
     agentModels = {},
     secretMetadata,
     workspaces,
     canDismissFailed,
     canReply,
+    detail,
     hiddenByLevel = 0,
     // How much of the conversation to draw (core/timelineSlice.js): none draws
     // all of it, which is what every surface but the agent panel asks for.
@@ -2305,6 +2365,7 @@ export function timelineEntries(
     secretMetadata,
     workspaces,
     canDismissFailed,
+    detail,
     threadId,
     threadState,
     place,
@@ -2328,6 +2389,7 @@ export function timelineEntries(
     ],
     userTicks: userMessageTicksOf(timeline.topLevelItems, userMarksAbove),
     previewDigests: trailingPreviewDigests(entries),
+    threadState,
     sliced: { hidden: sliced.hidden, floor: sliced.floor, topThrough: sliced.topThrough, anchors: sliced.anchors, tail: sliced.tail },
     entryKeyOf: entryKeyOfTimeline(timeline, spans, duplicateOf),
     itemCount: rows,
@@ -2516,7 +2578,7 @@ export const digestsOf = (thread) => (thread && thread.activityDigests) || [];
 /// than two bodies under one, so the reconciler swaps the row instead of
 /// leaving the first answer standing.
 const EMPTY_TIMELINE_ENTRY = { key: "empty", html: '<div class="thread-empty">No conversation yet.</div>' };
-const NOTHING_AT_LEVEL_ENTRY = { key: "empty-level", html: '<div class="thread-empty">Nothing at this level.</div>' };
+const NOTHING_AT_LEVEL_ENTRY = { key: "empty-level", html: '<div class="thread-empty">No messages match these settings.</div>' };
 
 const timelineRows = ({ entries, itemCount, hiddenByLevel }) =>
   itemCount ? entries : [...entries, hiddenByLevel ? NOTHING_AT_LEVEL_ENTRY : EMPTY_TIMELINE_ENTRY];
@@ -2578,7 +2640,7 @@ export function chatPaintFingerprint({
   sending,
   choiceState,
   unreadFrom,
-  detailLevel,
+  detail,
   agentLabels,
   secretMetadata,
   slice,
@@ -2594,7 +2656,7 @@ export function chatPaintFingerprint({
     sending || "",
     choiceState || "",
     unreadFrom ?? "",
-    detailLevel || "",
+    detailSignature(detail),
     // A tracking notice names an agent, and that name comes off the feed: a
     // rename has to repaint a line that is already on screen.
     agentLabels || "",
@@ -2608,6 +2670,8 @@ export function chatPaintFingerprint({
     slice || "",
   ].join("|");
 }
+
+const detailSignature = (detail) => detail ? `${detail.activity}:${detail.otherAgents}` : "";
 
 const lastCallSignature = (call) => (call ? `${call.sequence}:${call.outcome || ""}` : "");
 
@@ -2663,7 +2727,9 @@ export function paintThreadEntries(container, built, options = {}) {
   const section = container.querySelector(".review-thread");
   patchInnerHtml(section.querySelector(".thread-title"), threadTitleHtml(built.itemCount, options.status));
   showEmptyThread(section, !built.itemCount);
-  paintTimelineRows(section.querySelector(".thread-items"), timelineRows(built), options.activityMotion);
+  const timeline = section.querySelector(".thread-items");
+  paintTimelineRows(timeline, timelineRows(built), options.activityMotion);
+  wireCompactMessages(timeline, built.threadState);
   const source = section.querySelector(".thread-user-nav-source");
   const ticks = built.userTicks.map(userMessageTickHtml).join("");
   if (paintedTicks.get(source) !== ticks) {
@@ -3049,9 +3115,26 @@ export function wireThreadArrivals(root, threadState = createThreadState()) {
   });
 }
 
+const compactMessageStates = new WeakMap();
+
+function showCompactMessage(row, open) {
+  row.open = open;
+  compactMessageStates.get(row)?.openCompactMessage(row.dataset.compactMessage, open);
+}
+
+function wireCompactMessages(timeline, threadState) {
+  for (const row of timeline.querySelectorAll(COMPACT_MESSAGE_SELECTOR)) {
+    compactMessageStates.set(row, threadState);
+    row.firstElementChild.onclick = (event) => {
+      event.preventDefault();
+      showCompactMessage(row, !row.open);
+    };
+  }
+}
+
 /// Fill and open the attachment tiles under `root` (core/threadAttachments.js).
 export function wireThreadAttachments(root, load, threadState = createThreadState(), options = {}) {
-  wireAttachmentTiles(root, load, threadState, options);
+  wireAttachmentTiles(root, load, threadState, { ...options, deferredDetails: COMPACT_MESSAGE_SELECTOR });
 }
 
 /// Whether a press is the browser's rather than the app's. A middle click, or

@@ -149,9 +149,9 @@ const flush = async () => {
 const host = () => document.querySelector("#agent-rail");
 const panel = () => host().querySelector("#rail-panel");
 const menuCaret = () => panel().querySelector(".rail-surface-menu .caret");
-const menuItems = () => [...panel().querySelectorAll(".rail-surface-menu .mi")];
 const menuItem = (action) => panel().querySelector(`.rail-surface-menu .mi[data-action="${action}"]`);
-const markedLevel = () => menuItems().find((item) => item.getAttribute("aria-checked") === "true")?.dataset.action;
+const checked = (name) => menuItem(`detail:${name}`).getAttribute("aria-checked") === "true";
+const switches = () => [checked("activity"), checked("otherAgents")];
 
 const timeline = () => panel().querySelector(".thread-items");
 const rowKinds = () => ({
@@ -198,20 +198,17 @@ const mountRelayRail = async () => {
   await mountProjectRail();
 };
 
-/** What a narrower level has taken off the timeline once it is redrawn. The
- *  menu's tick and the timeline are painted by separate steps of one choice
- *  (the tick after the menu has shut, the timeline from the saved level's
- *  readback), so a choice is made when both say so. Widening to All takes
- *  nothing off; a case widening waits for what it expects back. */
-const TAKEN_OFF = {
-  messages: (kinds) => kinds.activity === 0,
-  agent: (kinds) => kinds.activity === 0 && kinds.arrived === 0 && kinds.sent === 0,
-  all: () => true,
-};
-const choose = async (level) => {
-  menuCaret().click();
-  menuItem(`detail:${level}`).click();
-  await painted(() => markedLevel() === `detail:${level}` && TAKEN_OFF[level](rowKinds()));
+const all = [true, true];
+const messages = [false, true];
+const dialogue = [false, false];
+const compact = [true, false];
+const choose = async ([activity, otherAgents]) => {
+  if (menuCaret().getAttribute("aria-expanded") !== "true") menuCaret().click();
+  if (checked("activity") !== activity) menuItem("detail:activity").click();
+  if (checked("otherAgents") !== otherAgents) menuItem("detail:otherAgents").click();
+  await flush();
+  expect(switches()).toEqual([activity, otherAgents]);
+  expect(menuCaret().getAttribute("aria-expanded")).toBe("true");
 };
 const detailAddress = (entityId, conversationId) => uiAddress({
   deviceId: DEVICE_ID, entityId, view: "thread", kind: "filter", sub: conversationId,
@@ -249,32 +246,39 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("the detail levels on the conversation's menu", () => {
-  it("offers three, as a radio set under the setting's name", async () => {
+describe("the detail switches on the conversation menu", () => {
+  it("offers a switch for activity and one for correspondence", async () => {
     await mountWorkspaceRail();
-
     const group = panel().querySelector('.rail-surface-menu [role="group"][aria-label="Detail"]');
     const rows = [...group.querySelectorAll(".mi")];
-    expect(rows.map((item) => item.dataset.action)).toEqual([
-      "detail:all",
-      "detail:messages",
-      "detail:agent",
-    ]);
-    expect(rows.map((item) => item.querySelector(".mt").textContent)).toEqual([
-      "All",
-      "All messages",
-      "Agent only",
-    ]);
-    expect(rows.every((item) => item.getAttribute("role") === "menuitemradio")).toBe(true);
+    expect(rows.map(item => item.dataset.action)).toEqual(["detail:activity", "detail:otherAgents"]);
+    expect(rows.map(item => item.querySelector(".mt").textContent)).toEqual(["Activity", "Messages with other agents"]);
+    expect(rows.every(item => item.getAttribute("role") === "switch")).toBe(true);
   });
 
-  it("marks the level the conversation is being read at", async () => {
+  it("keeps the menu open through two quick changes and the cached repaint", async () => {
     await mountWorkspaceRail();
-    expect(markedLevel()).toBe("detail:all");
+    expect(switches()).toEqual(all);
+    await choose(dialogue);
+    expect(rowKinds()).toEqual({ user: 1, agent: 1, arrived: 0, sent: 0, activity: 0 });
+  });
 
-    await choose("messages");
-
-    expect(markedLevel()).toBe("detail:messages");
+  it("opens the containing activity and message when jumping from a reply", async () => {
+    conversation = [...CONVERSATION, { type: "message", data: {
+      id: "m6", sequence: 6, role: "agent", body: "Done",
+      reply_to: { sequence: 3, message_id: "m3", author: "Deploy", excerpt: "take the retry path next" },
+    } }];
+    await mountWorkspaceRail();
+    await choose(compact);
+    const body = panel().querySelector("#rail-body");
+    body.scrollTo = vi.fn();
+    body.querySelector(".thread-activity-run-list").scrollTo = vi.fn();
+    expect(timeline().querySelector(".thread-activity-group-toggle").getAttribute("aria-expanded")).toBe("false");
+    timeline().querySelector('[data-quote-jump="3"]').click();
+    await vi.waitFor(() => {
+      const target = timeline().querySelector('details[data-sequence="3"] .thread-message-target');
+      expect(target?.closest("details")?.open).toBe(true);
+    });
   });
 });
 
@@ -288,7 +292,7 @@ describe("what each level draws", () => {
   it("drops the activity and keeps every message at All messages", async () => {
     await mountWorkspaceRail();
 
-    await choose("messages");
+    await choose(messages);
 
     expect(rowKinds()).toEqual({ user: 1, agent: 1, arrived: 1, sent: 1, activity: 0 });
     expect(timeline().textContent).not.toContain("read src/retry.rs");
@@ -298,7 +302,7 @@ describe("what each level draws", () => {
   it("keeps only this agent's words and the reader's at Agent only", async () => {
     await mountWorkspaceRail();
 
-    await choose("agent");
+    await choose(dialogue);
 
     expect(rowKinds()).toEqual({ user: 1, agent: 1, arrived: 0, sent: 0, activity: 0 });
     expect(timeline().textContent).toContain("look at the retry path");
@@ -308,9 +312,9 @@ describe("what each level draws", () => {
 
   it("brings everything back on the way up again", async () => {
     await mountWorkspaceRail();
-    await choose("agent");
+    await choose(dialogue);
 
-    await choose("all");
+    await choose(all);
     await painted(() => rowKinds().activity === 1 && rowKinds().arrived === 1);
 
     expect(rowKinds()).toEqual({ user: 1, agent: 1, arrived: 1, sent: 1, activity: 1 });
@@ -319,7 +323,7 @@ describe("what each level draws", () => {
   it("draws a shown arrival folded to five lines, under the conversation it came from", async () => {
     await mountWorkspaceRail();
 
-    await choose("messages");
+    await choose(messages);
 
     const arrival = timeline().querySelector(".thread-message.from-agent");
     expect(arrival.querySelector(".thread-from").textContent.replace(/\s+/g, " ").trim()).toBe("build › Deploy");
@@ -346,7 +350,7 @@ describe("what each level draws", () => {
     await mountWorkspaceRail();
     timeline().querySelector(".thread-arrival-press").click();
 
-    await choose("messages");
+    await choose(messages);
 
     const card = timeline().querySelector(".thread-message.from-agent .thread-comment-card");
     expect(card.classList.contains("thread-arrival-folded")).toBe(false);
@@ -357,17 +361,17 @@ describe("a timeline the level emptied", () => {
   it("says so, rather than claiming nothing was ever said", async () => {
     await mountRelayRail();
 
-    expect(timeline().textContent).toContain("Nothing at this level");
+    expect(timeline().textContent).toContain("No messages match these settings");
     expect(timeline().textContent).not.toContain("No conversation yet");
   });
 
   it("gives the conversation back when the level is widened", async () => {
     await mountRelayRail();
 
-    await choose("all");
-    await painted(() => !timeline().textContent.includes("Nothing at this level"));
+    await choose(all);
+    await painted(() => !timeline().textContent.includes("No messages match these settings"));
 
-    expect(timeline().textContent).not.toContain("Nothing at this level");
+    expect(timeline().textContent).not.toContain("No messages match these settings");
     expect(rowKinds()).toEqual({ user: 0, agent: 0, arrived: 1, sent: 0, activity: 1 });
   });
 
@@ -384,24 +388,22 @@ describe("the level a conversation opens at", () => {
   it("is everything on a workspace's conversation", async () => {
     await mountWorkspaceRail();
 
-    expect(markedLevel()).toBe("detail:all");
+    expect(switches()).toEqual(all);
     expect(rowKinds().activity).toBe(1);
   });
 
   it("is the dialogue alone on a project agent's conversation", async () => {
     await mountProjectRail();
 
-    expect(markedLevel()).toBe("detail:agent");
+    expect(switches()).toEqual(dialogue);
     expect(rowKinds()).toEqual({ user: 1, agent: 1, arrived: 0, sent: 0, activity: 0 });
   });
 
-  it("gives way to what the reader last chose for that conversation", async () => {
-    await writeUiRecord(detailAddress(PROJECT_OWNER, "conversation-pa-1"), { level: "all" });
-
+  it.each([["all", all], ["messages", messages], ["agent", dialogue]])("reads legacy %s", async (level, expected) => {
+    await writeUiRecord(detailAddress(PROJECT_OWNER, "conversation-pa-1"), { level });
     await mountProjectRail();
-
-    expect(markedLevel()).toBe("detail:all");
-    expect(rowKinds().activity).toBe(1);
+    await vi.waitFor(() => expect(switches()).toEqual(expected));
+    expect(rowKinds().activity).toBe(Number(expected[0]));
   });
 });
 
@@ -409,22 +411,22 @@ describe("remembering the choice", () => {
   it("writes it under the conversation's own id", async () => {
     await mountWorkspaceRail();
 
-    await choose("agent");
+    await choose(dialogue);
 
     expect((await readUiRecord(detailAddress("run-workspace", "conversation-wa-1"))).value.level).toBe("agent");
   });
 
-  it("holds through a remount", async () => {
+  it("holds the new compact choice through a remount", async () => {
     await mountWorkspaceRail();
-    await choose("messages");
+    await choose(compact);
     rail.dispose();
     resetAgentRailMemory();
     document.body.innerHTML = '<div id="agent-rail"></div>';
 
     await mountWorkspaceRail();
 
-    await vi.waitFor(() => expect(markedLevel()).toBe("detail:messages"));
-    expect(rowKinds().activity).toBe(0);
+    await vi.waitFor(() => expect(switches()).toEqual(compact));
+    expect(timeline().querySelector(".thread-activity-group-toggle")).not.toBeNull();
   });
 });
 
@@ -537,7 +539,7 @@ describe("a notice Build wrote, at every level", () => {
   it("survives All messages, where the activity goes", async () => {
     await mountWithNotice();
 
-    await choose("messages");
+    await choose(messages);
 
     expect(notice()).not.toBeNull();
     expect(rowKinds().activity).toBe(0);
@@ -546,7 +548,7 @@ describe("a notice Build wrote, at every level", () => {
   it("survives Agent only, where the correspondence goes", async () => {
     await mountWithNotice();
 
-    await choose("agent");
+    await choose(dialogue);
 
     expect(notice()).not.toBeNull();
     expect(notice().querySelector(".thread-task-notice")).not.toBeNull();
@@ -557,7 +559,7 @@ describe("a notice Build wrote, at every level", () => {
   it("is never drawn as an arrival, at any level", async () => {
     await mountWithNotice();
 
-    for (const level of ["all", "messages", "agent"]) {
+    for (const level of [all, messages, dialogue, compact]) {
       await choose(level);
       expect(notice().classList.contains("from-agent")).toBe(false);
       expect(notice().querySelector(".thread-arrival-press")).toBeNull();

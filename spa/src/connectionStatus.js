@@ -24,6 +24,8 @@ import { subscribeConnectionSync } from "./core/cacheSync.js";
 import { mountBuildChannel } from "./core/buildChannel.js";
 import { connectionRowHtml } from "./core/connectionMenuRows.js";
 import { nothingAnswersMark } from "./core/text.js";
+import { keepAccountUsageFresh, watchAccountUsage } from "./core/accountUsage.js";
+import { usageMenuHtml } from "./core/usageReadings.js";
 import { appSettingsRoute } from "./core/appSettingsRoute.js";
 import { deviceOverviewRoute } from "./core/deviceDashboardRoute.js";
 import { onDeviceMethodSupportChanged, readDeviceMethodSupport } from "./core/deviceMethodSupport.js";
@@ -86,10 +88,18 @@ function partsOf(host) {
       ><span class="connection-radiate" aria-hidden="true"></span><span class="connection-centre" aria-hidden="true"></span></button>
       <div class="connection-menu" id="connection-device-menu" role="group" aria-label="Devices and settings" hidden>
         <div data-connection-rows></div>
+        <div data-account-usage></div>
         <button type="button" class="connection-app-settings" data-app-settings>App settings <span aria-hidden="true">›</span></button>
       </div>`;
     button = host.querySelector(".connection-status");
     paintRows = retainMarkup(host.querySelector("[data-connection-rows]"));
+    const usage = retainMarkup(host.querySelector("[data-account-usage]"));
+    stopWatching.push(watchAccountUsage(record => {
+      const focused = document.activeElement;
+      if (!usage(usageMenuHtml(record))) return;
+      positionOpenMenu();
+      if (focused && !focused.isConnected) button.focus({ preventScroll: true });
+    }));
     mountBuildChannel(button);
     wirePress(host, button);
   }
@@ -124,9 +134,11 @@ function keepReadings(open) {
     stopReadings = null;
     return;
   }
+  const stopUsage = keepAccountUsageFresh();
   const stopAsking = keepDeviceMetricsFresh(() => App.devices.map((device) => device.id));
   const ages = setInterval(paint, TICK_MS);
   stopReadings = () => {
+    stopUsage();
     stopAsking();
     clearInterval(ages);
   };
@@ -221,7 +233,7 @@ const MENU_ITEMS = "[data-device-overview], [data-settings-device], [data-app-se
 
 function routeOfItem({ dataset }) {
   if (dataset.deviceOverview) return deviceOverviewRoute(dataset.deviceOverview);
-  return dataset.settingsDevice ? { name: "device", id: dataset.settingsDevice } : appSettingsRoute();
+  return dataset.settingsDevice ? { name: "device", id: dataset.settingsDevice } : appSettingsRoute(dataset.appSettings);
 }
 
 /** A press that asks for the link itself, in a tab or window of its own. */

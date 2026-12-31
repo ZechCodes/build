@@ -107,3 +107,16 @@ export async function unsubscribePush(endpoint) {
   });
   if (!response.ok) throw new Error("could not remove the push subscription");
 }
+
+/** Account usage is optional on older issuers. A refusal also retires any
+ * snapshot, whereas a network failure can leave a dated estimate in place. */
+export async function fetchAccountUsage() {
+  const response = await fetch("/api/usage");
+  if ([401, 403, 404].includes(response.status)) return null;
+  if (!response.ok) throw new Error("could not read account usage");
+  const usage = await response.json();
+  if (!usage?.plan || !usage.turn || !usage.tunnels || !Array.isArray(usage.history)) {
+    throw new Error("invalid account usage");
+  }
+  return usage;
+}

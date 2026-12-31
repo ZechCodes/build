@@ -8,7 +8,7 @@ const modules = {
 };
 const session = await useLayoutSession([], [Object.values(modules)]);
 
-async function seedChat(header) {
+async function seedChat({ header, secrets }) {
   document.documentElement.dataset.theme = "dark";
   const { app: { App }, cache: { writeCached }, feed: { startFeed }, rail: { mountAgentRail } } = window.__layoutModules;
   const deviceId = "layout-device", entityId = "layout-project", agentId = "layout-agent";
@@ -19,7 +19,7 @@ async function seedChat(header) {
   });
   const long = "The jump bars should stay accessible while long paragraphs wrap to fit the chat panel.";
   const items = [
-    post(1, "user", "Move the message jump bars to the right edge."),
+    post(1, "user", "Move the message jump bars to the right edge.", { secrets }),
     post(2, "user", "Please include attachments and follow-up messages in the layout check.", {
       attachments: [{ path: "layout-notes.txt", name: "layout-notes.txt", size: 384, mime: "text/plain" }],
     }),
@@ -104,7 +104,7 @@ it.each([
     });
     await loadBrowserModules(page, modules, basePath);
     await page.evaluate(standHostedLayout);
-    await page.evaluate(seedChat, header);
+    await page.evaluate(seedChat, { header });
     page.setDefaultTimeout(10_000);
     const scroller = page.locator("#rail-body");
     await row(page, 36).waitFor();
@@ -169,3 +169,42 @@ it.each([
     expect(await scroller.locator(".thread-user-tick").count()).toBe(12);
   }, viewport);
 }, 45_000);
+
+it("updates a cached sent secret at its deadline while the conversation is open", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLayout(page, hostedShellHtml({ toolbar: "Build / Conversations" }), { basePath });
+    await loadBrowserModules(page, modules, basePath);
+    await page.evaluate(standHostedLayout);
+    const { now, today, tomorrow } = await page.evaluate(() => ({
+      now: new Date(2026, 11, 19, 12).toISOString(),
+      today: new Date(2026, 11, 19, 13, 11).toISOString(),
+      tomorrow: new Date(2026, 11, 20, 9, 30).toISOString(),
+    }));
+    await page.clock.install({ time: new Date(now) });
+    await page.evaluate(seedChat, { header: "single", secrets: [
+      { secret_id: "sec_today", name: "TODAY", scope: "agent", ttl_seconds: 3600, expires_at: today },
+      { secret_id: "sec_tomorrow", name: "TOMORROW", scope: "project", ttl_seconds: 86400, expires_at: tomorrow },
+      { secret_id: "sec_open", name: "OPEN", scope: "environment", ttl_seconds: null, expires_at: null },
+    ] });
+    const chips = row(page, 1).locator(".thread-secret-chip");
+    await chips.first().waitFor();
+    const label = async index => (await chips.nth(index).textContent()).trim();
+    expect(await label(0)).toBe("TODAY · Agent · Expires 1:11 PM");
+    expect(await label(1)).toBe("TOMORROW · Project · Expires Dec 20 at 9:30 AM");
+    expect(await label(2)).toBe("OPEN · Environment · No expiry");
+    const fullDate = await page.evaluate(date =>
+      new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long" }).format(new Date(date)), today);
+    const clock = chips.first().locator("time");
+    const cdp = await page.context().newCDPSession(page);
+    const accessibleNames = async () => (await cdp.send("Accessibility.getFullAXTree")).nodes
+      .map(node => node.name?.value);
+    expect(await clock.getAttribute("title", { timeout: 3000 })).toBe(fullDate);
+    expect(await accessibleNames()).toContain(`Expires ${fullDate}`);
+
+    // The view stays mounted and receives no cache or connection event.
+    await page.clock.fastForward(72 * 60_000);
+    await expect.poll(() => label(0)).toBe("TODAY · Agent · Expired 1:11 PM");
+    expect(await clock.getAttribute("title", { timeout: 3000 })).toBe(fullDate);
+    expect(await accessibleNames()).toContain(`Expired ${fullDate}`);
+  }, { width: 390, height: 844 });
+}, 30_000);

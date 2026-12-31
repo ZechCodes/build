@@ -2459,14 +2459,15 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   border:0; border-radius:5px; background:none; color:var(--dim); cursor:pointer; }
 .composer-chip-remove:hover { background:var(--bg); color:var(--ink); }
 .composer-chip-remove svg { width:12px; height:12px; }
-.secret-chip, .thread-secret-chip { max-width:min(100%, 360px); }
+.secret-chip { max-width:min(100%, 360px); }
 .secret-chip-icon { flex:none; display:grid; place-items:center; color:var(--accent); }
 .secret-chip-icon svg { width:15px; height:15px; }
 .secret-chip-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .secret-chip-label, .thread-secret-chip {
   color:var(--ink2); font:11.5px/1.35 var(--mono); }
 .thread-secret-chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
-.thread-secret-chip { box-sizing:border-box; min-width:0; overflow-wrap:anywhere; white-space:normal; }
+.thread-secret-chip { box-sizing:border-box; min-width:0; max-width:100%; overflow-wrap:anywhere; white-space:normal; }
+.secret-chip-lifetime { display:inline-block; max-width:100%; }
 
 /* The live value exists only in this modal. Every colour follows the same
    tokens as the surrounding sheet/dialog vocabulary in both themes. */

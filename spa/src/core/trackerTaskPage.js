@@ -67,6 +67,8 @@ import { mountTaskReferenceLookups } from "./taskReferenceLookups.js";
 import { createAlertPanelSlot } from "./alertPanel.js";
 import { keepFieldFocusOnSend, mountComposerAttachments } from "./composer.js";
 import { mountTaskSecrets } from "./taskSecretPage.js";
+import { refreshSecretTimes } from "./chatPresentation.js";
+import { watchTimeUpdates } from "./timeUpdates.js";
 import { uploadTaskFile } from "./attachmentUpload.js";
 import { carriesWatching, watchStateOf } from "./trackerWatch.js";
 import { subscribeTaskMutations, taskMutationsPendingFor, wrapTaskMutationCall } from "./taskMutationFence.js";
@@ -1660,6 +1662,7 @@ export function mountTaskPage(host, options) {
     rows: () => [...state.rows, ...state.anchorRows],
     active: () => !state.disposed && taskSecrets.model().supported,
   });
+  const secretClock = watchTimeUpdates(() => refreshSecretTimes(host));
   const taskSecrets = mountTaskSecrets(host, { ...state, onChange: () => { paint(); commentSecrets.refresh(); } });
   const stopGreeting = onBridgeGreeted((deviceId) => {
     if (state.disposed || deviceId !== state.deviceId) return;
@@ -1722,6 +1725,7 @@ export function mountTaskPage(host, options) {
       archiveView.dispose();
       state.disposed = true;
       stopReadReceipts();
+      secretClock.dispose();
       taskSecrets.dispose();
       bodySecrets.dispose();
       secretComment.dispose();

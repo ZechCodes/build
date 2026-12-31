@@ -42,10 +42,12 @@ export function assetServer() {
   return { files, requests, plugin };
 }
 
-/** Give the page a signed-in device whose session reads these assets. */
+/** Give the page a signed-in device whose session reads these assets, and
+ *  keep each read's signal in `dispatched`, in the order they were sent. */
 export const signInDevice = (page) => page.evaluate(() => {
   const { requests, contexts } = window.__layoutModules;
   const opening = new AbortController();
+  window.dispatched ??= [];
   window.__signOut = () => {
     opening.abort(Object.assign(new Error("ended"), { code: "scope_ended" }));
     contexts.resetDeviceContexts();
@@ -53,7 +55,10 @@ export const signInDevice = (page) => page.evaluate(() => {
   contexts.adoptDeviceSession({
     deviceId: "asset-device", call: async (method) => { throw new Error(`unexpected ${method}`); }, close() {},
     assets: requests.createAssetStreams({
-      lifetime: opening.signal, fetchAsset: (headers, signal) => fetch("/v1/assets", { headers, signal, cache: "no-store" }),
+      lifetime: opening.signal, fetchAsset: (headers, signal) => {
+        window.dispatched.push(signal);
+        return fetch("/v1/assets", { headers, signal, cache: "no-store" });
+      },
     }),
   });
 });

@@ -108,27 +108,24 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
   /// wire's. What was opened is let go of, so the next ask opens the file anew.
   const lost = (path, error) => {
     states.retryAttachment(path);
-    figuresOf(path).map(mediaIn).forEach((element) => {
-      releaseMediaSource(element);
-      element.removeAttribute("src");
-    });
     failed(path, error);
   };
-  const watch = (element, body) => {
+  const watch = (element) => {
     // Properties, so wiring the same element again does not stack listeners.
     element.onload = () => showing(element);
     element.onerror = () => {
       if (!element.isConnected || !element.hasAttribute("src")) return;
       const { attachmentPath: path } = element.dataset;
-      if (body.failure) return lost(path, body.failure);
       states.failAttachment(path, undecodableMedia(element.tagName === "VIDEO" ? "video" : "image"));
       redraw(path);
     };
   };
 
   const attach = (element, { body, mime }) => {
-    if (!element?.isConnected) return;
-    watch(element, body);
+    // A video that stays on the bridge is read by the open player alone, and
+    // its tile keeps the play mark it had.
+    if (!element?.isConnected || body.createUrl) return;
+    watch(element);
     attachMediaSource(element, body, mime);
     // A video says nothing until it is asked to play on some phones, and its
     // tile is a play mark on a dark card until its frame arrives.

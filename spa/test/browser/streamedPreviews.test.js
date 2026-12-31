@@ -95,6 +95,23 @@ it("starts a large video from its first parts, plays past them and seeks to 70%"
   });
 });
 
+it("reads a large video for the open player only", async () => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    await page.locator(".thread-lightbox-close").click();
+    await page.waitForFunction(() => !document.querySelector(".thread-lightbox"));
+    await page.waitForTimeout(300);
+    const read = asked(VIDEO).length;
+    await page.evaluate(() => window.repaint());
+    await page.waitForTimeout(300);
+    expect(await page.locator("video.thread-attachment-video").getAttribute("src")).toBeNull();
+    expect(asked(VIDEO)).toHaveLength(read);
+    await openVideo(page);
+    await canShowFrame(page);
+  });
+});
+
 it("starts a video on the first tap while every byte of it is withheld", async () => {
   await withThread({ attachments: [videoFile] }, async (page) => {
     await openVideo(page);
@@ -128,19 +145,40 @@ it.each([
   });
 });
 
-it("answers nothing for a video once signed out, nor for a page that opens its URL", async () => {
+it("ends a playing video's reads at sign-out, and a later session does not carry them on", async () => {
   await withThread({ attachments: [videoFile] }, async (page) => {
     await openVideo(page);
     await canShowFrame(page);
     const src = await player(page).getAttribute("src");
     const status = () => page.evaluate(async (src) => (await fetch(src, { headers: { Range: "bytes=0-9" } })).status, src);
     expect(await status()).toBe(206);
-    // The player may still be buffering up to the moment of signing out.
-    await page.evaluate(() => window.__signOut());
-    await page.waitForTimeout(200);
-    const before = asked(VIDEO).length;
-    expect(await status()).toBe(502);
-    expect(asked(VIDEO)).toHaveLength(before);
+    // Hold a read open, so that one is certainly pending at sign-out.
+    let letGo;
+    server.files.get(VIDEO).held = new Promise((resolve) => { letGo = resolve; });
+    const sent = asked(VIDEO).length;
+    await page.evaluate((src) => { window.pending = fetch(src, { headers: { Range: "bytes=20-29" } }).then(({ status }) => status); }, src);
+    await expect.poll(() => asked(VIDEO).length).toBeGreaterThan(sent);
+    // Counted as the page sends them: one sent earlier may still be arriving.
+    const { before, unfinished } = await page.evaluate(() => {
+      window.__signOut();
+      return { before: window.dispatched.length, unfinished: window.dispatched.filter((signal) => !signal.aborted).length };
+    });
+    expect(unfinished).toBe(0);
+    letGo();
+    expect(await page.evaluate(() => window.pending)).toBeGreaterThanOrEqual(400);
+    expect(await status()).toBeGreaterThanOrEqual(400);
+    await signInDevice(page);
+    expect(await status()).toBeGreaterThanOrEqual(400);
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.dispatched.length)).toBe(before);
+  });
+});
+
+it("gives nothing to a page that opens a video's URL", async () => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    const src = await player(page).getAttribute("src");
     expect(await page.evaluate(async (src) => {
       const frame = document.createElement("iframe");
       frame.src = src;

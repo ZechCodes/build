@@ -23,8 +23,9 @@ export function showMediaCard(pane, path, state, onRetry) {
   pane.replaceChildren(card);
 }
 
-/** Give a preview's `element` its bytes. `onRetry` reads the file again. */
-export function attachPreviewMedia(element, pagesOrBody, { path, file, onRetry }) {
+/** Give a preview's `element` its bytes. `onRetry` reads the file again, and
+ *  `onLost(error)` hears why a video played from the bridge stopped. */
+export function attachPreviewMedia(element, pagesOrBody, { path, file, onRetry, onLost }) {
   const body = Array.isArray(pagesOrBody) ? createMediaBody(pagesOrBody, file.mime) : pagesOrBody;
   const name = fileName(path);
   const video = element.tagName === "VIDEO";
@@ -32,6 +33,7 @@ export function attachPreviewMedia(element, pagesOrBody, { path, file, onRetry }
     // A failed player must leave Retry in charge of the keyboard.
     if (element.parentElement.contains(element.ownerDocument.activeElement)) focusMediaCard(card);
     releaseMediaSource(element);
+    if (body.failure) onLost?.(body.failure);
   };
   const pending = prepareLargeMediaBody(body);
   const cover = coverMedia(element, {

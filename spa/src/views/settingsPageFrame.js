@@ -72,10 +72,11 @@ function mountSearch(host, surface, openSetting) {
   const field = host.querySelector("[role=search] input");
   const results = host.querySelector(`#${surface.prefix}-results`);
   const categories = host.querySelector("[data-settings-categories]");
+  const hidden = new Set();
   let found = [];
   const paint = () => {
     const searching = Boolean(field.value.trim());
-    found = surface.search(field.value);
+    found = surface.search(field.value).filter(entry => !hidden.has(entry.category));
     results.hidden = !searching;
     categories.hidden = searching;
     results.querySelector("ul").innerHTML = found.map(resultHtml(surface)).join("");
@@ -89,7 +90,14 @@ function mountSearch(host, surface, openSetting) {
     field.value = "";
     paint();
   };
-  return (index) => found[index];
+  const setCategoryVisible = (id, visible) => {
+    if (visible === !hidden.has(id)) return;
+    if (visible) hidden.delete(id);
+    else hidden.add(id);
+    categories.querySelector(`[data-settings-section="${id}"]`).hidden = !visible;
+    if (field.value) paint();
+  };
+  return { settingAt: index => found[index], setCategoryVisible };
 }
 
 /** The links that do more than name a page: they step back over the entries a
@@ -151,7 +159,7 @@ export function mountSettingsFrame(root, surface) {
     else void go(surface.route(settingsSection), { trigger: link });
   };
   const view = () => within ?? categoryView(surface, shown, () => void openIndex());
-  const settingAt = mountSearch(host, surface, (setting) => void openSetting(setting));
+  const { settingAt, setCategoryVisible } = mountSearch(host, surface, (setting) => void openSetting(setting));
   const scopeMenu = mountScopeMenu(find("[data-settings-switch]"), surface.prefix);
   wireLinks(host, {
     "[data-settings-scopes] a": scopeMenu.choose,
@@ -200,5 +208,5 @@ export function mountSettingsFrame(root, surface) {
   };
   rename();
   void readCachedDevices();
-  return { host, content, show, nameHere, rename, stops: scopeMenu.stops };
+  return { host, content, show, nameHere, rename, setCategoryVisible, stops: scopeMenu.stops };
 }

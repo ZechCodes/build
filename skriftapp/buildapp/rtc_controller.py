@@ -23,7 +23,7 @@ from litestar.response import Response
 from litestar.status_codes import HTTP_502_BAD_GATEWAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp import ice_servers, turn_tags
+from buildapp import ice_servers, turn_logins, turn_sessions, turn_tags
 from buildapp import turn_poll as turn_poll  # Register the optional analytics job.
 from buildapp.desktop_auth import build_auth_guard
 from buildapp.device_transport import require_rtc_mint
@@ -45,6 +45,13 @@ class RtcController(Controller):
         key_id = os.environ.get(ice_servers.CF_TURN_KEY_ID_ENV, "")
         api_token = os.environ.get(ice_servers.CF_TURN_KEY_API_TOKEN_ENV, "")
         tag = await turn_tags.for_mint(db_session, user_id) if key_id and api_token else None
+        if key_id and api_token:
+            reservation = await turn_logins.reserve(
+                db_session, user_id, turn_sessions.client_binding(request),
+                request.query_params.get("device_id"), key_id,
+            )
+            if not reservation:
+                return _response(ice_servers.STUN_ONLY)
         try:
             # requests is synchronous; keep the event loop free.
             servers = await asyncio.to_thread(
@@ -54,4 +61,10 @@ class RtcController(Controller):
             raise HTTPException(
                 status_code=HTTP_502_BAD_GATEWAY, detail=str(exc)
             ) from exc
-        return Response({"iceServers": servers})
+        if key_id and api_token and not await turn_logins.record(db_session, reservation, servers):
+            return _response(ice_servers.STUN_ONLY)
+        return _response(servers)
+
+
+def _response(servers):
+    return Response({"iceServers": servers}, headers={"Cache-Control": "private, no-store"})

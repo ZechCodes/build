@@ -148,6 +148,8 @@ describe("a PDF that does not", () => {
 
   it("does not read one over the limit until it is downloaded", async () => {
     open({ size: PDF_MAX_BYTES + 1 });
+    // As long as the record says, without making that many bytes.
+    source.mockImplementation(async () => ({ body: { blob: { size: PDF_MAX_BYTES + 1 } } }));
     await says("This PDF is too large to preview");
     expect(source).not.toHaveBeenCalled();
     URL.createObjectURL = () => "blob:test/1";

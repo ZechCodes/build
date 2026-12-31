@@ -61,6 +61,19 @@ class DisabledAccountGuard:
             if not await self._may_have_a_token(request):
                 await _refused(request)(scope, receive, send)
                 return
+            from buildapp.turn_sessions import record_exchange
+
+            successful = False
+
+            async def observe(message):
+                nonlocal successful
+                if message["type"] == "http.response.start":
+                    successful = message["status"] == 200
+                elif successful and message["type"] == "http.response.body":
+                    await record_exchange(request, message["body"])
+                await send(message)
+
+            return await self.app(scope, receive, observe)
         await self.app(scope, receive, send)
 
     async def _may_have_a_token(self, request: Request) -> bool:

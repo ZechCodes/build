@@ -210,7 +210,7 @@ XFS):
 
 ## Optional dev HTTPS listener
 
-Dev can pass host-local HTTPS settings to the bridge installer from
+Dev can pass initial or legacy HTTPS settings to the bridge installer from
 `~/.local/state/build-dev/http.toml`. Keep this file out of git, owned by the
 current user and mode **0600**. Example (replace the paths with absolute paths
 under your own dev state root):
@@ -240,22 +240,30 @@ root, with no symlinks in any component. The key must also be owned by the
 current user and mode **0600**. buildctl checks metadata only; it never opens
 certificate or key contents. The bridge loads TLS material.
 
-When present and valid, the file supplies `BRIDGE_HTTP_ENABLED=true`,
+When present and valid, `http.toml` supplies `BRIDGE_HTTP_ENABLED=true`,
 `BRIDGE_HTTP_BIND`, `BRIDGE_HTTP_ORIGIN`, `BRIDGE_HTTP_TLS_CERT` and
 `BRIDGE_HTTP_TLS_KEY` to bridge invocations. Invalid settings fail before a
 bridge operation creates locks, stages a binary or changes the service. Prod
-mutations remain refused. No inherited `BRIDGE_*` variable can override this
-file. Removing the file passes no HTTP settings; after the next authorized
-`bridge deploy` (or rollback), the bridge reconciles the endpoint as disabled.
-An existing unit only acquires changed settings when it is installed again.
-`bridge status` reports `http.configured`, plus `origin` and `bind` when
-configured. These describe the file, not listener health, and expose no TLS paths
-or contents. An invalid file is reported in `http.error` with `configured=false`,
-so status remains available during recovery. Mutation errors name `http.toml`
-and explain the remedy: fix it or move it aside to run without HTTPS. Errors
-identify the validation rule without echoing file values. State-root containment
-for TLS paths is enforced by the environment path guard. Status does not install
-or start anything.
+mutations remain refused. buildctl strips inherited `BRIDGE_*` variables.
+Mutation errors name `http.toml` and explain how to fix it or move it aside
+to omit the legacy HTTPS environment.
+State-root containment for TLS paths is enforced by the environment path guard.
+
+The bridge imports the service environment on first startup and saves its
+connection settings in `connections.json` under the bridge state root. Once
+saved, those settings control HTTPS across restarts. Use
+`build-bridge connections` to change saved HTTPS settings. Deploy and rollback
+still pass `http.toml` settings so releases that read the legacy environment can
+use them. For those releases, removing `http.toml` removes the HTTP settings at the
+next authorized deploy or rollback. An installed unit receives updated
+environment settings when buildctl installs it again.
+
+`bridge status` reports `http.configured`, plus `origin` and `bind` for an
+enabled saved address. Status reads `http.toml` before `connections.json`
+exists. An invalid or unreadable saved file produces `http.configured=false`
+and an `http.error` naming `connections.json`. The fields describe the
+configuration. Check the bridge logs for listener health. Status is read-only
+and exposes no TLS paths or contents.
 
 ## Optional dev OpenCode harness
 

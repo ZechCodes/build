@@ -95,6 +95,38 @@ mapping fails, the issuer sends the original TTL-only request. If a tagged
 mint fails, it retries once without the tag. Credentials still last 86,400
 seconds. The original STUN-only and 502 paths remain.
 
+For each configured TURN mint, `turn_logins.py` commits a reservation under
+the account and pairing locks, releases the locks for the provider call,
+then records the opaque username and checks access again before handing out
+the ICE list. A lost race or unavailable tracking returns STUN only. The
+issuer stores no TURN password. The username stays out of diagnostics and
+usage views. Rows survive account deletion and are purged at expiry.
+
+Device removal queues that pairing's logins. Older tabs can omit the device
+ID. A single approved device is inferred, and ambiguous logins are queued on
+any device removal for that owner. The issuer saves the candidate pairings
+to catch missed removals. Membership loss queues the whole account.
+Browser logout queues only that sign-in. For desktop, `turn_sessions.py`
+links verified access token binding digests to the matching refresh family
+on token exchange, falling back to the exact access token for older grants.
+Desktop sends `X-Build-Sign-Out: 1` on explicit logout to end that family.
+Token retirement during reauthentication only ends the old token's logins.
+Only clients that contact the issuer can signal logout. The worker checks
+committed authority at startup and every ten seconds, leases pending work
+in batches and retries failures or abandoned claims after a minute. No
+withdrawal waits for Cloudflare. Logins issued before tracking expire
+naturally within 24 hours.
+
+**A 204 acknowledges the revoke request. It gives no cutoff guarantee.**
+In two dev measurements on 2026-12-31 (#891), active relay connections
+stopped 136 and 143 seconds after revocation. The same login still opened
+new connections ten minutes after revocation, the latest attempt observed.
+Those connections lasted 139–249 seconds. A reconnecting client could
+therefore keep sending bursts until credential expiry. These observations
+are specific to those runs. Shorter lifetimes with renewal and explicit
+live-session refusal are separate work. An issuer or relay outage alone
+must preserve working direct connections.
+
 With [analytics configured](deploy/k8s/dev/README.md#turn-usage),
 `turn_poll.py` runs at startup and every five minutes. It fetches the last
 hour of completed five-minute UTC buckets for the configured key, grouped
@@ -8631,7 +8663,10 @@ references. Keys stay in their original files. A present origin reserves
 the personal slot even when disabled. The daemon leaves the old service
 environment and endpoint record format intact for rollback. The settings
 store shares the endpoint transaction lock and durable replacement code,
-with its own lock file. Invalid settings keep HTTPS off.
+with its own lock file. A digest of the imported environment detects
+changes and removal at startup. Only saved settings control the listener.
+Invalid settings keep HTTPS off at startup. If a hosted first start cannot
+create the file, the bridge runs hosted and retries on the next start.
 
 `build-bridge connections` edits the channel's local settings by expected
 revision. Only the CLI accepts paths or binds. The daemon checks the saved
@@ -9734,8 +9769,9 @@ current greeting when starting a write. Their SVG actions appear on hover or
 keyboard focus; right-click, Context Menu / Shift+F10, or a stationary touch hold opens
 `fileContextMenu.js`, reusing `longPress.js` and the shared menu chrome. File
 rows offer a binary-safe download through `fileDownload.js`; directory rows
-reuse the scoped upload picker and inline New directory flow. Downloads use
-version-checked body pages or refuse incomplete results on older bridges. Folder downloads are not offered.
+reuse the scoped upload picker and inline New directory flow. Downloads use one
+stream where the connection offers it, otherwise version-checked body pages.
+Older bridges refuse incomplete results. Folder downloads are not offered.
 Ordinary taps retain their navigation behavior.
 `fileUploads.js` owns an in-memory
 queue per device, streams at most two files with sequential acknowledged chunks,
@@ -9762,6 +9798,17 @@ writable file handle or a single-use service worker response under
 `/app/.download/`. The browser pulls one page at a time. The tab must stay
 open. If neither mechanism is available the page explains why it cannot save
 the file. Drawing a message never fetches an oversized attachment body.
+
+`assetSave.js` saves a file from one stream when its caller passes an opener.
+It checks the length, holds the last bytes back until the stream ends cleanly
+and discards the output if the stream fails, the file changed or the owner has
+let go. The owner's and the session's signals end a save while it is queued,
+reading or writing, and a chosen file is replaced only if both are still live
+after the last write. Closing a preview does not end its save. A refused stream is never retried as pages. Files, chat and task saves
+use a stream whenever the connection offers one, and pages otherwise. Bytes the
+page already holds, and a task file's stored copy, are saved without a request,
+but only when they are the length on record. An answer of another length is
+refused, not saved.
 
 ### References and diff links
 
@@ -11763,6 +11810,15 @@ desktop; `#/account/devices`, `/environments` and `/archive` still open their
 categories. `APP_SETTINGS_SECTIONS` in `spa/src/views/appSettings/sections.js`
 gives each category its scope text and its mount, and a new control also gets an
 entry in `appSettingsSearch.js`. Search covers names and synonyms, never values.
+
+The device menu links to App settings → Insights. Both read the same
+account-scoped usage record. `accountUsage.js` refreshes it from `GET /api/usage`
+when the menu or Insights opens, and every five minutes while visible.
+App settings also checks for support so that the link and search result can
+appear before the menu is opened. A server without the endpoint supplies
+neither. The issuer owns the plan, allowances, UTC reset and estimates.
+A missing TURN measurement leaves tunnel slots visible. The device list
+supplies names, including any renames that land while Insights is open.
 
 Opening App settings, a category from the index, or a device's settings adds one
 history entry. `settingsHistory.js` keeps on it how many steps back the page

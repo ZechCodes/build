@@ -81,7 +81,7 @@ describe("the App settings page", () => {
 
   it("links to every category and mounts each one", async () => {
     await visit(settings());
-    const links = [...root().querySelectorAll("[data-settings-section]")];
+    const links = [...root().querySelectorAll("[data-settings-section]:not([hidden])")];
     expect(links).toHaveLength(11);
     for (const { dataset: { settingsSection }, hash, textContent } of links.map((link) => ({ dataset: { ...link.dataset }, hash: link.hash, textContent: link.textContent }))) {
       expect(hash).toBe(`#/account/settings/${settingsSection}`);
@@ -90,6 +90,60 @@ describe("the App settings page", () => {
       expect(find("[data-settings-content]").children.length).toBeGreaterThan(0);
       expect(find("[data-settings-content] > [role=alert]")).toBeNull();
       expect(root().querySelectorAll("h1").length).toBe(2);
+    }
+  });
+
+  it("finds Insights only when supported and distinguishes zero, stale and missing estimates", async () => {
+    document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee">');
+    const updated = "2026-12-31T22:45:00Z";
+    const turn = { month: "2026-12", egress_bytes: 0, updated_at: updated, status: "available", reset_at: "2027-01-01T00:00:00Z" };
+    const data = {
+      plan: { name: "Team <test>", invite_preview: false, turn_limit_bytes: 20e9, tunnel_limit: 1 },
+      turn, tunnels: { count: 2, device_ids: ["laptop", "retired"], updated_at: updated },
+      history: [turn, { ...turn, month: "2026-11", egress_bytes: 500e6, status: "stale" }],
+    };
+    const api = vi.fn(async () => Response.json(data));
+    vi.stubGlobal("fetch", api);
+    try {
+      await visit(settings());
+      await search("turn usage");
+      const result = () => find("#app-settings-results a");
+      await vi.waitFor(() => expect(result()?.hash).toBe("#/account/settings/insights"));
+      result().click();
+      const detail = () => find(".usage-insights")?.textContent;
+      await vi.waitFor(() => expect(detail()).toContain("Team <test>"));
+      expect(detail()).not.toMatch(/invite preview|free/i);
+      expect(detail()).toContain("0 B of 20 GB");
+      expect(detail()).toContain("2 of 1");
+      expect(detail()).toContain("Over limit");
+      expect(detail()).toContain("Laptop");
+      expect(detail()).toMatch(/retired/i);
+      expect(detail()).toContain("Jan 1, 2027");
+      expect(detail()).toContain("22:45");
+      expect(detail()).toContain("Nov 2026");
+      expect(detail()).toContain("500 MB");
+      expect(detail()).toMatch(/out of date/i);
+      expect(detail()).toMatch(/estimat/i);
+      expect(detail()).toMatch(/direct WebRTC/i);
+      expect(detail()).toMatch(/your own connections/i);
+      const { cacheRenamedDevice } = await import("../src/devices.js");
+      await cacheRenamedDevice(laptop.id, "Office <desktop>");
+      expect(detail()).toContain("Office <desktop>");
+      expect(find(".usage-insights desktop")).toBeNull();
+      const { refreshAccountUsage } = await import("../src/core/accountUsage.js");
+      data.turn = { ...turn, status: "unavailable", egress_bytes: null, updated_at: null };
+      await refreshAccountUsage();
+      await vi.waitFor(() => expect(detail()).toMatch(/unavailable/i));
+      expect(detail()).not.toContain("0 B of");
+      expect(detail()).toContain("Office <desktop>");
+      api.mockImplementation(async () => new Response(null, { status: 404 }));
+      await refreshAccountUsage();
+      await vi.waitFor(() => expect(heading()).toBe("Account"));
+      await search("insights");
+      expect(result()).toBeNull();
+      expect(find('[data-settings-section="insights"]:not([hidden])')).toBeNull();
+    } finally {
+      document.querySelector('meta[name="build-account-id"]').remove();
     }
   });
 

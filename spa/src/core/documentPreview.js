@@ -2,7 +2,7 @@
 // names the ways it can be read; the renderers are the ones Files and reviews
 // use, and HTML runs only in their sandboxed shell.
 
-import { base64Of } from "./bodyPages.js";
+import { base64OfBytes } from "./base64.js";
 import { formatAttachmentSize } from "./composer.js";
 import { provideCopyText, sourceButtonsHtml } from "./copyButton.js";
 import { documentFrame } from "./documentFrame.js";
@@ -39,7 +39,7 @@ const READINGS = {
     const element = scroller.ownerDocument.createElement("div");
     element.className = "attachment-page";
     const dispose = bindHtmlPreviews(element);
-    element.innerHTML = htmlPreviewHtml(base64Of(bytes));
+    element.innerHTML = htmlPreviewHtml(base64OfBytes(bytes));
     return { element, dispose };
   },
   source: (scroller, { text, item }) => numberedSource(scroller, text, langForPath(item.name || item.path)),

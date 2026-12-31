@@ -260,6 +260,7 @@ class BridgeHttpController(Controller):
             require_user(request),
             bridge_http_client_binding(request),
             utc_now(),
+            sign_out=request.headers.get("X-Build-Sign-Out") == "1",
         )
         await db_session.commit()
 

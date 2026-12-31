@@ -13,22 +13,28 @@ preview command. It accepts the form and discards the address.
 
 ## Replace the film
 
-From this directory, use FFmpeg and ffprobe with 1920 × 1080, 24 fps masters.
-Keep the inputs outside `public/`. Choose one command.
+For a finished web delivery like Riverwalk, copy `day.mp4`, `day-phone.mp4`
+and the two matching WebP posters into `src/media/` without re-encoding.
+Astro fingerprints each import in `Day.astro`. The server caches those
+URLs for one year and supports byte ranges for the MP4s. Keep the films
+out of `public/`, where they would also ship under unversioned names.
+
+If starting from 1920 × 1080, 24 fps masters instead, use FFmpeg and
+ffprobe from this directory. Keep the masters outside the repository.
 
 - `nice -n 10 ./encode-day.sh desk.mp4 walk.mp4 cafe.mp4` joins the complete
   clips in order.
 - `nice -n 10 ./encode-day.sh film.mp4` uses the finished edit as supplied.
 
 Both commands overwrite the two silent H.264 films and their WebP posters
-in `public/`. Desktop uses the whole frame at 1440 × 810. The 6:7 phone
+in `src/media/`. Desktop uses the whole frame at 1440 × 810. The 6:7 phone
 version takes columns 996–1919 and rows 1–1078 inclusive, then scales to
 804 × 938. Playback loops at the end of the file. There are no scene timers.
 
 Repeat the build and browser checks after replacing files. Inspect the first
 screen through a full loop on desktop and phone, including the left fade on
-desktop and the right edge of the sleeve on the phone. Commit the refreshed
-assets. The masters stay out of the repository.
+desktop and the framing on the phone. With reduced motion or data saver
+on, the poster should remain until the visitor presses Play.
 
 ## Check the scroll story
 

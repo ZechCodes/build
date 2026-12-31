@@ -59,7 +59,9 @@ EMAIL_ASSET_CACHE_CONTROL = "public, max-age=31536000"
 #: Litestar's session-middleware opt-out key (its configs' default ``exclude_opt_key``).
 SKIP_SESSION = "skip_session"
 
-LANDING_FILMS = frozenset({"generated/day.mp4", "generated/day-phone.mp4"})
+# Astro fingerprints the two Day films and their posters on import.
+DAY_MEDIA = re.compile(r"generated/_astro/day(?:-phone)?\.[A-Za-z0-9_-]{8}\.(?:mp4|webp)")
+DAY_CACHE_CONTROL = "public, max-age=31536000, immutable"
 
 LANDING_MEDIA_TYPES = {
     ".js": "text/javascript",
@@ -102,8 +104,7 @@ def render_privacy_page() -> str:
 
 
 def landing_cache_headers(asset: Path) -> dict[str, str]:
-    """Only the email images are cached long; the page's own assets are revalidated,
-    because their names do not change when a deploy changes them."""
+    """Stable filenames are revalidated except for email images."""
     if asset.parent == (LANDING_DIR / EMAIL_ASSET_DIRECTORY).resolve():
         return {"Cache-Control": EMAIL_ASSET_CACHE_CONTROL}
     return {}
@@ -125,7 +126,7 @@ def _film_range(value: str, size: int) -> tuple[int, int] | None:
 
 def _film_response(asset: Path, requested: str) -> Response:
     """Serve a browser's playback probe or seek without reading the entire film."""
-    headers = {**landing_cache_headers(asset), "Accept-Ranges": "bytes"}
+    headers = {"Cache-Control": DAY_CACHE_CONTROL, "Accept-Ranges": "bytes"}
     media_type = LANDING_MEDIA_TYPES[".mp4"]
     size = asset.stat().st_size
     offsets = _film_range(requested, size)
@@ -133,6 +134,7 @@ def _film_response(asset: Path, requested: str) -> Response:
         return Response(asset.read_bytes(), media_type=media_type, headers=headers)
     start, end = offsets
     if start >= size:
+        headers["Cache-Control"] = "no-store"
         headers["Content-Range"] = f"bytes */{size}"
         return Response(
             b"", media_type=media_type, headers=headers,
@@ -224,13 +226,13 @@ class RootController(Controller):
         resolved = requested.resolve()
         if not resolved.is_relative_to(root) or not resolved.is_file():
             raise NotFoundException()
+        day_media = resolved == requested and DAY_MEDIA.fullmatch(name) is not None
         if requested.suffix.lower() == ".mp4" or resolved.suffix.lower() == ".mp4":
             # Both the URL and its filesystem target must name the same shipped film.
-            if name not in LANDING_FILMS or resolved != requested:
+            if not day_media:
                 raise NotFoundException()
             # No validator to match against If-Range, so send a fresh copy in that case.
             return _film_response(resolved, "" if if_range else range_header or "")
         media_type = LANDING_MEDIA_TYPES.get(resolved.suffix, "application/octet-stream")
-        return Response(
-            resolved.read_bytes(), media_type=media_type, headers=landing_cache_headers(resolved)
-        )
+        headers = {"Cache-Control": DAY_CACHE_CONTROL} if day_media else landing_cache_headers(resolved)
+        return Response(resolved.read_bytes(), media_type=media_type, headers=headers)

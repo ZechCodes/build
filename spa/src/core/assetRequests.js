@@ -239,7 +239,10 @@ export function createAssetStreams({ fetchAsset, lifetime }) {
       const request = { asset: base64Url(locator), range, etag };
       const release = await takeSlot(signal);
       try {
+        signal.throwIfAborted();
         const { response, opened } = await answer(request, signal);
+        if (signal.aborted) void response.body?.cancel().catch(() => {});
+        signal.throwIfAborted();
         return { ...opened, signal, stream: verifiedStream(request, { response, opened, signal, release, answer }) };
       } catch (error) {
         release();

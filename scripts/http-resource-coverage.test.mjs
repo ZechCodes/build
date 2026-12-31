@@ -886,7 +886,7 @@ const sourceFingerprintParts = {
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
   // #2172: a whole preview comes over one asset GET where the session has it; tasks.attachment pages are unchanged.
-  "core/taskAttachmentBodies.js": ["af2c7b47", "f4ff82a5", "940e16fd", "98bb5777", "372c568d", "885c419d", "79d2122f", "a29fd780"],
+  "core/taskAttachmentBodies.js": ["04d59d5b", "ce66ed77", "55f7944f", "3dddee64", "5e708e9d", "6be849ff", "4da3becd", "eb2c432c"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.

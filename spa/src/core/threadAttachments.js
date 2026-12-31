@@ -37,20 +37,23 @@ const keepPlaceAroundRow = (figure, paint) => paintKeepingPlaceAround(figure.clo
 const firstPartOf = (path) => `${path}\0first`;
 const heldAs = (path, how) => (how?.firstPart ? firstPartOf(path) : path);
 
-async function bodyFrom(answer) {
+async function bodyFrom(answer, signal) {
+  const onBlob = () => { if (!signal.aborted) answer.onBlob?.(); };
   if (answer.body) {
-    answer.onBlob?.();
+    onBlob();
     return answer.body;
   }
-  const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, answer.onBlob);
+  const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, onBlob);
   await prepareLargeMediaBody(body);
   return body;
 }
 
-/** The attachment body for a path: held, on its way already, or asked for. */
+/** The attachment body for a path: held, on its way already, or asked for. One
+ *  every caller has left keeps nothing. */
 const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async (signal) => {
   const answer = await load(path, { ...how, signal });
-  const body = await bodyFrom(answer);
+  const body = await bodyFrom(answer, signal);
+  signal.throwIfAborted();
   const value = { mime: answer.mime, size: answer.size, body, partial: Boolean(answer.partial) };
   states.rememberAttachment(heldAs(path, how), value);
   return value;

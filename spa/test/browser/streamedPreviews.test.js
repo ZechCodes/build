@@ -328,3 +328,38 @@ it("delivers an exact range, refuses one past the end, and retires a closed vide
     expect((await get("bytes=16-29"))[0]).toBe(410);
   });
 });
+
+it("keeps a whole picture when its tile is closed and reopened while it decodes", async () => {
+  const bytes = Buffer.concat([picture, Buffer.alloc(12 * MIB)]);
+  server.files.get(IMAGE).bytes = bytes;
+  await withThread({ surface: "task", attachments: [{ ...imageFile, size: bytes.length }] }, async (page) => {
+    await page.evaluate(() => {
+      const held = window.heldYields = [];
+      window.imageSizes = [];
+      window.scheduler.yield = () => new Promise((resolve) => held.push(resolve));
+      const NativeBlob = window.Blob;
+      window.Blob = class extends NativeBlob {
+        constructor(parts, options) {
+          super(parts, options);
+          if (options?.type === "image/png") window.imageSizes.push(this.size);
+        }
+      };
+    });
+    const open = () => page.getByRole("button", { name: "Open picture.png" }).click();
+    await open();
+    await page.waitForFunction(() => window.heldYields.length === 1);
+    await closePreview(page);
+    await open();
+    await page.waitForFunction(() => window.heldYields.length === 2);
+    // The closed load runs to its end first, then the one still wanted.
+    for (const load of [0, 1]) {
+      await page.evaluate((index) => {
+        window.scheduler.yield = async () => {};
+        window.heldYields[index]();
+      }, load);
+      await page.waitForFunction((made) => window.imageSizes.length === made, load + 1);
+    }
+    expect(await page.evaluate(() => window.imageSizes)).toEqual([bytes.length, bytes.length]);
+    await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage img")?.naturalWidth > 0);
+  });
+});

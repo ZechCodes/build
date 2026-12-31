@@ -114,6 +114,27 @@ describe("a task page's attachment bodies", () => {
     get.mockRestore();
   });
 
+  it("asks for no more pages once its caller has left", async () => {
+    const caller = new AbortController();
+    const call = vi.fn(async (_method, { offset = 0 }) => {
+      caller.abort();
+      return { mime: "video/webm", size: 4, offset, content_b64: b64("ab") };
+    });
+    const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+    await expect(loader.load("/store/x.webm", { signal: caller.signal })).rejects.toThrow();
+    expect(call).toHaveBeenCalledOnce();
+    loader.dispose();
+  });
+
+  it("answers each load with a page list of its own", async () => {
+    const call = vi.fn(async () => ({ mime: "image/png", size: 2, content_b64: b64("ab") }));
+    const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+    const first = await loader.load("/store/x.png");
+    first.pages.length = 0;
+    expect((await loader.load("/store/x.png")).pages).toEqual([b64("ab")]);
+    loader.dispose();
+  });
+
   it("releases held page arrays after the caller creates its Blob", async () => {
     const call = vi.fn(async () => ({ mime: "image/png", size: 3, content_b64: b64("png") }));
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });

@@ -87,6 +87,15 @@ it("leads to the invite waitlist and scopes connection privacy", () => {
   assert.match(html, /Cloudflare can read your code, prompts and terminal traffic on this connection/);
 });
 
+it("describes the open-source license and scopes hosted account limits to the invite preview", () => {
+  assert.doesNotMatch(html, /\bfree and open[ -]source\b/i);
+  assert.match(html, /Build is open source under AGPL-3\.0/);
+  assert.match(html, /You can self-host it\./);
+  assert.match(html, /You pay your model providers as you do now\./);
+  assert.match(html, /Accounts are invite-only during the preview\./);
+  assert.match(html, /The current hosted account limits apply only during this preview\./);
+});
+
 it("ships the phone layouts and describes access on each platform", () => {
   for (const name of ["dashboard", "dashboard-review", "review", "commented", "merged", "editor", "terminal"]) {
     assert.ok(html.includes(`/${name}-phone.webp`), name);

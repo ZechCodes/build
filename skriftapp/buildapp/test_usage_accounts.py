@@ -68,6 +68,7 @@ def slot(owner, device_id, state):
 async def test_counts_and_sorts_across_accounts(db):
     a, b, c, d = sorted(uuid4() for _ in range(4))
     db.add_all(User(id=account, email=f"{account}@example.test") for account in (a, b, c, d))
+    await db.flush()
     for account, allowance, amount in ((a, 100, 30), (b, 500, 100), (c, 0, 1)):
         tag = account.hex
         db.add_all([
@@ -104,6 +105,9 @@ async def test_detail_scopes_devices_and_uses_each_current_overrides_audit(db):
     db.add_all([
         User(id=a, email="owner@example.test", name="Owner"),
         User(id=b, email="other@example.test"),
+    ])
+    await db.flush()
+    db.add_all([
         own, other,
         AccountPolicy(id=a, tunnel_limit=0, turn_limit_bytes=12_000_000_000),
         slot(a, own.id, "pending"),

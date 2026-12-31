@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it } from "vitest";
-import { provisionalThreadItem, threadHtml } from "../src/core/thread.js";
+import { mergeThreadItems, provisionalThreadItem, threadHtml, windowFromThreadPayload } from "../src/core/thread.js";
 
 const metadata = ({ id, name, scope, ttl }) => ({
   secret_id: id,
@@ -84,4 +84,39 @@ it("marks an available project secret that overrides an available environment na
   expect(render([project, inherited])).toContain("overrides environment");
   expect(render([project, { ...inherited, status: "revoked" }])).not.toContain("overrides environment");
   expect(labels(render([project, inherited]))).toContain("TOKEN · Environment · No expiry");
+});
+
+describe("frozen timeline secret references", () => {
+  const ref = { name: "TOKEN", secret_id: "sec_one", scope: "environment", ttl_seconds: 3600, expires_at: null };
+  const sent = (secrets, more) => ({ type: "message", data: { id: "m1", role: "user", sequence: 1, body: "", secrets, ...more } });
+
+  it("draws the frozen labels and cached status in message order, with untrusted names as text", () => {
+    const name = '<img src=x onerror="bad()">';
+    const secrets = [{ ...ref, name, expires_at: "2010-01-01T00:00:00Z" }, { ...ref, secret_id: "sec_two" }];
+    const item = sent(secrets, { delivery_status: "failed", body: "With text" });
+    const cached = { ...metadata({ id: "sec_two", name: "TOKEN", scope: "agent", ttl: null }), status: "revoked" };
+    expect(labels(threadHtml({ items: [item] }, { secretMetadata: [cached] }))).toEqual([
+      name + " · Environment · 1 hour after sending · Expired",
+      "TOKEN · Agent · No expiry · Revoked",
+    ]);
+    expect(document.querySelector(".thread-message").textContent).toContain("With text");
+    expect(document.querySelector(".thread-secret-chip img, [data-secret-remove]")).toBeNull();
+    expect(document.querySelectorAll(".thread-secret-chip .secret-chip-icon")).toHaveLength(2);
+  });
+
+  it("keeps only public fields in a fresh window, a merge and a durable post overlay", () => {
+    const dirty = { ...ref, value: "discard-me", sealed: "discard-me" };
+    const item = sent([dirty]);
+    expect(windowFromThreadPayload({ items: [item] }).items[0].data.secrets).toEqual([ref]);
+    expect(mergeThreadItems([], [item])[0].data.secrets).toEqual([ref]);
+    const draft = { ...dirty, grant: { scope: ref.scope }, scope: { owner_id: "owner" } };
+    const local = provisionalThreadItem({ operationId: "op", message: { secret_ids: [ref.secret_id], secrets: [draft] } });
+    expect(local.data.secrets).toEqual([ref]);
+    expect(labels(threadHtml({ items: [local] }))).toEqual(["TOKEN · Environment · 1 hour after sending"]);
+  });
+
+  it("does not leave an older secret-only outbox entry blank before its inventory loads", () => {
+    const local = provisionalThreadItem({ operationId: "op", message: { secret_ids: [ref.secret_id] } });
+    expect(labels(threadHtml({ items: [local] }))).toEqual(["Secret attachment"]);
+  });
 });

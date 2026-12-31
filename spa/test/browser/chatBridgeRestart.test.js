@@ -1,16 +1,18 @@
 import { expect, it } from "vitest";
 import { deviceRecords } from "../fixtures/deviceSync.js";
-import { loadChatOverviewModules } from "./chatOverviewSeed.mjs";
+import { chatOverviewModuleGroups, loadChatOverviewModules } from "./chatOverviewSeed.mjs";
 import { shellHtml, SHELL_STYLES } from "./chatMenuSeed.mjs";
 import { hostedLayoutModule, standHostedLayout } from "./hostedChatShell.mjs";
-import { mountLayout, withLayoutPage } from "./layoutHarness.mjs";
+import { captureLayout, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { recordRowMotions, rowMotions } from "./outgoingMotionProbe.mjs";
 
 const modules = {
   ...hostedLayoutModule,
-  contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js",
+  sync: "src/core/threadSync.js", contexts: "src/core/deviceContexts.js", events: "src/core/changeEvents.js",
   recovery: "src/core/scopedSyncRuntime.js", store: "src/core/localUiStore.js",
 };
+
+const { withPage: withLayoutPage } = await useLayoutSession([], chatOverviewModuleGroups(modules).map(Object.values));
 
 const message = (body, sequence = 1) => ({ type: "message", data: {
   id: body, sequence, role: "agent", body, created_at: "2026-12-24T01:00:00Z",
@@ -140,6 +142,14 @@ async function installFixture({ records, before, version, changed, reverse, owns
   });
   const heldChat = () => chatRepository.controller({ entityId, agentId: "agent-1", conversationId: "agent-1" });
   window.chatFixture = { calls, connect, releasePage: () => pageGate.resolve(), releaseRoster: () => rosterGate.resolve(),
+    async echoSecret(secrets) {
+      const { body, operation_id } = calls.find(({ method }) => method === "thread.post").params;
+      const data = { id: "sent-secret", sequence: 2, role: "user", body, operation_id, secrets,
+        delivery_status: "sent", created_at: new Date().toISOString() };
+      await cache.mergeCachedAtomically(thread, held => window.__layoutModules.sync.threadWindow(held, {
+        thread_id: "thread-1", thread_last_sequence: 2, thread_total: 2, items: [{ type: "message", data }],
+      }));
+    },
     blockPosts: () => { postGate = Promise.withResolvers(); },
     releasePosts: () => { postGate?.resolve(); postGate = null; },
     refusePost: () => { postError = new Error("Refused by fixture"); },
@@ -395,9 +405,9 @@ const secret = {
   scope: { owner_id: "owner-1", conversation_id: "agent-1", generation: "thread-1", draft_id: null },
 };
 
-async function mountSecretDraft(page, basePath, body) {
+async function mountSecretDraft(page, basePath, body, name = secret.name) {
   await mountChat(page, basePath, "3.61.0", false, false, true,
-    { secretDraft: { body, secrets: [secret] }, secretCapabilities: SECRET_CAPABILITIES });
+    { secretDraft: { body, secrets: [{ ...secret, name }] }, secretCapabilities: SECRET_CAPABILITIES });
   await expect.poll(() => originalHistory(page).isVisible()).toBe(true);
   await expect.poll(() => page.locator("#agent-rail .secret-chip").count()).toBe(1);
 }
@@ -414,6 +424,42 @@ const expectSecretRefusal = (page) => expect.poll(async () => {
 }).toBe("Attach API_KEY again or remove it.");
 const secretPosts = (page) => page.evaluate(() => window.chatFixture.calls.filter(({ method }) => method === "thread.post")
   .map(({ params }) => [params.body, params.thread_id, params.secret_ids || []]));
+
+// The bridge echoes frozen refs, not the secret_ids in the post. No separate
+// inventory read is available here, including on the first paint after reload.
+it.each([390, 1180].flatMap(width => ["light", "dark"].map(theme => ({ width, theme }))))(
+  "keeps a secret-only send across acknowledgement, echo and reload ($width $theme)", async ({ width, theme }) => {
+    await withLayoutPage(async ({ page, basePath }) => {
+      const setTheme = () => page.evaluate(mode => { document.documentElement.dataset.theme = mode; }, theme);
+      const chip = page.locator(".thread-message .thread-secret-chip");
+      const labels = () => chip.allTextContents().then(values => values.map(value => value.trim()));
+      const name = theme === "light" ? "DEPLOY_TOKEN_FOR_THE_STAGING_ENVIRONMENT" : "API_KEY";
+      const expected = [`${name} · Environment · No expiry`];
+      await mountSecretDraft(page, basePath, "", name);
+      await setTheme();
+      await page.evaluate(() => window.chatFixture.blockPosts());
+      await page.locator("#railsend").click();
+      await expect.poll(() => secretPosts(page)).toEqual([["", "thread-1", ["sec_1"]]]);
+      expect.soft(await labels(), "sending").toEqual(expected);
+      await page.evaluate(() => window.chatFixture.releasePosts());
+      await expect.poll(() => page.locator(".delivery-status.queued").count()).toBe(1);
+      expect.soft(await labels(), "acknowledged").toEqual(expected);
+      await page.evaluate(name => window.chatFixture.echoSecret([
+        { secret_id: "sec_1", name, scope: "environment", ttl_seconds: null, expires_at: null },
+      ]), name);
+      await expect.poll(() => page.locator(".delivery-status.sent").count()).toBe(1);
+      expect.soft(await labels(), "bridge echo").toEqual(expected);
+      await page.reload();
+      await mountChat(page, basePath, "3.62.0", false);
+      await setTheme();
+      await expect.poll(() => page.locator(".delivery-status.sent").count()).toBe(1);
+      expect(await labels(), "reload").toEqual(expected);
+      expect(await chip.locator("svg").isVisible()).toBe(true);
+      expect(await chip.locator("button").count()).toBe(0);
+      expect(await chip.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth)).toBe(true);
+      await captureLayout(page, `sent-secret-${width}-${theme}.png`);
+    }, { width, height: 790 });
+  }, 90_000);
 
 it.each(["Use the key I attached", ""])("asks for a drafted secret again before sending to the current thread (words: %j)", async (body) => {
   await withLayoutPage(async ({ page, basePath }) => {
@@ -437,6 +483,7 @@ it("asks for an old message's secret again when it is edited in the current thre
     await page.evaluate(() => window.chatFixture.losePostReply());
     await page.locator("#railsend").click();
     await expect.poll(() => page.getByText("Delivery uncertain", { exact: true }).count()).toBeGreaterThan(0);
+    expect(await page.locator(".thread-message .thread-secret-chip").innerText()).toContain("API_KEY");
     const original = [["Use the key I attached", "thread-1", ["sec_1"]]];
     expect(await secretPosts(page)).toEqual(original);
     await advanceThread(page);

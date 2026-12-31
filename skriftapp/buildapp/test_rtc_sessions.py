@@ -234,11 +234,15 @@ def test_tracking_failure_preserves_direct_access(account, provider, monkeypatch
         monkeypatch.setattr(f"buildapp.turn_logins.{stage}", slow)
     else:
         async def deny(db):
-            action = "INSERT" if stage == "reserve" else "UPDATE OF username"
-            await db.execute(text(f"""
-                CREATE TRIGGER fail_tracking BEFORE {action} ON turn_logins
+            before_insert = text("""
+                CREATE TRIGGER fail_tracking BEFORE INSERT ON turn_logins
                 BEGIN SELECT RAISE(ABORT, 'cannot persist'); END
-            """))
+            """)
+            before_record = text("""
+                CREATE TRIGGER fail_tracking BEFORE UPDATE OF username ON turn_logins
+                BEGIN SELECT RAISE(ABORT, 'cannot persist'); END
+            """)
+            await db.execute(before_insert if stage == "reserve" else before_record)
             await db.commit()
         on_database(account.client, deny)
     session = assert_retry(issue(account))

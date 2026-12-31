@@ -224,7 +224,7 @@ async function seedInputSurface({ name, theme }) {
     },
     "device label": async () => {
       await m.cache.writeCached(m.records.deviceSettingsAddress(device.id), { projects_dir: "/code" });
-      await m.device.renderDeviceSettings({ root, deviceId: device.id, registerDispose: (stop) => disposers.push(stop) });
+      await m.device.renderDeviceSettings({ root, deviceId: device.id, category: "general", registerDispose: (stop) => disposers.push(stop) });
     },
     "filter menu"() {
       const menu = m.filter.mountFilterMenu(root, { name: "labels", label: "Labels", onChange: () => {} });

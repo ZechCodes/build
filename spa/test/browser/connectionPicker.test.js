@@ -70,7 +70,7 @@ const picker = (page) => page.locator("#device-http-transport");
 const routeOption = (page, id) => picker(page).locator(`[data-connection-choice="${id}"]`);
 const savedOption = (page) => picker(page).locator('[data-connection-choice][data-selected]');
 
-it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"]])(
+it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "light"]])(
   "shows cached connection options and requests an update on open at %s px in %s", async (width, theme) => {
     await session.withPage(async ({ page, basePath }) => {
       const desktop = width === 1440;
@@ -118,7 +118,7 @@ it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"]])(
         await routeOption(page, "hosted").getByRole("button").click();
         await review.getByRole("button", { name: "Use connection" }).click();
         await picker(page).getByText("Update the Build desktop app to use this HTTPS connection.", { exact: true }).waitFor();
-        await captureLayout(page, "connection-desktop-update-1440-dark.png");
+        await captureLayout(page, `connection-desktop-update-${width}-${theme}.png`);
       }
     }, { width, height: 800, hasTouch: width <= 760 });
   }, 30_000);

@@ -121,6 +121,18 @@ holds its slot until deleted. The capacity comes from the provisioner's
   `page_size` (1–100), `sort` (turn, tunnels, account) and `order`
   (asc, desc). Default order is highest TURN first, 50 per page.
 
+The read-only **Usage** page at `/admin/usage` shares the administrator
+API's queries and active-administrator check. It compares this channel's
+TURN estimate with Cloudflare's shared allowance. Other Realtime traffic
+can change the bill. The page separates untagged and unknown traffic from
+the sampling difference, warns about missing intervals and checks the
+newest covered interval even across a month boundary. Accounts are
+searchable by name, address or UUID. Near limit starts at 80% of either
+allowance. Last connection is the latest device heartbeat.
+`/admin/usage/{account_id}` shows monthly estimates, paired devices,
+held slots and the operator who last changed each current override.
+Names, addresses and audit details stay out of the usage API.
+
 `unavailable` means no successful poll covers the month and byte counts
 are null. A measured zero is distinct. `stale` means the last poll trails
 the earlier of now and month end by more than 15 minutes. `available`

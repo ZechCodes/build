@@ -36,14 +36,19 @@ def status(last_poll, now, end):
     return "stale" if min(now, end) - last_poll > STALE_AFTER else "available"
 
 
-async def account_history(db: AsyncSession, user_id: UUID, environment: str, now: datetime):
-    tag = await db.scalar(select(TurnTag.tag).where(
-        TurnTag.environment == environment, TurnTag.user_id == user_id,
-    ))
+def utc_bucket(db):
     # UTC grouping even when the PostgreSQL session timezone is local.
     stamp = Bucket.bucket
     if db.get_bind().dialect.name == "postgresql":
         stamp = func.timezone("UTC", stamp)
+    return stamp
+
+
+async def account_history(db: AsyncSession, user_id: UUID, environment: str, now: datetime):
+    tag = await db.scalar(select(TurnTag.tag).where(
+        TurnTag.environment == environment, TurnTag.user_id == user_id,
+    ))
+    stamp = utc_bucket(db)
     year, month = extract("year", stamp), extract("month", stamp)
     rows = await db.execute(
         select(year, month, func.sum(case((Bucket.tag == tag, Bucket.egress_bytes), else_=0)),

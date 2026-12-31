@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
 
+import reading from "../../../fixtures/api/device-metrics/partial.json";
+
 const modules = {
+  metrics: "src/core/deviceMetrics.js",
   app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
   rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
 };
@@ -33,22 +36,27 @@ function accountUsage(bytes, count) {
   };
 }
 
-async function openApp(page, basePath, { theme, bytes, count }) {
+async function openApp(page, basePath, { theme, bytes, count, state }) {
   page.setDefaultTimeout(10_000);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.clock.setFixedTime(new Date(updated));
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
-  await page.route("**/api/usage", (route) => route.fulfill({ json: accountUsage(bytes, count) }));
+  const usage = accountUsage(bytes, count);
+  if (state === "at-limit") usage.turn.decision = "limit";
+  if (state === "near-limit") usage.turn.decision = "warning";
+  if (state === "stale") usage.turn.status = "stale";
+  await page.route("**/api/usage", (route) => route.fulfill({ json: usage }));
   await mountLayout(page, body, { basePath });
   await page.evaluate(() => {
     document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee">');
   });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async ({ devices, theme }) => {
+  await page.evaluate(async ({ devices, theme, reading }) => {
     const { app, cache, ring, rail, toolbar } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
     history.replaceState(null, "", "#/inbox");
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
+    await window.__layoutModules.metrics.writeDeviceMetrics(devices[0].id, reading);
     app.App.devices = devices;
     ring.mountConnectionStatus();
     app.initRouter();
@@ -56,12 +64,12 @@ async function openApp(page, basePath, { theme, bytes, count }) {
     await rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { devices, theme });
+  }, { devices, theme, reading });
 }
 
 async function checkLayout(page, selector, name) {
   const overflow = await page.locator(selector).evaluate((node) => [node, ...node.querySelectorAll("*")]
-    .filter((part) => part.clientWidth && part.scrollWidth > part.clientWidth + 1)
+    .filter((part) => !part.matches(".sr-only") && part.clientWidth && part.scrollWidth > part.clientWidth + 1)
     .map((part) => part.className));
   expect(overflow).toEqual([]);
   await captureLayout(page, name);
@@ -73,18 +81,59 @@ function expectUsage(text, { state, bytes, count }) {
   if (bytes === null) expect(text).toMatch(/unavailable/i);
   else expect(text).toContain(`${bytes / 1e9} GB of 10 GB`);
   if (state === "near-limit") expect(text).toMatch(/near limit/i);
+  if (state === "at-limit") {
+    expect(text).toContain("At limit");
+    expect(text).toContain("monthly TURN limit");
+  }
+  if (state === "stale") expect(text).toContain("Out of date");
   if (state === "over-limit") expect(text).toMatch(/over limit/i);
   if (state === "low") expect(text).not.toMatch(/near limit|over limit/i);
 }
 
-it.each([
+const cases = [
   { state: "low", bytes: 1.2e9, count: 1, width: 1440, theme: "light" },
   { state: "near-limit", bytes: 9.2e9, count: 2, width: 320, theme: "dark" },
+  { state: "at-limit", bytes: 10e9, count: 2, width: 390, theme: "light" },
   { state: "over-limit", bytes: 12.5e9, count: 2, width: 1440, theme: "dark" },
   { state: "unavailable", bytes: null, count: 1, width: 320, theme: "light" },
-])("opens Insights from the device menu at $width px with $state usage", async (fixture) => {
-  const { state, width } = fixture;
-  const touch = width === 320;
+  { state: "stale", bytes: 2e9, count: 1, width: 390, theme: "dark" },
+];
+
+const fixtures = process.env.BUILD_LAYOUT_SCREENSHOTS
+  ? cases.flatMap(sample => [1440, 390, 320].flatMap(width => ["light", "dark"].map(theme => ({ ...sample, width, theme }))))
+  : cases;
+
+async function checkStrip(usage, fixture) {
+  const [turn, tunnels] = await usage.locator(".usage-line").evaluateAll(lines => lines.map(line => line.getBoundingClientRect()));
+  expect(turn.y).toBe(tunnels.y);
+  expect(turn.right).toBeLessThan(tunnels.x);
+  expect(turn.width).toBeCloseTo(tunnels.width, 0);
+  if (fixture.state === "low") expect((await usage.boundingBox()).height).toBeLessThanOrEqual(64);
+  const menu = usage.page().locator("#connection-device-menu");
+  expect(await menu.getByRole("button", { name: /Insights.*TURN.*Tunnels.*of 3/ }).count()).toBe(1);
+  expect((await usage.boundingBox()).y).toBeLessThan((await menu.locator("[data-device]").first().boundingBox()).y);
+  expect(await menu.innerText()).toMatch(/CPU 12%.*Mem.*Disk/s);
+}
+
+async function checkPanels(insights, touch) {
+  const [turn, tunnels, info, history] = await insights.locator("section, [role=note]")
+    .evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+  if (touch) expect(tunnels.top).toBeGreaterThan(turn.bottom);
+  else {
+    expect(tunnels.top).toBe(turn.top);
+    expect(tunnels.left).toBeGreaterThan(turn.right);
+  }
+  expect(info.top).toBeGreaterThanOrEqual(Math.max(turn.bottom, tunnels.bottom));
+  expect(history.top).toBeGreaterThan(info.bottom);
+  const note = insights.getByRole("note");
+  expect(await note.innerText()).toContain("Invite preview");
+  expect(await note.locator("svg").count()).toBe(1);
+}
+
+it.each(fixtures)("opens Insights at $width px in $theme with $state usage", async (fixture) => {
+  const { state, width, theme } = fixture;
+  const name = `usage-${state}-${width}-${theme}`;
+  const touch = width < 600;
   await withPage(async ({ page, basePath }) => {
     await openApp(page, basePath, fixture);
     const ring = page.locator("#connection-status-button");
@@ -93,11 +142,15 @@ it.each([
     const usage = page.locator("#connection-device-menu .connection-usage");
     await usage.waitFor();
     expectUsage(await usage.innerText(), fixture);
-    await checkLayout(page, "#connection-device-menu", `usage-${state}-menu.png`);
+    await checkStrip(usage, fixture);
+    await checkLayout(page, "#connection-device-menu", `${name}-menu.png`);
     if (touch) await usage.tap();
     else {
-      await page.keyboard.press("End");
-      await page.keyboard.press("ArrowUp");
+      await page.keyboard.press("Tab");
+      expect(await usage.evaluate((button) => button === document.activeElement)).toBe(true);
+      await page.keyboard.press("Tab");
+      expect(await page.locator(":focus").getAttribute("data-device-overview")).toBeTruthy();
+      await page.keyboard.press("Shift+Tab");
       expect(await usage.evaluate((button) => button === document.activeElement)).toBe(true);
       await page.keyboard.press("Enter");
     }
@@ -110,7 +163,8 @@ it.each([
     expectUsage(detail, fixture);
     expect(detail).toContain("3.5 GB");
     expect(detail).toContain("These limits are for the invite preview and may change.");
-    await checkLayout(page, ".usage-insights", `usage-${state}-page.png`);
+    await checkPanels(insights, touch);
+    await checkLayout(page, ".usage-insights", `${name}-page.png`);
     await page.goBack();
     await page.waitForFunction(() => location.hash === "#/inbox" && document.activeElement?.id === "connection-status-button");
   }, { width, height: 900, hasTouch: touch });

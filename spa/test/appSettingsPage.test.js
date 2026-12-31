@@ -113,6 +113,7 @@ describe("the App settings page", () => {
       const detail = () => find(".usage-insights")?.textContent;
       await vi.waitFor(() => expect(detail()).toContain("Team <test>"));
       expect(detail()).not.toMatch(/invite preview|free/i);
+      expect(find(".usage-insights [role=note]")).toBeNull();
       expect(detail()).toContain("0 B of 20 GB");
       expect(detail()).toContain("2 of 1");
       expect(detail()).toContain("Over limit");
@@ -131,6 +132,10 @@ describe("the App settings page", () => {
       expect(detail()).toContain("Office <desktop>");
       expect(find(".usage-insights desktop")).toBeNull();
       const { refreshAccountUsage } = await import("../src/core/accountUsage.js");
+      api.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await refreshAccountUsage();
+      await vi.waitFor(() => expect(detail()).toContain("Current usage unavailable"));
+      expect(detail()).toContain("Team <test>");
       data.turn = { ...turn, status: "unavailable", egress_bytes: null, updated_at: null };
       await refreshAccountUsage();
       await vi.waitFor(() => expect(detail()).toMatch(/unavailable/i));

@@ -3,8 +3,8 @@
 //
 // The conversation head's ⋮ (#124) holds two different kinds of row — what
 // the agent opened, and the conversation's settings — so the menu learned
-// groups: each headed by what it holds, a setting's rows a radio set. And a
-// menu a screen reader can tell apart is a menu the keyboard has to reach.
+// groups: each headed by what it holds. A menu a screen reader can tell
+// apart is a menu the keyboard has to reach.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { groupedMenuButtonMarkup, menuButtonMarkup, mountMenuIfChanged, mountSplitMenu, splitButtonMarkup } from "../src/core/splitButton.js";
 import { motionBeat } from "./motionRecorder.js";
@@ -21,6 +21,14 @@ const GROUPS = [
     ],
   },
 ];
+
+const switchMarkup = (activity, otherAgents, disabled = false) => groupedMenuButtonMarkup("⋮", [
+  GROUPS[0],
+  { id: "detail", label: "Detail", options: [
+    { id: "detail:activity", label: "Activity", switch: true, selected: activity, disabled },
+    { id: "detail:other-agents", label: "Other agent messages", switch: true, selected: otherAgents },
+  ] },
+], { title: "Conversation menu", icon: true });
 
 const keydown = (target, key) => {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
@@ -74,6 +82,15 @@ describe("groupedMenuButtonMarkup", () => {
     expect(row("detail:agent").getAttribute("aria-checked")).toBe("false");
     expect(row("detail:agent").classList.contains("on")).toBe(false);
     expect([...host.querySelectorAll(".mi")].every((each) => each.getAttribute("tabindex") === "-1")).toBe(true);
+  });
+
+  it("exposes the independent settings as switches with a stable label", () => {
+    document.body.innerHTML = switchMarkup(true, false);
+    const switches = [...document.querySelectorAll('button[role="switch"]')];
+
+    expect(switches.map((row) => row.textContent)).toEqual(["Activity", "Other agent messages"]);
+    expect(switches.map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+    expect(switches.map((row) => row.tabIndex)).toEqual([-1, -1]);
   });
 
   it("says the opener holds a menu, and that it is shut", () => {
@@ -250,6 +267,64 @@ describe("mountMenuIfChanged", () => {
       { id: "detail:agent", label: "Agent only", description: "", selected: level === "agent" },
     ] },
   ], { title: "Conversation menu", icon: true });
+
+  it("toggles switches by keyboard and click, keeping the menu and its focus through each repaint", async () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const settings = { "detail:activity": true, "detail:other-agents": false };
+    const onChoose = vi.fn((action) => {
+      settings[action] = !settings[action];
+      paint();
+    });
+    const paint = () => mountMenuIfChanged(container, switchMarkup(...Object.values(settings)), { onChoose });
+    paint();
+    const caret = container.querySelector(".caret");
+    const menu = container.querySelector(".splitmenu");
+    const [activity, otherAgents] = menu.querySelectorAll('[data-group="detail"] .mi');
+    keydown(caret, "ArrowUp");
+
+    expect(document.activeElement).toBe(otherAgents);
+    expect(keydown(otherAgents, " ").defaultPrevented).toBe(true);
+    expect(caret.getAttribute("aria-expanded")).toBe("true");
+    expect(otherAgents.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(otherAgents);
+    activity.querySelector(".mt").click();
+    expect(activity.getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(activity);
+    expect(keydown(activity, "Enter").defaultPrevented).toBe(true);
+    expect(activity.getAttribute("aria-checked")).toBe("true");
+    await motionBeat();
+
+    expect(onChoose.mock.calls).toEqual([["detail:other-agents"], ["detail:activity"], ["detail:activity"]]);
+    expect(container.querySelector(".splitmenu")).toBe(menu);
+    expect(menu.hidden).toBe(false);
+    expect(caret.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(activity);
+    keydown(activity, "Escape");
+    await motionBeat();
+    expect(menu.hidden).toBe(true);
+    expect(document.activeElement).toBe(caret);
+  });
+
+  it("leaves an unavailable switch off when pressed", () => {
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const onChoose = vi.fn();
+    mountMenuIfChanged(container, switchMarkup(false, false, true), { onChoose });
+    const caret = container.querySelector(".caret");
+    keydown(caret, "ArrowUp");
+    keydown(document.activeElement, "ArrowUp");
+    const activity = document.activeElement;
+
+    expect(activity.dataset.action).toBe("detail:activity");
+    expect(activity.getAttribute("aria-disabled")).toBe("true");
+    activity.click();
+    keydown(activity, " ");
+    expect(onChoose).not.toHaveBeenCalled();
+    expect(activity.getAttribute("aria-checked")).toBe("false");
+    expect(caret.getAttribute("aria-expanded")).toBe("true");
+    keydown(activity, "Escape");
+  });
 
   it("patches selected marks and labels on the live rows without reopening or moving focus", async () => {
     const container = document.createElement("div");

@@ -1411,6 +1411,19 @@ tr.dhl td { background:var(--hl-bg) !important; } tr.dhl td.ln { background:var(
 .splitmenu .menu-group .mi[role="menuitemradio"]:has(> .md:empty)::before { top:calc(50% - 6.5px); }
 .splitmenu .menu-group .mi[aria-checked="true"]::before { border-color:var(--accent); background:var(--accent);
   box-shadow:inset 0 0 0 2.5px var(--panel); }
+.splitmenu .mi:where([role="switch"]) { appearance:none; width:100%; border:0; background:transparent;
+  font-family:inherit; line-height:inherit; text-align:start; flex-direction:row; align-items:center;
+  justify-content:space-between; gap:12px; }
+.menu-switch-copy { display:flex; flex-direction:column; gap:1px; min-width:0; overflow-wrap:anywhere; }
+.menu-switch-track { display:flex; align-items:center; flex:none; box-sizing:border-box;
+  width:36px; height:20px; padding:2px; border:1px solid transparent; border-radius:999px; background:var(--secondary); }
+.menu-switch-track::after { content:""; width:14px; height:14px; border-radius:50%; background:var(--raised); }
+[role="switch"][aria-checked="true"] .menu-switch-track { justify-content:flex-end;
+  border-color:var(--accent); background:var(--mint); }
+[role="switch"][aria-checked="true"] .menu-switch-track::after { background:var(--on-mint); }
+@media (any-pointer:coarse) {
+  .splitmenu .mi[role="switch"] { min-height:44px; }
+}
 /* The git bar sits at the top of its pane: a menu opening upward from it runs
    under the navigation bar and is cut off, so its menus open downward. */
 .gp-toolbar .splitmenu { top:calc(100% + 6px); bottom:auto; }

@@ -5,11 +5,12 @@ import { longChatModules, mountLongChat } from "./longChatSeed.mjs";
 const copyModules = { copy: "src/core/copyControls.js" };
 const session = await useLayoutSession([], [longChatModules, copyModules].map(Object.values));
 const body = "The conversation should keep the speaker and the message controls together as the reader scrolls.\n\n".repeat(24);
+const reviewer = { id: "reviewer", name: "Reviewer", owner: { kind: "project", id: "mark-project", name: "Build" } };
 const replies = {
   2: { role: "agent", body },
   3: { role: "agent", body },
   4: { role: "user", body },
-  5: { role: "user", from_agent: { id: "reviewer", name: "Reviewer", owner: { kind: "project", id: "mark-project", name: "Build" } }, body },
+  5: { role: "user", from_agent: reviewer, body },
   6: { role: "agent", body },
 };
 
@@ -59,22 +60,25 @@ async function handoff(row) {
   return samples;
 }
 
+const chats = ["project", "workspace"].flatMap(kind => ["light", "dark"].map(theme => ({ kind, theme })));
 for (const [layout, size] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]]) {
-  it.each(["light", "dark"])(`pins only the current speaker and their actions in a ${layout} %s chat`, async theme => {
+  it.each(chats)(`pins only the current speaker and their actions in a ${layout} $theme $kind chat`, async ({ kind, theme }) => {
     await session.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(5000);
       await page.emulateMedia({ reducedMotion: "reduce" });
       // Exercise the older bridge's extra project notice on the phone.
-      const banner = layout === "phone" && theme === "light";
-      await mountLongChat(page, basePath, { total: 10, every: 10, replies, projectWorkers: !banner });
+      const banner = kind === "project" && layout === "phone" && theme === "light";
+      await mountLongChat(page, basePath, { kind, total: 10, every: 10, replies, projectWorkers: !banner });
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       const message = (n) => page.locator(`.thread-message[data-sequence="${n}"]`);
       const agent = message(2), grouped = message(3), user = message(4), other = message(5);
       await agent.locator(".message-reply").waitFor();
       expect(await page.locator(".rail-project-agents-update").isVisible()).toBe(banner);
-      await page.locator(".rail-surface-menu .caret").click();
-      await page.locator('.rail-surface-menu [data-action="detail:otherAgents"]').click();
-      await page.keyboard.press("Escape");
+      if (kind === "project") {
+        await page.locator(".rail-surface-menu .caret").click();
+        await page.locator('.rail-surface-menu [data-action="detail:otherAgents"]').click();
+        await page.keyboard.press("Escape");
+      }
       await page.locator("#rail-body").dispatchEvent("wheel");
       await other.locator(".thread-arrival-press").click();
       const expectPinned = async (row, count) => {
@@ -96,10 +100,11 @@ for (const [layout, size] of [["phone", { width: 390, height: 844 }], ["desktop"
         for (const [label, row, count] of [["agent", agent, 5], ["grouped", grouped, 5], ["user", user, 4], ["other", other, 5]]) {
           await row.evaluate(scrollIntoMessage, 360);
           await expectPinned(row, count);
-          await captureLayout(page, `speaker-${layout}-${theme}-${state}-${label}.png`);
+          await captureLayout(page, `speaker-${kind}-${layout}-${theme}-${state}-${label}.png`);
         }
         await agent.evaluate(scrollIntoMessage, 360);
       };
+      expect(await page.locator("[data-floating-panels-bar]").isVisible()).toBe(false);
       await checkSpeakers("absent");
 
       // Change the cached message under the pinned speaker without scrolling.

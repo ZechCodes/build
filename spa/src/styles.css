@@ -167,6 +167,8 @@
 /* The row says the same thing the ring does, in the same colours. */
 .connection-menu .mi[data-status="connected"] .md { color:var(--green); }
 .connection-menu .mi[data-status="attempting"] .md, .connection-menu .mi[data-status="waiting"] .md { color:var(--amber); }
+.text-icon { display:inline-block; flex:none; width:1.15em; height:1.15em; vertical-align:-.2em; }
+.text-icon svg { display:block; width:100%; height:100%; }
 .sr-only {
   position:absolute!important; width:1px!important; height:1px!important; padding:0!important;
   margin:-1px!important; overflow:hidden!important; clip:rect(0,0,0,0)!important;
@@ -2225,12 +2227,14 @@ a.md-ref { color:var(--accent); text-decoration:none; }
 a.md-ref:hover { text-decoration:underline; }
 .md-ref-code { font-family:var(--mono); font-size:.92em; }
 .md-ref-missing { text-decoration:underline dotted var(--dim); text-underline-offset:3px; cursor:help; }
-/* A web link (#256) is in the accent like a reference, and carries a small ↗
-   after it: it leaves Build for a new tab or the system browser, where a
-   reference moves the reader within it. The mark is decoration, not a word. */
+/* Keep the arrow inline with the final character. An empty inline's padding
+   reserves its width without an inline-block's extra line-break opportunity. */
 a.md-link { color:var(--accent); text-decoration:none; overflow-wrap:anywhere; }
 a.md-link:hover { text-decoration:underline; }
-a.md-link::after { content:"\2197" / ""; margin-left:.12em; font-size:.8em; opacity:.7; }
+a.md-link::after {
+  content:""; margin-inline-start:.1em; padding-inline-end:.86em; background:currentColor; opacity:.8;
+  mask:url("lucide-static/icons/arrow-up-right.svg") center / 1.4em no-repeat;
+}
 /* Inline code in prose still wraps with the sentence around it: only a fenced
    block scrolls. */
 .md-code code { white-space:inherit; font:inherit; background:none; padding:0; }

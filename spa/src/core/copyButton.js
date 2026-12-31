@@ -7,18 +7,15 @@
 // changes the words changes what is copied with them. Code needs none: its block
 // already holds it whole.
 
-import { ICON_CHECK, ICON_COPY, ICON_REPLY, ICON_WRAP_TEXT } from "./icons.js";
+import { bareIcon, ICON_CHECK, ICON_COPY, ICON_REPLY, ICON_WRAP_TEXT } from "./icons.js";
 import { codeWraps } from "./codeWrap.js";
 import { secretSummary } from "./sentSecrets.js";
 import { esc } from "./text.js";
 
 export const COPY_TEXT_ATTRIBUTE = "data-copy-text";
 
-/// An icon with no whitespace around its shapes: a selection dragged over the
-/// button has nothing in it to pick up.
-const bare = (icon) => icon.replace(/<!--[\s\S]*?-->/g, "").replace(/>\s+</g, "><").trim();
-const COPY_ICONS = bare(ICON_COPY) + bare(ICON_CHECK);
-const WRAP_ICON = bare(ICON_WRAP_TEXT);
+const COPY_ICONS = bareIcon(ICON_COPY) + bareIcon(ICON_CHECK);
+const WRAP_ICON = bareIcon(ICON_WRAP_TEXT);
 
 const buttonHtml = (className, name, attributes, icons) =>
   `<button type="button" class="copy-button ${className}" aria-label="${name}" title="${name}"${attributes}>${icons}</button>`;
@@ -63,7 +60,7 @@ export function messageCopyButtonHtml(markdown, secrets) {
 export const commentCopyButtonHtml = (row, context) =>
   row.actor && row.actor.kind !== "user" ? messageCopyButtonHtml(row.body, context.taskSecrets?.hidden ? null : row.secrets) : "";
 
-const REPLY_ICON = bare(ICON_REPLY);
+const REPLY_ICON = bareIcon(ICON_REPLY);
 
 const replyButtonHtml = (id, review = false) => {
   const attribute = review ? "data-review-reply" : "data-reply-to";

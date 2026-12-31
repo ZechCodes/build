@@ -2088,7 +2088,7 @@ function activityRow(item, index, agentLabel, folding) {
   );
   return Object.assign(row, {
     activity: {
-      icon: meta.icon,
+      icon: meta.icon ?? eventIcon(event.event),
       statusLine: !meta.activity,
       sequence: event.sequence,
       meat: meta.activity ? activityMeat(event, meta, agentLabel) : lifecycleMeat(event, meta, agentLabel),

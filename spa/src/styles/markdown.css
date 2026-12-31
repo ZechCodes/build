@@ -74,6 +74,10 @@ a.md-anchor:focus-visible, [data-md-heading]:focus-visible {
 }
 .md-footnotes { margin-top:1.75em; padding-top:.75em; border-top:1px solid var(--line2); color:var(--ink2); font-size:.9em; }
 .md-footnote-ref a, .md-footnote-backref { color:var(--accent); text-decoration:none; }
+.md-footnote-backref::after {
+  content:""; padding-inline-end:1.2em; background:currentColor;
+  mask:url("lucide-static/icons/reply.svg") center / contain no-repeat;
+}
 .md-footnote-ref a:hover, .md-footnote-backref:hover { text-decoration:underline; }
 .md-footnotes li { scroll-margin-block:24px; }
 

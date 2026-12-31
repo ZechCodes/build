@@ -12,6 +12,9 @@ use super::discovery::CanonicalOrigin;
 use super::endpoint_state::{persist_bytes, StateTransaction};
 use super::settings::{HttpSettings, OriginMode};
 
+pub mod cli;
+pub mod live;
+
 const FILE: &str = "connections.json";
 const LIMIT: u64 = 65536;
 

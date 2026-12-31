@@ -84,22 +84,41 @@ and `chmod 600 key.pem`. The bridge user must own the key.
 
 ## Save the address on the bridge
 
-Finish any agent and terminal work before restarting the bridge.
-Replace both examples and run this as one command. If you installed with
-custom `BRIDGE_*` settings, supply those again too.
+Run these commands on the bridge machine as the bridge user. Replace the
+name and IP with yours. The first command checks the local configuration.
+It cannot establish whether a phone can reach the address.
 
-```
-BRIDGE_HTTP_ENABLED=true \
-BRIDGE_HTTP_BIND=100.101.102.103:9443 \
-BRIDGE_HTTP_ORIGIN=https://bridge.tailNNNN.ts.net:9443 \
-BRIDGE_HTTP_TLS_CERT="$HOME/.config/build-tailnet/cert.pem" \
-BRIDGE_HTTP_TLS_KEY="$HOME/.config/build-tailnet/key.pem" \
-"$HOME/.local/bin/build-bridge" install-service
+```bash
+bridge="$HOME/.local/bin/build-bridge"
+"$bridge" connections list
+"$bridge" connections test \
+  --origin https://bridge.tailNNNN.ts.net:9443 --bind 100.101.102.103:9443 \
+  --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem"
 ```
 
-On Linux, run `systemctl --user restart build-bridge.service`. On a Mac,
-the command restarts the bridge for you. The settings survive in-app
-updates. Repeat the setup after a manual reinstall.
+The bridge terminates TLS. The app and bridge can read your work, prompts
+and terminal traffic. The issuer learns the address, including private
+addresses. Clients that support Automatic can use Direct HTTPS. Adding it
+occupies the single HTTPS slot and can disconnect a hosted tunnel.
+If you agree, save the same address and files.
+
+```bash
+"$bridge" connections add \
+  --origin https://bridge.tailNNNN.ts.net:9443 --bind 100.101.102.103:9443 \
+  --cert "$HOME/.config/build-tailnet/cert.pem" --key "$HOME/.config/build-tailnet/key.pem" \
+  --accept-direct
+```
+
+The running bridge picks up changes automatically. Keep the ID printed by
+`connections list` for `connections edit ID` and `connections test ID`. See
+`connections help` for the options. You can repair settings even if the app
+cannot connect. To re-enable a disabled address, use
+`connections edit ID --enable --accept-direct`.
+
+Upgrading imports the old service's `BRIDGE_HTTP_*` settings once. Leave
+those settings and files intact while you might roll back. The previous
+version ignores changes made with this CLI and uses its original service
+environment, including the old enabled flag.
 
 ## Connect from your phone or laptop
 
@@ -124,5 +143,5 @@ new expiry date. Restart the service on Linux. On a Mac, repeat the full
 ## Switch back to WebRTC
 
 1. In **Devices & keys**, press **Settings…** beside the computer and open **Connection**. Set **Views and actions** to **WebRTC** and press **Remove HTTPS address**.
-2. To stop the listener, open a fresh terminal without the `BRIDGE_HTTP_*` settings. Run `"$HOME/.local/bin/build-bridge" install-service`. On Linux, restart the service again.
+2. On the bridge machine, find the ID with `build-bridge connections list`. Use `build-bridge connections disable ID --confirm-last-route` to keep the configuration or `build-bridge connections remove ID --confirm-last-route` to forget it. Either stops the listener and can disconnect clients. Neither requests a hosted tunnel.
 3. Check that a task opens. You can now delete the certificate and key files you made.

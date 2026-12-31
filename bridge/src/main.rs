@@ -65,9 +65,12 @@ use build_bridge::config::{self, BridgeConfig};
 use build_bridge::device_authority::DeviceAuthority;
 use build_bridge::execution::ExecutionService;
 use build_bridge::harness::{run_pi_rpc_command, HarnessContext};
-use build_bridge::http::connections::Connections;
+use build_bridge::http::connections::{
+    cli,
+    live::{self, Selection},
+    Connections,
+};
 use build_bridge::http::hosted::{self, LocalTransport};
-use build_bridge::http::settings::{HttpSettings, OriginMode};
 use build_bridge::liveness::DedicatedRuntime;
 use build_bridge::notify::Notifier;
 use build_bridge::presence::PresenceReporter;
@@ -175,6 +178,14 @@ async fn dispatch(command: &str) {
     match command {
         "mcp" => mcp_stdio(dev_config.as_ref()),
         build_bridge::harness::opencode::supervisor::MCP_COMMAND => mcp_stdio(dev_config.as_ref()),
+        "connections" => {
+            let config = dev_config.unwrap_or_else(bridge_config);
+            let args: Vec<_> = std::env::args().skip(2).collect();
+            if let Err(error) = cli::run(&config.state_root, &args) {
+                eprintln!("{error}");
+                std::process::exit(2);
+            }
+        }
         "provision" => provision(),
         "pair" => pair().await,
         "backup" => backup(),
@@ -189,7 +200,7 @@ async fn dispatch(command: &str) {
         }
         other => {
             eprintln!(
-                "unknown command: {other}\nusage: build-bridge [serve|pair [--retire]|backup <path>|provision|install-service [--skip-linger]|uninstall-service|update-helper <job-path>|--version]"
+                "unknown command: {other}\nusage: build-bridge [serve|connections help|pair [--retire]|backup <path>|provision|install-service [--skip-linger]|uninstall-service|update-helper <job-path>|--version]"
             );
             std::process::exit(2);
         }
@@ -696,9 +707,9 @@ fn start_http_service(
     reachable: Reachability,
     voice: Option<Arc<VoiceService>>,
 ) -> Option<HttpService> {
-    let (mode, settings) = personal_http_settings(&runtime.config.state_root);
+    let selection = personal_http_settings(&runtime.config.state_root);
     let Some(stored) = stored.cloned() else {
-        if settings.is_some() {
+        if selection.direct.is_some() {
             exit_startup(
                 "HTTP requires the file-backed paired identity; provisioned relay-only keys are insufficient".into(),
             );
@@ -708,7 +719,7 @@ fn start_http_service(
     let state_path = runtime.tasks_dir.join("http-endpoint.json");
     let issuer = &runtime.config.api_url;
     transport.begin_rtc_policy_check();
-    transport.restore_hosted_history(&state_path, mode, &stored, issuer);
+    transport.restore_hosted_history(&state_path, selection.mode, &stored, issuer);
     transport.log_initial_check();
     let services = hosted::Services {
         voice,
@@ -724,61 +735,15 @@ fn start_http_service(
     };
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
-    let task = liveness.spawn(run_http_services(services, mode, settings, stopped));
+    let task = liveness.spawn(live::run(services, selection, stopped));
     Some((stop, task))
 }
 
-fn personal_http_settings(root: &std::path::Path) -> (OriginMode, Option<HttpSettings>) {
-    // Preserve the legacy presence check even for a non-UTF-8 origin. An
-    // invalid personal configuration must never opt the device into hosted.
-    let connections = Connections::initialize(root, |name| {
+fn personal_http_settings(root: &std::path::Path) -> Selection {
+    // A present, non-UTF-8 origin must still reserve the personal slot.
+    Selection::from_settings(Connections::initialize(root, |name| {
         std::env::var_os(name).map(|value| value.into_string().unwrap_or_default())
-    });
-    match connections {
-        Ok(config) => (
-            config.mode,
-            config.active().map(|route| route.settings.clone()),
-        ),
-        Err(error) => {
-            eprintln!("HTTP is off: cannot load connection settings: {error}");
-            (OriginMode::Personal, None)
-        }
-    }
-}
-
-async fn run_http_services(
-    services: hosted::Services,
-    mode: OriginMode,
-    settings: Option<HttpSettings>,
-    stopped: tokio::sync::watch::Receiver<bool>,
-) -> Result<(), String> {
-    let (ready, readiness) = tokio::sync::watch::channel(false);
-    let personal = async {
-        if mode == OriginMode::Personal {
-            let result = build_bridge::http::supervisor::run_with_ready(
-                settings,
-                services.identity.clone(),
-                services.issuer.clone(),
-                services.web_origin.clone(),
-                services.state_path.clone(),
-                services.execution.clone(),
-                build_bridge::http::supervisor::HttpSignals {
-                    shutdown: stopped.clone(),
-                    ready: Some(ready),
-                    voice: services.voice.clone(),
-                },
-            )
-            .await;
-            if let Err(error) = result {
-                eprintln!("HTTP is off: personal HTTP supervisor failed: {error}");
-            }
-        }
-    };
-    let ((), result) = tokio::join!(
-        personal,
-        services.clone().run(mode, readiness, stopped.clone())
-    );
-    result
+    }))
 }
 
 async fn await_daemon_stop(

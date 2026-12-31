@@ -18,7 +18,6 @@ export const SELECT_SOURCES = {
   "core/diffSort.js": "task controls",
   "core/dynamicModelPicker.js": "dynamic model picker",
   "core/harnessDefaults.js": "local settings / workspace settings",
-  "core/httpTransportControls.js": "device settings",
   "core/inboxCreate.js": "groupedInbox.test.js / project picker",
   "core/inboxCreateAgentForm.js": "groupedInbox.test.js / workspace picker",
   "core/inboxFilterPanel.js": "groupedInbox.test.js / type filter",
@@ -50,7 +49,7 @@ export const SELECT_SOURCES = {
 export const SELECT_SURFACES = [
   { name: "project Terminal", selectors: ['[aria-label="Terminal source"]'] },
   { name: "local settings", selectors: ["#creationdev", "#defprovider", "[data-harness-model]", "[data-harness-effort]"] },
-  { name: "device settings", selectors: ["#device-transport", "[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
+  { name: "device settings", selectors: ["[data-agent-mode]", "#defaultharness", "#projectagentharness", "#projectagentmodel", "#projectagenteffort", "[data-capability]", '[data-isolation="select"]'] },
   { name: "transcription settings", selectors: ["#transcription-mode", "#transcription-device", "#transcription-transcriber"] },
   { name: "task controls", selectors: ["#task-status", "#task-priority", "[data-waiting-choice]", "#assign-assignee", "#assign-isolation", "#assign-choice-provider", "#assign-choice-model", "#assign-choice-effort", "#capture-project", "#create-work-isolation", ".diffsort-select", "select.mini"] },
   { name: "new environment", selectors: ["#create-environment-device", "#create-environment-isolation"] },
@@ -96,7 +95,6 @@ const modules = {
   reviewLifecycle: "src/core/taskReviewLifecycle.js",
   waiting: "src/core/taskWaitingOnRender.js",
   subtasks: "src/core/taskSubtaskSectionRender.js",
-  httpControls: "src/core/httpTransportControls.js",
   secretUi: "src/core/secretComposer.js",
   secretEdit: "src/core/secretEditDialog.js",
   secretInventory: "src/core/secretInventoryRender.js",
@@ -151,9 +149,6 @@ async function seedSelectSurface({ name, theme, catalog, device, project, settin
   if (name === "device settings") {
     root.innerHTML = `<div id="device-bridge-panels">${m.panels.devicePanelHostsHtml()}</div>`;
     disposers.push(m.panels.standUpDevicePanels({ bridgeHost: root.firstElementChild, callRpc, device }));
-    const transportHost = document.createElement("section");
-    root.append(transportHost);
-    disposers.push(m.httpControls.mountHttpTransportControls(transportHost, device.id));
   }
   if (name === "transcription settings") {
     document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="11111111-1111-4111-8111-111111111111">');

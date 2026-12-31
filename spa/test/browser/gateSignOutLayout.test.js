@@ -9,9 +9,11 @@ let session;
 beforeAll(async () => { session = await openLayoutSession(); }, 30_000);
 afterAll(async () => { await session?.close(); });
 
-it.each([390, 1280])("keeps device status above the waiting screen's transport sheet at %i px", async (width) => {
+it.each([390, 1280])("keeps device status above the waiting screen's connection picker at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
-    const devices = [{ id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "offline" }];
+    const devices = [{ id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "online",
+      transport: { source: "hosted", rtc_allowed: false, origin: "https://workstation.example", assignment_revision: 1 },
+    }];
     await page.route("**/api/devices", route => route.fulfill({ json: { devices } }));
     await mountLayout(page, body, { basePath });
     await loadBrowserModules(page, { gate: "src/views/gate.js", ring: "src/connectionStatus.js" }, basePath);
@@ -20,10 +22,17 @@ it.each([390, 1280])("keeps device status above the waiting screen's transport s
       ring.mountConnectionStatus();
       await gate.boot();
     });
-    const transport = page.getByRole("button", { name: "Transport", exact: true });
-    await transport.click();
-    const dialog = page.getByRole("dialog", { name: "Connection transport" });
+    const connection = page.getByRole("button", { name: "Connection", exact: true });
+    expect(await connection.count()).toBe(1);
+    expect(await page.locator("#waittitle").textContent()).toBe("Choose a connection");
+    expect(await page.locator("#watchmsg").textContent()).not.toContain("come online");
+    await captureLayout(page, `hosted-only-waiting-${width}.png`);
+    await connection.click();
+    const dialog = page.getByRole("dialog", { name: "Connection options" });
     await dialog.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "wait-transport-title");
+    expect(await dialog.getByRole("button", { name: "Build HTTPS tunnel", exact: true }).getAttribute("aria-disabled")).toBe("false");
+    await captureLayout(page, `hosted-only-picker-${width}.png`);
     const status = page.locator("#connection-status-button");
     expect(await status.evaluate(button => {
       const { x, y, width, height } = button.getBoundingClientRect();

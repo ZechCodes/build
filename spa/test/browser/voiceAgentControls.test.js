@@ -502,12 +502,13 @@ async function mountRuntimeFixture({ kind = "http", hello, permissions, capabili
   const { app, cache, controller, contexts, events, http, preference, runtime, settingsAccount, toolbar, toolFrames, voice } = window.__layoutModules;
   const deviceId = "flow-device";
   const transport = kind === "http"
-    ? { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false }
+    ? { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false, assignment_revision: 1 }
     : { source: "webrtc", rtc_allowed: true };
   const listing = app.App.devices.map((device) => device.id === deviceId ? { ...device, transport } : device);
   app.App.devices = listing;
   app.App.selectedDeviceId = "other-device";
   await cache.writeCached(cache.DEVICES_ADDRESS, listing);
+  await http.restoreHttpConnections();
   const support = { adapter: "edgeinstant", model: "Fixture voice", controls: 2 };
   let offered = registry ? { ...support, services: true, ...(desktopLegacy && { boundSelection: false }) } : support;
   const list = Promise.withResolvers();

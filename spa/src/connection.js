@@ -2,8 +2,8 @@
 // direct connection — open, land, block, retry — and which of them the app
 // calls home.
 //
-// The browser is live only over the DataChannels (spec rule 2). A device's
-// rendezvous is how that device is found and its sessions minted
+// A selected HTTPS endpoint carries its own verified opening. For WebRTC,
+// the device's rendezvous is how it is found and its sessions minted
 // (core/rendezvous.js); it carries `rtc.*` and nothing else, and closes after
 // channels open and bounded candidate gathering finishes. There is no relay
 // underneath, so a
@@ -76,7 +76,11 @@ import { deliverFeed, joinFeed } from "./core/taskFeed.js";
 import { syncRestoredDevice } from "./core/cacheSync.js";
 import { forgetRtcClientHints, rememberRtcClientSupport, rtcClientId } from "./core/rtcClientHint.js";
 import { openHttpDeviceConnection } from "./core/httpDeviceConnection.js";
-import { deviceTransportFor, forgetHttpConnection, httpRecoveryCandidates, restoreHttpConnections, retireHttpSelection, selectHttpConnection, selectWebRtcConnection, usesHttp } from "./core/httpConnections.js";
+import { pairingOf } from "./core/connectionChoices.js";
+import {
+  deviceTransportFor, forgetHttpConnection, httpRecoveryCandidates, onConnectionChoicesChanged,
+  restoreHttpConnections, retireHttpSelection, selectConnectionOption, selectHttpConnection, usesHttp,
+} from "./core/httpConnections.js";
 import { httpFailure } from "./core/httpEndpoint.js";
 import { transportReasonText } from "./core/deviceTransportSelection.js";
 
@@ -116,6 +120,7 @@ configureTerminalPeerLinks({
 // its provisional resources; deviceContexts remains the availability model.
 const connectionAttempts = createDeviceConnectionAttempts();
 const attemptedSelections = new Map();
+const pendingChoiceWrites = new Map();
 
 // Recovery decides when another attempt may begin; connectionAttempts remains
 // the sole owner of the attempt and every provisional transport it opens.
@@ -175,9 +180,10 @@ function wakeRecovery(reason, { hint = false } = {}) {
 export function watchForWake() {
   stopWatchingForWake();
   const stopRtc = watchRtcWake((id) => {
-    const pairing = pairedTransportKey(id);
-    return () => !connectionAttempts.isConnecting(id) && !deviceRecovery.snapshot(id)
-      && deviceTransportFor(id).kind === "webrtc" && pairedTransportKey(id) === pairing;
+    const selection = deviceTransportFor(id);
+    const key = dialSelectionKey(id, selection);
+    return () => selection.kind === "webrtc" && !connectionAttempts.isConnecting(id) && !deviceRecovery.snapshot(id)
+      && dialSelectionKey(id) === key;
   }, connectOverChannels);
   const [visible] = WAKE_SIGNALS;
   const onVisible = () => {
@@ -211,21 +217,29 @@ export function stopWatchingForWake() {
 export function syncDeviceRecoveryPresence(devices) {
   const listed = new Set(devices.map((device) => device.id));
   for (const [deviceId, key] of attemptedSelections) {
-    if (listed.has(deviceId) && deviceTransportFor(deviceId).key === key) continue;
+    if (listed.has(deviceId) && dialSelectionKey(deviceId) === key) continue;
     retireAttemptSelection(deviceId);
     if (listed.has(deviceId)) retryDeviceConnection(deviceId);
   }
   deviceRecovery.syncPresence(httpRecoveryCandidates(devices));
 }
 
-function retireAttemptSelection(deviceId) {
+function retireAttemptSelection(deviceId, { retireEndpoint = true } = {}) {
   attemptedSelections.delete(deviceId);
-  deviceRecovery.stop(deviceId, { cancel: false });
-  connectionAttempts.forDevice(deviceId).cancel();
+  deviceRecovery.stop(deviceId, { cancel: true });
   closeRendezvous(deviceId);
   blockCurrentDevice(deviceId, "transport-change");
-  retireHttpSelection(deviceId);
+  if (retireEndpoint) retireHttpSelection(deviceId);
 }
+
+onConnectionChoicesChanged((deviceId) => {
+  const device = listedDevice(deviceId);
+  if (!device || attemptedSelections.get(deviceId) === dialSelectionKey(deviceId)) return;
+  prepareTransportChange(deviceId);
+  if (wantsSession(device)) void connectDevice(deviceId, { reason: "transport-selection" }).catch(() => {});
+  else syncHome(contextFor(deviceId));
+});
+
 export const deviceRecoverySnapshot = (deviceId) => deviceRecovery.snapshot(deviceId);
 export const onDeviceRecoveryChanged = (listener) => deviceRecovery.subscribe(listener);
 
@@ -239,6 +253,7 @@ function closeRendezvous(deviceId) {
  *  account's, and none may land or remain open after the account has gone. */
 export function forgetRendezvousSockets() {
   attemptedSelections.clear();
+  pendingChoiceWrites.clear();
   deviceRecovery.reset();
   connectionAttempts.clear();
   clearTerminalPeerLinks();
@@ -359,7 +374,14 @@ function openDirectLink(deviceId, session, sessionLease, authority, candidate, g
   });
 }
 
-const pairedTransportKey = (deviceId) => App.devices.find((device) => device.id === deviceId)?.transport_public_key_b64 || null;
+const listedDevice = (deviceId) => App.devices.find((device) => device.id === deviceId);
+const pairedTransportKey = (deviceId) => listedDevice(deviceId)?.transport_public_key_b64 || null;
+const devicePairing = (deviceId) => {
+  const device = listedDevice(deviceId);
+  return device ? pairingOf(device) : null;
+};
+const dialSelectionKey = (deviceId, selection = deviceTransportFor(deviceId)) =>
+  JSON.stringify([devicePairing(deviceId), selection.key]);
 
 // Intentionally content-free and bounded; support can ask a user to run this
 // after a failure without requiring the console to have been open beforehand.
@@ -392,9 +414,11 @@ async function connectOverChannels(deviceId, attempt, candidate, preloadIce) {
   let lifetime = null;
   const contextEra = deviceContextEra();
   const contextIdentity = deviceContextIdentity(deviceId);
+  const key = dialSelectionKey(deviceId);
   const authority = {
     current: () => deviceContextEra() === contextEra
       && deviceContextIdentity(deviceId) === contextIdentity
+      && dialSelectionKey(deviceId) === key
       && (lifetime?.current() ?? attempt.isCurrent()),
     adopted: () => Boolean(lifetime) && authority.current(),
     lose: () => lifetime && loseEstablishedConnection(deviceId, lifetime),
@@ -473,17 +497,19 @@ export function connectDevice(deviceId, { recoveryEpoch = null, reason = "unname
   if (deviceRecovery.coolingDown(deviceId)) return Promise.reject(httpFailure("rate_limited"));
   const epoch = recoveryEpoch ?? deviceRecovery.beginAttempt(deviceId);
   const identity = deviceContextIdentity(deviceId);
+  const key = dialSelectionKey(deviceId);
+  const current = () => deviceContextIdentity(deviceId) === identity && dialSelectionKey(deviceId) === key;
   const pending = attemptOwner.connect(
     (attempt) => connectOnce(deviceId, attempt),
-    { onFailure: (error) => {
-      if (deviceContextIdentity(deviceId) === identity) connectionFailed(deviceId, error);
-    } },
+    { onFailure: (error) => { if (current()) connectionFailed(deviceId, error); } },
   );
   pending.then(
-    () => deviceRecovery.connected(deviceId, { epoch }),
-    (error) => deviceRecovery.failed(deviceId, {
-      epoch, retryable: retryableConnectionFailure(deviceId, error), retryAfterMs: error?.retryAfterMs,
-    }),
+    () => { if (current()) deviceRecovery.connected(deviceId, { epoch }); },
+    (error) => {
+      if (current()) deviceRecovery.failed(deviceId, {
+        epoch, retryable: retryableConnectionFailure(deviceId, error), retryAfterMs: error?.retryAfterMs,
+      });
+    },
   );
   return pending;
 }
@@ -505,20 +531,22 @@ async function connectOnce(deviceId, attempt) {
   const securityStop = existingDeviceLifecycle(deviceId)?.snapshot().securityStop;
   if (securityStop) throw new Error(securityStop);
   const selection = deviceTransportFor(deviceId);
+  const key = dialSelectionKey(deviceId, selection);
   const firstDial = !attemptedSelections.has(deviceId);
-  attemptedSelections.set(deviceId, selection.key);
+  attemptedSelections.set(deviceId, key);
   if (selection.kind === "blocked") {
     if (selection.reason === "policy_unknown") void refreshDevices().catch(() => {});
     throw becauseOf(new Error(transportReasonText(selection.reason)), "http-setup");
   }
-  if (selection.kind === "http") return connectOverHttp(deviceId, attempt, selection);
+  if (selection.kind === "http") return connectOverHttp(deviceId, attempt, selection, () => dialSelectionKey(deviceId) === key);
   return connectOverChannels(deviceId, attempt, null, firstDial);
 }
 
-async function connectOverHttp(deviceId, attempt, selection) {
+async function connectOverHttp(deviceId, attempt, selection, selectionCurrent) {
   try {
     return await openHttpDeviceConnection(deviceId, attempt, {
       selection,
+      selectionCurrent,
       greet: greetLiveBridge,
       onLost: (lifetime, error) => loseEstablishedConnection(deviceId, lifetime, error?.retryAfterMs),
       onAdopt: (context) => { joinFeed(context); syncHome(context); followTerminalsIfTheirs(context, { freshSession: true }); },
@@ -550,26 +578,55 @@ const httpBlockedReason = (error) => {
   return ["network", "network_error"].includes(error?.code) ? "http-network" : "http-failed";
 };
 
-/** An explicit choice retires the old transport before dialing its replacement.
- * No request accepted by the old opening is replayed on the new one. */
-export async function chooseDeviceTransport(deviceId, { transport: selected, identity, removeAddress = false } = {}) {
+function captureChoiceScope(deviceId) {
+  const accountEpoch = App.accountEpoch;
+  const pairing = devicePairing(deviceId);
+  const contextIdentity = deviceContextIdentity(deviceId);
+  return () => pairing !== null && App.accountEpoch === accountEpoch && devicePairing(deviceId) === pairing
+    && deviceContextIdentity(deviceId) === contextIdentity;
+}
+
+async function saveTransportChoice(deviceId, { option, transport, identity, removeAddress = false }, current) {
+  if (!current()) throw httpFailure("scope_ended");
   await restoreHttpConnections();
-  if (selected === "http") {
+  if (!current()) throw httpFailure("scope_ended");
+  const previousKey = dialSelectionKey(deviceId);
+  if (option) await selectConnectionOption(deviceId, option, { removeAddress });
+  else if (transport === "http") {
     if (identity?.deviceId !== deviceId) throw new Error("The HTTPS address belongs to a different device.");
     await selectHttpConnection(identity);
-  }
-  else if (selected === "webrtc") {
-    if (removeAddress) await forgetHttpConnection(deviceId);
-    else await selectWebRtcConnection(deviceId);
-  }
-  else throw new Error("Choose HTTPS or WebRTC.");
-  attemptedSelections.delete(deviceId);
-  deviceRecovery.stop(deviceId, { cancel: true });
-  connectionAttempts.forDevice(deviceId).cancel();
-  blockCurrentDevice(deviceId, "transport-change");
+  } else throw new Error("Choose a connection option.");
+  return previousKey;
+}
+
+function prepareTransportChange(deviceId) {
+  // Add by URL may have a new, verified grant waiting to be used. Cancelling
+  // the previous attempt and session closes their endpoints independently.
+  retireAttemptSelection(deviceId, { retireEndpoint: false });
   retryDeviceConnection(deviceId);
   syncDeviceRecoveryPresence(App.devices);
-  return connectDevice(deviceId, { reason: "transport-selection" });
+}
+
+/** Serialize saves for one pairing. The next save need not wait for a dial. */
+export function chooseDeviceTransport(deviceId, requested = {}) {
+  const current = captureChoiceScope(deviceId);
+  const prior = pendingChoiceWrites.get(deviceId) || Promise.resolve();
+  const saved = prior.catch(() => {}).then(() => saveTransportChoice(deviceId, requested, current));
+  pendingChoiceWrites.set(deviceId, saved);
+  return saved.finally(() => {
+    if (pendingChoiceWrites.get(deviceId) === saved) pendingChoiceWrites.delete(deviceId);
+  }).then((previousKey) => {
+    if (!current()) throw httpFailure("scope_ended");
+    const key = dialSelectionKey(deviceId);
+    const context = contextFor(deviceId);
+    if (requested.removeAddress && previousKey === key) return context;
+    if (requested.option && attemptedSelections.get(deviceId) === key) {
+      if (connectionAttempts.isConnecting(deviceId)) return connectDevice(deviceId, { reason: "transport-selection" });
+      if (canAnswer(context)) return context;
+    }
+    prepareTransportChange(deviceId);
+    return connectDevice(deviceId, { reason: "transport-selection" });
+  });
 }
 
 /** Apply only the failure the controller committed as authoritative. */
@@ -687,18 +744,22 @@ function loseEstablishedConnection(deviceId, lifetime, retryAfterMs = 0) {
  */
 async function mintTerminalSession(deviceId) {
   const context = contextFor(deviceId);
-  const appSession = context?.session;
+  const selection = deviceTransportFor(deviceId);
+  if (!canAnswer(context) || selection.wssOnly) throw httpFailure("scope_ended");
+  const appSession = context.session;
   const peerLink = terminalPeerLink(context);
-  if (appSession?.transport === "http") {
+  if (appSession.transport === "http") {
     if (!peerLink) throw new Error("the terminal RTC owner has closed");
     return peerLink.mintTerminal();
   }
-  return mintRtcTerminalOpening(deviceId, { context, appSession, peerLink });
+  if (selection.kind !== "webrtc") throw httpFailure("scope_ended");
+  return mintRtcTerminalOpening(deviceId, { context, appSession, peerLink, key: dialSelectionKey(deviceId, selection) });
 }
 
-async function mintRtcTerminalOpening(deviceId, { context, appSession, peerLink }) {
+async function mintRtcTerminalOpening(deviceId, { context, appSession, peerLink, key }) {
   const assertCurrent = () => {
-    if (contextFor(deviceId) !== context || context?.session !== appSession || terminalPeerLink(context) !== peerLink) {
+    if (contextFor(deviceId) !== context || context.session !== appSession || terminalPeerLink(context) !== peerLink
+      || dialSelectionKey(deviceId) !== key) {
       throw new Error("terminal peer was replaced during binding");
     }
   };
@@ -1018,7 +1079,7 @@ async function landSession(session, link, releaseInitialLease, attempt, authorit
   const greet = () => greetLiveBridge(context, {
     receivedGreeting: initialGreeting ? receivedGreeting : undefined,
     suppressFailure: !initialGreeting,
-    isAuthoritative: () => lifetime.current(),
+    isAuthoritative: authority.current,
     lifetime,
   });
   session.onCarrier(greet);
@@ -1028,10 +1089,10 @@ async function landSession(session, link, releaseInitialLease, attempt, authorit
   // subscriptions and no pushes (#123). The channel it rides has not changed,
   // so no carrier change greets it; this does, and reads everything again.
   link.onRestored(() => {
-    if (!lifetime.current()) return;
+    if (!authority.current()) return;
     session.resetSqlReads();
     void greetLiveBridge(context, {
-      isAuthoritative: () => lifetime.current(),
+      isAuthoritative: authority.current,
       lifetime,
     }).then(() => syncRestoredDevice(session.deviceId, session));
   });

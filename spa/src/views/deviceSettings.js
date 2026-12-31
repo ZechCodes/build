@@ -54,6 +54,8 @@ export function showDeviceCategory(root, category) {
   for (const host of root.querySelectorAll("[data-settings-category]")) {
     host.hidden = host.dataset.settingsCategory !== category;
   }
+  const notice = root.querySelector(".device-settings-notice");
+  if (notice) notice.hidden = category === "connection";
 }
 
 /** `category` is the one shown, or every one when it is not given. */

@@ -23,11 +23,12 @@ const besideOwner = (button, align) => (size) => {
  * lists the rows one offers and `onChoose(action, button)` hears the row taken.
  * `align` is the button's edge the menu lines up with.
  */
-export function createAnchoredMenu(document, { title, className, ownerSelector, itemsFor, onChoose, align = "end" }) {
+export function createAnchoredMenu(document, { title, className, ownerSelector, itemsFor, onChoose, refocusOnMove, align = "end" }) {
   const menu = createPopupMenu(document, {
     title,
     className,
     ownerToggles: true,
+    refocusOnMove,
     onChoose,
     onOpenChange: (button, open) => button.setAttribute("aria-expanded", String(open)),
   });

@@ -1,8 +1,4 @@
-// An agent chat's activity pills over its open panel (#301), on the production
-// page: the panel's background ends above the pills, which float over the
-// conversation itself while the panel opens, changes category, scrolls and
-// closes. floatingPanelsLayout.test.js holds the same line in a task's chat.
-
+// Agent activity over the production chat. The bar stays against the header throughout each transition.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { task as wireTask } from "../trackerWireFixture.js";
 import { captureLayout, openLayoutSession } from "./layoutHarness.mjs";
@@ -70,37 +66,16 @@ async function openChat(page, basePath) {
 function seen() {
   const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON();
   return {
-    bar: box("[data-floating-panels-bar]"), clip: box("[data-floating-panels-clip]"), veil: box(".floating-panels-veil"),
+    bar: box("[data-floating-panels-bar]"), clip: box("[data-floating-panels-clip]"), header: box(".rail-head"),
     chat: box("#rail-body"), scrollTop: document.querySelector("#rail-body").scrollTop,
   };
 }
 
-function expectPillsClear({ bar, clip, veil, chat }) {
-  expect(clip.bottom).toBeLessThanOrEqual(bar.top + 0.5);
-  expect(veil.bottom).toBeLessThanOrEqual(bar.top + 0.5);
-  expect(Math.abs((bar.left + bar.right) / 2 - (chat.left + chat.right) / 2)).toBeLessThan(1);
-}
-
-/** The conversation beside and under where the pills now stand, as pixels. */
-async function chatAround(page, { bar, chat }) {
-  const top = Math.ceil(bar.top), left = Math.ceil(chat.left);
-  const beside = { x: left, y: top, width: Math.floor(bar.left) - left - 1, height: Math.ceil(bar.height) };
-  const under = { x: left, y: Math.ceil(bar.bottom) + 1, width: Math.floor(chat.width) - 16, height: 30 };
-  return Promise.all([beside, under].map(async (clip) => (await page.screenshot({ clip, animations: "allow" })).toString("base64")));
-}
-
-/** The same pixels with the open panel painted and with its paint taken away.
- *  Nothing else changes between the two, so a difference is the panel's own. */
-async function paintAround(page, at) {
-  const painted = await chatAround(page, at);
-  const hidden = await page.addStyleTag({ content: `.floating-panels-veil { display:none !important; }
-    .floating-panels-clip { visibility:hidden !important; transition:none !important; }` });
-  await settle(page);
-  const bare = await chatAround(page, at);
-  const bareAt = await page.evaluate(seen);
-  await hidden.evaluate((style) => style.remove());
-  await settle(page);
-  return { painted, bare, bareAt };
+function expectAttached({ bar, clip, header, chat }) {
+  expect(bar.top).toBeCloseTo(header.bottom, 0);
+  expect(clip.top).toBeCloseTo(bar.bottom, 0);
+  expect(bar.left).toBeCloseTo(chat.left, 0);
+  expect(bar.right).toBeCloseTo(chat.right, 0);
 }
 
 /** Presses the pill and reads every frame until the panel is at rest. */
@@ -122,20 +97,21 @@ describe.each([
   ["phone", { width: 390, height: 844, hasTouch: true }],
   ["desktop", { width: 1440, height: 900 }],
 ])("on a %s", (name, viewport) => {
-  it("floats the pills over the conversation itself, whichever panel is open", async () => {
+  it("holds the bar still above either panel", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await openChat(page, basePath);
       const press = (pill) => (viewport.hasTouch ? page.locator(pill).tap() : page.locator(pill).click());
       const shut = await page.evaluate(seen);
       await captureLayout(page, `activity-pills-shut-${name}.png`);
 
-      const open = {};
+      expectAttached(shut);
       for (const [tab, pill] of [["agents", AGENTS], ["tasks", TASKS]]) {
         await press(pill);
         await page.mouse.move(0, 0);
         await settle(page);
         const at = await page.evaluate(seen);
-        open[tab] = { at, paint: await paintAround(page, at) };
+        expectAttached(at);
+        expect(at.bar).toEqual(shut.bar);
         await captureLayout(page, `activity-pills-${tab}-${name}.png`);
         expect(at.clip.height).toBeGreaterThan(60);
         expect(at.scrollTop).toBe(shut.scrollTop);
@@ -145,40 +121,35 @@ describe.each([
       await page.mouse.move(0, 0);
       await settle(page);
       expect((await page.evaluate(seen)).bar).toEqual(shut.bar);
-      for (const { at, paint } of Object.values(open)) {
-        expect([paint.bareAt.bar, paint.bareAt.scrollTop]).toEqual([at.bar, at.scrollTop]);
-        expect(paint.painted.map((pixels, index) => pixels === paint.bare[index])).toEqual([true, true]);
-        expectPillsClear(at);
-      }
     }, viewport);
   }, 60_000);
 
-  it("keeps the background off the pills in every frame of opening, switching and closing", async () => {
+  it("keeps the bar and panel together in every frame of opening, switching and closing", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await openChat(page, basePath);
       for (const pill of [AGENTS, TASKS, AGENTS, AGENTS]) {
         const frames = await framesOf(page, pill);
         expect(frames.length).toBeGreaterThan(2);
-        frames.forEach(expectPillsClear);
+        frames.forEach(expectAttached);
       }
       expect((await page.evaluate(seen)).clip.height).toBe(0);
     }, viewport);
   }, 60_000);
 
-  it("scrolls the conversation from beside the pills and leaves the panel open", async () => {
+  it("scrolls the conversation below the panel and leaves the panel open", async () => {
     await session.withPage(async ({ page, basePath }) => {
       await openChat(page, basePath);
       await page.locator(TASKS).focus();
       await page.keyboard.press("Enter");
       await settle(page);
       const before = await page.evaluate(seen);
-      await page.mouse.move(before.chat.left + 24, (before.bar.top + before.bar.bottom) / 2);
+      await page.mouse.move(before.chat.left + 24, before.clip.bottom + 50);
       await page.mouse.wheel(0, 200);
       await expect.poll(async () => (await page.evaluate(seen)).scrollTop).toBeGreaterThan(before.scrollTop);
       await settle(page);
       const after = await page.evaluate(seen);
       expect(after.bar).toEqual(before.bar);
-      expectPillsClear(after);
+      expectAttached(after);
       await page.keyboard.press("Escape");
       await settle(page);
       expect(await page.locator(TASKS).evaluate((button) => document.activeElement === button)).toBe(true);

@@ -2610,9 +2610,11 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
   background:color-mix(in srgb, var(--message-background) var(--chat-glass-opacity), transparent);
   -webkit-backdrop-filter:blur(var(--chat-glass-blur)); backdrop-filter:blur(var(--chat-glass-blur));
 }
-/* The scrollport already pads for the heading, activity and a gap. Pin
-   directly under the heading, keeping the other two for jump targets. */
-.rail-body { --speaker-top:calc(0px - var(--rail-activity-room, 0px) - var(--rail-top-gap)); }
+/* The scrollport already pads for the heading and the initial gap. */
+.rail-body { --speaker-top:calc(var(--activity-height, 0px) - var(--rail-top-gap)); }
+.rail-head:has(.rail-who-name) ~ .rail-body .thread-comment.agent > .thread-speaker {
+  position:relative; top:auto;
+}
 .rail-body .thread-speaker {
   position:sticky; z-index:3; top:var(--speaker-top);
   margin-top:-10px; padding-top:10px;
@@ -2623,9 +2625,10 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 }
 .rail-body .thread-speaker[data-pinned]::before {
   inset-inline:calc(0px - var(--thread-rail-inset, 0px)) calc(0px - var(--thread-end-inset));
-  bottom:-4px; background:var(--chat); border-bottom:1px solid var(--line); animation:none;
+  bottom:-20px; animation:none;
+  background:var(--chat); mask-image:linear-gradient(black calc(100% - 10px), transparent);
 }
-.rail-head:has(+ .floating-panels + .rail-body .thread-speaker[data-pinned]) {
+.rail-head:has(+ .floating-panels[hidden] + .rail-body .thread-speaker[data-pinned]) {
   border-bottom-color:transparent; background:var(--chat);
   -webkit-backdrop-filter:none; backdrop-filter:none;
 }

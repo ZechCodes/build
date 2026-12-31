@@ -6,6 +6,7 @@
 // The counts are the task record's own, so they are right before any list has
 // been read. A group's list is read only while its panel is open.
 import { bubbleHtml } from "./attentionBubble.js";
+import { trackPanelEdge } from "./floatingPanelsMotion.js";
 import { mountFloatingPanels } from "./floatingPanels.js";
 import { notifyError } from "./notify.js";
 import { patchList } from "./patchList.js";
@@ -30,28 +31,22 @@ const rowHtml = (row, { deviceId, projectId }, columns) => {
 function followPinnedAuthor(host) {
   const scroller = host.parentElement.querySelector("[data-task-chat-scroll]");
   if (!scroller || typeof ResizeObserver !== "function") return () => {};
-  const layer = host.querySelector(".floating-panels-layer");
+
   let pinned;
-  function sync() {
-    const { left, top, width } = scroller.getBoundingClientRect();
+  function sync(edge) {
+    const { left, width } = scroller.getBoundingClientRect();
     if (!width) return;
-    const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, top + 1);
+    const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 0.5);
     const head = stack.find(el => el.matches(".task-entry-head") && scroller.contains(el));
     if (head !== pinned) {
       pinned?.removeAttribute("data-pinned");
       pinned = head;
     }
     pinned?.toggleAttribute("data-pinned", true);
-    if (!host.hidden) layer.style.top = head ? `${head.getBoundingClientRect().bottom - top}px` : "";
   }
-  const observer = new ResizeObserver(sync);
-  observer.observe(layer);
-  observer.observe(scroller);
-  observer.observe(scroller.querySelector("[data-task-chat-content]"));
-  scroller.addEventListener("scroll", sync);
+  const tracking = trackPanelEdge(host, scroller, sync);
   return () => {
-    observer.disconnect();
-    scroller.removeEventListener("scroll", sync);
+    tracking.dispose();
     pinned?.removeAttribute("data-pinned");
   };
 }

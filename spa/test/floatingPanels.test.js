@@ -42,14 +42,26 @@ beforeEach(() => {
 });
 afterEach(() => { panels?.dispose(); panels = null; });
 
-describe("the pill", () => {
+describe("the bar", () => {
   it("names each category with its count, in the order it was given", () => {
     mount();
     expect(host.hidden).toBe(false);
     expect(pills().map((button) => button.getAttribute("aria-label"))).toEqual(["Sub-tasks, 3", "Prerequisites, 1"]);
-    expect(pills().map((button) => button.textContent.trim())).toEqual(["3", "1"]);
+    expect(pills().map((button) => button.querySelector(".floating-pill-count").textContent)).toEqual(["3", "1"]);
     expect(pill("waiting").title).toBe("Prerequisites");
     expect(host.querySelector('[role="group"]').getAttribute("aria-label")).toBe("Task relationships");
+  });
+
+  it("opens the first category with the chevron and closes whichever is open", () => {
+    mount();
+    const toggle = host.querySelector("[data-floating-panels-toggle]");
+    toggle.click();
+    expect(panels.openId()).toBe("subtasks");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    pill("waiting").click();
+    toggle.click();
+    expect(panels.openId()).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
 
   it("goes away with its last category and comes back with the next", () => {
@@ -135,6 +147,14 @@ describe("opening and closing", () => {
     expect(panels.openId()).toBeNull();
   });
 
+  it("returns focus from the panel when its category disappears", () => {
+    mount();
+    panels.open("waiting");
+    titleButton().focus();
+    panels.sync([SUBTASKS]);
+    expect(document.activeElement).toBe(pill("subtasks"));
+  });
+
   it("closes when the open category empties", () => {
     mount();
     panels.open("waiting");
@@ -143,14 +163,14 @@ describe("opening and closing", () => {
     expect(opened).toEqual(["waiting", null]);
   });
 
-  it("closes from its own button and hands focus back to the category", () => {
+  it("keeps keyboard focus on the chevron when closing", () => {
     mount();
     panels.open("waiting");
-    const close = host.querySelector("[data-floating-panels-close]");
+    const close = host.querySelector("[data-floating-panels-toggle]");
     close.focus();
     close.click();
     expect(panels.openId()).toBeNull();
-    expect(document.activeElement).toBe(pill("waiting"));
+    expect(document.activeElement).toBe(close);
   });
 });
 

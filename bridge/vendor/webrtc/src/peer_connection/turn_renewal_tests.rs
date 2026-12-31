@@ -1,4 +1,4 @@
-//! Optional real TURN check with a loopback-only coturn instance.
+//! Driver handoffs over direct sockets and, optionally, loopback coturn.
 use super::*;
 use crate::runtime::{Receiver, timeout};
 use std::time::Duration;
@@ -51,16 +51,12 @@ impl Side {
             previous_port: 0,
         }
     }
-    async fn trickle(&mut self, other: &Self) {
+    async fn gathered(&mut self, kind: RTCIceCandidateType) -> RTCIceCandidateInit {
         let fresh = self.candidates.recv().await.unwrap();
-        assert_eq!(fresh.typ, RTCIceCandidateType::Relay);
+        assert_eq!(fresh.typ, kind);
         assert_ne!(fresh.port, self.previous_port);
         self.previous_port = fresh.port;
-        other
-            .peer
-            .add_ice_candidate(fresh.to_json().unwrap())
-            .await
-            .unwrap();
+        fresh.to_json().unwrap()
     }
     async fn send(&self, other: &Self, content: &str) {
         self.app.send_text(content).await.unwrap();
@@ -97,7 +93,7 @@ impl Side {
 fn turn_renewal_keeps_both_sides_sending_across_real_relay_changes() {
     let port: u16 = std::env::var("TEST_TURN_PORT").unwrap().parse().unwrap();
     let users = std::fs::read_to_string(std::env::var("TEST_TURN_USERS").unwrap()).unwrap();
-    let mut configurations = users.lines().map(|line| {
+    let configurations = users.lines().map(|line| {
         let (username, password) = line.split_once(':').unwrap();
         RTCConfigurationBuilder::new()
             .with_ice_transport_policy(RTCIceTransportPolicy::Relay)
@@ -108,6 +104,20 @@ fn turn_renewal_keeps_both_sides_sending_across_real_relay_changes() {
             }])
             .build()
     });
+    exercise_switches(configurations, RTCIceCandidateType::Relay);
+}
+
+#[test]
+fn turn_renewal_keeps_direct_sockets_sending_during_restart() {
+    let direct = RTCConfigurationBuilder::new().build();
+    assert!(direct.ice_servers().is_empty());
+    exercise_switches(std::iter::repeat_n(direct, 3), RTCIceCandidateType::Host);
+}
+
+fn exercise_switches(
+    mut configurations: impl Iterator<Item = RTCConfiguration>,
+    kind: RTCIceCandidateType,
+) {
     let rt = default_runtime().unwrap();
     rt.block_on(Box::pin(async {
         let first = configurations.next().unwrap();
@@ -132,13 +142,16 @@ fn turn_renewal_keeps_both_sides_sending_across_real_relay_changes() {
                 let answer = b.peer.create_answer(None).await.unwrap();
                 b.peer.set_local_description(answer.clone()).await.unwrap();
                 a.peer.set_remote_description(answer).await.unwrap();
+                // Both drivers have rebound, but neither has the other's new address.
+                // Only the detached selected sockets can carry these messages.
+                let from_a = a.gathered(kind).await;
+                let from_b = b.gathered(kind).await;
                 if restart {
-                    // No connectivity checks can succeed before either relay has been exchanged.
                     a.send(&b, "during rotation").await;
                     b.send(&a, "during rotation reply").await;
                 }
-                a.trickle(&b).await;
-                b.trickle(&a).await;
+                b.peer.add_ice_candidate(from_a).await.unwrap();
+                a.peer.add_ice_candidate(from_b).await.unwrap();
                 a.wait_for_nomination().await;
                 b.wait_for_nomination().await;
                 if !restart {

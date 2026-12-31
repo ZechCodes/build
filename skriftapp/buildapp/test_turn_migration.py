@@ -39,3 +39,18 @@ def test_turn_round_trip(target):
             assert not db.execute(tags.select()).all()
             migration.downgrade()
             assert sa.inspect(db).get_table_names() == ["users"]
+
+
+@pytest.mark.parametrize("target", [None, Base.metadata])
+def test_turn_login_round_trip(target):
+    migration = load_migration(migration_path("20261231_174500_5bcafd8173eb_turn_logins.py"))
+    assert migration.down_revision == "f30a5e8d29cd"
+    metadata = sa.MetaData(naming_convention=Base.metadata.naming_convention)
+    with sa.create_engine("sqlite://").begin() as db:
+        with Operations.context(MigrationContext.configure(db, opts={"target_metadata": target})):
+            migration.upgrade()
+            for name in ("turn_logins", "turn_desktop_sessions"):
+                Base.metadata.tables[name].to_metadata(metadata)
+            assert compare_metadata(MigrationContext.configure(db, opts={"compare_type": False}), metadata) == []
+            migration.downgrade()
+            assert not sa.inspect(db).get_table_names()

@@ -129,7 +129,7 @@ function persistRefreshToken(token) {
 
 function retireBridgeCredentials(abandonedTokens) {
   bridgeCredentialGeneration++;
-  const revocation=bridgeHttp?.revoke(abandonedTokens) || Promise.resolve();
+  const revocation = bridgeHttp?.revoke(abandonedTokens, { signingOut }) || Promise.resolve();
   bridgeRevocations.add(revocation);
   void revocation.finally(()=>bridgeRevocations.delete(revocation));
   return revocation;

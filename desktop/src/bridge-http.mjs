@@ -126,7 +126,10 @@ export function createBridgeHttp({
       method: "POST",
       maxBytes: 1024,
       ...options,
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        ...(options.signingOut ? { "X-Build-Sign-Out": "1" } : {}),
+      },
     });
   const hosted = (path, body, binding, { accessToken, timeoutMs }) =>
     tracked(binding, (signal) => {
@@ -445,13 +448,15 @@ export function createBridgeHttp({
   }
   /** Ends every bridge sign-in the server holds, or is about to create,
    * under these access tokens. */
-  async function revoke(accessTokens) {
+  async function revoke(accessTokens, { signingOut = false } = {}) {
     clear();
-    if (!used) return { failed: 0 };
+    // The renderer can mint TURN credentials without ever using this HTTP bridge.
+    if (!used && !signingOut) return { failed: 0 };
     used = false;
     const results = await Promise.allSettled(
       accessTokens.map((accessToken) =>
         hostedAs(accessToken, "/api/bridge-http/logout", {
+          signingOut,
           body: {},
           timeoutMs: 2000,
         }),

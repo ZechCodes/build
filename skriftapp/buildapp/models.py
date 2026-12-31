@@ -20,6 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from skrift.db.base import Base
 
 from buildapp import hosted_tunnel_models as hosted_tunnel_models
+from buildapp import turn_models as turn_models
 from buildapp import webhook_ingress_models as webhook_ingress_models
 from buildapp import webhook_key_models as webhook_key_models
 from buildapp import webhook_models as webhook_models

@@ -18,14 +18,12 @@ pub struct Selection {
 impl Selection {
     pub fn from_settings(settings: Result<Connections, String>) -> Self {
         match settings {
-            Ok(settings) if settings.revision > 0 => Self {
+            // A hosted first startup may still be waiting to save revision 1.
+            Ok(settings) => Self {
                 mode: settings.mode,
                 direct: settings.active().cloned(),
             },
-            other => {
-                let error = other
-                    .err()
-                    .unwrap_or_else(|| "connection settings disappeared".into());
+            Err(error) => {
                 eprintln!("HTTP is off: {error}");
                 Self {
                     mode: OriginMode::Personal,
@@ -36,20 +34,24 @@ impl Selection {
     }
 }
 
-async fn changed(root: &Path, current: &Selection) -> Selection {
-    let root = root.to_owned();
+pub(super) async fn changed(root: &Path, current: &Selection) -> Selection {
+    let mut warned = false;
     loop {
         tokio::time::sleep(Duration::from_secs(2)).await;
-        let path = root.clone();
+        let path = root.to_owned();
         let saved = tokio::task::spawn_blocking(move || Connections::load(&path))
             .await
             .unwrap_or_else(|_| Err("settings worker failed".into()));
-        if current.mode == OriginMode::Personal
-            && current.direct.is_none()
-            && !saved.as_ref().is_ok_and(|s| s.revision > 0)
-        {
+        // An absent file is revision zero for first-time CLI edits, never
+        // a request to switch a running service back to hosted mode.
+        if !saved.as_ref().is_ok_and(|settings| settings.revision > 0) {
+            if !warned {
+                eprintln!("Could not read valid connections.json. Keeping the current HTTPS settings and retrying.");
+                warned = true;
+            }
             continue;
         }
+        warned = false;
         let next = Selection::from_settings(saved);
         if &next != current {
             return next;

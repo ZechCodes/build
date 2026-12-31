@@ -8671,7 +8671,9 @@ create the file, the bridge runs hosted and retries on the next start.
 `build-bridge connections` edits the channel's local settings by expected
 revision. Only the CLI accepts paths or binds. The daemon checks the saved
 selection every two seconds and retires the affected listener before
-applying a change. Disabling or removing Direct HTTPS leaves the slot
+applying a valid change. Missing, unreadable or malformed settings leave the
+running selection intact and produce one warning until reads recover.
+Disabling or removing Direct HTTPS leaves the slot
 personal. After removal, `connections hosted --confirm-hosted` explicitly
 returns to account-managed setup. See the [local example](docs/how-to/tailscale.md).
 

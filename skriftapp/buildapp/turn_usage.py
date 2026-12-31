@@ -90,7 +90,7 @@ async def totals(db, environment, start, end, now):
         .select_from(Bucket).outerjoin(TurnTag, TAG_JOIN).where(month_filter(environment, start, end))
     )).one()
     return dict(
-        month=start.strftime("%Y-%m"), estimated=True, status=status(updated, now, end),
+        month=start.date().isoformat()[:7], estimated=True, status=status(updated, now, end),
         coverage_start=first.isoformat() if first else None, covered_buckets=covered,
         last_poll_at=updated.isoformat() if updated else None, max_reporting_delay_seconds=delay,
         provider_bytes=int(provider) if covered else None,

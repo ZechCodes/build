@@ -126,6 +126,24 @@ spec:
                   key: VAPID_SUBJECT
                   optional: true
             # Cloudflare TURN key (optional: absent = STUN-only). See bootstrap-secrets.sh.
+            - name: CF_TURN_ACCOUNT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: build-app
+                  key: CF_TURN_ACCOUNT_ID
+                  optional: true
+            - name: CF_TURN_ANALYTICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: build-app
+                  key: CF_TURN_ANALYTICS_TOKEN
+                  optional: true
+            - name: HOSTED_TUNNEL_CAPACITY
+              valueFrom:
+                configMapKeyRef:
+                  name: build-hosted-tunnel
+                  key: HOSTED_TUNNEL_CAPACITY
+                  optional: true
             - name: CF_TURN_KEY_ID
               valueFrom:
                 secretKeyRef:

@@ -7,6 +7,8 @@ Cloudflare is never called — ``ice_servers`` is replaced at the seam it expose
 
 from __future__ import annotations
 
+import asyncio
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -78,13 +80,16 @@ def test_the_minted_array_is_answered_under_ice_servers(client, monkeypatch):
     _configure_key(monkeypatch)
     asked = []
 
-    def fake_ice_servers(key_id: str, api_token: str) -> list[dict]:
-        asked.append((key_id, api_token))
+    def fake_ice_servers(key_id, api_token, *, custom_identifier):
+        asked.append((key_id, api_token, custom_identifier))
         return MINTED_SERVERS
 
     monkeypatch.setattr(ice_servers_module, "ice_servers", fake_ice_servers)
     assert client.post(ICE_SERVERS_ROUTE_PATH).json() == {"iceServers": MINTED_SERVERS}
-    assert asked == [(KEY_ID, API_TOKEN)]
+    assert client.post(ICE_SERVERS_ROUTE_PATH).json() == {"iceServers": MINTED_SERVERS}
+    tag = asked[0][2]
+    assert re.fullmatch("[0-9a-f]{32}", tag)
+    assert asked == [(KEY_ID, API_TOKEN, tag)] * 2
 
 
 def test_without_a_configured_key_the_answer_is_stun_only(client):
@@ -96,7 +101,7 @@ def test_a_cloudflare_failure_is_a_502_not_a_degraded_list(client, monkeypatch):
     sign_in_member(client)
     _configure_key(monkeypatch)
 
-    def failing_ice_servers(key_id: str, api_token: str) -> list[dict]:
+    def failing_ice_servers(key_id: str, api_token: str, **kwargs) -> list[dict]:
         raise IceServersUnavailable("cloudflare answered 403 for TURN credentials")
 
     monkeypatch.setattr(ice_servers_module, "ice_servers", failing_ice_servers)
@@ -146,7 +151,7 @@ def test_a_member_gets_minted_ice_servers(client, monkeypatch, desktop):
     headers = _desktop_headers(client, user_id) if desktop else {}
     _configure_key(monkeypatch)
     monkeypatch.setattr(
-        ice_servers_module, "ice_servers", lambda *_: MINTED_SERVERS
+        ice_servers_module, "ice_servers", lambda *_, **kwargs: MINTED_SERVERS
     )
 
     response = client.post(ICE_SERVERS_ROUTE_PATH, headers=headers)
@@ -170,7 +175,7 @@ def test_accounts_outside_the_alpha_are_refused_before_minting(
 
     mint_calls = []
 
-    def unexpected_mint(*args):
+    def unexpected_mint(*args, **kwargs):
         mint_calls.append(args)
         return []
 
@@ -187,7 +192,7 @@ def test_an_unauthenticated_request_is_rejected_by_the_guard(
 ):
     mint_calls = []
 
-    def unexpected_mint(*args):
+    def unexpected_mint(*args, **kwargs):
         mint_calls.append(args)
         return []
 
@@ -198,3 +203,22 @@ def test_an_unauthenticated_request_is_rejected_by_the_guard(
         == HTTP_401_UNAUTHORIZED
     )
     assert mint_calls == []
+
+
+def test_blocked_tag_lookup_keeps_the_legacy_mint(client, monkeypatch):
+    sign_in_member(client)
+    _configure_key(monkeypatch)
+    asked = []
+
+    async def blocked(*args):
+        await asyncio.Event().wait()
+
+    def mint(*args, custom_identifier):
+        asked.append(custom_identifier)
+        return MINTED_SERVERS
+
+    monkeypatch.setattr("buildapp.turn_tags._account_tag", blocked)
+    monkeypatch.setattr("buildapp.turn_tags.TAG_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(ice_servers_module, "ice_servers", mint)
+    assert client.post(ICE_SERVERS_ROUTE_PATH).json() == {"iceServers": MINTED_SERVERS}
+    assert asked == [None]

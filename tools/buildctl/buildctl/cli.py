@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from .workspace_location import set_workspace_location
 
 MUTATIONS = {"deploy", "rollback", "pair", "prune", "workspace-location"}
 PROD_KUBE_CONTEXT = "do-nyc1-production-hosting"
+APP_POD = ["deployment/build-app", "--container", "app", "--"]
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -43,8 +45,8 @@ class CommandParser(argparse.ArgumentParser):
     def validate_account_args(self, args):
         if args.command != "set":
             return
-        if args.account_type is None and args.tunnel_access is None:
-            self.error("account set requires --type or --tunnel-access")
+        if not account_changes(args):
+            self.error("account set requires an account type, access change, plan or limit")
         if args.env != "prod" and (args.authorize_prod or args.confirm_user_id is not None):
             self.error("production confirmation flags require --env prod")
 
@@ -78,6 +80,10 @@ def parser():
     )
     app.add_parser("status")
     add_account_commands(groups.add_parser("account", help="manage hosted account policy"))
+    turn = groups.add_parser("turn", help="inspect dev TURN usage")
+    report = turn.add_subparsers(dest="command", required=True).add_parser("report", allow_abbrev=False)
+    report.add_argument("--context", help="verified dev Kubernetes context (defaults to DEV_CONTEXT)")
+    report.add_argument("--month", type=report_month, metavar="YYYY-MM", help="UTC month (default current)")
     add_secrets_commands(groups.add_parser("secrets"))
     migration = groups.add_parser("migrate", help="copy prod state into dev")
     migration.add_argument("--from", dest="source", choices=["prod"], required=True)
@@ -93,7 +99,10 @@ def add_account_commands(parser):
     commands = parser.add_subparsers(dest="command", required=True)
     change = commands.add_parser("set", allow_abbrev=False)
     change.add_argument("--user-id", required=True, type=UUID)
-    change.add_argument("--type", dest="account_type", choices=("free", "admin"))
+    change.add_argument("--type", dest="account_type", choices=("member", "admin"))
+    change.add_argument("--plan", help="plan ID or default")
+    change.add_argument("--turn-limit-bytes", help="monthly TURN allowance in bytes or default")
+    change.add_argument("--tunnel-limit", help="tunnel allowance or default")
     change.add_argument("--tunnel-access", choices=("on", "off"))
     change.add_argument("--dry-run", action="store_true")
     change.add_argument("--context", help="verified Kubernetes context (dev can use DEV_CONTEXT)")
@@ -116,6 +125,12 @@ def add_secrets_commands(parser):
     stage.add_argument("--ttl-seconds")
     status = commands.add_parser("stage-status", allow_abbrev=False)
     status.add_argument("--request-id", required=True)
+
+
+def report_month(value):
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value) or not "0001-01" <= value < "9999-12":
+        raise argparse.ArgumentTypeError("expected a UTC month in YYYY-MM format")
+    return value
 
 
 def nonnegative(value):
@@ -160,6 +175,8 @@ def combined_status(bridge, app):
 
 
 def dispatch(args, env, runner, repo, fetch):
+    if args.group == "turn":
+        return turn_report(args, env, runner)
     if args.group == "account":
         return account_command(args, env, runner)
     if getattr(args, "command", None) in MUTATIONS:
@@ -196,10 +213,24 @@ def account_kubectl(args, env):
     if args.command != "set":
         raise BuildctlError("account lookup requires --env prod")
     env.require_mutation()
+    return dev_kubectl(args)
+
+
+def dev_kubectl(args):
     context = args.context or os.environ.get("DEV_CONTEXT")
-    if not context:
-        raise BuildctlError("account set requires an explicit dev Kubernetes context")
+    if not context or not context.strip():
+        raise BuildctlError(f"{args.group} {args.command} requires an explicit dev Kubernetes context")
     return ["kubectl", "--context", context, "--namespace", "build-dev"]
+
+
+def turn_report(args, env, runner):
+    if env.name != "dev":
+        raise BuildctlError("turn report requires --env dev")
+    module = ["python", "-m", "buildapp.turn_usage", "report"]
+    if args.month:
+        module.extend(["--month", args.month])
+    result = runner.run([*dev_kubectl(args), "exec", *APP_POD, *module])
+    return operator_report(result.stdout, "TURN usage")
 
 
 def prod_account_confirmation(args):
@@ -212,39 +243,46 @@ def prod_account_confirmation(args):
 
 def account_command(args, env, runner):
     kubectl = account_kubectl(args, env)
-    pod = ["deployment/build-app", "--container", "app", "--"]
     module = ["python", "-m", "buildapp.account_policy", args.command, "--env", env.name]
     if args.command == "lookup":
-        result = runner.run([*kubectl, "exec", "-i", *pod, *module], input_text=sys.stdin.read(257))
+        result = runner.run([*kubectl, "exec", "-i", *APP_POD, *module], input_text=sys.stdin.read(257))
     else:
         flags = prod_account_confirmation(args) if env.name == "prod" else []
         actor = kubernetes_actor(runner, kubectl)
         changes = account_change_flags(args)
         result = runner.run([
-            *kubectl, "exec", *pod, *module, "--user-id", str(args.user_id), "--actor", actor,
+            *kubectl, "exec", *APP_POD, *module, "--user-id", str(args.user_id), "--actor", actor,
             *flags, *changes,
         ])
-    return account_report(result.stdout)
+    return operator_report(result.stdout, "account policy")
+
+
+def account_changes(args):
+    # Only the hosted operator module knows the deployed plan catalog and limits.
+    options = {
+        "--type": args.account_type,
+        "--tunnel-access": args.tunnel_access,
+        "--plan": args.plan,
+        "--turn-limit-bytes": args.turn_limit_bytes,
+        "--tunnel-limit": args.tunnel_limit,
+    }
+    return [item for flag, value in options.items() if value is not None for item in (flag, value)]
 
 
 def account_change_flags(args):
-    command = []
-    if args.account_type is not None:
-        command.extend(["--type", args.account_type])
-    if args.tunnel_access is not None:
-        command.extend(["--tunnel-access", args.tunnel_access])
+    command = account_changes(args)
     if args.dry_run:
         command.append("--dry-run")
     return command
 
 
-def account_report(stdout):
+def operator_report(stdout, name):
     try:
         report = json.loads(stdout)
     except ValueError:
-        raise BuildctlError("could not read the account policy result") from None
+        raise BuildctlError(f"could not read the {name} result") from None
     if not isinstance(report, dict):
-        raise BuildctlError("could not read the account policy result")
+        raise BuildctlError(f"could not read the {name} result")
     return report
 
 

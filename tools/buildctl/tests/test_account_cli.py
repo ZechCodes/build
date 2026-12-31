@@ -229,3 +229,19 @@ def test_prod_lookup_refuses_wrong_context(tmp_path, capsys):
                 home=tmp_path, runner=runner) == 1
     assert "context" in capsys.readouterr().err
     runner.run.assert_not_called()
+
+
+@pytest.mark.parametrize("options", [
+    ["--type", "member"],
+    ["--plan", "invite_preview", "--turn-limit-bytes", "25000000000", "--tunnel-limit", "0"],
+    ["--plan", "default", "--turn-limit-bytes", "default", "--tunnel-limit", "default", "--dry-run"],
+])
+def test_set_forwards_independent_role_plan_and_limit_updates(tmp_path, options):
+    runner = Mock()
+    runner.run.side_effect = [
+        Mock(stdout='{"status":{"userInfo":{"username":"fixture-operator"}}}'),
+        Mock(stdout='{"changed":true}'),
+    ]
+    args = ["--env", "dev", *ARGS, "--context", "dev-operator", *options]
+    assert main(args, home=tmp_path, runner=runner) == 0
+    assert runner.run.call_args_list[1].args[0][-len(options):] == options

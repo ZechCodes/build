@@ -20,6 +20,7 @@ from sqlalchemy.pool import NullPool
 from buildapp.accounts import AccountPolicyValues, account_policy
 from buildapp.dev_bootstrap import dev_database_url, dev_engine, verify_dev_connection
 from buildapp.models import AccountPolicy, AccountPolicyAudit
+from buildapp.plans import PLANS
 
 
 PROD_DATABASE_HOSTS = {"build-postgres", "build-postgres.8ly.svc.cluster.local"}
@@ -78,7 +79,7 @@ async def policy_session(url: str, environment: str):
 
 
 async def account_for_change(
-    db: AsyncSession, user_id: UUID, tunnel_access: bool | None, dry_run: bool,
+    db: AsyncSession, user_id: UUID, withdrawal_only: bool, dry_run: bool,
 ) -> None:
     # Lock the existing user even when there is no policy row. SQLite has no
     # row lock, so the offline operator fixture reserves its write transaction.
@@ -88,18 +89,24 @@ async def account_for_change(
             await db.execute(text("BEGIN IMMEDIATE"))
         statement = statement.with_for_update()
     active = await db.scalar(statement)
-    if active is None or (not active and tunnel_access is not False):
+    if active is None or (not active and not withdrawal_only):
         raise PolicyChangeRefused("policy change requires an active account in the selected issuer")
 
 
 async def set_policy(
     url: str, user_id: UUID, actor: str, *, account_type: str | None = None,
-    tunnel_access: bool | None = None, dry_run: bool = False, environment: str = "dev",
+    plan_id: str | None = None, turn_limit_bytes: int | str | None = None,
+    tunnel_limit: int | str | None = None, tunnel_access: bool | None = None,
+    dry_run: bool = False, environment: str = "dev",
 ) -> dict:
+    if plan_id not in (None, "default") and plan_id not in PLANS:
+        raise PolicyChangeRefused("unknown plan")
+    overrides = (account_type, plan_id, turn_limit_bytes, tunnel_limit)
+    withdrawal_only = tunnel_access is False and all(value is None for value in overrides)
     async with policy_session(url, environment) as db:
-        await account_for_change(db, user_id, tunnel_access, dry_run)
+        await account_for_change(db, user_id, withdrawal_only, dry_run)
         old = await account_policy(db, user_id)
-        new = updated_policy(old, account_type, tunnel_access)
+        new = updated_policy(old, account_type, tunnel_access, plan_id, turn_limit_bytes, tunnel_limit)
         report = {
             "environment": environment, "actor": actor, "user_id": str(user_id), "dry_run": dry_run,
             "changed": old != new, "old_policy": asdict(old), "new_policy": asdict(new),
@@ -123,10 +130,20 @@ async def lookup_prod_account(email: str) -> dict:
         return {"environment": "prod", "user_id": str(account.id), "active": account.is_active}
 
 
+def override(previous, requested):
+    if requested is None:
+        return previous
+    return None if requested == "default" else requested
+
+
 def updated_policy(
     old: AccountPolicyValues, account_type: str | None, tunnel_access: bool | None,
+    plan_id: str | None, turn_limit_bytes: int | str | None, tunnel_limit: int | str | None,
 ) -> AccountPolicyValues:
     return AccountPolicyValues(
+        plan_id=override(old.plan_id, plan_id),
+        turn_limit_bytes=override(old.turn_limit_bytes, turn_limit_bytes),
+        tunnel_limit=override(old.tunnel_limit, tunnel_limit),
         account_type=old.account_type if account_type is None else account_type,
         tunnel_access=old.tunnel_access if tunnel_access is None else tunnel_access,
         promotion_revision=old.promotion_revision + int(tunnel_access is True and not old.tunnel_access),
@@ -139,13 +156,28 @@ def operator_actor(value: str) -> str:
     return value
 
 
+def limit_type(bits):
+    def parse(value):
+        if value == "default":
+            return value
+        limit = int(value)
+        if not 0 <= limit < 2 ** (bits - 1):
+            raise argparse.ArgumentTypeError("limit out of range")
+        return limit
+
+    return parse
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     change = commands.add_parser("set", allow_abbrev=False)
     change.add_argument("--env", required=True, choices=("dev", "prod"))
     change.add_argument("--user-id", required=True, type=UUID)
-    change.add_argument("--type", dest="account_type", choices=("free", "admin"))
+    change.add_argument("--type", dest="account_type", choices=("member", "admin"))
+    change.add_argument("--plan", dest="plan_id", choices=(*PLANS, "default"))
+    change.add_argument("--turn-limit-bytes", type=limit_type(64))
+    change.add_argument("--tunnel-limit", type=limit_type(32))
     change.add_argument("--tunnel-access", choices=("on", "off"))
     change.add_argument("--dry-run", action="store_true")
     change.add_argument("--actor", type=operator_actor, default=f"uid:{os.geteuid()}")
@@ -160,8 +192,9 @@ def parse_args(argv):
 
 
 def validate_change_args(parser, args):
-    if args.account_type is None and args.tunnel_access is None:
-        parser.error("supply --type or --tunnel-access")
+    fields = (args.account_type, args.tunnel_access, args.plan_id, args.turn_limit_bytes, args.tunnel_limit)
+    if all(value is None for value in fields):
+        parser.error("supply an account type, access change, plan or limit")
     if args.env == "prod":
         if not args.authorize_prod:
             parser.error("production account set requires --authorize-prod")
@@ -181,6 +214,7 @@ async def run_command(args) -> dict:
     url = prod_database_url() if args.env == "prod" else dev_database_url()
     return await set_policy(
         url, args.user_id, args.actor, account_type=args.account_type,
+        plan_id=args.plan_id, turn_limit_bytes=args.turn_limit_bytes, tunnel_limit=args.tunnel_limit,
         tunnel_access=tunnel_access, dry_run=args.dry_run, environment=args.env,
     )
 

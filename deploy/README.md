@@ -174,16 +174,16 @@ in the rollout notes for step 5.
        --user-id "$PROD_USER_ID" --confirm-user-id "$PROD_CONFIRM_ID" "$@"
    }
    policy --type admin --tunnel-access on --dry-run
-   read -rp 'Old account type from the verified dry run (free or admin): ' PREVIOUS_ACCOUNT_TYPE
-   [[ "$PREVIOUS_ACCOUNT_TYPE" == free || "$PREVIOUS_ACCOUNT_TYPE" == admin ]]
+   read -rp 'Old account type from the verified dry run (member or admin): ' PREVIOUS_ACCOUNT_TYPE
+   [[ "$PREVIOUS_ACCOUNT_TYPE" == member || "$PREVIOUS_ACCOUNT_TYPE" == admin ]]
    policy --type admin --tunnel-access on
    ```
 
    Expect `environment: prod`, `dry_run: false` for the applied update and the
    new policy `admin` / `true`. Confirm an authorized Linux device without a
    personal origin gets a `b-….builduser.net` endpoint and `hosted-ready`.
-   Check the wildcard certificate, authenticated REST/SSE/WSS and free-account
-   WebRTC. Keep account identifiers out of rollout notes.
+   Check the wildcard certificate, authenticated REST/SSE/WSS and WebRTC
+   for accounts without tunnel access. Keep account identifiers out of rollout notes.
 
 5. After step 4, a successful pilot and the full 48-hour hold, promote the
    existing bridge release from a fresh shell at the root of the pilot's source
@@ -236,8 +236,8 @@ for a deployment that needs image rollback. Leave the database migrations applie
   k() { kubectl --context "$PROD_CONTEXT" --namespace 8ly "$@"; }
   read -rsp 'Verified production UUID: ' PROD_USER_ID; printf '\n'
   read -rsp 'Confirm the verified UUID: ' PROD_CONFIRM_ID; printf '\n'
-  read -rp 'Saved account type (free or admin): ' PREVIOUS_ACCOUNT_TYPE
-  [[ "$PREVIOUS_ACCOUNT_TYPE" == free || "$PREVIOUS_ACCOUNT_TYPE" == admin ]]
+  read -rp 'Saved account type (member or admin): ' PREVIOUS_ACCOUNT_TYPE
+  [[ "$PREVIOUS_ACCOUNT_TYPE" == member || "$PREVIOUS_ACCOUNT_TYPE" == admin ]]
   policy() {
     scripts/buildctl --env prod account set --context "$PROD_CONTEXT" --authorize-prod \
       --user-id "$PROD_USER_ID" --confirm-user-id "$PROD_CONFIRM_ID" "$@"

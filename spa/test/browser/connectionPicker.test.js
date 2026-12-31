@@ -11,7 +11,7 @@ const focused = (page, selector) => page.waitForFunction((wanted) => document.ac
 const connectionAccount = "00000000-0000-4000-8000-000000000879";
 const connectionModules = {
   connections: "src/core/httpConnections.js", contexts: "src/core/deviceContexts.js", devices: "src/devices.js",
-  ui: "src/core/localUiState.js",
+  ui: "src/core/localUiState.js", api: "src/api.js",
 };
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
@@ -347,5 +347,32 @@ it("explains exhausted TURN and tunnel slots without disabling direct WebRTC", a
     expect(await routeOption(page, "webrtc").getByRole("button").isEnabled()).toBe(true);
     await expectNoSidewaysScroll(page);
     await captureLayout(page, "connection-limits-390.png");
+  }, { width: 390, height: 800 });
+}, 30_000);
+
+it("keeps a transient ICE retry in the picker and Insights until the next grant", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const usage = {
+      plan: { name: "Preview", turn_limit_bytes: 10e9, tunnel_limit: 3 },
+      turn: { egress_bytes: 2e9, month: "2026-12" }, tunnels: { count: 0 }, history: [],
+    };
+    await page.route("**/api/usage", route => route.fulfill({ json: usage }));
+    await openApp(page, basePath, {
+      hash: "#/device/workstation/settings/connection", devices: [hostedDevice(true)], fresh: true,
+    });
+    await picker(page).waitFor();
+    const grant = { iceServers: [], turn_notice: { decision: "retry", retry_at: new Date(Date.now() + 30_000).toISOString() } };
+    await page.route("**/api/rtc/ice-servers**", route => route.fulfill({ json: grant }));
+    const dial = () => page.evaluate(() => window.__layoutModules.api.fetchIceServers("workstation"));
+    await dial();
+    await picker(page).getByText(/couldn’t issue a TURN login/).waitFor();
+    expect(await page.locator(".notice").count()).toBe(0);
+    await page.evaluate(() => { location.hash = "#/account/settings/insights"; });
+    const detail = page.locator(".usage-insights").getByText(/couldn’t issue a TURN login/);
+    await detail.waitFor();
+    await captureLayout(page, "connection-retry-insights-390.png");
+    delete grant.turn_notice;
+    await dial();
+    await detail.waitFor({ state: "hidden" });
   }, { width: 390, height: 800 });
 }, 30_000);

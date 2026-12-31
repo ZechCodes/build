@@ -3,6 +3,7 @@ import { onDevicesChanged } from "../../devices.js";
 import { keepAccountUsageFresh, watchAccountUsage } from "../../core/accountUsage.js";
 import { shownDeviceName } from "../../core/devicePolicy.js";
 import { retainMarkup } from "../../core/retainedMarkup.js";
+import { watchTurnDetails } from "../../core/turnNotice.js";
 import { esc } from "../../core/text.js";
 import { bytesText, tunnelReading, turnBytes, turnReading } from "../../core/usageReadings.js";
 
@@ -78,6 +79,8 @@ export function mountInsightsSettings({ root, registerDispose }) {
     record = value;
     paint(insightsHtml(record));
   }));
-  registerDispose(onDevicesChanged(() => paint(insightsHtml(record))));
+  const repaint = () => paint(insightsHtml(record));
+  registerDispose(onDevicesChanged(repaint));
+  registerDispose(watchTurnDetails(repaint));
   registerDispose(keepAccountUsageFresh());
 }

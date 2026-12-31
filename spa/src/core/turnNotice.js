@@ -2,6 +2,7 @@
 // known decisions and formatted timestamps ever reach the notice stack.
 import { authenticatedAccountId } from "./accountIdentity.js";
 import { notifyUpdate } from "./notify.js";
+import { requestTurnReminder } from "./turnReminder.js";
 
 const stamp = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC", dateStyle: "medium", timeStyle: "short", hourCycle: "h23",
@@ -42,30 +43,59 @@ export function turnNoticeText(turn) {
   return `${reason}${when} ${liveImpact} You can still use direct WebRTC and your own connections.`;
 }
 
+const detailViews = new Set();
+let detail;
+let expiry;
+
+export function watchTurnDetails(paint) {
+  detailViews.add(paint);
+  return () => detailViews.delete(paint);
+}
+
+export function turnSummaryText(turn) {
+  return ["retry", "incomplete"].includes(turn?.decision) ? "" : turnNoticeText(turn);
+}
+
+export function turnDetailsText(turn) {
+  if (detail && detail.account === authenticatedAccountId()) return detail.text;
+  return turnNoticeText(turn);
+}
+
+// Provider retries only arrive on ICE. Cache their safe text for the two
+// detail views, and clear it on recovery or at the scheduled retry.
+function cacheDetail(account, turn) {
+  clearTimeout(expiry);
+  if (["retry", "incomplete"].includes(turn?.decision)) {
+    const delay = turn.decision === "retry" ? Date.parse(turn.retry_at) - Date.now() : 300_000;
+    detail = { account, text: turnNoticeText(turn) };
+    expiry = setTimeout(() => cacheDetail(account), Number.isFinite(delay) ? delay : 30_000);
+  } else if (detail) detail = null;
+  else return;
+  for (const paint of detailViews) paint();
+}
+
+function replaceNotice(account, decision) {
+  if (last?.account === account && last.decision === decision) return;
+  last?.dismiss?.();
+  last = { account, decision };
+}
+
 let last;
 let sequence = 0;
 
-function recentlyShown(account, text) {
-  return last?.account === account && text === last.text && Date.now() - last.at < 300_000;
-}
-
-// Concurrent dials can all see the same decision. Keep one short notice
-// across them and leave the full explanation available in Insights.
 export function captureTurnNotice() {
   const account = authenticatedAccountId();
   const order = ++sequence;
   return (turn) => {
     if (!account || account !== authenticatedAccountId() || last?.order > order) return;
-    const text = turnNoticeText(turn);
-    if (recentlyShown(account, text)) {
-      last.order = order;
-      return;
-    }
-    last?.dismiss?.();
-    last = { account, text, order, at: Date.now() };
-    if (text) {
-      last.dismiss = notifyUpdate(text);
+    cacheDetail(account, turn);
+    replaceNotice(account, turn?.decision);
+    last.order = order;
+    const current = () => last.order === order && account === authenticatedAccountId();
+    requestTurnReminder(account, turn, current, () => {
+      last.dismiss?.();
+      last.dismiss = notifyUpdate(turnNoticeText(turn));
       setTimeout(last.dismiss, 15_000);
-    }
+    });
   };
 }

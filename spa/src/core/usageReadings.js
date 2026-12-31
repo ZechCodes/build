@@ -1,4 +1,4 @@
-import { turnNoticeText } from "./turnNotice.js";
+import { turnDetailsText, turnSummaryText } from "./turnNotice.js";
 import { esc } from "./text.js";
 import { humanBytes } from "./workspaceLifecycle.js";
 import "../styles/accountUsage.css";
@@ -37,8 +37,8 @@ function reading(label, used, limit, format = String) {
   </span>`;
 }
 
-export function turnReading({ plan, turn }) {
-  const notice = turnNoticeText(turn);
+export function turnReading({ plan, turn }, describe = turnDetailsText) {
+  const notice = describe(turn);
   return reading("TURN", turnBytes(turn), plan.turn_limit_bytes, bytesText) +
     (notice ? `<span class="usage-caption">${esc(notice)}</span>` : "");
 }
@@ -50,7 +50,7 @@ export function usageMenuHtml(record) {
   if (!record || record.unsupported) return "";
   const { usage, unavailable } = record;
   const stale = unavailable || usage?.turn.status === "stale";
-  const summary = usage ? `${turnReading(usage)}${tunnelReading(usage)}
+  const summary = usage ? `${turnReading(usage, turnSummaryText)}${tunnelReading(usage)}
     <span class="usage-caption">${esc(usage.plan.name)} · ${stale ? "Last estimate · Out of date" : "Estimated usage"}</span>`
     : "Usage unavailable";
   return `<button class="connection-usage" type="button" data-app-settings="insights">

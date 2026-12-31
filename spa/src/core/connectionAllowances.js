@@ -3,7 +3,7 @@ import { deviceFor, onDevicesChanged, refreshDevices } from "../devices.js";
 import { refreshAccountUsage, watchAccountUsage } from "./accountUsage.js";
 import { confirmAction } from "./confirm.js";
 import { captureSettingsAccount } from "./settingsAccount.js";
-import { turnNoticeText } from "./turnNotice.js";
+import { turnDetailsText, watchTurnDetails } from "./turnNotice.js";
 
 function setupOffer(deviceId) {
   const device = deviceFor(deviceId);
@@ -87,9 +87,15 @@ export function mountConnectionAllowances(host, deviceId) {
     }
     paint();
   });
-  const stopUsage = watchAccountUsage(record => {
-    turn.textContent = turnNoticeText(record?.usage?.turn);
+  let reading;
+  const paintTurn = () => {
+    turn.textContent = account.current() ? turnDetailsText(reading) : "";
     turn.hidden = !turn.textContent;
+  };
+  const stopDetails = watchTurnDetails(paintTurn);
+  const stopUsage = watchAccountUsage(record => {
+    reading = record?.usage?.turn;
+    paintTurn();
   });
   const close = () => review?.abort();
   return { close, dispose() {
@@ -97,6 +103,7 @@ export function mountConnectionAllowances(host, deviceId) {
     close();
     stopDevices();
     stopUsage();
+    stopDetails();
     button.onclick = null;
   } };
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-import { usageMenuHtml } from "../src/core/usageReadings.js";
+import { turnReading, usageMenuHtml } from "../src/core/usageReadings.js";
 
 function show(bytes, count, limits = {}) {
   const usage = {
@@ -57,5 +57,7 @@ it.each([
     tunnels: { count: 1 },
   };
   document.body.innerHTML = usageMenuHtml({ usage });
+  if (["incomplete", "retry"].includes(decision)) expect(document.body.textContent).not.toMatch(expected);
+  document.body.innerHTML = turnReading(usage);
   expect(document.body.textContent).toMatch(expected);
 });

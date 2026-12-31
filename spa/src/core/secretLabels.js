@@ -13,13 +13,17 @@ export function secretTtlLabel(ttlSeconds) {
   return `${plural(seconds, "second")} after sending`;
 }
 
-/** Exact visible chip copy from a validated cache descriptor. */
-export function secretChipLabel(metadata) {
+export function secretChipIdentity(metadata) {
   const name = metadata?.name;
   const scope = { agent: "Agent", project: "Project", environment: "Environment" }[metadata?.grant?.scope ?? metadata?.scope];
+  return name && scope ? `${name} · ${scope}` : "";
+}
+
+/** Duration copy for staged chips and sends still awaiting a deadline. */
+export function secretChipLabel(metadata) {
+  const identity = secretChipIdentity(metadata);
   const ttl = secretTtlLabel(metadata?.ttl_seconds);
-  if (![name, scope, ttl].every(Boolean)) return "";
-  return `${name} · ${scope} · ${ttl}`;
+  return identity && ttl ? `${identity} · ${ttl}` : "";
 }
 
 

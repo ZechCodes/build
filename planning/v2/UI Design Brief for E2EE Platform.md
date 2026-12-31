@@ -227,9 +227,15 @@ updates.
 The paperclip opens a themed ARIA menu with Files or images and, on capable
 devices, Secret. Secret opens a modal for Name, masked Value with reveal,
 Agent/Project scope (Agent by default), and optional expiry. The copy says the
-TTL starts when the message is sent. Chips use the exact form
-`NAME · Scope · No expiry` or `NAME · Scope · 1 hour after sending`; staged
-chips can be removed and sent chips contain metadata only.
+TTL starts when the message is sent. Staged chips can be removed. They and
+pending sends show `NAME · Scope · No expiry` or `NAME · Scope · 1 hour after sending`.
+
+Sent chips contain metadata only. In messages, replies, task descriptions and
+comments, a deadline reads `NAME · Scope · Expires 1:11 PM` and changes to
+`Expired 1:11 PM` when it passes. Revoked chips show only `Revoked` and the
+revoke time when known. Times use the reader’s local clock, with a date on
+other days and a year in other years. Hover and screen readers get the full
+date and time. Secrets without a deadline keep `No expiry`.
 
 ## Conversation identity · #1661
 

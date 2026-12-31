@@ -9,9 +9,8 @@
 // classes.
 //
 // Every builder here is pure: HTML out of plain values, and `now` handed in.
-// The one function that touches the page is `refreshChatTimes`, which advances
-// labels already drawn without rebuilding a row — a clock ticking must not be a
-// repaint (ARCHITECTURE.md, "Render from cache").
+// The clock refreshers advance labels without rebuilding the surrounding
+// rows (ARCHITECTURE.md, "Render from cache").
 
 import { ICON_USER } from "./icons.js";
 import { esc } from "./text.js";
@@ -127,9 +126,39 @@ const setOnlyText = (element, label) => {
   if (element.textContent !== label) element.firstChild.nodeValue = label;
 };
 
+function secretClock(date, fixedStatus, now) {
+  const current = new Date(now);
+  const status = fixedStatus || (date <= current ? "Expired" : "Expires");
+  const day = date.getFullYear() === current.getFullYear() ? MONTH_DAY : MONTH_DAY_YEAR;
+  const prefix = chatDayKey(date) === chatDayKey(current) ? "" : `${day.format(date)} at `;
+  return { status, label: `${status} ${prefix}${CLOCK.format(date)}` };
+}
+
+/** Inventory status follows the bridge clock. Only a frozen reference without
+ *  inventory needs to cross its deadline on the reader's clock. */
+export function secretTimeHtml(value, fixedStatus = "", now = Date.now()) {
+  const date = dateOf(typeof value === "number" ? value * 1000 : value);
+  if (!date) return "";
+  const { status, label } = secretClock(date, fixedStatus, now);
+  const full = FULL_TIME.format(date);
+  return `<time data-secret-clock="${esc(fixedStatus)}" datetime="${date.toISOString()}" title="${esc(full)}" aria-label="${esc(status + " " + full)}">${esc(label)}</time>`;
+}
+
+export function refreshSecretTimes(root, now = Date.now()) {
+  for (const element of root.querySelectorAll("time[data-secret-clock]")) {
+    const date = dateOf(element.dateTime);
+    if (!date) continue;
+    const { status, label } = secretClock(date, element.dataset.secretClock, now);
+    if (element.textContent === label) continue;
+    setOnlyText(element, label);
+    element.setAttribute("aria-label", `${status} ${element.title}`);
+  }
+}
+
 /** Advance the times and day names already on the page, touching nothing
  *  whose words have not changed. */
 export function refreshChatTimes(root, now = Date.now()) {
+  refreshSecretTimes(root, now);
   for (const element of root.querySelectorAll("time[data-chat-clock]")) {
     setOnlyText(element, chatClockLabel(element.getAttribute("datetime"), now));
   }

@@ -323,7 +323,7 @@ it("updates a frozen deadline on the open task page without an inventory row", a
   try {
     vi.setSystemTime(deadline.getTime() - 30_000);
     mount(vi.fn(hold));
-    const labels = () => [...host.querySelectorAll(".thread-secret-chip")].map(node => node.textContent);
+    const labels = () => [...host.querySelectorAll(".thread-secret-chip")].map(node => node.textContent.trim());
     await vi.waitFor(() => expect(labels()).toEqual(Array(2).fill(other.name + " · Project · Expires 1:11 PM")));
     vi.advanceTimersByTime(30_000);
     expect(labels()).toEqual(Array(2).fill(other.name + " · Project · Expired 1:11 PM"));

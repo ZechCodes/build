@@ -949,7 +949,8 @@ const sourceFingerprintParts = {
   // #538: the alert's button uses the comment seek; its answer says when a failure was told. No RPC change.
   // #568: reads the project's badge from the cached feed to draw it; RPC calls are unchanged.
   // #701: The shared notice takes over the comment box. Existing task calls are unchanged.
-  "core/trackerTaskPage.js": ["80b720e4", "62c82d32", "f035d412", "d0966fcb", "97dd19af", "b6b81bf6", "2c4b46b3", "b092043e"],
+  // #906 refreshes cached secret times on the page clock. RPC calls are unchanged.
+  "core/trackerTaskPage.js": ["547d65f7", "97c48705", "49a248fc", "3bd78146", "05ead7b3", "eb83dc9a", "2c7834a4", "b5aca1ce"],
   // #1689 sends canonical status via tasks.update and uses legacy close/reopen with older columns.
   // #2040: a reopening also hands over the task it answered with; tasks.update, close and reopen are unchanged.
   // #739: shared status writes moved out of the board. The same three methods remain.

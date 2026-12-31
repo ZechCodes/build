@@ -1,12 +1,7 @@
 import { esc } from "./text.js";
 import { secretChipsHtml } from "./secretComposer.js";
-import { secretExpired, sentSecretChipHtml } from "./sentSecrets.js";
+import { sentSecretChipHtml } from "./sentSecrets.js";
 import { taskSecretCanRevoke } from "./taskSecretRevocation.js";
-
-const statuses = {
-  available: "Available", unavailable: "Unavailable", revoked: "Revoked",
-  expired: "Expired",
-};
 
 function revokeButton(id, entry, pending) {
   if (!pending && !taskSecretCanRevoke(entry)) return "";
@@ -23,22 +18,16 @@ function actions(id, entry, pending, supported) {
 
 const empty = { entries: new Map(), pending: {}, supported: false };
 
-function statusLabel(ref, entry, pending) {
-  if (pending) return "Revoking";
-  if (statuses[entry?.status]) return statuses[entry.status];
-  if (secretExpired(ref)) return "Expired";
-  // A receipt may land before the grant replaces its staged inventory row.
-  return entry?.status === "staged" ? "" : "Unknown";
-}
-
 function chip(ref, model) {
   if (!ref?.secret_id || ref.scope !== "project") return "";
   const id = ref.secret_id;
   const entry = model.entries.get(id);
   const pending = Object.hasOwn(model.pending, id) ? model.pending[id] : null;
+  // A receipt may land before the grant replaces its staged inventory row.
   const metadata = entry?.status === "staged" ? ref : entry || ref;
+  const fallbackStatus = !entry ? "Unknown" : entry.status === "available" ? "Available" : "";
   return `<div class="task-secret-chip" data-task-secret-id="${esc(id)}">
-    ${sentSecretChipHtml(metadata, statusLabel(ref, entry, pending))}
+    ${sentSecretChipHtml(metadata, { revoking: pending, fallbackStatus })}
     ${actions(id, entry, pending, model.supported)}
     ${taskSecretActionsHtml(id, model)}
   </div>`;

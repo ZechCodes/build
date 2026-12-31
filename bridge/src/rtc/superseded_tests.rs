@@ -317,6 +317,7 @@ pub(super) fn webrtc_peer(session_id: &str) -> WebrtcPeer {
         ice: Arc::default(),
         voice: None,
         peer_voice: Mutex::default(),
+        peer_assets: Mutex::default(),
     }
 }
 
@@ -843,6 +844,7 @@ async fn native_peer(session_id: &str, native: NativeCore) -> (WebrtcPeer, Arc<C
         connection: connection.clone(),
         carriers: Vec::new(),
         voice: None,
+        assets: None,
         path_report: tokio::spawn(std::future::pending::<()>()),
         sweep_report: tokio::spawn(std::future::pending::<()>()),
         offers_queued: 1,

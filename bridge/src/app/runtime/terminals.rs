@@ -187,7 +187,7 @@ pub(in crate::app) fn session_hello(
             let mut greeting = app.session_greeting(sender.bridge_epoch());
             let peers = app.peers_slot();
             drop(app);
-            peers.get().advertise_voice(sender, &mut greeting);
+            peers.get().advertise_peer_features(sender, &mut greeting);
             if sender.has_events() {
                 timer.lock(state).subscribe_session_pushes(sender);
             }

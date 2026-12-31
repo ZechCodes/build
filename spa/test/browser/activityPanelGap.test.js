@@ -13,8 +13,10 @@ const replies = {
   4: { role: "user", from_build: true, body: long },
   5: { role: "user", body: long },
 };
-const ALERT = { id: "alert-1", kind: "ask", text: "Which one?", raised_at: "2026-01-01T00:05:00Z",
-  source: { kind: "thread", run_id: "mark-run", project_id: "mark-project", agent_id: "mark-agent", message_id: "message-2" } };
+// An alert replaces its message. Keep both long rows above the panel's edge
+// reachable even when a tall panel covers the start of the transcript.
+const ALERT = { id: "alert-1", kind: "ask", text: "Which one?", raised_at: "2026-01-01T00:08:00Z",
+  source: { kind: "thread", run_id: "mark-run", project_id: "mark-project", agent_id: "mark-agent", message_id: "message-8" } };
 
 /** Runs in the page: `rows` rows for each panel, and no harness sub-agents. */
 async function seedPanels({ rows, tasks }) {
@@ -55,7 +57,7 @@ async function roomAbove(page, sequence, distance) {
     return {
       room: Math.abs(bar.top - head) + Math.abs(panel.top - bar.bottom),
       time: !!document.querySelector(".rail-head time"),
-      pinned: !!document.querySelector(".thread-speaker[data-pinned]"),
+      pinned: document.querySelector(".thread-speaker[data-pinned]")?.parentElement.dataset.sequence ?? null,
     };
   });
 }
@@ -92,20 +94,21 @@ it.each([
     await page.locator("#rail-body").dispatchEvent("wheel");
     if (alerts) await page.getByText("Which one?").first().waitFor();
 
-    const seen = {};
     for (const panel of ["subagents", "shells", "tasks"]) {
       await page.locator(`[data-floating-panel="${panel}"]`).click();
       await page.locator(`.surface-${panel} .surface-row`).nth(rows - 1).waitFor();
-      for (const [place, sequence, distance] of [["signed", 2, 200], ["grouped start", 3, 20], ["grouped", 3, 200], ["unsigned", 4, 80], ["user", 5, 200]]) {
-        seen[`${panel}, ${place}`] = await roomAbove(page, sequence, distance);
+      for (const [place, sequence, distance, expected] of [
+        ["signed", 2, 200, "2"], ["grouped start", 3, 20, null], ["grouped", 3, 200, "3"],
+        ["unsigned", 4, 80, null], ["user", 5, 200, "5"],
+      ]) {
+        const { pinned, time, room } = await roomAbove(page, sequence, distance);
+        const label = `${panel}, ${place}`;
+        expect.soft(pinned, label).toBe(expected);
+        expect.soft(time, label).toBe(false);
+        expect.soft(Math.abs(room), label).toBeLessThan(1);
         if (panel === "subagents") await captureLayout(page, `panel-gap-${name}-${place}.png`.replaceAll(/[ ,]+/g, "-"));
       }
       expect.soft(await roomBelowHead(page), `${panel}: first row under the panel's heading`).toBeLessThanOrEqual(10);
-    }
-    for (const [place, { pinned, time, room }] of Object.entries(seen)) {
-      expect.soft(pinned, place).toBe(place.endsWith("user"));
-      expect.soft(time, place).toBe(!place.endsWith("unsigned") && !place.endsWith("user"));
-      expect.soft(Math.abs(room), `${place}: ${JSON.stringify(seen)}`).toBeLessThan(1);
     }
   }, viewport);
 }, 60_000);

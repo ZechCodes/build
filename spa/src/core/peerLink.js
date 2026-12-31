@@ -7,6 +7,7 @@ import { browserCandidateDiagnostic, browserRtcErrorName, candidateDiagnostic, d
 import { acceptPeerAnswer, createPeerOffer, DTLS_JSON_PROTOCOL } from "./peerBinding.js";
 import { createPeerIceQueue, isIceEndMarker } from "./peerIceQueue.js";
 import { CHANNELS, VOICE_CHANNEL, createRoleBindings, terminalCredentials } from "./peerChannelBindings.js";
+import { ASSET_CHANNEL } from "./rtcAssetWire.js";
 
 const OPEN_TIMEOUT_MS = 15000;
 const HELD_ICE_PUSH = Symbol("held ICE completion lease");
@@ -71,6 +72,7 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
   const selection = createPeerSelection(binding);
   const peer = new RTCPeerConnectionImpl({ iceServers });
   let voice = null;
+  let assets = null;
   const createChannel = ([label, id]) => peer.createDataChannel(label, { negotiated: true, id, ordered: true });
   const channels = CHANNELS.map(createChannel);
   // One clock for both channels: they are one path, and a frame on either is
@@ -669,9 +671,14 @@ export async function openPeerLink({ signal, fetchIceServers, onPush, onConnecte
   });
   directPairMonitor.start();
   const [rawApp, rawTerm] = carriers;
-  const applicationCarriers = async () => selection.isClear() ? { app: await appBinder.bound() } : { app: rawApp };
+  const applicationCarrier = () => selection.isClear() ? appBinder.bound() : rawApp;
+  const app = await applicationCarrier();
+  app.assetChannel = () => {
+    ensureActive();
+    return assets ??= createChannel(ASSET_CHANNEL);
+  };
   return {
-    ...await applicationCarriers(),
+    app,
     get term() { return selection.isClear() ? termBinder.carrier() : rawTerm; },
     onTerminalClose: (listener) => rawTerm.onClose(listener),
     bindTerminal: async (minted) => {

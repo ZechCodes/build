@@ -48,6 +48,10 @@ A WebRTC session goes like this:
    relay is a rendezvous, not a data plane (`bridge/src/carrier.rs`). A device
    using WebRTC is shown as blocked when both direct and TURN paths fail.
 
+Verified app greetings can offer a separate [encrypted asset channel](docs/bridge-rtc-asset-stream.md)
+for preview ranges and file saves. The same negotiated channel works on a
+direct connection or on TURN.
+
 The browser gets its ICE server list from skriftapp (`POST /api/rtc/ice-servers`,
 `skriftapp/buildapp/ice_servers.py`) and hands it to the bridge inside the sealed
 `rtc.offer`. The bridge does use the short-lived, per-user TURN username and
@@ -12663,12 +12667,11 @@ status is asked for again each second while an install runs.
 `chatSpeakerHtml` in `chatPresentation.js` wraps the header of each authored
 row, including projected answers and messages sent between agents. The
 message bounds its sticky `.thread-speaker` against the conversation panel.
-`agentActivity.js` samples the transcript at the lower edge of the bar or
-open panel. When the speaker is the agent already named in the chat header,
-its message time appears beside that name. Other speakers pin below the
-activity layer with their row actions. A grouped row lets its first line pass
-before pinning its repeated name. `domPatch.js` keeps the pinned mark when a
-message repaints.
+`agentActivity.js` samples the transcript below the chat header and any
+activity bar or open panel. Every speaker, including the agent named in the
+chat header, pins there with the message time and row actions. A grouped
+message lets its first line pass before pinning its repeated name without
+moving the body. `domPatch.js` keeps the pinned mark when a message repaints.
 
 `trackPanelEdge` reserves the closed bar's height before the first message
 and measures the whole layer for sticky offsets and jump targets, including

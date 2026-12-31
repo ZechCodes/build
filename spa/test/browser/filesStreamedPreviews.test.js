@@ -327,7 +327,12 @@ it("reads a video once when only a leftover of it is evicted during the read", a
     await keep(page, [v2]);
     await evict(page, ["file"]);
     await answeringLate(() => evict(page, ["file-stream"]))(page);
-    await expect.poll(async () => (await recordOf(page, "clip.webm"))?.value.file?.of).toBe('"v1"');
+    let file;
+    await expect.poll(async () => {
+      file = (await recordOf(page, "clip.webm"))?.value.file;
+      return file;
+    }, { timeout: 10_000 }).toBeTruthy();
+    expect(file.of).toBe('"v1"');
     expect(asked("clip.webm")).toHaveLength(1);
   });
 });

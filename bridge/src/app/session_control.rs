@@ -436,7 +436,7 @@ impl Lane {
         self.services
             .peers
             .get()
-            .advertise_voice(sender, &mut greeting);
+            .advertise_peer_features(sender, &mut greeting);
         if sender.has_events() {
             self.services
                 .pushes

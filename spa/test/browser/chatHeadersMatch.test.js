@@ -237,7 +237,7 @@ async function compareDivider(page, head, parts, scroll, author) {
   await rewind();
   const rest = await look(head, parts);
   expect(rest.line[2]).toMatch(/^rgb\(/);
-  const row = scroller.locator(author).nth(10);
+  const row = scroller.locator(author).nth(5);
   const edge = await head.evaluate(el => el.getBoundingClientRect().bottom);
   await row.evaluate((el, edge) => {
     const scroll = el.closest(".rail-body, .task-chat-scroll");
@@ -248,19 +248,23 @@ async function compareDivider(page, head, parts, scroll, author) {
   expect(pinned.head).toEqual(rest.head);
   expect(pinned.line).toEqual(["1px", "solid", "rgba(0, 0, 0, 0)"]);
   expect((await row.boundingBox()).y).toBeCloseTo(edge, 0);
-  expect(await row.evaluate(el => {
+  const fade = await row.evaluate(el => {
     const paint = getComputedStyle(el, "::before");
-    return [paint.backgroundColor, paint.maskImage.includes("linear-gradient"), parseFloat(paint.bottom) <= -12];
-  })).toEqual([rest.background, true, true]);
+    return { background: paint.backgroundColor, mask: paint.maskImage, bottom: parseFloat(paint.bottom) };
+  });
+  expect(fade.background).toBe(rest.background);
+  expect(fade.mask).toContain("linear-gradient");
+  expect(fade.bottom).toBeLessThanOrEqual(-12);
+  await captureLayout(page, `pinned-${page.viewportSize().width}-${scroll.slice(1)}.png`);
   await rewind();
   expect((await look(head, parts)).line).toEqual(rest.line);
-  return rest;
+  return { ...rest, fade };
 }
 
 it.each(PLACES)("stands an agent's head where a task's stood, $preferred at $width px", async ({ preferred, width, height }) => {
   await session.withPage(async ({ page, basePath }) => {
     const { agent, task } = await openBoth(page, basePath, { preferred,
-      onAgent: head => compareDivider(page, head, PARTS.agent, ".rail-body", ".chat-msg .thread-speaker"),
+      onAgent: head => compareDivider(page, head, PARTS.agent, ".rail-body", ".chat-msg.agent .thread-speaker"),
       onTask: head => compareDivider(page, head, PARTS.task, ".task-chat-scroll", ".task-chat-message .task-entry-head") });
     expectSameMenus(agent, task);
     expect([agent.watch, task.watch]).toEqual([null, null]);

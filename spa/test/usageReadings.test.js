@@ -12,6 +12,28 @@ function show(bytes, count, limits = {}) {
   return document.body.textContent;
 }
 
+it("links both readings to Insights without the plan or estimate footer", () => {
+  const text = show(300, 1);
+  expect(text).not.toMatch(/Preview|Estimated usage/);
+  expect(text.match(/›/g)).toHaveLength(1);
+  const button = document.querySelector('button[data-app-settings="insights"]');
+  expect(button.querySelectorAll(".usage-line")).toHaveLength(2);
+  expect(button.querySelectorAll("progress")).toHaveLength(2);
+});
+
+it("flags cached readings after a failed refresh and reports a missing snapshot once", () => {
+  const usage = {
+    plan: { name: "Preview", turn_limit_bytes: 1000, tunnel_limit: 5 },
+    turn: { egress_bytes: 300 }, tunnels: { count: 1 },
+  };
+  document.body.innerHTML = usageMenuHtml({ usage, unavailable: true });
+  expect(document.body.textContent).toContain("Out of date");
+  expect(document.body.textContent).not.toContain("Preview");
+  document.body.innerHTML = usageMenuHtml({ unavailable: true });
+  expect(document.body.textContent.match(/Usage unavailable/g)).toHaveLength(1);
+  expect(document.querySelector(".usage-line, progress")).toBeNull();
+});
+
 it("keeps low use quiet and warns from 80%, including an exact or exceeded limit", () => {
   expect(show(799, 3)).not.toMatch(/limit/i);
   expect(show(800, 4).match(/Near limit/g)).toHaveLength(2);
@@ -58,6 +80,10 @@ it.each([
   };
   document.body.innerHTML = usageMenuHtml({ usage });
   if (["incomplete", "retry"].includes(decision)) expect(document.body.textContent).not.toMatch(expected);
+  if (decision === "limit") {
+    expect(document.body.textContent).toMatch(expected);
+    expect(document.body.textContent).not.toContain("direct WebRTC");
+  }
   document.body.innerHTML = turnReading(usage);
   expect(document.body.textContent).toMatch(expected);
 });

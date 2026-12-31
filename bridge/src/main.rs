@@ -53,6 +53,8 @@
 //! is gated on pairing: the api must confirm this device is approved and owned
 //! by an account before anything is written. `uninstall-service` removes it.
 
+#[cfg(all(target_os = "linux", target_env = "gnu", feature = "testing"))]
+mod arena_probe;
 mod daemon_secrets;
 mod state_instance_lock;
 
@@ -83,6 +85,8 @@ use build_bridge::voice::VoiceService;
 use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    cap_glibc_arenas();
     build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
     match std::env::args().nth(1).as_deref() {
         Some(build_bridge::harness::opencode::supervisor::COMMAND) => {
@@ -107,6 +111,24 @@ fn main() {
     }
 }
 
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn cap_glibc_arenas() {
+    // glibc has already processed these settings from the launch environment.
+    let has_tunable = std::env::var_os("GLIBC_TUNABLES").is_some_and(|tunables| {
+        tunables
+            .as_encoded_bytes()
+            .split(|&byte| byte == b':')
+            .any(|entry| entry.starts_with(b"glibc.malloc.arena_max="))
+    });
+    if std::env::var_os("MALLOC_ARENA_MAX").is_some() || has_tunable {
+        return;
+    }
+
+    // SAFETY: M_ARENA_MAX accepts an integer arena limit. This runs before
+    // any bridge thread can allocate from a thread arena.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 32) };
+}
+
 fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -119,6 +141,11 @@ fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
 }
 
 async fn dispatch(command: &str) {
+    #[cfg(all(target_os = "linux", target_env = "gnu", feature = "testing"))]
+    if command == "__test-allocator-arenas" {
+        arena_probe::print_malloc_info();
+        return;
+    }
     if command == "--vault-format" {
         println!(
             "build-bridge vault-format {}",

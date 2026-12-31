@@ -1767,6 +1767,10 @@ before changing it.
 
 ### Bridge memory diagnostics
 
+On glibc Linux, the bridge sets its arena limit to 32 before starting its
+worker threads. An explicit `MALLOC_ARENA_MAX` or `glibc.malloc.arena_max`
+in `GLIBC_TUNABLES` takes precedence.
+
 Periodic watched-task maintenance retains only the comment fields needed by
 inbox rows. It reuses those fields while the SQLite comment revision stays the
 same. Inserts, edits and deletions advance that revision in the same

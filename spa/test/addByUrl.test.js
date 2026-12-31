@@ -15,6 +15,8 @@ describe("Add by URL sheet", () => {
     document.querySelector("#urlverify").click(); await flush();
     expect(document.querySelector("#sheet").textContent).toContain(identity.name);
     expect(document.querySelector("#sheet script")).toBeNull();
+    expect(document.querySelector("#urlidentity").textContent).toMatch(/read.*code.*prompts.*terminal/i);
+    expect(document.querySelector("#urlidentity").textContent).not.toContain("may use WebRTC");
     expect(api.connect).not.toHaveBeenCalled();
     document.querySelector("#urlconnect").click(); await flush();
     expect(api.connect).toHaveBeenCalledWith(identity);

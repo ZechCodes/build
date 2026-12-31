@@ -11152,26 +11152,27 @@ mints a separate E2EE session through the device's rendezvous
 `spa/src/core/httpDeviceConnection.js` and an HTTP Opening with REST and SSE.
 Terminal ownership for HTTPS devices is negotiated separately below.
 
-`spa/src/core/deviceTransportSelection.js` uses issuer policy to select a
-new connection. See the
-[hosted tunnel policy](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>).
+`spa/src/core/deviceTransportSelection.js` projects the authenticated device
+list and Add by URL settings into the Connection picker. Actions, files,
+terminals, wake and voice use the resulting selection. The app renders the
+list from disk before refreshing. The [hosted tunnel policy](<planning/v2/Account Types and Hosted Tunnels Plan.md#account-policy-and-rtc-eligibility>)
+still supplies the WebRTC decision and the one registered HTTPS endpoint.
 
-| Policy at the issuer | Client behavior for a new connection |
+| Saved choice or first launch | Client behavior |
 | --- | --- |
-| No tunnel entitlement | Existing WebRTC default, or the user's selected HTTPS address with its current terminal compatibility. |
-| Entitled, personal origin configured | Use the registered personal HTTPS address. If setup fails, show its reason and keep the personal selection. |
-| Entitled, hosted setup pending | Use WebRTC only while the issuer returns `rtc_allowed=true`. Otherwise render cached work and the setup or update reason. |
-| Entitled, hosted ready once | Use the assigned HTTPS address with REST, SSE and terminal WSS. During outage or replacement, retain cached work and retry HTTPS. |
+| Automatic | Try Build WebRTC when allowed. Every current HTTPS address requires a choice because no current registration attests where HTTPS ends. If WebRTC is disabled, explain why and offer the picker even on first launch. |
+| Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
+| Upgrade with a working HTTPS selection | Import the route from this client's previous cached listing and URL setting. Keep using the same route and request review of the disclosure. The promotion notice is independent of this choice. |
+| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available address never moves Automatic onto HTTPS. |
 
-The selector reads the committed device projection and account-scoped URL
-settings. The authenticated device list commits the projection and the account
-disclosure metadata together before dialing. The device's `rtc_allowed` is the
-issuer's RTC decision. Network failure retries the selected path. Policy-selected
-HTTPS requires WSS for terminals. Terminal compatibility is cached by account,
-device and selected endpoint. The Cloudflare disclosure acknowledgement is
-stored immediately under the account and promotion revision. Desktop also
-saves the acknowledgement in account-scoped native settings so signing out
-and clearing the renderer cache preserve it.
+`connectionChoices.js` saves a local choice under the authenticated account,
+device, fingerprint and pinned transport key. An empty choice record also
+marks migration complete. The listing carries policy and device information
+in one cache commit. Choices supply no authority. The existing verified
+discovery and grant renewal paths still check access on use. A switched
+selection retires its attempt and session, including changes in another tab.
+The account-level Cloudflare notice keeps its own acknowledgement under the
+promotion revision in browser and desktop settings.
 
 - **Rendezvous**: `createRelayRendezvous` (`spa/src/core/rendezvous.js`) opens
   the relay socket, mints the session (`session_init` / `session_accept`) and
@@ -11216,9 +11217,8 @@ and clearing the renderer cache preserve it.
   `subscribeConnectionSync`: final chained passes plus each device's bounded
   queue snapshot, excluding later traffic. Reduced motion disables rotation. This
   connection status exception does not expose sync state to other cache-rendered views.
-  HTTPS device rows use the current session's negotiated terminal carrier to
-  show the WebRTC fallback only when that carrier was selected. The device
-  menu fits the viewport and wraps transport labels.
+  HTTPS device rows use the current session's negotiated terminal carrier.
+  The device menu fits the viewport and wraps transport labels.
   Per-device contexts live in
   `spa/src/core/deviceContexts.js`.
 
@@ -11352,11 +11352,9 @@ For a personal URL device on the default mount, `Opening.transport` keeps
 requires that v1 descriptor, `term.websocket` in a compatible greeting, and
 a usable terminal endpoint. A missing descriptor, a compatible
 declaration of a future protocol version, or an older native preload without
-the complete terminal facade selects WebRTC for terminals on legacy/manual
-HTTPS configurations. With policy-selected HTTPS those cases require a bridge
-or desktop update for terminals. Older SPAs use the legacy field. WebRTC-selected
-devices continue using their E2EE terminal sessions. Malformed or contradictory descriptors surface a
-terminal protocol error. Once WSS is selected, ticket refusals, TLS/CSP and
+the complete terminal facade requires a bridge or desktop update for
+terminals on every HTTPS choice. Older SPAs can use the legacy field.
+WebRTC-selected devices continue using their E2EE terminal sessions. Once WSS is selected, ticket refusals, TLS/CSP and
 socket failures stay on that path. The application keeps its REST/SSE session.
 
 `terminalPeerLinks.js` and the terminal manager select one lazy owner per
@@ -11364,8 +11362,8 @@ tab and exact URL Opening, shared by shell and agent panes. WSS terminal
 activity uses no RTC owner or relay negotiation. The manager retires the
 old owner on device or Opening replacement and fences late frames,
 including against the Opening's bridge epoch. URL roster reads
-(`term.list`) stay on REST. The fallback label reads the last negotiated mode
-from the account's saved device record, including on a cold mount. WSS pane
+(`term.list`) stay on REST. The label reads the last negotiated mode for
+the selected endpoint from the account cache, including on a cold mount. WSS pane
 notices read the terminal session's retained pane failure and recovery state.
 
 On transient loss the binding obtains a fresh ticket with jittered backoff
@@ -11462,8 +11460,7 @@ decides what is routine, and it logs out every held token in all other cases.
 - `hello()` in `spa/src/core/changeEvents.js` sends `session.hello` with the
   client's `api_range` over the authenticated bridge connection.
   `greetBridge()` then selects an adapter and arms the change subscriptions.
-- The planned HTTPS selector uses the verified device policy to pick a
-  connection. The Opening descriptor and browser or native terminal support
+- The Connection picker uses the verified device policy and saved choice. The Opening descriptor and browser or native terminal support
   determine WSS compatibility, which is recorded in the device cache for
   rendering.
 - `selectAdapter()` in `spa/src/core/bridgeApi/index.js` checks the bridge's

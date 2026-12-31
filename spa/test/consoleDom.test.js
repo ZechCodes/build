@@ -236,18 +236,19 @@ describe("opening it", () => {
 });
 
 describe("the transport label", () => {
-  it("names WebRTC on the open terminal of the console's own HTTPS device", async () => {
+  it("reports unknown terminal support for the console’s own HTTPS device", async () => {
     const identity = document.createElement("meta");
     identity.name = "build-account-id";
     identity.content = "10000000-0000-4000-8000-000000000001";
     document.head.append(identity);
     try {
+      App.devices = [{ id: "dev-1" }];
       await restoreHttpConnections();
       await selectHttpConnection({ deviceId: "dev-1", origin: "https://bridge.example", endpointEpoch: "epoch", familyId: "family" });
       await mountOver(["term-1"]);
       await open();
-      expect(region().querySelector(".console-pane .term-transport")?.textContent).toBe("Terminal over WebRTC");
-    } finally { identity.remove(); }
+      expect(region().querySelector(".console-pane .term-transport")?.textContent).toBe("HTTPS terminal support has not been checked yet.");
+    } finally { identity.remove(); App.devices = []; }
   });
 });
 

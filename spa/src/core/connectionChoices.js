@@ -1,0 +1,106 @@
+// Only the client's choice lives here. A saved address is never proof of
+// registration, and the old account-wide notice is never proof of consent.
+import { App } from "../appState.js";
+import { choiceForOption, connectionOptions } from "./deviceTransportSelection.js";
+import { randomToken } from "./idbRecords.js";
+import { httpFailure } from "./httpEndpoint.js";
+import { DEVICES_ADDRESS, readCachedMany } from "./localCache.js";
+import { readUiRecord, subscribeUiRecords } from "./localUiStore.js";
+import { uiAddress, updateUiState } from "./localUiState.js";
+
+export const automatic = Object.freeze({ id: "automatic" });
+export const pairingOf = (device) => JSON.stringify([device.fingerprint, device.transport_public_key_b64]);
+const rows = (value) => Array.isArray(value) ? value.filter(Boolean) : [];
+const listeners = new Set();
+export const onConnectionChoicesChanged = (listener) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+// Upgrade only routes this client already had before boot. An empty record
+// marks the migration complete even on a new client. A later listing (e.g.
+// first hosted readiness) can never silently promote Automatic to HTTPS.
+async function previousListing(accountId, initial) {
+  const [listing, policy] = await readCachedMany([DEVICES_ADDRESS, { ...DEVICES_ADDRESS, kind: "device-transport-policy" }]);
+  if (policy?.value?.accountId === accountId) return rows(listing?.value);
+  return policy && policy.value?.accountId !== accountId ? [] : initial;
+}
+
+async function migrate(accountId, preferences, initial) {
+  const saved = [];
+  for (const device of await previousListing(accountId, initial)) {
+    if (device.approved === false) continue;
+    const model = connectionOptions(device, preferences.forDevice(device.id), !!device.transport, null);
+    if (model.selectedId === "automatic" || !model.selectedOption) continue;
+    const choice = choiceForOption(model.selectedOption);
+    if (!choice) continue;
+    saved.push({ deviceId: device.id, pairing: pairingOf(device), choice: { ...choice, consentPending: true } });
+  }
+  return saved;
+}
+
+export function createConnectionChoices({ accountId, current, preferences, announce }) {
+  const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+  const initial = App.deviceTransportPolicy && App.deviceTransportPolicy.accountId !== accountId ? [] : App.devices;
+  const writer = randomToken();
+  let saved = new Map();
+  let stop;
+  let generation = 0;
+  let latestRead;
+  const refresh = async (notify = true) => {
+    const request = ++generation;
+    const value = (await readUiRecord(address))?.value;
+    if (!current() || request !== generation) return;
+    const previous = saved;
+    saved = new Map(rows(value).map((row) => [row.deviceId, row]));
+    if (!notify) return;
+    announce();
+    // Local changes are already handled by chooseDeviceTransport, which
+    // may be carrying a prepared discovery grant. Never start a second dial.
+    for (const [id, row] of saved) {
+      if (row.writer === writer || JSON.stringify(previous.get(id)) === JSON.stringify(row)) continue;
+      for (const listener of listeners) listener(id);
+    }
+  };
+  async function restore() {
+    const stored = await readUiRecord(address);
+    if (!stored && current()) {
+      const migrated = await migrate(accountId, preferences, initial);
+      await updateUiState(address, (value) => value ?? migrated, current);
+    }
+    if (!current()) return;
+    stop = subscribeUiRecords(address, () => { latestRead = refresh(); });
+    await refresh(false);
+  }
+  async function change(deviceId, replacement, active = current) {
+    const written = await updateUiState(address, (previous) => {
+      const kept = rows(previous).filter((row) => row.deviceId !== deviceId);
+      return replacement ? [...kept, replacement] : kept;
+    }, active);
+    if (!active()) throw httpFailure("binding_mismatch");
+    if (!written) throw httpFailure("busy");
+    await latestRead;
+    if (!current()) throw httpFailure("scope_ended");
+  }
+  return {
+    restore, close: () => stop?.(),
+    forDevice(device) {
+      const row = saved.get(device.id);
+      return row?.pairing === pairingOf(device) ? row.choice ?? automatic : automatic;
+    },
+    save(device, choice, active) {
+      return change(device.id, { deviceId: device.id, pairing: pairingOf(device), choice, writer }, active);
+    },
+    async prune(devices, isLatest) {
+      const pairings = new Map(devices.map((device) => [device.id, pairingOf(device)]));
+      const belongs = (row) => pairings.get(row.deviceId) === row.pairing;
+      if ([...saved.values()].every(belongs)) return;
+      const active = () => current() && isLatest() && App.devices === devices;
+      await updateUiState(address, (previous) => rows(previous).filter(belongs), active);
+      await latestRead;
+    },
+    async forget(deviceId) {
+      if (saved.has(deviceId)) await change(deviceId, null);
+    },
+  };
+}

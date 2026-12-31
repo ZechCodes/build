@@ -21,7 +21,7 @@ export function openAddByUrl(onDone = () => {}, { challengeId, services = defaul
   sheet.innerHTML = settingsSheetHtml({ title: "Add by URL", subtitleHtml: "Connect to an HTTPS endpoint on a device already paired with your account.",
     bodyHtml: `<form id="urlform"><label for="bridge-url">Bridge HTTPS address</label>
       <input id="bridge-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://bridge.example:9443" required />
-      <p class="dim">The endpoint needs a trusted certificate and network access from this device. A browser may ask for local-network permission.</p>
+      <p class="dim">Build checks this address against the ones registered to your account. Your browser may ask for local network access.</p>
       <button class="btn primary" id="urlverify" type="submit">Verify address</button></form>
       <div id="urlidentity" hidden></div><div id="urlstatus" role="status" aria-live="polite"></div>
       <div id="urlerror" class="adderr" role="alert"></div>
@@ -56,7 +56,7 @@ export function openAddByUrl(onDone = () => {}, { challengeId, services = defaul
     details.style.overflowWrap = "anywhere";
     details.textContent = `${verified.origin} · Device ${verified.deviceId}${verified.fingerprint ? ` · ${verified.fingerprint}` : ""}`;
     const note = document.createElement("p"); note.className = "dim";
-    note.textContent = "Use HTTPS for views and actions. Terminals also use HTTPS when supported. Older setups may use WebRTC. This choice is saved for this device.";
+    note.textContent = "Anyone who handles HTTPS for this address, including Cloudflare for a Build tunnel, can read or change your code, prompts and terminal traffic. Build can’t verify who handles HTTPS here. This app will use only this address for this device.";
     const connect = document.createElement("button"); connect.id = "urlconnect"; connect.className = "btn primary"; connect.textContent = "Use HTTPS";
     connect.onclick = async () => {
       if (!current() || connect.disabled) return;

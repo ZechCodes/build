@@ -9,6 +9,7 @@
 
 import { ICON_CHECK, ICON_COPY, ICON_REPLY, ICON_WRAP_TEXT } from "./icons.js";
 import { codeWraps } from "./codeWrap.js";
+import { secretSummary } from "./sentSecrets.js";
 import { esc } from "./text.js";
 
 export const COPY_TEXT_ATTRIBUTE = "data-copy-text";
@@ -51,15 +52,16 @@ export const commitCopyButtonHtml = (label, oid) =>
 export const quoteCopyButtonHtml = (text) =>
   buttonHtml("md-quote-copy", "Copy quote", copyTextAttribute(text), COPY_ICONS);
 
-/** Copy for a whole message, as the Markdown it was written in; nothing for a
- *  message with no words. */
-export const messageCopyButtonHtml = (markdown) =>
-  markdown ? buttonHtml("message-copy", "Copy message", copyTextAttribute(markdown), COPY_ICONS) : "";
+/** Preserve the original Markdown. For a secret-only message copy just the names. */
+export function messageCopyButtonHtml(markdown, secrets) {
+  const text = markdown || secretSummary(secrets);
+  return text ? buttonHtml("message-copy", "Copy message", copyTextAttribute(text), COPY_ICONS) : "";
+}
 
 /** The same for a comment on a task, when an agent wrote it: one working on it
  *  or the project's own. */
-export const commentCopyButtonHtml = (row) =>
-  row.actor && row.actor.kind !== "user" ? messageCopyButtonHtml(row.body) : "";
+export const commentCopyButtonHtml = (row, context) =>
+  row.actor && row.actor.kind !== "user" ? messageCopyButtonHtml(row.body, context.taskSecrets?.hidden ? null : row.secrets) : "";
 
 const REPLY_ICON = bare(ICON_REPLY);
 
@@ -72,6 +74,6 @@ export const commentReplyButtonHtml = (row, context, review = false) =>
   row.pending || context.taskFinished || context.readOnly || context.readOnlyReview ? "" : replyButtonHtml(row.key, review);
 
 // Keep the pair together in a header or floated beside a continuation.
-export const messageButtonsHtml = (markdown, replyId) => replyId
-  ? `<div class="message-actions">${messageCopyButtonHtml(markdown)}${replyButtonHtml(replyId)}</div>`
-  : messageCopyButtonHtml(markdown);
+export const messageButtonsHtml = (markdown, replyId, secrets) => replyId
+  ? `<div class="message-actions">${messageCopyButtonHtml(markdown, secrets)}${replyButtonHtml(replyId)}</div>`
+  : messageCopyButtonHtml(markdown, secrets);

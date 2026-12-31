@@ -311,6 +311,29 @@ it("hydrates two historical windows and retries a missed anchor after a new gree
   expect(hydrated.timeline.map(row => row.secrets)).toEqual([[other], [first]]);
 });
 
+it("updates a frozen deadline on the open task page without an inventory row", async () => {
+  const deadline = new Date(2026, 5, 7, 13, 11);
+  const ref = { ...other, ttl_seconds: 3600, expires_at: deadline.toISOString() };
+  const detail = (await storage.readCached(detailAddress)).value;
+  await storage.writeCached(detailAddress, {
+    ...detail, task: { ...detail.task, secrets: [ref] },
+    timeline: [comment({ id: "latest", body: "Head", secrets: [{ ...ref, secret_id: "sec_reply" }] })],
+  });
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  try {
+    vi.setSystemTime(deadline.getTime() - 30_000);
+    mount(vi.fn(hold));
+    const labels = () => [...host.querySelectorAll(".thread-secret-chip")].map(node => node.textContent);
+    await vi.waitFor(() => expect(labels()).toEqual(Array(2).fill(other.name + " · Project · Expires 1:11 PM")));
+    vi.advanceTimersByTime(30_000);
+    expect(labels()).toEqual(Array(2).fill(other.name + " · Project · Expired 1:11 PM"));
+  } finally {
+    page.dispose();
+    page = null;
+    vi.useRealTimers();
+  }
+});
+
 it("paints expiry from an offline cache time observation", async () => {
   await storage.writeCached(address, { secrets: [{ ...secret, expires_at: descriptor.created_at + 1 }],
     server_now: descriptor.created_at + 2, observed_at_ms: Date.now() });

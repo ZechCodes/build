@@ -128,7 +128,7 @@ def add_secrets_commands(parser):
 
 
 def report_month(value):
-    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value) or value.startswith("0000"):
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value) or not "0001-01" <= value < "9999-12":
         raise argparse.ArgumentTypeError("expected a UTC month in YYYY-MM format")
     return value
 

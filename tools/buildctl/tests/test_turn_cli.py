@@ -50,7 +50,7 @@ def test_turn_report_requires_dev_and_an_explicit_context(tmp_path, monkeypatch,
     runner.run.assert_not_called()
 
 
-@pytest.mark.parametrize("month", ["2026-1", "2026-00", "2026-13", "0000-01", "2026-01-01"])
+@pytest.mark.parametrize("month", ["2026-1", "2026-00", "2026-13", "0000-01", "9999-12", "2026-01-01"])
 def test_invalid_turn_report_month_rejected_locally(tmp_path, month):
     runner = Mock()
     with pytest.raises(SystemExit) as exit_info:

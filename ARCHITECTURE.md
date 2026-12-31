@@ -1671,7 +1671,8 @@ before changing it.
 ### Bridge memory diagnostics
 
 Every ten minutes the daemon's `bridge-memory` thread writes a
-`bridge_memory` line with numeric process and collection measurements.
+`bridge_memory` line with a UTC timestamp and numeric process and collection
+measurements.
 On Linux, `VmRSS`, `RssAnon` and `VmSwap` come from `/proc/self/status`.
 Anonymous RSS is a cheap proxy for private residency. It excludes private
 file-backed pages and lacks the precision of a page-table walk.

@@ -80,7 +80,7 @@ async function openTask(page, preferred) {
   return head;
 }
 
-async function openBoth(page, basePath, { preferred, names = SHORT, theme = "light", levels = true, onAgent, onTask }) {
+async function openBoth(page, basePath, { preferred, names = SHORT, theme = "light", levels = true, onList, onAgent, onTask }) {
   page.setDefaultTimeout(8000);
   await mountSidePanel(page, basePath, { preferred, motion: "reduce", modules });
   await page.evaluate((chosen) => {
@@ -89,10 +89,58 @@ async function openBoth(page, basePath, { preferred, names = SHORT, theme = "lig
   }, theme);
   await page.evaluate(seedConversations, { deviceId: SIDE_PANEL_DEVICE, projectId: SIDE_PANEL_PROJECT,
     agentId: SIDE_PANEL_AGENTS[0], taskId: TASK, names, levels });
+  const list = await onList?.(page.locator("#inbox-header"));
   const agent = await onAgent(await openAgent(page));
   const task = await onTask(await openTask(page, preferred));
-  return { agent, task };
+  return { list, agent, task };
 }
+
+// The list and its conversation take turns in the very same corner. Compare
+// screen coordinates, including the first visible item after the divider.
+async function corner(head, parts) {
+  return head.evaluate((node, parts) => {
+    const rect = selector => node.querySelector(selector).getBoundingClientRect();
+    const icon = rect(parts.icon);
+    const rule = rect(parts.rule);
+    const next = rect(parts.next);
+    const x = icon.x + icon.width / 2;
+    const y = icon.y + icon.height / 2;
+    return { x, y, size: [icon.width, icon.height], before: rule.left - x, after: next.left - rule.right,
+      line: [rule.width, rule.height, rule.y + rule.height / 2 - y],
+      color: getComputedStyle(node.querySelector(parts.rule)).backgroundColor,
+      nextY: Math.round(next.y + next.height / 2) - y };
+  }, parts);
+}
+
+it.each([
+  { width: 390, theme: "dark", hasTouch: true, left: 20, top: 47 },
+  { width: 820, theme: "light", hasTouch: true, left: 20 },
+  { width: 1280, theme: "dark", preferred: "one" },
+  { width: 1280, theme: "light" },
+  { width: 1152, theme: "light", preferred: "one", overlay: true },
+])("aligns Inbox and Back at $width px in $theme", async ({ width, theme, hasTouch, preferred = "workspace", left = 0, top = 0, overlay }) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left, top } });
+    if (overlay) await page.evaluate(() => {
+      document.documentElement.dataset.windowControlsOverlay = "";
+      document.documentElement.style.setProperty("--window-controls-x", "84px");
+    });
+    const chatCorner = head => corner(head, {
+      icon: ".back-badge", rule: ".chat-head-rule, .task-chat-rule", next: ".chat-head-project",
+    });
+    const { list, agent, task } = await openBoth(page, basePath, { preferred, theme,
+      onList: async head => {
+        await settle(page);
+        expect(await head.locator(".inbox-view-button").evaluate(el => getComputedStyle(el).borderLeftWidth)).toBe("0px");
+        return corner(head, { icon: ".inbox-view-toggle svg", rule: ".inbox-view-rule", next: ".inbox-title" });
+      },
+      onAgent: chatCorner, onTask: chatCorner });
+    expect(list).toMatchObject({ size: [16, 16], before: 20, after: 6, line: [1, 16, 0], nextY: 0 });
+    expect(agent).toEqual(list);
+    expect(task).toEqual(list);
+  }, { width, height: 844, hasTouch });
+}, 60_000);
 
 const PARTS = {
   agent: { bar: ".chat-head-bar", back: "[data-chat-back]", rule: ".chat-head-rule", project: ".chat-head-project",

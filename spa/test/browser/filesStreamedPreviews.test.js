@@ -60,11 +60,12 @@ const countBodyBytes = (page) => page.evaluate((deviceId) => {
 
 const withFiles = ({ worker = true, streams = true } = {}, check) => session.withPage(async ({ page, basePath }) => {
   page.setDefaultTimeout(10_000);
-  await page.exposeFunction("diskRpc", (method, { path, range }) => {
+  await page.exposeFunction("diskRpc", async (method, { path, range }) => {
     if (method === "fs.tree") return { path, entries: [...server.files.keys()].map((name) => ({ name, kind: "file" })) };
     if (method !== "fs.read") throw new Error(`Unexpected RPC ${method}`);
     read.push(path);
-    const { bytes, mime, etag } = server.files.get(path);
+    const { bytes, mime, etag, held } = server.files.get(path);
+    await held;
     const { offset = 0, bytes: count = bytes.length } = range || {};
     const part = bytes.subarray(offset, offset + count);
     return { path, mime, size: bytes.length, offset, total: bytes.length, next_offset: offset + part.length, of: etag,
@@ -328,5 +329,44 @@ it("reads a video once when only a leftover of it is evicted during the read", a
     await answeringLate(() => evict(page, ["file-stream"]))(page);
     await expect.poll(async () => (await recordOf(page, "clip.webm"))?.value.file?.of).toBe('"v1"');
     expect(asked("clip.webm")).toHaveLength(1);
+  });
+});
+
+for (const kinds of [["file"], ["file", "file-stream"]]) {
+  it(`plays a held video by pages though it is evicted (${kinds}) during the first read`, async () => {
+    let release;
+    await withFiles({}, async (page) => {
+      await openFile(page, "clip.webm");
+      await canShowFrame(page);
+      server.files.get("clip.webm").held = new Promise((resolve) => { release = resolve; });
+      try {
+        await reconnectWithoutStreams(page);
+        await page.evaluate(() => window.mountFiles());
+        await expect.poll(() => read.length).toBe(1);
+        await evict(page, kinds);
+      } finally { release(); }
+      await playsFromPages(page);
+    });
+  });
+}
+
+it("says so when a video's copy goes during its second read too, and stops", async () => {
+  const release = [];
+  const hold = () => { server.files.get("clip.webm").held = new Promise((resolve) => { release.push(resolve); }); };
+  hold();
+  await withFiles({}, async (page) => {
+    try {
+      await page.locator('.frow[data-path="clip.webm"]').dblclick();
+      for (const nth of [0, 1]) {
+        await expect.poll(() => asked("clip.webm").length).toBe(nth + 1);
+        await page.evaluate(({ deviceId, entityId }) => window.__layoutModules.cache.writeCached(
+          { deviceId, entityId, kind: "file", sub: "clip.webm" }, { streamed: true, openedAt: 1 }), { deviceId, entityId });
+        await evict(page, ["file"]);
+        hold();
+        release[nth]();
+      }
+      await page.waitForFunction(() => /did not finish loading|Couldn.t load|Retry/i.test(document.querySelector("#tabbody").textContent));
+      expect(asked("clip.webm")).toHaveLength(2);
+    } finally { release.forEach((go) => go()); }
   });
 });

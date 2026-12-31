@@ -37,23 +37,34 @@ function reading(label, used, limit, format = String) {
   </span>`;
 }
 
-export function turnReading({ plan, turn }, describe = turnDetailsText) {
-  const notice = describe(turn);
-  return reading("TURN", turnBytes(turn), plan.turn_limit_bytes, bytesText) +
-    (notice ? `<span class="usage-caption">${esc(notice)}</span>` : "");
+const turnMetric = ({ plan, turn }) =>
+  reading("TURN", turnBytes(turn), plan.turn_limit_bytes, bytesText);
+
+export function turnReading(usage) {
+  const notice = turnDetailsText(usage.turn);
+  return turnMetric(usage) + (notice ? `<span class="usage-caption">${esc(notice)}</span>` : "");
 }
 
 export const tunnelReading = ({ plan, tunnels }) =>
   reading("Tunnels", tunnels.count, plan.tunnel_limit);
 
+function menuSummary({ usage, unavailable }) {
+  if (!usage) return "<span>Usage unavailable</span>";
+  const stale = unavailable || usage.turn.status === "stale";
+  const notice = turnSummaryText(usage.turn);
+  return `<span class="usage-summary">
+    ${turnMetric(usage)}
+    ${tunnelReading(usage)}
+    ${stale ? '<span class="usage-caption">Out of date</span>' : ""}
+    ${notice ? `<span class="usage-caption">${esc(notice)}</span>` : ""}
+  </span>`;
+}
+
 export function usageMenuHtml(record) {
   if (!record || record.unsupported) return "";
-  const { usage, unavailable } = record;
-  const stale = unavailable || usage?.turn.status === "stale";
-  const summary = usage ? `${turnReading(usage, turnSummaryText)}${tunnelReading(usage)}
-    <span class="usage-caption">${esc(usage.plan.name)} · ${stale ? "Last estimate · Out of date" : "Estimated usage"}</span>`
-    : "Usage unavailable";
   return `<button class="connection-usage" type="button" data-app-settings="insights">
-    <span class="usage-line">Insights <span aria-hidden="true">›</span></span>${summary}
+    <span class="sr-only">Open Insights.</span>
+    ${menuSummary(record)}
+    <span aria-hidden="true">›</span>
   </button>`;
 }

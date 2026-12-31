@@ -87,8 +87,8 @@ function partsOf(host) {
         aria-controls="connection-device-menu" aria-expanded="false"
       ><span class="connection-radiate" aria-hidden="true"></span><span class="connection-centre" aria-hidden="true"></span></button>
       <div class="connection-menu" id="connection-device-menu" role="group" aria-label="Devices and settings" hidden>
-        <div data-connection-rows></div>
         <div data-account-usage></div>
+        <div data-connection-rows></div>
         <button type="button" class="connection-app-settings" data-app-settings>App settings <span aria-hidden="true">›</span></button>
       </div>`;
     button = host.querySelector(".connection-status");

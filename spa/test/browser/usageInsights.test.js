@@ -1,11 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
-
 import reading from "../../../fixtures/api/device-metrics/partial.json";
 
 const modules = {
-  metrics: "src/core/deviceMetrics.js",
+  metrics: "src/core/deviceMetrics.js", account: "src/core/accountUsage.js",
   app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
   rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
 };
@@ -45,7 +44,7 @@ async function openApp(page, basePath, { theme, bytes, count, state }) {
   if (state === "at-limit") usage.turn.decision = "limit";
   if (state === "near-limit") usage.turn.decision = "warning";
   if (state === "stale") usage.turn.status = "stale";
-  await page.route("**/api/usage", (route) => route.fulfill({ json: usage }));
+  await page.route("**/api/usage", (route) => route.fulfill(state === "offline" ? { status: 503 } : { json: usage }));
   await mountLayout(page, body, { basePath });
   await page.evaluate(() => {
     document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee">');
@@ -56,7 +55,7 @@ async function openApp(page, basePath, { theme, bytes, count, state }) {
     document.documentElement.dataset.theme = theme;
     history.replaceState(null, "", "#/inbox");
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
-    await window.__layoutModules.metrics.writeDeviceMetrics(devices[0].id, reading);
+    if (reading) await window.__layoutModules.metrics.writeDeviceMetrics(devices[0].id, reading);
     app.App.devices = devices;
     ring.mountConnectionStatus();
     app.initRouter();
@@ -64,7 +63,7 @@ async function openApp(page, basePath, { theme, bytes, count, state }) {
     await rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { devices, theme, reading });
+  }, { devices, theme, reading: state === "offline" ? null : reading });
 }
 
 async function checkLayout(page, selector, name) {
@@ -110,7 +109,10 @@ async function checkStrip(usage, fixture) {
   expect(turn.width).toBeCloseTo(tunnels.width, 0);
   if (fixture.state === "low") expect((await usage.boundingBox()).height).toBeLessThanOrEqual(64);
   const menu = usage.page().locator("#connection-device-menu");
-  expect(await menu.getByRole("button", { name: /Insights.*TURN.*Tunnels.*of 3/ }).count()).toBe(1);
+  const name = await usage.ariaSnapshot();
+  expect(name).toMatch(/button "Open Insights.*TURN.*Tunnels/);
+  expectUsage(name, fixture);
+  expect(name).not.toContain("›");
   expect((await usage.boundingBox()).y).toBeLessThan((await menu.locator("[data-device]").first().boundingBox()).y);
   expect(await menu.innerText()).toMatch(/CPU 12%.*Mem.*Disk/s);
 }
@@ -168,4 +170,24 @@ it.each(fixtures)("opens Insights at $width px in $theme with $state usage", asy
     await page.goBack();
     await page.waitForFunction(() => location.hash === "#/inbox" && document.activeElement?.id === "connection-status-button");
   }, { width, height: 900, hasTouch: touch });
+}, 30_000);
+
+it("keeps the same menu width when a single unavailable line gives way to long readings", async () => {
+  await withPage(async ({ page, basePath }) => {
+    await openApp(page, basePath, { theme: "light", state: "offline" });
+    await page.locator("#connection-status-button").press("Enter");
+    const menu = page.locator("#connection-device-menu");
+    const strip = menu.getByRole("button", { name: /Insights.*Usage unavailable/ });
+    await strip.waitFor();
+    expect((await strip.boundingBox()).height).toBeLessThanOrEqual(48);
+    const { width } = await menu.boundingBox();
+    const usage = accountUsage(10e9, 1);
+    usage.plan.tunnel_limit = Number.MAX_SAFE_INTEGER;
+    usage.turn.decision = "limit";
+    await page.route("**/api/usage", route => route.fulfill({ json: usage }));
+    await page.evaluate(() => window.__layoutModules.account.refreshAccountUsage());
+    await menu.getByText(/1 of 9007199254740991/).waitFor();
+    expect((await menu.boundingBox()).width).toBe(width);
+    await checkLayout(page, "#connection-device-menu", "usage-long-menu.png");
+  });
 }, 30_000);

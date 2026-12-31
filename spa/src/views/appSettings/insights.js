@@ -2,6 +2,7 @@ import { App } from "../../appState.js";
 import { onDevicesChanged } from "../../devices.js";
 import { keepAccountUsageFresh, watchAccountUsage } from "../../core/accountUsage.js";
 import { shownDeviceName } from "../../core/devicePolicy.js";
+import { ICON_INFO } from "../../core/icons.js";
 import { retainMarkup } from "../../core/retainedMarkup.js";
 import { watchTurnDetails } from "../../core/turnNotice.js";
 import { esc } from "../../core/text.js";
@@ -43,6 +44,16 @@ function holders({ device_ids: ids }) {
   return `<ul aria-label="Devices holding tunnels">${names.map(name => `<li>${esc(name)}</li>`).join("")}</ul>`;
 }
 
+function planHtml(plan) {
+  if (!plan.invite_preview) return `<strong>${esc(plan.name)}</strong>`;
+  return `<div class="info-box" role="note">
+    <span class="text-icon" aria-hidden="true">${ICON_INFO}</span>
+    <div><strong>${esc(plan.name)}</strong>
+      <p>These limits are for the invite preview and may change.</p>
+    </div>
+  </div>`;
+}
+
 function insightsHtml(record) {
   if (!record || record.unsupported) return "";
   const { usage, unavailable } = record;
@@ -50,24 +61,24 @@ function insightsHtml(record) {
   const { plan, turn, tunnels } = usage;
   const reset = ["limit", "warning", "global"].includes(turn.decision) ? "" : dateText(turn.reset_at, stamp);
   return `<div class="usage-insights">
-    <section class="panel"><h2>${esc(plan.name)}</h2>
-      ${plan.invite_preview ? "<p>These limits are for the invite preview and may change.</p>" : ""}
-      ${unavailable ? '<p role="status">Current usage unavailable. Showing the last update.</p>' : ""}
-    </section>
-    <section class="panel">
-      <h2>TURN estimate · ${dateText(turn.month, month)}</h2>
-      ${turnReading(usage)}
-      <p>Build uses TURN only when a direct connection isn’t possible, so direct WebRTC and your own connections don’t count.</p>
-      ${reset ? `<p>Resets ${reset} UTC</p>` : ""}
-      ${updated(turn)}
-    </section>
-    <section class="panel">
-      <h2>Hosted tunnels</h2>
-      ${tunnelReading(usage)}
-      <p>Each device with a Build-hosted tunnel holds one slot until the tunnel is removed.</p>
-      ${holders(tunnels)}
-      ${updated(tunnels)}
-    </section>
+    ${unavailable ? '<p role="status">Current usage unavailable. Showing the last update.</p>' : ""}
+    <div class="usage-panels">
+      <section class="panel">
+        <h2>TURN estimate · ${dateText(turn.month, month)}</h2>
+        ${turnReading(usage)}
+        <p>Build uses TURN only when a direct connection isn’t possible, so direct WebRTC and your own connections don’t count.</p>
+        ${reset ? `<p>Resets ${reset} UTC</p>` : ""}
+        ${updated(turn)}
+      </section>
+      <section class="panel">
+        <h2>Hosted tunnels</h2>
+        ${tunnelReading(usage)}
+        <p>Each device with a Build-hosted tunnel holds one slot until the tunnel is removed.</p>
+        ${holders(tunnels)}
+        ${updated(tunnels)}
+      </section>
+    </div>
+    ${planHtml(plan)}
     ${historyHtml(usage)}
   </div>`;
 }

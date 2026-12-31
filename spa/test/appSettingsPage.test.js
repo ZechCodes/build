@@ -138,7 +138,8 @@ describe("the App settings page", () => {
       expect(detail()).toContain("Team <test>");
       data.turn = { ...turn, status: "unavailable", egress_bytes: null, updated_at: null };
       await refreshAccountUsage();
-      await vi.waitFor(() => expect(detail()).toMatch(/unavailable/i));
+      await vi.waitFor(() => expect(detail()).toContain("Unavailable · Limit 20 GB"));
+      expect(detail()).not.toContain("Current usage unavailable");
       expect(detail()).not.toContain("0 B of");
       expect(detail()).toContain("Office <desktop>");
       api.mockImplementation(async () => new Response(null, { status: 404 }));

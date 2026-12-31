@@ -2228,12 +2228,13 @@ a.md-ref:hover { text-decoration:underline; }
 .md-ref-code { font-family:var(--mono); font-size:.92em; }
 .md-ref-missing { text-decoration:underline dotted var(--dim); text-underline-offset:3px; cursor:help; }
 /* Keep the arrow inline with the final character. An empty inline's padding
-   reserves its width without an inline-block's extra line-break opportunity. */
+   reserves its width without an inline-block's extra line-break opportunity.
+   Cover the full line box so WebKit masks the pixels above and below the SVG. */
 a.md-link { color:var(--accent); text-decoration:none; overflow-wrap:anywhere; }
 a.md-link:hover { text-decoration:underline; }
 a.md-link::after {
-  content:""; margin-inline-start:.1em; padding-inline-end:.86em; background:currentColor; opacity:.8;
-  mask:url("lucide-static/icons/arrow-up-right.svg") center / 1.4em no-repeat;
+  content:""; margin-inline-start:.15em; padding-inline-end:.65em; background:currentColor; opacity:.8;
+  mask:url("lucide-static/icons/arrow-up-right.svg") center / 1.05em 100% no-repeat;
 }
 /* Inline code in prose still wraps with the sentence around it: only a fenced
    block scrolls. */

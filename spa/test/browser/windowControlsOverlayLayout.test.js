@@ -110,8 +110,11 @@ it("fits the grouping toggle and Layout beside native controls in the narrowest 
     await page.keyboard.press("Escape");
     expect(await menuButton.getAttribute("aria-expanded")).toBe("false");
     expect(await header.locator(".inbox-title").isVisible()).toBe(false);
-    const layout = await header.locator("[data-layout-menu]").boundingBox();
-    expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    for (const x of [104, 84]) {
+      await changeWindowControls(page, { x });
+      const layout = await header.locator("[data-layout-menu]").boundingBox();
+      expect(layout.x + layout.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+    }
 
     // A dock with 226px free after the native controls and padding would
     // fit Inbox alone. Wait until either title fits before showing it.

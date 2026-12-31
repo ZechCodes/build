@@ -317,7 +317,7 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
 }
 /* Leave room for Projects at full size in the 272px dock. The header
    queries its own content width, so halve its 4px gaps on the tools. */
-@container inbox-head (250px <= width < 280px) {
+@container inbox-head (width < 280px) {
   .inbox-divider { display:none; }
   #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:28px; min-width:28px; }
   #inbox-header :is(.inbox-tool, #inbox-add, [data-inbox-layout-slot]) { margin-left:-2px; }
@@ -325,7 +325,6 @@ body[data-panel-fills] .inbox-jump[data-edge=below] { bottom:10px; }
 @container inbox-head (width < 250px) {
   body[data-layout="two"] .inbox-views { --corner-slot:24px; }
   #inbox-header :is(.inbox-tool, #inbox-add .caret) { width:24px; min-width:24px; }
-  .inbox-divider { display:none; }
 }
 /* The name still fits inside the overlay, even when only the chevron
    fits beside the icon in the header. Keep both buttons in the row. */

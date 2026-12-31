@@ -278,7 +278,7 @@ footer .brand { font-size: 22px; }
   .bar { padding-block: 19px; }
   .brand, footer .brand { font-size: 22px; gap: 7px; }
   .brand img { width: 18px; height: 22px; }
-  nav { gap: 17px; font-size: 13px; }
+  nav { gap: 17px; font-size: 13px; line-height: 16px; }
   .signin { padding: 8px 13px; }
   .hero { display: block; }
   .hero .wrap { padding-block: 36px; margin-inline: var(--edge); }

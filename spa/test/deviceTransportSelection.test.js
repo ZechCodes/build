@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectDeviceTransport } from "../src/core/deviceTransportSelection.js";
+import { choiceForOption, connectionOptions, selectDeviceTransport } from "../src/core/deviceTransportSelection.js";
 
 const personal = "https://127.0.0.1:8443";
 const hosted = "https://127.0.0.1:9443";
@@ -8,46 +8,162 @@ const projection = (fields = {}) => ({
 });
 const device = (transport) => ({ id: "dev", fingerprint: "pin", transport });
 const manual = { deviceId: "dev", origin: personal, selected: "http" };
+const automatic = { id: "automatic" };
+const hostedRoute = projection({ source: "hosted", origin: hosted, assignment_revision: 1, rtc_allowed: false });
+const personalRoute = projection({ source: "personal", origin: personal });
+const rowFor = (model, id) => model.options.find((option) => option.id === id);
 
 describe("selection from the committed device record", () => {
-  it("keeps legacy and free/manual choices", () => {
-    expect(selectDeviceTransport(device(), null, false).kind).toBe("webrtc");
-    expect(selectDeviceTransport(device(), manual, false)).toMatchObject({ kind: "http", origin: personal, source: "manual", wssOnly: false });
-    const free = device(projection({ source: "personal", origin: personal }));
-    expect(selectDeviceTransport(free, null, true).kind).toBe("webrtc");
-    expect(selectDeviceTransport(free, manual, true)).toMatchObject({ kind: "http", origin: personal, source: "manual", wssOnly: false });
-  });
-
-  it("chooses hosted or policy-selected personal HTTPS with no RTC terminal fallback", () => {
-    const assigned = device(projection({ source: "hosted", origin: hosted, assignment_revision: 1 }));
-    expect(selectDeviceTransport(assigned, manual, true)).toMatchObject({ kind: "http", origin: hosted, wssOnly: true });
-    const registered = device(projection({ source: "personal", origin: personal, rtc_allowed: false }));
-    expect(selectDeviceTransport(registered, null, true)).toMatchObject({ kind: "http", origin: personal, source: "personal", wssOnly: true });
-  });
-
-  it("honors affirmative bootstrap permission and holds with the cached reason after it ends", () => {
-    const pending = projection({ reason: "setup_pending" });
-    expect(selectDeviceTransport(device(pending), manual, true).kind).toBe("webrtc");
-    const disallowed = device({ ...pending, rtc_allowed: false });
-    expect(selectDeviceTransport(disallowed, manual, true)).toMatchObject({ kind: "blocked", reason: "setup_pending" });
-    expect(selectDeviceTransport(device(), manual, true)).toMatchObject({ kind: "blocked", reason: "policy_unknown" });
-  });
-
-  it.each([
-    { source: "personal", origin: personal, expectedReason: "policy_unknown" },
-    { source: "webrtc", origin: null, expectedReason: "policy_unknown" },
-    { source: "hosted", origin: null, expectedReason: "setup_pending" },
-  ])("holds a cached $source projection that omits RTC permission", ({ source, origin, expectedReason }) => {
-    const transport = { source, origin, reason: null, assignment_revision: null };
-    expect(selectDeviceTransport(device(transport), null, true)).toMatchObject({
-      kind: "blocked", reason: expectedReason,
+  it("projects the verified personal route without adding it to Automatic", () => {
+    const record = device(personalRoute);
+    const model = connectionOptions(record, null, true, automatic);
+    expect(model).toMatchObject({ selectedId: "automatic", selection: { kind: "webrtc" }, needsConsent: false });
+    const option = rowFor(model, "personal");
+    expect(option).toMatchObject({
+      kind: "http", origin: personal, state: "ready",
+      operator: "Unknown HTTPS provider", reader: expect.stringContaining("terminal traffic"),
+    });
+    expect(connectionOptions(record, null, true, choiceForOption(option))).toMatchObject({
+      selectedId: "personal", needsConsent: false,
+      selection: { kind: "http", origin: personal, source: "personal", wssOnly: true },
     });
   });
 
-  it("does not use an obsolete origin when the issuer withdraws or rotates the assignment", () => {
-    const ready = projection({ source: "hosted", rtc_allowed: false, origin: hosted, assignment_revision: 1 });
-    const first = selectDeviceTransport(device(ready), null, true);
-    expect(selectDeviceTransport(device({ ...ready, assignment_revision: 2 }), null, true).key).not.toBe(first.key);
-    expect(selectDeviceTransport(device({ ...ready, origin: null }), manual, true).kind).toBe("blocked");
+  it("migrates a verified legacy URL and requires WSS and disclosure", () => {
+    expect(selectDeviceTransport(device(), null, false).kind).toBe("webrtc");
+    const migrated = connectionOptions(device(), manual, false);
+    expect(migrated).toMatchObject({
+      selectedId: "manual", needsConsent: true,
+      selection: { kind: "http", origin: personal, source: "manual", wssOnly: true },
+    });
+    expect(migrated.selectedOption.reader).toContain("who handles HTTPS");
+    expect(selectDeviceTransport(device(), manual, false, automatic).kind).toBe("webrtc");
+    expect(connectionOptions(null, manual, false).selection.kind).toBe("blocked");
+  });
+
+  it("carries the same saved URL across the legacy and current issuer projections", () => {
+    const record = device(personalRoute);
+    const legacy = choiceForOption(connectionOptions(device(), manual, false).selectedOption);
+    const current = connectionOptions(record, manual, true, legacy);
+    expect(current).toMatchObject({
+      selectedId: "personal", needsConsent: false,
+      selection: { kind: "http", source: "personal", origin: personal },
+    });
+    expect(current.options.map(({ id }) => id)).toEqual(["webrtc", "personal"]);
+    const approved = choiceForOption(current.selectedOption);
+    expect(selectDeviceTransport(device(), manual, false, approved)).toMatchObject({ kind: "http", source: "manual", origin: personal });
+    expect(selectDeviceTransport(device(), null, false, approved).kind).toBe("blocked");
+  });
+
+  it("preserves an unmatched saved URL without treating it as a current registration", () => {
+    const saved = { ...manual, origin: "https://old.example" };
+    const model = connectionOptions(device(personalRoute), saved, true);
+    expect(model).toMatchObject({
+      selectedId: "manual", selection: { kind: "blocked", reason: "route_unavailable" },
+    });
+    expect(rowFor(model, "manual")).toMatchObject({ state: "disabled", origin: saved.origin, reason: expect.any(String) });
+    expect(rowFor(model, "personal").state).toBe("ready");
+    expect(rowFor(connectionOptions(device(personalRoute), saved, true, automatic), "manual").state).toBe("disabled");
+  });
+
+  it("does not migrate a saved URL from a previous pairing or offer it on an unapproved device", () => {
+    const oldPairing = { ...manual, fingerprint: "old-pin" };
+    expect(connectionOptions(device(personalRoute), oldPairing, true)).toMatchObject({
+      selectedId: "automatic", selection: { kind: "webrtc" }, needsConsent: false,
+    });
+    const unapproved = connectionOptions({ ...device(hostedRoute), approved: false }, manual, true);
+    expect(unapproved.selection.kind).toBe("blocked");
+    expect(unapproved.options.every((option) => option.state === "disabled")).toBe(true);
+  });
+
+  it.each([
+    { route: hostedRoute, id: "hosted", origin: hosted },
+    { route: { ...personalRoute, rtc_allowed: false }, id: "personal", origin: personal },
+  ])("keeps a migrated $id route while requiring its disclosure", ({ route, id, origin }) => {
+    const record = device(route);
+    const model = connectionOptions(record, null, true);
+    expect(model).toMatchObject({ selectedId: id, needsConsent: true, selection: { kind: "http", origin, wssOnly: true } });
+    const migrated = { ...choiceForOption(model.selectedOption), consentPending: true };
+    expect(connectionOptions(record, null, true, migrated)).toMatchObject({
+      selectedId: id, needsConsent: true, selection: { key: model.selection.key },
+    });
+    expect(connectionOptions(record, null, true, automatic)).toMatchObject({
+      selectedId: "automatic", selection: { kind: "blocked", reason: "choose_connection" },
+    });
+  });
+
+  it("honors affirmative bootstrap permission and holds with the cached reason after it ends", () => {
+    const pending = device({ ...hostedRoute, origin: null, rtc_allowed: true, reason: "capacity" });
+    expect(selectDeviceTransport(pending, null, true, automatic).kind).toBe("webrtc");
+    const disallowed = device({ ...pending.transport, rtc_allowed: false });
+    const model = connectionOptions(disallowed, null, true, automatic);
+    expect(model.selection).toMatchObject({ kind: "blocked", reason: "capacity" });
+    expect(rowFor(model, "webrtc")).toMatchObject({ state: "disabled", reason: expect.stringContaining("policy") });
+    expect(rowFor(model, "hosted")).toMatchObject({ state: "disabled", reason: expect.stringContaining("capacity") });
+    expect(selectDeviceTransport(disallowed, null, true, { id: "webrtc" })).toMatchObject({
+      kind: "blocked", reason: "rtc_disallowed",
+    });
+    const legacyPending = device(projection({ rtc_allowed: false, reason: "setup_pending" }));
+    expect(selectDeviceTransport(legacyPending, null, true, automatic).reason).toBe("setup_pending");
+  });
+
+  it.each(["personal", "webrtc", "hosted"])("does not infer WebRTC permission in a cached %s projection", (source) => {
+    const transport = { source, origin: null, reason: null, assignment_revision: null };
+    expect(selectDeviceTransport(device(transport), null, true, automatic)).toMatchObject({
+      kind: "blocked", reason: "policy_unknown",
+    });
+  });
+
+  it.each([
+    { origin: "https://new.example" },
+    { assignment_revision: 2 },
+  ])("holds the previously chosen assignment when the issuer changes %j", (update) => {
+    const initial = connectionOptions(device(hostedRoute), null, true);
+    const approved = choiceForOption(initial.selectedOption);
+    const changed = device({ ...hostedRoute, ...update, rtc_allowed: true });
+    const model = connectionOptions(changed, null, true, approved);
+    expect(model).toMatchObject({
+      selectedId: "hosted", needsConsent: true, selection: { kind: "blocked", reason: "route_changed" },
+      selectedOption: { state: "disabled", origin: hosted, assignmentRevision: 1 },
+    });
+    const replacement = rowFor(model, "hosted");
+    expect(replacement.state).toBe("ready");
+    const confirmed = selectDeviceTransport(changed, null, true, choiceForOption(replacement));
+    expect(confirmed.kind).toBe("http");
+    expect(confirmed.key).not.toBe(initial.selection.key);
+    expect(selectDeviceTransport(changed, null, true, { ...approved, consentPending: true }).kind).toBe("blocked");
+  });
+
+  it("retains a retired HTTPS pin without falling back to eligible WebRTC", () => {
+    const approved = choiceForOption(connectionOptions(device(hostedRoute), null, true).selectedOption);
+    const model = connectionOptions(device(projection()), null, true, approved);
+    expect(model).toMatchObject({
+      selectedId: "hosted", needsConsent: false, selection: { kind: "blocked", reason: "route_unavailable" },
+    });
+    expect(rowFor(model, "hosted")).toMatchObject({ state: "disabled", origin: hosted, reason: expect.any(String) });
+    expect(rowFor(model, "webrtc").state).toBe("ready");
+  });
+
+  it("binds consent to the operator and disclosure revision and retains no other fields", () => {
+    const record = device(hostedRoute);
+    const option = { ...connectionOptions(record, null, true).selectedOption, providerToken: "secret" };
+    const choice = choiceForOption(option);
+    expect(choice).toEqual({ id: "hosted", origin: hosted, operator: "Cloudflare", revision: 1, assignmentRevision: 1 });
+    expect(option.reader).toContain("sign-in details");
+    for (const stale of [{ ...choice, revision: 0 }, { ...choice, operator: "Other operator" }]) {
+      expect(selectDeviceTransport(record, null, true, stale)).toMatchObject({ kind: "blocked", reason: "route_changed" });
+    }
+  });
+
+  it("holds malformed policy and origin fields and omits unverifiable addresses", () => {
+    expect(selectDeviceTransport(device(), manual, true)).toMatchObject({ kind: "blocked", reason: "policy_unknown" });
+    expect(selectDeviceTransport(device(null), manual, false)).toMatchObject({ kind: "blocked", reason: "policy_unknown" });
+    expect(selectDeviceTransport(device({ source: {}, rtc_allowed: true }), null, true).kind).toBe("blocked");
+    const invalid = connectionOptions(device({ ...hostedRoute, origin: "https://user:password@example.net/path" }), null, true);
+    expect(rowFor(invalid, "hosted")).toMatchObject({ state: "disabled", reasonCode: "invalid_origin" });
+    expect(rowFor(invalid, "hosted")).not.toHaveProperty("origin");
+    const noAssignment = connectionOptions(device({ ...hostedRoute, assignment_revision: null }), null, true);
+    expect(rowFor(noAssignment, "hosted")).toMatchObject({ state: "disabled", reasonCode: "invalid_assignment" });
+    expect(rowFor(connectionOptions(device(), { ...manual, deviceId: "other" }, false), "manual")).toBeUndefined();
   });
 });

@@ -4882,7 +4882,9 @@ The app asks through three reads. `project.library` lists pages and assets,
 [`library_asset_stream`](docs/bridge-asset-stream.md) on the shared
 `GET /v1/assets` route. The project, asset and exact catalog version are sent
 in a header. Library cards read small previews, large videos use bounded
-ranges for playback and seeks, and a save uses one full GET. The legacy
+ranges for playback and seeks on the connection that opened them, and a save
+uses one full GET. Switching the connection requires reopening a library video.
+The legacy
 paged read serves clients or Openings without the library stream capability.
 `project.library_changed` says to read the catalog again.
 New publications keep a copy of the manifest and its local files beside

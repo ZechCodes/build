@@ -53,7 +53,8 @@ export async function readLibraryMedia(place, id, version, kind, scope) {
     return { body: mediaBodyOfBlob(blob) };
   }
   const asset = await readPreviewAsset(place.deviceId, locator, {
-    signal: scope.signal, wants: ({ mime, size }) => shownAs(mime) && size === version.size,
+    signal: scope.signal, assertCurrent: scope.assertCurrent,
+    wants: ({ mime, size }) => shownAs(mime) && size === version.size,
   });
   if (!asset || !shownAs(asset.mime)) throw new Error("Build can't show this kind of file. Download it instead.");
   sameSize(asset.size, version.size);

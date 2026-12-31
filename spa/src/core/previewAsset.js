@@ -15,14 +15,14 @@ const isLargeVideo = ({ mime, size }) => mime.startsWith("video/") && size > ATT
  * bytes were read. A refusal is thrown, never retried another way. `signal`
  * ends the read, from its wait for a turn to its last byte.
  */
-export async function readPreviewAsset(deviceId, locator, { wants = () => true, signal } = {}) {
+export async function readPreviewAsset(deviceId, locator, { wants = () => true, signal, assertCurrent } = {}) {
   const assets = assetStreams(deviceId, locator);
   if (!assets) return null;
   const asset = await assets.open(locator, { signal });
   const { mime, size, etag, stream } = asset;
   if (isLargeVideo(asset) && await canStreamMedia()) {
     await stream.cancel();
-    return { mime, size, etag, partial: true, body: streamedMediaBody({ deviceId, locator, size, etag, mime }) };
+    return { mime, size, etag, partial: true, body: streamedMediaBody({ deviceId, locator, size, etag, mime, assertCurrent }) };
   }
   if (!wants(asset)) {
     await stream.cancel();

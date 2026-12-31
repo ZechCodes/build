@@ -191,3 +191,31 @@ it("cancels the reader when a lightbox closes and surfaces a refused stream with
     held.resolve();
   }
 }, 30_000);
+
+it("refuses a seek from a library video after its first frame and lets a new open use the replacement", async () => {
+  const clip = await readFile(new URL("../../../design/landing-review/devices-2025/desktop-animatic.webm", import.meta.url));
+  const video = fixture("reconnected", Buffer.concat([clip, Buffer.alloc(6 * 1024 * 1024)]), { mime: "video/webm" });
+  await withLibrary(async (page) => {
+    const firstFrame = () => page.waitForFunction(() => document.querySelector(".thread-lightbox-stage video")?.readyState >= 2);
+    await outcome(page, "open", video);
+    await firstFrame();
+    const retired = await page.evaluate(async (offset) => {
+      const video = document.querySelector(".thread-lightbox-stage video");
+      const url = video.src;
+      video.pause();
+      window.connect(true);
+      const atSwitch = window.fetches.length;
+      // The player may already have buffered the clip in this loopback test.
+      // Ask its worker URL for a seek in the unbuffered tail as well.
+      const seek = fetch(url, { headers: { Range: `bytes=${offset}-` } });
+      video.currentTime = video.duration * 0.9;
+      const { status } = await seek;
+      return { status, calls: window.fetches.length - atSwitch };
+    }, video.version.size - 4096);
+    expect(retired).toEqual({ status: 502, calls: 0 });
+    await page.locator(".thread-lightbox-close").click();
+    await page.waitForFunction(() => !document.querySelector(".thread-lightbox"));
+    await outcome(page, "open", video);
+    await firstFrame();
+  });
+}, 30_000);

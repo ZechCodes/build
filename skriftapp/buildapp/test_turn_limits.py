@@ -249,3 +249,28 @@ async def test_normal_poll_lag_is_quiet_and_historical_gaps_are_disclosed(db, mo
     assert (await turn_limits.evaluate(db, user, NOW)).reason is None
     await db.execute(delete(TurnBucket).where(TurnBucket.bucket == START + timedelta(minutes=5)))
     assert (await turn_limits.evaluate(db, user, NOW)).reason == "incomplete"
+
+
+@pytest.mark.asyncio
+async def test_quota_read_budget_inside_renewable_tracking_deadline(db, monkeypatch):
+    from sqlalchemy import event
+
+    monkeypatch.setenv("TURN_PREVIEW_LIMITS", "1")
+    user = await add_account(db, "timing@example.test")
+    await add_member(db, user, "timing@example.test")
+    statements = []
+
+    def count(*args):
+        statements.append(1)
+
+    engine = db.get_bind()
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        assert (await turn_limits.evaluate(db, user, NOW, issuing=True)).require_tag
+        assert len(statements) <= 2
+        statements.clear()
+        monkeypatch.delenv("TURN_PREVIEW_LIMITS")
+        assert not (await turn_limits.evaluate(db, user, NOW, issuing=True)).require_tag
+        assert not statements
+    finally:
+        event.remove(engine, "before_cursor_execute", count)

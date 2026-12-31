@@ -5,10 +5,10 @@ import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import case, func, select
+from skrift.db.models.user import User
+from sqlalchemy import case, func, literal, select
 
-from buildapp.accounts import account_policy
-from buildapp.alpha_membership import holds_a_redeemed_invite
+from buildapp.alpha_membership import redeemed_invites_for
 from buildapp.build_channel import provide_build_channel
 from buildapp.ice_servers import CF_TURN_KEY_ID_ENV
 from buildapp.models import AccountPolicy
@@ -65,11 +65,24 @@ class Decision:
         return notice
 
 
-async def _allowance(db, user_id):
-    if os.getenv("TURN_PREVIEW_LIMITS") != "1" or not await holds_a_redeemed_invite(db, user_id):
-        return None
-    plan = plan_for(await account_policy(db, user_id))
-    return plan.turn_limit_bytes if plan.invite_preview else None
+async def _allowance(db, user_id, now, issuing):
+    """Read the invite, override and mint count in one round trip under the user lock."""
+    if os.getenv("TURN_PREVIEW_LIMITS") != "1":
+        return None, 0
+    recent = select(func.count()).select_from(TurnLogin).where(
+        TurnLogin.environment == provide_build_channel(), TurnLogin.user_id == user_id,
+        TurnLogin.issued_at > now - MINT_WINDOW,
+    ).scalar_subquery() if issuing else literal(0)
+    row = (await db.execute(
+        select(AccountPolicy, recent).select_from(User).outerjoin(AccountPolicy, AccountPolicy.id == User.id)
+        .where(User.id == user_id, redeemed_invites_for(user_id).exists())
+        .execution_options(populate_existing=True)
+    )).one_or_none()
+    if row is None:
+        return None, 0
+    policy, count = row
+    plan = plan_for(policy)
+    return (plan.turn_limit_bytes, count) if plan.invite_preview else (None, 0)
 
 
 @dataclass(frozen=True)
@@ -136,18 +149,12 @@ async def evaluate(db, user_id, now, *, issuing=False):
     if os.getenv("TURN_GLOBAL_STOP") == "1":
         return Decision("stopped")
     ceiling = budget()
-    allowance = await _allowance(db, user_id)
+    allowance, recent = await _allowance(db, user_id, now, issuing)
     if allowance is None and ceiling is None:
         return Decision()
     decision = _decision(await measure(db, user_id, now), allowance, ceiling, now)
-    if issuing and decision.require_tag:
-        # The User lock serializes this count and the new pending row across workers.
-        recent = await db.scalar(select(func.count()).select_from(TurnLogin).where(
-            TurnLogin.environment == provide_build_channel(), TurnLogin.user_id == user_id,
-            TurnLogin.issued_at > now - MINT_WINDOW,
-        ))
-        if recent >= MINTS_PER_WINDOW:
-            return Decision("rate")
+    if decision.require_tag and recent >= MINTS_PER_WINDOW:
+        return Decision("rate")
     return decision
 
 

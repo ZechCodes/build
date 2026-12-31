@@ -23,6 +23,10 @@ arc-swap = "1.9.2"
 # Persistent observation input roots; owner updates copy only changed tree paths.
 imbl = { version = "=7.0.2", default-features = false }
 git2 = "0.20"
+# Never used directly. The exact version keeps a lockfile update from choosing a
+# newer registry release over the patched copy below, which would map files
+# into memory again (#901). It turns on no features of its own.
+libgit2-sys = { version = "=0.18.8", default-features = false }
 portable-pty = "0.9"
 vt100 = "0.15"
 notify = "6"

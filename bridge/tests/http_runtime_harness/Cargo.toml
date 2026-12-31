@@ -32,6 +32,8 @@ bytes = "=1.12.1"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
 tower = { version = "=0.5.3", features = ["util"] }
+# Pinned for the patch below, as in the bridge's own Cargo.toml.
+libgit2-sys = { version = "=0.18.8", default-features = false }
 
 [patch.crates-io]
 webrtc = { path = "../../vendor/webrtc" }

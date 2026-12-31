@@ -1126,15 +1126,20 @@ static int packfile_open_locked(struct git_pack_file *p)
 		goto cleanup;
 #endif
 
+	/*
+	 * Build patch (vendor/README.md): a short read, from a pack cut since the
+	 * fstat above, leaves the rest of these buffers uninitialized.
+	 */
+
 	/* Verify we recognize this pack file format. */
-	if (p_read(p->mwf.fd, &hdr, sizeof(hdr)) < 0 ||
+	if (p_read(p->mwf.fd, &hdr, sizeof(hdr)) != sizeof(hdr) ||
 		hdr.hdr_signature != htonl(PACK_SIGNATURE) ||
 		!pack_version_ok(hdr.hdr_version))
 		goto cleanup;
 
 	/* Verify the pack matches its index. */
 	if (p->num_objects != ntohl(hdr.hdr_entries) ||
-	    p_pread(p->mwf.fd, checksum, p->oid_size, p->mwf.size - p->oid_size) < 0)
+	    p_pread(p->mwf.fd, checksum, p->oid_size, p->mwf.size - p->oid_size) != (ssize_t)p->oid_size)
 		goto cleanup;
 
 	idx_checksum = ((unsigned char *)p->index_map.data) +

@@ -745,7 +745,7 @@ nice -n 10 cargo test --locked --manifest-path vendor/Cargo.toml -p rtc-turn --l
 
 An agent truncated a file while the bridge was rendering its diff. libgit2 had
 the file mapped, the next read hit a page past its end, and SIGBUS ended the
-bridge and every agent under it. `libgit2-sys-no-mmap.patch` makes two changes:
+bridge and every agent under it. `libgit2-sys-no-mmap.patch` makes these changes:
 
 - `build.rs` always compiles this libgit2 and defines `NO_MMAP`, upstream's own
   switch for reading into memory with `pread`. It no longer looks for a system
@@ -756,6 +756,11 @@ bridge and every agent under it. `libgit2-sys-no-mmap.patch` makes two changes:
   space when mapped, but under `NO_MMAP` it would copy a whole pack into
   memory. Windows of 128 KiB to 1 MiB were no faster on the Build
   repository and held more memory.
+- `mwindow.c` takes a window's size off the total again when the window can't be
+  read. Otherwise each pack cut short mid-read used up some of the 16 MiB for
+  good, until every window had to be read again on each use.
+- `pack.c` opens a pack only if it read the whole header and trailer. A short
+  read left the rest of the buffer uninitialized, and it was compared anyway.
 
 Every read libgit2 makes goes through that one function, so this covers working
 files, packs, their indexes, `packed-refs`, the commit graph and loose objects.
@@ -778,6 +783,11 @@ cp -r ~/.cargo/registry/src/index.crates.io-*/libgit2-sys-0.18.8+1.9.7 $V/libgit
 diff -r $V/libgit2-sys bridge/vendor/libgit2-sys
 ```
 
-The regression tests are the bridge's own, in `bridge/src/diff/read_tests.rs`.
+Both manifests also depend on `libgit2-sys` at exactly `=0.18.8`. Without that,
+a lockfile update could choose a newer registry release over this copy.
+
+The regression tests are the bridge's own: `bridge/src/diff/read_tests.rs` and
+`bridge/tests/libgit2_short_reads.rs`.
 Moving to a new version means repeating all of this, including the version in
-both `bridge/Cargo.lock` and the HTTP runtime harness's lock.
+the `Cargo.toml` and `Cargo.lock` of both the bridge and the HTTP runtime
+harness.

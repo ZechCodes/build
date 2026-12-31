@@ -376,6 +376,8 @@ static git_mwindow *new_window_locked(
 			/* nop */;
 
 		if (git_futils_mmap_ro(&w->window_map, fd, w->offset, (size_t)len) < 0) {
+			/* Build patch: a window that never opened holds no memory. */
+			ctl->mapped -= (size_t)len;
 			git__free(w);
 			return NULL;
 		}

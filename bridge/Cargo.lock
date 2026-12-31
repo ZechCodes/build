@@ -374,6 +374,7 @@ dependencies = [
  "jiff",
  "jsonwebtoken",
  "libc",
+ "libgit2-sys",
  "log",
  "notify",
  "p256",

@@ -97,6 +97,7 @@ pub use mutations::{
     ProjectDeletionPlan,
 };
 pub use writer::StoreWriter;
+mod attachment_reads;
 mod notice_wakes;
 mod operations;
 mod read_agents;

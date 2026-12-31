@@ -1,4 +1,5 @@
 //! Mixed readers split transactional metadata from their fully owned external work.
+mod asset;
 mod capture;
 mod documents;
 mod homes;

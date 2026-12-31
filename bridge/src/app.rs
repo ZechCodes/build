@@ -12,6 +12,7 @@
 //! over MCP; the orchestrator code path is identical.
 
 mod alerts;
+pub(crate) mod asset_reads;
 mod board;
 mod board_index;
 mod captures;

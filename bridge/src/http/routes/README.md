@@ -92,7 +92,9 @@ nor opaque objects claim complete machine-readable parameter constraints.
 Legacy entries link to their implementations. The shared Invocation object
 check retains their existing unknown fields and domain checks. The
 [bridge lifecycle OpenAPI](../../../../planning/v2/bridge-http-905/openapi.yaml)
-covers discovery, Opening, subscriptions and terminal and voice upgrades.
+covers discovery, Opening, subscriptions, asset streams, and terminal and voice upgrades.
+[HTTPS asset streams](../../../../docs/bridge-asset-stream.md) document the optional
+raw byte path and its independent Opening capability.
 
 An authorized owner Opening with both read and write scopes adds
 `voice_websocket` and the optional `voice_services_list` operation, with

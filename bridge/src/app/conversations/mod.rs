@@ -2,7 +2,7 @@ use super::{named_agent_id, optional_nonempty_string, AppState};
 use serde_json::Value;
 
 mod agent_to_agent;
-mod attachment_types;
+pub(in crate::app) mod attachment_types;
 mod attachments;
 mod dismissals;
 mod inputs;
@@ -28,7 +28,7 @@ pub(in crate::app) use attachments::media_mime_hint;
 pub(crate) use attachments::mime_hint;
 pub use attachments::ATTACHMENT_MAX_BYTES;
 pub(in crate::app) use attachments::{
-    read_attachment_page, read_thread_attachment, AttachmentHomes,
+    read_attachment_page, read_thread_attachment, resolve_attachment_in_home, AttachmentHomes,
 };
 // The tracker files the same kind of object under the same rules, so it reads
 // them from here rather than keeping a second copy of what an attachment is.

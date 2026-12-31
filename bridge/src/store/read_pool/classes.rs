@@ -16,9 +16,10 @@ pub(crate) enum ReadClass {
     ReviewSummary,
     ReviewContents,
     SyncRecovery,
+    AssetOwnership,
 }
 
-const CLASSES: usize = ReadClass::SyncRecovery as usize + 1;
+const CLASSES: usize = ReadClass::AssetOwnership as usize + 1;
 const READS_PER_CLASS: usize = READ_CONNECTIONS / 4;
 const TASK_LIST_READS: usize = 4;
 // Heavy MCP queries collectively leave at least one SQL connection available
@@ -31,7 +32,7 @@ impl ReadClass {
     pub(crate) fn is_bulk_mcp(self) -> bool {
         !matches!(
             self,
-            Self::TaskDependents | Self::Comment | Self::SyncRecovery
+            Self::TaskDependents | Self::Comment | Self::SyncRecovery | Self::AssetOwnership
         )
     }
 }

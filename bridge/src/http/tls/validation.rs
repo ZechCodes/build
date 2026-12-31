@@ -159,7 +159,7 @@ fn verify_chain(
                 true,
             )
         }
-        Err(error) => return Err(chain_error(error)),
+        Err(error) => return Err(chain_error(error).into()),
     };
     let expires = UNIX_EPOCH
         .checked_add(Duration::from_secs(deadline.as_secs()))

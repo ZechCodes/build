@@ -72,6 +72,13 @@ kubectl --context do-nyc1-production-hosting -n 8ly get secret build-app \
   -o go-template='{{range $key, $unused := .data}}{{$key}} {{end}}'
 ```
 
+For optional observation, the app also reads `CF_TURN_ACCOUNT_ID` and
+`CF_TURN_ANALYTICS_TOKEN` from the namespace-local `build-app` Secret. The
+bootstrap script does not create them. Use a separate production token
+with only **Account → Account Analytics → Read** on the owning account,
+following the [metering guide](dev/README.md#turn-usage) with production
+credentials. Keep dev credentials in dev. The operator report is dev-only.
+
 ## 2. Apply the stack
 
 ```bash

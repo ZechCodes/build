@@ -4,6 +4,7 @@
 # SMTP_USERNAME, SMTP_PASSWORD,
 # SMTP_FROM_ADDRESS, WAITLIST_NOTIFY_ADDRESS) come from
 # deploy/k8s/bootstrap-secrets.sh — never from git.
+# Optional CF_TURN_ACCOUNT_ID and CF_TURN_ANALYTICS_TOKEN are set by the operator.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -132,7 +133,7 @@ spec:
                   name: build-app
                   key: VAPID_SUBJECT
                   optional: true
-            # Cloudflare TURN key (optional: absent = STUN-only). See bootstrap-secrets.sh.
+            # Observation is independent of credential minting.
             - name: CF_TURN_ACCOUNT_ID
               valueFrom:
                 secretKeyRef:
@@ -151,6 +152,7 @@ spec:
                   name: build-hosted-tunnel
                   key: HOSTED_TUNNEL_CAPACITY
                   optional: true
+            # Optional Cloudflare TURN key. Without it, ICE is STUN-only.
             - name: CF_TURN_KEY_ID
               valueFrom:
                 secretKeyRef:

@@ -125,7 +125,7 @@ spec:
                   name: build-app
                   key: VAPID_SUBJECT
                   optional: true
-            # Cloudflare TURN key (optional: absent = STUN-only). See bootstrap-secrets.sh.
+            # Observation is independent of credential minting.
             - name: CF_TURN_ACCOUNT_ID
               valueFrom:
                 secretKeyRef:
@@ -144,6 +144,7 @@ spec:
                   name: build-hosted-tunnel
                   key: HOSTED_TUNNEL_CAPACITY
                   optional: true
+            # Optional Cloudflare TURN key. Without it, ICE is STUN-only.
             - name: CF_TURN_KEY_ID
               valueFrom:
                 secretKeyRef:

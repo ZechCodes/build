@@ -25,7 +25,7 @@ before the first deployment. Zech handles DNS; do not change it in this procedur
   the production-derived config), optional `WAITLIST_NOTIFY_ADDRESS`, and a
   separate `VAPID_PRIVATE_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Use a dedicated dev
   FastMail account/app password (smtp.fastmail.com:587 with STARTTLS). Optional `CF_TURN_KEY_ID`/`CF_TURN_KEY_API_TOKEN` enable TURN;
-  without them the API returns STUN-only configuration.
+  without them the API returns STUN-only configuration. See [TURN usage](#turn-usage) for optional metering credentials.
 - `build-relay`: `RELAY_INTERNAL_SECRET`, matching only the dev app's
   `INTERNAL_API_SECRET`.
 - `ghcr-pull`: namespace-local read credentials for the two dev image repos.
@@ -376,6 +376,53 @@ any stored value is ever logged.
 Production's manifest (`deploy/k8s/app.yaml`) does not yet pass
 `WEBHOOK_ROTATION_SECRET_KEY` to the app. Add the same optional
 `secretKeyRef` there before rotating production's `SECRET_KEY`.
+
+## TURN usage
+
+Use a dedicated dev TURN key so totals refer only to dev. Credential
+minting uses the existing key ID and secret. Account tagging begins on
+rollout even when the separate collection job is off.
+
+1. In the Cloudflare account that owns the dev TURN key, open **Account API
+   Tokens → Create Token → Custom token → Get started**. Name it for dev
+   TURN analytics. Select only **Account → Account Analytics → Read** and
+   scope it to that account. Review and create it. See
+   [Cloudflare's token instructions](https://developers.cloudflare.com/analytics/graphql-api/getting-started/authentication/api-token-auth/)
+   and [TURN analytics](https://developers.cloudflare.com/realtime/turn/analytics/).
+2. Through the private operator secret workflow, add two keys to the existing
+   **build-dev / build-app** Kubernetes Secret. Set `CF_TURN_ACCOUNT_ID` to the
+   Cloudflare account ID and `CF_TURN_ANALYTICS_TOKEN` to the new token.
+   Keep `CF_TURN_KEY_ID` and `CF_TURN_KEY_API_TOKEN` for minting. Keep all token
+   values out of commands, logs, task comments and Git. No DNS, zone or
+   write permissions are needed. [Per-host HTTP traffic](https://developers.cloudflare.com/analytics/graphql-api/tutorials/end-customer-analytics/)
+   uses zone analytics and is excluded.
+3. Apply the migrations before the new app as usual. The app reads the Secret
+   and the optional `build-hosted-tunnel` ConfigMap capacity on pod startup.
+   Roll the app after rotating or removing the token. A missing account,
+   analytics token or key ID leaves polling off. A missing capacity returns
+   null. The plan changes neither provisioning nor RTC eligibility.
+4. From an authorized operator terminal with `DEV_CONTEXT` set, run
+   `scripts/buildctl --env dev turn report`. For a past UTC month append
+   `--month YYYY-MM`. Before using the estimates for a limit, compare
+   `provider_bytes` with the same key and covered interval in Cloudflare.
+   Compare attributed, untagged and unknown bytes to the provider figure.
+   `reconciliation_delta_bytes` is the provider figure minus those three.
+   Adaptive sampling can produce a difference in either direction.
+
+A poll reads the previous hour in complete five-minute buckets. The report
+lists account UUIDs with observed tag usage. Median and maximum use accounts
+with positive egress. `max_reporting_delay_seconds` measures time from bucket
+end to the poll that first saw or revised a nonzero estimate, including
+startup backfill and collection delays. It cannot isolate provider delay.
+Check `last_poll_at`, `coverage_start` and `covered_buckets` before interpreting
+a low figure. Outages longer than an hour can leave gaps. On key rotation
+the app retains earlier buckets but only polls the configured key. Allow for
+outstanding credentials on the old key when reconciling.
+
+Disabling collection needs no schema rollback. Downgrading the TURN revision
+deletes the estimates and private mappings. Downgrading the plan revision
+removes the override fields but preserves the policy audit. Keep operator
+policy writes paused across a version change.
 
 ## Hosted tunnel provisioner
 

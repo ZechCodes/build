@@ -20,7 +20,8 @@ const QUEUED = ["one", "two", "three"].map((name) => (
   file(`/store/${name}.bin`, `${name}.bin`, "application/octet-stream", pattern(6 * MIB))));
 const SMALL = ["four", "five", "six"].map((name) => (
   file(`/store/${name}.bin`, `${name}.bin`, "application/octet-stream", pattern(4096))));
-const FILES = [NOTES, PAGE, ARCHIVE, PICTURE, ...QUEUED, ...SMALL];
+const LOG = file("/store/run.txt", "run.txt", "text/plain", Buffer.from("line\n".repeat(200)));
+const FILES = [NOTES, PAGE, LOG, ARCHIVE, PICTURE, ...QUEUED, ...SMALL];
 const LOCATORS = {
   thread: { kind: "thread_attachment", entity_id: "run", agent_id: "agent", conversation_id: "conversation", thread_id: "thread" },
   task: { kind: "task_attachment", task_id: "task" },
@@ -151,6 +152,11 @@ const openPreview = async (page) => {
   await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage img")?.naturalWidth > 0);
 };
 const previewDownload = (page) => page.locator(".thread-lightbox-download");
+/** Open a file's preview and press Download before anything can show in it. */
+const downloadEarly = (page, { path }) => page.evaluate((path) => {
+  document.querySelector(`#surface button[data-attachment-path="${path}"]`).click();
+  document.querySelector(".thread-lightbox-download").click();
+}, path);
 
 it.each(SURFACES)("saves nothing of a %s file the bridge answers short, and asks once", async (surface) => {
   await withSurface(surface, async (page) => {
@@ -193,6 +199,33 @@ it("saves the bridge's bytes in place of a stored task picture its preview shows
     expect(asked(PICTURE), "the preview shows the stored copy").toHaveLength(1);
     await saves(page, whole, () => previewDownload(page).click());
     expect(asked(PICTURE)).toHaveLength(2);
+  });
+});
+
+it.each(SURFACES)("asks once when Download is pressed before a %s document arrives short", async (surface) => {
+  await withSurface(surface, async (page) => {
+    const downloads = [];
+    page.on("download", (download) => downloads.push(download));
+    await reopen(page, LOG, LOG.bytes.length + 4);
+    await downloadEarly(page, LOG);
+    await page.getByText("The attachment changed. Try downloading it again.").waitFor({ state: "attached" });
+    expect(asked(LOG)).toHaveLength(1);
+    expect(downloads).toEqual([]);
+  });
+});
+
+it("saves the bridge's bytes when Download is pressed before a stored task document shows", async () => {
+  await withSurface("task", async (page) => {
+    await chip(page, LOG).click();
+    await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage")?.textContent.includes("line"));
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector(".thread-lightbox"));
+    // Long enough now for its preview to ask for the first part alone.
+    const whole = { ...LOG, bytes: pattern(3 * MIB) };
+    server.files.get(LOG.path).bytes = whole.bytes;
+    await reopen(page, LOG, whole.bytes.length);
+    await saves(page, whole, () => downloadEarly(page, LOG));
+    expect(asked(LOG)).toHaveLength(2);
   });
 });
 

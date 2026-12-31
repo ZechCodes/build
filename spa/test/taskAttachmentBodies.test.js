@@ -141,6 +141,16 @@ describe("a task page's attachment bodies", () => {
     second.dispose();
   });
 
+  it("marks a copy it answers from the cache as stored, whole or for a first part", async () => {
+    const call = vi.fn(async () => ({ mime: "text/plain", size: 3, content_b64: b64("log") }));
+    const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+    expect((await held.load("/store/a.txt")).stored).toBeUndefined();
+    expect(await held.load("/store/a.txt")).toMatchObject({ stored: true });
+    expect(await held.load("/store/a.txt", { firstPart: true })).toMatchObject({ stored: true });
+    expect(call).toHaveBeenCalledTimes(1);
+    held.dispose();
+  });
+
   it("keeps a body over the cap in page records and paints it from them (#95)", async () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = thresholds.ATTACHMENT_BODY_MAX_BYTES + 1;

@@ -183,19 +183,20 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
   /** The start of a file, for a preview that shows no more: the copy already
    *  held if there is one, and otherwise one range that is not kept. */
   async function firstPartOf(path, fresh) {
-    const held = await heldBody(path, fresh);
-    if (held) return loadedMedia(held);
+    const held = await heldMedia(path, fresh);
+    if (held) return held;
     const answer = await streamRange(path, 0);
     const size = Number(answer?.size) || 0;
     const { content, length } = partAt(answer, 0, size);
     return { mime: answer?.mime, size, pages: [content], partial: length < size };
   }
 
-  async function heldBody(path, fresh) {
+  /** `stored` marks a copy the bridge was not asked for. */
+  async function heldMedia(path, fresh) {
     if (fresh) return null;
     await bodies.hydrate([path]);
     const body = bodyOf(path);
-    return hasAllBytes(body) ? body : null;
+    return hasAllBytes(body) ? { ...loadedMedia(body), stored: true } : null;
   }
 
   /** The file over one GET, kept in the cache as paged bytes are and answered
@@ -207,11 +208,10 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
     try { return loadedMedia(await completeBody(path, true)); } finally { streamed.delete(path); }
   }
 
-  /** `stored` marks a copy the bridge was not asked for. */
   async function wholeFile(path, fresh, signal) {
-    const held = await heldBody(path, fresh);
-    if (held) return { ...loadedMedia(held), stored: true };
-    return await streamedBody(path, signal) ?? loadedMedia(await completeBody(path, fresh));
+    return await heldMedia(path, fresh)
+      ?? await streamedBody(path, signal)
+      ?? loadedMedia(await completeBody(path, fresh));
   }
 
   let swept;

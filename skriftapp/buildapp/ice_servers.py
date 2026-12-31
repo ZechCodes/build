@@ -66,6 +66,7 @@ def ice_servers(
     send=requests.post,
     *,
     custom_identifier: str | None = None,
+    require_tag: bool = False,
 ) -> list[dict]:
     """Cloudflare's ``iceServers`` array verbatim, or the STUN-only list when no
     TURN key is configured."""
@@ -84,7 +85,11 @@ def ice_servers(
             # Tag support is optional. Only the original request decides the
             # user-visible failure, and its TTL and errors stay unchanged.
             pass
-        logger.warning("Cloudflare tagged TURN mint failed, retrying without attribution")
+        if not require_tag:
+            logger.warning("Cloudflare tagged TURN mint failed, retrying without attribution")
+    if require_tag:
+        logger.warning("Tagged TURN mint unavailable, withholding credentials")
+        raise IceServersUnavailable("TURN attribution unavailable")
     return _mint(key_id, api_token, {"ttl": ttl_seconds}, REQUEST_TIMEOUT_SECONDS, send)
 
 

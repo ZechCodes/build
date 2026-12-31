@@ -13,7 +13,7 @@ from skrift.db.models.user import User
 from skrift.hooks import APP_SHUTDOWN, APP_STARTUP, action
 from sqlalchemy import delete, or_, select, text, update
 
-from buildapp import ice_servers, turn_revoke_http, turn_tags
+from buildapp import ice_servers, turn_limits, turn_revoke_http, turn_tags
 from buildapp.alpha_membership import current_alpha_members
 from buildapp.bridge_http_auth import _client_active
 from buildapp.bridge_http_models import BridgeHttpClient
@@ -131,7 +131,20 @@ async def _pairings(db, user_id, target):
     ))).all()
 
 
-async def _reserve(db, user_id, binding, target, key):
+async def _check_limit(db, user_id, mint, *, issuing=False):
+    # Caller already holds User FOR UPDATE. A failed enqueue is retried by
+    # the independent worker, and never permits credential release.
+    now = utc_now()
+    decision = await turn_limits.evaluate(db, user_id, now, issuing=issuing)
+    if mint is not None:
+        mint.decision = decision
+        mint.notice = decision.notice(now)
+    if decision.cutoff:
+        await revoke_account(db, user_id)
+    return decision.denied
+
+
+async def _reserve(db, user_id, binding, target, key, mint):
     # Serialize with logout and the account-wide cutoff. Release every lock
     # before network I/O. A pending row lets a concurrent withdrawal win.
     now = utc_now()
@@ -139,6 +152,9 @@ async def _reserve(db, user_id, binding, target, key):
         await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
     else:
         await _client_active(db, user_id, binding, now)
+    if await _check_limit(db, user_id, mint, issuing=True):
+        await db.commit()
+        return None
     digest = token_hash(binding)
     family = await db.scalar(select(TurnDesktopSession.family_id).where(
         TurnDesktopSession.user_id == user_id, TurnDesktopSession.binding_hash == digest,
@@ -169,14 +185,17 @@ async def reserve(db, user_id, binding, target, key, *, mint=None):
     if not binding:
         return None
     try:
-        login_id = await _reserve(db, user_id, binding, target, key)
+        login_id = await _reserve(db, user_id, binding, target, key, mint)
         if login_id and mint is not None:
             mint.tag = await turn_tags.for_mint(db, user_id)
             if mint.tag:
                 return login_id
+            if mint.decision.require_tag:
+                mint.notice = turn_limits.Decision("retry").notice(utc_now())
+                return None
             # The optional mapping failed and rolled back our pending login.
             # Re-check authority and reserve again before the plain request.
-            login_id = await _reserve(db, user_id, binding, target, key)
+            login_id = await _reserve(db, user_id, binding, target, key, mint)
         if login_id:
             await db.commit()
         return login_id
@@ -196,21 +215,32 @@ def _username(servers):
     return name if isinstance(name, str) and 0 < len(name) <= 126 else None
 
 
-async def record(db, login_id, servers):
+async def _release_denied(db, login_id, mint):
+    if not turn_limits.enabled():
+        return False
+    user_id = await db.scalar(select(User.id).join(TurnLogin, TurnLogin.user_id == User.id)
+                              .where(TurnLogin.id == login_id).with_for_update(of=User))
+    return user_id is None or await _check_limit(db, user_id, mint)
+
+
+async def record(db, login_id, servers, *, mint=None):
     """Withhold anything we cannot durably track. Never surface driver parameters."""
     try:
         name = _username(servers)
         if not name:
             return False
+        # Always lock in account -> login order, also when a cutoff races
+        # the provider response. Store the username even on refusal.
+        denied = await _release_denied(db, login_id, mint)
         now = utc_now()
         # The UPDATE locks the reservation and never clears an earlier refusal.
         saved = await db.scalar(update(TurnLogin).where(TurnLogin.id == login_id).values(
             username=name, issued_at=now, expires_at=now + LIFETIME,
         ).returning(TurnLogin.id))
-        await db.execute(_queue(now, TurnLogin.id == login_id, _lost_access()))
+        await db.execute(_queue(now, TurnLogin.id == login_id, True if denied else _lost_access()))
         pending = await db.scalar(select(TurnLogin.retry_at).where(TurnLogin.id == login_id))
         await db.commit()
-        return saved is not None and pending is None
+        return not denied and saved is not None and pending is None
     except Exception:
         logger.warning("TURN login not released")
         return False
@@ -270,7 +300,22 @@ async def _send(sessions, now, key, token, login_id, name):
     logger.warning("TURN revocation will retry")
 
 
+async def _check_active(sessions, now):
+    """Enforce without waiting for another mint. Recheck candidates under lock."""
+    async with sessions() as db:
+        candidates = await turn_limits.candidates(db, now)
+    for user_id in candidates:
+        async with sessions.begin() as db:
+            if await db.scalar(select(User.id).where(User.id == user_id).with_for_update(skip_locked=True)):
+                await _check_limit(db, user_id, None)
+
+
 async def sweep(sessions, now):
+    if turn_limits.enabled():
+        try:
+            await _check_active(sessions, now)
+        except Exception:
+            logger.warning("TURN limit sweep deferred")
     key = os.environ.get(ice_servers.CF_TURN_KEY_ID_ENV)
     token = os.environ.get(ice_servers.CF_TURN_KEY_API_TOKEN_ENV)
     jobs = await _claim(sessions, now, key if token else None)

@@ -23,8 +23,9 @@ from litestar.response import Response
 from litestar.status_codes import HTTP_502_BAD_GATEWAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp import ice_servers, turn_logins, turn_sessions, turn_tags
+from buildapp import ice_servers, turn_limits, turn_logins, turn_sessions, turn_tags
 from buildapp import turn_poll as turn_poll  # Register the optional analytics job.
+from buildapp.clock import utc_now
 from buildapp.desktop_auth import build_auth_guard
 from buildapp.device_transport import require_rtc_mint
 from buildapp.session_auth import require_user
@@ -51,20 +52,27 @@ class RtcController(Controller):
                 request.query_params.get("device_id"), key_id, mint=mint,
             )
             if not reservation:
-                return _response(ice_servers.STUN_ONLY)
+                return _response(ice_servers.STUN_ONLY, mint)
         try:
             # requests is synchronous; keep the event loop free.
             servers = await asyncio.to_thread(
                 ice_servers.ice_servers, key_id, api_token, custom_identifier=mint.tag,
+                **({"require_tag": True} if mint.decision.require_tag else {}),
             )
         except ice_servers.IceServersUnavailable as exc:
+            if mint.decision.require_tag:
+                mint.notice = turn_limits.Decision("retry").notice(utc_now())
+                return _response(ice_servers.STUN_ONLY, mint)
             raise HTTPException(
                 status_code=HTTP_502_BAD_GATEWAY, detail=str(exc)
             ) from exc
-        if key_id and api_token and not await turn_logins.record(db_session, reservation, servers):
-            return _response(ice_servers.STUN_ONLY)
-        return _response(servers)
+        if key_id and api_token and not await turn_logins.record(db_session, reservation, servers, mint=mint):
+            return _response(ice_servers.STUN_ONLY, mint)
+        return _response(servers, mint)
 
 
-def _response(servers):
-    return Response({"iceServers": servers}, headers={"Cache-Control": "private, no-store"})
+def _response(servers, mint):
+    body = {"iceServers": servers}
+    if mint.notice:
+        body["turn_notice"] = mint.notice
+    return Response(body, headers={"Cache-Control": "private, no-store"})

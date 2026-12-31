@@ -11,6 +11,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from buildapp.build_channel import provide_build_channel
+from buildapp.turn_limits import Decision
 from buildapp.turn_models import TurnTag
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,8 @@ TAG_TIMEOUT_SECONDS = 1.5
 @dataclass
 class Mint:
     tag: str | None = field(default=None, repr=False)
+    decision: Decision = Decision()
+    notice: dict | None = None
 
 
 async def _insert_tag(db, statement):

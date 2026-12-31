@@ -16,7 +16,14 @@ use super::{
         mixed::MixedFence, scopes::ScopeReadFence, ObservationContext, ObservationService,
     },
 };
-use crate::{api::ApiError, store::ReadPool};
+use crate::{
+    api::ApiError,
+    project_library::{
+        wire::{AssetParams, AssetVersion},
+        ProjectLibrary,
+    },
+    store::ReadPool,
+};
 
 #[derive(Deserialize)]
 pub(crate) struct AssetLocator {
@@ -31,6 +38,7 @@ pub(crate) enum AssetKind {
     File,
     ThreadAttachment,
     TaskAttachment,
+    ProjectAsset,
 }
 
 impl AssetKind {
@@ -39,13 +47,67 @@ impl AssetKind {
             Self::File => "fs.read",
             Self::ThreadAttachment => "thread.attachment",
             Self::TaskAttachment => "tasks.attachment",
+            Self::ProjectAsset => "project.asset_read",
         }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LibrarySelector {
+    project_id: String,
+    asset_id: String,
+    version: u64,
+}
+
+struct LibraryFence {
+    params: AssetParams,
+    version: AssetVersion,
+    catalog: Metadata,
+}
+
+impl LibraryFence {
+    fn open(library: &ProjectLibrary, params: AssetParams) -> Result<(Self, File), ApiError> {
+        let catalog = library
+            .asset_catalog_metadata(&params.project_id)
+            .map_err(|error| {
+                if error.kind() == io::ErrorKind::NotFound {
+                    missing()
+                } else {
+                    ApiError::unavailable("asset catalog unavailable")
+                }
+            })?;
+        let version = library.asset_version(&params)?;
+        let file = library.open_asset_file(&params).map_err(|_| missing())?;
+        Ok((
+            Self {
+                params,
+                version,
+                catalog,
+            },
+            file,
+        ))
+    }
+
+    fn check(&mut self, library: &ProjectLibrary) -> io::Result<Metadata> {
+        let catalog = library.asset_catalog_metadata(&self.params.project_id)?;
+        if !same_version(&self.catalog, &catalog) {
+            let version = library
+                .asset_version(&self.params)
+                .map_err(io::Error::other)?;
+            if version != self.version {
+                return Err(io::Error::other("asset catalog entry changed"));
+            }
+            self.catalog = catalog;
+        }
+        library.open_asset_file(&self.params)?.metadata()
     }
 }
 
 enum AssetFence {
     Scope(ScopeReadFence),
     Attachment(MixedFence),
+    Library(Box<LibraryFence>),
 }
 
 pub(in crate::app) enum AssetSource {
@@ -56,6 +118,7 @@ pub(in crate::app) enum AssetSource {
 
 pub(crate) struct AssetReader {
     file: File,
+    /// The live file name for ordinary assets, the published name for a library asset.
     named_path: PathBuf,
     metadata: Metadata,
     service: ObservationService,
@@ -78,6 +141,9 @@ impl ObservationService {
             })
             .transpose()?;
         let context = self.asset_context()?;
+        if matches!(locator.kind, AssetKind::ProjectAsset) {
+            return self.open_library_asset(&context, locator.params);
+        }
         let method = locator.kind.method();
         let params = crate::api::v1::normalize_read_params(method, &locator.params)?;
         let path = super::require_str(&params, "path").map_err(ApiError::invalid_params)?;
@@ -85,6 +151,41 @@ impl ObservationService {
         let mut reader = AssetReader::open(source, &path, self.clone(), fence)?;
         reader.mime = reader.read_mime()?;
         reader.check().map_err(|_| changed())?;
+        Ok(reader)
+    }
+
+    fn open_library_asset(
+        &self,
+        context: &ObservationContext,
+        params: Value,
+    ) -> Result<AssetReader, ApiError> {
+        let selector: LibrarySelector = serde_json::from_value(params)
+            .map_err(|_| ApiError::invalid_params("expected project_id, asset_id and version"))?;
+        context
+            .scopes
+            .require_project(&selector.project_id)
+            .map_err(|_| missing())?;
+        let params = AssetParams {
+            project_id: selector.project_id,
+            asset_id: selector.asset_id,
+            version: selector.version,
+            offset: 0,
+            length: None,
+        };
+        let (fence, file) = LibraryFence::open(&self.project_library, params)?;
+        let metadata = file.metadata().map_err(|_| missing())?;
+        if metadata.len() != fence.version.size {
+            return Err(changed());
+        }
+        let mut reader = AssetReader {
+            file,
+            metadata,
+            named_path: PathBuf::from(&fence.version.file_name),
+            service: self.clone(),
+            fence: AssetFence::Library(Box::new(fence)),
+            mime: "application/octet-stream",
+        };
+        reader.mime = reader.read_mime()?;
         Ok(reader)
     }
 
@@ -184,7 +285,7 @@ impl AssetReader {
         if !metadata.is_file() {
             return Err(missing());
         }
-        let reader = Self {
+        let mut reader = Self {
             file,
             named_path,
             metadata,
@@ -201,7 +302,14 @@ impl AssetReader {
     }
 
     pub(crate) fn etag(&self) -> String {
-        let version = file_version(&self.metadata);
+        let mut version = file_version(&self.metadata);
+        if let AssetFence::Library(fence) = &self.fence {
+            let params = &fence.params;
+            version = format!(
+                "project_asset {:?} {:?} {} {} {version}",
+                params.project_id, params.asset_id, params.version, fence.version.sha256
+            );
+        }
         format!(
             "\"{}\"",
             crate::scoped_file::revision_hex(version.as_bytes())
@@ -237,18 +345,30 @@ impl AssetReader {
         Ok(bytes)
     }
 
-    pub(crate) fn check(&self) -> io::Result<()> {
+    fn check(&mut self) -> io::Result<()> {
         let context = self
             .service
             .asset_context()
             .map_err(|_| io::Error::other("asset scope unavailable"))?;
-        match &self.fence {
-            AssetFence::Scope(fence) => context.scopes.validate(fence),
-            AssetFence::Attachment(fence) => context.mixed.validate(fence),
-        }
-        .map_err(|_| io::Error::other("asset scope changed"))?;
+        let scope_changed = |_| io::Error::other("asset scope changed");
+        let named = match &mut self.fence {
+            AssetFence::Scope(fence) => {
+                context.scopes.validate(fence).map_err(scope_changed)?;
+                self.named_path.symlink_metadata()?
+            }
+            AssetFence::Attachment(fence) => {
+                context.mixed.validate(fence).map_err(scope_changed)?;
+                self.named_path.symlink_metadata()?
+            }
+            AssetFence::Library(fence) => {
+                context
+                    .scopes
+                    .require_project(&fence.params.project_id)
+                    .map_err(|_| io::Error::other("asset project removed"))?;
+                fence.check(&self.service.project_library)?
+            }
+        };
         let opened = self.file.metadata()?;
-        let named = self.named_path.symlink_metadata()?;
         if same_version(&self.metadata, &opened) && same_version(&self.metadata, &named) {
             return Ok(());
         }

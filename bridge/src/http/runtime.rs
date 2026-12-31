@@ -1247,6 +1247,7 @@ fn opening_body(
         "terminal": "webrtc",
         "durable_events": false,
         "asset_stream": {"version": 1},
+        "library_asset_stream": {"version": 1},
     });
     if state.terminal_tickets.is_some() {
         transport["terminal_websocket"] = json!({

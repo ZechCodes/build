@@ -86,8 +86,8 @@ it("asks for no page the library does not list", async () => {
 });
 
 /** Answers like the bridge: at most a MiB of `bytes` at a time. */
-const serves = (bytes) => async (_method, { offset, length }) => ({
-  size: bytes.length, mime: "image/png", offset,
+const serves = (bytes) => async (_method, { asset_id, version, offset, length }) => ({
+  asset_id, version, size: bytes.length, mime: "image/png", offset,
   content_b64: Buffer.from(bytes.subarray(offset, offset + Math.min(length, MIB))).toString("base64"),
 });
 
@@ -105,4 +105,16 @@ it("says why an asset could not be read", async () => {
   await expect(records.readAsset(place, "hero", 9)).rejects.toThrow("no such version");
   device.online = false;
   await expect(records.readAsset(place, "hero", 1)).rejects.toThrow("isn't connected");
+});
+
+it("rejects a partial or mismatched fallback page before it can be saved", async () => {
+  const bytes = new Uint8Array(2 * MIB + 7);
+  const serve = serves(bytes);
+  for (const fields of [{ version: 2 }, { offset: 0 }, { content_b64: "" }]) {
+    device.rpc.mockImplementation(async (method, params) => {
+      const piece = await serve(method, params);
+      return params.offset === MIB ? { ...piece, ...fields } : piece;
+    });
+    await expect(records.readAsset(place, "hero", 1)).rejects.toThrow("changed or could not be read completely");
+  }
 });

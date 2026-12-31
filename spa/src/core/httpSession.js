@@ -125,9 +125,10 @@ function assetAccess({ endpoint, opening, closeListeners }) {
   if (opening.transport.asset_stream?.version !== 1 || typeof endpoint.fetchAsset !== "function") return { assets: null };
   const lifetime = new AbortController();
   closeListeners.add(() => lifetime.abort(httpFailure("scope_ended", true)));
-  return { assets: createAssetStreams({
+  const streams = createAssetStreams({
     lifetime: lifetime.signal, fetchAsset: (headers, signal) => endpoint.fetchAsset(opening, headers, signal),
-  }) };
+  });
+  return { assets: { ...streams, library: opening.transport.library_asset_stream?.version === 1 } };
 }
 
 const validHello = (data, opening) => data?.durable === false && data.recovery === "current_state_refresh"

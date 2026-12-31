@@ -25,10 +25,10 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
   let library = null;
   let held = null;
   let shown = null;
-  const actions = pageActions({ place, pageId, project, feed, go, anchor: () => shown?.frame.focusReturn });
   const listed = () => library?.pages.find(({ id }) => id === pageId);
 
   function clear() {
+    shown?.reads.abort();
     shown?.stopFiles();
     shown?.toolbar.dispose();
     shown?.frame.dispose();
@@ -51,6 +51,12 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
     clear();
     host.replaceChildren();
     const files = pageFiles(folder);
+    const reads = new AbortController();
+    const actions = pageActions({ place, pageId, project, feed, go, signal: reads.signal,
+      anchor: () => shown?.frame.focusReturn,
+      isListed: (id, version) => library?.assets.find((asset) => asset.id === id)
+        ?.versions.some((entry) => entry.version === version.version && entry.sha256 === version.sha256),
+    });
     let stop;
     const watchFiles = enabled => {
       stop?.();
@@ -62,7 +68,7 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
       starting: () => ({ theme: pageTheme(host.ownerDocument), project: { name: name() } }),
     });
     const toolbar = mountPageToolbar(host, { page, document: held, scopeName: folder.name, files });
-    shown = { key, frame, toolbar, stopFiles: () => watchFiles(false) };
+    shown = { key, frame, toolbar, reads, actions, stopFiles: () => watchFiles(false) };
   }
 
   function paint() {
@@ -77,6 +83,7 @@ export function mountProjectPage(host, { place, pageId, name, project, feed, wor
     watchLibrary(place, (next) => {
       const before = library;
       library = next;
+      shown?.actions.libraryChanged();
       paint();
       if (before && !sameAssets(before, next)) shown?.frame.send("assets", publicAssets(next));
     }),

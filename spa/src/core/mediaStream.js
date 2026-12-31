@@ -58,23 +58,31 @@ export async function canStreamMedia(container = globalThis.navigator?.serviceWo
  * The body of a video that stays on the bridge. It has a URL and no bytes.
  * `failure` says why the last read of it failed, which the player cannot.
  * `playable()` is false on a connection that cannot stream, where the file is
- * to be read by pages instead.
+ * to be read by pages instead. If supplied, `assertCurrent` binds playback to
+ * the original owner's connection and requires an explicit reopen after it ends.
+ * `ownerSignal` cancels its pending ranges, including their wait for a slot.
  */
-export function streamedMediaBody({ deviceId, locator, size, etag, mime }) {
+export function streamedMediaBody({ deviceId, locator, size, etag, mime, assertCurrent, ownerSignal }) {
   const account = deviceContextIdentity(deviceId);
   const sameAccount = () => deviceContextIdentity(deviceId) === account;
-  const body = { mime, failure: null, playable: () => !(sameAccount() && cannotStream(deviceId)) };
+  const body = {
+    mime, failure: null,
+    playable: () => Boolean(assertCurrent) || !(sameAccount() && cannotStream(deviceId, locator)),
+  };
 
   const fromStart = (start) => (start < 0 ? Math.max(0, size + start) : start);
 
   const readPart = async ({ start: asked, end }, signal) => {
+    assertCurrent?.();
     const start = fromStart(asked);
-    const assets = sameAccount() ? assetStreams(deviceId) : null;
+    const assets = sameAccount() ? assetStreams(deviceId, locator) : null;
     if (!assets) throw httpFailure("scope_ended", true);
     const range = { start, end: Math.min(end ?? size, start + PART_BYTES, size) };
     const asset = await assets.open(locator, { range, etag, signal });
     if (asset.size !== size) throw httpFailure("asset_changed");
-    return { status: 206, mime, size, start, bytes: await assetBytes(asset) };
+    const bytes = await assetBytes(asset);
+    assertCurrent?.();
+    return { status: 206, mime, size, start, bytes };
   };
 
   body.createUrl = () => {
@@ -83,9 +91,10 @@ export function streamedMediaBody({ deviceId, locator, size, etag, mime }) {
     body.failure = null;
     live.set(id, async (wanted, cancelled) => {
       if (wanted.start >= size) return { status: 416, size };
-      const signal = AbortSignal.any([released.signal, cancelled]);
+      const view = AbortSignal.any([released.signal, cancelled]);
+      const signal = ownerSignal ? AbortSignal.any([view, ownerSignal]) : view;
       try { return await readPart(wanted, signal); } catch (error) {
-        if (!signal.aborted) body.failure = error;
+        if (!view.aborted) body.failure = error;
         return { status: 502 };
       }
     });

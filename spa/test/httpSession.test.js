@@ -632,6 +632,17 @@ describe("asset streams", () => {
     }
   });
 
+  it("recognizes library assets only when the Opening offers them separately", async () => {
+    const fetchAsset = vi.fn();
+    const base = await streaming({ version: 1 })();
+    for (const version of [undefined, 2, 1]) {
+      const transport = { ...base.transport, library_asset_stream: version && { version } };
+      const session = await open(make({ open: vi.fn().mockResolvedValue({ ...base, transport }), fetchAsset }).endpoint);
+      expect(session.assets.library).toBe(version === 1);
+      session.close();
+    }
+  });
+
   it("reads through its opening and stops with the session", async () => {
     const fetchAsset = vi.fn(async (_opening, _headers, signal) => new Response(new ReadableStream({
       start(controller) { signal.addEventListener("abort", () => controller.error(signal.reason)); },

@@ -5,14 +5,18 @@ const START_TIMEOUT = 15_000;
 const IDLE_TIMEOUT = 120_000;
 const unavailable = () => new Error("Large downloads need the Build service worker. Reload the app and try again.");
 
+const workerReady = () => navigator.serviceWorker?.controller?.scriptURL === new URL("/app/sw.js", location.origin).href;
+
 /** Save to a user-picked file when available. Otherwise the worker supplies
- * the same backpressure through the browser's ordinary download manager. */
-export async function streamDownload(name, size, read) {
+ * the same backpressure through the browser's ordinary download manager.
+ * `picker: false` prefers the worker, for bytes already on their way. */
+export async function streamDownload(name, size, read, { picker = true } = {}) {
   const checkedRead = async (offset) => {
     const bytes = await read(offset);
     if (!bytes.length || bytes.length > size - offset) throw new Error("The file changed. Try downloading again.");
     return bytes;
   };
+  if (!picker && workerReady()) return saveThroughWorker(name, size, checkedRead);
   if (typeof globalThis.showSaveFilePicker === "function" && navigator.userActivation?.isActive !== false) {
     return saveToFile(name, size, checkedRead);
   }
@@ -42,8 +46,10 @@ async function saveToFile(name, size, read) {
 }
 
 async function sendPage(port, read, offset) {
-  const bytes = await read(offset);
-  const end = offset + bytes.length;
+  const page = await read(offset);
+  const end = offset + page.length;
+  // The whole buffer moves, so it must hold this page and nothing else.
+  const bytes = page.length === page.buffer.byteLength ? page : page.slice();
   port.postMessage(bytes, [bytes.buffer]);
   return end;
 }
@@ -52,8 +58,8 @@ async function sendPage(port, read, offset) {
  * stalled handoff (including a tab still using the previous worker) without
  * ever falling back to accumulating bytes on a phone. */
 async function saveThroughWorker(name, size, read) {
-  const worker = navigator.serviceWorker?.controller;
-  if (worker?.scriptURL !== new URL("/app/sw.js", location.origin).href) throw unavailable();
+  if (!workerReady()) throw unavailable();
+  const worker = navigator.serviceWorker.controller;
   const { port1: port, port2 } = new MessageChannel();
   let timer;
   try {

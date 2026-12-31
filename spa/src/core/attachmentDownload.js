@@ -1,15 +1,14 @@
 // Saving a file the page holds the bytes of: a posted attachment, from its
 // chip or from the lightbox, and a file from the Files viewer (#353).
 
+import { saveAsset } from "./assetSave.js";
 import { bytesOfBase64 } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
 import { streamDownload } from "./streamDownload.js";
-import { createMediaUrl } from "./mediaBlob.js";
 import { notifyError } from "./notify.js";
+import { saveMediaBody } from "./saveMediaBody.js";
 
-/** How long a saved file's object URL outlives the press. Mobile browsers need
- *  the time to hand it to their download UI. */
-const URL_HELD_MS = 60_000;
+export { saveMediaBody };
 
 /** What could make a name read as something it is not: control characters, and
  *  the marks that reverse the direction of text. */
@@ -21,29 +20,22 @@ export function safeDownloadName(name) {
   return /^\.*$/.test(base) ? "attachment" : base;
 }
 
-/** Save a media body's bytes as `fileName`. */
-export function saveMediaBody(body, fileName) {
-  const held = createMediaUrl(body);
-  const link = document.createElement("a");
-  link.href = held.url;
-  link.download = fileName;
-  document.body.append(link);
-  try {
-    link.click();
-  } finally {
-    link.remove();
-    setTimeout(held.revoke, URL_HELD_MS);
-  }
-}
-
 function matchesVersion(page, first) {
   if (!page.legacyRange && (typeof page.version !== "string" || !page.version)) return false;
   return page.version === first.version && page.legacyRange === first.legacy;
 }
 
-/** Each pull bypasses thumbnail and page caches. Only contiguous ranges of
- * the selected attachment may reach the browser's download manager. */
-export function downloadAttachment({ load, active }, { path, name, size }) {
+/** Save the selected attachment past thumbnail and page caches: from one GET
+ *  where `openerFor(path)` answers an opener, and in ranges where it does not. */
+export function downloadAttachment(options, { path, name, size }) {
+  const open = options.openerFor?.(path);
+  if (open) return saveAsset({ open, name: safeDownloadName(name), size, current: options.active });
+  return downloadPages(options, { path, name, size });
+}
+
+/** Only contiguous ranges of the selected attachment may reach the browser's
+ *  download manager. */
+function downloadPages({ load, active }, { path, name, size }) {
   let first;
   return streamDownload(safeDownloadName(name), size, async (offset) => {
     if (!active()) throw new Error("The attachment is no longer available.");
@@ -75,8 +67,10 @@ export function revealForKeyboard({ currentTarget: chip }) {
 }
 
 async function saveChip(options, { path, name, size }) {
-  if (size > ATTACHMENT_BODY_MAX_BYTES) return downloadAttachment(options, { path, name, size });
-  const attachment = await options.read(path);
+  const held = options.held?.(path);
+  const streams = !held && options.openerFor?.(path);
+  if (streams || size > ATTACHMENT_BODY_MAX_BYTES) return downloadAttachment(options, { path, name, size });
+  const attachment = held || await options.read(path);
   if (!options.active()) return;
   if (!attachment) throw new Error("The file is not available.");
   saveMediaBody(attachment.body, safeDownloadName(name));
@@ -84,8 +78,10 @@ async function saveChip(options, { path, name, size }) {
 
 /**
  * Make a file's chip save it in one press. `read(path)` answers `{ body }`, or
- * nothing for a file that was refused. `active()` is false once the
- * conversation was let go, and then nothing is saved or reported.
+ * nothing for a file that was refused. `held(path)` answers the same without
+ * asking, and `openerFor(path)` opens the file as one stream, or is null where
+ * the connection has none. `active()` is false once the conversation was let
+ * go, and then nothing is saved or reported.
  */
 export function wireDownloadChip(chip, options) {
   markBusy(chip, downloading.has(chip));

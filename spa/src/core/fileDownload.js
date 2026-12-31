@@ -1,5 +1,6 @@
 import { bridgeCapabilities } from "./changeEvents.js";
 import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
+import { saveAsset } from "./assetSave.js";
 import { streamDownload } from "./streamDownload.js";
 import { safeDownloadName, saveMediaBody } from "./attachmentDownload.js";
 import { bytesOfBase64 } from "./bodyPages.js";
@@ -49,11 +50,17 @@ async function smallFile(size, read, mime) {
   return new Blob(pieces, { type: mime });
 }
 
+/** Save a file from one GET where the connection has `openAsset(locator, how)`,
+ *  and in pages where it is null. A refused stream is not asked for again. */
+export async function downloadFile({ callRpc, scope = {}, path, deviceId, openAsset = null }) {
+  const name = safeDownloadName(path);
+  if (!openAsset) return downloadPages({ callRpc, params: { ...scope, path }, name, deviceId });
+  return saveAsset({ open: (how) => openAsset({ kind: "file", ...scope, path }, how), name });
+}
+
 /** A paged download must start with a range. An unranged fs.read can
  * return a legacy 32 MiB media preview even for a much larger video. */
-export async function downloadFile({ callRpc, scope = {}, path, deviceId }) {
-  const params = { ...scope, path };
-  const name = safeDownloadName(path);
+async function downloadPages({ callRpc, params, name, deviceId }) {
   if (!bridgeCapabilities(deviceId)?.bodies?.pages) {
     const file = await callRpc("fs.read", params);
     if (file.truncated || file.size > ATTACHMENT_BODY_MAX_BYTES) {

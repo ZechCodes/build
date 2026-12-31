@@ -1,0 +1,295 @@
+/** @vitest-environment jsdom */
+// Saving a file from one authorized GET. The stream is injected: the shared
+// client owns the request, and these saves own what reaches the disk.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
+vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: vi.fn(() => ({ bodies: { pages: true } })) }));
+
+import { downloadAttachment, wireDownloadChip } from "../src/core/attachmentDownload.js";
+import { saveAsset } from "../src/core/assetSave.js";
+import { downloadFile } from "../src/core/fileDownload.js";
+import { notifyError } from "../src/core/notify.js";
+
+const MIB = 1_048_576;
+const LARGE = 6 * MIB;
+let saved, blobs;
+
+const bytesOf = (blob) => new Promise((resolve) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(new Uint8Array(reader.result));
+  reader.readAsArrayBuffer(blob);
+});
+
+/** An opener answering `chunks`, that records its requests and its cancels. */
+function assetOf(chunks, { size, mime = "application/octet-stream", failure } = {}) {
+  const asset = { signals: [], pulls: 0 };
+  asset.open = vi.fn(async ({ signal }) => {
+    asset.signals.push(signal);
+    const left = [...chunks];
+    const stream = new ReadableStream({
+      pull(controller) {
+        asset.pulls += 1;
+        if (left.length) controller.enqueue(left.shift());
+        else if (failure) controller.error(failure);
+        else controller.close();
+      },
+    }, { highWaterMark: 0 });
+    return { size: size ?? chunks.reduce((sum, chunk) => sum + chunk.length, 0), mime, stream };
+  });
+  return asset;
+}
+
+const largeChunks = () => Array.from({ length: 6 }, (_, index) => new Uint8Array(MIB).fill(index + 1));
+
+function withPicker(write = vi.fn()) {
+  const sink = { write, close: vi.fn(), abort: vi.fn(async () => {}) };
+  vi.stubGlobal("showSaveFilePicker", vi.fn(async () => ({ createWritable: async () => sink })));
+  return sink;
+}
+
+function withWorker(messages) {
+  const port = { postMessage: vi.fn(), close: vi.fn() };
+  vi.stubGlobal("MessageChannel", class { port1 = port; port2 = {}; });
+  const worker = {
+    scriptURL: new URL("/app/sw.js", location.origin).href,
+    postMessage: vi.fn(async () => { for (const data of messages) await port.onmessage({ data }); }),
+  };
+  vi.stubGlobal("navigator", { serviceWorker: { controller: worker } });
+  return { port, worker };
+}
+
+beforeEach(() => {
+  saved = [];
+  blobs = new Map();
+  notifyError.mockClear();
+  let count = 0;
+  URL.createObjectURL = (blob) => {
+    const url = `blob:test/${++count}`;
+    blobs.set(url, blob);
+    return url;
+  };
+  URL.revokeObjectURL = () => {};
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () {
+    saved.push({ name: this.download, blob: blobs.get(this.href) });
+  });
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("a small save", () => {
+  it.each([
+    ["empty", []],
+    ["small", [Uint8Array.of(0, 255), Uint8Array.of(128, 13, 10)]],
+  ])("writes the exact bytes of an %s file from one request", async (_, chunks) => {
+    const asset = assetOf(chunks);
+    await saveAsset({ open: asset.open, name: "data.bin" });
+    expect(asset.open).toHaveBeenCalledOnce();
+    expect(saved.map(({ name }) => name)).toEqual(["data.bin"]);
+    expect([...await bytesOf(saved[0].blob)]).toEqual(chunks.flatMap((chunk) => [...chunk]));
+  });
+
+  it("only ever hands active content to a named download", async () => {
+    const asset = assetOf([new TextEncoder().encode("<script>1</script>")]);
+    await saveAsset({ open: asset.open, name: "page.html" });
+    expect(saved[0].name).toBe("page.html");
+    expect(saved[0].blob.type).toBe("application/octet-stream");
+  });
+
+  it.each([
+    ["is cut short", [Uint8Array.of(1)], { size: 2 }, /incomplete|completely/],
+    ["runs past its length", [Uint8Array.of(1, 2)], { size: 1 }, /completely/],
+    ["runs on after its length", [Uint8Array.of(1), Uint8Array.of(2)], { size: 1 }, /completely/],
+    ["has bytes when it said it was empty", [Uint8Array.of(1)], { size: 0 }, /completely/],
+    ["loses access", [Uint8Array.of(1)], { size: 2, failure: new Error("Access ended") }, /Access ended/],
+    ["changes after its last byte", [Uint8Array.of(1)], { size: 1, failure: new Error("The file changed") }, /changed/],
+  ])("saves nothing when the body %s", async (_, chunks, options, message) => {
+    const asset = assetOf(chunks, options);
+    await expect(saveAsset({ open: asset.open, name: "a" })).rejects.toThrow(message);
+    expect(saved).toEqual([]);
+    expect(asset.open).toHaveBeenCalledOnce();
+    expect(asset.signals[0].aborted).toBe(true);
+  });
+
+  it("refuses a file whose length is not the one on record", async () => {
+    const asset = assetOf([Uint8Array.of(1, 2)]);
+    await expect(saveAsset({ open: asset.open, name: "a", size: 3 })).rejects.toThrow(/changed/);
+    expect(saved).toEqual([]);
+    expect(asset.signals[0].aborted).toBe(true);
+  });
+
+  it("stops when the conversation is let go", async () => {
+    const asset = assetOf([Uint8Array.of(1), Uint8Array.of(2)]);
+    const current = vi.fn().mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
+    await expect(saveAsset({ open: asset.open, name: "a", current })).rejects.toThrow(/no longer available/);
+    expect(saved).toEqual([]);
+    expect(asset.signals[0].aborted).toBe(true);
+  });
+});
+
+describe("a large save", () => {
+  it("picks the file first, then writes one request to it a chunk at a time", async () => {
+    const chunks = largeChunks();
+    const asset = assetOf(chunks);
+    const order = [];
+    const sink = withPicker(vi.fn(async (bytes) => {
+      await Promise.resolve();
+      order.push(bytes[0]);
+      expect(asset.pulls).toBeLessThanOrEqual(order.length + 1);
+    }));
+    showSaveFilePicker.mockImplementation(async () => {
+      expect(asset.open).not.toHaveBeenCalled();
+      return { createWritable: async () => sink };
+    });
+    await saveAsset({ open: asset.open, name: "clip.mp4", size: LARGE });
+    expect(order).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(asset.open).toHaveBeenCalledOnce();
+    expect(sink.close).toHaveBeenCalledOnce();
+    expect(saved).toEqual([]);
+  });
+
+  it("asks for nothing when the picker is dismissed", async () => {
+    vi.stubGlobal("showSaveFilePicker", async () => { throw new DOMException("", "AbortError"); });
+    const asset = assetOf(largeChunks());
+    await saveAsset({ open: asset.open, name: "clip.mp4", size: LARGE });
+    expect(asset.open).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["is cut short", { size: LARGE }, largeChunks().slice(0, 5)],
+    ["loses access", { size: LARGE, failure: new Error("Access ended") }, largeChunks().slice(0, 5)],
+    ["changes after its last byte", { size: LARGE, failure: new Error("The file changed") }, largeChunks()],
+    ["is another length", { size: LARGE + 1 }, largeChunks()],
+  ])("discards the output when the file %s", async (_, options, chunks) => {
+    const asset = assetOf(chunks, options);
+    const sink = withPicker();
+    await expect(saveAsset({ open: asset.open, name: "clip.mp4", size: LARGE })).rejects.toThrow();
+    expect(sink.close).not.toHaveBeenCalled();
+    expect(sink.abort).toHaveBeenCalledOnce();
+    expect(asset.open).toHaveBeenCalledOnce();
+    expect(asset.signals[0].aborted).toBe(true);
+  });
+
+  it("goes to the browser's downloads when its size is only known from the answer", async () => {
+    withPicker();
+    const { port, worker } = withWorker(["pull", "pull", "pull", "pull", "pull", "pull", "done"]);
+    const asset = assetOf(largeChunks());
+    await saveAsset({ open: asset.open, name: "clip.mp4" });
+    expect(showSaveFilePicker).not.toHaveBeenCalled();
+    expect(worker.postMessage.mock.calls[0][0]).toEqual({ type: "build.download", name: "clip.mp4", size: LARGE });
+    expect(port.postMessage.mock.calls.map(([bytes]) => bytes[0])).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(asset.open).toHaveBeenCalledOnce();
+  });
+
+  it("ends the request when the browser's download is cancelled", async () => {
+    withWorker(["pull", "cancel"]);
+    const asset = assetOf(largeChunks());
+    await saveAsset({ open: asset.open, name: "clip.mp4" });
+    expect(asset.signals[0].aborted).toBe(true);
+    expect(asset.pulls).toBeLessThan(6);
+  });
+
+  it("hands the worker only a chunk's own bytes", async () => {
+    const { port } = withWorker(["pull", "pull", "done"]);
+    const shared = new Uint8Array(LARGE);
+    const asset = assetOf([shared.subarray(0, MIB), shared.subarray(MIB)]);
+    await saveAsset({ open: asset.open, name: "clip.mp4" });
+    for (const [bytes, [buffer]] of port.postMessage.mock.calls) {
+      expect(buffer).toBe(bytes.buffer);
+      expect(buffer.byteLength).toBe(bytes.byteLength);
+    }
+  });
+});
+
+describe("Files", () => {
+  const scope = { workspace_id: "w", source_id: "s" };
+
+  it("streams a file by its scope, with no paged read", async () => {
+    const asset = assetOf([Uint8Array.of(1, 2)]);
+    const openAsset = vi.fn((_, how) => asset.open(how));
+    const callRpc = vi.fn();
+    await downloadFile({ callRpc, scope, path: "dir/data.bin", deviceId: "d", openAsset });
+    expect(openAsset).toHaveBeenCalledOnce();
+    expect(openAsset.mock.calls[0][0]).toEqual({ kind: "file", ...scope, path: "dir/data.bin" });
+    expect(saved[0].name).toBe("data.bin");
+    expect(callRpc).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a refused stream as pages", async () => {
+    const callRpc = vi.fn();
+    const openAsset = vi.fn(async () => { throw new Error("No such file"); });
+    await expect(downloadFile({ callRpc, scope, path: "a", deviceId: "d", openAsset })).rejects.toThrow("No such file");
+    expect(callRpc).not.toHaveBeenCalled();
+  });
+
+  it("reads pages where the connection has no streams", async () => {
+    const callRpc = vi.fn(async () => ({ content_b64: btoa("a"), range: { offset: 0, end: 1, total: 1, version: "v" } }));
+    await downloadFile({ callRpc, scope, path: "a", deviceId: "d", openAsset: null });
+    expect(callRpc).toHaveBeenCalledOnce();
+    expect(saved).toHaveLength(1);
+  });
+});
+
+describe("attachments", () => {
+  const PATH = "/store/memo.bin";
+  const chipOf = (size) => {
+    const chip = document.createElement("button");
+    Object.assign(chip.dataset, { attachmentPath: PATH, attachmentName: "memo.bin", attachmentSize: String(size) });
+    return chip;
+  };
+  const options = (asset, extra = {}) => ({
+    read: vi.fn(async () => ({ body: { blob: new Blob(["paged"]) } })),
+    load: vi.fn(), active: () => true, held: () => undefined,
+    openerFor: vi.fn(() => asset?.open ?? null), ...extra,
+  });
+  const press = async (chip, how) => {
+    wireDownloadChip(chip, how);
+    await chip.onclick();
+  };
+
+  it("saves an uncached file from one request", async () => {
+    const asset = assetOf([Uint8Array.of(1, 2, 3)]);
+    const how = options(asset);
+    await press(chipOf(3), how);
+    expect(how.openerFor).toHaveBeenCalledWith(PATH);
+    expect(asset.open).toHaveBeenCalledOnce();
+    expect(how.read).not.toHaveBeenCalled();
+    expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
+  });
+
+  it("asks for nothing when the bytes are held", async () => {
+    const asset = assetOf([Uint8Array.of(1)]);
+    const how = options(asset, { held: () => ({ body: { blob: new Blob(["held"]) } }) });
+    await press(chipOf(4), how);
+    expect(asset.open).not.toHaveBeenCalled();
+    expect(how.read).not.toHaveBeenCalled();
+    expect(saved).toHaveLength(1);
+  });
+
+  it("reads pages where the connection has no streams", async () => {
+    const how = options(null);
+    await press(chipOf(5), how);
+    expect(how.read).toHaveBeenCalledOnce();
+    expect(saved).toHaveLength(1);
+  });
+
+  it("streams a large file to the picked output", async () => {
+    const sink = withPicker();
+    const asset = assetOf(largeChunks());
+    const how = options(asset);
+    await downloadAttachment(how, { path: PATH, name: "memo.bin", size: LARGE });
+    expect(sink.write).toHaveBeenCalledTimes(6);
+    expect(sink.close).toHaveBeenCalledOnce();
+    expect(how.load).not.toHaveBeenCalled();
+  });
+
+  it("reports a refused stream and does not retry it as pages", async () => {
+    const how = options({ open: async () => { throw new Error("No such file"); } });
+    await press(chipOf(3), how);
+    expect(notifyError).toHaveBeenCalledWith("Could not download memo.bin", "No such file");
+    expect(how.read).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
+  });
+});

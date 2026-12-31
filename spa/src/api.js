@@ -90,13 +90,19 @@ export async function setupHostedTunnel(deviceId, revision) {
   return response.json();
 }
 
-export async function fetchIceServers(deviceId) {
+export async function fetchIceServers(deviceId, { turnRenewal = false, signal } = {}) {
   const showNotice = captureTurnNotice();
-  const response = await fetch(rtcMintUrl("/api/rtc/ice-servers", deviceId), { method: "POST" });
+  const path = rtcMintUrl("/api/rtc/ice-servers", deviceId);
+  const negotiate = Boolean(turnRenewal && deviceId);
+  const response = await fetch(negotiate ? path + "&turn_renewal=1" : path, { method: "POST", signal });
   if (!response.ok) throw Object.assign(new Error("could not mint ICE servers"), { status: response.status });
-  const { iceServers, turn_notice } = await response.json();
-  showNotice(turn_notice);
-  return iceServers;
+  const grant = await response.json();
+  signal?.throwIfAborted();
+  showNotice(grant.turn_notice);
+  // The renewal client validates the pair. Never downgrade a malformed
+  // negotiated response to a legacy list that would skip that check.
+  if (negotiate && (Object.hasOwn(grant, "rtc_session_id") || Object.hasOwn(grant, "turn_ttl_s"))) return grant;
+  return grant.iceServers;
 }
 
 export async function fetchVapidPublicKey() {

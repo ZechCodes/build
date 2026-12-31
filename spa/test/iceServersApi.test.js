@@ -44,3 +44,39 @@ describe("fetchIceServers", () => {
     await expect(fetchIceServers()).rejects.toThrow();
   });
 });
+
+describe("negotiated TURN renewal", () => {
+  it.each(["warning", "grace", "incomplete", "retry", "limit"])("retains the %s notice and grant for the scheduler", async decision => {
+    const granted = ["warning", "grace", "incomplete"].includes(decision);
+    const grant = {
+      iceServers: granted ? SERVERS : [{ urls: ["stun:stun.example"] }],
+      rtc_session_id: "session",
+      ...(granted ? { turn_ttl_s: 600 } : {}),
+      turn_notice: { decision, retry_at: null, reset_at: null },
+    };
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => grant }));
+    globalThis.fetch = fetch;
+    await expect(fetchIceServers("device/id", { turnRenewal: true })).resolves.toEqual(grant);
+    expect(fetch.mock.calls[0][0]).toBe("/api/rtc/ice-servers?device_id=device%2Fid&turn_renewal=1");
+    await expect(fetchIceServers("device/id")).resolves.toEqual(grant.iceServers);
+  });
+
+  it("forwards cancellation and preserves an incomplete grant for validation", async () => {
+    const { signal } = new AbortController();
+    const body = { iceServers: SERVERS, turn_ttl_s: 600 };
+    const fetch = vi.fn(async () => ({ ok: true, json: async () => body }));
+    globalThis.fetch = fetch;
+    await expect(fetchIceServers("device", { turnRenewal: true, signal })).resolves.toEqual(body);
+    expect(fetch.mock.calls[0][1].signal).toBe(signal);
+  });
+
+  it("keeps a legacy response an array", async () => {
+    globalThis.fetch = async () => ({ ok: true, json: async () => ({ iceServers: SERVERS }) });
+    await expect(fetchIceServers("device", { turnRenewal: true })).resolves.toEqual(SERVERS);
+  });
+
+  it.each([401, 403])("retains sign-out status %i", async status => {
+    globalThis.fetch = async () => ({ ok: false, status });
+    await expect(fetchIceServers("device", { turnRenewal: true })).rejects.toMatchObject({ status });
+  });
+});

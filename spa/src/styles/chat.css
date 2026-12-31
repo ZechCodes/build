@@ -75,7 +75,7 @@
 /* Beside the native window controls, the project name can fit on its own
    when there is no longer room for its folder as well. */
 @container chat-crumbs (width < 52px) {
-  .chat-head-crumbs > .chat-head-project svg { display:none; }
+  .chat-head-crumbs > .chat-head-project > [aria-hidden="true"] { display:none; }
 }
 
 /* The composer's fill. The glass is shared with task comments and declared

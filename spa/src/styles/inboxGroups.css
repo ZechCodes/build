@@ -2,7 +2,10 @@
    panels its header opens are inboxPanels.css. Colours and motion read the shared tokens (#1663) and fall
    back to the tokens every theme already has. */
 #inbox-add { margin-left:auto; }
+/* The inline split button's baseline must not add a font-dependent descender
+   to the row and shift the grouping icon off centre. */
 #inbox-header #inbox-add { margin-left:0; }
+#inbox-add > .splitbtn { display:flex; }
 :where(#inbox-add) .caret { width:30px; height:30px; color:var(--secondary, var(--ink2)); }
 #inbox-add .caret { display:grid; place-items:center; padding:0; }
 :where(#inbox-add) .caret:is(:hover,[aria-expanded=true]) { background:var(--selected, var(--accent-soft)); color:var(--accent); }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const { App, go } = vi.hoisted(() => ({ App: {}, go: vi.fn() }));
 vi.mock("../src/appState.js", async () => ({ App: (await import("../src/app.js")).App }));
 vi.mock("../src/app.js", () => ({ App, go, DEVICE_FILTER_KEY: "build.deviceFilter" }));
-vi.mock("../src/api.js", () => ({ fetchDevices: vi.fn() }));
+vi.mock("../src/api.js", () => ({ fetchDevices: vi.fn(), fetchAccountUsage: vi.fn() }));
 vi.mock("../src/core/localCache.js", () => import("./memoryCache.js"));
 vi.mock("../src/core/localUiStore.js", () => import("./memoryUiStore.js"));
 vi.mock("../src/connection.js", () => ({
@@ -70,6 +70,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   unmountConnectionStatus();
+  document.head.querySelector('meta[name="build-account-id"]')?.remove();
   resetDeviceFilterCache();
   disposeLayout();
 });
@@ -199,8 +200,30 @@ describe("machine readings in the connection menu", () => {
 });
 
 describe("App settings in the connection menu", () => {
-  const appSettings = () => menu().querySelector("[data-app-settings]");
+  const appSettings = () => menu().querySelector('[data-app-settings=""]');
   const arrow = (key) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+
+  it("puts the single Insights button first in the keyboard order, ahead of the devices", async () => {
+    const { fetchAccountUsage } = await import("../src/api.js");
+    fetchAccountUsage.mockResolvedValue({
+      plan: { name: "Preview", turn_limit_bytes: 1000, tunnel_limit: 3 },
+      turn: { egress_bytes: 500 }, tunnels: { count: 1 },
+    });
+    document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee">');
+    mountConnectionStatus();
+    await press();
+    const insights = () => menu().querySelector('[data-app-settings="insights"]');
+    await vi.waitFor(() => expect(insights()).not.toBeNull());
+    expect(menu().querySelector("button, a")).toBe(insights());
+    expect(menu().lastElementChild).toBe(appSettings());
+    icon().focus();
+    arrow("Home");
+    expect(document.activeElement).toBe(insights());
+    arrow("ArrowDown");
+    expect(document.activeElement).toBe(row("a").querySelector("[data-device-overview]"));
+    insights().click();
+    expect(go).toHaveBeenCalledWith({ name: "account", page: "settings", section: "insights" });
+  });
 
   it("is the last row, and opens App settings with the ring as the way back", async () => {
     await press();

@@ -23,24 +23,29 @@ const reasons = new Map([
 ]);
 
 const nearLimit = "You’ve used at least 80% of your monthly TURN allowance.";
+const loginWarning = "At the limit, new TURN logins stop.";
 const liveImpact = "Active TURN connections may drop within 10 minutes.";
 
 function graceNotice(turn) {
-  const warning = turn.near_limit ? nearLimit + " " : "";
   const pause = deadline("at", turn.pause_at);
-  return `${warning}If usage updates stay delayed, new TURN logins will pause${pause || "."} ${liveImpact}`;
+  return `If usage updates stay delayed, new TURN logins will pause${pause || "."}`;
+}
+
+function turnReason(turn) {
+  const reason = reasons.get(turn?.decision);
+  if (!reason) return "";
+  const when = ["limit", "global"].includes(turn.decision)
+    ? deadline("Resets", turn.reset_at) : deadline("Retry after", turn.retry_at);
+  return reason + when;
 }
 
 export function turnNoticeText(turn) {
   const decision = turn?.decision;
-  if (decision === "grace") return graceNotice(turn);
+  if (decision === "grace") return `${turn.near_limit ? nearLimit + " " : ""}${graceNotice(turn)} ${liveImpact}`;
   if (decision === "incomplete") return "TURN usage is incomplete. Estimates may be low.";
-  const reset = deadline("Resets", turn?.reset_at);
-  if (decision === "warning") return `${nearLimit} At the limit, new TURN logins stop. ${liveImpact}${reset}`;
-  const reason = reasons.get(decision);
-  if (!reason) return "";
-  const when = decision === "limit" || decision === "global" ? reset : deadline("Retry after", turn.retry_at);
-  return `${reason}${when} ${liveImpact} You can still use direct WebRTC and your own connections.`;
+  if (decision === "warning") return `${nearLimit} ${loginWarning} ${liveImpact}${deadline("Resets", turn.reset_at)}`;
+  const reason = turnReason(turn);
+  return reason ? `${reason} ${liveImpact} You can still use direct WebRTC and your own connections.` : "";
 }
 
 const detailViews = new Set();
@@ -53,7 +58,9 @@ export function watchTurnDetails(paint) {
 }
 
 export function turnSummaryText(turn) {
-  return ["retry", "incomplete"].includes(turn?.decision) ? "" : turnNoticeText(turn);
+  if (turn?.decision === "warning") return loginWarning;
+  if (turn?.decision === "grace") return graceNotice(turn);
+  return turn?.decision === "retry" ? "" : turnReason(turn);
 }
 
 export function turnDetailsText(turn) {

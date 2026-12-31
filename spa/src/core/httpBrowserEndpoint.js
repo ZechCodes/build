@@ -203,6 +203,16 @@ export function createBrowserHttpEndpoint({
     } catch (error) { stop(); throw error; }
   };
 
+  // The caller verifies the answer. A 401 fails that read alone; the opening's
+  // own renewal decides whether its authority has ended.
+  const fetchAsset = async (heldOpening, extra, signal) => {
+    check();
+    if (!opening || !sameOpening(heldOpening, opening)) throw httpFailure("scope_ended");
+    return fetchImpl(`${origin}/v1/assets`, { method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store",
+      signal: AbortSignal.any([lifetime.signal, signal]),
+      headers: headers({ ...extra, Accept: "*/*", "X-Build-Session": opening.session_id }, false) });
+  };
+
   const openTerminal = async (heldOpening, { signal, retry } = {}) => {
     check();
     if (!opening || !sameOpening(heldOpening, opening) || signal?.aborted) throw httpFailure("scope_ended");
@@ -253,7 +263,7 @@ export function createBrowserHttpEndpoint({
       if (route.dynamicModels) extra.Accept = dynamicModelAccept(opening, route);
       return json(route.path, route.method, route.body, { ...options, extra, maxBytes: route.responseMaxBytes || RESPONSE_BYTES, requestMaxBytes: route.requestMaxBytes || REQUEST_BYTES });
     },
-    subscribe, openTerminal, close,
+    subscribe, openTerminal, fetchAsset, close,
     openVoice: voice.open, voiceCurrent: voice.current,
   };
 }

@@ -136,9 +136,7 @@
 .task-chat-scroll .task-comment-card > .task-entry-head { --card-edge: 1px; }
 .task-chat-scroll .task-entry-head[data-pinned]::before {
   content: ""; position: absolute; z-index: -1; pointer-events: none;
-  inset: 0 calc(0px - var(--task-chat-side) - var(--card-edge, 0px));
-  bottom: -14px;
-  background: var(--chat); mask-image: linear-gradient(black calc(100% - 8px), transparent);
+  top: 0; inset-inline: calc(0px - var(--task-chat-side) - var(--card-edge, 0px));
 }
 .task-chat-message .task-entry-head + .task-chat-question { margin-top: 2px; }
 .task-chat-scroll .task-comment-card .chat-time { font-size: 11px; }

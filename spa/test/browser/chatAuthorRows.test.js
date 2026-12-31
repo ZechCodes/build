@@ -50,13 +50,6 @@ async function inspect(row) {
   scroller.scrollTop += box(row).top - edge + 100;
   await new Promise(requestAnimationFrame);
   const head = row.querySelector(".thread-speaker");
-  if (row.matches(".thread-comment.agent")) {
-    return {
-      time: panel.querySelector("time")?.dateTime === head.querySelector("time").dateTime,
-      unpinned: !head.hasAttribute("data-pinned") && box(head).bottom <= edge,
-      stable: start === row.offsetHeight,
-    };
-  }
   if (!head || !head.offsetHeight) return "missing author";
   const paint = getComputedStyle(head, "::before");
   const pieces = head.querySelectorAll(".chat-avatar, .chat-author, .thread-from, .thread-sent-label, time");
@@ -140,10 +133,7 @@ for (const { layout, size } of LAYOUTS) {
           await page.locator("[data-floating-panels-bar]").waitFor();
         }
         for (const [label, row] of rows) {
-          const own = ["question", "open ask", "update", "dismissed", "expired", "summary", "grouped agent", "quote"].includes(label);
-          expect.soft(await row.evaluate(inspect), `${label}, activity ${activity}`).toEqual(own ? {
-            time: true, unpinned: true, stable: true,
-          } : {
+          expect.soft(await row.evaluate(inspect), `${label}, activity ${activity}`).toEqual({
             flush: true, solid: true, clear: true, visible: true, stable: true, current: true,
           });
         }

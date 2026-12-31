@@ -66,8 +66,17 @@ export function revealForKeyboard({ currentTarget: chip }) {
   if (chip.matches(":focus-visible")) chip.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
-async function saveChip(options, { path, name, size }) {
+/** Whether a body has bytes to save. A preview may hold only an address. */
+const hasBytes = (body) => Boolean(body?.blob || body?.pages);
+
+/** The whole file, where the page already holds it. */
+function wholeHeld(options, path) {
   const held = options.held?.(path);
+  return held && !held.partial && hasBytes(held.body) ? held : null;
+}
+
+async function saveChip(options, { path, name, size }) {
+  const held = wholeHeld(options, path);
   const streams = !held && options.openerFor?.(path);
   if (streams || size > ATTACHMENT_BODY_MAX_BYTES) return downloadAttachment(options, { path, name, size });
   const attachment = held || await options.read(path);
@@ -136,6 +145,10 @@ export function wirePreviewDownload(button, reload) {
     want(true);
   };
   const landed = (landedBody) => {
+    if (stream && !hasBytes(landedBody)) {
+      landedPart(stream);
+      return;
+    }
     body = landedBody;
     if (!wanted) return;
     want(false);
@@ -154,6 +167,10 @@ export function wirePreviewDownload(button, reload) {
       notifyError(`Could not download ${fileName}`, error?.message || String(error));
     }
   };
+  const landedPart = (read) => {
+    readWhole = stream || read;
+    if (wanted) void fetchWhole();
+  };
   return {
     showing(item) {
       stream = item.download;
@@ -165,10 +182,7 @@ export function wirePreviewDownload(button, reload) {
       button.setAttribute("aria-label", `Download ${item.name || "attachment"}`);
     },
     landed,
-    landedPart(read) {
-      readWhole = stream || read;
-      if (wanted) void fetchWhole();
-    },
+    landedPart,
     refused() {
       failed = true;
       want(false);

@@ -9672,6 +9672,13 @@ writable file handle or a single-use service worker response under
 open. If neither mechanism is available the page explains why it cannot save
 the file. Drawing a message never fetches an oversized attachment body.
 
+`assetSave.js` saves a file from one stream when its caller passes an opener.
+It checks the length, holds the last bytes back until the stream ends cleanly
+and discards the output if the stream fails, the file changed or the owner has
+let go. A refused stream is never retried as pages. Callers without an opener
+save by pages. Bytes the page already holds are saved without a request, but
+only when they are the whole file.
+
 ### References and diff links
 
 `markdownRefs.js` parses Build references; `markdownLinks.js` resolves them

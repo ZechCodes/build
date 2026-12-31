@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
 vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: vi.fn(() => ({ bodies: { pages: true } })) }));
 
-import { downloadAttachment, wireDownloadChip } from "../src/core/attachmentDownload.js";
+import { downloadAttachment, wireDownloadChip, wirePreviewDownload } from "../src/core/attachmentDownload.js";
 import { saveAsset } from "../src/core/assetSave.js";
 import { downloadFile } from "../src/core/fileDownload.js";
 import { notifyError } from "../src/core/notify.js";
@@ -266,6 +266,66 @@ describe("attachments", () => {
     expect(asset.open).not.toHaveBeenCalled();
     expect(how.read).not.toHaveBeenCalled();
     expect(saved).toHaveLength(1);
+  });
+
+  it.each([
+    ["the start of the file", { partial: true, body: { blob: new Blob(["x"]) } }],
+    ["a preview address without bytes", { body: { url: "/app/.media/1" } }],
+  ])("does not save %s as the file", async (_what, held) => {
+    const asset = assetOf([Uint8Array.of(1, 2, 3)]);
+    await press(chipOf(3), options(asset, { held: () => held }));
+    expect(asset.open).toHaveBeenCalledOnce();
+    expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
+  });
+
+  it("saves nothing held once the owner has let go", async () => {
+    const how = options(null, { held: () => ({ body: { blob: new Blob(["held"]) } }), active: () => false });
+    await press(chipOf(4), how);
+    expect(saved).toEqual([]);
+  });
+
+  describe("from the preview", () => {
+    const previewOf = (asset, size) => {
+      const button = document.createElement("button");
+      const how = options(asset);
+      const file = { path: PATH, name: "memo.bin", size };
+      const preview = wirePreviewDownload(button, vi.fn());
+      preview.showing({ ...file, download: () => downloadAttachment(how, file) });
+      return { button, preview, how };
+    };
+
+    it("saves a small, partly previewed file from one request", async () => {
+      const asset = assetOf([Uint8Array.of(1, 2), Uint8Array.of(3)]);
+      const { button, preview, how } = previewOf(asset, 3);
+      const readWhole = vi.fn();
+      preview.landedPart(readWhole);
+      button.click();
+      await vi.waitFor(() => expect(saved).toHaveLength(1));
+      expect(asset.open).toHaveBeenCalledOnce();
+      expect(readWhole).not.toHaveBeenCalled();
+      expect(how.load).not.toHaveBeenCalled();
+      expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
+    });
+
+    it("saves a whole previewed file without a request", async () => {
+      const asset = assetOf([Uint8Array.of(9)]);
+      const { button, preview } = previewOf(asset, 3);
+      preview.landed({ blob: new Blob([Uint8Array.of(1, 2, 3)]) });
+      button.click();
+      expect(saved).toHaveLength(1);
+      expect(asset.open).not.toHaveBeenCalled();
+      expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
+    });
+
+    it("streams a file whose preview holds only an address", async () => {
+      const asset = assetOf([Uint8Array.of(1, 2, 3)]);
+      const { button, preview } = previewOf(asset, 3);
+      preview.landed({ url: "/app/.media/1" });
+      button.click();
+      await vi.waitFor(() => expect(saved).toHaveLength(1));
+      expect(asset.open).toHaveBeenCalledOnce();
+      expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
+    });
   });
 
   it("reads pages where the connection has no streams", async () => {

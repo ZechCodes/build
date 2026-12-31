@@ -48,7 +48,7 @@ export function sentSecretChipHtml(metadata, { overrides, revoking, fallbackStat
   const suffix = statusLabel(metadata, revoking, lifetime ? "" : fallbackStatus);
   const status = suffix ? ` · ${esc(suffix)}` : "";
   const badge = overrides ? ' <span class="badge secret-override-chip">overrides environment</span>' : "";
-  const timing = lifetime ? ` · ${lifetime}` : "";
+  const timing = lifetime ? ` <span class="secret-chip-lifetime">· ${lifetime}</span>` : "";
   return `<span class="thread-secret-chip"><span class="secret-chip-icon" aria-hidden="true">${ICON_LOCK}</span><span>${esc(label)}${timing}${status}${badge}</span></span>`;
 }
 

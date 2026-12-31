@@ -96,6 +96,23 @@ const SURFACES = [
   ["desktop", 480, { width: 1280, height: 800 }],
 ];
 
+// Measure the actual text so a separator left behind on the first line fails.
+function chipLines(chip) {
+  const range = document.createRange();
+  const top = (text, offset) => {
+    range.setStart(text, offset);
+    range.setEnd(text, offset + 1);
+    return Math.round(range.getBoundingClientRect().top);
+  };
+  const walker = document.createTreeWalker(chip, NodeFilter.SHOW_TEXT);
+  let name, separator;
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    if (text.data.startsWith("OLD_TOKEN")) name = top(text, 0);
+    if (text.data.includes("·")) separator = top(text, text.data.lastIndexOf("·"));
+  }
+  return { name, separator, time: top(chip.querySelector("time").firstChild, 0) };
+}
+
 async function expectSentChipFits(page, chip, surface) {
   for (const theme of ["light", "dark"]) {
     await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
@@ -187,6 +204,10 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
     expect(await description.locator(".secret-chip-icon svg").isVisible()).toBe(true);
     expect(await description.innerText()).toContain("OLD_TOKEN");
     expect(await description.innerText()).toContain("Expired");
+    const lines = await description.locator(".thread-secret-chip").evaluate(chipLines);
+    if (surface === "desktop") expect(lines.time).toBe(lines.name);
+    else expect(lines.time).toBeGreaterThan(lines.name);
+    expect(lines.separator).toBe(lines.time);
     await page.clock.fastForward(72 * 60_000);
     await expect.poll(sentLabel).toBe(`${NAME} · Project · Expired 1:11 PM`);
     expect(await browserSinkContains(page, VALUE)).toBe(false);

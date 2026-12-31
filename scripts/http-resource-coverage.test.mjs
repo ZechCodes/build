@@ -977,6 +977,7 @@ const sourceFingerprintParts = {
   // #557: the watcher is shared; transcriptionEngine.js gives it its own literal read.
   // #689: The cached capability check names all four live transcription methods.
   "core/transcriptionSettings.js": ["4d9f118f", "eed3f733", "85585957", "1fff09a2", "f0b2adba", "b5fc44f1", "f256423c", "b77a4d76"],
+  "core/turnReminder.js": ["5b0df497", "225a4890", "49ee07c3", "655a3555", "aab045b9", "3d520d33", "79363367", "e22abb82"],
   // #462: reads thread.user_messages, one conversation at a time.
   "core/userMessageMarks.js": ["6998594c", "5e626184", "04722586", "c0b5af7f", "2d9adce9", "25906147", "7f671aa9", "8965ac00"],
   // #1228: the Later tab promotes through core/taskSubtaskActions.js (tasks.update); its scope is a tasks.list query.
@@ -1203,6 +1204,8 @@ const dynamicSites = {
   // #556: machineCall binds one device; its callers name literal transcription methods.
   // #557: ask(call) is each watcher's own literal read, given that caller.
   "core/transcriptionSettings.js": ["ask ( call )", "context . rpc ( ... asked )"],
+  // #883 uses this local storage key to deduplicate TURN reminders. It makes no RPC.
+  "core/turnReminder.js": ["producer `build.turnReminder:${account}`"],
   // #1890: The typed voice tools use the existing task, thread, review and filing resources.
   "core/voiceAgent/requestAnswers.js": ["voiceRpc ( target )"],
   "core/voiceAgent/dataReads.js": ["context . rpc ( method )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( target )", "voiceRpc ( { deviceId } )"],

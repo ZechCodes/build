@@ -11,7 +11,7 @@ const focused = (page, selector) => page.waitForFunction((wanted) => document.ac
 const connectionAccount = "00000000-0000-4000-8000-000000000879";
 const connectionModules = {
   connections: "src/core/httpConnections.js", contexts: "src/core/deviceContexts.js", devices: "src/devices.js",
-  ui: "src/core/localUiState.js",
+  ui: "src/core/localUiState.js", api: "src/api.js",
 };
 const modules = {
   app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
@@ -295,4 +295,84 @@ it("offers the personal address, asks for local access and removes a different s
     await manual.waitFor({ state: "detached" });
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("personal");
   }, { width: 1440, height: 900 });
+}, 30_000);
+
+it("reserves a tunnel only after confirmation and keeps Automatic selected", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const revision = "ef759907-647b-4c32-8d1a-746bd1e6a05d";
+    const transport = { source: "webrtc", rtc_allowed: true, tunnel_setup: { state: "available", revision } };
+    const requests = [];
+    await page.route("**/api/devices/workstation/hosted-tunnel/setup", (route) => {
+      requests.push([route.request().method(), route.request().postDataJSON()]);
+      return route.fulfill({ json: { status: "pending" } });
+    });
+    await openApp(page, basePath, {
+      hash: "#/device/workstation/settings/connection", devices: [{ ...hostedDevice(true), transport }], fresh: true,
+    });
+    const setup = picker(page).getByRole("button", { name: "Set up Build HTTPS tunnel" });
+    await setup.click();
+    const dialog = page.getByRole("dialog", { name: "Set up Build HTTPS tunnel?" });
+    expect(await dialog.innerText()).toContain("Cloudflare");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    expect(requests).toEqual([]);
+    await setup.click();
+    await dialog.getByRole("button", { name: "Set up tunnel" }).click();
+    await picker(page).getByText(/Setting up your tunnel/).waitFor();
+    expect(requests).toEqual([["POST", { revision }]]);
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
+    await expectNoSidewaysScroll(page);
+    await captureLayout(page, "connection-setup-pending-390.png");
+  }, { width: 390, height: 800 });
+}, 30_000);
+
+it("explains exhausted TURN and tunnel slots without disabling direct WebRTC", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const transport = {
+      source: "webrtc", rtc_allowed: true,
+      tunnel_setup: { state: "limit", revision: "ef759907-647b-4c32-8d1a-746bd1e6a05d" },
+    };
+    const usage = {
+      plan: { name: "Preview", turn_limit_bytes: 10e9, tunnel_limit: 3 },
+      turn: { decision: "limit", reset_at: "2027-01-01T00:00Z", egress_bytes: 10e9 },
+      tunnels: { count: 3 }, history: [],
+    };
+    await page.route("**/api/usage", route => route.fulfill({ json: usage }));
+    await openApp(page, basePath, {
+      hash: "#/device/workstation/settings/connection", devices: [{ ...hostedDevice(true), transport }], fresh: true,
+    });
+    await picker(page).getByText(/All hosted tunnel slots/).waitFor();
+    await picker(page).getByText(/monthly TURN limit.*Jan 1, 2027.*UTC/).waitFor();
+    expect(await picker(page).locator("[data-tunnel-setup]").isVisible()).toBe(false);
+    expect(await routeOption(page, "webrtc").getByRole("button").isEnabled()).toBe(true);
+    await expectNoSidewaysScroll(page);
+    await captureLayout(page, "connection-limits-390.png");
+  }, { width: 390, height: 800 });
+}, 30_000);
+
+it("keeps a transient ICE retry in the picker and Insights until the next grant", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const usage = {
+      plan: { name: "Preview", turn_limit_bytes: 10e9, tunnel_limit: 3 },
+      turn: { egress_bytes: 2e9, month: "2026-12" }, tunnels: { count: 0 }, history: [],
+    };
+    await page.route("**/api/usage", route => route.fulfill({ json: usage }));
+    await openApp(page, basePath, {
+      hash: "#/device/workstation/settings/connection", devices: [hostedDevice(true)], fresh: true,
+    });
+    await picker(page).waitFor();
+    const grant = { iceServers: [], turn_notice: { decision: "retry", retry_at: new Date(Date.now() + 30_000).toISOString() } };
+    await page.route("**/api/rtc/ice-servers**", route => route.fulfill({ json: grant }));
+    const dial = () => page.evaluate(() => window.__layoutModules.api.fetchIceServers("workstation"));
+    await dial();
+    await picker(page).getByText(/couldn’t issue a TURN login/).waitFor();
+    expect(await page.locator(".notice").count()).toBe(0);
+    await page.evaluate(() => { location.hash = "#/account/settings/insights"; });
+    const detail = page.locator(".usage-insights").getByText(/couldn’t issue a TURN login/);
+    await detail.waitFor();
+    await captureLayout(page, "connection-retry-insights-390.png");
+    delete grant.turn_notice;
+    await dial();
+    await detail.waitFor({ state: "hidden" });
+  }, { width: 390, height: 800 });
 }, 30_000);

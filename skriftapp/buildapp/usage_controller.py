@@ -11,6 +11,7 @@ from litestar.response import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from buildapp import turn_limits
 from buildapp.accounts import account_policy
 from buildapp.build_channel import provide_build_channel
 from buildapp.clock import utc_now
@@ -56,11 +57,15 @@ class UsageController(Controller):
         except ValueError:
             raise ClientException(detail="Expected a UTC month in YYYY-MM format") from None
         history = await account_history(db_session, user_id, provide_build_channel(), now)
+        turn = selected_month(history, start, end)
+        if start <= now < end and turn_limits.enabled():
+            decision = await turn_limits.evaluate(db_session, user_id, now)
+            turn.update(decision.notice(now) or {})
         return Response(
             {
                 "plan": asdict(plan_for(await account_policy(db_session, user_id))),
                 "tunnels": await held_slots(db_session, user_id, now),
-                "turn": selected_month(history, start, end),
+                "turn": turn,
                 "history": history,
             },
             headers={"Cache-Control": "no-store"},

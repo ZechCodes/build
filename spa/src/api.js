@@ -1,6 +1,8 @@
 // Same-origin API calls use the Skrift session. Task data travels over the
 // authenticated bridge connection.
 
+import { captureTurnNotice } from "./core/turnNotice.js";
+
 function rtcMintUrl(path, deviceId) {
   return deviceId ? `${path}?device_id=${encodeURIComponent(deviceId)}` : path;
 }
@@ -78,10 +80,29 @@ export async function renameDevice(deviceId, name) {
   return response.json();
 }
 
-export async function fetchIceServers(deviceId) {
-  const response = await fetch(rtcMintUrl("/api/rtc/ice-servers", deviceId), { method: "POST" });
+export async function setupHostedTunnel(deviceId, revision) {
+  const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/hosted-tunnel/setup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision }),
+  });
+  if (!response.ok) throw Object.assign(new Error("tunnel setup refused"), { status: response.status });
+  return response.json();
+}
+
+export async function fetchIceServers(deviceId, { turnRenewal = false, signal } = {}) {
+  const showNotice = captureTurnNotice();
+  const path = rtcMintUrl("/api/rtc/ice-servers", deviceId);
+  const negotiate = Boolean(turnRenewal && deviceId);
+  const response = await fetch(negotiate ? path + "&turn_renewal=1" : path, { method: "POST", signal });
   if (!response.ok) throw Object.assign(new Error("could not mint ICE servers"), { status: response.status });
-  return (await response.json()).iceServers;
+  const grant = await response.json();
+  signal?.throwIfAborted();
+  showNotice(grant.turn_notice);
+  // The renewal client validates the pair. Never downgrade a malformed
+  // negotiated response to a legacy list that would skip that check.
+  if (negotiate && (Object.hasOwn(grant, "rtc_session_id") || Object.hasOwn(grant, "turn_ttl_s"))) return grant;
+  return grant.iceServers;
 }
 
 export async function fetchVapidPublicKey() {

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from datetime import timedelta
 
 from litestar import Controller, Request, post
 from litestar.exceptions import HTTPException
@@ -16,7 +15,7 @@ from litestar.response import Response
 from litestar.status_codes import HTTP_502_BAD_GATEWAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp import ice_servers, rtc_sessions, turn_logins, turn_sessions, turn_tags
+from buildapp import ice_servers, rtc_sessions, turn_limits, turn_logins, turn_sessions, turn_tags
 from buildapp import turn_poll as turn_poll  # Register the optional analytics job.
 from buildapp.bridge_http_controller import fields
 from buildapp.clock import utc_now
@@ -64,28 +63,24 @@ class RtcController(Controller):
             # Prove the pairing and sign-in again before offering even STUN.
             await db_session.rollback()
             mint.session_id = await rtc_sessions.bind(db_session, user_id, binding, target)
-            return _retry(mint)
-        return _response(servers if servers is not None else ice_servers.STUN_ONLY, mint)
+        if servers is None:
+            if not mint.decision.denied and (mint.renewable or turn_limits.enabled()):
+                mint.notice = turn_limits.Decision("retry").notice(utc_now())
+            return _response(ice_servers.STUN_ONLY, mint)
+        return _response(servers, mint)
 
 
 def _response(servers, mint):
     payload = {"iceServers": servers}
+    if mint.notice:
+        payload["turn_notice"] = mint.notice
     if mint.renewable:
         payload["rtc_session_id"] = str(mint.session_id)
         if servers != ice_servers.STUN_ONLY:
             payload["turn_ttl_s"] = ice_servers.RENEWABLE_TTL_SECONDS
+    if mint.renewable and mint.notice and servers == ice_servers.STUN_ONLY:
+        return Response(payload, status_code=200, headers=PRIVATE)
     return Response(payload, headers=PRIVATE)
-
-
-def _retry(mint):
-    return Response({
-        "iceServers": ice_servers.STUN_ONLY,
-        "rtc_session_id": str(mint.session_id),
-        "turn_notice": {
-            "decision": "retry", "retry_at": (utc_now() + timedelta(seconds=30)).isoformat(),
-            "reset_at": None,
-        },
-    }, status_code=200, headers=PRIVATE)
 
 
 async def _mint(db, user_id, binding, target, key_id, api_token, mint):
@@ -97,14 +92,16 @@ async def _mint(db, user_id, binding, target, key_id, api_token, mint):
             reservation = await turn_logins.reserve(db, user_id, binding, target, key_id, mint=mint)
         if not reservation:
             return None
+        if mint.decision.require_tag:
+            options["require_tag"] = True
         async with asyncio.timeout(ice_servers.REQUEST_TIMEOUT_SECONDS if mint.renewable else None):
             servers = await asyncio.to_thread(
                 ice_servers.ice_servers, key_id, api_token, custom_identifier=mint.tag, **options,
             )
         async with asyncio.timeout(tracking):
-            saved = await turn_logins.record(db, reservation, servers, lifetime=lifetime)
+            saved = await turn_logins.record(db, reservation, servers, lifetime=lifetime, mint=mint)
         return servers if saved else None
     except (ice_servers.IceServersUnavailable, TimeoutError) as exc:
-        if mint.renewable:
+        if mint.renewable or mint.decision.require_tag:
             return None
         raise HTTPException(status_code=HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc

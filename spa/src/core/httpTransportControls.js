@@ -4,6 +4,8 @@ import {
 import { chooseDeviceTransport, connectDevice } from "../connection.js";
 import { onDevicesChanged, readPresence } from "../devices.js";
 import { contextFor, onDeviceStateChanged } from "./deviceContexts.js";
+import { refreshAccountUsage } from "./accountUsage.js";
+import { mountConnectionAllowances } from "./connectionAllowances.js";
 import { confirmAction } from "./confirm.js";
 import { terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
 import { httpNetworkPermission, requestHttpNetworkPermission } from "./httpNetworkPermission.js";
@@ -55,12 +57,15 @@ const pickerHtml = `<h3>Connection options</h3>
     </div>
   </div>
   <p class="connection-action-status" role="status" data-connection-status></p>
+  <p class="connection-action-status" role="status" data-turn-notice hidden></p>
   <ul id="device-transport" class="connection-options" aria-label="Connection options" tabindex="-1"></ul>
   <p class="connection-terminal-note" data-connection-terminal hidden></p>
   <div class="connection-actions">
+    <button class="btn" type="button" data-tunnel-setup hidden>Set up Build HTTPS tunnel</button>
     <button class="btn" type="button" data-http-permission hidden>Allow browser network access</button>
     <button class="btn" type="button" data-http-remove hidden>Remove saved HTTPS address</button>
-  </div>`;
+  </div>
+  <p class="connection-terminal-note" role="status" data-tunnel-status hidden></p>`;
 
 function optionDetailHtml(option) {
   return `${option.origin ? `<span class="connection-option-address">${esc(option.origin)}</span>` : ""}
@@ -137,7 +142,10 @@ function permissionOrigin({ selection }, context) {
 function watchPicker(host, onClose) {
   const category = host.closest("[data-settings-category]");
   const isOpen = () => !category?.hidden;
-  const refresh = () => { void readPresence().catch(() => {}); };
+  const refresh = () => {
+    void readPresence().catch(() => {});
+    void refreshAccountUsage();
+  };
   if (isOpen()) refresh();
   if (!category) return () => {};
   let wasOpen = isOpen();
@@ -274,7 +282,11 @@ export function mountHttpTransportControls(host, deviceId) {
   const stops = [onHttpPreferencesChanged(paint), onDevicesChanged(paint), onDeviceStateChanged(paint)];
   void restoreHttpConnections().then(paint).catch(() => {});
   paint();
-  stops.push(watchPicker(host, () => review?.abort()));
+  const allowances = mountConnectionAllowances(host, deviceId);
+  stops.push(allowances.dispose, watchPicker(host, () => {
+    review?.abort();
+    allowances.close();
+  }));
   return () => {
     active = false;
     review?.abort();

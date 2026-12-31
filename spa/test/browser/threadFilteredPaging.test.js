@@ -83,7 +83,7 @@ it.each(BRIDGES)("reads past a $bridge cold page that is entirely filtered out",
 
 it.each(BRIDGES)("keeps older dialogue reachable when a $bridge cold page is entirely filtered out", async ({ bridge, lean, hiddenCount }) => {
   await inFilteredConversation({ lean, hiddenCount, firstOlderReadFails: true }, async (page) => {
-    await page.waitForFunction(() => document.querySelector(".thread-empty")?.textContent === "Nothing at this level."
+    await page.waitForFunction(() => document.querySelector(".thread-empty")?.textContent === "No messages match these settings."
       && window.__filteredPages.length === 2);
     const held = await page.evaluate(async () => (await window.__layoutModules.cache.readCached({
       deviceId: "filter-device", entityId: "filter-run", kind: "thread", sub: "filter-agent",

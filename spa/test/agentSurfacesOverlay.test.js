@@ -357,7 +357,7 @@ describe("the conversation header's menu", () => {
     expect(menuCaret()).not.toBe(null);
     expect(surfaceMenuItems()).toEqual([]);
     expect(menuItems().map((item) => item.dataset.action)).toEqual([
-      "detail:all", "detail:messages", "detail:agent",
+      "detail:activity", "detail:otherAgents",
     ]);
     expect(conversationMenuActions()).toEqual([]);
     expect(panel().querySelector('.rail-surface-menu [role="slider"]').getAttribute("aria-valuetext")).toBe("Use inherited setting");

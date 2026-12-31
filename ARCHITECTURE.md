@@ -9840,17 +9840,28 @@ without an ID open the task. Assignment messages with an authored note
 retain the full text in chat, and the bridge delivers and stores the full
 body for every message.
 
-The conversation folds everything between two messages into one group: task
-notices of every kind (including those that mention the user), Build's own
-notices, the agent's task actions, tool calls and lifecycle events. Only a
-message from the user, from this agent or from another agent ends a group. The
-bridge cuts a digest at every stored message and lifecycle event, so one group
+The conversation menu's **Detail** group has independent **Activity** and
+**Messages with other agents** switches. Both default off for project agents
+and on elsewhere. `conversationDetail.js` reads the thread filter in
+`build-ui` and applies it to cached items at paint time. Old `all`, `messages`
+and `agent` choices map to both on, messages only and both off. Writes retain
+a compatible `level` alongside the two flags. With only Activity on, an
+older client sees `all`.
+
+When Activity alone is on, messages to and from other agents appear as
+expandable activity lines. Opening one shows the original message. A jump
+opens the enclosing group and the line. A closed line counts toward read
+progress. Alerts and option prompts keep their ordinary presentation.
+Task notices, Build notices and task actions still group together under all
+four settings. With Activity on they fold alongside calls and lifecycle
+events between full messages. The bridge cuts a digest at every stored
+message and lifecycle event, so one group
 can span several digests, and opening it loads each one. The group's line names
 its newest status line or tool call, after a red count of the blockers and
 failures inside ("1 blocked, 2 failed"): `trouble` in `EVENT_META`, and notices
 of a failed delivery or agent. A failed tool call is not counted. On a narrow
-line the preview text goes first, then the date. A detail level that hides activity also
-drops the digests, so a group counts and loads only what that level shows. The
+line the preview text goes first, then the date. Turning Activity off also
+drops digests from the view, so groups count only the rows still shown. The
 conversation reads the trailing run from the thread and activity caches. It
 shows all actions through six. A longer run shows its newest five rows and a disclosure counting the hidden actions. A mixed run
 holds the individual bridge digest spans for opening and for navigation into

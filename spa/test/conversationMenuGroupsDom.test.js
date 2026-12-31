@@ -191,18 +191,18 @@ describe("the sections of the conversation's menu", () => {
       ["shells", "Shells", "1 running"],
       ["checklist", "Todos", "1/2 completed"],
     ]);
-    expect(rowsOf(groupNamed("Detail")).map(rowLabel)).toEqual(["All", "All messages", "Agent only"]);
+    expect(rowsOf(groupNamed("Detail")).map(rowLabel)).toEqual(["Activity", "Messages with other agents"]);
     expect(rowsOf(groupNamed("Compact at"))).toEqual([]);
     expect([...groupNamed("Compact at").querySelectorAll(".mt")].map((each) => each.textContent)).toEqual(["Use inherited setting"]);
   });
 
-  it("reads a surface as a thing to open and a setting as one answer of a set", async () => {
+  it("distinguishes surfaces, detail switches and the compaction slider", async () => {
     await mountWorkspaceRail();
 
     expect(rowsOf(groupNamed("Show")).every((each) => each.getAttribute("role") === "menuitem")).toBe(true);
-    expect(rowsOf(groupNamed("Detail")).every((each) => each.getAttribute("role") === "menuitemradio")).toBe(true);
+    expect(rowsOf(groupNamed("Detail")).every((each) => each.getAttribute("role") === "switch")).toBe(true);
     expect(groupNamed("Compact at").querySelectorAll('[role="slider"]')).toHaveLength(1);
-    expect(checkedIn(groupNamed("Detail"))).toEqual(["detail:all"]);
+    expect(checkedIn(groupNamed("Detail"))).toEqual(["detail:activity", "detail:otherAgents"]);
     expect(groupNamed("Compact at").querySelector('[role="slider"]').dataset.action).toBe("compact:default");
   });
 
@@ -307,16 +307,16 @@ describe("the bell of the open conversation (#575)", () => {
 });
 
 describe("a pick on the sectioned menu", () => {
-  it("moves the mark and redraws the thread when it is a detail level", async () => {
+  it("updates activity in place and redraws the thread", async () => {
     await mountWorkspaceRail();
     expect(activityRows()).toBe(1);
 
     menuCaret().click();
-    row("detail:agent").click();
+    row("detail:activity").click();
     await vi.waitFor(() => {
-      expect(checkedIn(groupNamed("Detail"))).toEqual(["detail:agent"]);
+      expect(checkedIn(groupNamed("Detail"))).toEqual(["detail:otherAgents"]);
       expect(activityRows()).toBe(0);
-      expect(row("detail:all").getAttribute("aria-checked")).toBe("false");
+      expect(row("detail:activity").getAttribute("aria-checked")).toBe("false");
     });
   });
 

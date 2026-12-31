@@ -180,7 +180,7 @@ it("keeps the menu navigation destination after a keyboard blur saves its previe
     await page.waitForFunction(() => window.__menuSettingsAsked.length === 1);
     await page.waitForFunction(() => document.querySelector('.rail-surface-menu [role="slider"]')?.dataset.action === "compact:150000");
     await settled(page);
-    expect(await page.evaluate(() => document.activeElement?.dataset.action)).toBe("detail:agent");
+    expect(await page.evaluate(() => document.activeElement?.dataset.action)).toBe("detail:otherAgents");
     expect(await page.locator(CARET).getAttribute("aria-expanded")).toBe("true");
   });
 });

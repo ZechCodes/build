@@ -19,6 +19,19 @@ describe("the unread line", () => {
     expect(keysOf(built)).toEqual(["2", "unread", "4", "7"]);
   });
 
+  it("anchors unread correspondence to the activity group containing its line", () => {
+    const items = [
+      message(1, "Before"),
+      { type: "event", data: { sequence: 2, event: "tool_use", summary: "Read file" } },
+      { type: "message", data: { sequence: 3, role: "agent", sent_to: { id: "other" }, body: "Check this" } },
+      message(4, "After"),
+    ];
+    const built = timelineEntries(items, "Claude", "thread-1", [], {
+      unreadFrom: 3, detail: { activity: true, otherAgents: false },
+    });
+    expect(keysOf(built)).toEqual(["1", "unread", "2", "4"]);
+  });
+
   it("never places the divider above a user message or event", () => {
     const items = [
       { type: "message", data: { sequence: 4, role: "user", body: "my request" } },

@@ -39,6 +39,14 @@ describe("the chat paint's fingerprint", () => {
     expect(withInput({ openRunKeys: new Set(["1"]) })).toBe(withInput({}));
   });
 
+  it("repaints for either detail switch", () => {
+    const keys = new Set();
+    for (const activity of [false, true]) {
+      for (const otherAgents of [false, true]) keys.add(withInput({ detail: { activity, otherAgents } }));
+    }
+    expect(keys.size).toBe(4);
+  });
+
   it("moves when any one of the inputs the paint reads moves", () => {
     const moved = {
       deliveredSequence: 41,

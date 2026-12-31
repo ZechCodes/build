@@ -5,9 +5,45 @@ use super::{
     TaskFilter,
 };
 use crate::reviews::model::ReviewSummary;
-use crate::tracker::{Assignee, Task, TimelineEntry, DONE_STATUS};
+use crate::tracker::{Assignee, Task, TaskComment, TimelineEntry, DONE_STATUS};
 use rusqlite::{params, OptionalExtension};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+/// Only periodic inbox rendering gets this cache. Task detail always reads
+/// the canonical comments, including bodies and attachments.
+#[derive(Clone, Default)]
+pub(crate) struct WatchedCommentCache {
+    revision: Option<i64>,
+    tasks: Arc<HashMap<String, Arc<[TaskComment]>>>,
+}
+
+impl WatchedCommentCache {
+    fn comments(
+        &self,
+        read: &ReadTransaction<'_>,
+        task: &str,
+        revision: i64,
+    ) -> Result<Arc<[TaskComment]>, StoreError> {
+        if self.revision == Some(revision) {
+            if let Some(comments) = self.tasks.get(task) {
+                return Ok(Arc::clone(comments));
+            }
+        }
+        let mut comments = read.load_tracker_comments(task)?;
+        for comment in &mut comments {
+            comment.body = String::new();
+            comment.anchor = None;
+            comment.reply_to = None;
+            comment.reply_quote = None;
+            comment.opinion = None;
+            comment.refs = Vec::new();
+            comment.attachments = Vec::new();
+            comment.author_context = None;
+        }
+        Ok(comments.into())
+    }
+}
 
 pub(crate) struct TrackerTaskPublication {
     pub current: TrackerTaskObservation,
@@ -198,8 +234,17 @@ impl ReadTransaction<'_> {
         &self,
         task: Task,
     ) -> Result<TrackerTaskObservation, StoreError> {
+        let timeline = self.load_tracker_timeline(&task.id)?;
+        self.tracker_observation_with_timeline(task, timeline)
+    }
+
+    fn tracker_observation_with_timeline(
+        &self,
+        task: Task,
+        timeline: Vec<TimelineEntry>,
+    ) -> Result<TrackerTaskObservation, StoreError> {
         Ok(TrackerTaskObservation {
-            timeline: self.load_tracker_timeline(&task.id)?,
+            timeline,
             posted_comment_readers: Default::default(),
             open_alerts: self.users_alerts_on_task(&task.id)?,
             ask_resolution: self.task_ask_resolution(&task.id)?,
@@ -242,6 +287,39 @@ impl ReadTransaction<'_> {
             }
         }
         Ok(observations)
+    }
+
+    /// Read events and related facts again even when the comment revision is
+    /// unchanged. This lets maintenance repair any missing publication and
+    /// still resolves live actor names when the fresh rows are installed.
+    pub(crate) fn watched_tracker_task_refresh(
+        &self,
+        project: &str,
+        prior: &WatchedCommentCache,
+    ) -> Result<(Vec<TrackerTaskObservation>, WatchedCommentCache), StoreError> {
+        let revision = self.connection().query_row(
+            "SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key='tracker_comment_revision'),0)",
+            [],
+            |row| row.get(0),
+        )?;
+        let mut observations = Vec::new();
+        let mut tasks = HashMap::new();
+        for task in self.list_tracker_tasks(project, TaskFilter::default())? {
+            if self.may_have_an_inbox_row(&task)? {
+                let comments = prior.comments(self, &task.id, revision)?;
+                let timeline =
+                    self.load_tracker_timeline_with_comments(&task.id, comments.iter().cloned())?;
+                tasks.insert(task.id.clone(), comments);
+                observations.push(self.tracker_observation_with_timeline(task, timeline)?);
+            }
+        }
+        Ok((
+            observations,
+            WatchedCommentCache {
+                revision: Some(revision),
+                tasks: Arc::new(tasks),
+            },
+        ))
     }
 }
 
@@ -414,6 +492,78 @@ mod tests {
     const EARLIER: &str = "2026-12-16T21:31:12.1Z";
     const LATER: &str = "2026-12-16T21:31:12.12Z";
     const AGENT: &str = "parent-and-tracker";
+
+    #[test]
+    fn watched_refresh_reuses_comments_until_their_committed_revision_changes() {
+        use rusqlite::trace::{TraceEvent, TraceEventCodes};
+        thread_local! {
+            static BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+
+        fn read(
+            store: &Store,
+            cache: &WatchedCommentCache,
+            expected_queries: usize,
+        ) -> (Vec<TrackerTaskObservation>, WatchedCommentCache) {
+            store
+                .with_read(|tx| {
+                    BODY_READS.set(0);
+                    let connection = tx.connection();
+                    connection.trace_v2(
+                        TraceEventCodes::SQLITE_TRACE_STMT,
+                        Some(|event| {
+                            if let TraceEvent::Stmt(_, sql) = event {
+                                if sql.contains("SELECT id, record FROM tracker_comments") {
+                                    BODY_READS.set(BODY_READS.get() + 1);
+                                }
+                            }
+                        }),
+                    );
+                    let rows = tx.watched_tracker_task_refresh("/repo", cache);
+                    connection.trace_v2(TraceEventCodes::empty(), None);
+                    assert_eq!(BODY_READS.get(), expected_queries);
+                    rows
+                })
+                .unwrap()
+                .unwrap()
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path()).unwrap();
+        let mut draft = Task::drafted("/repo", "Watched", Actor::User, EARLIER);
+        draft.watched = true;
+        let task = store.create_tracker_task(draft, &[]).unwrap();
+        let id = crate::tracker::new_comment_id();
+        let body = "large comment body".repeat(1024);
+        let raw = json!({
+            "id": id, "task_id": task.id, "author": Actor::User,
+            "body": body, "created_at": EARLIER
+        });
+        let conn = store.connection();
+        conn.execute(
+            "INSERT INTO tracker_comments(id,task_id,created_at,record) VALUES(?1,?2,?3,?4)",
+            params![id, task.id, EARLIER, raw.to_string()],
+        )
+        .unwrap();
+        drop(conn);
+
+        let (_, cache) = read(&store, &WatchedCommentCache::default(), 1);
+        let (same, cache) = read(&store, &cache, 0);
+        assert!(matches!(&same[0].timeline[0], TimelineEntry::Comment(row) if row.body.is_empty()));
+        assert_eq!(store.load_tracker_comment(&id).unwrap().unwrap().body, body);
+
+        let conn = store.connection();
+        conn.execute(
+            "UPDATE tracker_comments SET record=json_set(record,'$.ask_pending',json('true')) WHERE id=?1",
+            [&id],
+        )
+        .unwrap();
+        drop(conn);
+        let (after, cache) = read(&store, &cache, 1);
+        assert!(matches!(&after[0].timeline[0], TimelineEntry::Comment(row) if row.ask_pending));
+        let (same, _) = read(&store, &cache, 0);
+        assert!(matches!(&same[0].timeline[0], TimelineEntry::Comment(row) if row.ask_pending));
+    }
 
     fn move_task(store: &Store, mut task: Task, to: &str, at: &str) -> TaskEvent {
         let event = TaskEvent::new(

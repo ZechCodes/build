@@ -2,7 +2,7 @@
 use super::*;
 use crate::app::projects::Project;
 use crate::app::tracker::PreparedWatchedTask;
-use crate::store::{ReadPool, StoreError, TrackerTaskObservation};
+use crate::store::{ReadPool, StoreError, TrackerTaskObservation, WatchedCommentCache};
 
 mod sources;
 pub(super) use sources::TaskSources;
@@ -13,6 +13,7 @@ pub(super) struct ProjectTaskRows {
     generation: u64,
     counts: (u64, u64),
     watched: WatchedTasks,
+    comments: WatchedCommentCache,
 }
 
 impl ProjectTaskRows {
@@ -22,6 +23,7 @@ impl ProjectTaskRows {
             generation: 0,
             counts: (0, 0),
             watched: WatchedTasks::default(),
+            comments: WatchedCommentCache::default(),
         }
     }
 
@@ -57,6 +59,7 @@ impl ProjectRegistration {
 struct ProjectTaskScope {
     id: String,
     prior: WatchedTasks,
+    comments: WatchedCommentCache,
     registration: ProjectRegistration,
     generation: u64,
 }
@@ -76,6 +79,7 @@ impl ProjectTaskScope {
         Some(Self {
             id,
             prior: WatchedTasks::default(),
+            comments: WatchedCommentCache::default(),
             registration: ProjectRegistration {
                 generation: None,
                 key,
@@ -120,21 +124,25 @@ impl ProjectTaskRefresh {
             return ProjectTaskObservations(Vec::new());
         };
         let mut loaded = Vec::new();
-        for scope in self.projects {
+        for mut scope in self.projects {
             let result = connection
                 .read(|transaction| {
                     let key = &scope.registration.key;
                     let counts = transaction.tracker_project_counts(key)?;
-                    let watched = transaction.watched_tracker_task_observations(key)?;
-                    Ok::<_, StoreError>((counts, watched))
+                    let (watched, comments) =
+                        transaction.watched_tracker_task_refresh(key, &scope.comments)?;
+                    Ok::<_, StoreError>((counts, watched, comments))
                 })
                 .and_then(std::convert::identity);
             match result {
-                Ok((counts, watched)) => loaded.push(LoadedProjectTasks {
-                    scope,
-                    counts,
-                    watched,
-                }),
+                Ok((counts, watched, comments)) => {
+                    scope.comments = comments;
+                    loaded.push(LoadedProjectTasks {
+                        scope,
+                        counts,
+                        watched,
+                    });
+                }
                 Err(error) => eprintln!(
                     "project task observation refresh {}: {error}. Retaining committed rows",
                     scope.id
@@ -210,6 +218,7 @@ impl AppState {
                         registration: ProjectRegistration::capture(project),
                         generation: row.map_or(0, |row| row.generation),
                         prior: row.map(|row| row.watched.clone()).unwrap_or_default(),
+                        comments: row.map(|row| row.comments.clone()).unwrap_or_default(),
                     }
                 })
                 .collect(),
@@ -252,6 +261,7 @@ impl AppState {
                     generation: self.read_view.next_version(),
                     counts,
                     watched,
+                    comments: scope.comments,
                 },
             );
         }

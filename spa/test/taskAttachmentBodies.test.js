@@ -3,6 +3,7 @@
 // the cache, and — past the cap — kept in page records (#95).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { base64OfBytes } from "../src/core/base64.js";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 
 let bodies, localCache, thresholds;
@@ -79,7 +80,7 @@ describe("a task page's attachment bodies", () => {
     const bytes = new Uint8Array(size).fill(65);
     const call = vi.fn(async (_method, params) => {
       const offset = params.offset || 0;
-      return { mime: "video/mp4", size, offset, content_b64: pages.base64Of(bytes.subarray(offset, offset + params.length)) };
+      return { mime: "video/mp4", size, offset, content_b64: base64OfBytes(bytes.subarray(offset, offset + params.length)) };
     });
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     const body = await held.load("/store/large.mp4");
@@ -113,6 +114,27 @@ describe("a task page's attachment bodies", () => {
     get.mockRestore();
   });
 
+  it("asks for no more pages once its caller has left", async () => {
+    const caller = new AbortController();
+    const call = vi.fn(async (_method, { offset = 0 }) => {
+      caller.abort();
+      return { mime: "video/webm", size: 4, offset, content_b64: b64("ab") };
+    });
+    const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+    await expect(loader.load("/store/x.webm", { signal: caller.signal })).rejects.toThrow();
+    expect(call).toHaveBeenCalledOnce();
+    loader.dispose();
+  });
+
+  it("answers each load with a page list of its own", async () => {
+    const call = vi.fn(async () => ({ mime: "image/png", size: 2, content_b64: b64("ab") }));
+    const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+    const first = await loader.load("/store/x.png");
+    first.pages.length = 0;
+    expect((await loader.load("/store/x.png")).pages).toEqual([b64("ab")]);
+    loader.dispose();
+  });
+
   it("releases held page arrays after the caller creates its Blob", async () => {
     const call = vi.fn(async () => ({ mime: "image/png", size: 3, content_b64: b64("png") }));
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
@@ -140,6 +162,16 @@ describe("a task page's attachment bodies", () => {
     second.dispose();
   });
 
+  it("marks a copy it answers from the cache as stored, whole or for a first part", async () => {
+    const call = vi.fn(async () => ({ mime: "text/plain", size: 3, content_b64: b64("log") }));
+    const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
+    expect((await held.load("/store/a.txt")).stored).toBeUndefined();
+    expect(await held.load("/store/a.txt")).toMatchObject({ stored: true });
+    expect(await held.load("/store/a.txt", { firstPart: true })).toMatchObject({ stored: true });
+    expect(call).toHaveBeenCalledTimes(1);
+    held.dispose();
+  });
+
   it("keeps a body over the cap in page records and paints it from them (#95)", async () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = thresholds.ATTACHMENT_BODY_MAX_BYTES + 1;
@@ -147,7 +179,7 @@ describe("a task page's attachment bodies", () => {
     const call = vi.fn(async (_method, params) => {
       const offset = params.offset || 0;
       const piece = whole.subarray(offset, offset + 2 * 1_048_576);
-      return { path: params.path, mime: "video/mp4", size, offset, content_b64: pages.base64Of(piece) };
+      return { path: params.path, mime: "video/mp4", size, offset, content_b64: base64OfBytes(piece) };
     });
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     const body = await held.load("/store/long.mp4");
@@ -172,7 +204,7 @@ describe("a task page's attachment bodies", () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = pages.BODY_PAGE_BYTES + 3;
     const whole = new Uint8Array(size).fill(65);
-    const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64: pages.base64Of(whole) }));
+    const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64: base64OfBytes(whole) }));
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     const answer = await held.load("/store/old.mp4");
     expect(call).toHaveBeenCalledTimes(1);
@@ -192,7 +224,7 @@ describe("a task page's attachment bodies", () => {
   it("keeps the newest two large videos per task and evicts their pages with old heads", async () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = thresholds.ATTACHMENT_BODY_MAX_BYTES + 1;
-    const content_b64 = pages.base64Of(new Uint8Array(size).fill(88));
+    const content_b64 = base64OfBytes(new Uint8Array(size).fill(88));
     const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64 }));
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     for (const name of ["a", "b", "c"]) await held.load(`/store/${name}.mp4`);
@@ -210,7 +242,7 @@ describe("a task page's attachment bodies", () => {
   it("expires large video pages after 72 hours when the task is opened again", async () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = thresholds.ATTACHMENT_BODY_MAX_BYTES + 1;
-    const content_b64 = pages.base64Of(new Uint8Array(size).fill(88));
+    const content_b64 = base64OfBytes(new Uint8Array(size).fill(88));
     const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64 }));
     const first = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     await first.load("/store/stale.mp4");
@@ -278,4 +310,27 @@ it("refuses to assemble or cache oversized attachments even if the descriptor wa
   expect(call).toHaveBeenCalledOnce();
   expect(await localCache.readCached(address("/store/huge.jpg"))).toBeUndefined();
   held.dispose();
+});
+
+it("answers the copy the cache kept when another write won", async () => {
+  const path = "/store/test.png";
+  const winner = { size: 6, mime: "image/png", content_b64: b64("winner") };
+  const merge = localCache.mergeCachedRecordsTogether;
+  vi.spyOn(localCache, "mergeCachedRecordsTogether").mockImplementationOnce(async (...args) => {
+    await localCache.writeCached(address(path), winner);
+    return merge(...args);
+  });
+  const preview = await import("../src/core/previewAsset.js");
+  vi.spyOn(preview, "readPreviewAsset").mockResolvedValue({ mime: "image/png", size: 3, bytes: new TextEncoder().encode("old") });
+  const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call: vi.fn() });
+  expect(await loader.load(path)).toEqual({ mime: "image/png", size: 6, pages: [b64("winner")] });
+  expect((await localCache.readCached(address(path))).value).toMatchObject(winner);
+});
+
+it("answers a streamed file the cache could not keep", async () => {
+  globalThis.indexedDB = undefined;
+  const preview = await import("../src/core/previewAsset.js");
+  vi.spyOn(preview, "readPreviewAsset").mockResolvedValue({ mime: "image/png", size: 3, bytes: new TextEncoder().encode("abc") });
+  const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call: vi.fn() });
+  expect(await loader.load("/store/test.png")).toEqual({ mime: "image/png", size: 3, pages: [b64("abc")] });
 });

@@ -2,6 +2,7 @@
 // about their bytes, where the bytes come from, and when a picture that is
 // waiting for the computer is asked for again.
 
+import { assetOpener, taskAttachmentAsset } from "./assetStream.js";
 import { createAttachmentStates } from "./attachmentStates.js";
 import { deviceWatch } from "./deviceReconnect.js";
 import { createTaskAttachmentBodies } from "./taskAttachmentBodies.js";
@@ -29,8 +30,10 @@ export function createTaskAttachmentTiles({ deviceId, taskId, call, root, keepPl
     }
   };
 
+  const openerFor = (path) => assetOpener(deviceId, taskAttachmentAsset(taskId, path));
+
   const wire = () => {
-    if (live) wireAttachmentTiles(root(), load, states, { keepPlace });
+    if (live) wireAttachmentTiles(root(), load, states, { keepPlace, openerFor });
   };
 
   function reachable() {

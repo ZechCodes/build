@@ -28,7 +28,7 @@
 // 2026-09-26). If a limit is ever wanted, its shape is: once a body passes
 // 16 MB, drop the pages furthest from where the reader is.
 
-import { bytesOfBase64 } from "./base64.js";
+import { base64OfBytes, bytesOfBase64 } from "./base64.js";
 import { cachedSubKeys, deleteCached, readCachedMany, subscribeCache, writeCached, writeCachedIfStill } from "./localCache.js";
 
 export { bytesOfBase64 };
@@ -222,17 +222,6 @@ export function textPagesOf(text, { of, total, cut = false, bytes = BODY_PAGE_BY
   return pages;
 }
 
-/** Base64 of a byte array, a slice at a time: one `fromCharCode` over
- *  megabytes overflows the argument limit. */
-export function base64Of(bytes) {
-  const SLICE = 0x8000;
-  let binary = "";
-  for (let at = 0; at < bytes.length; at += SLICE) {
-    binary += String.fromCharCode(...bytes.subarray(at, at + SLICE));
-  }
-  return btoa(binary);
-}
-
 /** Bytes read whole, as pages of at most `bytes` each, base64 in each record. */
 export function bytePagesOf(b64, { of, total, bytes = BODY_PAGE_BYTES }) {
   const whole = bytesOfBase64(b64);
@@ -241,7 +230,7 @@ export function bytePagesOf(b64, { of, total, bytes = BODY_PAGE_BYTES }) {
   let offset = 0;
   do {
     const piece = whole.subarray(offset, Math.min(whole.length, offset + bytes));
-    pages.push({ of, offset, end: offset + piece.length, total: size, body: base64Of(piece) });
+    pages.push({ of, offset, end: offset + piece.length, total: size, body: base64OfBytes(piece) });
     offset += piece.length;
   } while (offset < whole.length);
   return pages;
@@ -260,7 +249,7 @@ export function joinedBase64(pages) {
     whole.set(part, at);
     at += part.length;
   }
-  return base64Of(whole);
+  return base64OfBytes(whole);
 }
 
 /** A page as a bridge answered it: the text of the page and where it sits.

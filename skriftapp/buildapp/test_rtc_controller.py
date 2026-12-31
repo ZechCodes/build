@@ -31,7 +31,7 @@ from buildapp.db_test_support import (
     revoke_every_invite,
     session_backend_config,
     sign_in,
-    sign_in_member,
+    sign_in_member as enroll,
     sign_out,
 )
 from buildapp.desktop_auth import DESKTOP_CLIENT_ID, build_auth_guard
@@ -41,6 +41,7 @@ from buildapp.ice_servers import (
     STUN_ONLY,
     IceServersUnavailable,
 )
+from buildapp.models import Device
 from buildapp.rtc_controller import ICE_SERVERS_ROUTE_PATH, RtcController
 
 KEY_ID = "key-abc"
@@ -53,6 +54,21 @@ MINTED_SERVERS = [
         "credential": "minted-credential",
     }
 ]
+
+
+def sign_in_member(client):
+    user = enroll(client)
+    async def pair():
+        async with client.app.state.make_session() as db:
+            db.add(Device(name="legacy", owner_user_id=user, approved=True,
+                          identity_public_key_b64="public", transport_public_key_b64="public"))
+            await db.commit()
+
+    with client.portal() as portal:
+        portal.call(pair)
+    # Real signed sessions pre-dating HTTP bindings carry the login CSRF token.
+    client.set_session_data({**client.get_session_data(), "_csrf_token": "legacy-login"})
+    return user
 
 
 @pytest.fixture(autouse=True)

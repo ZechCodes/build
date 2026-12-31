@@ -21,6 +21,19 @@ const LOG_FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
 pub(super) enum Refused {
     Storage,
     Directory(PathBuf, &'static str),
+    System {
+        directory: Option<PathBuf>,
+        error: io::Error,
+    },
+}
+
+impl Refused {
+    fn directory_io(path: &Path, error: impl Into<io::Error>) -> Self {
+        Self::System {
+            directory: Some(path.to_owned()),
+            error: error.into(),
+        }
+    }
 }
 
 impl std::fmt::Display for Refused {
@@ -30,19 +43,33 @@ impl std::fmt::Display for Refused {
             Self::Directory(path, guidance) => {
                 write!(output, "check directory {path:?}. {guidance}")
             }
+            Self::System {
+                directory: Some(path),
+                error,
+            } => write!(
+                output,
+                "could not access voice log directory {path:?}: {error}"
+            ),
+            Self::System {
+                directory: None,
+                error,
+            } => write!(output, "voice log storage error: {error}"),
         }
     }
 }
 
 impl From<Errno> for Refused {
-    fn from(_: Errno) -> Self {
-        Self::Storage
+    fn from(error: Errno) -> Self {
+        Self::from(io::Error::from(error))
     }
 }
 
 impl From<io::Error> for Refused {
-    fn from(_: io::Error) -> Self {
-        Self::Storage
+    fn from(error: io::Error) -> Self {
+        Self::System {
+            directory: None,
+            error,
+        }
     }
 }
 
@@ -74,22 +101,23 @@ pub(super) fn append(
 
 fn open_log_directory(state_root: &Path, owner: u32) -> Result<File, Refused> {
     let base = open_state_root(state_root, owner)?;
-    let refused = || {
-        Refused::Directory(
-            state_root.join(DIRECTORY),
-            "Use a real directory owned by the bridge user with mode 0700.",
-        )
-    };
+    let path = || state_root.join(DIRECTORY);
     match fs::mkdirat(&base, DIRECTORY, LOG_DIRECTORY_MODE) {
         Ok(()) | Err(Errno::EXIST) => {}
-        Err(_) => return Err(refused()),
+        Err(error) => return Err(Refused::directory_io(&path(), error)),
     }
     let directory = File::from(
-        fs::openat(&base, DIRECTORY, READ_DIRECTORY, Mode::empty()).map_err(|_| refused())?,
+        fs::openat(&base, DIRECTORY, READ_DIRECTORY, Mode::empty())
+            .map_err(|error| Refused::directory_io(&path(), error))?,
     );
-    let metadata = directory.metadata().map_err(|_| refused())?;
+    let metadata = directory
+        .metadata()
+        .map_err(|error| Refused::directory_io(&path(), error))?;
     if metadata.uid() != owner || metadata.mode() & 0o7777 != 0o700 {
-        return Err(refused());
+        return Err(Refused::Directory(
+            path(),
+            "Use a real directory owned by the bridge user with mode 0700.",
+        ));
     }
     Ok(directory)
 }
@@ -107,7 +135,10 @@ fn open_state_root(path: &Path, owner: u32) -> Result<File, Refused> {
         return Err(state_refused());
     }
     let mut checked = PathBuf::from("/");
-    let mut directory = File::from(fs::open("/", READ_DIRECTORY, Mode::empty())?);
+    let mut directory = File::from(
+        fs::open(&checked, READ_DIRECTORY, Mode::empty())
+            .map_err(|error| Refused::directory_io(&checked, error))?,
+    );
     for part in parts {
         let Component::Normal(name) = part else {
             return Err(state_refused());
@@ -125,14 +156,19 @@ fn open_state_root(path: &Path, owner: u32) -> Result<File, Refused> {
             }
         };
         directory = File::from(
-            fs::openat(&directory, name, READ_DIRECTORY, Mode::empty()).map_err(|_| refused())?,
+            fs::openat(&directory, name, READ_DIRECTORY, Mode::empty())
+                .map_err(|error| Refused::directory_io(&checked, error))?,
         );
-        let metadata = directory.metadata().map_err(|_| refused())?;
+        let metadata = directory
+            .metadata()
+            .map_err(|error| Refused::directory_io(&checked, error))?;
         if !trusted_ancestor(&metadata, owner) {
             return Err(refused());
         }
     }
-    let metadata = directory.metadata().map_err(|_| state_refused())?;
+    let metadata = directory
+        .metadata()
+        .map_err(|error| Refused::directory_io(path, error))?;
     if metadata.uid() != owner || metadata.mode() & 0o022 != 0 || path == Path::new("/") {
         return Err(state_refused());
     }
@@ -155,8 +191,9 @@ fn inspect_family(directory: &File, owner: u32, limit: u64) -> Result<[Option<St
 fn inspect(directory: &File, name: &str, owner: u32, limit: u64) -> Result<Option<Stat>, Refused> {
     match fs::statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(stat) if private_file(&stat, owner, limit) => Ok(Some(stat)),
+        Ok(_) => Err(Refused::Storage),
         Err(Errno::NOENT) => Ok(None),
-        _ => Err(Refused::Storage),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -249,9 +286,9 @@ fn append_line(
     if !live() {
         return Ok(());
     }
-    if file.write_all(bytes).is_err() {
+    if let Err(error) = file.write_all(bytes) {
         let _ = file.set_len(previous_size);
-        return Err(Refused::Storage);
+        return Err(error.into());
     }
     // A revocation racing the syscall also drops the in-flight record. The
     // descriptor lock remains held until the rollback finishes.
@@ -266,6 +303,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn disk_full_reports_the_system_error_and_directory() {
+        let directory = Path::new("/bridge/state/voice-logs");
+        let system_error = io::Error::from(Errno::NOSPC);
+        assert_eq!(
+            Refused::directory_io(directory, Errno::NOSPC).to_string(),
+            format!("could not access voice log directory {directory:?}: {system_error}")
+        );
+    }
+
+    #[test]
     fn write_failure_leaves_prior_records_readable() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("read-only-records");
@@ -273,7 +320,10 @@ mod tests {
         std::fs::write(&path, prior).unwrap();
         let read_only = File::open(&path).unwrap();
         let discarded = b"{\"event\":\"synthetic_tool\"}\n";
-        assert!(append_line(read_only, prior.len() as u64, discarded, || true).is_err());
+        let refusal = append_line(read_only, prior.len() as u64, discarded, || true)
+            .unwrap_err()
+            .to_string();
+        assert!(refusal.contains(&io::Error::from(Errno::BADF).to_string()));
         assert_eq!(std::fs::read(&path).unwrap(), prior);
     }
 

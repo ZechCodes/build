@@ -84,11 +84,19 @@ fn refuses_links_in_each_directory_and_file_position() {
     symlink(outside.path(), &parent_link).unwrap();
     let nested = outside.path().join("state");
     disk::DirBuilder::new().mode(0o700).create(&nested).unwrap();
-    let refusal = append(&parent_link.join("state"), SAMPLE, FILE_LIMIT)
-        .unwrap_err()
-        .to_string();
-    assert!(refusal.contains(&*parent_link.to_string_lossy()));
-    assert!(refusal.contains("without symlinks"));
+    let refusal = append(&parent_link.join("state"), SAMPLE, FILE_LIMIT).unwrap_err();
+    let Refused::System {
+        directory: Some(directory),
+        error,
+    } = &refusal
+    else {
+        panic!("expected a system error for the symlink: {refusal:?}");
+    };
+    assert_eq!(directory, &parent_link);
+    assert!(matches!(
+        error.raw_os_error(),
+        Some(libc::ENOTDIR | libc::ELOOP)
+    ));
     assert_eq!(disk::read_dir(&nested).unwrap().count(), 0);
 
     append(state.path(), SAMPLE, FILE_LIMIT).unwrap();
@@ -127,7 +135,12 @@ fn disk_errors_refuse_unsafe_storage_and_never_append_to_a_torn_line() {
     disk::set_permissions(state.path(), Permissions::from_mode(0o700)).unwrap();
 
     disk::write(&logs, b"synthetic unexpected entry\n").unwrap();
-    assert!(append(state.path(), SAMPLE, FILE_LIMIT).is_err());
+    let refusal = append(state.path(), SAMPLE, FILE_LIMIT)
+        .unwrap_err()
+        .to_string();
+    let system_error = std::io::Error::from_raw_os_error(libc::ENOTDIR);
+    assert!(refusal.contains(&format!("{logs:?}")));
+    assert!(refusal.contains(&system_error.to_string()));
     assert_eq!(disk::read(&logs).unwrap(), b"synthetic unexpected entry\n");
     disk::remove_file(&logs).unwrap();
     append(state.path(), SAMPLE, FILE_LIMIT).unwrap();

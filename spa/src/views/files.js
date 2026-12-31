@@ -38,7 +38,7 @@ import { createDirectoryWatcher } from "../core/directoryWatcher.js";
 import { contextFor } from "../core/deviceContexts.js";
 import { deviceSession } from "../core/deviceReconnect.js";
 import { lazyViewReadsEnabled } from "../core/scopedSyncRuntime.js";
-import { deleteCachedIfUnwritten, readCached, recordWriteOf } from "../core/localCache.js";
+import { deleteCachedIfUnwritten, readCached, recordWriteOf, subscribeCache } from "../core/localCache.js";
 import { FILE_RECORD_KIND, cacheFileBody, filePageReader, filePagesReadable } from "../core/cacheLifetime.js";
 import {
   mountPagedFile,
@@ -424,12 +424,13 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
    *  record — and then read the stored record back: the view paints what the
    *  cache holds, never the answer. A mount handed no cache has nowhere to
    *  store, so it shows the answer as it came. */
-  const storePulledFile = async (path, file, previousWrite, current) => {
+  const storePulledFile = async (path, file, previousWrite, current, overtaken) => {
     const address = fileAddress(path);
     if (!address) return { file };
     const before = await readHeldFile(address);
     if (!current()) return {};
     if (before.written !== previousWrite) return { file: fileFromRecord(before) };
+    if (overtaken()) return { overtaken: true };
     const sameWrite = recordStill(address, previousWrite);
     await cacheFileBody({
       deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file,
@@ -482,16 +483,33 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     return raw ? callRpc("fs.read", params, requestPriorityFields("background")) : callRpc("fs.read", params);
   };
 
-  const pullFile = async (path, request, previousWrite, active = () => true) => {
+  /** Whether a media file not held at `written` has been written since. Its
+   *  write may be evicted again before the read under way answers, and "not
+   *  held" would then look like nothing happened. */
+  const watchForWrite = (path, written) => {
+    const address = written === null && isMediaPath(pathOf(path)) ? fileAddress(path) : null;
+    let seen = false;
+    const stop = address ? subscribeCache(address, () => { seen = true; }) : () => {};
+    return { seen: () => seen, stop };
+  };
+
+  /** Read `path` and store the answer. One overtaken by a write no longer
+   *  held is dropped, and the file read `again`, once. */
+  const pullFile = async (path, request, previousWrite, active = () => true, again = true) => {
     const current = () => stillSelected(request, path) && active();
     if (!current()) return {};
+    const written = watchForWrite(path, previousWrite);
     try {
       const file = await readFileAnswer(path, selecting.signal);
       if (!current()) return {};
-      return await storePulledFile(path, file, previousWrite, current);
+      const result = await storePulledFile(path, file, previousWrite, current, written.seen);
+      if (!result.overtaken) return result;
     } catch (error) {
       return current() ? { error } : {};
+    } finally {
+      written.stop();
     }
+    return again ? pullFile(path, request, previousWrite, active, false) : {};
   };
 
   const setText = (element, value) => {

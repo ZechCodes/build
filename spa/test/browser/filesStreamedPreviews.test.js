@@ -281,3 +281,52 @@ it("never goes back to the copy a streamed video replaced", async () => {
     expect(await page.locator(".fpsize").innerText()).toBe(`${LARGE.length} bytes`);
   });
 });
+
+/** Open clip.webm and hold its first answer, of v1, while `during` runs and
+ *  the file on disk becomes v2. */
+const answeringLate = (during) => async (page) => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  server.files.set("clip.webm", { bytes: recording, etag: '"v1"', mime: "video/webm", held });
+  try {
+    await page.locator('.frow[data-path="clip.webm"]').dblclick();
+    await expect.poll(() => asked("clip.webm").length).toBe(1);
+    server.files.set("clip.webm", { bytes: LARGE, etag: '"v2"', mime: "video/webm" });
+    await during(page);
+  } finally { release(); }
+};
+const v2 = { path: "clip.webm", streamed: true, mime: "video/webm", size: LARGE.length, of: '"v2"', truncated: false, editable: false };
+const keep = (page, files) => page.evaluate(async ({ deviceId, entityId, files }) => {
+  for (const file of files) await window.__layoutModules.lifetime.cacheFileBody({ deviceId, entityId, path: file.path, file });
+}, { deviceId, entityId, files });
+const evict = (page, kinds) => page.evaluate(async ({ deviceId, entityId, kinds }) => {
+  await window.__layoutModules.cache.deleteCached(kinds.map((kind) => ({ deviceId, entityId, kind, sub: "clip.webm" })));
+}, { deviceId, entityId, kinds });
+const sizeShown = (page) => page.locator(".fpsize").innerText();
+
+for (const kinds of [["file"], ["file", "file-stream"]]) {
+  it(`reads a video again when a newer copy came and went (${kinds}) during its read`, async () => {
+    await withFiles({}, async (page) => {
+      await answeringLate(async () => {
+        await keep(page, [v2]);
+        await canShowFrame(page);
+        await evict(page, kinds);
+        await expect.poll(() => recordOf(page, "clip.webm")).toBeUndefined();
+      })(page);
+      await expect.poll(async () => (await recordOf(page, "clip.webm"))?.value.streamed).toBe(true);
+      expect((await streamOf(page, "clip.webm")).value.file.of).toBe('"v2"');
+      expect(await sizeShown(page)).toBe(`${LARGE.length} bytes`);
+      expect(asked("clip.webm").filter(({ range }) => !range)).toHaveLength(2);
+    });
+  });
+}
+
+it("reads a video once when only a leftover of it is evicted during the read", async () => {
+  await withFiles({}, async (page) => {
+    await keep(page, [v2]);
+    await evict(page, ["file"]);
+    await answeringLate(() => evict(page, ["file-stream"]))(page);
+    await expect.poll(async () => (await recordOf(page, "clip.webm"))?.value.file?.of).toBe('"v1"');
+    expect(asked("clip.webm")).toHaveLength(1);
+  });
+});

@@ -46,6 +46,7 @@ pub mod agent;
 pub mod agent_message;
 pub mod agent_modes;
 pub mod alert;
+pub mod allocator;
 pub mod api;
 pub mod app;
 pub mod attention;

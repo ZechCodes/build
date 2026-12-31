@@ -2,7 +2,7 @@
 
 use std::sync::{mpsc, Mutex};
 
-pub(crate) fn print_malloc_info() {
+pub(super) fn print_malloc_info() {
     const WORKERS: usize = 96;
 
     let park = Mutex::new(());

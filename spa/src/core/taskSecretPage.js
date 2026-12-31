@@ -25,7 +25,9 @@ export function mountTaskSecrets(host, { deviceId, projectId, callRpc, onChange 
   const cache = context.secretMetadataCache;
   const scope = { projectId, accountId, taskAttachments: true };
   const address = secretMetadataAddress(deviceId, scope);
-  let disposed = false, model = empty, auditId = null, auditGeneration = 0;
+  // The task record already holds frozen names before inventory and actions load.
+  let model = pageModel(projectId, null, false);
+  let disposed = false, auditId = null, auditGeneration = 0;
   let error = null, serial = 0;
   const sameAccount = () => epoch === App.accountEpoch && accountId === authenticatedAccountId();
   const active = () => !disposed && sameAccount() && contextFor(deviceId) === context && context.active();

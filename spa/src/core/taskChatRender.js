@@ -151,7 +151,7 @@ function speakerHtml(actor, context) {
 }
 const commentHeadHtml = (item, context) => `<div class="task-entry-head">
     ${speakerHtml(item.actor, context)}
-    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : commentStampHtml(item.row, chatTimeHtml(item.row.at, context.now), context.domId)}${commentCopyButtonHtml(item.row)}${commentReplyButtonHtml(item.row, context)}
+    ${item.row.pending ? '<span class="task-chat-time">Sending…</span>' : commentStampHtml(item.row, chatTimeHtml(item.row.at, context.now), context.domId)}${commentCopyButtonHtml(item.row, context)}${commentReplyButtonHtml(item.row, context)}
   </div>`;
 
 /** The day as well as the time once it was filed before today: no day line
@@ -164,7 +164,7 @@ function filedTimeHtml(at, now) {
 
 /** Who filed the task, and when, with a comment's copy button. */
 export const taskChatMessageHeadHtml = (task, context) => speakerHtml(task.created_by, context)
-  + filedTimeHtml(task.created_at, context.now) + commentCopyButtonHtml({ actor: task.created_by, body: task.body });
+  + filedTimeHtml(task.created_at, context.now) + commentCopyButtonHtml({ actor: task.created_by, body: task.body, secrets: task.secrets }, context);
 
 function actionHeadHtml(item, context) {
   if (!item.head) return "";

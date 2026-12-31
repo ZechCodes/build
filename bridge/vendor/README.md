@@ -1,6 +1,6 @@
-# Vendored crates: webrtc, rtc, rtc-ice and rtc-turn 0.20.4, patched (#166, #179, #298, #372, #374, #375, #376, #674, #794, #803)
+# Vendored crates: webrtc, rtc, rtc-ice and rtc-turn 0.20.4 (#166, #179, #298, #372, #374, #375, #376, #674, #794, #803) and libgit2-sys 0.18.8 (#901), patched
 
-The bridge builds `webrtc`, `rtc`, `rtc-ice` and `rtc-turn` from here instead of crates.io, through
+The bridge builds `webrtc`, `rtc`, `rtc-ice`, `rtc-turn` and `libgit2-sys` from here instead of crates.io, through
 the `[patch.crates-io]` entries at the end of `bridge/Cargo.toml`:
 
 | crate | upstream | crates.io checksum | patch |
@@ -9,6 +9,7 @@ the `[patch.crates-io]` entries at the end of `bridge/Cargo.toml`:
 | `rtc/` | [rtc 0.20.4](https://crates.io/crates/rtc/0.20.4) (github.com/webrtc-rs/rtc) | `c9005c36795ad076abd36db3ea9ae0275a60395944647d58c1f2bc3e118dddba` | `rtc-dtls-client-hello.patch`, `rtc-negotiated-first-message.patch`, `rtc-late-direct-stats.patch`, `rtc-host-candidate-sweep.patch` |
 | `rtc-turn/` | [rtc-turn 0.20.4](https://crates.io/crates/rtc-turn/0.20.4) | `ebf0b5fbb94085c86be7277c38ae8f1c21ec75ab47ba975be0984409732020dd` | `rtc-turn-diagnostics.patch` (#794), then `rtc-turn-refused-bind.patch` (#803) |
 | `rtc-ice/` | [rtc-ice 0.20.4](https://crates.io/crates/rtc-ice/0.20.4) (github.com/webrtc-rs/rtc) | `2c06eeabd250a7693e1e8b28222b78c4a81a7c6ca7fe3cb99bbdff2f6c0ff0ab` | `rtc-ice-late-direct-checks.patch`, then `rtc-ice-host-candidate-sweep.patch` |
+| `libgit2-sys/` | [libgit2-sys 0.18.8+1.9.7](https://crates.io/crates/libgit2-sys/0.18.8+1.9.7) (github.com/rust-lang/git2-rs), holding libgit2 1.9.7 | `7f7c568b25d7489bc3fb2988ed69ab111d2944d2f5fec3d5c987fe545ea97b50` | `libgit2-sys-no-mmap.patch` |
 
 `webrtc` is the async driver. `rtc` is the sans-I/O peer connection it drives
 (ICE, DTLS, SCTP), which the bridge also uses directly. `rtc-ice` is its ICE
@@ -26,6 +27,9 @@ its patches. Nothing else is changed, apart from these omissions:
   binaries and two integration tests read.
 - `rtc/tests/testdata/rsa_2048_{answerer,offerer}_key.pem`: RSA keys for one
   integration test. The repo ignores `*.pem` and keeps private keys out.
+
+- `libgit2-sys/libgit2/`: what `build.rs` does not compile for the platforms
+  the bridge ships on, listed under [libgit2 without mmap](#libgit2-without-mmap-901).
 
 Upstreaming is deferred (Zech on #166): no fork and no upstream PR for now.
 
@@ -736,3 +740,42 @@ public STUN servers using:
 ```sh
 nice -n 10 cargo test --locked --manifest-path vendor/Cargo.toml -p rtc-turn --lib diagnostics
 ```
+
+## libgit2 without mmap (#901)
+
+An agent truncated a file while the bridge was rendering its diff. libgit2 had
+the file mapped, the next read hit a page past its end, and SIGBUS ended the
+bridge and every agent under it. `libgit2-sys-no-mmap.patch` makes two changes:
+
+- `build.rs` always compiles this libgit2 and defines `NO_MMAP`, upstream's own
+  switch for reading into memory with `pread`. It no longer looks for a system
+  libgit2, not even with `LIBGIT2_NO_VENDOR` set: that library maps files, and
+  whether a build found one decided whether the bridge could crash.
+- `mwindow.c` sets a pack window to 32 KiB and the soft limit on all windows to
+  16 MiB when `NO_MMAP` is defined. Upstream's 1 GiB window costs only address
+  space when mapped, but under `NO_MMAP` it would copy a whole pack into
+  memory. Windows of 128 KiB to 1 MiB were no faster on the Build
+  repository and held more memory.
+
+Every read libgit2 makes goes through that one function, so this covers working
+files, packs, their indexes, `packed-refs`, the commit graph and loose objects.
+Pack indexes are now read whole when a repository first needs them.
+
+Not carried from the crate: `.cargo_vcs_info.json`, and under `libgit2/`
+the CMake build, CI, editor and packaging files, `src/cli`, and
+`deps/{chromium-zlib,ntlmclient,winhttp,zlib}`. zlib comes from `libz-sys`, and
+winhttp is for Windows.
+
+To check the tree against the registry (the only differences should be files
+missing from the vendored side):
+
+```sh
+V=$(mktemp -d)
+cp -r ~/.cargo/registry/src/index.crates.io-*/libgit2-sys-0.18.8+1.9.7 $V/libgit2-sys
+(cd $V && patch -p1 < "$OLDPWD/bridge/vendor/libgit2-sys-no-mmap.patch")
+diff -r $V/libgit2-sys bridge/vendor/libgit2-sys
+```
+
+The regression tests are the bridge's own, in `bridge/src/diff/read_tests.rs`.
+Moving to a new version means repeating all of this, including the version in
+both `bridge/Cargo.lock` and the HTTP runtime harness's lock.

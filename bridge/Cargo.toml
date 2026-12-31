@@ -112,11 +112,12 @@ cognitive_complexity = "warn"
 testing = []
 # `release-portable`: how the published binaries are built (see
 # .github/workflows/release.yml). git2's default features link the build
-# machine's libgit2, libssl and libssh2 when pkg-config finds them, which on a
-# GitHub runner produces a Linux binary that refuses to start on a machine
-# whose shared libraries have different sonames. Vendoring compiles both from
-# source into the binary, so the only thing a released build asks of the host
-# is glibc. Never on by default: a local `cargo build` keeps the fast path.
+# machine's libssl and libssh2 when pkg-config finds them, which on a GitHub
+# runner produces a Linux binary that refuses to start on a machine whose
+# shared libraries have different sonames. Vendoring compiles them from source
+# into the binary, so the only thing a released build asks of the host is
+# glibc. Never on by default: a local `cargo build` keeps the fast path.
+# libgit2 itself is compiled in by every build, see [patch.crates-io] below.
 release-portable = ["git2/vendored-libgit2", "git2/vendored-openssl"]
 
 [dev-dependencies]
@@ -141,11 +142,18 @@ tower = { version = "=0.5.3", features = ["util"] }
 [profile.test.package.libsqlite3-sys]
 opt-level = 2
 
+# The same for libgit2, which most Git tests spend their time in.
+[profile.test.package.libgit2-sys]
+opt-level = 2
+
 # webrtc 0.20.4 with its driver's drain fixed (#166): output a wake produces
 # leaves before the driver waits, instead of waiting up to ICE's 200 ms timer
 # for the next wake (a relayed reply, the SCTP INIT after the DTLS handshake).
 # rtc 0.20.4 with its DTLS handler's ClientHello sent when the connection
 # starts (#179), instead of at ICE's next 200 ms tick.
+# libgit2-sys 0.18.8 (libgit2 1.9.7) always compiled in, never the machine's
+# own, and reading files into memory instead of mapping them (#901): an agent
+# truncating a file the bridge had mapped killed the bridge with SIGBUS.
 # The patched sources, the diffs against the registry and how to re-derive
 # them are in vendor/README.md. The crates are not members of this package's
 # workspace, so fmt, clippy and the tests here never reach into vendor/; their
@@ -155,3 +163,4 @@ webrtc = { path = "vendor/webrtc" }
 rtc = { path = "vendor/rtc" }
 rtc-ice = { path = "vendor/rtc-ice" }
 rtc-turn = { path = "vendor/rtc-turn" }
+libgit2-sys = { path = "vendor/libgit2-sys" }

@@ -13,6 +13,14 @@
 #include "runtime.h"
 #include "pack.h"
 
+/*
+ * Build patch (vendor/README.md): without mmap a window is a heap copy, read
+ * whole when it opens, so the sizes meant for address space do not fit.
+ */
+#ifdef NO_MMAP
+#define DEFAULT_WINDOW_SIZE (32 * 1024)
+#define DEFAULT_MAPPED_LIMIT (16 * 1024 * 1024)
+#else
 #define DEFAULT_WINDOW_SIZE \
 	(sizeof(void*) >= 8 \
 		? 1 * 1024 * 1024 * 1024 \
@@ -20,6 +28,7 @@
 
 #define DEFAULT_MAPPED_LIMIT \
 	((1024 * 1024) * (sizeof(void*) >= 8 ? UINT64_C(8192) : UINT64_C(256)))
+#endif
 
 /* default is unlimited */
 #define DEFAULT_FILE_LIMIT 0

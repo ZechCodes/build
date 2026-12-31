@@ -4,76 +4,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Tries to use system libgit2 and emits necessary build script instructions.
-fn try_system_libgit2(
-    experimental_sha256: bool,
-) -> Result<pkg_config::Library, Box<dyn std::error::Error>> {
-    let mut cfg = pkg_config::Config::new();
-    let range_version = "1.9.7".."1.10.0";
-
-    let lib = if experimental_sha256 {
-        // Determine whether experimental SHA256 object support is enabled.
-        //
-        // Given the SHA256 support is ABI-incompatible,
-        // we take a conservative approach here:
-        //
-        // 1. Only accept if the library name has the `-experimental` suffix
-        // 2. The experimental library must have an `experimental.h` header file
-        //    containing an enabled `GIT_EXPERIMENTAL_SHA256` constant.
-        //
-        // See how libgit2 handles experimental features:
-        // https://github.com/libgit2/libgit2/blob/3ac4c0adb1064bad16a7f980d87e7261753fd07e/cmake/ExperimentalFeatures.cmake
-        match cfg
-            .range_version(range_version.clone())
-            .probe("libgit2-experimental")
-        {
-            Ok(lib) => {
-                let sha256_constant_in_header = lib.include_paths.iter().any(|path| {
-                    let header = path.join("git2/experimental.h");
-                    let contents = match std::fs::read_to_string(header) {
-                        Ok(s) => s,
-                        Err(_) => return false,
-                    };
-                    if contents.contains("#cmakedefine") {
-                        // still template
-                        return false;
-                    }
-                    contents
-                        .lines()
-                        .any(|l| l.starts_with("#define GIT_EXPERIMENTAL_SHA256 1"))
-                });
-                if sha256_constant_in_header {
-                    println!("cargo:rustc-cfg=libgit2_experimental_sha256");
-                    lib
-                } else {
-                    println!("cargo:warning=no GIT_EXPERIMENTAL_SHA256 constant in headers");
-                    return Err(
-                        "GIT_EXPERIMENTAL_SHA256 wasn't enabled for libgit2-experimental library"
-                            .into(),
-                    );
-                }
-            }
-            Err(e) => {
-                println!("cargo:warning=failed to probe system libgit2-experimental: {e}");
-                return Err(e.into());
-            }
-        }
-    } else {
-        match cfg.range_version(range_version).probe("libgit2") {
-            Ok(lib) => lib,
-            Err(e) => {
-                println!("cargo:warning=failed to probe system libgit2: {e}");
-                return Err(e.into());
-            }
-        }
-    };
-
-    for include in &lib.include_paths {
-        println!("cargo:root={}", include.display());
-    }
-    Ok(lib)
-}
-
 fn main() {
     println!(
         "cargo:rustc-check-cfg=cfg(\
@@ -84,38 +14,12 @@ fn main() {
 
     let https = env::var("CARGO_FEATURE_HTTPS").is_ok();
     let ssh = env::var("CARGO_FEATURE_SSH").is_ok();
-    let vendored = env::var("CARGO_FEATURE_VENDORED").is_ok();
-    let zlib_ng_compat = env::var("CARGO_FEATURE_ZLIB_NG_COMPAT").is_ok();
     let unstable_sha256 = env::var("CARGO_FEATURE_UNSTABLE_SHA256").is_ok();
 
-    // Specify `LIBGIT2_NO_VENDOR` to force to use system libgit2.
-    // Due to the additive nature of Cargo features, if some crate in the
-    // dependency graph activates `vendored` feature, there is no way to revert
-    // it back. This env var serves as a workaround for this purpose.
-    println!("cargo:rerun-if-env-changed=LIBGIT2_NO_VENDOR");
-    let forced_no_vendor = env::var_os("LIBGIT2_NO_VENDOR").map_or(false, |s| s != "0");
-
-    if forced_no_vendor {
-        if try_system_libgit2(unstable_sha256).is_err() {
-            panic!(
-                "\
-The environment variable `LIBGIT2_NO_VENDOR` has been set but no compatible system libgit2 could be found.
-The build is now aborting. To disable, unset the variable or use `LIBGIT2_NO_VENDOR=0`.
-",
-            );
-        }
-
-        // We've reached here, implying we're using system libgit2.
-        return;
-    }
-
-    // To use zlib-ng in zlib-compat mode, we have to build libgit2 ourselves.
-    let try_to_use_system_libgit2 = !vendored && !zlib_ng_compat;
-    if try_to_use_system_libgit2 && try_system_libgit2(unstable_sha256).is_ok() {
-        // using system libgit2 has worked
-        return;
-    }
-
+    // Build patch (vendor/README.md): the bridge never links the system's
+    // libgit2, whatever the features or LIBGIT2_NO_VENDOR say. That library
+    // memory-maps files an agent can truncate, and the read then dies of
+    // SIGBUS. This one is always compiled here, with NO_MMAP.
     println!("cargo:rustc-cfg=libgit2_vendored");
 
     if !Path::new("libgit2/src").exists() {
@@ -138,7 +42,9 @@ The build is now aborting. To disable, unset the variable or use `LIBGIT2_NO_VEN
         .include("libgit2/src/libgit2")
         .include("libgit2/src/util")
         .out_dir(dst.join("build"))
-        .warnings(false);
+        .warnings(false)
+        // Build patch: read files into memory instead of mapping them.
+        .define("NO_MMAP", None);
 
     if unstable_sha256 {
         println!("cargo:rustc-cfg=libgit2_experimental_sha256");

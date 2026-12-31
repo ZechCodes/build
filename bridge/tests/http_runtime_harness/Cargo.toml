@@ -38,3 +38,4 @@ webrtc = { path = "../../vendor/webrtc" }
 rtc = { path = "../../vendor/rtc" }
 rtc-ice = { path = "../../vendor/rtc-ice" }
 rtc-turn = { path = "../../vendor/rtc-turn" }
+libgit2-sys = { path = "../../vendor/libgit2-sys" }

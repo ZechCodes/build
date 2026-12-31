@@ -7,13 +7,15 @@ import { openHttpSession } from "./httpSession.js";
 import { dispatchChangeEvent, endSubscriptionOpening } from "./changeEvents.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 
-// Shares the existing device attempt and lifetime owners. An HTTP stream is
-// independent of terminal RTC; its failure replaces only this exact app bundle.
-export async function openHttpDeviceConnection(deviceId, attempt, { greet, onLost, onAdopt, onDetached, selection }) {
+// Shares the device attempt and lifetime owners. A failed HTTP stream retires
+// the app opening and the terminal and voice streams that belong to it.
+export async function openHttpDeviceConnection(deviceId, attempt, {
+  greet, onLost, onAdopt, onDetached, selection, selectionCurrent = () => true,
+}) {
   const era = deviceContextEra();
   const identity = deviceContextIdentity(deviceId);
   let lifetime = null;
-  const current = () => deviceContextEra() === era && deviceContextIdentity(deviceId) === identity
+  const current = () => deviceContextEra() === era && deviceContextIdentity(deviceId) === identity && selectionCurrent()
     && (lifetime ? lifetime.current() : attempt.isCurrent());
   const endpoint = await httpEndpointFor(deviceId, current, selection).catch(async (error) => {
     if (error.code === "desktop_update_required" && current()) {
@@ -25,7 +27,7 @@ export async function openHttpDeviceConnection(deviceId, attempt, { greet, onLos
   const session = await openHttpSession({ endpoint, routes: httpResourceRoutes(), isCurrent: current, wssOnly: selection.wssOnly,
     onPush: (frame) => { if (current()) dispatchChangeEvent(frame, deviceId); },
     onLost: (error) => {
-      if (!lifetime?.current()) return;
+      if (!lifetime?.current() || !current()) return;
       recordHttpLoss(deviceId, session, error);
       onLost(lifetime, error);
     },

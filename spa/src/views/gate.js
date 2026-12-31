@@ -295,6 +295,7 @@ function holdForDevices() {
     // 3). A version gate has no list to repaint and paints nothing, and a
     // shell that kept the page is already wearing its mark.
     paintWaiting(App.devices);
+    if (!App._watch) watchForOnline();
     return;
   }
   holding = true;
@@ -420,7 +421,7 @@ function watchForOnline() {
       await enterApp();
     } catch {
       if (generation !== gateGeneration) return;
-      if (!renderFatalConnectionState() && devices.some((device) => device.status === "online")) {
+      if (!renderFatalConnectionState() && hasOnlineRecoveryCandidate()) {
         enterShellWhileRecovering();
       }
     }
@@ -629,7 +630,10 @@ const waitingText = (devices) => {
   const pairing = pairingOnScreen(devices);
   if (pairing) return pairingConnectingText(pairing.name);
   const setup = devices.map((device) => deviceTransportFor(device.id)).find((transport) => transport.kind === "blocked");
-  return setup ? transportReasonText(setup.reason) : WAITING_TEXT[waitingSituation(devices)](devices);
+  if (setup) return transportReasonText(setup.reason);
+  const unavailable = knownContexts().find((context) => context.blocked === "no-webrtc");
+  if (unavailable) return deviceAwayText(unavailable, deviceNameOf(devices, unavailable.deviceId));
+  return WAITING_TEXT[waitingSituation(devices)](devices);
 };
 
 const waitingTitle = (devices) => {
@@ -680,16 +684,6 @@ function renderConnectionRefusal(message) {
       <h1 style="margin:0 0 6px">Couldn’t connect securely</h1>
       <p class="settings-intro">Build stopped connecting to protect this device.</p>
       <div class="adderr" id="oerr">${esc(message)}</div>
-    </div>`;
-}
-
-function renderDirectConnectionUnavailable(context) {
-  setGate(true);
-  const name = deviceNameOf(App.devices, context.deviceId);
-  $("#root").innerHTML = `
-    <div style="max-width:680px;margin:44px auto 0;padding:0 16px">
-      <h1 style="margin:0 0 6px">Direct connection unavailable</h1>
-      <p class="settings-intro">${esc(deviceAwayText(context, name))}</p>
     </div>`;
 }
 
@@ -799,7 +793,8 @@ async function readDevicesForBoot(generation) {
     return await refreshDevices();
   } catch {
     if (generation !== gateGeneration) return null;
-    if (App.gated && App.devices.some((device) => device.status === "online")) enterShellWhileRecovering();
+    if (App.gated && hasOnlineRecoveryCandidate()) enterShellWhileRecovering();
+    else if (App.gated && App.devices.some((device) => deviceTransportFor(device.id).kind === "blocked")) holdForDevices();
     else renderPresenceUnavailable();
     return null;
   }
@@ -810,9 +805,8 @@ async function finishFailedBoot(generation) {
   const refreshedDevices = await readDevicesForBoot(generation);
   if (!refreshedDevices || generation !== gateGeneration) return;
   if (!refreshedDevices.length) return renderOnboarding();
-  if (!allDevicesOffline()) return enterShellWhileRecovering();
-  renderWaiting();
-  watchForOnline();
+  if (hasOnlineRecoveryCandidate()) return enterShellWhileRecovering();
+  holdForDevices();
 }
 
 function renderFatalConnectionState() {
@@ -830,7 +824,7 @@ function renderFatalConnectionState() {
   const unsupportedTransport = knownContexts().find((context) => context.blocked === "no-webrtc");
   if (!unsupportedTransport) return false;
   if (hasOnlineRecoveryCandidate()) return false;
-  renderDirectConnectionUnavailable(unsupportedTransport);
+  holdForDevices();
   return true;
 }
 
@@ -843,7 +837,10 @@ function hasOnlineRecoveryCandidate() {
         existingDeviceLifecycle(context.deviceId)?.snapshot().securityStop)
       .map((context) => context.deviceId),
   );
-  return App.devices.some((device) => (device.status === "online" || usesHttp(device.id)) && !barred.has(device.id));
+  return App.devices.some((device) => {
+    const selection = deviceTransportFor(device.id);
+    return !barred.has(device.id) && selection.kind !== "blocked" && (device.status === "online" || selection.kind === "http");
+  });
 }
 
 export async function boot({ retry = false } = {}) {

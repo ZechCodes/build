@@ -11,7 +11,9 @@ afterAll(async () => { await session?.close(); });
 
 it.each([390, 1280])("keeps device status above the waiting screen's transport sheet at %i px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
-    const devices = [{ id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "offline" }];
+    const devices = [{ id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "online",
+      transport: { source: "hosted", rtc_allowed: false, origin: "https://workstation.example", assignment_revision: 1 },
+    }];
     await page.route("**/api/devices", route => route.fulfill({ json: { devices } }));
     await mountLayout(page, body, { basePath });
     await loadBrowserModules(page, { gate: "src/views/gate.js", ring: "src/connectionStatus.js" }, basePath);
@@ -22,7 +24,7 @@ it.each([390, 1280])("keeps device status above the waiting screen's transport s
     });
     const transport = page.getByRole("button", { name: "Transport", exact: true });
     await transport.click();
-    const dialog = page.getByRole("dialog", { name: "Connection transport" });
+    const dialog = page.getByRole("dialog", { name: "Connection options" });
     await dialog.waitFor();
     const status = page.locator("#connection-status-button");
     expect(await status.evaluate(button => {

@@ -273,6 +273,7 @@ beforeEach(() => {
 
 describe("the connect sequence", () => {
   it("has only the lifecycle owner dispose resources when adoption reentrantly retires", async () => {
+    App.devices = [{ id: "dev-a", name: "Laptop", status: "online" }];
     const link = fakeLink();
     linkOpensWith(link);
     let stop = () => {};
@@ -282,7 +283,11 @@ describe("the connect sequence", () => {
       retireDevice("dev-a");
     });
 
-    await expect(connectDevice("dev-a")).rejects.toThrow(/cancelled|replaced|retired/);
+    try {
+      await expect(connectDevice("dev-a")).rejects.toThrow(/cancelled|replaced|retired/);
+    } finally {
+      stop();
+    }
 
     expect(link.close).toHaveBeenCalledTimes(1);
     expect(contextFor("dev-a")).toBe(null);

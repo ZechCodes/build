@@ -125,8 +125,11 @@ pub(super) struct Part {
 }
 
 pub(super) enum State {
-    InFlight,
+    Opening,
     Ready(Box<Reader>),
+    /// A credit also covers the chunk after disk work returns, until the
+    /// writer hands its encrypted frame to the channel.
+    Reading,
 }
 
 pub(super) struct Transfer {
@@ -138,7 +141,7 @@ pub(super) struct Transfer {
 impl Transfer {
     pub(super) fn new(credit: u8) -> Option<Self> {
         (credit <= CREDIT_MAX).then(|| Self {
-            state: State::InFlight,
+            state: State::Opening,
             activity: Instant::now(),
             credit,
         })
@@ -146,7 +149,8 @@ impl Transfer {
 
     pub(super) fn add_credit(&mut self, count: u8) -> Option<()> {
         let credit = self.credit.checked_add(count)?;
-        if count == 0 || credit > CREDIT_MAX {
+        let reserved = u8::from(matches!(self.state, State::Reading));
+        if count == 0 || credit.checked_add(reserved)? > CREDIT_MAX {
             return None;
         }
         self.credit = credit;
@@ -162,7 +166,7 @@ impl Transfer {
         if !self.can_read() {
             return None;
         }
-        let State::Ready(reader) = std::mem::replace(&mut self.state, State::InFlight) else {
+        let State::Ready(reader) = std::mem::replace(&mut self.state, State::Reading) else {
             unreachable!("checked read state")
         };
         self.credit -= 1;
@@ -172,5 +176,22 @@ impl Transfer {
     pub(super) fn ready(&mut self, reader: Box<Reader>) {
         self.activity = Instant::now();
         self.state = State::Ready(reader);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn granting_credit_counts_the_reserved_frame() {
+        let mut transfer = Transfer::new(CREDIT_MAX - 2).unwrap();
+        transfer.state = State::Reading;
+        assert!(transfer.add_credit(2).is_none());
+        assert!(transfer.add_credit(1).is_some());
+        assert!(transfer.add_credit(1).is_none());
+        transfer.state = State::Opening;
+        assert!(transfer.add_credit(1).is_some());
+        assert!(transfer.add_credit(1).is_none());
     }
 }

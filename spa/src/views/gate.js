@@ -557,7 +557,7 @@ function waitingRowHtml(device) {
       <span class="ppath mono" style="font-size:11px">${esc(device.fingerprint.slice(0, 16))}…</span>
       <span class="dim" style="font-size:11.5px"><span class="dot" style="background:${device.status === "online" && !blocked ? "var(--green)" : "var(--dim)"}"></span> ${esc(word)}</span>
       ${blocked ? `<button class="btn mini" type="button" data-retry-device="${esc(device.id)}">Retry</button>` : ""}
-      <button class="btn mini" type="button" data-transport-device="${esc(device.id)}">Transport</button></div>`;
+      <button class="btn mini" type="button" data-transport-device="${esc(device.id)}">Connection</button></div>`;
 }
 
 /** A reader asking one machine again from the screen that is waiting on it. The

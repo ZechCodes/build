@@ -16,7 +16,9 @@ const PAGE = file("/store/page.xhtml", "page.xhtml", "application/xhtml+xml", Bu
 const ARCHIVE = file("/store/archive.bin", "archive.bin", "application/octet-stream", pattern(12 * MIB));
 const PICTURE = file("/store/picture.png", "picture.png", "image/png",
   await readFile(new URL("../../../design/tasks-dashboard/tasks111-desktop-dark.png", import.meta.url)));
-const FILES = [NOTES, PAGE, ARCHIVE, PICTURE];
+const QUEUED = ["one", "two", "three"].map((name) => (
+  file(`/store/${name}.bin`, `${name}.bin`, "application/octet-stream", pattern(6 * MIB))));
+const FILES = [NOTES, PAGE, ARCHIVE, PICTURE, ...QUEUED];
 const LOCATORS = {
   thread: { kind: "thread_attachment", entity_id: "run", agent_id: "agent", conversation_id: "conversation", thread_id: "thread" },
   task: { kind: "task_attachment", task_id: "task" },
@@ -34,7 +36,7 @@ beforeEach(() => {
 });
 
 /** One surface's tiles, wired as the app wires them. `__reopen` draws them
- *  again with nothing held in memory. */
+ *  again with nothing held in memory, and `sizes` recorded for its files. */
 async function mountSurface(page, basePath, surface) {
   await mountLayout(page, '<main id="surface"></main>', { basePath, styles: "body{display:block}" });
   await loadBrowserModules(page, {
@@ -52,22 +54,30 @@ async function mountSurface(page, basePath, surface) {
     const call = async (method, params) => { window.__paged.push(params.path); throw new Error("No pages in this fixture"); };
     const identity = { entityId: "run", agentId: "agent", conversationId: "conversation", threadId: "thread", deviceId };
     const open = {
-      thread() {
+      thread(attachments) {
         const state = thread.createThreadState({ ownerId: "run" });
         root.innerHTML = thread.threadHtml({ items: [{ type: "message", data: {
           id: "m", sequence: 1, role: "agent", body: "Files", created_at: "2026-01-01T00:00:00Z", attachments,
         } }] }, { threadState: state });
-        thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(call, "run", path, true, identity, how), state,
-          { openerFor: (path) => streams.assetOpener(deviceId, streams.threadAttachmentAsset(identity, path)) });
+        // Stand-ins until #2172 answers both signals itself.
+        const owner = new AbortController();
+        window.__release = () => { state.dispose(); owner.abort(); };
+        const openerFor = (path) => {
+          const open = streams.assetOpener(deviceId, streams.threadAttachmentAsset(identity, path));
+          return open && (async (how) => ({ ...await open(how), signal: window.dispatched.at(-1) }));
+        };
+        thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(call, "run", path, true, identity, how),
+          { ...state, attachmentSignal: owner.signal },
+          { openerFor });
       },
-      task() {
+      task(attachments) {
         window.__tiles?.dispose();
         window.__tiles = taskTiles.createTaskAttachmentTiles({ deviceId, taskId: "task", call, root: () => root });
         root.innerHTML = tiles.attachmentListHtml(attachments, { stateOf: window.__tiles.stateOf });
         window.__tiles.wire();
       },
     };
-    window.__reopen = open[surface];
+    window.__reopen = (sizes = {}) => open[surface](attachments.map((one) => ({ ...one, size: sizes[one.path] ?? one.size })));
     window.__reopen();
   }, { surface, attachments: FILES.map(({ bytes, ...one }) => ({ ...one, size: bytes.length })) });
 }
@@ -132,5 +142,120 @@ it.each(SURFACES)("saves nothing of a %s file whose access was lost", async (sur
     await page.waitForFunction((path) => !document.querySelector(`button[data-attachment-path="${path}"]`).hasAttribute("aria-busy"), NOTES.path);
     expect(downloads).toEqual([]);
     expect(asked(NOTES)).toHaveLength(1);
+  });
+});
+
+const reopen = (page, { path }, size) => page.evaluate((sizes) => window.__reopen(sizes), { [path]: size });
+const longer = ({ bytes }) => Buffer.concat([bytes, Buffer.from("more")]);
+const settledChip = (page, { path }) => page.waitForFunction(
+  (wanted) => !document.querySelector(`button[data-attachment-path="${wanted}"]`).hasAttribute("aria-busy"), path);
+const openPreview = async (page) => {
+  await page.waitForFunction(() => document.querySelector("img.thread-attachment-image")?.naturalWidth > 0);
+  await chip(page, PICTURE).click();
+  await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage img")?.naturalWidth > 0);
+};
+const previewDownload = (page) => page.locator(".thread-lightbox-download");
+
+it.each(SURFACES)("saves nothing of a %s file the bridge answers short, and asks once", async (surface) => {
+  await withSurface(surface, async (page) => {
+    const downloads = [];
+    page.on("download", (download) => downloads.push(download));
+    await reopen(page, NOTES, NOTES.bytes.length + 4);
+    await chip(page, NOTES).click();
+    await settledChip(page, NOTES);
+    await page.getByText("The attachment changed. Try downloading it again.").waitFor({ state: "attached" });
+    expect(asked(NOTES)).toHaveLength(1);
+
+    await reopen(page, PICTURE, PICTURE.bytes.length + 4);
+    await openPreview(page);
+    const before = asked(PICTURE).length;
+    await previewDownload(page).click();
+    await page.waitForFunction(() => !document.querySelector(".thread-lightbox-download").hasAttribute("aria-busy"));
+    expect(asked(PICTURE)).toHaveLength(before + 1);
+    expect(downloads).toEqual([]);
+  });
+});
+
+it("saves the bridge's bytes in place of a stored task file of another length", async () => {
+  await withSurface("task", async (page) => {
+    await saves(page, NOTES, () => chip(page, NOTES).click());
+    const whole = { ...NOTES, bytes: longer(NOTES) };
+    server.files.get(NOTES.path).bytes = whole.bytes;
+    await reopen(page, NOTES, whole.bytes.length);
+    await saves(page, whole, () => chip(page, NOTES).click());
+    expect(asked(NOTES)).toHaveLength(2);
+  });
+});
+
+it("saves the bridge's bytes in place of a stored task picture its preview shows", async () => {
+  await withSurface("task", async (page) => {
+    await page.waitForFunction(() => document.querySelector("img.thread-attachment-image")?.naturalWidth > 0);
+    const whole = { ...PICTURE, bytes: longer(PICTURE) };
+    server.files.get(PICTURE.path).bytes = whole.bytes;
+    await reopen(page, PICTURE, whole.bytes.length);
+    await openPreview(page);
+    expect(asked(PICTURE), "the preview shows the stored copy").toHaveLength(1);
+    await saves(page, whole, () => previewDownload(page).click());
+    expect(asked(PICTURE)).toHaveLength(2);
+  });
+});
+
+it("ends the running saves of a released conversation, and never asks for a queued one", async () => {
+  let answer;
+  const held = new Promise((resolve) => { answer = resolve; });
+  QUEUED.forEach(({ path }) => { server.files.get(path).held = held; });
+  await withSurface("thread", async (page) => {
+    await page.waitForFunction(() => document.querySelector("img.thread-attachment-image")?.naturalWidth > 0);
+    await page.evaluate(() => { window.dispatched = []; });
+    for (const one of QUEUED) await chip(page, one).click();
+    await page.waitForFunction(() => window.dispatched.length === 2);
+    await page.evaluate(() => window.__release());
+    await page.waitForFunction(() => window.dispatched.every((signal) => signal.aborted));
+    answer();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => window.dispatched.length)).toBe(2);
+    expect(asked(QUEUED[2])).toEqual([]);
+  }).finally(answer);
+});
+
+/** Offer a picker whose file already says "old" and whose last write waits. */
+const pickHeldFile = (page, size) => page.evaluate(async (size) => {
+  const root = await navigator.storage.getDirectory();
+  const target = await root.getFileHandle("chosen.bin", { create: true });
+  const first = await target.createWritable();
+  await first.write("old");
+  await first.close();
+  window.__chosen = async () => { const kept = await target.getFile(); return kept.size === 3 ? kept.text() : kept.size; };
+  window.showSaveFilePicker = async () => ({
+    async createWritable() {
+      const output = await target.createWritable();
+      let written = 0;
+      const settle = (how) => async () => { await output[how](); window.__settled = how; };
+      return {
+        async write(bytes) {
+          written += bytes.length;
+          await output.write(bytes);
+          if (written === size) await new Promise((resolve) => { window.__finishWrite = resolve; });
+        },
+        close: settle("close"), abort: settle("abort"),
+      };
+    },
+  });
+}, size);
+
+it.each([
+  ["the reader signs out", "__signOut", "abort", "old"],
+  ["the conversation is released", "__release", "abort", "old"],
+  ["nothing ends", null, "close", 6 * MIB],
+])("settles the chosen file when %s during its last write", async (_, ending, how, kept) => {
+  const [one] = QUEUED;
+  await withSurface("thread", async (page) => {
+    await pickHeldFile(page, one.bytes.length);
+    await chip(page, one).click();
+    await page.waitForFunction(() => window.__finishWrite);
+    await page.evaluate((ending) => { if (ending) window[ending](); window.__finishWrite(); }, ending);
+    await page.waitForFunction(() => window.__settled);
+    expect(await page.evaluate(() => window.__settled)).toBe(how);
+    expect(await page.evaluate(() => window.__chosen())).toBe(kept);
   });
 });

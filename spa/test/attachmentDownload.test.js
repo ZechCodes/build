@@ -44,11 +44,11 @@ const textOf = (blob) => new Promise((resolve) => {
 });
 
 let state;
-const mountList = (files = FILES) => {
+const mountList = (files = FILES, options) => {
   document.body.innerHTML = `<div id="list">${attachmentListHtml(files)}</div>`;
   const root = document.querySelector("#list");
   state = createThreadState();
-  wireThreadAttachments(root, load, state);
+  wireThreadAttachments(root, load, state, options);
   return root;
 };
 
@@ -314,5 +314,96 @@ describe("a file that has no preview", () => {
     await turn();
     expect(saved).toHaveLength(0);
     expect(notifyError).not.toHaveBeenCalled();
+  });
+});
+
+describe("a body that is not the length on record", () => {
+  const CHANGED = "The attachment changed. Try downloading it again.";
+  const chip = (root) => root.querySelector("button.thread-attachment");
+  const answerOf = ({ mime }, text, more) => ({ mime, size: text.length, pages: [btoa(text)], ...more });
+  /** The file as the bridge streams it now, counting how often it is opened. */
+  const bridgeWith = ({ mime }, text) => {
+    const bytes = new TextEncoder().encode(text);
+    return vi.fn(async () => ({
+      size: bytes.length, mime,
+      stream: new ReadableStream({ start(it) { it.enqueue(bytes); it.close(); } }),
+    }));
+  };
+  const showing = async (file, options) => {
+    mountList([file], options).querySelector("button.thread-attachment-preview").click();
+    await vi.waitFor(() => expect(media("img")).toBeTruthy());
+  };
+
+  it("fails a chip's save without another read when the bridge sent it", async () => {
+    load = vi.fn(async () => answerOf(MEMO, "thr"));
+    chip(mountList([MEMO])).click();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not download memo.m4a", CHANGED));
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(saved).toEqual([]);
+  });
+
+  it("reads a chip's file again when a stored copy answered", async () => {
+    load = vi.fn(async () => answerOf(MEMO, "thr", { stored: true }));
+    const open = bridgeWith(MEMO, "three");
+    chip(mountList([MEMO], { openerFor: () => open })).click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(await savedFiles()).toEqual([{ name: "memo.m4a", type: "audio/mp4", text: "three" }]);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves a chip's file that has no length on record", async () => {
+    load = vi.fn(async () => answerOf(MEMO, "thr"));
+    chip(mountList([{ ...MEMO, size: undefined }])).click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect((await savedFiles())[0].text).toBe("thr");
+  });
+
+  it("fails a preview's waiting save without another read when the bridge sent it", async () => {
+    const slow = deferred();
+    load = vi.fn(() => slow.promise);
+    const open = bridgeWith(SHOT, "one");
+    mountList([SHOT], { openerFor: () => open }).querySelector("button.thread-attachment-preview").click();
+    downloadButton().click();
+    slow.resolve(answerOf(SHOT, "o"));
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not download before.png", CHANGED));
+    expect(open).not.toHaveBeenCalled();
+    expect(downloadButton().hasAttribute("aria-busy")).toBe(false);
+
+    downloadButton().click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(await savedFiles()).toEqual([{ name: "before.png", type: "image/png", text: "one" }]);
+  });
+
+  it("reads a preview's file again when it shows a stored copy", async () => {
+    load = vi.fn(async () => answerOf(SHOT, "o", { stored: true }));
+    const open = bridgeWith(SHOT, "one");
+    await showing(SHOT, { openerFor: () => open });
+    downloadButton().click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
+    expect(await savedFiles()).toEqual([{ name: "before.png", type: "image/png", text: "one" }]);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(downloadButton().hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it("reads ranges for a stored copy where the bridge has no streams", async () => {
+    load = vi.fn(async (path, how) => (how?.downloadOffset === undefined
+      ? answerOf(SHOT, "o", { stored: true })
+      : { path, mime: SHOT.mime, size: 1, version: "v", content_b64: btoa("o") }));
+    const sink = { write: vi.fn(), close: vi.fn(), abort: vi.fn(async () => {}) };
+    vi.stubGlobal("showSaveFilePicker", async () => ({ createWritable: async () => sink }));
+    await showing(SHOT);
+    downloadButton().click();
+    await vi.waitFor(() => expect(notifyError).toHaveBeenCalledWith("Could not download before.png", CHANGED));
+    vi.unstubAllGlobals();
+    expect(load).toHaveBeenLastCalledWith(SHOT.path, { downloadOffset: 0 });
+    expect(sink.close).not.toHaveBeenCalled();
+    expect(saved).toEqual([]);
+  });
+
+  it("saves a preview's file that has no length on record", async () => {
+    load = vi.fn(async () => answerOf(SHOT, "o"));
+    await showing({ ...SHOT, size: undefined });
+    downloadButton().click();
+    await vi.waitFor(() => expect(saved).toHaveLength(1));
   });
 });

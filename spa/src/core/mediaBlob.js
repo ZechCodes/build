@@ -1,6 +1,6 @@
 // Media is decoded one cached byte page at a time. The browser owns the Blob's
 // byte storage; no whole-file base64 string or data URL is made on the way.
-import { bytesOfBase64 } from "./base64.js";
+import { base64ByteLength, bytesOfBase64 } from "./base64.js";
 
 const attached = new Map();
 const observers = new WeakMap();
@@ -67,6 +67,11 @@ export function prepareLargeMediaBody(body) {
   pendingBuilds.set(body, pending);
   return pending;
 }
+
+/** How many bytes a body holds, counted without decoding them. */
+export const mediaBodySize = ({ blob, pages }) => blob
+  ? blob.size
+  : pages.reduce((size, page) => size + base64ByteLength(pageBody(page)), 0);
 
 /** Everything a body holds, as bytes. */
 export async function mediaBodyBytes(body) {

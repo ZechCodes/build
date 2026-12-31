@@ -51,6 +51,7 @@ async function bodyFrom(answer) {
 const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async () => {
   const answer = await load(path, how);
   const body = await bodyFrom(answer);
+  body.stored = Boolean(answer.stored);
   const value = { mime: answer.mime, size: answer.size, body, partial: Boolean(answer.partial) };
   states.rememberAttachment(heldAs(path, how), value);
   return value;
@@ -66,7 +67,7 @@ const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(pa
 export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow, openerFor = () => null } = {}) {
   if (!root) return;
   const attachmentFor = reading(states, load);
-  const downloads = { read: attachmentFor, load, active: states.active, held: states.attachment, openerFor };
+  const downloads = { read: attachmentFor, load, active: states.active, held: states.attachment, openerFor, signal: states.attachmentSignal };
   const figuresOf = (path) => [...root.querySelectorAll(FIGURE)].filter((figure) => attachmentOfTile(figure).path === path);
 
   const wireRetry = (figure) => {
@@ -185,9 +186,11 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     const { attachmentPath: path, attachmentKind: kind } = preview.dataset;
     const figure = preview.closest(FIGURE);
     const { name, size } = figure ? attachmentOfTile(figure) : attachmentOfChip(preview);
+    const saveAgain = () => downloadAttachment(downloads, { path, name, size });
     return {
       trigger: preview, path, kind, name, size,
-      download: size > ATTACHMENT_BODY_MAX_BYTES || openerFor(path) ? () => downloadAttachment(downloads, { path, name, size }) : null,
+      download: size > ATTACHMENT_BODY_MAX_BYTES || openerFor(path) ? saveAgain : null,
+      saveAgain,
       lost: (error) => lost(path, error),
       released: () => states.attachmentReleased(path),
       source: async (how) => {

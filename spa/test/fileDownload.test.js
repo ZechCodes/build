@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: vi.fn(() => ({ bodies: { pages: true } })) }));
+vi.mock("../src/core/changeEvents.js", async (original) => ({ ...await original(), bridgeCapabilities: vi.fn(() => ({ bodies: { pages: true } })) }));
 import { bridgeCapabilities } from "../src/core/changeEvents.js";
 import { downloadFile } from "../src/core/fileDownload.js";
+import { knownDeviceContext, resetDeviceContexts } from "../src/core/deviceContexts.js";
 
 const encoded = (bytes) => btoa(String.fromCharCode(...bytes));
 const answer = (bytes, extra = {}) => ({ content_b64: encoded(bytes), size: bytes.length, mime: "application/octet-stream", truncated: false, ...extra });
@@ -66,5 +67,24 @@ describe("file downloads", () => {
       .mockResolvedValueOnce(page([1, 2], 0, 4)).mockResolvedValueOnce(last);
     await expect(downloadFile({ callRpc: rpc, path: "a", deviceId: "d" })).rejects.toThrow();
     expect(click).not.toHaveBeenCalled();
+  });
+  it.each([[true, "abort"], [false, "close"]])("settles a chosen file by whether the reader signed out (%s) during its last write", async (signsOut, how) => {
+    const size = 6 * 1048576;
+    const output = {
+      write: vi.fn(async () => { if (signsOut && output.write.mock.calls.length === 6) resetDeviceContexts(); }),
+      close: vi.fn(async () => {}), abort: vi.fn(async () => {}),
+    };
+    vi.stubGlobal("showSaveFilePicker", async () => ({ createWritable: async () => output }));
+    knownDeviceContext("d");
+    const bytes = "A".repeat(4 * 349525) + "AA==";
+    const rpc = vi.fn(async (_, { range: { offset } }) => ({
+      content_b64: bytes, mime: "video/mp4", range: { offset, end: offset + 1048576, total: size, version: "a" },
+    }));
+    const saving = downloadFile({ callRpc: rpc, path: "a", deviceId: "d" });
+    if (signsOut) await expect(saving).rejects.toThrow(/no longer available/);
+    else await saving;
+    expect(output.write).toHaveBeenCalledTimes(6);
+    expect([output.close, output.abort].filter((settle) => settle.mock.calls.length)).toEqual([output[how]]);
+    vi.unstubAllGlobals();
   });
 });

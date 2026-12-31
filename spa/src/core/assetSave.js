@@ -54,17 +54,29 @@ async function wholeBlob({ size, mime, stream }, current) {
   return new Blob(pieces, { type: mime });
 }
 
+/** End `request` when `signal` ends, for as long as the request runs. */
+function endWith(request, signal) {
+  if (signal?.aborted) request.abort(signal.reason);
+  else signal?.addEventListener("abort", () => request.abort(signal.reason), { once: true, signal: request.signal });
+}
+
 /**
  * Save what `open({ signal })` answers, `{ size, mime, stream }`, as `name`.
+ * The answer's own `signal`, where it has one, ends with the session that
+ * opened it. That and the owner's `signal` end the save at any point: in the
+ * queue, waiting for bytes, or before the last write is kept.
  * `size` is the length on record, when there is one. A large file with one has
  * its output chosen before the request, while the press still allows a picker.
  * Without one the answer says how large it is, and a picker would then hold up
  * a body already on its way, so it goes to the browser's own downloads.
  */
-export async function saveAsset({ open, name, size, current = () => true }) {
+export async function saveAsset({ open, name, size, signal, current = () => true }) {
   const request = new AbortController();
+  endWith(request, signal);
   const opened = async () => {
+    request.signal.throwIfAborted();
     const asset = await open({ signal: request.signal });
+    endWith(request, asset.signal);
     if (!current()) throw released();
     if (size && asset.size !== size) throw changed();
     return asset;
@@ -75,17 +87,20 @@ export async function saveAsset({ open, name, size, current = () => true }) {
       await streamDownload(name, size, async () => {
         reads ||= checkedReads((await opened()).stream, size, current);
         return reads.read();
-      });
+      }, { signal: request.signal, current });
       return;
     }
     const asset = await opened();
     if (asset.size > ATTACHMENT_BODY_MAX_BYTES) {
       const reads = checkedReads(asset.stream, asset.size, current);
-      await streamDownload(name, asset.size, reads.read, { picker: false });
+      await streamDownload(name, asset.size, reads.read, { picker: false, signal: request.signal, current });
       return;
     }
-    saveMediaBody(mediaBodyOfBlob(await wholeBlob(asset, current)), name);
+    const blob = await wholeBlob(asset, current);
+    request.signal.throwIfAborted();
+    saveMediaBody(mediaBodyOfBlob(blob), name);
   } catch (error) {
+    if (signal?.aborted) throw released();
     throw EXPLAINED[error?.code]?.() ?? error;
   } finally {
     // Ends a request still queued or running. One that finished is unaffected.

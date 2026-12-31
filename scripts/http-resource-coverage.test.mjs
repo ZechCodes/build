@@ -463,7 +463,7 @@ const stagedConsumerExclusions = {};
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
-  "core/streamDownload.js": ["8107fd08", "69fc73a8", "f6c80403", "9ff59502", "ab67161f", "66e7ca9b", "5886bc3d", "1371af81"],
+  "core/streamDownload.js": ["a2b37ac4", "5bc5491e", "6125265e", "7aa92f16", "e32db59b", "39721764", "0aa513a1", "6a435d7c"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
@@ -663,7 +663,7 @@ const sourceFingerprintParts = {
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
-  "core/fileDownload.js": ["7f76a44f", "cd3f5fa5", "48a60f85", "1d48f48b", "ef11f9a2", "242dc473", "6933b838", "4f9066d4"],
+  "core/fileDownload.js": ["90695265", "11f911c7", "6f8b2f36", "72432bd1", "24001626", "4584a11d", "0b45c4e4", "3373eaa7"],
   // #860 routes panel drops into the existing scoped upload queue. Folder
   // creation still calls NEW_ENTRIES[kind].method using the same root scope.
   "core/filesUploadActions.js": ["e4e6d539", "55603a72", "83a9482b", "ee5dd2e9", "f5892820", "7732cb28", "e016ae63", "57e2f0c4"],
@@ -885,7 +885,7 @@ const sourceFingerprintParts = {
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
   // #2172: a whole preview comes over one asset GET where the session has it; tasks.attachment pages are unchanged.
-  "core/taskAttachmentBodies.js": ["9386aaa4", "392c03da", "637967b5", "8346d4d4", "0cb0d586", "0836de2e", "3de13675", "43ad4b7e"],
+  "core/taskAttachmentBodies.js": ["da2e5dbd", "8ac7d4ad", "5df948a7", "bdd1ffb5", "15928254", "939a6b8f", "1cf2aef2", "fc4d3d21"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.

@@ -132,6 +132,25 @@ describe("a small save", () => {
   });
 });
 
+describe("a save whose owner ends", () => {
+  const GONE = "The file is no longer available.";
+
+  it("gives up its turn when it is still queued", async () => {
+    const owner = new AbortController();
+    const open = vi.fn(({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+    const saving = expect(saveAsset({ open, name: "a", signal: owner.signal })).rejects.toThrow(GONE);
+    owner.abort();
+    expect(open.mock.calls[0][0].signal.aborted).toBe(true);
+    await saving;
+  });
+
+  it("asks for nothing when the owner is already gone", async () => {
+    const asset = assetOf([Uint8Array.of(1)]);
+    await expect(saveAsset({ open: asset.open, name: "a", signal: AbortSignal.abort() })).rejects.toThrow(GONE);
+    expect(asset.open).not.toHaveBeenCalled();
+  });
+});
+
 describe("a large save", () => {
   it("picks the file first, then writes one request to it a chunk at a time", async () => {
     const chunks = largeChunks();
@@ -173,6 +192,18 @@ describe("a large save", () => {
     expect(sink.abort).toHaveBeenCalledOnce();
     expect(asset.open).toHaveBeenCalledOnce();
     expect(asset.signals[0].aborted).toBe(true);
+  });
+
+  it.each(["owner", "session"])("discards the output when its %s ends during the last write", async (ends) => {
+    const ending = { owner: new AbortController(), session: new AbortController() };
+    const asset = assetOf(largeChunks());
+    let writes = 0;
+    const sink = withPicker(vi.fn(async () => { if (++writes === 6) ending[ends].abort(new Error("Ended")); }));
+    const open = async (how) => ({ ...await asset.open(how), signal: ending.session.signal });
+    await expect(saveAsset({ open, name: "clip.mp4", size: LARGE, signal: ending.owner.signal })).rejects.toThrow();
+    expect(sink.write).toHaveBeenCalledTimes(6);
+    expect(sink.close).not.toHaveBeenCalled();
+    expect(sink.abort).toHaveBeenCalledOnce();
   });
 
   it("goes to the browser's downloads when its size is only known from the answer", async () => {

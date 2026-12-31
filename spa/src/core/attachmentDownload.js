@@ -4,6 +4,7 @@
 import { saveAsset } from "./assetSave.js";
 import { bytesOfBase64 } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
+import { mediaBodySize } from "./mediaBlob.js";
 import { streamDownload } from "./streamDownload.js";
 import { notifyError } from "./notify.js";
 import { saveMediaBody } from "./saveMediaBody.js";
@@ -20,6 +21,8 @@ export function safeDownloadName(name) {
   return /^\.*$/.test(base) ? "attachment" : base;
 }
 
+const changed = () => new Error("The attachment changed. Try downloading it again.");
+
 function matchesVersion(page, first) {
   if (!page.legacyRange && (typeof page.version !== "string" || !page.version)) return false;
   return page.version === first.version && page.legacyRange === first.legacy;
@@ -29,13 +32,13 @@ function matchesVersion(page, first) {
  *  where `openerFor(path)` answers an opener, and in ranges where it does not. */
 export function downloadAttachment(options, { path, name, size }) {
   const open = options.openerFor?.(path);
-  if (open) return saveAsset({ open, name: safeDownloadName(name), size, current: options.active });
+  if (open) return saveAsset({ open, name: safeDownloadName(name), size, signal: options.signal, current: options.active });
   return downloadPages(options, { path, name, size });
 }
 
 /** Only contiguous ranges of the selected attachment may reach the browser's
  *  download manager. */
-function downloadPages({ load, active }, { path, name, size }) {
+function downloadPages({ load, active, signal }, { path, name, size }) {
   let first;
   return streamDownload(safeDownloadName(name), size, async (offset) => {
     if (!active()) throw new Error("The attachment is no longer available.");
@@ -44,10 +47,10 @@ function downloadPages({ load, active }, { path, name, size }) {
     if (!offset) first = { version: page.version, mime: page.mime, legacy: page.legacyRange };
     if (!matchesVersion(page, first) ||
         page.path !== path || page.size !== size || (page.offset ?? 0) !== offset || page.mime !== first.mime) {
-      throw new Error("The attachment changed. Try downloading it again.");
+      throw changed();
     }
     return bytesOfBase64(page.content_b64);
-  });
+  }, { signal, current: active });
 }
 
 // Kept outside the wiring: a conversation wires its tiles again on every
@@ -71,25 +74,32 @@ const hasBytes = (body) => Boolean(body?.blob || body?.pages);
 
 const isWhole = (attachment) => Boolean(attachment) && !attachment.partial && hasBytes(attachment.body);
 
-/** What the page holds of a file. `read` also looks for a small one's stored
+/** Whether a body is as long as its attachment's record says, where it says. */
+const isRecordedSize = (body, size) => !size || mediaBodySize(body) === size;
+
+/** Save a file the page does not hold. `read` looks for a small one's stored
  *  copy before it asks the bridge, and keeps what it is answered. */
-async function heldOrRead(options, path) {
-  const held = options.held?.(path);
-  if (isWhole(held)) return held;
-  const attachment = await options.read(path);
-  if (options.active() && !attachment) throw new Error("The file is not available.");
-  return attachment;
+async function readAndSave(options, file) {
+  const attachment = await options.read(file.path);
+  if (!options.active()) return;
+  if (!attachment) throw new Error("The file is not available.");
+  if (!isWhole(attachment)) return downloadAttachment(options, file);
+  const { body } = attachment;
+  if (isRecordedSize(body, file.size)) return saveMediaBody(body, safeDownloadName(file.name));
+  if (!body.stored) throw changed();
+  return downloadAttachment(options, file);
 }
 
-async function saveChip(options, { path, name, size }) {
-  // Not awaited for a large file: its picker needs the press.
-  if (size > ATTACHMENT_BODY_MAX_BYTES && !isWhole(options.held?.(path))) {
-    return downloadAttachment(options, { path, name, size });
+async function saveChip(options, file) {
+  const held = options.held?.(file.path);
+  if (isWhole(held)) {
+    if (!options.active()) return;
+    if (isRecordedSize(held.body, file.size)) return saveMediaBody(held.body, safeDownloadName(file.name));
+    return downloadAttachment(options, file);
   }
-  const attachment = await heldOrRead(options, path);
-  if (!options.active()) return;
-  if (!isWhole(attachment)) return downloadAttachment(options, { path, name, size });
-  saveMediaBody(attachment.body, safeDownloadName(name));
+  // Not awaited for a large file: its picker needs the press.
+  if (file.size > ATTACHMENT_BODY_MAX_BYTES) return downloadAttachment(options, file);
+  return readAndSave(options, file);
 }
 
 /**
@@ -97,7 +107,8 @@ async function saveChip(options, { path, name, size }) {
  * nothing for a file that was refused. `held(path)` answers the same without
  * asking, and `openerFor(path)` opens the file as one stream, or is null where
  * the connection has none. `active()` is false once the conversation was let
- * go, and then nothing is saved or reported.
+ * go, and then nothing is saved or reported. `signal` ends then too, and with
+ * it every save still queued, reading or writing.
  */
 export function wireDownloadChip(chip, options) {
   markBusy(chip, downloading.has(chip));
@@ -127,7 +138,9 @@ const NO_DOWNLOAD = Object.freeze({ showing() {}, landed() {}, landedPart() {}, 
  * the reader has moved on by then; one after a failed load calls `reload`.
  * Answers what the preview tells it: `showing(item)`, then `landed(body)`,
  * `landedPart(readWhole)` when only the start of the file was read, or
- * `refused()`. A press on a part reads the whole file, once.
+ * `refused()`. A press on a part reads the whole file, once. Bytes that are not
+ * the item's `size` are never saved: `item.saveAgain` asks the bridge instead,
+ * unless these came from it for this very press.
  * A preview without the button gets one that does nothing.
  */
 export function wirePreviewDownload(button, reload) {
@@ -137,7 +150,7 @@ export function wirePreviewDownload(button, reload) {
   let failed;
   let wanted;
   let readWhole;
-  let stream;
+  let showing = {};
   const want = (value) => {
     wanted = value;
     markBusy(button, value);
@@ -151,11 +164,16 @@ export function wirePreviewDownload(button, reload) {
     if (readWhole && !wanted) void fetchWhole();
     want(true);
   };
+  const landedOther = (other) => {
+    readWhole = showing.saveAgain;
+    if (!wanted) return;
+    if (other.stored) return void fetchWhole();
+    want(false);
+    notifyError(`Could not download ${fileName}`, changed().message);
+  };
   const landed = (landedBody) => {
-    if (stream && !hasBytes(landedBody)) {
-      landedPart(stream);
-      return;
-    }
+    if (showing.download && !hasBytes(landedBody)) return landedPart(showing.download);
+    if (hasBytes(landedBody) && !isRecordedSize(landedBody, showing.size)) return landedOther(landedBody);
     body = landedBody;
     if (!wanted) return;
     want(false);
@@ -166,7 +184,7 @@ export function wirePreviewDownload(button, reload) {
     try {
       const whole = await reading();
       if (reading !== readWhole) return;
-      if (stream) want(false); // Already saved, no body to keep.
+      if (reading === showing.download || reading === showing.saveAgain) want(false); // Already saved, no body to keep.
       else landed(whole);
     } catch (error) {
       if (reading !== readWhole) return;
@@ -175,12 +193,12 @@ export function wirePreviewDownload(button, reload) {
     }
   };
   const landedPart = (read) => {
-    readWhole = stream || read;
+    readWhole = showing.download || read;
     if (wanted) void fetchWhole();
   };
   return {
     showing(item) {
-      stream = item.download;
+      showing = item;
       fileName = safeDownloadName(item.name);
       body = null;
       failed = false;

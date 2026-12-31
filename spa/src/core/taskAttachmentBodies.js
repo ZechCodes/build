@@ -212,9 +212,10 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
     return { mime, size, body: mediaBodyOfBlob(new Blob([bytes], { type: mime })) };
   }
 
+  /** `stored` marks a copy the bridge was not asked for. */
   async function wholeFile(path, fresh) {
     const held = await heldBody(path, fresh);
-    if (held) return loadedMedia(held);
+    if (held) return { ...loadedMedia(held), stored: true };
     return await streamedBody(path) ?? loadedMedia(await completeBody(path, fresh));
   }
 

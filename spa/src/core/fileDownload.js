@@ -1,4 +1,5 @@
 import { bridgeCapabilities } from "./changeEvents.js";
+import { contextFor } from "./deviceContexts.js";
 import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
 import { saveAsset } from "./assetSave.js";
 import { assetStreams, fileAsset } from "./assetStream.js";
@@ -71,9 +72,12 @@ async function downloadPages({ callRpc, params, name, deviceId }) {
     const blob = new Blob([bytesOfBase64(file.content_b64)], { type: file.mime });
     return saveMediaBody(mediaBodyOfBlob(blob), name);
   }
+  const context = contextFor(deviceId);
   const first = await readPage(callRpc, params, 0);
   const size = first.span.total;
   const read = pageReader(callRpc, params, first);
-  if (size > ATTACHMENT_BODY_MAX_BYTES) return streamDownload(name, size, read);
+  // A reconnect keeps the device's context. A sign-out drops it.
+  const current = () => contextFor(deviceId) === context;
+  if (size > ATTACHMENT_BODY_MAX_BYTES) return streamDownload(name, size, read, { current });
   saveMediaBody(mediaBodyOfBlob(await smallFile(size, read, first.mime)), name);
 }

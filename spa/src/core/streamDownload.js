@@ -5,25 +5,42 @@ const START_TIMEOUT = 15_000;
 const IDLE_TIMEOUT = 120_000;
 const unavailable = () => new Error("Large downloads need the Build service worker. Reload the app and try again.");
 
+const released = () => new Error("The file is no longer available.");
+
+/** What `work` answers, or `signal`'s reason as soon as that ends. */
+async function whileLive(signal, work) {
+  if (!signal) return work();
+  signal.throwIfAborted();
+  const { promise: ended, reject } = Promise.withResolvers();
+  const stop = () => reject(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  try { return await Promise.race([work(), ended]); } finally { signal.removeEventListener("abort", stop); }
+}
+
 const workerReady = () => navigator.serviceWorker?.controller?.scriptURL === new URL("/app/sw.js", location.origin).href;
 
 /** Save to a user-picked file when available. Otherwise the worker supplies
  * the same backpressure through the browser's ordinary download manager.
- * `picker: false` prefers the worker, for bytes already on their way. */
-export async function streamDownload(name, size, read, { picker = true } = {}) {
+ * `picker: false` prefers the worker, for bytes already on their way.
+ * `signal` ends the save, a read it waits for included. A picked file is
+ * replaced only if that is live and `current()` holds after the last write. */
+export async function streamDownload(name, size, read, { picker = true, signal, current = () => true } = {}) {
   const checkedRead = async (offset) => {
-    const bytes = await read(offset);
+    const bytes = await whileLive(signal, () => read(offset));
     if (!bytes.length || bytes.length > size - offset) throw new Error("The file changed. Try downloading again.");
     return bytes;
   };
-  if (!picker && workerReady()) return saveThroughWorker(name, size, checkedRead);
+  if (!picker && workerReady()) return saveThroughWorker(name, size, checkedRead, signal);
   if (typeof globalThis.showSaveFilePicker === "function" && navigator.userActivation?.isActive !== false) {
-    return saveToFile(name, size, checkedRead);
+    return saveToFile(name, size, checkedRead, () => {
+      signal?.throwIfAborted();
+      if (!current()) throw released();
+    });
   }
-  return saveThroughWorker(name, size, checkedRead);
+  return saveThroughWorker(name, size, checkedRead, signal);
 }
 
-async function saveToFile(name, size, read) {
+async function saveToFile(name, size, read, checkWanted) {
   let handle;
   try {
     handle = await globalThis.showSaveFilePicker({ suggestedName: name });
@@ -38,6 +55,7 @@ async function saveToFile(name, size, read) {
       await file.write(bytes);
       offset += bytes.length;
     }
+    checkWanted();
     await file.close();
   } catch (error) {
     await file.abort().catch(() => {});
@@ -57,13 +75,13 @@ async function sendPage(port, read, offset) {
 /** Read one range at a time into the browser's download manager. Reject a
  * stalled handoff (including a tab still using the previous worker) without
  * ever falling back to accumulating bytes on a phone. */
-async function saveThroughWorker(name, size, read) {
+async function saveThroughWorker(name, size, read, signal) {
   if (!workerReady()) throw unavailable();
   const worker = navigator.serviceWorker.controller;
   const { port1: port, port2 } = new MessageChannel();
   let timer;
   try {
-    await new Promise((resolve, reject) => {
+    await whileLive(signal, () => new Promise((resolve, reject) => {
       let offset = 0;
       timer = setTimeout(() => reject(unavailable()), START_TIMEOUT);
       port.onmessage = async ({ data }) => {
@@ -84,7 +102,7 @@ async function saveThroughWorker(name, size, read) {
         }
       };
       worker.postMessage({ type: "build.download", name, size }, [port2]);
-    });
+    }));
   } catch (error) {
     port.postMessage(null);
     throw error;

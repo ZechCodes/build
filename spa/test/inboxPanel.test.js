@@ -166,6 +166,20 @@ describe("open and close", () => {
     expect(filter.isOpen()).toBe(false);
   });
 
+  it("keeps Tab within the panel but closes when WebKit tabs out with no related target", () => {
+    filter.button.click();
+    const choice = filter.element.querySelector("button");
+    key(document.activeElement, { key: "Tab" });
+    choice.focus();
+    vi.advanceTimersByTime(0);
+    expect(filter.isOpen()).toBe(true);
+    key(choice, { key: "Tab" });
+    choice.blur();
+    vi.advanceTimersByTime(0);
+    expect(filter.isOpen()).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("closes on Escape and returns the focus to its button", () => {
     filter.button.click();
     key(document.activeElement);

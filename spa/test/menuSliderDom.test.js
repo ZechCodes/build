@@ -156,6 +156,17 @@ describe("the compaction slider in a split menu", () => {
     expect(host.querySelector(".splitmenu").hidden).toBe(true);
   });
 
+  it("commits the focused thumb's preview when the caret closes the menu", () => {
+    const { caret, slider, onChoose } = mount();
+    keydown(caret, "ArrowUp");
+    preview(slider, 3);
+    caret.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    caret.click();
+    expect(onChoose).toHaveBeenCalledExactlyOnceWith("compact:300000");
+    expect(document.activeElement).toBe(caret);
+    expect(caret.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("commits a keyboard preview before an outside pointer press closes the menu", () => {
     const { caret, slider, onChoose } = mount();
     keydown(caret, "ArrowUp");

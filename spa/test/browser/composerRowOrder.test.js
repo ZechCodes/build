@@ -3,6 +3,7 @@
 // runtime, and what is left when a part is missing.
 import { expect, it } from "vitest";
 import { chatMenuModuleGroups, mountChatMenu, settled } from "./chatMenuSeed.mjs";
+import { useWebKitButtonFocus } from "./webkitButtonFocus.mjs";
 import { useLayoutSession } from "./layoutHarness.mjs";
 
 const session = await useLayoutSession(chatMenuModuleGroups.map(Object.values));
@@ -124,3 +125,16 @@ it("hides the microphone without a gap, and brings it back with a model that can
     await page.locator(PARTS.mic).waitFor();
   });
 }, 30_000);
+
+it("closes model settings on a second tap with WebKit button focus", async () => {
+  await withChat(390, seed(), async (page) => {
+    // The conversation host is focusable in the live shell.
+    await page.locator("#conversation-host").evaluate((host) => { host.tabIndex = -1; });
+    await useWebKitButtonFocus(page);
+    const button = page.locator(PARTS.model);
+    await button.tap();
+    expect(await button.getAttribute("aria-expanded")).toBe("true");
+    await button.tap();
+    expect(await button.getAttribute("aria-expanded")).toBe("false");
+  });
+}, 40_000);

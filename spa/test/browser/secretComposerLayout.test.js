@@ -1,3 +1,4 @@
+import { useWebKitButtonFocus } from "./webkitButtonFocus.mjs";
 import { expect, it } from "vitest";
 import { loadBrowserModules, mountLayout, withLayoutPage } from "./layoutHarness.mjs";
 import { settled } from "./chatMenuSeed.mjs";
@@ -339,3 +340,23 @@ it.each([320, 900])("keeps two masked rows and linked local expiry controls usab
     expect(await browserSinkContains(page, "synthetic-placeholder")).toBe(false);
   }, { width, height: width === 320 ? 640 : 760 });
 });
+
+it("keeps expiry buttons reachable with WebKit button focus in the dialog", async () => {
+  await withLayoutPage(async ({ page, basePath }) => {
+    await mountSecretComposer(page, basePath);
+    await page.evaluate(() => window.__secretComposer.control.setSecretAttachable(true));
+    await page.locator(".composer-attach .caret").tap();
+    await page.locator('[data-action="secret"]').tap();
+    await useWebKitButtonFocus(page);
+    const clock = page.locator("[data-expiry-clock]");
+    await clock.tap();
+    await page.locator('[data-expiry-choice="custom"]').tap();
+    expect(await page.locator("[data-expiry-custom]").isVisible()).toBe(true);
+    await page.locator("[data-expiry-back]").tap();
+    await page.locator('[data-expiry-choice="3600"]').tap();
+    expect(await clock.getAttribute("aria-label")).toBe("Expiry: 1 hour");
+    await clock.tap();
+    await clock.tap();
+    expect(await clock.getAttribute("aria-expanded")).toBe("false");
+  }, { width: 390, height: 760, hasTouch: true });
+}, 40_000);

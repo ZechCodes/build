@@ -4,6 +4,7 @@
 // string is escaped.
 
 import { watchAnchor } from "./anchorWatch.js";
+import { keepMenuFocus } from "./menuButtonFocus.js";
 import { abovePhoneBar } from "./phoneBottomBar.js";
 import { hide, reveal } from "./motion.js";
 import { esc } from "./text.js";
@@ -513,11 +514,17 @@ export function mountSplitMenu(container, {
 
   if (caret && menu) {
     const keys = menuKeyboard({ caret, menu, isOpen: () => menuIsOpen, openMenu, closeMenu, choose });
+    caret.onmousedown = (event) => {
+      if (menuIsOpen && container.contains(document.activeElement)) keepMenuFocus(event);
+    };
     caret.onclick = (event) => {
       event.stopPropagation();
       if (caret.disabled) return;
+      if (!menuIsOpen) return openMenu();
+      // Blur commits a slider preview before close resets it. Moving focus
+      // to the caret can itself close the menu (the Inbox view switcher).
+      if (menu.contains(document.activeElement)) caret.focus({ preventScroll: true });
       if (menuIsOpen) closeMenu();
-      else openMenu();
     };
     caret.onkeydown = keys.onCaretKey;
     menu.onkeydown = keys.onMenuKey;

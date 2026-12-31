@@ -8,6 +8,7 @@
 
 import { openOnHover } from "./hoverOpen.js";
 import { inboxMotion } from "./inboxMotion.js";
+import { keepMenuFocus } from "./menuButtonFocus.js";
 import { claimSurface, releaseSurface, typingIn } from "./openSurface.js";
 
 const EDGE = 8;
@@ -46,8 +47,14 @@ export function createInboxPanel({ button, label, className, focusTarget, focusO
   const onOutsidePress = (event) => {
     if (!contains(event.target)) surface.close();
   };
-  // Focus elsewhere: the panel a hover opened over somebody's typing.
+  // WebKit can Tab out of the document with no relatedTarget. Check where
+  // Tab landed after its default action, without treating every blur as exit.
+  const afterTab = () => {
+    if (isOpen() && !contains(page.activeElement)) surface.close();
+  };
   const onOuterKey = (event) => {
+    if (event.key === "Tab" && contains(event.target)) view.setTimeout(afterTab, 0);
+    // Focus elsewhere: the panel a hover opened over somebody's typing.
     if (event.key !== "Escape" || event.isComposing || panel.contains(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -65,6 +72,8 @@ export function createInboxPanel({ button, label, className, focusTarget, focusO
   };
 
   function follow(change) {
+    panel[change]("mousedown", keepMenuFocus);
+    button[change]("mousedown", keepMenuFocus);
     page[change]("pointerdown", onOutsidePress, true);
     page[change]("keydown", onOuterKey, true);
     view[change]("resize", fit);

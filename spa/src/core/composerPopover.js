@@ -5,6 +5,7 @@
 // It claims Escape with preventDefault, so one press closes the popover and
 // leaves the activity panel behind it open.
 
+import { keepMenuFocus } from "./menuButtonFocus.js";
 import { motionTiming } from "./motionTokens.js";
 
 const EDGE = 8;
@@ -62,6 +63,7 @@ export function openComposerPopover({ anchor, label, html, className = "", onClo
   const reposition = () => { if (anchor.isConnected) placeAbove(element, anchor); };
   const listeners = new window.AbortController();
   const { signal } = listeners;
+  anchor.addEventListener("mousedown", keepMenuFocus, { signal });
 
   function close(restoreFocus = false) {
     if (!open) return;

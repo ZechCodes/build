@@ -7,6 +7,7 @@ import { installClock, passCollapseDelay } from "./composerCollapse.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { mountTask } from "./taskCommentPageFixture.mjs";
 import { deviceShim } from "./taskIdentityHarness.mjs";
+import { useWebKitButtonFocus } from "./webkitButtonFocus.mjs";
 import { mountTaskReply } from "./taskReplyFixture.mjs";
 
 const session = await useLayoutSession([deviceShim]);
@@ -42,17 +43,6 @@ async function standPhone(page) {
   });
 }
 
-/** Safari gives a pressed button no focus. Its nearest focusable ancestor gets
- *  it, or nothing does. This is the press's default action, so it comes last. */
-const focusLikeSafari = () => window.addEventListener("mousedown", (event) => {
-  const button = event.target.closest("button");
-  if (!button || event.defaultPrevented) return;
-  event.preventDefault();
-  const ancestor = button.parentElement.closest("[tabindex]");
-  if (ancestor) ancestor.focus({ preventScroll: true });
-  else document.activeElement.blur();
-});
-
 async function touchscreen(page) {
   const cdp = await page.context().newCDPSession(page);
   const dispatch = (type, point) => cdp.send("Input.dispatchTouchEvent", {
@@ -71,7 +61,7 @@ async function withComposer(surface, check, { safari = false } = {}) {
     await installClock(page);
     await mount(page, basePath);
     await standPhone(page);
-    if (safari) await page.evaluate(focusLikeSafari);
+    if (safari) await useWebKitButtonFocus(page);
     const field = page.locator(`${root} textarea:visible`).first();
     const send = page.locator(`${root} .composer-send`);
     const read = () => page.evaluate((root) => {

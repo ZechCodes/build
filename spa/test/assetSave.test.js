@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/core/notify.js", () => ({ notifyError: vi.fn() }));
 vi.mock("../src/core/changeEvents.js", () => ({ bridgeCapabilities: vi.fn(() => ({ bodies: { pages: true } })) }));
+vi.mock("../src/core/deviceContexts.js", () => ({ contextFor: vi.fn(() => null) }));
 
+import { contextFor } from "../src/core/deviceContexts.js";
+import { httpFailure } from "../src/core/httpEndpoint.js";
 import { downloadAttachment, wireDownloadChip, wirePreviewDownload } from "../src/core/attachmentDownload.js";
 import { saveAsset } from "../src/core/assetSave.js";
 import { downloadFile } from "../src/core/fileDownload.js";
@@ -205,31 +208,45 @@ describe("a large save", () => {
 
 describe("Files", () => {
   const scope = { workspace_id: "w", source_id: "s" };
+  const connected = (open) => contextFor.mockImplementation((id) => id === "d" ? { session: { assets: open && { open } } } : null);
+  afterEach(() => contextFor.mockImplementation(() => null));
 
   it("streams a file by its scope, with no paged read", async () => {
     const asset = assetOf([Uint8Array.of(1, 2)]);
-    const openAsset = vi.fn((_, how) => asset.open(how));
+    const open = vi.fn((_, how) => asset.open(how));
+    connected(open);
     const callRpc = vi.fn();
-    await downloadFile({ callRpc, scope, path: "dir/data.bin", deviceId: "d", openAsset });
-    expect(openAsset).toHaveBeenCalledOnce();
-    expect(openAsset.mock.calls[0][0]).toEqual({ kind: "file", ...scope, path: "dir/data.bin" });
+    await downloadFile({ callRpc, scope, path: "dir/data.bin", deviceId: "d" });
+    expect(open).toHaveBeenCalledOnce();
+    expect(open.mock.calls[0]).toEqual([{ kind: "file", ...scope, path: "dir/data.bin" }, { signal: expect.any(AbortSignal) }]);
     expect(saved[0].name).toBe("data.bin");
     expect(callRpc).not.toHaveBeenCalled();
   });
 
   it("does not retry a refused stream as pages", async () => {
     const callRpc = vi.fn();
-    const openAsset = vi.fn(async () => { throw new Error("No such file"); });
-    await expect(downloadFile({ callRpc, scope, path: "a", deviceId: "d", openAsset })).rejects.toThrow("No such file");
+    connected(async () => { throw new Error("No such file"); });
+    await expect(downloadFile({ callRpc, scope, path: "a", deviceId: "d" })).rejects.toThrow("No such file");
     expect(callRpc).not.toHaveBeenCalled();
   });
 
   it("reads pages where the connection has no streams", async () => {
+    connected(null);
     const callRpc = vi.fn(async () => ({ content_b64: btoa("a"), range: { offset: 0, end: 1, total: 1, version: "v" } }));
-    await downloadFile({ callRpc, scope, path: "a", deviceId: "d", openAsset: null });
+    await downloadFile({ callRpc, scope, path: "a", deviceId: "d" });
     expect(callRpc).toHaveBeenCalledOnce();
     expect(saved).toHaveLength(1);
   });
+});
+
+it.each([
+  ["asset_changed", "The file changed. Try downloading it again."],
+  ["asset_incomplete", "The file could not be read completely. Try downloading it again."],
+  ["network", "The connection was lost. Try downloading it again."],
+])("says plainly what %s means, and saves nothing", async (code, message) => {
+  const { open } = assetOf([Uint8Array.of(1)], { size: 2, failure: httpFailure(code) });
+  await expect(saveAsset({ open, name: "a" })).rejects.toThrow(message);
+  expect(saved).toEqual([]);
 });
 
 describe("attachments", () => {

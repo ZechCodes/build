@@ -1,6 +1,7 @@
 import { bridgeCapabilities } from "./changeEvents.js";
 import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
 import { saveAsset } from "./assetSave.js";
+import { assetStreams, fileAsset } from "./assetStream.js";
 import { streamDownload } from "./streamDownload.js";
 import { safeDownloadName, saveMediaBody } from "./attachmentDownload.js";
 import { bytesOfBase64 } from "./bodyPages.js";
@@ -50,12 +51,13 @@ async function smallFile(size, read, mime) {
   return new Blob(pieces, { type: mime });
 }
 
-/** Save a file from one GET where the connection has `openAsset(locator, how)`,
- *  and in pages where it is null. A refused stream is not asked for again. */
-export async function downloadFile({ callRpc, scope = {}, path, deviceId, openAsset = null }) {
+/** Save a file from one GET where the connection streams files, and in pages
+ *  where it does not. A refused stream is not asked for again. */
+export async function downloadFile({ callRpc, scope = {}, path, deviceId }) {
   const name = safeDownloadName(path);
-  if (!openAsset) return downloadPages({ callRpc, params: { ...scope, path }, name, deviceId });
-  return saveAsset({ open: (how) => openAsset({ kind: "file", ...scope, path }, how), name });
+  const assets = assetStreams(deviceId);
+  if (!assets) return downloadPages({ callRpc, params: { ...scope, path }, name, deviceId });
+  return saveAsset({ open: (how) => assets.open(fileAsset(scope, path), how), name });
 }
 
 /** A paged download must start with a range. An unranged fs.read can

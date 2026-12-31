@@ -506,12 +506,48 @@ than asserting they are the same revision. Endpoint and workflow failures are
 reported independently, preserving whichever status is available. The combined
 status command includes both local bridge and hosted status.
 
+## Dev TURN usage
+
+From a private operator terminal with permission to exec in the `build-dev`
+app pod, set `DEV_CONTEXT` to the verified Kubernetes context or pass it with
+`--context`. The command reads stored usage from the dev app database. It
+requires no Cloudflare credentials on the operator machine.
+
+```bash
+scripts/buildctl --env dev turn report
+scripts/buildctl --env dev turn report --context "$DEV_CONTEXT" --month 2026-12
+```
+
+The default is the current UTC month. The JSON report identifies accounts by
+UUID and gives their estimated TURN egress in bytes, the median and maximum,
+untagged and unknown usage, and reporting delay. Check when the collector last
+polled before interpreting a low total. Cloudflare data can be sampled or
+late. See the [dev deployment guide](../../deploy/k8s/dev/README.md) for setup.
+
 ## Hosted account policy
 
-`account set` changes account type, tunnel access, or both. It returns the old
+`account set` changes a Build role (`--type member` or `--type admin`),
+tunnel access, plan or individual allowances independently. It returns the old
 and new policy and writes an audit row for each committed change. `--dry-run`
 returns the proposed policy without writing it. Dev uses an explicit `--context`
 or `DEV_CONTEXT` and the `build-dev` namespace.
+
+The **Invite preview** plan includes 10 GB of TURN egress per UTC month
+and three hosted tunnel slots. These preview allowances are reported only.
+Changing a role or plan grants no access to Skrift administration or tunnels.
+Override one field or several, keeping any omitted values. Use `default` on
+each field to remove the override and inherit the plan or its allowances.
+The audit records `null` for an inherited field. Changing the plan alone
+keeps any explicit limit overrides.
+
+```bash
+scripts/buildctl --env dev account set --user-id "$USER_ID" --plan invite_preview --turn-limit-bytes 25000000000 --tunnel-limit 4 --dry-run
+scripts/buildctl --env dev account set --user-id "$USER_ID" --plan default --turn-limit-bytes default --tunnel-limit default --dry-run
+```
+
+Check the target UUID and proposed policy before omitting `--dry-run`.
+During upgrades, wait for the new app image before changing account policy.
+Downgrading the plan migration removes overrides and retains the audit trail.
 
 A Zech-authorized production operator runs `account lookup` and `account set`
 with `--env prod --context do-nyc1-production-hosting`, which targets `8ly`.

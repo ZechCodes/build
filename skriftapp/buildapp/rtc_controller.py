@@ -23,7 +23,8 @@ from litestar.response import Response
 from litestar.status_codes import HTTP_502_BAD_GATEWAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp import ice_servers
+from buildapp import ice_servers, turn_tags
+from buildapp import turn_poll as turn_poll  # Register the optional analytics job.
 from buildapp.desktop_auth import build_auth_guard
 from buildapp.device_transport import require_rtc_mint
 from buildapp.session_auth import require_user
@@ -43,9 +44,12 @@ class RtcController(Controller):
         await require_rtc_mint(db_session, user_id, request.query_params.get("device_id"))
         key_id = os.environ.get(ice_servers.CF_TURN_KEY_ID_ENV, "")
         api_token = os.environ.get(ice_servers.CF_TURN_KEY_API_TOKEN_ENV, "")
+        tag = await turn_tags.for_mint(db_session, user_id) if key_id and api_token else None
         try:
             # requests is synchronous; keep the event loop free.
-            servers = await asyncio.to_thread(ice_servers.ice_servers, key_id, api_token)
+            servers = await asyncio.to_thread(
+                ice_servers.ice_servers, key_id, api_token, custom_identifier=tag,
+            )
         except ice_servers.IceServersUnavailable as exc:
             raise HTTPException(
                 status_code=HTTP_502_BAD_GATEWAY, detail=str(exc)

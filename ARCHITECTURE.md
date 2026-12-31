@@ -78,6 +78,59 @@ See [Connection state machine](#connection-state-machine) for selection policy,
 [REST and Application SSE](#rest-and-application-sse) for the HTTP lifecycle
 and [Terminal WebSockets](#terminal-websockets) for the terminal route.
 
+### Connection usage
+
+The issuer reports the **Invite preview** allowances of 10 GB of TURN egress
+per UTC month and three hosted tunnels. These preview limits may change.
+`skriftapp/buildapp/plans.py` resolves the plan and any per-account overrides
+from `AccountPolicy`. The Build role (member or admin), Skrift permissions,
+alpha membership, tunnel access and promotion revision are independent.
+[Operator changes](tools/buildctl/README.md#hosted-account-policy) retain the
+old and new values and actor. Usage never gates a connection.
+
+After the usual RTC eligibility check, `turn_tags.py` gets or creates a
+random 128-bit tag per channel and account. Only the issuer database links
+it to a user. Cloudflare gets the opaque tag as `customIdentifier`. If the
+mapping fails, the issuer sends the original TTL-only request. If a tagged
+mint fails, it retries once without the tag. Credentials still last 86,400
+seconds. The original STUN-only and 502 paths remain.
+
+With [analytics configured](deploy/k8s/dev/README.md#turn-usage),
+`turn_poll.py` runs at startup and every five minutes. It fetches the last
+hour of completed five-minute UTC buckets for the configured key, grouped
+by tag and independently by key. It replaces a complete window atomically
+under a PostgreSQL transaction lock and discards older responses. Failed
+or truncated polls leave the last estimates intact. Only locally known
+tags are stored individually. Deleting an account removes its mapping and
+leaves its egress unattributed. Monthly views sum stored buckets across keys.
+The job never sees a credential username or session content.
+
+Both read APIs accept `?month=YYYY-MM` (default current UTC month), return
+`Cache-Control: no-store` and report the current plan and live assignments
+even for a historical TURN month. A pending, idle or removing assignment
+holds its slot until deleted. The capacity comes from the provisioner's
+`HOSTED_TUNNEL_CAPACITY` ConfigMap entry.
+
+- `GET /api/usage` uses the browser or desktop membership guard and derives
+  the owner from that identity. It returns `plan`, `turn` (estimated bytes,
+  coverage, update and reset times), `history` and `tunnels` with device IDs.
+- `GET /api/admin/usage` requires an active Skrift administrator session.
+  It returns key totals, attributed, unknown and untagged bytes, sampling
+  difference and delay under `turn`, current `tunnels` count and capacity,
+  `total_accounts` and a page of `accounts` by UUID. Use `page` (from 1),
+  `page_size` (1–100), `sort` (turn, tunnels, account) and `order`
+  (asc, desc). Default order is highest TURN first, 50 per page.
+
+`unavailable` means no successful poll covers the month and byte counts
+are null. A measured zero is distinct. `stale` means the last poll trails
+the earlier of now and month end by more than 15 minutes. `available`
+indicates recent coverage. Check `coverage_start` and `covered_buckets`
+for partial months or gaps. After refreshing the last hour, the job scans
+for missing buckets in the current UTC month and, on days 1–3, the previous
+month. It fills the newest gaps first within Cloudflare's retention window.
+A stored provider total, including zero, marks each complete bucket. The
+next poll resumes from those markers even after a restart.
+
 ---
 
 ## The bridge
@@ -8597,7 +8650,7 @@ not the protocol, sessions or network behavior.
   enabled HTTPS endpoint registration is acknowledged. That acknowledgement
   closes signaling and fences new dials, and the persisted latch restores the
   fence for the same pairing after restart. Established WebRTC channels can
-  finish. Free and personal bridges retain the existing reconnect behavior.
+  finish. Bridges without hosted access and personal bridges retain the existing reconnect behavior.
 - **Relay broker**: `bridge/src/bin/relay.rs` and `bridge/src/relay_server.rs`
   serve `/ws/device`, `/ws/client` and `/health`. They validate against skriftapp
   over `/internal/*` and forward opaque envelopes for WebRTC signaling.

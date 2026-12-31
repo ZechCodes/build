@@ -319,18 +319,17 @@ systemctl --user daemon-reload
 
 ## Monthly — Cloudflare TURN usage
 
-Cloudflare TURN is free to 1000 GB of egress to clients per month and $0.05
-per GB after that. Only relayed sessions bill: a peer connection that
-settles on a direct (`host`, `srflx` or `prflx`) candidate pair costs
-nothing, and a session that never upgrades off the relay costs nothing here
-either.
+[Cloudflare Realtime pricing](https://developers.cloudflare.com/realtime/sfu/platform/pricing/)
+shares 1,000 GB of monthly egress across TURN and SFU on the Cloudflare
+account. Egress beyond the pool costs $0.05 per GB at list price. A direct
+candidate pair contributes no TURN egress while it carries the connection.
 
-1. Read the month's TURN egress in the Cloudflare dashboard (Realtime → TURN),
-   or query the same numbers from Cloudflare's GraphQL analytics api. Traffic
-   shows up within 30 seconds, so the figure is current, not a billing-cycle
-   estimate.
-2. Compare it against the 1000 GB included. Above it, budget $0.05 per further
-   GB.
+1. Read the month's usage for the key in Cloudflare Realtime → TURN or
+   [GraphQL analytics](https://developers.cloudflare.com/realtime/turn/analytics/).
+   These figures can be delayed and sampled.
+2. Compare the same interval with the administrator usage API or
+   [dev operator report](k8s/dev/README.md#turn-usage). Check coverage and
+   unattributed traffic. Include other keys and SFU when estimating spend.
 3. If egress is climbing, ask how many sessions are actually being relayed.
    **The admin transport page** (`/admin/transport`, administrator permission)
    answers first: sessions in the window bucketed as Direct WebRTC / TURN /

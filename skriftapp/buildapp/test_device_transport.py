@@ -232,7 +232,7 @@ def test_device_transport_rtc_policy_is_shared_by_listing_relay_and_mints(
         mints.append("gateway")
         return "gw_test"
 
-    def ice(*args):
+    def ice(*args, **kwargs):
         mints.append("ice")
         return []
 

@@ -42,6 +42,8 @@ CREDENTIALS_URL = (
 
 # One hung Cloudflare request must not hold a worker thread open indefinitely.
 REQUEST_TIMEOUT_SECONDS = 10
+# Leave room for a legacy retry inside the browser's 15-second ICE deadline.
+TAGGED_TIMEOUT_SECONDS = 2
 
 STUN_ONLY = [{"urls": ["stun:stun.cloudflare.com:3478"]}]
 
@@ -59,18 +61,36 @@ def ice_servers(
     api_token: str,
     ttl_seconds: int = TTL_SECONDS,
     send=requests.post,
+    *,
+    custom_identifier: str | None = None,
 ) -> list[dict]:
     """Cloudflare's ``iceServers`` array verbatim, or the STUN-only list when no
     TURN key is configured."""
     if not key_id or not api_token:
         return deepcopy(STUN_ONLY)
 
+    if custom_identifier:
+        try:
+            servers = _mint(
+                key_id, api_token, {"ttl": ttl_seconds, "customIdentifier": custom_identifier},
+                TAGGED_TIMEOUT_SECONDS, send,
+            )
+            if isinstance(servers, list) and servers:
+                return servers
+        except IceServersUnavailable:
+            # Tag support is optional. Only the original request decides the
+            # user-visible failure, and its TTL and errors stay unchanged.
+            pass
+    return _mint(key_id, api_token, {"ttl": ttl_seconds}, REQUEST_TIMEOUT_SECONDS, send)
+
+
+def _mint(key_id: str, api_token: str, body: dict, timeout: int, send) -> list[dict]:
     try:
         response = send(
             CREDENTIALS_URL.format(key_id=key_id),
-            json={"ttl": ttl_seconds},
+            json=body,
             headers={"Authorization": f"Bearer {api_token}"},
-            timeout=REQUEST_TIMEOUT_SECONDS,
+            timeout=timeout,
         )
     except requests.exceptions.RequestException as exc:
         raise IceServersUnavailable("cloudflare is unreachable") from exc

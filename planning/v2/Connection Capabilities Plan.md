@@ -4,13 +4,15 @@ Design for #877 against `98653fe67`. [Security checklist](<Connection Capabiliti
 
 Give each device one picker. The bridge offers routes, the account grants access to Build services and the user chooses. Ship the picker for existing routes first.
 
-## Decisions for the user
+## Connection decisions
 
 1. **Automatic.** Try the owner's Direct HTTPS addresses first, then personal WebRTC, then Build WebRTC. Require an explicit choice for every tunnel.
-2. **Build TURN.** Start with observation only. I recommend a provisional 20 GB of TURN egress per invited account per month, with an 80% warning. Check real usage before enforcing it.
-3. **Build tunnels.** I recommend one per invited account on request. Keep existing assignments. After 30 days without a client and a week's notice, release the provider tunnel, reserve the hostname and recreate on demand.
+2. **Build TURN.** The Invite preview allowance is **10 GB of TURN egress per account per UTC month** across all devices. Observe and compare with Cloudflare before enforcement.
+3. **Build tunnels.** The Invite preview allowance is **3 hosted tunnels per account**. Keep existing assignments. The proposed idle release policy follows. After 30 days without a client and a week's notice, release the provider tunnel, reserve the hostname and recreate on demand.
 
-Already decided on 31 December 2026 — people without invites get bridge-only access after the invited alpha is running well. Keep today's invite checks until that separate final stage.
+**Invite preview, decided 31 December 2026.** These limits are for the invite preview and may change. Later plans may be paid. Read the plan name, preview flag and effective allowances from the issuer. Keep roles, grants and plans independent. Plan and allowance overrides use the existing operator audit. Show the member their usage in the device menu and Insights, and give administrators overall and per-account usage. Label estimates, freshness and missing measurements clearly.
+
+People without invites get bridge-only access after the invited alpha is running well. Keep today's invite checks until that separate final stage.
 
 ## Picker and consent
 
@@ -119,21 +121,21 @@ Version pre-dial reports separately from [application wire capabilities](../../A
 
 ### TURN
 
-Observe immediately with an opaque random tag per environment and account, separate read-only analytics access and no behavior change. Poll short windows per key and tag, replace overlapping buckets and reconcile against provider totals including untagged use. Measure typical and high usage, reporting delay and aggregate exposure before setting a limit.
+Observe immediately with an opaque random tag per environment and account, separate read-only analytics access and no behavior change. Poll short windows per key and tag, replace overlapping buckets and reconcile against provider totals including untagged use. Recover missing five-minute buckets within provider retention in bounded batches for this UTC month and, on days 1–3, the previous month. Measure typical and high usage, reporting delay and aggregate exposure before enforcing the preview limits.
 
-**Why propose 20 GB?** Fifty fully used allowances consume the shared 1,000 GB if nothing else draws on it. Beyond the pool, 20 GB costs $1 per account at list price. Compared with 10 GB, that doubles room for relay-dependent users for up to $0.50 extra per fully used allowance before overshoot. Sampling and reporting delay allow overshoot.
+**Preview exposure.** At 10 GB (10,000,000,000 bytes) each, 100 fully used allowances consume the shared 1,000 GB if nothing else draws on it. Beyond the pool, 10 GB costs $0.50 per account at list price. Sampling and reporting delay allow overshoot. The observation release does not warn, deny or shorten credentials.
 
-After approval, warn at 80% across devices per UTC month. Show estimated egress, update time and reset date. At the measured limit deny new TURN leases including restarts and legacy calls. Offer authorized STUN-only WebRTC and bridge options. After a proposed 15 minutes of stale accounting pause mints and show “Usage unavailable” with retry time. Rate-limit mints across workers and provide aggregate spend alerts and a global stop.
+In a separate enforcement release, after measurement checks and approval, warn at 80% across devices per UTC month. Show estimated egress, update time and reset date. At the measured limit deny new TURN leases including restarts and legacy calls. Offer authorized STUN-only WebRTC and bridge options. After a proposed 15 minutes of stale accounting pause mints and show “Usage unavailable” with retry time. Rate-limit mints across workers and provide aggregate spend alerts and a global stop.
 
 Once both peers support refresh, shorten 24-hour credentials to a proposed hour. Renew only as needed with fresh authorization and ICE restart when required. Revoke outstanding usernames on abuse or withdrawal. Credentials can be copied and usage can overshoot before enforcement.
 
 ### Build tunnel release and return
 
-Reserve one slot transactionally on explicit setup. Grandfather existing excess and block additions. Count pending, ready, idle and deleting tunnels against capacity until confirmed gone. Keep `HOSTED_TUNNEL_CAPACITY` and `HOSTED_TUNNEL_ACCOUNT_LIMIT` with complete shared inventory, headroom and no automatic purchases. Preserve the [commercial and Public Suffix List gates](<Account Types and Hosted Tunnels Plan.md#capacity-and-operator-inputs>).
+Report held slots immediately. In the later enforcement release reserve one slot transactionally on each explicit setup up to the effective allowance. Grandfather existing excess and block additions. Count pending, ready, idle and deleting tunnels against capacity until confirmed gone. Keep `HOSTED_TUNNEL_CAPACITY` and `HOSTED_TUNNEL_ACCOUNT_LIMIT` with complete shared inventory, headroom and no automatic purchases. Preserve the [commercial and Public Suffix List gates](<Account Types and Hosted Tunnels Plan.md#capacity-and-operator-inputs>).
 
 1. **Measure client use.** Count from the most recent issuer receipt of a verified client opening or live session renewal on this hosted endpoint and generation, using a signed bridge report. Start at first readiness if never used, or migration time for unknown history. Connector uptime, heartbeat, probes and other routes do not count. Use issuer-side admission and renewal leases to cover in-flight reports. Defer removal on missing or uncertain evidence. At day 23 notify the owner in the app with the release date and a Keep action. Allow at least seven days after notice. Use or Keep resets the window. Record Keep separately from actual use.
 2. **Release safely.** After both deadlines pass, lock and recheck the generation, activity, notice and absence of live or opening sessions. Serialize admission and release. A racing use either cancels release or queues a wake after cleanup. Fence claims, withdraw registration, revoke grants and stop the connector. Remove the owned CNAME, confirm no DNS references, disconnect replicas, delete the exact provider tunnel and confirm absence. On uncertainty hold capacity and retry. Never leave DNS pointing at a deleted tunnel.
-3. **Reserve the name only.** Today `hosted_tunnel_store.py` replaces both label and generation. Separate the durable hostname reservation from each provider tunnel name, UUID and secret. Mark the assignment dormant, with no live DNS or credential. Exclude it from automatic creation and orphan cleanup. Free provider capacity, retain the user's logical slot and show “Reserved · reconnect to restore” with Release or Move. Explicit release, ownership change or revocation retires the name. Never transfer it to a new pairing.
+3. **Reserve the name only.** Today `hosted_tunnel_store.py` replaces both label and generation. Separate the durable hostname reservation from each provider tunnel name, UUID and secret. Mark the assignment dormant, with no live DNS or credential. Exclude it from automatic creation and orphan cleanup. Release provider capacity, retain the user's logical slot and show “Reserved · reconnect to restore” with Release or Move. Explicit release, ownership change or revocation retires the name. Never transfer it to a new pairing.
 4. **Wake on demand.** Only an authorized client opening a deliberately selected tunnel or requesting setup can wake it through the issuer. Recheck grant, pairing, capacity and reservation. Coalesce concurrent requests. Create a fresh generation with a distinct provider name, UUID, connector secret and endpoint epoch. Verify exact ownership and DNS target, and require fresh registration and grants. Keep prior generation IDs through reconciliation. Match provider names, DNS ownership markers and target UUIDs in adoption and orphan cleanup. Reject obsolete callbacks, claims and deletes by generation and resource ID. Show setup or capacity delay and offer other routes. Restoring the reserved name may have to wait for capacity.
 
 ## Delivery and risk
@@ -142,12 +144,12 @@ Each row can ship in small reviews. Start observation and the picker together. R
 
 | Work | Dependency and result | Main risk to prove |
 | --- | --- | --- |
-| Observe TURN | Start independently with existing mints. Gather evidence for the budget. | Attribution, privacy and sampling. |
+| Observe TURN | Start independently with existing mints. Check attribution and totals before enforcement. | Attribution, privacy and sampling. |
 | 1. Picker | Existing APIs only. Show and save current choices on web and desktop. | Legacy issuer restrictions, cache and reader consent. |
 | 2. Direct HTTPS | Develop endpoint migration, owner proofs and CLI alongside 1. Ship app setup and certificate reload after 1. Add concurrent addresses and personal tunnels next. | Grant isolation, certificate rotation and lockout. |
 | 3. Own STUN/TURN | Develop signaling after the owner proof contract in 2. Ship after 2 with sealed discovery and private settings. | Unauthorized server requests and credential disclosure. |
 | Independent grants | Prepare in parallel with 2. Activate per pairing after picker and compatible signaling. | Legacy automatic provisioning or transport lockout. |
-| Limits and idle release | In parallel after grants. TURN requires measurements and approved limits. Tunnel release requires endpoint isolation, client activity evidence and approved policy. | Overspend, false inactivity and dangling DNS. |
+| Limits and idle release | In parallel after grants. TURN requires measurements checked against provider totals. Tunnel release requires endpoint isolation, client activity evidence and approved policy. | Overspend, false inactivity and dangling DNS. |
 | Last. Bridge-only access | After the invited alpha runs reliably, review recovery, costs and failure rates. Ship behind a separate switch. | Re-admitting revoked users or leaking paid services. |
 
 All earlier work keeps current invite gates. Only the last stage changes `alpha_membership.py` and related browser and desktop entry, device approval, heartbeat, relay, HTTP and SQL authorization checks. Admit active bridge-only users there while retaining pairing, abuse controls, device limits and separate paid-service and alpha feature checks.

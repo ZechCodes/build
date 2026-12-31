@@ -20,14 +20,14 @@ const modules = {
 };
 const session = await useLayoutSession([], [Object.values(modules)]);
 
-async function openApp(page, basePath, { devices, theme = "light", hash, savedAddress, desktop = false, fresh = false } = {}) {
+async function openApp(page, basePath, { devices, theme = "light", hash, savedAddress, desktop = false, fresh = false, live = false } = {}) {
   page.setDefaultTimeout(10_000);
   await page.route("https://**", (route) => route.abort("internetdisconnected"));
   await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
   await mountLayout(page, body, { basePath });
   await loadBrowserModules(page, modules, basePath);
-  await page.evaluate(async ({ devices, theme, hash, accountId, savedAddress, desktop, fresh }) => {
-    const { app, cache, connections, ring, rail, toolbar, ui } = window.__layoutModules;
+  await page.evaluate(async ({ devices, theme, hash, accountId, savedAddress, desktop, fresh, live }) => {
+    const { app, cache, connections, contexts, ring, rail, toolbar, ui } = window.__layoutModules;
     document.documentElement.dataset.theme = theme;
     const meta = document.createElement("meta");
     meta.name = "build-account-id";
@@ -44,13 +44,26 @@ async function openApp(page, basePath, { devices, theme = "light", hash, savedAd
     history.replaceState(null, "", hash);
     await cache.writeCached(cache.DEVICES_ADDRESS, devices);
     app.App.devices = devices;
+    if (live) {
+      const [{ id: deviceId }] = devices;
+      await connections.restoreHttpConnections();
+      const selection = connections.deviceTransportFor(deviceId);
+      const held = { closes: 0 };
+      held.session = {
+        deviceId, transport: "http", transportSource: selection.source,
+        transportSelectionKey: selection.key, transportHostname: new URL(selection.origin).hostname,
+        terminalTransport: "wss", async call() { return {}; }, close() { held.closes += 1; },
+      };
+      held.lifetime = contexts.adoptDeviceConnection(held.session).lifetime;
+      window.__pickerConnection = held;
+    }
     app.App.gated = false;
     ring.mountConnectionStatus();
     app.initRouter();
     rail.initInboxRail();
     toolbar.initToolbar();
     app.render();
-  }, { devices, theme, hash, accountId: connectionAccount, savedAddress, desktop, fresh });
+  }, { devices, theme, hash, accountId: connectionAccount, savedAddress, desktop, fresh, live });
 }
 
 async function expectNoSidewaysScroll(page) {
@@ -67,6 +80,7 @@ const hostedDevice = (rtcAllowed, revision = 1, origin = "https://workstation.ex
   transport: { source: "hosted", origin, rtc_allowed: rtcAllowed, reason: null, assignment_revision: revision },
 });
 const picker = (page) => page.locator("#device-http-transport");
+const reviewCard = (page) => picker(page).locator("[data-connection-recovery]");
 const routeOption = (page, id) => picker(page).locator(`[data-connection-choice="${id}"]`);
 const savedOption = (page) => picker(page).locator('[data-connection-choice][data-selected]');
 
@@ -123,6 +137,45 @@ it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "
     }, { width, height: 800, hasTouch: width <= 760 });
   }, 30_000);
 
+it.each([390, 1440])("keeps the current hosted connection with one click at %s px", async (width) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = hostedDevice(false);
+    await openApp(page, basePath, {
+      theme: "dark", hash: "#/device/workstation/settings/connection", devices: [device], desktop: width === 1440, live: true,
+    });
+    await reviewCard(page).getByText(/Cloudflare can read or change/).waitFor();
+    await page.waitForFunction(() => Number.isInteger(window.__layoutModules.app.App.deviceTransportPolicy?.order));
+    const requests = [];
+    page.on("request", (request) => {
+      if (["fetch", "xhr", "websocket"].includes(request.resourceType())) requests.push(new URL(request.url()).pathname);
+    });
+    const dials = () => page.evaluate(() => window.buildConnectionDiagnostics().events.filter((event) => event.event === "dial").length);
+    const before = await dials();
+    const keep = reviewCard(page).getByRole("button").first();
+    expect(await keep.textContent()).toBe("Keep this connection");
+    await expectNoSidewaysScroll(page);
+    await captureLayout(page, `connection-keep-migration-${width}-dark.png`);
+    await keep.click();
+
+    expect(await page.getByRole("dialog").count()).toBe(0);
+    await reviewCard(page).waitFor({ state: "hidden" });
+    await routeOption(page, "hosted").getByText("Selected").waitFor();
+    expect(await page.evaluate((deviceId) => {
+      const { connections, contexts } = window.__layoutModules;
+      const held = window.__pickerConnection;
+      return {
+        sameSession: contexts.contextFor(deviceId)?.session === held.session,
+        sameLifetime: held.lifetime.current(),
+        closes: held.closes,
+        needsConsent: connections.connectionOptionsFor(deviceId).needsConsent,
+      };
+    }, device.id)).toEqual({ sameSession: true, sameLifetime: true, closes: 0, needsConsent: false });
+    expect(await dials()).toBe(before);
+    expect(requests).toEqual([]);
+    await captureLayout(page, `connection-kept-${width}-dark.png`);
+  }, { width, height: 800, hasTouch: width === 390 });
+}, 30_000);
+
 it("keeps a failed connection pinned until another choice is saved", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const device = hostedDevice(true);
@@ -172,31 +225,36 @@ it("keeps Automatic on a new client as the device starts offering a tunnel", asy
   }, { width: 390, height: 800, hasTouch: true });
 }, 30_000);
 
-it("renders a changed tunnel address and requires a fresh confirmation", async () => {
+it.each([390, 1440])("reviews the changed tunnel address and requires a fresh confirmation at %s px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
     const device = hostedDevice(true);
     const rotated = hostedDevice(true, 2, "https://replacement.example.test");
     await openApp(page, basePath, { theme: "dark", hash: "#/device/workstation/settings/connection", devices: [device] });
     await routeOption(page, "hosted").getByRole("button").click();
     await page.getByRole("button", { name: "Use connection", exact: true }).click();
-    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("hosted");
+    await routeOption(page, "hosted").getByText("Selected").waitFor();
     await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [rotated] } }));
     await page.evaluate(() => window.__layoutModules.devices.readPresence());
     await routeOption(page, "hosted").getByText(rotated.transport.origin).waitFor();
     await picker(page).getByText(device.transport.origin, { exact: true }).waitFor();
     await picker(page).getByText("Review your saved connection", { exact: true }).waitFor();
-    await captureLayout(page, "connection-changed-pin-390-dark.png");
-    await routeOption(page, "hosted").scrollIntoViewIfNeeded();
-    await captureLayout(page, "connection-changed-options-390-dark.png");
-    await routeOption(page, "hosted").getByRole("button").click();
+    const reviewNew = reviewCard(page).getByRole("button").first();
+    expect(await reviewNew.textContent()).toBe("Review new address");
+    await expectNoSidewaysScroll(page);
+    await captureLayout(page, `connection-changed-pin-${width}-dark.png`);
+    await reviewNew.click();
     const review = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
     await review.waitFor();
     expect(await review.innerText()).toContain(rotated.transport.origin);
-    await captureLayout(page, "connection-changed-disclosure-390-dark.png");
-    await page.getByRole("button", { name: "Use connection", exact: true }).click();
-    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("hosted");
+    expect(await review.innerText()).not.toContain(device.transport.origin);
+    expect(await review.innerText()).toContain("Cloudflare can read or change");
+    await expectNoSidewaysScroll(page);
+    await captureLayout(page, `connection-changed-disclosure-${width}-dark.png`);
+    await review.getByRole("button", { name: "Use connection", exact: true }).click();
+    await routeOption(page, "hosted").getByText("Selected").waitFor();
     await expect.poll(() => picker(page).getByText(device.transport.origin, { exact: true }).count()).toBe(0);
-  }, { width: 390, height: 800, hasTouch: true });
+    await captureLayout(page, `connection-changed-kept-${width}-dark.png`);
+  }, { width, height: 800, hasTouch: width === 390 });
 }, 30_000);
 
 it("offers the personal address, asks for local access and removes a different saved address", async () => {

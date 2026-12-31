@@ -25,7 +25,8 @@ async function open(width, mode = "motion") {
     if (message.type() === "error") errors.push(message.text());
   });
   page.on("request", request => {
-    if (/\/day(-phone)?\.(mp4|webp)$/.test(request.url())) media.push(request.url().split("/").pop());
+    const asset = request.url().match(/\/(day(?:-phone)?)\.[\w-]{8}\.(mp4|webp)$/);
+    if (asset) media.push(asset[1] + "." + asset[2]);
   });
   if (mode === "save") {
     await page.addInitScript(() => Object.defineProperty(navigator.connection, "saveData", { value: true }));
@@ -232,7 +233,8 @@ async function checkFilm(width) {
   await page.getByRole("button", { name: "Pause film" }).waitFor();
   assert.equal(media[0], file + ".webp");
   assert.ok(media.includes(file + ".mp4"));
-  assert.ok(await page.locator(".frames img").evaluate((img, file) => img.currentSrc.endsWith(file + ".webp"), file));
+  assert.ok(await page.locator(".frames img").evaluate((img, file) =>
+    img.currentSrc.split("/").pop().startsWith(file + "."), file));
   assert.ok(media.every(name => name === file + ".mp4" || name === file + ".webp"));
   assert.ok(await video.evaluate(v => v.muted && v.loop && v.playsInline && v.videoWidth > 0));
   await checkLayout(page, width);
@@ -277,7 +279,19 @@ async function checkPoster(mode) {
   assert.equal(await page.locator(".dispatch[data-playing]").count(), 0);
   assert.equal(await page.locator(".dispatch[data-motion]").count(), 0);
   assert.deepEqual(media, ["day-phone.webp"], mode);
-  assert.ok(await page.locator(".day button").isHidden());
+  if (mode === "static") {
+    assert.ok(await page.locator(".day button").isHidden());
+  } else {
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.getByRole("button", { name: "Play film" }).click();
+    await page.getByRole("button", { name: "Pause film" }).waitFor();
+    assert.deepEqual([...new Set(media)], ["day-phone.webp", "day-phone.mp4"]);
+    // Play opts into this file only, not another download on rotation.
+    await page.setViewportSize(viewport(1440));
+    await page.getByRole("button", { name: "Play film" }).waitFor();
+    assert.ok(await page.locator("video").evaluate(v => v.hidden && !v.hasAttribute("src")));
+    assert.ok(!media.includes("day.mp4"));
+  }
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -290,9 +304,10 @@ async function checkPreferences() {
   await page.setViewportSize(viewport(390));
   await page.locator("video").waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "Play film" }).click();
-  await page.waitForFunction(() => document.querySelector("video").videoWidth === 804);
+  await page.getByRole("button", { name: "Pause film" }).waitFor();
+  assert.equal(await page.locator("video").evaluate(v => v.videoWidth), 804);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await toggle.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Play film" }).waitFor();
   assert.ok(await page.locator("video").evaluate(v => v.paused && v.hidden));
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.getByRole("button", { name: "Pause film" }).waitFor();

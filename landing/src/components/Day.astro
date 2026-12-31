@@ -1,11 +1,17 @@
+---
+import film from "../media/day.mp4?url";
+import phoneFilm from "../media/day-phone.mp4?url";
+import poster from "../media/day.webp?url";
+import phonePoster from "../media/day-phone.webp?url";
+---
 <div class="day">
   <div class="frames">
     <picture>
-      <source media="(max-width: 760px)" srcset="/landing/generated/day-phone.webp" width="804" height="938" />
-      <img src="/landing/generated/day.webp" width="1440" height="810" alt="" fetchpriority="high" />
+      <source media="(max-width: 760px)" srcset={phonePoster} width="804" height="938" />
+      <img src={poster} width="1440" height="810" alt="" fetchpriority="high" />
     </picture>
     <video hidden muted playsinline loop preload="none" aria-hidden="true"
-      data-phone-film="/landing/generated/day-phone.mp4" data-film="/landing/generated/day.mp4"></video>
+      data-phone-film={phoneFilm} data-film={film}></video>
   </div>
   <button type="button" hidden aria-label="Play film">
     <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="currentColor">

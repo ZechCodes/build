@@ -6,6 +6,7 @@ const phone = matchMedia(day.querySelector("picture source").media);
 const connection = navigator.connection;
 let paused = false;
 let visible = false;
+let optedIn = false;
 
 function showPlayback(playing) {
   button.setAttribute("aria-label", playing ? "Pause film" : "Play film");
@@ -13,19 +14,26 @@ function showPlayback(playing) {
 }
 
 function posterOnly() {
-  return still.matches || connection?.saveData;
+  return !optedIn && (still.matches || connection?.saveData);
 }
 
 function updateFilm() {
   const file = phone.matches ? video.dataset.phoneFilm : video.dataset.film;
-  const changed = video.getAttribute("src") !== file;
-  if (changed || posterOnly()) video.hidden = true;
+  // Drop the previous download on a breakpoint or preference change.
+  if (video.getAttribute("src") !== file || posterOnly()) {
+    video.hidden = true;
+    if (video.hasAttribute("src")) {
+      video.removeAttribute("src");
+      video.load();
+    }
+  }
   if (posterOnly() || !visible || paused) {
     video.pause();
-    button.hidden = Boolean(posterOnly() || !video.hasAttribute("src") || video.error);
+    button.hidden = Boolean(video.error);
+    showPlayback(false);
     return;
   }
-  if (changed) video.src = file;
+  if (!video.hasAttribute("src")) video.src = file;
   video.play().catch(error => {
     // A browser can require a user gesture even for muted video.
     if (error.name === "NotAllowedError" && !posterOnly()) {
@@ -40,10 +48,11 @@ video.addEventListener("playing", () => {
   video.hidden = button.hidden = false;
   showPlayback(true);
 });
-video.addEventListener("pause", () => showPlayback(false));
+video.addEventListener("pause", () => { if (video.paused) showPlayback(false); });
 video.addEventListener("error", () => { video.hidden = button.hidden = true; });
 button.addEventListener("click", () => {
   paused = !video.paused;
+  if (!paused) optedIn = true;
   updateFilm();
 });
 
@@ -53,7 +62,16 @@ day.querySelector("img").decode().catch(() => {}).then(() => {
     visible = entry.isIntersecting;
     updateFilm();
   }).observe(day);
-  for (const preference of [still, phone, connection]) {
-    preference?.addEventListener("change", updateFilm);
+  function resetChoice() {
+    optedIn = false;
+    updateFilm();
   }
+  phone.addEventListener("change", resetChoice);
+  still.addEventListener("change", resetChoice);
+  let saveData = connection?.saveData;
+  connection?.addEventListener("change", () => {
+    if (connection.saveData === saveData) return;
+    saveData = connection.saveData;
+    resetChoice();
+  });
 });

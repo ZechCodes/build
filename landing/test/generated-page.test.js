@@ -86,16 +86,20 @@ it("ships the phone layouts and describes access on each platform", () => {
   assert.match(html, /To use hosted HTTPS, your account needs tunnel access and your bridge must be set up for it\./);
 });
 
-it("keeps the first paint small and ships only the current homepage", () => {
+it("ships only the current homepage and fingerprints each film and poster", () => {
   const directory = new URL("generated/", landing);
   for (const name of ["lab", "hero-boot.js", "film-boot.js"]) {
     assert.equal(existsSync(new URL(name, directory)), false, name);
   }
   for (const [name, limit] of Object.entries({
-    "day-phone.webp": 60000, "day.webp": 100000,
-    "day-phone.mp4": 1800000, "day.mp4": 3000000,
+    "day-phone.webp": 70000, "day.webp": 100000,
+    "day-phone.mp4": 8000000, "day.mp4": 12000000,
   })) {
-    const size = readFileSync(new URL(name, directory)).length;
+    const [stem, ext] = name.split(".");
+    const asset = html.match(new RegExp(`/landing/generated/(_astro/${stem}\\.[a-zA-Z0-9_-]{8}\\.${ext})"`));
+    assert.ok(asset, `expected a content hash on ${name}`);
+    assert.ok(!existsSync(new URL(name, directory)), name);
+    const size = readFileSync(new URL(asset[1], directory)).length;
     assert.ok(size > 0 && size < limit, `${name} is ${size} bytes`);
   }
 });

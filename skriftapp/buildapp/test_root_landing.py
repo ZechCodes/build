@@ -54,8 +54,8 @@ CANONICAL_REPOSITORY_URL = "https://github.com/ZechCodes/build"
 # so these checks run on a tree that has never run `npm run build`.
 GENERATED_DOCUMENT = (
     "<!doctype html><html lang=\"en\"><head><title>Build</title></head>"
-    '<body><main><picture><img src="/landing/generated/day.webp" alt=""></picture>'
-    '<video muted loop data-film="/landing/generated/day.mp4"></video>'
+    '<body><main><picture><img src="/landing/generated/_astro/day.a1B2c3D4.webp" alt=""></picture>'
+    '<video muted loop data-film="/landing/generated/_astro/day.1Ab-x93W.mp4"></video>'
     "{{activity_section}}</main>"
     '<footer><a href="{{repository_url}}">GitHub</a></footer>'
     "</body></html>\n"
@@ -88,10 +88,10 @@ GENERATED_MEDIA_TYPES = (
     ("generated/_astro/index.Dd5lpgnm.js", "text/javascript"),
     ("generated/_astro/index.CngaKg5u.css", "text/css"),
     ("generated/waitlist-boot.js", "text/javascript"),
-    ("generated/day.mp4", "video/mp4"),
-    ("generated/day-phone.mp4", "video/mp4"),
-    ("generated/day.webp", "image/webp"),
-    ("generated/day-phone.webp", "image/webp"),
+    ("generated/_astro/day.1Ab-x93W.mp4", "video/mp4"),
+    ("generated/_astro/day-phone.r83f9_aP.mp4", "video/mp4"),
+    ("generated/_astro/day.a1B2c3D4.webp", "image/webp"),
+    ("generated/_astro/day-phone.BDfCZbZK.webp", "image/webp"),
     ("generated/app/review.webp", "image/webp"),
 )
 
@@ -358,8 +358,10 @@ def test_deploy_smoke_checks_the_homepage_and_critical_assets():
     workflow = CI_WORKFLOW_PATH.read_text()
     for expected in (
         "Build — Build software from anywhere",
-        "/landing/generated/day.mp4",
-        "/landing/generated/day-phone.webp",
+        "for stem in day day-phone",
+        "for ext in mp4 webp",
+        "/landing/generated/_astro/",
+        "--range 0-1",
         "/landing/generated/app/review.webp",
         "/landing/generated/waitlist-boot.js",
     ):

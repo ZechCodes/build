@@ -13,7 +13,7 @@ for clip in "$@"; do
   fi
 done
 
-out=$(dirname "$0")/public
+out=$(dirname "$0")/src/media
 inputs=(-i "$1")
 source='[0:v]'
 if [[ $# == 3 ]]; then

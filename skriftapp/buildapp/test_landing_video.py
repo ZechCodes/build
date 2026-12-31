@@ -6,8 +6,8 @@ from litestar.testing import TestClient
 
 from buildapp.root_controller import RootController
 
-FILM = "/landing/generated/day.mp4"
-PHONE = "/landing/generated/day-phone.mp4"
+FILM = "/landing/generated/_astro/day.1Ab-x93W.mp4"
+PHONE = "/landing/generated/_astro/day-phone.r83f9_aP.mp4"
 CONTENT = b"0123456789"
 
 
@@ -15,9 +15,9 @@ CONTENT = b"0123456789"
 def client(monkeypatch, tmp_path):
     landing = tmp_path / "landing"
     monkeypatch.setattr("buildapp.root_controller.LANDING_DIR", landing)
-    generated = landing / "generated"
+    generated = landing / "generated/_astro"
     generated.mkdir(parents=True)
-    for name in ("day.mp4", "day-phone.mp4", "day.webp"):
+    for name in ("day.1Ab-x93W.mp4", "day-phone.r83f9_aP.mp4", "day.a1B2c3D4.webp"):
         (generated / name).write_bytes(CONTENT)
     with TestClient(Litestar([RootController])) as client:
         yield client
@@ -39,6 +39,7 @@ def test_partial_film(client, film, request_range, expected, content_range):
     response = client.get(film, headers={"Range": request_range})
     assert response.status_code == 206
     assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert response.headers["content-type"] == "video/mp4"
     assert response.headers["content-range"] == content_range
     assert response.headers["content-length"] == str(len(expected))
@@ -49,6 +50,7 @@ def test_partial_film(client, film, request_range, expected, content_range):
 def test_unsatisfiable_range_gives_the_film_length(client, request_range):
     response = client.get(FILM, headers={"Range": request_range})
     assert response.status_code == 416
+    assert "immutable" not in response.headers.get("cache-control", "")
     assert response.headers["content-range"] == "bytes */10"
     assert response.content == b""
 
@@ -70,40 +72,54 @@ def test_whole_film_for_missing_or_unsupported_ranges(client, headers):
     response = client.get(FILM, headers=headers)
     assert response.status_code == 200
     assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert "content-range" not in response.headers
     assert response.content == CONTENT
 
 
+def test_plain_poster_is_not_immutable(client, tmp_path):
+    (tmp_path / "landing/generated/day.webp").write_bytes(CONTENT)
+    response = client.get("/landing/generated/day.webp")
+    assert response.status_code == 200
+    assert "immutable" not in response.headers.get("cache-control", "")
+
+
 def test_poster_ignores_ranges(client):
-    response = client.get("/landing/generated/day.webp", headers={"Range": "bytes=0-1"})
+    poster = "/landing/generated/_astro/day.a1B2c3D4.webp"
+    response = client.get(poster, headers={"Range": "bytes=0-1"})
     assert response.status_code == 200
     assert "accept-ranges" not in response.headers
+    assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
     assert response.content == CONTENT
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "generated/draft.mp4",
-        "generated/day.MP4",
-        "generated/app/day.mp4",
-        "day.mp4",
-        "generated/missing.mp4",
-        "generated/%2e%2e/generated/day.mp4",
-        "%2e%2e/day.mp4",
+        "generated/_astro/draft.mp4",
+        "generated/_astro/day.mp4",
+        "generated/day.mp4",
+        "generated/_astro/day.MP4",
+        "generated/_astro/app/day.1Ab-x93W.mp4",
+        "day.1Ab-x93W.mp4",
+        "generated/_astro/missing.mp4",
+        "generated/_astro/%2e%2e/_astro/day.1Ab-x93W.mp4",
+        "%2e%2e/day.1Ab-x93W.mp4",
     ],
 )
 def test_other_movie_paths_are_unavailable(client, tmp_path, path):
     landing = tmp_path / "landing"
-    (landing / "generated/app").mkdir()
+    (landing / "generated/_astro/app").mkdir()
     for name in (
-        "generated/draft.mp4",
-        "generated/day.MP4",
-        "generated/app/day.mp4",
-        "day.mp4",
+        "generated/_astro/draft.mp4",
+        "generated/_astro/day.mp4",
+        "generated/day.mp4",
+        "generated/_astro/day.MP4",
+        "generated/_astro/app/day.1Ab-x93W.mp4",
+        "day.1Ab-x93W.mp4",
     ):
         (landing / name).write_bytes(CONTENT)
-    (tmp_path / "day.mp4").write_bytes(CONTENT)
+    (tmp_path / "day.1Ab-x93W.mp4").write_bytes(CONTENT)
     for headers in ({}, {"Range": "bytes=0-1"}):
         response = client.get("/landing/" + path, headers=headers)
         assert response.status_code == 404
@@ -112,12 +128,12 @@ def test_other_movie_paths_are_unavailable(client, tmp_path, path):
 @pytest.mark.parametrize(
     ("alias", "target"),
     [
-        ("generated/day.mp4", "other/day.mp4"),
-        ("generated/day.mp4", "other/image.webp"),
-        ("generated/day-phone.mp4", "generated/day.mp4"),
-        ("generated/day.mp4", "../outside.mp4"),
-        ("generated/alias.mp4", "generated/day.mp4"),
-        ("generated/alias.webp", "generated/day.mp4"),
+        ("generated/_astro/day.1Ab-x93W.mp4", "other/day.1Ab-x93W.mp4"),
+        ("generated/_astro/day.1Ab-x93W.mp4", "other/image.webp"),
+        ("generated/_astro/day-phone.r83f9_aP.mp4", "generated/_astro/day.1Ab-x93W.mp4"),
+        ("generated/_astro/day.1Ab-x93W.mp4", "../outside.mp4"),
+        ("generated/_astro/alias.mp4", "generated/_astro/day.1Ab-x93W.mp4"),
+        ("generated/_astro/alias.webp", "generated/_astro/day.1Ab-x93W.mp4"),
     ],
 )
 def test_movie_paths_cannot_be_symlinks(client, tmp_path, alias, target):
@@ -132,5 +148,5 @@ def test_movie_paths_cannot_be_symlinks(client, tmp_path, alias, target):
 
 
 def test_missing_film_returns_not_found(client, tmp_path):
-    (tmp_path / "landing/generated/day-phone.mp4").unlink()
+    (tmp_path / "landing/generated/_astro/day-phone.r83f9_aP.mp4").unlink()
     assert client.get(PHONE, headers={"Range": "bytes=0-1"}).status_code == 404

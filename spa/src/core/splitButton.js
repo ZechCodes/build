@@ -515,15 +515,16 @@ export function mountSplitMenu(container, {
   if (caret && menu) {
     const keys = menuKeyboard({ caret, menu, isOpen: () => menuIsOpen, openMenu, closeMenu, choose });
     caret.onmousedown = (event) => {
-      if (menuIsOpen) keepMenuFocus(event);
+      if (menuIsOpen && container.contains(document.activeElement)) keepMenuFocus(event);
     };
     caret.onclick = (event) => {
       event.stopPropagation();
       if (caret.disabled) return;
-      if (menuIsOpen) {
-        closeMenu();
-        caret.focus({ preventScroll: true });
-      } else openMenu();
+      if (!menuIsOpen) return openMenu();
+      // Blur commits a slider preview before close resets it. Moving focus
+      // to the caret can itself close the menu (the Inbox view switcher).
+      if (menu.contains(document.activeElement)) caret.focus({ preventScroll: true });
+      if (menuIsOpen) closeMenu();
     };
     caret.onkeydown = keys.onCaretKey;
     menu.onkeydown = keys.onMenuKey;

@@ -923,7 +923,7 @@ const sourceFingerprintParts = {
   // #1228: Mark later / Promote / Detach (tasks.update) and Add sub-task (tasks.create); a refusal re-reads the cached lists and summary (no RPC).
   "core/taskSubtaskActions.js": ["9641ccf3", "f14e04d5", "761f38dc", "cbe7912b", "6e3ba3e1", "6c0f0a1c", "f21a404d", "5e09c264"],
   "core/taskSummaryReader.js": ["a9ed4098", "48ff6f48", "9c6a8e42", "a99e8210", "e43a6187", "b3795253", "25a4a110", "65591e0c"],
-  "core/taskView.js": ["a0d33122", "69f0e302", "f681ae3c", "89bdf6d1", "ae39e249", "7491c131", "606c31f4", "980f2674"],
+  "core/taskView.js": ["2fab5d41", "33a542ce", "feb2cb7b", "e02b0faf", "c677d037", "17dcf628", "7568a10f", "69fc60b6"],
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
@@ -1084,7 +1084,7 @@ const sourceFingerprintParts = {
   "push.js": ["db12600b", "f62bc315", "b24af0c7", "8d28b42d", "e7624b01", "0ac3ec3a", "d5efdc06", "9818f06a"],
   // #1065: browser teardown follows its containing overlay or page host; filesystem RPC edges are unchanged.
   // #1488: Opt-in Cancel markup for the wizard leaves filesystem methods and arguments unchanged.
-  "sheets/browser.js": ["56c0a13a", "24c5ef29", "61e7bfde", "55499279", "44abb4ea", "b00c86c7", "d6f4ad1c", "f2a25437"],
+  "sheets/browser.js": ["a3fd845b", "a85db68a", "8d83cb17", "b6a9ee03", "0f792797", "b464fc95", "d48effd7", "fb9f4759"],
   "sheets/newRepo.js": ["2aa62eb9", "1256b93f", "6d69e55c", "9aadf051", "0ca4505a", "35eb191a", "7c08d8f9", "f4a68f66"],
   // #997 projectSettings.js:232: the existing project.list loader delegates to owned device recovery.
   // #1065: positive ownership evidence gates both card rendering and editing.save.

@@ -25,7 +25,12 @@ export function assetOpener(deviceId, locator) {
   return open;
 }
 
-export const fileAsset = (scope, path) => ({ kind: "file", ...scope, path });
+export function fileAsset(scope, path) {
+  const locator = { kind: "file", ...scope, path };
+  // A workspace root's conversation hint is for Git and cache routing.
+  if (locator.workspace_id && locator.source_id) delete locator.entity_id;
+  return locator;
+}
 
 export const taskAttachmentAsset = (taskId, path) => ({ kind: "task_attachment", task_id: taskId, path });
 

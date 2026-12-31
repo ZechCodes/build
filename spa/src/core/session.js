@@ -25,6 +25,7 @@ import { peerHeardAt } from "./pathLiveness.js";
 import { recordConnectionDiagnostic } from "./connectionDiagnostics.js";
 import { createBridgeEpoch, endedOpeningError } from "./bridgeEpoch.js";
 import { createSessionVoice } from "./voiceAgent/sessionVoice.js";
+import { createRtcSessionAssets } from "./rtcSessionAssets.js";
 
 export { DEFAULT_RPC_TIMEOUT_MS };
 
@@ -164,6 +165,7 @@ export async function openSession({
   let pathProbe = null;
   /** Voice over this session's peer (voiceAgent/sessionVoice.js). */
   let voice = null;
+  let assets = null;
   /** Whether this session's peer is renegotiating (`watchRecovery`). Nothing
    *  says so until the caller has opened a peer link and handed it over, and a
    *  session with no link is a session nothing is putting right. */
@@ -175,6 +177,7 @@ export async function openSession({
     severed = true;
     greetingGate.end();
     voice?.end();
+    assets?.end();
     pathProbe?.stop();
     const gone = new Error("your device went offline");
     rpc?.fail(gone);
@@ -203,6 +206,7 @@ export async function openSession({
   };
 
   const minted = await rendezvous.mint({});
+  assets = createRtcSessionAssets({ transport, sessionKeyB64: minted.sessionKeyB64 });
   rpc = createSessionRpc({
     transport,
     ...minted,
@@ -291,8 +295,10 @@ export async function openSession({
     acceptGreeting: (greeting, options) => {
       if (!bridgeEpoch.acceptGreeting(greeting, options)) return false;
       voice.greeted(greeting);
+      assets.greeted(greeting);
       return true;
     },
+    get assets() { return assets.assets; },
     lastPeerAt: () => peerHeardAt(rpc, carrierSwitch.active()),
     voiceActive: voice.active,
     voiceSupport: voice.voiceSupport,
@@ -317,6 +323,7 @@ export async function openSession({
      */
     installAdapter: (selection, options) => {
       adapter = selection && !selection.unsupported ? selection.create(rawCall, options) : null;
+      if (!adapter) assets.end();
       greetingGate.install(adapter);
       return adapter;
     },
@@ -327,7 +334,10 @@ export async function openSession({
     onPush: (fn) => rpc.onPush(fn),
     /** Ride this DataChannel, or `null` when it has gone. Nothing carries this
      *  session in between. */
-    peer: (peerCarrier) => carrierSwitch.peer(peerCarrier),
+    peer: (peerCarrier) => {
+      assets.carry(peerCarrier);
+      return carrierSwitch.peer(peerCarrier);
+    },
 
     /**
      * Ask this session whether its path is still there, deliberately.
@@ -415,6 +425,7 @@ export async function openSession({
       severed = true;
       greetingGate.end();
       voice.end();
+      assets.end();
       pathProbe?.stop();
       carrierSwitch.fail(error);
       rpc.fail(error);
@@ -431,6 +442,7 @@ export async function openSession({
       severed = true;
       greetingGate.end();
       voice.end();
+      assets.end();
       pathProbe?.stop();
       rpc.close(new Error("session closed"));
       signaling?.close(); // the rendezvous is the caller's; this lease on it is ours

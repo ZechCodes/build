@@ -2645,8 +2645,13 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 }
 .rail-body .thread-speaker[data-pinned]::before {
   inset-inline:calc(0px - var(--thread-rail-inset, 0px)) calc(0px - var(--thread-end-inset));
-  bottom:-20px; animation:none;
-  background:var(--chat); mask-image:linear-gradient(black calc(100% - 10px), transparent);
+  animation:none;
+}
+/* Both transcripts fade the scrolling text just below the pinned name. */
+.rail-body .thread-speaker[data-pinned]::before,
+.task-chat-scroll .task-entry-head[data-pinned]::before {
+  bottom:-14px; background:var(--chat);
+  mask-image:linear-gradient(black calc(100% - 8px), transparent);
 }
 .rail-head:has(+ .floating-panels[hidden] + .rail-body .thread-speaker[data-pinned]) {
   border-bottom-color:transparent; background:var(--chat);

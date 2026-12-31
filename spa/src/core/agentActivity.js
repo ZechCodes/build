@@ -67,13 +67,14 @@ function rememberChoice(key, onChange) {
   };
 }
 
-// Hit-test once through the overlay. The row, rather than its author line,
-// also finds a continuation whose repeated name is hidden in the flow.
+// The speaker's top padding reaches the edge before its message does.
+// A continuation has no visible speaker yet, so also look for its row.
 function speakerAtEdge(scroller, edge) {
   if (scroller.hasAttribute("data-short-phone-chat")) return null;
   const { left, width } = scroller.getBoundingClientRect();
   const stack = scroller.ownerDocument.elementsFromPoint(left + width / 2, edge + 0.5);
-  const row = stack.find(el => scroller.contains(el) && el.querySelector(":scope > .thread-speaker"));
+  const hit = stack.find(el => el.matches(".thread-speaker, .thread-continues") && scroller.contains(el));
+  const row = hit?.matches(".thread-speaker") ? hit.parentElement : hit;
   // Let a grouped message's first line pass before repeating the name.
   if (row?.matches(".thread-continues") && row.getBoundingClientRect().top > edge - 36) return null;
   return row?.querySelector(":scope > .thread-speaker");

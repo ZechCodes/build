@@ -9643,8 +9643,9 @@ current greeting when starting a write. Their SVG actions appear on hover or
 keyboard focus; right-click, Context Menu / Shift+F10, or a stationary touch hold opens
 `fileContextMenu.js`, reusing `longPress.js` and the shared menu chrome. File
 rows offer a binary-safe download through `fileDownload.js`; directory rows
-reuse the scoped upload picker and inline New directory flow. Downloads use
-version-checked body pages or refuse incomplete results on older bridges. Folder downloads are not offered.
+reuse the scoped upload picker and inline New directory flow. Downloads use one
+stream where the connection offers it, otherwise version-checked body pages.
+Older bridges refuse incomplete results. Folder downloads are not offered.
 Ordinary taps retain their navigation behavior.
 `fileUploads.js` owns an in-memory
 queue per device, streams at most two files with sequential acknowledged chunks,
@@ -9675,8 +9676,8 @@ the file. Drawing a message never fetches an oversized attachment body.
 `assetSave.js` saves a file from one stream when its caller passes an opener.
 It checks the length, holds the last bytes back until the stream ends cleanly
 and discards the output if the stream fails, the file changed or the owner has
-let go. A refused stream is never retried as pages. Callers without an opener
-save by pages. Bytes the page already holds are saved without a request, but
+let go. A refused stream is never retried as pages. Files saves use a stream
+whenever the connection offers one. Callers without an opener save by pages. Bytes the page already holds are saved without a request, but
 only when they are the whole file.
 
 ### References and diff links

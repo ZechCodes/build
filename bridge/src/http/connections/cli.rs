@@ -87,6 +87,9 @@ fn list(connections: &Connections) -> Result<String, String> {
             "\n{}  {}  bind {}  {status}",
             direct.id, origin, direct.settings.bind
         ));
+        if direct.imported && tls::validate(direct).is_ok_and(|tls| tls.unknown_issuer) {
+            summary.push_str(&format!("\n{}", direct.issuer_warning()));
+        }
     }
     Ok(summary)
 }
@@ -176,7 +179,10 @@ fn test(connections: &Connections, args: &[&str]) -> Result<String, String> {
         [id] if !id.starts_with("--") => connections.direct[route_index(connections, id)?].clone(),
         flags => RouteOptions::parse(flags)?.build(None)?,
     };
-    validate_local(&route)?;
+    let tls = validate_local(&route)?;
+    if tls.unknown_issuer {
+        return Ok(route.issuer_warning());
+    }
     let origin = parse_origin(&route.settings.origin)?;
     Ok(format!(
         "Passed local Direct HTTPS checks for {origin}. Check reachability and certificate trust from a client device."
@@ -312,6 +318,7 @@ impl<'a> RouteOptions<'a> {
                 allowed_origins,
             },
             ca,
+            imported: false,
         })
     }
 
@@ -427,7 +434,7 @@ fn absolute_path(input: &str) -> Result<PathBuf, String> {
     Ok(path.to_owned())
 }
 
-fn validate_local(route: &Direct) -> Result<(), String> {
+fn validate_local(route: &Direct) -> Result<tls::ValidatedTls, String> {
     let settings = &route.settings;
     let origin = parse_origin(&settings.origin)?;
     let allowed = settings.allowed_origins.as_deref().unwrap_or_default();
@@ -435,13 +442,7 @@ fn validate_local(route: &Direct) -> Result<(), String> {
         return Err("--bind requires an explicit IP address and nonzero port".into());
     }
     HttpPolicy::new(origin.as_str(), allowed)?;
-    tls::validate(
-        &settings.tls_cert,
-        &settings.tls_key,
-        origin.as_str(),
-        route.ca.as_deref(),
-    )?;
-    Ok(())
+    tls::validate(route)
 }
 
 #[cfg(all(test, unix))]
@@ -509,6 +510,44 @@ mod tests {
 
     fn owned(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    #[test]
+    fn untrusted_legacy_import_warns_until_first_successful_edit() {
+        let mut fixture = Fixture::new();
+        let ca = fixture.arguments.pop().unwrap();
+        fixture.arguments.pop();
+        assert!(fixture.add(&["--accept-direct"]).is_err());
+        let load = || {
+            Connections::initialize(fixture.directory.path(), |key| match key {
+                "BRIDGE_HTTP_ENABLED" => Some("true".into()),
+                "BRIDGE_HTTP_ORIGIN" => Some(ORIGIN.into()),
+                "BRIDGE_HTTP_BIND" => Some(fixture.arguments[3].clone()),
+                "BRIDGE_HTTP_TLS_CERT" => Some(fixture.arguments[5].clone()),
+                "BRIDGE_HTTP_TLS_KEY" => Some(fixture.arguments[7].clone()),
+                _ => None,
+            })
+            .unwrap()
+        };
+        let id = load().direct[0].id.clone();
+        assert!(load().direct[0].imported);
+        for command in [owned(&["list"]), owned(&["test", &id])] {
+            let output = fixture.execute(command).unwrap();
+            assert!(output.contains(&format!("build-bridge connections edit {id} --ca ")));
+            assert!(!output.contains(FILE_MARKER));
+        }
+        assert!(fixture
+            .execute(owned(&["edit", &id, "--bind", "127.0.0.1:8443"]))
+            .is_err());
+        assert!(load().direct[0].imported);
+        fixture
+            .execute(owned(&["edit", &id, "--ca", &ca, "--accept-direct"]))
+            .unwrap();
+        assert!(!load().direct[0].imported);
+        assert!(!fixture.execute(owned(&["list"])).unwrap().contains("--ca"));
+        assert!(fixture
+            .execute(owned(&["edit", &id, "--default-roots", "--accept-direct"]))
+            .is_err());
     }
 
     #[test]

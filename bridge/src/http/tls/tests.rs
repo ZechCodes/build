@@ -89,7 +89,14 @@ impl Fixture {
     }
 
     fn validate(&self, origin: &str, now: OffsetDateTime) -> Result<ValidatedTls, String> {
-        validate_at(&self.cert, &self.key, origin, Some(&self.root), clock(now))
+        validate_at(
+            &self.cert,
+            &self.key,
+            origin,
+            Some(&self.root),
+            clock(now),
+            false,
+        )
     }
 }
 
@@ -118,9 +125,41 @@ fn verifies_the_chain_and_requires_its_intermediate_and_trust_anchor() {
         hex(&Sha256::digest(cert.der().as_ref()))
     );
 
-    assert!(validate_at(&fixture.cert, &fixture.key, origin, None, clock(NOW)).is_err());
+    assert!(validate_at(&fixture.cert, &fixture.key, origin, None, clock(NOW), false).is_err());
     fs::write(&fixture.cert, cert.pem()).unwrap();
     assert!(fixture.validate(origin, NOW).is_err());
+}
+
+#[test]
+fn imported_chain_still_requires_name_usage_dates_and_matching_key() {
+    let expiry = NOW + time::Duration::DAY;
+    let fixture = Fixture::new(expiry);
+    let origin = "https://desk.example";
+    let imported = |now| validate_at(&fixture.cert, &fixture.key, origin, None, clock(now), true);
+    fixture.install(leaf(DNS));
+    let valid = imported(NOW).unwrap();
+    assert!(valid.unknown_issuer);
+    assert_eq!(valid.expires, clock(expiry));
+    assert!(imported(expiry).is_err());
+    assert!(imported(BEFORE - time::Duration::SECOND).is_err());
+    let previous_key = fs::read(&fixture.key).unwrap();
+    fixture.install(leaf("elsewhere.example"));
+    assert!(imported(NOW).is_err());
+    let mut wrong = leaf(DNS);
+    wrong.key_usages = vec![KeyUsagePurpose::KeyEncipherment];
+    fixture.install(wrong);
+    assert!(imported(NOW).is_err());
+    let mut wrong = leaf(DNS);
+    wrong.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    fixture.install(wrong);
+    assert!(imported(NOW).is_err());
+    let mut expired = leaf(DNS);
+    expired.not_after = NOW;
+    fixture.install(expired);
+    assert!(imported(NOW).is_err());
+    fixture.install(leaf(DNS));
+    fs::write(&fixture.key, previous_key).unwrap();
+    assert!(imported(NOW).is_err());
 }
 
 #[test]
@@ -280,6 +319,7 @@ fn opens_acme_symlinks_to_regular_files_and_rejects_oversized_files() {
         "https://desk.example",
         Some(&fixture.root),
         clock(NOW),
+        false,
     )
     .is_ok());
 

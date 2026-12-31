@@ -291,6 +291,8 @@ def test_status_uses_saved_connections_when_present(configured, capsys, case):
     }
     if case == "imported":
         document["imported_environment"] = list(range(32))
+        route["imported"] = True
+        route["ca"] = None
     if case == "symlink":
         saved.symlink_to("missing-connection-settings")
     else:

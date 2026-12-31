@@ -23,15 +23,19 @@ pub struct ValidatedTls {
     pub expires: SystemTime,
     /// Digest of the ordered DER chain served by this identity.
     pub chain_digest: [u8; 32],
+    pub unknown_issuer: bool,
 }
 
-pub fn validate(
-    cert_path: &Path,
-    key_path: &Path,
-    origin: &str,
-    ca_path: Option<&Path>,
-) -> Result<ValidatedTls, String> {
-    let validated = validate_at(cert_path, key_path, origin, ca_path, SystemTime::now())?;
+pub fn validate(route: &crate::http::connections::Direct) -> Result<ValidatedTls, String> {
+    let settings = &route.settings;
+    let validated = validate_at(
+        &settings.tls_cert,
+        &settings.tls_key,
+        &settings.origin,
+        route.ca.as_deref(),
+        SystemTime::now(),
+        route.imported,
+    )?;
     if validated.expires <= SystemTime::now() {
         return Err("HTTP TLS certificate chain has expired".into());
     }
@@ -44,19 +48,28 @@ pub(super) fn validate_at(
     origin: &str,
     ca_path: Option<&Path>,
     now: SystemTime,
+    imported: bool,
 ) -> Result<ValidatedTls, String> {
     let server_name = server_name(origin)?;
     let certificates = parse_certificates(&read_pem(cert_path, false)?)?;
     let key_bytes = read_pem(key_path, true)?;
     let roots = load_roots(ca_path)?;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let expires = verify_chain(&certificates, &server_name, &roots, &provider, now)?;
+    let (expires, unknown_issuer) = verify_chain(
+        &certificates,
+        &server_name,
+        &roots,
+        &provider,
+        now,
+        imported && ca_path.is_none(),
+    )?;
     let chain_digest = chain_digest(&certificates);
     let identity = build_identity(certificates, &key_bytes, provider)?;
     Ok(ValidatedTls {
         identity,
         expires,
         chain_digest,
+        unknown_issuer,
     })
 }
 
@@ -89,9 +102,6 @@ fn load_roots(ca_path: Option<&Path>) -> Result<RootCertStore, String> {
             roots.add(certificate).map_err(|_| invalid_ca)?;
         }
     }
-    if roots.is_empty() {
-        return Err("no HTTP TLS trust anchors available".into());
-    }
     Ok(roots)
 }
 
@@ -101,7 +111,8 @@ fn verify_chain(
     roots: &RootCertStore,
     provider: &CryptoProvider,
     now: SystemTime,
-) -> Result<SystemTime, String> {
+    allow_unknown_issuer: bool,
+) -> Result<(SystemTime, bool), String> {
     let now = UnixTime::since_unix_epoch(
         now.duration_since(UNIX_EPOCH)
             .map_err(|_| "system clock precedes Unix epoch")?,
@@ -125,7 +136,7 @@ fn verify_chain(
         verified_expiry.set(Some(expires));
         Ok(())
     };
-    leaf.verify_for_usage(
+    let result = leaf.verify_for_usage(
         provider.signature_verification_algorithms.all,
         &roots.roots,
         intermediates,
@@ -133,14 +144,53 @@ fn verify_chain(
         KeyUsage::server_auth(),
         None,
         Some(&check_path),
-    )
-    .map_err(chain_error)?;
-    verified_expiry
-        .get()
-        .and_then(|expires: UnixTime| {
-            UNIX_EPOCH.checked_add(Duration::from_secs(expires.as_secs()))
-        })
-        .ok_or_else(|| "invalid HTTP TLS certificate expiry".into())
+    );
+    let (deadline, unknown_issuer) = match result {
+        Ok(_) => (
+            verified_expiry.get().ok_or("missing certificate expiry")?,
+            false,
+        ),
+        Err(webpki::Error::UnknownIssuer) if allow_unknown_issuer => {
+            // Only the server's own imported identity can lack a local trust
+            // anchor. Never change client trust. WebPKI checked the leaf's
+            // dates, EKU and role, but no verified path ran our callback.
+            (
+                imported_expiry(certificates, now).map_err(chain_error)?,
+                true,
+            )
+        }
+        Err(error) => return Err(chain_error(error)),
+    };
+    let expires = UNIX_EPOCH
+        .checked_add(Duration::from_secs(deadline.as_secs()))
+        .ok_or("invalid HTTP TLS certificate expiry")?;
+    Ok((expires, unknown_issuer))
+}
+
+fn imported_expiry(
+    certificates: &[CertificateDer<'_>],
+    now: UnixTime,
+) -> Result<UnixTime, webpki::Error> {
+    let (leaf, chain) = certificates.split_first().ok_or(webpki::Error::BadDer)?;
+    let deadline = certificate_expiry(leaf, now, false)?;
+    chain.iter().try_fold(deadline, |expiry, der| {
+        let ca = parse_one_certificate(der)?;
+        if !ca.is_ca() {
+            return Err(webpki::Error::EndEntityUsedAsCa);
+        }
+        if ca.validity().not_before.timestamp() > now.as_secs() as i64 {
+            return Err(webpki::Error::InvalidCertValidity);
+        }
+        if let Some(eku) = ca
+            .extended_key_usage()
+            .map_err(|_| webpki::Error::ExtensionValueInvalid)?
+        {
+            if !eku.value.server_auth && !eku.value.any {
+                return Err(webpki::Error::ExtensionValueInvalid);
+            }
+        }
+        certificate_expiry(der, now, true).map(|time| time.min(expiry))
+    })
 }
 
 fn path_expiry(path: &VerifiedPath<'_>, now: UnixTime) -> Result<UnixTime, webpki::Error> {

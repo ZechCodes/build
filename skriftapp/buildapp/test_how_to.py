@@ -68,6 +68,8 @@ def test_tunnel_guide_explains_privacy_before_setup_and_renders_configuration():
         assert "--bind 127.0.0.1:9443" in html
         assert "--origin https://bridge.example.com" in html
         assert "--ca " in html
+        assert "connections edit ID --ca" in html
+        assert "keeps serving" in html
         assert "root.pem" in html
         assert "Remove HTTPS address" in html
         assert "Add by URL" in html

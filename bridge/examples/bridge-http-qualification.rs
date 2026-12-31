@@ -108,6 +108,7 @@ async fn run(path: &Path) -> Result<(), String> {
         enabled: true,
         settings,
         ca: Some(run_dir.join("ca.pem")),
+        imported: false,
     };
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let signals = HttpSignals {

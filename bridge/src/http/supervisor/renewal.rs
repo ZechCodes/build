@@ -58,6 +58,7 @@ struct Files {
     route: Direct,
     wake: Arc<Notify>,
     _watcher: Option<notify::RecommendedWatcher>,
+    warned_leaf: std::sync::Mutex<Option<String>>,
 }
 
 impl Files {
@@ -72,24 +73,27 @@ impl Files {
             route,
             wake,
             _watcher: watcher,
+            warned_leaf: std::sync::Mutex::new(None),
         }
     }
 
     async fn read(&self) -> Option<ValidatedTls> {
         let route = self.route.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            let settings = route.settings;
-            tls::validate(
-                &settings.tls_cert,
-                &settings.tls_key,
-                &settings.origin,
-                route.ca.as_deref(),
-            )
-        })
-        .await
-        .unwrap_or_else(|_| Err("certificate worker failed".into()));
+        let result = tokio::task::spawn_blocking(move || tls::validate(&route))
+            .await
+            .unwrap_or_else(|_| Err("certificate worker failed".into()));
         match result {
-            Ok(tls) => Some(tls),
+            Ok(tls) => {
+                if tls.unknown_issuer {
+                    let mut previous = self.warned_leaf.lock().unwrap();
+                    let fingerprint = &tls.identity.certificate_fingerprint;
+                    if previous.as_ref() != Some(fingerprint) {
+                        eprintln!("{}", self.route.issuer_warning());
+                        *previous = Some(fingerprint.clone());
+                    }
+                }
+                Some(tls)
+            }
             Err(error) => {
                 eprintln!("Direct HTTPS certificate check failed: {error}. Retrying.");
                 None

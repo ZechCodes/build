@@ -8678,8 +8678,13 @@ personal. After removal, `connections hosted --confirm-hosted` explicitly
 returns to account-managed setup. See the [local example](docs/how-to/tailscale.md).
 
 The personal listener checks the key, certificate usage, validity, DNS or IP
-SAN, and offline chain against system roots and any local CA file. Parent
-directory watches, `connections reload` and a one-minute poll recheck the
+SAN, and offline chain against system roots and any local CA file. On an
+imported address without a CA file, an unknown issuer alone gives a warning
+once per leaf. The deadline includes every intermediate supplied in the
+file. This exception survives restarts and ends at the first successful
+edit. Client trust requirements stay unchanged.
+
+Parent directory watches, `connections reload` and a one-minute poll recheck the
 files. Partial replacements leave a valid serving pair alone. Replacing the
 chain for the same leaf updates the TLS resolver atomically. A new leaf
 fences all openings on this listener, registers a successor against its

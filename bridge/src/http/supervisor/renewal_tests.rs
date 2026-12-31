@@ -23,7 +23,7 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
     let directory = tempfile::tempdir().unwrap();
     let ca = TestCa::new(directory.path().join("ca.pem"));
     let mut issuer = Issuer::start().await;
-    let mut primary = Listener::start(&directory, &ca, &issuer, "localhost", "127.0.0.1");
+    let mut primary = Listener::start(&directory, &ca, &issuer, "localhost", "127.0.0.1", false);
     let initial = issuer.next(&primary, true).await;
     primary.assert_not_listening().await;
     let original_epoch = initial.acknowledge();
@@ -32,7 +32,7 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
         .assert_serves(&ca, &primary.leaf, &original_epoch)
         .await;
 
-    let mut sibling = Listener::start(&directory, &ca, &issuer, "[::1]", "::1");
+    let mut sibling = Listener::start(&directory, &ca, &issuer, "[::1]", "::1", false);
     let sibling_epoch = issuer.next(&sibling, true).await.acknowledge();
     sibling.wait_ready(true).await;
 
@@ -79,12 +79,23 @@ async fn live_leaf_rotation_registers_before_serving_and_leaves_sibling_ready() 
 
 #[tokio::test]
 async fn offline_expiry_fences_serving_and_reconciles_a_lost_withdrawal() {
+    expiry_and_renewal(false).await;
+}
+
+#[tokio::test]
+async fn imported_private_ca_serves_renews_and_stops_at_expiry() {
+    expiry_and_renewal(true).await;
+}
+
+async fn expiry_and_renewal(imported: bool) {
     let directory = tempfile::tempdir().unwrap();
     let ca = TestCa::new(directory.path().join("ca.pem"));
     let mut issuer = Issuer::start().await;
-    let mut listener = Listener::start(&directory, &ca, &issuer, "127.0.0.1", "127.0.0.1");
-    issuer.next(&listener, true).await.acknowledge();
+    let mut listener =
+        Listener::start(&directory, &ca, &issuer, "127.0.0.1", "127.0.0.1", imported);
+    let epoch = issuer.next(&listener, true).await.acknowledge();
     listener.wait_ready(true).await;
+    listener.assert_serves(&ca, &listener.leaf, &epoch).await;
 
     let near_expiry = time::OffsetDateTime::now_utc() + time::Duration::seconds(6);
     let expiring = ca.issue("127.0.0.1", Some(near_expiry));
@@ -92,8 +103,12 @@ async fn offline_expiry_fences_serving_and_reconciles_a_lost_withdrawal() {
     let short_epoch = issuer.next(&listener, true).await.acknowledge();
     listener.wait_ready(true).await;
     listener.assert_serves(&ca, &expiring, &short_epoch).await;
-    // A partial replacement cannot extend the lifetime of the serving pair.
-    std::fs::remove_file(&listener.key_path).unwrap();
+    // Neither a wrong SAN nor an incomplete pair can extend the serving lifetime.
+    if imported {
+        listener.install(&ca.leaf("wrong.example"));
+    } else {
+        std::fs::remove_file(&listener.key_path).unwrap();
+    }
     let pending = issuer.next(&listener, false).await;
     assert!(time::OffsetDateTime::now_utc() >= near_expiry.replace_nanosecond(0).unwrap());
     listener.wait_ready(false).await;
@@ -173,6 +188,7 @@ impl Listener {
         issuer: &Issuer,
         host: &str,
         bind: &str,
+        imported: bool,
     ) -> Self {
         let mut identity = crate::identity::generate("live renewal test");
         identity.approved = true;
@@ -201,7 +217,8 @@ impl Listener {
                 tls_key: key_path.clone(),
                 allowed_origins: None,
             },
-            ca: Some(ca.path.clone()),
+            ca: (!imported).then(|| ca.path.clone()),
+            imported,
         };
         let endpoint = super::renewal::Endpoint {
             identity: identity.clone(),

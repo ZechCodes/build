@@ -503,38 +503,7 @@ async fn pair_with_old_channel_permissions(custom_identity: bool) {
         root.join("identity.json")
     };
 
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/devices/register"))
-        .respond_with(ResponseTemplate::new(201))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let approved = || {
-        ResponseTemplate::new(200)
-            .set_body_json(serde_json::json!({"approved": true, "owner_user_id": "fixture-owner"}))
-    };
-    let root_before_approval = root.clone();
-    Mock::given(method("GET"))
-        .and(path_regex(r"^/api/devices/.+/status$"))
-        .respond_with(move |_: &wiremock::Request| {
-            // Permissions can change while pairing is waiting for approval.
-            fs::set_permissions(&root_before_approval, fs::Permissions::from_mode(0o775)).unwrap();
-            approved()
-        })
-        .up_to_n_times(1)
-        .with_priority(1)
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path_regex(r"^/api/devices/.+/status$"))
-        .respond_with(approved())
-        .with_priority(2)
-        .expect(1)
-        .mount(&server)
-        .await;
-
+    let server = approval_with_old_permissions_restored(root.clone()).await;
     let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_build-bridge"));
     command
         .env_clear()
@@ -572,18 +541,56 @@ async fn pair_with_old_channel_permissions(custom_identity: bool) {
         0o755
     );
     if custom_identity {
-        assert_eq!(
-            fs::metadata(&custom).unwrap().permissions().mode() & 0o7777,
-            0o775
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains(&*custom.to_string_lossy()), "{stderr}");
-        assert!(
-            stderr.contains("Remove group and other write permissions"),
-            "{stderr}"
-        );
+        assert_custom_identity_warning(&custom, &output.stderr);
     }
     server.verify().await;
+}
+
+async fn approval_with_old_permissions_restored(root: std::path::PathBuf) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/devices/register"))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let approved = || {
+        ResponseTemplate::new(200)
+            .set_body_json(serde_json::json!({"approved": true, "owner_user_id": "fixture-owner"}))
+    };
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/devices/.+/status$"))
+        .respond_with(move |_: &wiremock::Request| {
+            // Permissions can change while pairing is waiting for approval.
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
+            approved()
+        })
+        .up_to_n_times(1)
+        .with_priority(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(r"^/api/devices/.+/status$"))
+        .respond_with(approved())
+        .with_priority(2)
+        .expect(1)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn assert_custom_identity_warning(custom: &std::path::Path, stderr: &[u8]) {
+    assert_eq!(
+        fs::metadata(custom).unwrap().permissions().mode() & 0o7777,
+        0o775
+    );
+    let stderr = String::from_utf8_lossy(stderr);
+    assert!(stderr.contains(&*custom.to_string_lossy()), "{stderr}");
+    assert!(
+        stderr.contains("Remove group and other write permissions"),
+        "{stderr}"
+    );
 }
 
 #[tokio::test]

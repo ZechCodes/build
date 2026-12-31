@@ -1136,7 +1136,7 @@ const sourceFingerprintParts = {
   "views/environmentsSettings.js": ["c75f5124", "da3671ff", "f95a1de8", "0e7ac11f", "d253bf81", "6bfcc8d9", "4e21f2bb", "c7fe7bef"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
   // #2172: a picture, sound or video is read over one asset GET where the session has it; fs.read is unchanged.
-  "views/files.js": ["d7c5ccb1", "0cfa724c", "da324dd7", "6af7a095", "d0a00189", "1143fb46", "4c74254e", "ebf0680c"],
+  "views/files.js": ["2ba15f09", "0dba4d2b", "6f83f88a", "a2f910cc", "2989fbbe", "90c971ff", "7d2ded87", "34e9cdab"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.

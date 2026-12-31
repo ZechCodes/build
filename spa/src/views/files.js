@@ -76,6 +76,11 @@ import { trailingRead } from "../core/trailingRead.js";
 const FS_READ_MAX_BYTES = 1_048_576;
 const filesDeviceId = (cacheScope) => cacheScope?.deviceId;
 const fileFromRecord = (record) => record?.value?.stale ? undefined : record?.value?.file;
+const shownFrom = (record) => {
+  const file = fileFromRecord(record);
+  return file ? { file } : { lost: record };
+};
+const READ_NOT_KEPT = "it did not finish loading. Close it and open it again.";
 
 function bindPreviewMedia(host, body, preview) {
   const element = host.querySelector(".fmedia, .fimg");
@@ -423,21 +428,22 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   /** Store one pulled body — whole, or as pages when it is too large for one
    *  record — and then read the stored record back: the view paints what the
    *  cache holds, never the answer. A mount handed no cache has nowhere to
-   *  store, so it shows the answer as it came. */
+   *  store, so it shows the answer as it came. Where the cache holds no file
+   *  to show, answers what it does hold as `lost`. */
   const storePulledFile = async (path, file, previousWrite, current, overtaken) => {
     const address = fileAddress(path);
     if (!address) return { file };
     const before = await readHeldFile(address);
     if (!current()) return {};
-    if (before.written !== previousWrite) return { file: fileFromRecord(before) };
-    if (overtaken()) return { overtaken: true };
+    if (before.written !== previousWrite) return shownFrom(before);
+    if (overtaken()) return { lost: before };
     const sameWrite = recordStill(address, previousWrite);
     await cacheFileBody({
       deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file,
       readPage: storePageReader(path, file), still: async () => await sameWrite() && current(), written: previousWrite,
     });
     const after = await readHeldFile(address);
-    return current() ? { file: fileFromRecord(after) } : {};
+    return current() ? shownFrom(after) : {};
   };
 
   // A paged file is started over from its first page at most once off each
@@ -493,23 +499,34 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     return { seen: () => seen, stop };
   };
 
-  /** Read `path` and store the answer. One overtaken by a write no longer
-   *  held is dropped, and the file read `again`, once. */
-  const pullFile = async (path, request, previousWrite, active = () => true, again = true) => {
+  const readAndStore = async (path, request, previousWrite, active) => {
     const current = () => stillSelected(request, path) && active();
     if (!current()) return {};
     const written = watchForWrite(path, previousWrite);
     try {
       const file = await readFileAnswer(path, selecting.signal);
       if (!current()) return {};
-      const result = await storePulledFile(path, file, previousWrite, current, written.seen);
-      if (!result.overtaken) return result;
+      return await storePulledFile(path, file, previousWrite, current, written.seen);
     } catch (error) {
       return current() ? { error } : {};
     } finally {
       written.stop();
     }
-    return again ? pullFile(path, request, previousWrite, active, false) : {};
+  };
+
+  /** Whether a file on screen went stale, which its own refresh reads. */
+  const refreshIsDue = (request, record) => Boolean(viewerState && record.value?.stale) && reloadRequest !== request;
+
+  /** Read `path` into the cache and answer the file to show. Where that leaves
+   *  none (its record went, or an overtaken answer was dropped) it is read
+   *  once more, from the record as it is by then, and after that it is an
+   *  error: only a read given up on, or left to a refresh, answers nothing. */
+  const pullFile = async (path, request, previousWrite, active = () => true) => {
+    const first = await readAndStore(path, request, previousWrite, active);
+    if (!first.lost) return first;
+    if (refreshIsDue(request, first.lost)) return {};
+    const second = await readAndStore(path, request, first.lost.written, active);
+    return second.lost ? { error: new Error(READ_NOT_KEPT) } : second;
   };
 
   const setText = (element, value) => {

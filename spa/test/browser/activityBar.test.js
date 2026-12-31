@@ -94,8 +94,8 @@ for (const width of [320, 467, 1440]) {
         await settle(page);
       };
       await park(2, "top", 200);
-      expect(await page.locator(".rail-head time").innerText()).toBe(await row(2).locator("time").first().innerText());
-      expect(await scroll.locator("[data-pinned]").count()).toBe(0);
+      expect(await page.locator(".rail-head time").count()).toBe(0);
+      expect(await row(2).locator(".thread-speaker[data-pinned] time").count()).toBe(1);
       await page.mouse.move(0, 0);
       await shot("closed");
       await park(3, "top", 187);

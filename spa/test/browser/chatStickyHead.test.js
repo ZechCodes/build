@@ -1,14 +1,16 @@
 import { expect, it } from "vitest";
-import { loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
-import { LAYOUTS, mountLongChat } from "./longChatSeed.mjs";
+import { captureLayout, loadBrowserModules, useLayoutSession } from "./layoutHarness.mjs";
+import { longChatModules, mountLongChat } from "./longChatSeed.mjs";
 
-const session = await useLayoutSession();
+const copyModules = { copy: "src/core/copyControls.js" };
+const session = await useLayoutSession([], [longChatModules, copyModules].map(Object.values));
 const body = "The conversation should keep the speaker and the message controls together as the reader scrolls.\n\n".repeat(24);
 const replies = {
   2: { role: "agent", body },
-  3: { role: "agent", body: "One more detail." },
+  3: { role: "agent", body },
   4: { role: "user", body },
-  5: { role: "agent", body },
+  5: { role: "user", from_agent: { id: "reviewer", name: "Reviewer", owner: { kind: "project", id: "mark-project", name: "Build" } }, body },
+  6: { role: "agent", body },
 };
 
 async function scrollIntoMessage(row, distance) {
@@ -19,13 +21,13 @@ async function scrollIntoMessage(row, distance) {
 
 function checkHead(row) {
   const box = (el) => el.getBoundingClientRect();
-  const bar = document.querySelector("[data-floating-panels-bar]");
+  const bar = document.querySelector(".floating-panels-layer");
   const edge = Math.max(box(document.querySelector(".rail-head")).bottom, box(row.closest(".rail-body")).top, box(bar).bottom);
   const speaker = row.querySelector(".thread-speaker");
   const head = box(speaker);
   const fill = getComputedStyle(speaker, "::before");
   const panel = getComputedStyle(document.querySelector(".rail-head"));
-  const parts = [...row.querySelectorAll(".chat-avatar, .chat-author, .chat-time, .message-copy svg:first-child, .message-reply svg")];
+  const parts = [...row.querySelectorAll(".chat-avatar, .chat-author, .thread-from, .chat-time, .message-copy svg:first-child, .message-reply svg")];
   const controls = parts.map((part) => {
     const rect = box(part);
     const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
@@ -33,6 +35,8 @@ function checkHead(row) {
     return { offset: y - edge, visible: (part.closest("button") || part).contains(hit) };
   });
   return {
+    current: speaker.hasAttribute("data-pinned") && document.querySelectorAll(".thread-speaker[data-pinned]").length === 1,
+    fade: fill.maskImage,
     controls, gap: head.top - edge, clearance: bar.offsetHeight ? head.top - box(bar).bottom : null,
     seamless: fill.backgroundColor === panel.backgroundColor && fill.backdropFilter === "none",
   };
@@ -55,7 +59,7 @@ async function handoff(row) {
   return samples;
 }
 
-for (const { layout, size } of LAYOUTS) {
+for (const [layout, size] of [["phone", { width: 390, height: 844 }], ["desktop", { width: 1280, height: 800 }]]) {
   it.each(["light", "dark"])(`pins only the current speaker and their actions in a ${layout} %s chat`, async theme => {
     await session.withPage(async ({ page, basePath }) => {
       page.setDefaultTimeout(5000);
@@ -65,12 +69,19 @@ for (const { layout, size } of LAYOUTS) {
       await mountLongChat(page, basePath, { total: 10, every: 10, replies, projectWorkers: !banner });
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
       const message = (n) => page.locator(`.thread-message[data-sequence="${n}"]`);
-      const agent = message(2), grouped = message(3), user = message(4);
+      const agent = message(2), grouped = message(3), user = message(4), other = message(5);
       await agent.locator(".message-reply").waitFor();
       expect(await page.locator(".rail-project-agents-update").isVisible()).toBe(banner);
+      await page.locator(".rail-surface-menu .caret").click();
+      await page.locator('.rail-surface-menu [data-action="detail:otherAgents"]').click();
+      await page.keyboard.press("Escape");
       await page.locator("#rail-body").dispatchEvent("wheel");
+      await other.locator(".thread-arrival-press").click();
       const expectPinned = async (row, count) => {
-        const { controls, gap, clearance, seamless } = await row.evaluate(checkHead);
+        const { controls, gap, clearance, seamless, current, fade } = await row.evaluate(checkHead);
+        expect(current, `only the current speaker pins at ${row}`).toBe(true);
+        expect(await page.locator(".rail-head time").count()).toBe(0);
+        expect(fade).toContain("linear-gradient");
         expect(seamless, "solid panel fill").toBe(true);
         expect(Math.abs(gap), "speaker touches the panel").toBeLessThan(1);
         if (clearance !== null) expect(clearance, "bar above the speaker").toBeGreaterThanOrEqual(0);
@@ -81,31 +92,26 @@ for (const { layout, size } of LAYOUTS) {
           expect(visible).toBe(true);
         }
       };
-      const expectOwn = async () => {
-        expect(await page.locator(".rail-head time").innerText()).toBe(await agent.locator("time").first().innerText());
-        expect(await agent.locator(".thread-speaker[data-pinned]").count()).toBe(0);
+      const checkSpeakers = async state => {
+        for (const [label, row, count] of [["agent", agent, 5], ["grouped", grouped, 5], ["user", user, 4], ["other", other, 5]]) {
+          await row.evaluate(scrollIntoMessage, 360);
+          await expectPinned(row, count);
+          await captureLayout(page, `speaker-${layout}-${theme}-${state}-${label}.png`);
+        }
+        await agent.evaluate(scrollIntoMessage, 360);
       };
-      await agent.evaluate(scrollIntoMessage, 150);
-      await expectOwn();
-      await agent.evaluate(scrollIntoMessage, 360);
-      await expectOwn();
+      await checkSpeakers("absent");
 
-      // A rebuilt header can keep the same agent. If there is no name
-      // to carry the time, the original sticky line must still work.
-      await page.locator(".rail-head").evaluate(head => {
-        head.replaceWith(head.cloneNode(true));
-        document.querySelector(".rail-head time")?.remove();
+      // Change the cached message under the pinned speaker without scrolling.
+      await page.evaluate(() => {
+        const address = { deviceId: "mark-device", entityId: "mark-run", kind: "thread", sub: "mark-agent" };
+        return window.__layoutModules.cache.mergeCachedAtomically(address, thread => ({
+          ...thread, items: thread.items.map(item => item.data.sequence === 2
+            ? { ...item, data: { ...item.data, body: item.data.body + "Edited." } } : item),
+        }));
       });
-      await agent.evaluate(scrollIntoMessage, 340);
-      await expectOwn();
-      await page.locator(".rail-who-name").evaluate(name => name.classList.replace("rail-who-name", "unnamed"));
-      await agent.evaluate(scrollIntoMessage, 350);
+      await agent.getByText("Edited.", { exact: true }).waitFor();
       await expectPinned(agent, 5);
-      expect(await page.locator(".rail-head time").count()).toBe(0);
-      await page.locator(".unnamed").evaluate(name => name.classList.replace("unnamed", "rail-who-name"));
-      await agent.evaluate(scrollIntoMessage, 360);
-      await expectOwn();
-
       const reading = await agent.boundingBox();
       // Activity appears over the same transcript, then expands and closes.
       await page.evaluate(async () => {
@@ -116,11 +122,13 @@ for (const { layout, size } of LAYOUTS) {
       });
       const pill = page.locator('[data-floating-panel="subagents"]');
       await pill.waitFor({ timeout: 5000 });
-      for (const expanded of [false, true, false]) {
+      for (const state of ["closed", "open", "reclosed"]) {
+        const expanded = state === "open";
         if (await pill.getAttribute("aria-expanded") !== String(expanded)) await pill.click();
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-        await expectOwn();
+        await expectPinned(agent, 5);
         expect(await agent.boundingBox()).toEqual(reading);
+        if (state !== "reclosed") await checkSpeakers(state);
         if (expanded) {
           await page.locator("#rail-body").evaluate(el => {
             window.__landed = new Promise(done => el.addEventListener("scrollend", () => done(), { once: true }));
@@ -136,13 +144,13 @@ for (const { layout, size } of LAYOUTS) {
         }
       }
 
-      await loadBrowserModules(page, { copy: "src/core/copyControls.js" }, basePath);
+      await loadBrowserModules(page, copyModules, basePath);
       await page.evaluate(() => window.__layoutModules.copy.installCopyControls(document, {
         clipboard: () => ({ writeText: async (text) => { window.__copied = text; } }),
       }));
-      await agent.evaluate(scrollIntoMessage, -270);
+      await expectPinned(agent, 5);
       await agent.locator(".message-copy").click();
-      expect(await page.evaluate(() => window.__copied)).toBe(body);
+      expect(await page.evaluate(() => window.__copied)).toBe(body + "Edited.");
       await agent.locator(".message-reply").click();
       await page.locator('[aria-label="Cancel reply"]').click();
 

@@ -103,8 +103,8 @@ it.each([
       expect.soft(await roomBelowHead(page), `${panel}: first row under the panel's heading`).toBeLessThanOrEqual(10);
     }
     for (const [place, { pinned, time, room }] of Object.entries(seen)) {
-      expect.soft(pinned, place).toBe(place.endsWith("user"));
-      expect.soft(time, place).toBe(!place.endsWith("unsigned") && !place.endsWith("user"));
+      expect.soft(pinned, place).toBe(!place.endsWith("unsigned") && !place.endsWith("grouped start"));
+      expect.soft(time, place).toBe(false);
       expect.soft(Math.abs(room), `${place}: ${JSON.stringify(seen)}`).toBeLessThan(1);
     }
   }, viewport);

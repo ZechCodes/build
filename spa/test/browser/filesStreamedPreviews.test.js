@@ -72,7 +72,7 @@ const withFiles = ({ worker = true, streams = true } = {}, check) => session.wit
   });
   await mountLayout(page, SHELL_HTML, { basePath, styles: SHELL_STYLES });
   await loadBrowserModules(page, {
-    files: "src/views/files.js", scope: "src/core/cacheScope.js", events: "src/core/changeEvents.js", cache: "src/core/localCache.js",
+    files: "src/views/files.js", lifetime: "src/core/cacheLifetime.js", scope: "src/core/cacheScope.js", events: "src/core/changeEvents.js", cache: "src/core/localCache.js",
     requests: "src/core/assetRequests.js", contexts: "src/core/deviceContexts.js",
   }, basePath);
   if (worker) await useDownloadWorker(page);
@@ -104,7 +104,7 @@ it("plays a large video from its first parts and seeks to 70%, keeping none of i
     const { value } = await streamOf(page, "clip.webm");
     expect(value.file).toMatchObject({ size: LARGE.length, mime: "video/webm", streamed: true, of: '"v1"' });
     expect(value.file.content_b64).toBeUndefined();
-    expect(await recordOf(page, "clip.webm")).toBeUndefined();
+    expect((await recordOf(page, "clip.webm")).value.file).toBeUndefined();
   });
 });
 
@@ -257,5 +257,27 @@ it("leaves a video another tab changed since to that tab's copy", async () => {
     await page.evaluate(() => window.mountFiles());
     await openFile(page, "clip.webm");
     await page.waitForFunction(() => document.querySelector(".fpsize")?.textContent === "1000 bytes");
+  });
+});
+
+it("never goes back to the copy a streamed video replaced", async () => {
+  const file = server.files.get("clip.webm");
+  file.bytes = recording;
+  await withFiles({}, async (page) => {
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    Object.assign(file, { bytes: LARGE, etag: '"v2"' });
+    await page.evaluate(() => window.mountFiles());
+    await openFile(page, "clip.webm");
+    await page.waitForFunction(() => document.querySelector("video.fmedia")?.src.includes("/.media/"));
+    await page.evaluate(async ({ deviceId, entityId }) => {
+      for (const path of ["1.webm", "2.webm", "3.webm", "4.webm", "5.webm"]) {
+        await window.__layoutModules.lifetime.cacheFileBody({ deviceId, entityId, path, written: null,
+          file: { path, streamed: true, mime: "video/webm", size: 9e6, of: '"new"', truncated: false, editable: false } });
+      }
+    }, { deviceId, entityId });
+    await expect.poll(() => streamOf(page, "clip.webm")).toBeUndefined();
+    expect(await recordOf(page, "clip.webm")).toBeUndefined();
+    expect(await page.locator(".fpsize").innerText()).toBe(`${LARGE.length} bytes`);
   });
 });

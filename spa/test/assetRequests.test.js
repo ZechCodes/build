@@ -252,6 +252,33 @@ describe("asset streams", () => {
     });
   });
 
+  it("does not start a queued read after sign-out", async () => {
+    const { assets, session, sent } = harness();
+    await assets.open(locator);
+    await assets.open(locator);
+    const queued = assets.open(locator);
+    session.abort();
+    await expect(queued).rejects.toThrow();
+    expect(sent).toHaveLength(2);
+  });
+
+  it("lets go of an answer whose caller left before it was handed over", async () => {
+    const cancelled = vi.fn();
+    const held = () => new Response(new ReadableStream({ cancel: cancelled }, { highWaterMark: 0 }), { headers: { "Content-Length": "1000", ETag: '"v1"' } });
+    const { assets } = harness(held, held);
+    const leaving = [0, 1].map(async () => {
+      const caller = new AbortController();
+      const opening = assets.open(locator, { signal: caller.signal });
+      await Promise.resolve();
+      caller.abort();
+      return opening;
+    });
+    const next = assets.open(locator).then(assetBytes);
+    expect((await Promise.allSettled(leaving)).map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+    expect(cancelled).toHaveBeenCalledTimes(2);
+    expect(await next).toEqual(FILE);
+  });
+
   it("answers one signal for the session and the caller, whatever its requests do", async () => {
     const { assets, session } = harness({ cutAt: 300 });
     const caller = new AbortController();

@@ -288,7 +288,7 @@ const guardOf = (head, written) => (written === undefined ? null : { address: he
  *  the file is, and a write leaves at most `RECENT_FILES` bodies behind it.
  *  `file` is the `fs.read` answer as it came, one read over the asset GET
  *  (`readFileAsset`), or a record held before. A `streamed` video is kept as
- *  what it is, with no bytes and beside the record (streamedFiles.js).
+ *  what it is, with no bytes, under its own key (streamedFiles.js).
  *  `readPage(offset, bytes)` reads one page by range (see `pageFromAnswer`)
  *  where the file's bridge can page, and is null where it cannot. Answers
  *  whether the record was written.
@@ -317,14 +317,25 @@ export function cacheFileBody(options) {
   return cache({ ...options, kind: options.kind || FILE_RECORD_KIND });
 }
 
-/** Keep a streamed video beside the write its reader started from. */
+/** Keep a streamed video, and in the same transaction put a marker with no file
+ *  in place of the body and pages held before: an app from before streaming
+ *  reads it as nothing held, and a read that started earlier finds the record
+ *  written since. */
 async function keepStreamedFile({ deviceId, entityId, path, file, kind, openedAt = Date.now(), still = null, written }) {
   if (!deviceId || !entityId || !(await stillStands(still))) return false;
   const head = { deviceId, entityId, kind, sub: path || "" };
-  const address = streamedFileAddress(head);
-  const put = await writeCachedIfStill({ guard: { address: head, written }, puts: [{ address, value: { file, openedAt, beside: written } }] });
-  if (put) await trimRecentFiles(deviceId, entityId, STREAMED_FILE_KIND);
-  return put;
+  const put = await writeCachedIfStill({
+    guard: guardOf(head, written),
+    puts: [
+      { address: head, value: { streamed: true, openedAt } },
+      { address: streamedFileAddress(head), value: { file, openedAt } },
+    ],
+    drop: bodyPagesDrop(head),
+  });
+  if (!put) return false;
+  await trimRecentFiles(deviceId, entityId, kind);
+  await trimRecentFiles(deviceId, entityId, STREAMED_FILE_KIND);
+  return true;
 }
 
 async function cacheFileBodyOfKind({ deviceId, entityId, path, file, kind, openedAt = Date.now(), readPage = null, still = null, written }) {

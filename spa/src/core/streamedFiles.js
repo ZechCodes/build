@@ -1,8 +1,7 @@
 // A video in Files that plays from its bridge is kept as what it is, with no
 // bytes. An app from before streaming would take that for an empty body, so it
-// is kept under a key of its own, beside the file's record and never over it.
+// is kept under a key of its own, and the file's record only marks it streamed.
 
-import { cannotStream } from "./assetStream.js";
 import { readCached, recordWriteOf, subscribeCache } from "./localCache.js";
 
 export const STREAMED_FILE_KIND = "file-stream";
@@ -10,14 +9,12 @@ export const STREAMED_FILE_KIND = "file-stream";
 export const streamedFileAddress = (address) => ({ ...address, kind: STREAMED_FILE_KIND });
 
 /** What is held for the file at `address`: `value`, and `written`, the write
- *  its own record is at. A streamed video stands only `beside` the write it was
- *  kept at, so whatever is written there after it is newer, and only while this
- *  device's connection can play it. */
+ *  its own record is at. A streamed video stands while that record marks it: a
+ *  body written there since is newer, and a push marks it stale. */
 export async function readHeldFile(address) {
   const [record, streamed] = address ? await Promise.all([readCached(address), readCached(streamedFileAddress(address))]) : [];
-  const written = recordWriteOf(record);
-  const stands = streamed && streamed.value.beside === written && !cannotStream(address.deviceId);
-  return { value: (stands ? streamed : record)?.value, written };
+  const stands = streamed && record?.value?.streamed && !record.value.stale;
+  return { value: (stands ? streamed : record)?.value, written: recordWriteOf(record) };
 }
 
 /** Hear of either record. Answers how to stop. */

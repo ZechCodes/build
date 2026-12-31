@@ -2266,7 +2266,11 @@ summary.thread-activity-line:focus-visible { outline:2px solid var(--accent); ou
 .thread-activity-line time { flex:none; margin-inline-start:auto; font-variant-numeric:tabular-nums; white-space:nowrap; }
 /* What a row opens onto starts where its text does. */
 .thread-quiet-row > :is(.thread-event-detail, .thread-references, .thread-activity-children) { margin-inline-start:21px; }
-.thread-compact-message > .thread-message { margin-block:4px 6px; margin-inline-start:21px; }
+/* The sticky speaker extends 10px above its text. On touch screens its
+   action buttons reach farther. Keep both clear of the disclosure above. */
+.thread-compact-message > .thread-message {
+  margin-block:max(10px, var(--copy-button-size) - 20px) 6px; margin-inline-start:21px;
+}
 .thread-event-detail { margin-top:4px; color:var(--dim); white-space:pre-wrap; overflow-wrap:anywhere; }
 .thread-event-detail p { margin:0 0 6px; }
 .thread-event-detail p:last-child, .thread-event-detail ul:last-child { margin-bottom:0; }

@@ -1,6 +1,8 @@
 // Same-origin API calls use the Skrift session. Task data travels over the
 // authenticated bridge connection.
 
+import { captureTurnNotice } from "./core/turnNotice.js";
+
 function rtcMintUrl(path, deviceId) {
   return deviceId ? `${path}?device_id=${encodeURIComponent(deviceId)}` : path;
 }
@@ -78,10 +80,23 @@ export async function renameDevice(deviceId, name) {
   return response.json();
 }
 
+export async function setupHostedTunnel(deviceId, revision) {
+  const response = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/hosted-tunnel/setup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ revision }),
+  });
+  if (!response.ok) throw Object.assign(new Error("tunnel setup refused"), { status: response.status });
+  return response.json();
+}
+
 export async function fetchIceServers(deviceId) {
+  const showNotice = captureTurnNotice();
   const response = await fetch(rtcMintUrl("/api/rtc/ice-servers", deviceId), { method: "POST" });
   if (!response.ok) throw Object.assign(new Error("could not mint ICE servers"), { status: response.status });
-  return (await response.json()).iceServers;
+  const { iceServers, turn_notice } = await response.json();
+  showNotice(turn_notice);
+  return iceServers;
 }
 
 export async function fetchVapidPublicKey() {

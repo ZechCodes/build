@@ -47,7 +47,7 @@ function insightsHtml(record) {
   const { usage, unavailable } = record;
   if (!usage) return '<p role="status">Usage unavailable</p>';
   const { plan, turn, tunnels } = usage;
-  const reset = dateText(turn.reset_at, stamp);
+  const reset = ["limit", "warning", "global"].includes(turn.decision) ? "" : dateText(turn.reset_at, stamp);
   return `<div class="usage-insights">
     <section class="panel"><h2>${esc(plan.name)}</h2>
       ${plan.invite_preview ? "<p>These limits are for the invite preview and may change.</p>" : ""}

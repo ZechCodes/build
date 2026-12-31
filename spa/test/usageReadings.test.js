@@ -39,3 +39,23 @@ it("does not round a near or exceeded allowance into an exact match", () => {
   expect(show(9.99e9, 1, plan)).toContain("<10 GB of 10 GB");
   expect(show(10.01e9, 1, plan)).toContain(">10 GB of 10 GB");
 });
+
+it.each([
+  ["limit", /monthly TURN limit.*Jan 1, 2027.*UTC/i],
+  ["warning", /80%.*10 minutes.*Jan 1, 2027.*UTC/i],
+  ["grace", /80%.*pause.*13:45 UTC.*10 minutes/i],
+  ["retry", /couldn’t issue.*retry.*13:45 UTC/i],
+  ["global", /Build.*TURN budget.*Jan 1, 2027.*UTC/i],
+  ["stopped", /Build TURN is paused/],
+  ["unavailable", /usage unavailable.*retry.*13:45 UTC/i],
+  ["rate", /requests.*retry.*13:45 UTC/i],
+  ["incomplete", /incomplete/i],
+])("explains the issuer TURN decision %s", (decision, expected) => {
+  const usage = {
+    plan: { name: "Preview", turn_limit_bytes: 1000, tunnel_limit: 3 },
+    turn: { decision, pause_at: "2026-12-31T13:45Z", near_limit: true, egress_bytes: 900, reset_at: "2027-01-01T00:00Z", retry_at: "2026-12-31T13:45Z" },
+    tunnels: { count: 1 },
+  };
+  document.body.innerHTML = usageMenuHtml({ usage });
+  expect(document.body.textContent).toMatch(expected);
+});

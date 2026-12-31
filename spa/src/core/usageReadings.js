@@ -1,3 +1,4 @@
+import { turnNoticeText } from "./turnNotice.js";
 import { esc } from "./text.js";
 import { humanBytes } from "./workspaceLifecycle.js";
 import "../styles/accountUsage.css";
@@ -36,8 +37,11 @@ function reading(label, used, limit, format = String) {
   </span>`;
 }
 
-export const turnReading = ({ plan, turn }) =>
-  reading("TURN", turnBytes(turn), plan.turn_limit_bytes, bytesText);
+export function turnReading({ plan, turn }) {
+  const notice = turnNoticeText(turn);
+  return reading("TURN", turnBytes(turn), plan.turn_limit_bytes, bytesText) +
+    (notice ? `<span class="usage-caption">${esc(notice)}</span>` : "");
+}
 
 export const tunnelReading = ({ plan, tunnels }) =>
   reading("Tunnels", tunnels.count, plan.tunnel_limit);

@@ -526,7 +526,8 @@ const sourceFingerprintParts = {
   // #1180: cache selection fences connection attempts and leaves existing RPC routes intact.
   // #1471: Greeting recovery runs on the accepted opening using the existing chat operations.
   // #1909: hands the peer link to the session's voice; RPC dispatch is unchanged.
-  "connection.js": ["744908f4", "76364d0f", "24b7d238", "03b845ad", "004fa223", "622eec66", "e32d9040", "fb89ceec"],
+  // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
+  "connection.js": ["b304ba8c", "26ac22e7", "8850d7a8", "8c75828e", "6fca8108", "afa6032f", "9d64e422", "0b60de17"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
   "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
@@ -1123,7 +1124,8 @@ const sourceFingerprintParts = {
   // #275: The settings.get read is unchanged; the connection and the projects folder moved to their own modules.
   // #1960: Says it is connecting while the page waits for its machine; methods are unchanged.
   // #672: stands the Projects category; its own calls are unchanged.
-  "views/deviceSettings.js": ["3765fcb0", "c206f156", "ef22e659", "bc7ab68b", "1d9ec273", "177062eb", "30fbbade", "cbfd2349"],
+  // #879: Only the notice visibility changes. Settings and webhook calls still use the device context.
+  "views/deviceSettings.js": ["ee4d4c74", "ef85838c", "bdde4ae1", "26c001f4", "274f2490", "c03119ab", "bf6c1405", "abb08532"],
   // #672: forwards the shared project list's existing project.list and project.create to the device's own context, as the overview did.
   "views/deviceSettings/projects.js": ["41847da0", "a7b521bb", "0ae5caa3", "4f8e18d5", "52384030", "d0e3fe49", "04ef5a49", "131d1a15"],
   // #275: The existing settings.set projects_dir write, moved from views/deviceSettings.js.

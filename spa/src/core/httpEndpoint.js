@@ -34,7 +34,7 @@ const invalidOrigin = () => Object.assign(new Error("Enter an HTTPS origin with 
 export function httpFailure(code, uncertain = false) {
   const messages = {
     discovery_failed: "Build could not verify this HTTPS address. Check the address and try again.",
-    network: "Could not reach the HTTPS bridge. Check its certificate trust, network access, CORS and browser local-network permission.",
+    network: "Couldn’t reach or verify this address. Check network access and certificate trust.",
     authentication: "The account could not authorize HTTPS for this device.",
     sign_in: "Sign in to an account that can access this bridge.",
     wrong_bridge: "The saved HTTPS address answered as a different bridge.",
@@ -52,7 +52,7 @@ export function httpFailure(code, uncertain = false) {
     timeout: "The HTTPS bridge did not answer before the deadline.",
     network_error: "Could not reach the bridge or verify its HTTPS connection.",
     unauthorized: "The account could not authorize HTTPS for this device.",
-    binding_mismatch: "The HTTPS device or endpoint binding changed.",
+    binding_mismatch: "This connection changed. Verify the HTTPS address and choose it again.",
     stale_owner: "This bridge connection belongs to a previous account session.",
     untrusted_caller: "This app cannot use the native bridge connection. Reload and sign in again.",
     invalid_handle: "This bridge connection has ended.",

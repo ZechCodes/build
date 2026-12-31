@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"https://127.0.0.1:9443/app/"}
 import "fake-indexeddb/auto";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-  cachedTerminalTransport, deviceTransportFor, httpEndpointFor, httpPreferenceFor, rememberHttpTerminalMode, resetHttpConnections, restoreHttpConnections, selectHttpConnection,
+  connectionOptionsFor, selectConnectionOption, cachedTerminalTransport, deviceTransportFor, httpEndpointFor, httpPreferenceFor, rememberHttpTerminalMode, resetHttpConnections, restoreHttpConnections, selectHttpConnection,
 } from "../src/core/httpConnections.js";
 import { App } from "../src/appState.js";
 import { writeUiRecord } from "../src/core/localUiStore.js";
@@ -11,7 +11,8 @@ import { uiAddress } from "../src/core/localUiState.js";
 
 const issuer = location.origin;
 const origin = "https://127.0.0.1:8443";
-const account = "dc829a54-f3cc-4fa2-be83-a357ff1eadd5";
+let account;
+beforeEach(() => { account = crypto.randomUUID(); });
 const deviceId = "device";
 const json = (value) => new Response(JSON.stringify(value));
 
@@ -28,6 +29,7 @@ afterEach(() => {
 it.each([false, true])("preserves the learned desktop pin across launch, with legacy grant hint %s", async (hasHint) => {
   const desktopAccount = hasHint ? "84fa847a-f31e-412d-a8e1-fefbf560c25d" : "84fa847a-f31e-412d-a8e1-fefbf560c25e";
   document.head.innerHTML = `<meta name="build-account-id" content="${desktopAccount}">`;
+  App.devices = [{ id: deviceId, fingerprint: "paired-fingerprint" }];
   const legacy = { deviceId, origin, selected: "http" };
   let saved = legacy;
   const identity = { deviceId, origin, fingerprint: "paired-fingerprint", familyId: "family", endpointEpoch: "epoch", handle: "handle" };
@@ -61,6 +63,7 @@ it.each([false, true])("preserves the learned desktop pin across launch, with le
 
 it("persists an address first and renews the verified family after restoring it", async () => {
   document.head.innerHTML = `<meta name="build-account-id" content="${account}">`;
+  App.devices = [{ id: deviceId }];
   await restoreHttpConnections();
   await selectHttpConnection({ deviceId, origin });
   expect(httpPreferenceFor(deviceId)).toEqual({ deviceId, origin, selected: "http" });
@@ -114,6 +117,8 @@ it("restores terminal compatibility offline for the current account and endpoint
   await restoreHttpConnections();
   expect(cachedTerminalTransport(deviceId)).toBe("wss");
   project("https://127.0.0.1:8444", 2);
+  expect(deviceTransportFor(deviceId).kind).toBe("blocked");
+  await selectConnectionOption(deviceId, connectionOptionsFor(deviceId).options.find((option) => option.id === "hosted"));
   expect(cachedTerminalTransport(deviceId)).toBe("unknown");
   await rememberHttpTerminalMode(deviceId, "update_required", () => true);
   resetHttpConnections();
@@ -121,8 +126,11 @@ it("restores terminal compatibility offline for the current account and endpoint
   expect(cachedTerminalTransport(deviceId)).toBe("update_required");
   document.head.querySelector("meta").content = "10000000-0000-4000-8000-000000000078";
   App.accountEpoch += 1;
+  App.devices = [];
   await restoreHttpConnections();
-  expect(cachedTerminalTransport(deviceId)).toBe("unknown");
+  project("https://127.0.0.1:8444", 2);
+  expect(cachedTerminalTransport(deviceId)).toBeUndefined();
+  expect(connectionOptionsFor(deviceId).selectedId).toBe("automatic");
 });
 
 it("uses native discovery for the cached projection and closes a grant that arrives after an account change", async () => {
@@ -149,6 +157,7 @@ it("holds an HTTPS projection that is still in memory after its account changes"
   document.head.innerHTML = `<meta name="build-account-id" content="${account}">`;
   project(origin, 1);
   App.deviceTransportPolicy = { accountId: account, policyAware: true };
+  await restoreHttpConnections();
   expect(deviceTransportFor(deviceId).kind).toBe("http");
 
   document.head.querySelector("meta").content = nextAccount;
@@ -188,9 +197,11 @@ it("gives Electron with no preload facade upgrade guidance without trying browse
 
 it("uses the projected browser origin even when a different manual address was saved", async () => {
   document.head.innerHTML = `<meta name="build-account-id" content="${account}">`;
-  await restoreHttpConnections();
-  await selectHttpConnection({ deviceId, origin: "https://127.0.0.1:8444" });
+  await writeUiRecord(uiAddress({ entityId: account, view: "account", kind: "http-connections" }), {
+    accountId: account, connections: [{ deviceId, origin: "https://127.0.0.1:8444", selected: "http" }],
+  });
   project(origin, 1);
+  await restoreHttpConnections();
   const discoveryPath = issuer + "/api/devices/device/http-discovery";
   const wellKnownPath = origin + "/.well-known/build-bridge";
   const completePath = issuer + "/api/bridge-discovery/complete";

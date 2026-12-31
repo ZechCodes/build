@@ -1,0 +1,133 @@
+.connection-picker {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.app-settings-frame .connection-picker > h3 {
+  display: none;
+}
+
+.connection-options {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connection-option {
+  display: grid;
+  gap: .35rem;
+  width: 100%;
+  min-height: 44px;
+  padding: .7rem .85rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.connection-options [data-selected] > .connection-option {
+  border-color: var(--selected-border);
+  background: var(--selected);
+}
+
+.connection-option:hover:not([aria-disabled="true"]) {
+  border-color: var(--accent);
+}
+
+.connection-picker .connection-option[aria-disabled="true"] {
+  cursor: default;
+  opacity: 1;
+}
+
+.connection-option-head, .connection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .75rem;
+  align-items: baseline;
+}
+
+.connection-option-label, .connection-recovery-title {
+  font-weight: 650;
+}
+
+.connection-option-state {
+  color: var(--secondary);
+  font-size: .8rem;
+}
+
+[data-selected] .connection-option-state {
+  color: var(--selected-text);
+}
+
+.connection-option-detail {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+  color: var(--secondary);
+  font-size: .85rem;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+.connection-option-address, .connection-option-reason {
+  color: var(--text);
+}
+
+.connection-recovery {
+  padding: .85rem;
+  margin: 0 0 .75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+}
+
+.connection-recovery p {
+  margin: 0;
+}
+
+.connection-recovery p + p:not([hidden]) {
+  margin-top: .3rem;
+}
+
+.connection-actions {
+  gap: .5rem;
+  align-items: stretch;
+}
+
+.connection-actions:has(> button:not([hidden])) {
+  margin-top: .65rem;
+}
+
+.connection-actions .btn {
+  min-height: 44px;
+  white-space: normal;
+}
+
+.connection-picker [hidden] {
+  display: none;
+}
+
+.connection-action-status {
+  margin: 0 0 .75rem;
+}
+
+.connection-action-status:empty {
+  position: absolute;
+  margin: 0;
+}
+
+.connection-terminal-note {
+  margin: .75rem 0 0;
+  color: var(--secondary);
+}
+
+#wait-transport .modal {
+  max-height: 100%;
+  overflow: auto;
+}

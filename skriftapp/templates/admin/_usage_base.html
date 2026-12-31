@@ -1,0 +1,46 @@
+{% extends "admin/base.html" %}
+{% block head %}
+<style>{% include "admin/_usage.css" %}</style>
+{% endblock %}
+
+{% macro flag(amount, limit) %}
+    {% set label = display.warning(amount, limit) %}
+    {% if label %}<strong class="limit-flag">{{ label }}</strong>{% endif %}
+{% endmacro %}
+
+{% macro stat(label, value) %}
+<article class="sk-stat-card">
+    <div class="sk-stat-label">{{ label }}</div>
+    <div class="sk-stat-value">{{ value }}</div>
+    <div class="sk-stat-sub">{{ caller() }}</div>
+</article>
+{% endmacro %}
+
+{% block admin_content %}
+<main class="usage">
+    {% block back %}{% endblock %}
+    <div class="sk-admin-header">
+        <hgroup>
+            <h1>{% block heading %}Connection usage{% endblock %}</h1>
+            <p>{% block subtitle %}{% endblock %}</p>
+        </hgroup>
+        <div class="updates">
+            {% if collection.updated %}TURN updated {{ display.timestamp(collection.updated) }} UTC{% else %}TURN has never updated{% endif %}<br>
+            Tunnels checked {{ display.timestamp(now) }} UTC
+        </div>
+    </div>
+    {% if collection.late or turn.status == 'unavailable' %}
+    <p class="collection" role="alert">
+        {% if collection.late %}
+        <strong>Collection is late.</strong> TURN estimates only cover traffic through {{ display.timestamp(collection.through) }} UTC.
+        {% elif not collection.updated %}
+        <strong>Check TURN collection.</strong> No successful polls recorded.
+        {% endif %}
+        {% if turn.status == 'unavailable' %}No TURN data this month.{% endif %}
+    </p>
+    {% elif turn.covered_buckets < collection.expected %}
+    <p class="collection"><strong>Partial month.</strong> Some five-minute intervals are missing. TURN estimates may be low.</p>
+    {% endif %}
+    {% block report %}{% endblock %}
+</main>
+{% endblock %}

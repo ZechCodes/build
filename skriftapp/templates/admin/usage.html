@@ -1,0 +1,120 @@
+{% extends "admin/_usage_base.html" %}
+{% block title %}Connection usage - Admin - {{ site_name() }}{% endblock %}
+{% block subtitle %}{{ now.strftime('%B %Y') }} · {{ environment | capitalize }} · TURN estimates in UTC{% endblock %}
+
+{% macro chart(label, series) %}
+<section class="sk-panel chart">
+    <div class="sk-panel-head">
+        <h2>{{ label }}</h2>
+        {% if series.peak is not none %}<small>Peak {{ display.volume(series.peak) }}</small>{% endif %}
+    </div>
+    {% if series.peak is none %}
+    <p class="sk-panel-body">No estimates for this period.</p>
+    {% else %}
+    <div class="plot" aria-hidden="true">
+        {% for date, amount, partial in series.points %}
+        <div title="{{ date }} · {{ display.volume(amount) if amount is not none else 'No data' }}{% if partial %} · Partial{% endif %}">
+            {% if amount is not none %}
+            <span style="height: {{ 100 * amount / (series.peak or 1) }}%"></span>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    <div class="axis"><span>{{ series.points[0][0] }}</span>
+        {% if series.points|length > 1 %}<span>{{ series.points[-1][0] }}</span>{% endif %}
+    </div>
+    <details>
+        <summary>View estimates{% if series.partial %} · Includes partial periods{% endif %}</summary>
+        <table class="sk-admin-table">
+            <thead><tr><th>Period</th><th>TURN estimate</th></tr></thead>
+            <tbody>
+            {% for date, amount, partial in series.points|reverse %}
+            <tr><td>{{ date }}</td><td>{{ display.volume(amount) if amount is not none else 'No data' }}{% if partial %} · Partial{% endif %}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </details>
+    {% endif %}
+</section>
+{% endmacro %}
+
+{% block report %}
+<section class="sk-stats">
+    {% call stat("TURN this month", display.volume(turn.provider_bytes)) %}
+        of {{ "{:,}".format(display.SHARED_GB) }} GB shared
+    {% endcall %}
+    {% call stat("Estimated overage", display.overage(turn.provider_bytes)) %}
+        ${{ display.USD_PER_GB }} per extra GB
+    {% endcall %}
+    {% set unmatched = turn.untagged_bytes + turn.unknown_bytes if turn.covered_buckets else none %}
+    {% call stat("Unmatched TURN", display.volume(unmatched)) %}
+        {{ display.volume(turn.untagged_bytes) }} untagged · {{ display.volume(turn.unknown_bytes) }} unknown
+    {% endcall %}
+    {% set held = tunnels.count ~ ' / ' ~ tunnels.capacity if tunnels.capacity is not none else tunnels.count %}
+    {% call stat(environment|capitalize ~ " tunnels in use", held) %}
+        {% if tunnels.capacity is none %}Capacity unset · {% endif %}Cloudflare account limit 1,000
+        {{ flag(tunnels.count, tunnels.capacity) }}
+    {% endcall %}
+</section>
+<p class="note">Overage assumes the full shared allowance is available for {{ environment }} TURN. Other Cloudflare Realtime usage can increase the bill.
+    {% if turn.reconciliation_delta_bytes %}
+    The sampled total differs from account and unmatched traffic by {{ display.volume(turn.reconciliation_delta_bytes) }}.
+    {% endif %}
+</p>
+<div class="pairs">
+    {{ chart("Daily TURN · " ~ now.strftime('%B'), daily) }}
+    {{ chart("Monthly TURN · 12 months", monthly) }}
+</div>
+
+<section class="sk-panel" id="accounts">
+    <div class="sk-panel-head">
+        <h2>Accounts <span>({{ total_accounts }})</span></h2>
+        <form method="get" action="/admin/usage#accounts">
+            <input type="search" name="q" value="{{ q }}" maxlength="255"
+                   aria-label="Search by email, name or account ID" placeholder="Email, name or ID">
+            <input type="hidden" name="sort" value="{{ sort }}">
+            <input type="hidden" name="order" value="{{ order }}">
+            <button type="submit">Search</button>
+            {% if q %}<a href="/admin/usage#accounts">Clear</a>{% endif %}
+        </form>
+    </div>
+    <table class="sk-admin-table" role="table" aria-label="Account usage">
+        <thead role="rowgroup">
+            <tr role="row">
+                {% for key, label in columns.items() %}
+                {% set direction = 'asc' if (key == sort and order == 'desc') or (key != sort and key in ['account', 'plan']) else 'desc' %}
+                <th role="columnheader" scope="col"{% if key == sort %} aria-sort="{{ 'ascending' if order == 'asc' else 'descending' }}"{% endif %}>
+                    <a href="?{{ query(key, direction) }}#accounts">{{ label }}{% if key == sort %} {{ '↑' if order == 'asc' else '↓' }}{% endif %}</a>
+                </th>
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody role="rowgroup">
+            {% for row in accounts %}
+            <tr role="row">
+                <td role="cell">
+                    <a href="/admin/usage/{{ row.account_id }}?{{ query(number=page) }}">{{ row.email or row.account_id }}</a>
+                    {% if row.name %}<small>{{ row.name }}</small>{% endif %}
+                </td>
+                <td role="cell" data-label="Plan">{{ row.plan.name }}</td>
+                <td role="cell" data-label="TURN used">{{ display.volume(row.egress_bytes) }}<small>of {{ display.volume(row.plan.turn_limit_bytes) }}</small></td>
+                <td role="cell" data-label="Share">{{ display.share(row.egress_bytes, row.plan.turn_limit_bytes) }}
+                    {{ flag(row.egress_bytes, row.plan.turn_limit_bytes) }}</td>
+                <td role="cell" data-label="Tunnels">{{ row.tunnels }} / {{ row.plan.tunnel_limit }}
+                    {{ flag(row.tunnels, row.plan.tunnel_limit) }}</td>
+                <td role="cell" data-label="Devices">{{ row.devices }}</td>
+                <td role="cell" data-label="Last connection">{{ display.timestamp(row.last_connection) }}</td>
+            </tr>
+            {% else %}
+            <tr role="row"><td role="cell" colspan="7">{{ "No accounts on this page." if total_accounts else "No matching accounts." }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <nav aria-label="Account pages">
+        {% if page > 1 %}<a href="?{{ query(number=page-1) }}#accounts">Previous</a>{% endif %}
+        Page {{ page }} of {{ [1, (total_accounts + page_size - 1) // page_size]|max }}
+        {% if page * page_size < total_accounts %}<a href="?{{ query(number=page+1) }}#accounts">Next</a>{% endif %}
+    </nav>
+</section>
+<p class="note">Near limit starts at 80%. Last connection is the latest device heartbeat. Pending and removing tunnels still occupy slots.</p>
+{% endblock %}

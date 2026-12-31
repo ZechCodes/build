@@ -39,19 +39,40 @@ export function createHttpConnectionPreferences({ accountId, read, write, isCurr
     writes = next.catch(() => {});
     return next;
   };
+  function restoreEntry(value) {
+    try {
+      if (!["http", "webrtc"].includes(value.selected)) return;
+      const valid = clean(value, value.selected);
+      const prior = connections.get(valid.deviceId);
+      if (prior && prior.origin === valid.origin && prior.fingerprint === valid.fingerprint && prior.selected === valid.selected) return;
+      modes.delete(prior);
+      connections.set(valid.deviceId, valid);
+      if (valid.selected === "http" && terminalModes.has(value.terminalMode)) modes.set(valid, value.terminalMode);
+    } catch { /* Invalid and foreign hints supply no authority. */ }
+  }
   return {
-    async restore() {
-      const saved = await read(); check();
-      connections = new Map();
-      modes = new Map();
-      if (saved?.accountId !== accountId || !Array.isArray(saved.connections)) return;
-      for (const value of saved.connections.slice(0, 16)) {
-        try {
-          if (!["http", "webrtc"].includes(value.selected)) continue;
-          const valid = clean(value, value.selected);
-          connections.set(valid.deviceId, valid);
-          if (valid.selected === "http" && terminalModes.has(value.terminalMode)) modes.set(valid, value.terminalMode);
-        } catch { /* Invalid and foreign hints supply no authority. */ }
+    // A change in another tab must preserve the exact object held by
+    // unrelated live openings.
+    async restore(only) {
+      // An unavailable desktop setting must not keep another window on
+      // its previous route. Drop the affected address hints until verified.
+      const saved = only ? await read().catch(() => null) : await read();
+      if (only && !isCurrent()) return;
+      check();
+      const entries = saved?.accountId === accountId && Array.isArray(saved.connections) ? saved.connections.slice(0, 16) : [];
+      if (!only) {
+        connections.clear();
+        modes.clear();
+        entries.forEach(restoreEntry);
+        return;
+      }
+      for (const id of only) {
+        const entry = entries.find((row) => row?.deviceId === id);
+        if (entry) restoreEntry(entry);
+        else {
+          modes.delete(connections.get(id));
+          connections.delete(id);
+        }
       }
     },
     forDevice: (deviceId) => connections.get(deviceId) || null,

@@ -179,7 +179,7 @@
   margin: 0;
 }
 
-.device-settings-notice {
+.device-settings-notice:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   gap: .5rem 1rem;

@@ -1,0 +1,107 @@
+.usage {
+    --secondary: color-mix(in srgb, var(--sk-color-text) 72%, transparent);
+    --accent: color-mix(in srgb, var(--sk-color-accent) 75%, var(--sk-color-text));
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+.usage .sk-admin-header { flex-wrap: wrap; gap: .75rem; margin: .5rem 0 1.25rem; }
+.usage hgroup { margin: 0; }
+.usage h1 { margin-bottom: .25rem; }
+.usage a, .usage summary { color: var(--accent); cursor: pointer; }
+.usage a:hover, .usage summary:hover { text-decoration: underline; }
+.usage .updates, .usage .note, .usage small, .usage .axis, .usage hgroup p,
+.usage .sk-stat-sub, .usage .sk-stat-label, .usage h2 span {
+    color: var(--secondary);
+    font-size: .875rem;
+}
+.usage small { display: block; font-size: .8125rem; }
+.usage .note { margin: .75rem 0 1.25rem; }
+.usage .sk-stats { margin-bottom: .75rem; }
+.usage .sk-stat-label { font-size: .78rem; margin-bottom: .25rem; font-weight: 600; }
+.usage .sk-stat-value { line-height: 1.3; }
+.usage .pairs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 1rem;
+    margin: 1rem 0;
+}
+.usage .inventory > :first-child { grid-row: span 2; }
+.usage .inventory { grid-template-rows: auto 1fr; }
+.usage .inventory > :last-child td:first-child { width: 38%; }
+.usage .inventory > :last-child td:last-child { overflow-wrap: normal; }
+.usage .sk-panel-head { flex-wrap: wrap; gap: .5rem; }
+.usage .sk-panel-body .note { margin-bottom: 0; }
+.usage .collection, .usage .limit-flag {
+    background: color-mix(in srgb, var(--sk-color-warning) 14%, transparent);
+    color: var(--sk-color-text);
+    padding: .75rem 1rem;
+    border-left: 3px solid var(--sk-color-warning);
+}
+.usage .limit-flag {
+    display: block;
+    width: fit-content;
+    border-radius: 4px;
+    padding: .1rem .4rem;
+    font-size: .75rem;
+    white-space: nowrap;
+}
+.usage .plot, .usage .axis { display: flex; justify-content: space-between; margin: 0 1.375rem; }
+.usage .plot {
+    margin-top: 1rem;
+    gap: 1%;
+    height: 7.5rem;
+    border-bottom: 1px solid var(--sk-color-border-hover);
+    background: linear-gradient(var(--sk-color-border) 1px, transparent 1px) 0 0 / 100% 50%;
+}
+.usage .plot div { flex: 1; display: flex; align-items: end; justify-content: center; }
+.usage .plot span { width: min(100%, 3rem); min-height: 2px; border-radius: 3px 3px 0 0; background: var(--sk-color-accent); }
+.usage .plot div:hover { background: var(--sk-color-accent-soft); }
+.usage .plot div:hover span { background: var(--accent); }
+.usage .axis { padding-top: .25rem; }
+.usage summary { padding: .5rem 1.375rem .9rem; font-size: .875rem; }
+.usage table { margin: 0; font-size: .9rem; }
+.usage .sk-admin-table th, .usage .sk-admin-table td { padding: .75rem .8rem; }
+.usage .sk-admin-table th { color: var(--secondary); font-size: .8rem; text-transform: none; letter-spacing: 0; }
+.usage .sk-admin-table th a { color: inherit; overflow-wrap: normal; display: block; }
+.usage .sk-admin-table th[aria-sort] { color: var(--accent); white-space: nowrap; }
+.usage #accounts td:first-child { width: 23%; }
+.usage #accounts td:last-child { width: 17%; }
+.usage #accounts td small { margin-top: .125rem; }
+.usage form, .usage nav { display: flex; gap: .75rem; align-items: center; margin: 0; }
+.usage nav { padding: 1rem; justify-content: center; font-size: .9rem; }
+.usage form input { min-width: 0; }
+.usage form input::placeholder { color: var(--secondary); opacity: 1; }
+.usage form button, .usage form a { flex: none; white-space: nowrap; }
+.usage form button[type=submit] { margin: 0; padding: .75rem 1rem; color: #072d25; }
+@media (max-width: 900px) {
+    .sk-sidebar { display: grid; grid-template-columns: 1fr auto; }
+    .sk-sidebar-brand, .sk-sidebar-footer { padding: .75rem 1rem; border: 0; }
+    .sk-sidebar-brand .sk-sidebar-sub, .sk-sidebar-avatar { display: none; }
+    .sk-sidebar-user { display: flex; flex-wrap: wrap; gap: .75rem; overflow-wrap: anywhere; }
+    .sk-sidebar-role .sk-linklike[type=submit] { margin: 0; color: #c5cedc; }
+    .sk-sidebar-nav { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; padding: 0 .5rem .5rem; }
+    .sk-sidebar-link { padding: .35rem .4rem; font-size: .875rem; color: #c5cedc; }
+}
+@media (max-width: 740px), (min-width: 901px) and (max-width: 1080px) {
+    .usage .pairs { grid-template-columns: minmax(0, 1fr); }
+    .usage .inventory { grid-template-rows: auto; }
+    .usage .inventory > :first-child { grid-row: auto; order: 1; }
+    .usage #accounts table, .usage #accounts tbody, .usage #accounts thead { display: block; }
+    .usage #accounts tr { display: flex; flex-wrap: wrap; gap: .5rem .875rem; padding: 1rem; border-bottom: 1px solid var(--sk-color-border); }
+    .usage #accounts th, .usage #accounts td { padding: 0; border: 0; }
+    .usage #accounts th a { padding: .3rem 0; }
+    .usage #accounts td { width: auto; flex: 1 0 26%; }
+    .usage #accounts td:first-child { flex-basis: 100%; font-size: 1rem; }
+    .usage #accounts td:last-child:not(:first-child) { flex-basis: 40%; }
+    .usage #accounts td::before { display: block; content: attr(data-label); color: var(--secondary); font-size: .8rem; }
+}
+@media (max-width: 600px) {
+    .usage .sk-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .625rem; }
+    .usage .sk-stat-card, .usage .sk-panel-head { padding: .875rem; }
+    .usage .sk-stat-value { font-size: 1.4rem; }
+    .usage .sk-stat-label { font-size: .7rem; letter-spacing: .025em; }
+    .usage .sk-stat-sub { font-size: .8rem; }
+    .usage form { width: 100%; gap: .5rem; }
+    .usage .sk-admin-table th, .usage .sk-admin-table td { padding: .65rem; }
+}

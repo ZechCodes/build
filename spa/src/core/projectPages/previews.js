@@ -1,8 +1,9 @@
 // The small picture or opening words a page shows of an asset version. A
 // picture is redrawn here at a bounded size, so a page is handed a plain bitmap
-// and never the file: an SVG's markup, or a photograph's place, stays behind.
+// and never the file or a photograph's metadata.
 
-import { heldPreview, keepPreview, readAsset } from "./records.js";
+import { libraryImage, readLibraryPreview } from "./libraryAssets.js";
+import { heldPreview, keepPreview } from "./records.js";
 
 const SIDE_MAX_PX = 1024;
 const PICTURE_MAX_BYTES = 20 * 1024 * 1024;
@@ -11,7 +12,7 @@ const TEXT_MAX_CHARS = 4_000;
 const AT_ONCE = 3;
 
 const NONE = Object.freeze({ kind: "none" });
-const TEXT_MIMES = /^(text\/|application\/(json|xml|yaml|toml|javascript))/;
+const TEXT_MIMES = /^(text\/(?!html)|application\/(json|xml|yaml|toml|javascript))/;
 
 function scaled(image) {
   const width = image.naturalWidth || SIDE_MAX_PX;
@@ -43,9 +44,17 @@ async function wordsOf(blob, size) {
   return { kind: "text", text, truncated: blob.size < size || text.length < words.length };
 }
 
-async function draw(place, assetId, { version, mime, size }) {
-  if (mime.startsWith("image/") && size <= PICTURE_MAX_BYTES) return pictureOf(await readAsset(place, assetId, version));
-  if (TEXT_MIMES.test(mime)) return wordsOf(await readAsset(place, assetId, version, TEXT_READ_BYTES), size);
+async function draw(place, assetId, version, scope) {
+  scope?.assertCurrent();
+  const { mime, size } = version;
+  if (libraryImage(mime) && size <= PICTURE_MAX_BYTES) {
+    const blob = await readLibraryPreview(place, assetId, version, Infinity, scope);
+    return libraryImage(blob.type) ? pictureOf(blob) : NONE;
+  }
+  if (TEXT_MIMES.test(mime)) {
+    const blob = await readLibraryPreview(place, assetId, version, TEXT_READ_BYTES, scope);
+    return wordsOf(blob, size);
+  }
   return NONE;
 }
 
@@ -66,10 +75,13 @@ async function inTurn(work) {
 }
 
 /** The preview of one listed version, from the cache once it has been drawn. */
-export async function previewOf(place, assetId, listed) {
+export async function previewOf(place, assetId, listed, scope) {
+  if (/^(image\/svg\+xml|text\/html)\b/i.test(listed.mime)) return NONE;
   const held = await heldPreview(place, assetId, listed.version);
+  scope?.assertCurrent();
   if (held) return held;
-  const preview = await inTurn(() => draw(place, assetId, listed));
-  if (preview !== NONE) await keepPreview(place, assetId, listed.version, preview);
+  const preview = await inTurn(() => draw(place, assetId, listed, scope));
+  scope?.assertCurrent();
+  if (preview !== NONE) await keepPreview(place, assetId, listed.version, preview, scope?.assertCurrent);
   return preview;
 }

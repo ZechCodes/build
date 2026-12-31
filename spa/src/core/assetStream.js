@@ -6,15 +6,19 @@ export { assetBytes } from "./assetRequests.js";
 
 /** This device's asset reads, or null where its session cannot stream files:
  *  an older bridge, the desktop app's native connection, or WebRTC. */
-export const assetStreams = (deviceId) => contextFor(deviceId)?.session?.assets ?? null;
+export const assetStreams = (deviceId, locator) => {
+  const assets = contextFor(deviceId)?.session?.assets;
+  if (locator?.kind === "project_asset" && assets?.library !== true) return null;
+  return assets ?? null;
+};
 
 /** Whether a connection is up that cannot stream files. With none up there is
  *  nothing to tell by yet. */
-export const cannotStream = (deviceId) => Boolean(contextFor(deviceId)?.session) && !assetStreams(deviceId);
+export const cannotStream = (deviceId, locator) => Boolean(contextFor(deviceId)?.session) && !assetStreams(deviceId, locator);
 
 /** How to open the file `locator` names, or null without streams. */
 export function assetOpener(deviceId, locator) {
-  const assets = assetStreams(deviceId);
+  const assets = assetStreams(deviceId, locator);
   return assets && ((how) => assets.open(locator, how));
 }
 
@@ -27,3 +31,6 @@ export const threadAttachmentAsset = ({ entityId, agentId, conversationId, threa
   ...(agentId && { agent_id: agentId, conversation_id: conversationId }),
   ...(threadId && { thread_id: threadId }),
 });
+
+export const projectAsset = ({ projectId }, assetId, version) =>
+  ({ kind: "project_asset", project_id: projectId, asset_id: assetId, version });

@@ -63,13 +63,13 @@ export async function canStreamMedia(container = globalThis.navigator?.serviceWo
 export function streamedMediaBody({ deviceId, locator, size, etag, mime }) {
   const account = deviceContextIdentity(deviceId);
   const sameAccount = () => deviceContextIdentity(deviceId) === account;
-  const body = { mime, failure: null, playable: () => !(sameAccount() && cannotStream(deviceId)) };
+  const body = { mime, failure: null, playable: () => !(sameAccount() && cannotStream(deviceId, locator)) };
 
   const fromStart = (start) => (start < 0 ? Math.max(0, size + start) : start);
 
   const readPart = async ({ start: asked, end }, signal) => {
     const start = fromStart(asked);
-    const assets = sameAccount() ? assetStreams(deviceId) : null;
+    const assets = sameAccount() ? assetStreams(deviceId, locator) : null;
     if (!assets) throw httpFailure("scope_ended", true);
     const range = { start, end: Math.min(end ?? size, start + PART_BYTES, size) };
     const asset = await assets.open(locator, { range, etag, signal });

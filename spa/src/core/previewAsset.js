@@ -16,7 +16,7 @@ const isLargeVideo = ({ mime, size }) => mime.startsWith("video/") && size > ATT
  * ends the read, from its wait for a turn to its last byte.
  */
 export async function readPreviewAsset(deviceId, locator, { wants = () => true, signal } = {}) {
-  const assets = assetStreams(deviceId);
+  const assets = assetStreams(deviceId, locator);
   if (!assets) return null;
   const asset = await assets.open(locator, { signal });
   const { mime, size, etag, stream } = asset;

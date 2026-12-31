@@ -21,12 +21,15 @@ async function served(context, deviceId, method) {
 
 /** Ask the project's device, and hand the answer to `keep` unless the device
  *  or the account changed while it was answering. */
-export async function ask({ deviceId, projectId }, method, params, keep, needs = method) {
+export async function ask({ deviceId, projectId }, method, params, keep, needs = method, options) {
   const context = knownDeviceContext(deviceId);
   if (!(await served(context, deviceId, needs))) return NOT_ASKED;
   const asked = deviceContextIdentity(deviceId);
   try {
-    const answer = await context.rpc(method, { project_id: projectId, ...params });
+    options?.assertCurrent?.();
+    const request = { project_id: projectId, ...params };
+    const answer = await (options ? context.rpc(method, request, options) : context.rpc(method, request));
+    options?.assertCurrent?.();
     if (deviceContextIdentity(deviceId) !== asked || !context.active()) return NOT_ASKED;
     await keep(answer);
     return ANSWERED;

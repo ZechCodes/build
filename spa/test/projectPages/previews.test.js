@@ -14,9 +14,9 @@ beforeEach(() => { Object.values(records).forEach((it) => it.mockReset()); });
 it("reads only the opening of a text, and says it was cut", async () => {
   records.readAsset.mockResolvedValue(new Blob(["é".repeat(4096)]));
   const preview = await previewOf(place, "a", listed({ size: 90_000 }));
-  expect(records.readAsset).toHaveBeenCalledWith(place, "a", 1, 8192);
+  expect(records.readAsset).toHaveBeenCalledWith(place, "a", 1, 8192, undefined);
   expect(preview).toEqual({ kind: "text", text: "é".repeat(4000), truncated: true });
-  expect(records.keepPreview).toHaveBeenCalledWith(place, "a", 1, preview);
+  expect(records.keepPreview).toHaveBeenCalledWith(place, "a", 1, preview, undefined);
 });
 
 it("answers a held preview without reading the file", async () => {
@@ -25,7 +25,7 @@ it("answers a held preview without reading the file", async () => {
   expect(records.readAsset).not.toHaveBeenCalled();
 });
 
-it.each([["application/zip", 10], ["video/mp4", 10], ["image/png", 21 * 1024 * 1024]])("has none for %s of %i bytes, and reads nothing", async (mime, size) => {
+it.each([["application/zip", 10], ["video/mp4", 10], ["image/svg+xml", 10], ["text/html", 10], ["image/png", 21 * 1024 * 1024]])("has none for %s of %i bytes, and reads nothing", async (mime, size) => {
   expect(await previewOf(place, "a", listed({ mime, size }))).toEqual({ kind: "none" });
   expect(records.readAsset).not.toHaveBeenCalled();
   expect(records.keepPreview).not.toHaveBeenCalled();
@@ -33,7 +33,7 @@ it.each([["application/zip", 10], ["video/mp4", 10], ["image/png", 21 * 1024 * 1
 
 it("reads three files at a time", async () => {
   const finish = [];
-  records.readAsset.mockImplementation(() => new Promise((resolve) => finish.push(() => resolve(new Blob(["x"])))));
+  records.readAsset.mockImplementation(() => new Promise((resolve) => finish.push(() => resolve(new Blob(["words"])))));
   const all = Promise.all(Array.from({ length: 5 }, (_, index) => previewOf(place, `a${index}`, listed())));
   await vi.waitFor(() => expect(finish).toHaveLength(3));
   await new Promise((resolve) => setTimeout(resolve, 20));

@@ -112,6 +112,26 @@ test("a connection renewed after a routine refresh moves to the new token", asyn
   ]);
 });
 
+test("WebRTC-only sign-out logs out both live tokens without any HTTP bridge use", async (t) => {
+  const server = hostedSignIns();
+  const markers = [];
+  const h = await launch(t, {
+    bridgeFetch: (url, options) => {
+      markers.push(options.headers["X-Build-Sign-Out"]);
+      return server.fetch(url, options);
+    },
+    fetch: (count) => response(tokens(issued[count - 1])),
+  });
+  await h.refreshTokens();
+  assert.deepEqual(server.requests, []);
+  await h.signOut().click();
+  assert.deepEqual(markers, ["1", "1"]);
+  assert.deepEqual(server.sent(/^\/api\/bridge-http\/logout$/u), [
+    "POST fixture-access-replacement", "POST fixture-access-initial",
+  ]);
+  assert.equal(h.calls.quit, 1);
+});
+
 test("signing out after a refresh logs out both tokens", async (t) => {
   const h = await connected(t);
   await h.refreshTokens();

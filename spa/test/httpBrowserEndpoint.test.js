@@ -154,3 +154,37 @@ it("refuses a dynamic catalog GET on an older Opening without sending it", async
     expect(fetchImpl).toHaveBeenCalledOnce();
   } finally { endpoint.close(); }
 });
+
+describe("asset reads", () => {
+  const opened = async (fetchImpl) => {
+    const endpoint = createBrowserHttpEndpoint({ grant: grant(), fetchImpl });
+    await endpoint.open("range");
+    return endpoint;
+  };
+
+  it("sends one authorized GET to the verified origin, without redirects or a credential in the URL", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(json(opening)).mockResolvedValue(new Response("abc"));
+    const endpoint = await opened(fetchImpl);
+    await endpoint.fetchAsset(opening, { "X-Build-Asset": "e30", Range: "bytes=0-2" }, new AbortController().signal);
+    const [url, options] = fetchImpl.mock.calls[1];
+    expect(url).toBe(`${origin}/v1/assets`);
+    expect(options).toMatchObject({ method: "GET", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer", cache: "no-store" });
+    expect(Object.fromEntries(new Headers(options.headers))).toMatchObject({
+      authorization: "Bearer device-token", "x-build-session": "session", "x-build-asset": "e30", range: "bytes=0-2",
+    });
+    endpoint.close();
+  });
+
+  it("ends a read with the endpoint and refuses another opening's", async () => {
+    const fetchImpl = vi.fn().mockResolvedValueOnce(json(opening)).mockResolvedValue(new Response("abc"));
+    const endpoint = await opened(fetchImpl);
+    const { signal } = new AbortController();
+    await expect(endpoint.fetchAsset({ ...opening, session_id: "other" }, {}, signal)).rejects.toMatchObject({ code: "scope_ended" });
+    await endpoint.fetchAsset(opening, {}, signal);
+    const sent = fetchImpl.mock.calls[1][1].signal;
+    expect(sent.aborted).toBe(false);
+    endpoint.close();
+    expect(sent.aborted).toBe(true);
+    await expect(endpoint.fetchAsset(opening, {}, signal)).rejects.toThrow();
+  });
+});

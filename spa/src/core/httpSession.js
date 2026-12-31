@@ -1,3 +1,4 @@
+import { createAssetStreams } from "./assetRequests.js";
 import { SPA_API_RANGE } from "./bridgeApi/index.js";
 import { supportsTerminalWebSocket } from "./bridgeApi/v1/index.js";
 import { createBridgeEpoch, endedOpeningError } from "./bridgeEpoch.js";
@@ -117,6 +118,16 @@ function voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }
       return true;
     },
   };
+}
+
+/** The bridge's streamed files, or null where it or this client has none. */
+function assetAccess({ endpoint, opening, closeListeners }) {
+  if (opening.transport.asset_stream?.version !== 1 || typeof endpoint.fetchAsset !== "function") return { assets: null };
+  const lifetime = new AbortController();
+  closeListeners.add(() => lifetime.abort(httpFailure("scope_ended", true)));
+  return { assets: createAssetStreams({
+    lifetime: lifetime.signal, fetchAsset: (headers, signal) => endpoint.fetchAsset(opening, headers, signal),
+  }) };
 }
 
 const validHello = (data, opening) => data?.durable === false && data.recovery === "current_state_refresh"
@@ -305,6 +316,7 @@ export async function openHttpSession({ endpoint, routes, wssOnly = false, onPus
     deviceId: endpoint.identity.deviceId, sessionId: opening.session_id, transport: "http",
     ...terminalAccess({ endpoint, opening, bridgeEpoch, current, closeListeners, wssOnly }),
     ...voiceAccess({ endpoint, opening, bridgeEpoch, current, closeListeners }),
+    ...assetAccess({ endpoint, opening, closeListeners }),
     bridgeEpoch, rawCall,
     allowRefresh: refreshRelease,
     onClose(fn) { if (closed) fn(); else closeListeners.add(fn); return () => closeListeners.delete(fn); },

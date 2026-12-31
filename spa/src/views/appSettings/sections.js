@@ -7,6 +7,7 @@ import { mountAppearanceSettings } from "./appearance.js";
 import { mountDevicesSettings } from "./devices.js";
 import { mountDiagnosticsSettings } from "./diagnostics.js";
 import { mountDownloadsSettings } from "./downloads.js";
+import { mountInsightsSettings } from "./insights.js";
 import { mountNewWorkSettings } from "./newWork.js";
 import { mountNotificationSettings } from "./notifications.js";
 import { mountTranscriptionSettings } from "./transcription.js";
@@ -18,6 +19,7 @@ const EVERY_DEVICE = "Every device";
 
 export const APP_SETTINGS_SECTIONS = {
   account: { scope: ACCOUNT, mount: mountAccountSettings },
+  insights: { scope: ACCOUNT, mount: mountInsightsSettings },
   appearance: { scope: THIS_BROWSER, mount: mountAppearanceSettings },
   notifications: { scope: THIS_BROWSER, mount: mountNotificationSettings },
   "new-work": { scope: THIS_BROWSER, mount: mountNewWorkSettings },

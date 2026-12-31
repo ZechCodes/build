@@ -58,6 +58,11 @@ These steps assume a standard bridge installation on Linux or Mac and a
 Build account using the default WebRTC settings. Your tailnet must allow
 your other device to reach the bridge on TCP port `9443`.
 
+These steps require the Direct HTTPS build of the bridge. The published
+0.2.17 release lacks these commands. On the bridge computer, run
+`"$HOME/.local/bin/build-bridge" connections help` and check that it lists
+both `add` and `reload` before continuing.
+
 ## Get a certificate
 
 **The computer’s full DNS name will be public** in certificate transparency

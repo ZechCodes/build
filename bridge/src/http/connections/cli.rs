@@ -149,7 +149,7 @@ fn consent_required(previous: Option<&Direct>, next: &Direct) -> bool {
 
 fn consent(route: &Direct, mode: OriginMode) -> String {
     let mut text = format!(
-        "Direct HTTPS at {} terminates TLS on this bridge. The app and bridge can read code, prompts, and terminal traffic. The paired issuer receives this address, even on a private network. Direct HTTPS is eligible for Automatic on clients that support it.",
+        "Direct HTTPS at {} terminates TLS on this bridge. The app and bridge can read code, prompts, and terminal traffic. Any proxy that terminates TLS can also read this traffic. The paired issuer receives this address, even on a private network. Direct HTTPS is eligible for Automatic on clients that support it.",
         route.settings.origin,
     );
     match &route.settings.allowed_origins {
@@ -515,7 +515,14 @@ mod tests {
     fn add_requires_consent_and_reports_only_route_metadata() {
         let fixture = Fixture::new();
         let error = fixture.add(&[]).unwrap_err();
-        for text in [ORIGIN, "issuer", "bridge", "--accept-direct", "hosted"] {
+        for text in [
+            ORIGIN,
+            "issuer",
+            "bridge",
+            "--accept-direct",
+            "hosted",
+            "proxy",
+        ] {
             assert!(error.contains(text), "missing {text:?} from disclosure");
         }
         assert!(fixture.state().direct.is_empty());

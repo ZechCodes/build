@@ -37,7 +37,7 @@ fn upgrade_imports_once_and_preserves_legacy_rollback() {
             & 0o777,
         0o600
     );
-    let again = Connections::initialize(root.path(), |_| panic!("must not reimport")).unwrap();
+    let again = Connections::initialize(root.path(), |_| Some("invalid".into())).unwrap();
     assert_eq!(again.direct[0].id, active.id);
     let old = HttpSettings::resolve(legacy).unwrap().unwrap();
     assert_eq!(old.origin, active.settings.origin);
@@ -141,4 +141,133 @@ fn invalid_enabled_import_can_be_fixed_and_retried() {
         .unwrap()
         .active()
         .is_some());
+}
+
+#[test]
+fn startup_warns_on_legacy_changes_or_removal_only_and_never_reimports() {
+    let root = crate::test_support::private_tempdir();
+    let mut initial = Connections::initialize(root.path(), legacy).unwrap();
+    initial.direct[0].enabled = false;
+    initial.commit(root.path()).unwrap();
+    let mut warnings = Vec::new();
+    for field in [
+        "unchanged",
+        "BRIDGE_HTTP_TLS_KEY",
+        "BRIDGE_HTTP_ALLOWED_ORIGINS",
+        "removed",
+    ] {
+        let current = Connections::initialize_reporting(
+            root.path(),
+            |key| match field {
+                "removed" => None,
+                _ if key == field => Some("/secret/path.pem".into()),
+                _ => legacy(key),
+            },
+            |message| warnings.push(message.to_owned()),
+        )
+        .unwrap();
+        assert!(current.active().is_none());
+        assert_eq!(current.revision, 2);
+        if field == "unchanged" {
+            assert!(warnings.is_empty());
+        }
+    }
+    assert_eq!(warnings.len(), 3);
+    assert!(warnings
+        .iter()
+        .all(|w| w.contains("build-bridge connections") && !w.contains("pem")));
+    let hosted = crate::test_support::private_tempdir();
+    Connections::initialize(hosted.path(), |_| None).unwrap();
+    let saved = Connections::initialize_reporting(hosted.path(), legacy, |message| {
+        warnings.push(message.to_owned())
+    })
+    .unwrap();
+    assert_eq!(saved.mode, OriginMode::Hosted);
+    assert_eq!(warnings.len(), 4);
+}
+
+#[test]
+fn installation_warns_only_for_saved_settings_and_supplied_http_variables() {
+    let root = crate::test_support::private_tempdir();
+    let env = vec![("BRIDGE_HTTP_TLS_KEY".into(), "/secret/path.pem".into())];
+    assert!(Connections::install_warning(root.path(), &env).is_none());
+    Connections::initialize(root.path(), |_| None).unwrap();
+    assert!(Connections::install_warning(root.path(), &[]).is_none());
+    let warning = Connections::install_warning(root.path(), &env).unwrap();
+    assert!(warning.contains("build-bridge connections"));
+    assert!(!warning.contains("pem"));
+}
+
+#[test]
+fn only_an_unsaved_hosted_first_start_survives_a_write_failure() {
+    let root = crate::test_support::private_tempdir();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o770)).unwrap();
+    let saved = Connections::initialize(root.path(), |_| None).unwrap();
+    assert_eq!(saved.mode, OriginMode::Hosted);
+    assert_eq!(saved.revision, 0);
+    assert!(!root.path().join(FILE).exists());
+    assert!(Connections::initialize(root.path(), legacy).is_err());
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        Connections::initialize(root.path(), |_| None)
+            .unwrap()
+            .revision,
+        1
+    );
+    fs::write(root.path().join(FILE), b"{").unwrap();
+    assert!(Connections::initialize(root.path(), |_| None).is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_hosted_keeps_its_tunnel_until_a_valid_change() {
+    live_read_failure(OriginMode::Hosted).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn running_direct_keeps_its_listener_until_a_valid_change() {
+    live_read_failure(OriginMode::Personal).await;
+}
+
+async fn live_read_failure(mode: OriginMode) {
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    let root = crate::test_support::private_tempdir();
+    let path = root.path().join(FILE);
+    let mut saved = Connections::initialize(root.path(), |key| {
+        if mode == OriginMode::Hosted {
+            None
+        } else {
+            legacy(key)
+        }
+    })
+    .unwrap();
+    let current = live::Selection::from_settings(Ok(saved.clone()));
+    let original = fs::read(&path).unwrap();
+    let change = live::changed(root.path(), &current);
+    tokio::pin!(change);
+    fs::write(&path, b"{").unwrap();
+    let startup = live::Selection::from_settings(Connections::load(root.path()));
+    assert_eq!(startup.mode, OriginMode::Personal);
+    assert!(startup.direct.is_none());
+    assert!(timeout(Duration::from_secs(5), &mut change).await.is_err());
+    fs::remove_file(&path).unwrap();
+    assert!(timeout(Duration::from_secs(3), &mut change).await.is_err());
+    fs::write(&path, original).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(timeout(Duration::from_secs(3), &mut change).await.is_err());
+    saved.mode = OriginMode::Personal;
+    saved.direct.clear();
+    saved.commit(root.path()).unwrap();
+    let next = timeout(Duration::from_secs(5), change).await.unwrap();
+    assert_eq!(next.mode, OriginMode::Personal);
+    assert!(next.direct.is_none());
+}
+
+#[test]
+fn unsaved_hosted_start_is_a_valid_initial_selection() {
+    let root = crate::test_support::private_tempdir();
+    fs::set_permissions(root.path(), fs::Permissions::from_mode(0o770)).unwrap();
+    let startup = live::Selection::from_settings(Connections::initialize(root.path(), |_| None));
+    assert_eq!(startup.mode, OriginMode::Hosted);
 }

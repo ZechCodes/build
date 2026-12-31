@@ -9,6 +9,7 @@ import { $ } from "../dom.js";
 import {
   APP_SETTINGS_CATEGORIES, appSettingsCategory, appSettingsRoute, isAppSettingsIndex,
 } from "../core/appSettingsRoute.js";
+import { discoverAccountUsage, watchAccountUsage } from "../core/accountUsage.js";
 import { searchAppSettings } from "../core/appSettingsSearch.js";
 import { leaveAppSettings } from "../core/settingsHistory.js";
 import { esc } from "../core/text.js";
@@ -37,12 +38,18 @@ async function mountCategory(host, category, { registerDispose, isCurrent }) {
 export function renderAppSettings() {
   const { route } = App;
   const category = appSettingsCategory(route);
-  const { content, stops, show } = mountSettingsFrame($("#root"), SURFACE);
+  const { content, stops, show, setCategoryVisible } = mountSettingsFrame($("#root"), SURFACE);
   let active = true;
   App.viewDispose = () => {
     active = false;
     for (const stop of stops.splice(0)) stop?.();
   };
+  setCategoryVisible("insights", false);
+  stops.push(watchAccountUsage(record => {
+    setCategoryVisible("insights", Boolean(record && !record.unsupported));
+    if (category === "insights" && record?.unsupported) void go(appSettingsRoute(), { replaceEntry: true });
+  }));
+  if (category !== "insights") void discoverAccountUsage();
   show(category, isAppSettingsIndex(route));
   return mountCategory(content, category, {
     isCurrent: () => active,

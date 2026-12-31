@@ -1,6 +1,7 @@
 // The bare route is the category index on a phone and Account on a desktop.
 export const APP_SETTINGS_CATEGORIES = new Map([
   ["account", "Account"],
+  ["insights", "Insights"],
   ["appearance", "Appearance"],
   ["notifications", "Notifications"],
   ["new-work", "New work"],

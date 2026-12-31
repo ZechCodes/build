@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { streamDownload } from "../src/core/streamDownload.js";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -39,6 +39,50 @@ it("cancels before reading on a dismissed picker", async () => {
   const read = vi.fn();
   await streamDownload("clip.mp4", 100, read);
   expect(read).not.toHaveBeenCalled();
+});
+
+describe("a save whose owner ends", () => {
+  const ending = () => { const owner = new AbortController(); return { owner, end: () => owner.abort(new Error("Let go")) }; };
+
+  it("discards the output when the owner ends during the last write", async () => {
+    const { owner, end } = ending();
+    const sink = withPicker(async () => end());
+    await expect(streamDownload("a", 1, async () => Uint8Array.of(1), { signal: owner.signal })).rejects.toThrow("Let go");
+    expect(sink.close).not.toHaveBeenCalled();
+    expect(sink.abort).toHaveBeenCalledOnce();
+  });
+
+  it("discards the output when it is no longer wanted after the last write", async () => {
+    let wanted = true;
+    const sink = withPicker(async () => { wanted = false; });
+    await expect(streamDownload("a", 1, async () => Uint8Array.of(1), { current: () => wanted })).rejects.toThrow(/no longer available/);
+    expect(sink.close).not.toHaveBeenCalled();
+    expect(sink.abort).toHaveBeenCalledOnce();
+  });
+
+  it("stops waiting for a read that never answers", async () => {
+    const { owner, end } = ending();
+    const sink = withPicker(vi.fn());
+    const read = vi.fn(() => new Promise(() => {}));
+    const saving = expect(streamDownload("a", 1, read, { signal: owner.signal })).rejects.toThrow("Let go");
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    end();
+    await saving;
+    expect(sink.abort).toHaveBeenCalledOnce();
+  });
+
+  it("ends a browser download that is waiting to be read", async () => {
+    const { owner, end } = ending();
+    const port = { postMessage: vi.fn(), close: vi.fn() };
+    vi.stubGlobal("MessageChannel", class { port1 = port; port2 = {}; });
+    const controller = { scriptURL: new URL("/app/sw.js", location.origin).href, postMessage: vi.fn() };
+    vi.stubGlobal("navigator", { serviceWorker: { controller } });
+    const saving = expect(streamDownload("a", 1, vi.fn(), { signal: owner.signal })).rejects.toThrow("Let go");
+    end();
+    await saving;
+    expect(port.postMessage).toHaveBeenLastCalledWith(null);
+    expect(port.close).toHaveBeenCalledOnce();
+  });
 });
 
 it("refuses without reading when the browser cannot save incrementally", async () => {

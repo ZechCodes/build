@@ -37,27 +37,40 @@ const keepPlaceAroundRow = (figure, paint) => paintKeepingPlaceAround(figure.clo
 const firstPartOf = (path) => `${path}\0first`;
 const heldAs = (path, how) => (how?.firstPart ? firstPartOf(path) : path);
 
-/** The attachment body for a path: held, on its way already, or asked for. */
-const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async () => {
-  const answer = await load(path, how);
-  const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, answer.onBlob);
-  const pending = prepareLargeMediaBody(body);
-  if (pending) await pending;
+async function bodyFrom(answer, signal) {
+  const onBlob = () => { if (!signal.aborted) answer.onBlob?.(); };
+  if (answer.body) {
+    onBlob();
+    return answer.body;
+  }
+  const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, onBlob);
+  await prepareLargeMediaBody(body);
+  return body;
+}
+
+/** The attachment body for a path: held, on its way already, or asked for. One
+ *  every caller has left keeps nothing. */
+const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async (signal) => {
+  const answer = await load(path, { ...how, signal });
+  const body = await bodyFrom(answer, signal);
+  signal.throwIfAborted();
+  body.stored = Boolean(answer.stored);
   const value = { mime: answer.mime, size: answer.size, body, partial: Boolean(answer.partial) };
   states.rememberAttachment(heldAs(path, how), value);
   return value;
-});
+}, how?.signal);
 
 /**
  * Fill every tile under `root`, and make each one open. `load(path, how)`
  * answers the bytes; `how.fresh` asks for them past any copy already kept,
  * for a Retry. `keepPlace(figure, paint)` runs a paint that changes a tile's
- * height without moving the reader.
+ * height without moving the reader. `openerFor(path)` answers how to open the
+ * whole file for a save, or null where it is saved by pages.
  */
-export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow } = {}) {
+export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow, openerFor = () => null } = {}) {
   if (!root) return;
   const attachmentFor = reading(states, load);
-  const downloads = { read: attachmentFor, load, active: states.active };
+  const downloads = { read: attachmentFor, load, active: states.active, held: states.attachment, openerFor, signal: states.attachmentSignal };
   const figuresOf = (path) => [...root.querySelectorAll(FIGURE)].filter((figure) => attachmentOfTile(figure).path === path);
 
   const wireRetry = (figure) => {
@@ -95,6 +108,12 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     states.showAttachment(element.dataset.attachmentPath, { width: element.naturalWidth, height: element.naturalHeight });
     redraw(element.dataset.attachmentPath);
   };
+  /// A video played from the bridge stopped for a reason of the bridge's or the
+  /// wire's. What was opened is let go of, so the next ask opens the file anew.
+  const lost = (path, error) => {
+    states.retryAttachment(path);
+    failed(path, error);
+  };
   const watch = (element) => {
     // Properties, so wiring the same element again does not stack listeners.
     element.onload = () => showing(element);
@@ -107,7 +126,9 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
   };
 
   const attach = (element, { body, mime }) => {
-    if (!element?.isConnected) return;
+    // A video that stays on the bridge is read by the open player alone, and
+    // its tile keeps the play mark it had.
+    if (!element?.isConnected || body.createUrl) return;
     watch(element);
     attachMediaSource(element, body, mime);
     // A video says nothing until it is asked to play on some phones, and its
@@ -124,7 +145,7 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
 
   const fetchInto = (element, path, how) => attachmentFor(path, how).then(
     (attachment) => attach(element, attachment),
-    (error) => failed(path, error),
+    (error) => { if (!states.attachmentSignal.aborted) failed(path, error); },
   );
 
   const fill = (element) => {
@@ -168,9 +189,12 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     const { attachmentPath: path, attachmentKind: kind } = preview.dataset;
     const figure = preview.closest(FIGURE);
     const { name, size } = figure ? attachmentOfTile(figure) : attachmentOfChip(preview);
+    const saveAgain = () => downloadAttachment(downloads, { path, name, size });
     return {
       trigger: preview, path, kind, name, size,
-      download: size > ATTACHMENT_BODY_MAX_BYTES ? () => downloadAttachment(downloads, { path, name, size }) : null,
+      download: size > ATTACHMENT_BODY_MAX_BYTES || openerFor(path) ? saveAgain : null,
+      saveAgain,
+      lost: (error) => lost(path, error),
       released: () => states.attachmentReleased(path),
       source: async (how) => {
         if (how?.fresh) [path, firstPartOf(path)].forEach(states.retryAttachment);
@@ -182,7 +206,8 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
           if (figure) attach(mediaIn(figure), attachment);
           return attachment;
         } catch (error) {
-          failed(path, error);
+          // A preview closed before its file came has not failed.
+          if (!how?.signal?.aborted) failed(path, error);
           throw error;
         }
       },

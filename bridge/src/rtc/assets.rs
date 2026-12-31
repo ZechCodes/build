@@ -89,9 +89,13 @@ impl PeerAssets {
 
     fn grant(&self) -> Option<(SessionSender, Wire)> {
         let state = self.state.lock().unwrap();
-        let app = state.app.clone().filter(|_| !state.retired)?;
-        let cipher = self.intake.asset_cipher(&app, &self.app)?;
-        Some((app, Wire::new(cipher, *self.binding.as_bytes())))
+        let app = state.app.as_ref().filter(|_| !state.retired)?;
+        let authority = self.intake.authorize_asset_read(app, &self.app)?;
+        let cipher = self.intake.asset_cipher(&authority)?;
+        Some((
+            authority.into_sender(),
+            Wire::new(cipher, *self.binding.as_bytes()),
+        ))
     }
 
     pub(super) fn serve(

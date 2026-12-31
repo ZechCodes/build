@@ -1,4 +1,4 @@
-use super::{CarrierHandle, FrameIntake, SessionSender};
+use super::{AssetAuthorization, FrameIntake};
 use crate::transport::{self, TransportError};
 
 /// The session key stays inside the carrier even for a separate asset wire.
@@ -20,21 +20,12 @@ impl AssetCipher {
 }
 
 impl FrameIntake {
-    /// Admit a separate asset channel only alongside the verified, greeted app
-    /// carrier of this exact Opening. The channel does not register a carrier.
-    pub(crate) fn asset_cipher(
-        &self,
-        app: &SessionSender,
-        carrier: &CarrierHandle,
-    ) -> Option<AssetCipher> {
+    /// Capture the session cipher for an already authorized app Opening.
+    pub(crate) fn asset_cipher(&self, authority: &AssetAuthorization) -> Option<AssetCipher> {
+        let app = &authority.0;
         let sessions = self.registry.sessions.lock().unwrap();
         let open = sessions.get(app.session_id())?;
-        let binding = open.carriers.get(&carrier.id)?;
-        (app.read_is_live()
-            && open.verified_device.is_some()
-            && open.still_open.is(&app.opening())
-            && open.still_open.has_greeted()
-            && open.sender(app.session_id(), carrier, binding).read_scope() == app.read_scope())
-        .then(|| AssetCipher(open.key.clone()))
+        (open.still_open.is(&app.opening()) && app.read_is_live())
+            .then(|| AssetCipher(open.key.clone()))
     }
 }

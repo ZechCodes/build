@@ -226,6 +226,20 @@ async function saveChoice(held, device, choice) {
   await held.choices.save(device, choice, active);
 }
 
+// Keep is a disclosure acknowledgement for the already selected route.
+// Leave its live session, prepared grant and retry schedule alone.
+export async function keepConnection(deviceId, option) {
+  const held = accountRuntime();
+  const device = listedDevice(deviceId);
+  const preference = held.preferences.forDevice(deviceId);
+  const model = optionsFor(device, preference);
+  if (!model.needsConsent || model.selection.kind !== "http" || model.selectedId !== option.id) {
+    throw httpFailure("binding_mismatch");
+  }
+  checkedChoice(device, option, preference);
+  await held.choices.acknowledge(deviceId, () => held.current() && listedDevice(deviceId) === device);
+}
+
 export async function selectConnectionOption(deviceId, option, { removeAddress = false } = {}) {
   const held = accountRuntime();
   const device = listedDevice(deviceId);

@@ -1,5 +1,5 @@
 import {
-  cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, onHttpPreferencesChanged, restoreHttpConnections,
+  cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, keepConnection, onHttpPreferencesChanged, restoreHttpConnections,
 } from "./httpConnections.js";
 import { chooseDeviceTransport, connectDevice } from "../connection.js";
 import { onDevicesChanged, readPresence } from "../devices.js";
@@ -48,6 +48,7 @@ const pickerHtml = `<h3>Connection options</h3>
       <p data-recovery-message></p>
     </div>
     <div class="connection-actions">
+      <button class="btn primary" type="button" data-connection-review hidden></button>
       <button class="btn" type="button" data-connection-retry>Retry</button>
       <button class="btn" type="button" data-connection-alternatives>Choose another</button>
       <button class="btn" type="button" data-connection-automatic>Use Automatic</button>
@@ -101,7 +102,8 @@ function consentReminder({ selectedOption, options, selection }, context) {
   const problem = canRetry ? connectionProblems.get(context.blocked) || "This device couldn’t connect." : "";
   return {
     title: "Review your saved connection",
-    previous: stillListed ? "" : previous,
+    previous,
+    reviewLabel: migrated ? "Keep this connection" : stillListed ? "Review connection" : "Review new address",
     message: [introduction, disclosure, problem].filter(Boolean).join(" "),
     canRetry,
   };
@@ -157,6 +159,7 @@ export function mountHttpTransportControls(host, deviceId) {
   const paintOptions = retainMarkup(list);
   const status = host.querySelector("[data-connection-status]");
   const recovery = host.querySelector("[data-connection-recovery]");
+  const reviewButton = host.querySelector("[data-connection-review]");
   const retry = host.querySelector("[data-connection-retry]");
   const alternatives = host.querySelector("[data-connection-alternatives]");
   const useAutomatic = host.querySelector("[data-connection-automatic]");
@@ -178,6 +181,9 @@ export function mountHttpTransportControls(host, deviceId) {
     address.textContent = problem.previous || "";
     address.hidden = !problem.previous;
     recovery.querySelector("[data-recovery-message]").textContent = problem.message;
+    reviewButton.hidden = !problem.reviewLabel;
+    reviewButton.textContent = problem.reviewLabel || "";
+    reviewButton.disabled = action?.name === model.selectedId;
     retry.hidden = !problem.canRetry;
     retry.disabled = action?.name === "retry";
     useAutomatic.disabled = action?.name === automatic.id;
@@ -222,7 +228,7 @@ export function mountHttpTransportControls(host, deviceId) {
     paint();
   };
   const choose = (option) => act(option.id, "Connecting…", () => chooseDeviceTransport(deviceId, { option }));
-  const ask = async (option, button) => {
+  const confirmOption = async (option, button) => {
     review = new AbortController();
     const confirmed = await confirmAction({
       title: `Use ${option.label}?`,
@@ -241,7 +247,14 @@ export function mountHttpTransportControls(host, deviceId) {
     const id = button.dataset.connectionPick;
     const option = id === automatic.id ? automatic : model.options.find((row) => row.id === id);
     if (!option) return;
-    return option.kind === "http" ? ask(option, button) : choose(option);
+    return option.kind === "http" ? confirmOption(option, button) : choose(option);
+  };
+  reviewButton.onclick = () => {
+    if (!model.needsConsent || review) return;
+    const option = model.options.find((row) => row.id === model.selectedId && row.state === "ready");
+    if (!option) return;
+    if (model.selection.kind !== "http") return confirmOption(option, reviewButton);
+    return act(option.id, "Saving…", () => keepConnection(deviceId, option));
   };
   retry.onclick = () => act("retry", "Connecting…", () => connectDevice(deviceId, { reason: "connection-picker-retry" }));
   alternatives.onclick = () => (list.querySelector('[aria-disabled="false"]') || list).focus();

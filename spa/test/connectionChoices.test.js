@@ -235,3 +235,44 @@ it("retires the old route on a remote change even if desktop address settings ar
     await vi.waitFor(() => expect(read().selectedId).toBe("automatic"));
   } finally { delete window.buildBridgeHttp; }
 });
+
+it("acknowledges only the pending disclosure without changing the connection or notifying dialers", async () => {
+  const { keepConnection, onConnectionChoicesChanged } = await import("../src/core/httpConnections.js");
+  const { readUiRecord } = await import("../src/core/localUiStore.js");
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  const original = deviceTransportFor(id);
+  const option = offer("hosted");
+  const changed = vi.fn();
+  const stop = onConnectionChoicesChanged(changed);
+  try {
+    await keepConnection(id, option);
+    expect(read().needsConsent).toBe(false);
+    expect(deviceTransportFor(id)).toEqual(original);
+    expect(changed).not.toHaveBeenCalled();
+    await reload();
+    expect(read().needsConsent).toBe(false);
+    const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+    const [row] = (await readUiRecord(address)).value;
+    await writeUiRecord(address, [{ ...row, choice: { ...row.choice, consentPending: true } }]);
+    await vi.waitFor(() => expect(read().needsConsent).toBe(true));
+    await writeUiRecord(address, [row]);
+    await vi.waitFor(() => expect(read().needsConsent).toBe(false));
+    expect(changed).not.toHaveBeenCalled();
+  } finally { stop(); }
+});
+
+it("refuses Keep after reassignment at the same address or a switch to Automatic", async () => {
+  const { keepConnection } = await import("../src/core/httpConnections.js");
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  const stale = offer("hosted");
+  App.devices = [{ ...hosted, transport: { ...hosted.transport, assignment_revision: 2 } }];
+  await expect(keepConnection(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
+  await expect(keepConnection(id, offer("hosted"))).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selection.kind).toBe("blocked");
+  App.devices = [hosted];
+  await selectConnectionOption(id, { id: "automatic" });
+  await expect(keepConnection(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selectedId).toBe("automatic");
+});

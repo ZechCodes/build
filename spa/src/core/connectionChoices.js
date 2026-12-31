@@ -11,6 +11,9 @@ import { uiAddress, updateUiState } from "./localUiState.js";
 export const automatic = Object.freeze({ id: "automatic" });
 export const pairingOf = (device) => JSON.stringify([device.fingerprint, device.transport_public_key_b64]);
 const rows = (value) => Array.isArray(value) ? value.filter(Boolean) : [];
+// Acknowledging a disclosure repaints the picker in every window. It
+// neither changes the route nor requires a fresh read of desktop settings.
+const routeOf = (row) => row && JSON.stringify([row.pairing, row.writer, { ...row.choice, consentPending: undefined }]);
 const listeners = new Set();
 export const onConnectionChoicesChanged = (listener) => {
   listeners.add(listener);
@@ -67,7 +70,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
     // Local changes are already handled by chooseDeviceTransport, which
     // may be carrying a prepared discovery grant. Never start a second dial.
     const remote = notify ? [...next.values()].filter((row) =>
-      row.writer !== writer && JSON.stringify(saved.get(row.deviceId)) !== JSON.stringify(row)) : [];
+      row.writer !== writer && routeOf(saved.get(row.deviceId)) !== routeOf(row)) : [];
     if (remote.length) {
       await preferences.restore(new Set(remote.map((row) => row.deviceId)));
       if (!current() || request !== generation) return;
@@ -86,12 +89,17 @@ export function createConnectionChoices({ accountId, current, preferences, annou
     stop = subscribeUiRecords(address, () => { latestRead = refresh(); });
     await refresh(false);
   }
-  async function change(deviceId, replacement, active = current) {
+  async function change(deviceId, replacement, active = current, expected = null) {
+    let stale = false;
     const written = await updateUiState(address, (previous) => {
+      if (expected && !rows(previous).some((row) => row.deviceId === deviceId && routeOf(row) === routeOf(expected))) {
+        stale = true;
+        return previous;
+      }
       const kept = rows(previous).filter((row) => row.deviceId !== deviceId);
       return replacement ? [...kept, replacement] : kept;
     }, active);
-    if (!active()) throw httpFailure("binding_mismatch");
+    if (stale || !active()) throw httpFailure("binding_mismatch");
     if (!written) throw httpFailure("busy");
     await settled();
     if (!current()) throw httpFailure("scope_ended");
@@ -104,6 +112,11 @@ export function createConnectionChoices({ accountId, current, preferences, annou
     },
     save(device, choice, active) {
       return change(device.id, { deviceId: device.id, pairing: pairingOf(device), choice, writer }, active);
+    },
+    acknowledge(deviceId, active) {
+      const row = saved.get(deviceId);
+      const choice = { ...row.choice, consentPending: false };
+      return change(deviceId, { ...row, choice }, active, row);
     },
     async prune(devices, isLatest) {
       const pairings = new Map(devices.map((device) => [device.id, pairingOf(device)]));

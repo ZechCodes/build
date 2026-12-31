@@ -310,8 +310,8 @@ async def _check_active(sessions, now):
                 await _check_limit(db, user_id, None)
 
 
-async def sweep(sessions, now):
-    if turn_limits.enabled():
+async def sweep(sessions, now, check_limits=True):
+    if check_limits and turn_limits.enabled():
         try:
             await _check_active(sessions, now)
         except Exception:
@@ -324,9 +324,15 @@ async def sweep(sessions, now):
 
 
 async def _run(sessions):
+    # Keep draining revocations without rescanning the month for each batch.
+    next_check = utc_now()
     while True:
         try:
-            if await sweep(sessions, utc_now()) == BATCH:
+            now = utc_now()
+            check_limits = now >= next_check
+            if check_limits:
+                next_check = now + timedelta(minutes=1)
+            if await sweep(sessions, now, check_limits) == BATCH:
                 continue
         except Exception:
             logger.warning("TURN reconciliation will retry")

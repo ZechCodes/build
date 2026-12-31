@@ -274,3 +274,18 @@ async def test_quota_read_budget_inside_renewable_tracking_deadline(db, monkeypa
         assert not statements
     finally:
         event.remove(engine, "before_cursor_execute", count)
+
+
+@pytest.mark.asyncio
+async def test_spend_alert_once_per_threshold_and_period(db, monkeypatch, caplog):
+    monkeypatch.setenv("TURN_GLOBAL_LIMIT_BYTES", str(5*GB))
+    db.add_all(series(3*GB))
+    await db.commit()
+    for _ in range(2):
+        await turn_limits.candidates(db, NOW)
+    assert caplog.text.count("TURN global budget") == 1
+    assert "80%" in caplog.text
+    db.add_all(series(GB, key="another"))
+    await db.commit()
+    await turn_limits.candidates(db, NOW)
+    assert "100%" in caplog.text

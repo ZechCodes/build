@@ -4,6 +4,7 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import lru_cache
 
 from skrift.db.models.user import User
 from sqlalchemy import case, func, literal, select
@@ -158,6 +159,12 @@ async def evaluate(db, user_id, now, *, issuing=False):
     return decision
 
 
+@lru_cache(maxsize=2)
+def _spend_alert(month, threshold):
+    # Only deduplicate the operator warning. Every stop uses a fresh read.
+    logger.warning("TURN global budget at or above %d%% for %s", threshold, month)
+
+
 async def candidates(db, now):
     """Find potential cutoffs in bulk. This read never authorizes revocation."""
     env = provide_build_channel()
@@ -171,7 +178,7 @@ async def candidates(db, now):
     if ceiling is not None:
         reading = await measure(db, None, now)
         if reading.spend * 5 >= ceiling * 4:
-            logger.warning("TURN global budget at or above 80%")
+            _spend_alert(now.strftime("%Y-%m"), 100 if reading.spend >= ceiling else 80)
         if reading.spend >= ceiling:
             return list(await db.scalars(active))
     if os.getenv("TURN_PREVIEW_LIMITS") != "1":

@@ -136,6 +136,49 @@ the public asset URLs. That decision is made once, in
 `release_assets.asset_source`, and nothing else reads the variable — so removing
 the secret at launch is the whole change.
 
+### Invite preview controls
+
+All controls default off. Leave them off until dev shows real tagged accounts
+and the usage report has been compared with Cloudflare totals. Keep the same
+settings on all issuer replicas. A plan override changes the allowance only.
+Existing membership, device, RTC and tunnel access checks still apply.
+
+| Setting | Effect |
+| --- | --- |
+| `TURN_PREVIEW_LIMITS=1` | Require tagged logins for redeemed invites on the preview plan. The default is 10,000,000,000 estimated egress bytes per UTC month across all devices. Warn at 80%. Allow up to 30 new login reservations per account per minute, including renewals. |
+| `TURN_GLOBAL_LIMIT_BYTES` | Optional decimal byte ceiling per UTC month across this environment’s metered keys. Warn in issuer logs at 80%. Zero or malformed nonempty values stop issuance. |
+| `TURN_GLOBAL_STOP=1` | Stop new TURN logins and queue existing ones for revocation, even if the usage feed has no data. |
+| `BUILD_TUNNEL_LIMITS=1` | Require an explicit setup request. Each invited preview account can hold three assignments by default, one per device. Pending and retiring assignments count until removed. Existing assignments survive allowance reductions. |
+
+Only tagged bytes count toward an individual allowance. The aggregate guard
+uses the larger of provider totals and summed detail including unknown and
+untagged traffic. Missing intervals can undercount both, and other services
+can share the provider bill. Use the manual stop for urgent intervention.
+Check the provider independently. Reporting and revocation delays allow
+overshoot. The worker rechecks active accounts without waiting for a login.
+
+Count completed five-minute intervals from UTC month start. A gap prevents
+a measured account cutoff. After 15 minutes of stale coverage, the app
+warns about the upcoming pause. Use the last covered interval end, or UTC
+month start if none exists. Pause issuance after one hour at or above 80%,
+otherwise after 24 hours. Refreshing the feed resumes eligible mints.
+A pause also affects renewals, so live relayed sessions may end within ten
+minutes. A refusal returns STUN with a reason and reset or retry time.
+Personal routes and direct WebRTC remain subject to their existing grants.
+
+For tunnels, enable the worker switch first and drain old workers before
+enabling the issuer switch. Match `HOSTED_TUNNEL_ZONE_NAME`, host prefix,
+account ID and wrapping key across both. Keep the Cloudflare write token
+on the worker alone. The issuer commits a pending assignment before the
+worker checks provider capacity and provisions it. The existing production
+capacity of 10 covers only three full allowances. Obtain approval for more
+capacity before inviting people with tunnels.
+
+To roll back, clear TURN controls to restore ordinary issuance. Already
+queued revocations still run. Disable tunnel setup on the issuer first.
+Keep the worker switch enabled to prevent automatic creation. Clearing
+it on the worker restores legacy automatic provisioning for eligible devices.
+
 ### Hosted tunnel worker
 
 Run `python -m buildapp.hosted_tunnel_worker` from `skriftapp/` as a separate

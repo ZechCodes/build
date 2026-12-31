@@ -69,19 +69,26 @@ export function revealForKeyboard({ currentTarget: chip }) {
 /** Whether a body has bytes to save. A preview may hold only an address. */
 const hasBytes = (body) => Boolean(body?.blob || body?.pages);
 
-/** The whole file, where the page already holds it. */
-function wholeHeld(options, path) {
+const isWhole = (attachment) => Boolean(attachment) && !attachment.partial && hasBytes(attachment.body);
+
+/** What the page holds of a file. `read` also looks for a small one's stored
+ *  copy before it asks the bridge, and keeps what it is answered. */
+async function heldOrRead(options, path) {
   const held = options.held?.(path);
-  return held && !held.partial && hasBytes(held.body) ? held : null;
+  if (isWhole(held)) return held;
+  const attachment = await options.read(path);
+  if (options.active() && !attachment) throw new Error("The file is not available.");
+  return attachment;
 }
 
 async function saveChip(options, { path, name, size }) {
-  const held = wholeHeld(options, path);
-  const streams = !held && options.openerFor?.(path);
-  if (streams || size > ATTACHMENT_BODY_MAX_BYTES) return downloadAttachment(options, { path, name, size });
-  const attachment = held || await options.read(path);
+  // Not awaited for a large file: its picker needs the press.
+  if (size > ATTACHMENT_BODY_MAX_BYTES && !isWhole(options.held?.(path))) {
+    return downloadAttachment(options, { path, name, size });
+  }
+  const attachment = await heldOrRead(options, path);
   if (!options.active()) return;
-  if (!attachment) throw new Error("The file is not available.");
+  if (!isWhole(attachment)) return downloadAttachment(options, { path, name, size });
   saveMediaBody(attachment.body, safeDownloadName(name));
 }
 

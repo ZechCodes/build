@@ -266,14 +266,24 @@ describe("attachments", () => {
     await chip.onclick();
   };
 
-  it("saves an uncached file from one request", async () => {
-    const asset = assetOf([Uint8Array.of(1, 2, 3)]);
-    const how = options(asset);
+  it("saves a small file through the reader that keeps a stored copy", async () => {
+    const asset = assetOf([Uint8Array.of(9)]);
+    const how = options(asset, { read: vi.fn(async () => ({ body: { blob: new Blob([Uint8Array.of(1, 2, 3)]) } })) });
     await press(chipOf(3), how);
+    expect(how.read).toHaveBeenCalledExactlyOnceWith(PATH);
+    expect(asset.open).not.toHaveBeenCalled();
+    expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
+  });
+
+  it("saves a large file from one request", async () => {
+    const sink = withPicker();
+    const asset = assetOf(largeChunks());
+    const how = options(asset);
+    await press(chipOf(LARGE), how);
     expect(how.openerFor).toHaveBeenCalledWith(PATH);
     expect(asset.open).toHaveBeenCalledOnce();
     expect(how.read).not.toHaveBeenCalled();
-    expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
+    expect(sink.close).toHaveBeenCalledOnce();
   });
 
   it("asks for nothing when the bytes are held", async () => {
@@ -290,7 +300,7 @@ describe("attachments", () => {
     ["a preview address without bytes", { body: { url: "/app/.media/1" } }],
   ])("does not save %s as the file", async (_what, held) => {
     const asset = assetOf([Uint8Array.of(1, 2, 3)]);
-    await press(chipOf(3), options(asset, { held: () => held }));
+    await press(chipOf(3), options(asset, { held: () => held, read: async () => held }));
     expect(asset.open).toHaveBeenCalledOnce();
     expect([...await bytesOf(saved[0].blob)]).toEqual([1, 2, 3]);
   });
@@ -363,8 +373,9 @@ describe("attachments", () => {
   });
 
   it("reports a refused stream and does not retry it as pages", async () => {
+    withPicker();
     const how = options({ open: async () => { throw new Error("No such file"); } });
-    await press(chipOf(3), how);
+    await press(chipOf(LARGE), how);
     expect(notifyError).toHaveBeenCalledWith("Could not download memo.bin", "No such file");
     expect(how.read).not.toHaveBeenCalled();
     expect(saved).toEqual([]);

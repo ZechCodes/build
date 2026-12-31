@@ -8,7 +8,8 @@ import { boundedJson } from "./httpFetch.js";
 
 const OPENING_SLOTS = 2;
 const BUSY_RETRY_MS = [250, 500, 1000, 2000, 4000];
-const RESUME_ATTEMPTS = 3;
+/** The resumes one stream may make over its whole life, however far it got. */
+const RESUME_WAITS_MS = [250, 500, 1000, 2000, 4000];
 const ERROR_BYTES = 64 * 1024;
 const QUOTED_ETAG = /^"[^"\r\n]{1,256}"$/;
 const CONTENT_RANGE = /^bytes (\d+)-(\d+)\/(\d+)$/;
@@ -104,13 +105,17 @@ const headersFor = ({ asset, range, etag }) => ({
 });
 
 /** The rest of a file whose body was cut off part-way. */
-async function resumed(request, { opened, at, failure, signal, answer }) {
-  for (let attempt = 0; attempt < RESUME_ATTEMPTS; attempt += 1) {
-    await wait(jittered(BUSY_RETRY_MS[attempt]), signal);
+async function resumed(request, { opened, at, waits, signal, answer }) {
+  let failure = droppedConnection();
+  while (waits.length) {
+    await wait(jittered(waits.shift()), signal);
     try {
       const range = { start: at, end: opened.offset + opened.length };
       const next = await answer({ ...request, range, etag: opened.etag }, signal);
-      if (next.opened.size !== opened.size) throw httpFailure("asset_changed");
+      if (next.opened.size !== opened.size) {
+        void next.response.body?.cancel().catch(() => {});
+        throw httpFailure("asset_changed");
+      }
       return next.response.body.getReader();
     } catch (error) {
       signal.throwIfAborted();
@@ -124,12 +129,13 @@ async function resumed(request, { opened, at, failure, signal, answer }) {
 function verifiedStream(request, { response, opened, signal, release, answer }) {
   let reader = response.body?.getReader();
   let held = 0;
+  const waits = [...RESUME_WAITS_MS];
   const readOn = async () => {
     for (;;) {
       let part;
       try { part = await reader.read(); } catch {
         signal.throwIfAborted();
-        reader = await resumed(request, { opened, at: opened.offset + held, failure: droppedConnection(), signal, answer });
+        reader = await resumed(request, { opened, at: opened.offset + held, waits, signal, answer });
         continue;
       }
       if (part.done) throw httpFailure("asset_incomplete");

@@ -1,0 +1,170 @@
+import { readFile } from "node:fs/promises";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { assetServer, signInDevice } from "./assetServer.mjs";
+import { downloadWorker, useDownloadWorker } from "./downloadWorker.mjs";
+import { mountLayout, openLayoutSession, loadBrowserModules } from "./layoutHarness.mjs";
+
+const MIB = 1024 * 1024;
+const server = assetServer();
+const recording = await readFile(new URL("../../../design/landing-review/devices-2025/desktop-animatic.webm", import.meta.url));
+const picture = await readFile(new URL("../../../design/tasks-dashboard/tasks111-desktop-dark.png", import.meta.url));
+// Valid media with trailing padding, so no large file is checked in.
+const LARGE = Buffer.concat([recording, Buffer.alloc(12 * MIB)]);
+const VIDEO = "/store/large.webm";
+const IMAGE = "/store/picture.png";
+
+let session;
+beforeAll(async () => { session = await openLayoutSession({ plugins: [downloadWorker, server.plugin] }); });
+afterAll(async () => { await session?.close(); });
+beforeEach(() => {
+  server.requests.length = 0;
+  server.files.clear();
+  server.files.set(VIDEO, { bytes: LARGE, etag: '"v1"', mime: "video/webm" });
+  server.files.set(IMAGE, { bytes: picture, etag: '"p1"', mime: "image/png" });
+});
+
+const player = (page) => page.locator(".thread-lightbox-stage video");
+const asked = (path) => server.requests.filter((request) => request.path === path);
+
+/** One conversation's tiles, wired the way the rail wires them. */
+async function mountThread(page, basePath, { worker = true, attachments }) {
+  await mountLayout(page, '<main id="thread"></main>', { basePath, styles: "body{display:block}" });
+  await loadBrowserModules(page, {
+    thread: "src/core/thread.js", pages: "src/core/threadAttachmentPages.js",
+    requests: "src/core/assetRequests.js", contexts: "src/core/deviceContexts.js",
+  }, basePath);
+  if (worker) await useDownloadWorker(page);
+  await signInDevice(page);
+  await page.evaluate((attachments) => {
+    const { thread, pages } = window.__layoutModules;
+    const state = thread.createThreadState({ ownerId: "run" });
+    const root = document.querySelector("#thread");
+    window.paged = [];
+    const call = async (method, params) => { window.paged.push(params.path); throw new Error("No pages in this fixture"); };
+    window.repaint = () => {
+      root.innerHTML = thread.threadHtml({ items: [{ type: "message", data: { id: "m", sequence: 1, role: "agent", body: "Files", created_at: "2026-01-01T00:00:00Z", attachments } }] }, { threadState: state });
+      thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(
+        call, "run", path, true, { deviceId: "asset-device", threadId: "thread" }, how), state);
+    };
+    window.repaint();
+  }, attachments);
+}
+const videoFile = { path: VIDEO, name: "large.webm", mime: "video/webm", size: LARGE.length };
+const imageFile = { path: IMAGE, name: "picture.png", mime: "image/png", size: picture.length };
+const withThread = (options, check) => session.withPage(async ({ page, basePath }) => {
+  page.setDefaultTimeout(10_000);
+  await mountThread(page, basePath, options);
+  await check(page);
+}, { width: 1000, height: 760 });
+const openVideo = (page) => page.getByRole("button", { name: "Play large.webm" }).click();
+const canShowFrame = (page) => page.waitForFunction(() =>
+  document.querySelector(".thread-lightbox-stage video")?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+
+it("shows an image from one GET and repaints it without another", async () => {
+  await withThread({ attachments: [imageFile] }, async (page) => {
+    await page.waitForFunction(() => document.querySelector("img.thread-attachment-image")?.naturalWidth > 0);
+    await page.evaluate(() => window.repaint());
+    await page.waitForFunction(() => document.querySelector("img.thread-attachment-image")?.naturalWidth > 0);
+    expect(asked(IMAGE)).toHaveLength(1);
+    expect(await page.evaluate(() => window.paged)).toEqual([]);
+  });
+});
+
+it("starts a large video from its first parts, plays past them and seeks to 70%", async () => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    expect(await player(page).getAttribute("src")).toMatch(/^\/app\/\.media\/[\w-]+$/);
+    await player(page).evaluate((video) => { video.pause(); video.currentTime = video.duration * 0.7; });
+    await page.waitForFunction(() => {
+      const video = document.querySelector(".thread-lightbox-stage video");
+      return !video.seeking && video.currentTime > video.duration * 0.69 && video.readyState >= 2;
+    });
+    await player(page).evaluate((video) => video.play());
+    await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage video").currentTime
+      > document.querySelector(".thread-lightbox-stage video").duration * 0.72);
+    const [whole, ...parts] = asked(VIDEO);
+    expect(whole.range).toBeUndefined();
+    expect(parts.length).toBeGreaterThan(1);
+    for (const { range, ifMatch } of parts) {
+      const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(range);
+      expect(end - start).toBeLessThan(MIB);
+      expect(ifMatch).toBe('"v1"');
+    }
+    expect(await page.evaluate(() => caches.keys())).toEqual([]);
+  });
+});
+
+it("starts a video on the first tap while every byte of it is withheld", async () => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    await page.locator(".thread-lightbox-close").click();
+    let release;
+    server.files.get(VIDEO).held = new Promise((resolve) => { release = resolve; });
+    await openVideo(page);
+    await player(page).waitFor();
+    expect(await player(page).evaluate((video) => video.readyState)).toBe(0);
+    await player(page).evaluate((video) => { video.pause(); });
+    await page.locator(".video-player").getByRole("button", { name: "Play", exact: true }).click();
+    release();
+    await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage video")?.currentTime > 0.1);
+  });
+});
+
+it.each([
+  ["a replaced file", (file) => { file.etag = '"v2"'; }],
+  ["lost access", (file) => { file.refusal = [403, "forbidden"]; }],
+])("stops at %s, and reads nothing by pages", async (_name, change) => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    await page.locator(".thread-lightbox-close").click();
+    change(server.files.get(VIDEO));
+    await openVideo(page);
+    await page.locator(".thread-lightbox-stage .media-card").waitFor();
+    expect(await page.locator(".thread-lightbox-stage").innerText()).not.toContain("can't be played");
+    expect(await page.evaluate(() => window.paged)).toEqual([]);
+  });
+});
+
+it("answers nothing for a video once signed out, nor for a page that opens its URL", async () => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    const src = await player(page).getAttribute("src");
+    const status = () => page.evaluate(async (src) => (await fetch(src, { headers: { Range: "bytes=0-9" } })).status, src);
+    expect(await status()).toBe(206);
+    // The player may still be buffering up to the moment of signing out.
+    await page.evaluate(() => window.__signOut());
+    await page.waitForTimeout(200);
+    const before = asked(VIDEO).length;
+    expect(await status()).toBe(502);
+    expect(asked(VIDEO)).toHaveLength(before);
+    expect(await page.evaluate(async (src) => {
+      const frame = document.createElement("iframe");
+      frame.src = src;
+      document.body.append(frame);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return frame.contentDocument?.body?.childElementCount ?? 0;
+    }, src)).toBe(0);
+  });
+});
+
+it("loads the video whole where no worker can stream it", async () => {
+  await withThread({ worker: false, attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    expect(await player(page).getAttribute("src")).toMatch(/^blob:/);
+    expect(asked(VIDEO)).toHaveLength(1);
+  });
+});
+
+it("does not run a page that is stored under a video's name", async () => {
+  server.files.set(VIDEO, { bytes: Buffer.from("<script>parent.ran = window.ran = true</script>"), etag: '"h1"', mime: "text/html" });
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await page.locator(".thread-lightbox-stage .media-card").waitFor();
+    expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+});

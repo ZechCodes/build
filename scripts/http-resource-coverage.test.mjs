@@ -567,7 +567,8 @@ const sourceFingerprintParts = {
   // #692: pass the thread identity to answer rows and reuse the existing message jump. RPC calls are unchanged.
   // #724: The shared pill replaces rail count markup and amber canvas ink. No RPC or producer changes.
   // #736: omit the extra project chip when the bar links the project. No RPC or producer changes.
-  "core/agentRail.js": ["df1b39d8", "39293996", "dd29b858", "31e8bcd2", "69c3a2c1", "7f5cd29f", "20615675", "4be32a63"],
+  // #2172: attachment previews and saves keep the conversation they were drawn from; thread.attachment is unchanged.
+  "core/agentRail.js": ["9fe29a98", "223d5c0e", "b232066c", "67456c17", "022c8094", "5756c94b", "7a9f435d", "98d2cd93"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
@@ -677,7 +678,8 @@ const sourceFingerprintParts = {
   "core/gitPane.js": ["fce28f31", "deb53fdd", "3631772f", "d17d682c", "8bd69922", "f5fbe941", "e2aad4f5", "f6464cbd"],
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
-  "core/httpBrowserEndpoint.js": ["e63f1d8c", "3b87c923", "d5c786ac", "cc5655c7", "b47e022c", "fa6d54fb", "a8187032", "cd6b8370"],
+  // #2172: adds the authorized asset GET, which carries no RPC.
+  "core/httpBrowserEndpoint.js": ["2dd71793", "5ffe02bb", "02e6104d", "0ab0ceb4", "8c2395a1", "71b84947", "64ad9ab2", "25fedc99"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -692,7 +694,8 @@ const sourceFingerprintParts = {
   // #556: an older opening may omit the five transcription operations; dispatch is unchanged.
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
-  "core/httpSession.js": ["522de69d", "c44a4229", "e143fbd8", "17c59c3f", "64501d47", "c5029fb0", "00c2587f", "63288ef1"],
+  // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
+  "core/httpSession.js": ["7ea83235", "5a7aaff9", "4904a327", "acc0a334", "61f7f41f", "6e142ff1", "134fef22", "d740fd05"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
@@ -881,7 +884,8 @@ const sourceFingerprintParts = {
   // #345: checks the optional snoozed_unread counts in the reply; RPC methods and params are unchanged.
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
-  "core/taskAttachmentBodies.js": ["8221e9bf", "746c16f1", "f4a6e054", "21209d5d", "27a6225e", "aaa8160a", "a6cef77a", "73cdf2a9"],
+  // #2172: a whole preview comes over one asset GET where the session has it; tasks.attachment pages are unchanged.
+  "core/taskAttachmentBodies.js": ["9386aaa4", "392c03da", "637967b5", "8346d4d4", "0cb0d586", "0836de2e", "3de13675", "43ad4b7e"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
@@ -921,7 +925,8 @@ const sourceFingerprintParts = {
   "core/taskWaitingOnActions.js": ["576156a7", "454cbd39", "333d8645", "9f62ff9e", "00e96c90", "55eb5f60", "441927a5", "f6cf4597"],
   "core/terminalWebSocket.js": ["75c754f5", "89a8eb9c", "d41c868b", "b017fe76", "b9264d8c", "f5224faa", "dca40045", "e7bcb53a"],
   "core/theme.js": ["80127f00", "fc794125", "3eb842a6", "325fc13e", "32dd0931", "cbe6e926", "f2508033", "267e34ff"],
-  "core/threadAttachmentPages.js": ["5ea25d6f", "b7961773", "21193975", "7ce1a69c", "3529f5f9", "c92ab863", "871c9494", "2b7624dc"],
+  // #2172: a whole preview comes over one asset GET where the session has it; thread.attachment pages are unchanged.
+  "core/threadAttachmentPages.js": ["c2ee2e9b", "be6fd000", "4fe6088b", "1c287d12", "afbab0cb", "826f2855", "e8dc9367", "8d921078"],
   // #462: generation helpers moved to threadGeneration.js and the marker list carried; its reads are unchanged.
   "core/threadSync.js": ["b084a518", "db4a2f7e", "94a8a09c", "97b82ae6", "64505888", "4c1fda11", "3e8b1678", "0f7d1bdf"],
   "core/trackerPages.js": ["2f749a25", "259d2e7b", "904e56ef", "15e91197", "da83450c", "c490c89c", "12b5ae68", "4b7a60e3"],

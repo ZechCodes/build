@@ -37,12 +37,20 @@ const keepPlaceAroundRow = (figure, paint) => paintKeepingPlaceAround(figure.clo
 const firstPartOf = (path) => `${path}\0first`;
 const heldAs = (path, how) => (how?.firstPart ? firstPartOf(path) : path);
 
+async function bodyFrom(answer) {
+  if (answer.body) {
+    answer.onBlob?.();
+    return answer.body;
+  }
+  const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, answer.onBlob);
+  await prepareLargeMediaBody(body);
+  return body;
+}
+
 /** The attachment body for a path: held, on its way already, or asked for. */
 const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async () => {
   const answer = await load(path, how);
-  const body = createMediaBody(answer.pages || [answer.content_b64 || ""], answer.mime, answer.onBlob);
-  const pending = prepareLargeMediaBody(body);
-  if (pending) await pending;
+  const body = await bodyFrom(answer);
   const value = { mime: answer.mime, size: answer.size, body, partial: Boolean(answer.partial) };
   states.rememberAttachment(heldAs(path, how), value);
   return value;
@@ -52,12 +60,13 @@ const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(pa
  * Fill every tile under `root`, and make each one open. `load(path, how)`
  * answers the bytes; `how.fresh` asks for them past any copy already kept,
  * for a Retry. `keepPlace(figure, paint)` runs a paint that changes a tile's
- * height without moving the reader.
+ * height without moving the reader. `openerFor(path)` answers how to open the
+ * whole file for a save, or null where it is saved by pages.
  */
-export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow } = {}) {
+export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceAroundRow, openerFor = () => null } = {}) {
   if (!root) return;
   const attachmentFor = reading(states, load);
-  const downloads = { read: attachmentFor, load, active: states.active };
+  const downloads = { read: attachmentFor, load, active: states.active, held: states.attachment, openerFor };
   const figuresOf = (path) => [...root.querySelectorAll(FIGURE)].filter((figure) => attachmentOfTile(figure).path === path);
 
   const wireRetry = (figure) => {
@@ -95,12 +104,23 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     states.showAttachment(element.dataset.attachmentPath, { width: element.naturalWidth, height: element.naturalHeight });
     redraw(element.dataset.attachmentPath);
   };
-  const watch = (element) => {
+  /// A video played from the bridge stopped for a reason of the bridge's or the
+  /// wire's. What was opened is let go of, so the next ask opens the file anew.
+  const lost = (path, error) => {
+    states.retryAttachment(path);
+    figuresOf(path).map(mediaIn).forEach((element) => {
+      releaseMediaSource(element);
+      element.removeAttribute("src");
+    });
+    failed(path, error);
+  };
+  const watch = (element, body) => {
     // Properties, so wiring the same element again does not stack listeners.
     element.onload = () => showing(element);
     element.onerror = () => {
       if (!element.isConnected || !element.hasAttribute("src")) return;
       const { attachmentPath: path } = element.dataset;
+      if (body.failure) return lost(path, body.failure);
       states.failAttachment(path, undecodableMedia(element.tagName === "VIDEO" ? "video" : "image"));
       redraw(path);
     };
@@ -108,7 +128,7 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
 
   const attach = (element, { body, mime }) => {
     if (!element?.isConnected) return;
-    watch(element);
+    watch(element, body);
     attachMediaSource(element, body, mime);
     // A video says nothing until it is asked to play on some phones, and its
     // tile is a play mark on a dark card until its frame arrives.
@@ -170,7 +190,8 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
     const { name, size } = figure ? attachmentOfTile(figure) : attachmentOfChip(preview);
     return {
       trigger: preview, path, kind, name, size,
-      download: size > ATTACHMENT_BODY_MAX_BYTES ? () => downloadAttachment(downloads, { path, name, size }) : null,
+      download: size > ATTACHMENT_BODY_MAX_BYTES || openerFor(path) ? () => downloadAttachment(downloads, { path, name, size }) : null,
+      lost: (error) => lost(path, error),
       released: () => states.attachmentReleased(path),
       source: async (how) => {
         if (how?.fresh) [path, firstPartOf(path)].forEach(states.retryAttachment);

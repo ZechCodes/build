@@ -2,11 +2,14 @@
 // read back from the cache before the lightbox creates its Blob URL.
 
 import { attachmentRange } from "./attachmentRange.js";
-import { base64ByteLength } from "./base64.js";
+import { taskAttachmentAsset } from "./assetStream.js";
+import { base64ByteLength, base64OfBytes } from "./base64.js";
 import { createCachedBodies } from "./cachedBodies.js";
 import { bytePagesOf, dropBodyPages } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_PAGED_MAX_BYTES, ATTACHMENT_RECORD_KIND } from "./cacheThresholds.js";
 import { cachedAddresses, deleteCached, readCached, readCachedMany, recordWriteOf, writeCached } from "./localCache.js";
+import { mediaBodyOfBlob } from "./mediaBlob.js";
+import { readPreviewAsset } from "./previewAsset.js";
 
 /** Bound the storage of large videos across a device and within each task.
  *  A revisit also expires their pages after 72 hours. */
@@ -15,6 +18,8 @@ export const DEVICE_VIDEO_RECORDS = 4;
 export const TASK_VIDEO_TTL_MS = 72 * 60 * 60 * 1000;
 export const TASK_VIDEO_META_KIND = "attachment-video";
 const WIRE_RANGE_BYTES = 1_048_576;
+/** A multiple of three, so each piece encodes without padding inside the file. */
+const ENCODED_PIECE_BYTES = 786_432;
 
 const isLargeVideo = (record) => record.value?.mime?.startsWith("video/")
   && Number(record.value.size) > ATTACHMENT_BODY_MAX_BYTES;
@@ -111,6 +116,12 @@ export async function readAttachmentPages(read) {
   return { mime: first?.mime || "application/octet-stream", size, pages: splitPieces(pieces.length ? pieces : [""], size).map((page) => page.body) };
 }
 
+function pagesOfBytes({ mime, size, bytes }) {
+  const pieces = [];
+  for (let at = 0; at < size; at += ENCODED_PIECE_BYTES) pieces.push(base64OfBytes(bytes.subarray(at, at + ENCODED_PIECE_BYTES)));
+  return { mime, size, pages: splitPieces(pieces.length ? pieces : [""], size).map((page) => page.body) };
+}
+
 function hasAllBytes(body) {
   if (!body) return false;
   if (body.pages?.complete !== undefined) return body.pages.complete;
@@ -130,6 +141,7 @@ function loadedMedia(body) {
  *  each page a base64 string the shared Blob helper decodes independently. */
 export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
   const answered = new Map();
+  const streamed = new Map();
   const readRange = (path, offset, fields) => call("tasks.attachment", {
     ...fields,
     task_id: taskId, path, ...(offset ? { offset } : {}), length: WIRE_RANGE_BYTES,
@@ -141,7 +153,7 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
       : null,
     fetchMissing: (paths) => Promise.all(paths.map(async (path) => ({
       path,
-      body: await readAttachmentPages((offset) => readRange(path, offset)),
+      body: streamed.get(path) ?? await readAttachmentPages((offset) => readRange(path, offset)),
     }))),
     valueOf: ({ path, body }) => {
       const value = { mime: body.mime, size: body.size, content_b64: body.pages };
@@ -174,14 +186,36 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
   /** The start of a file, for a preview that shows no more: the copy already
    *  held if there is one, and otherwise one range that is not kept. */
   async function firstPartOf(path, fresh) {
-    if (!fresh) {
-      await bodies.hydrate([path]);
-      if (hasAllBytes(bodyOf(path))) return loadedMedia(bodyOf(path));
-    }
+    const held = await heldBody(path, fresh);
+    if (held) return loadedMedia(held);
     const answer = await streamRange(path, 0);
     const size = Number(answer?.size) || 0;
     const { content, length } = partAt(answer, 0, size);
     return { mime: answer?.mime, size, pages: [content], partial: length < size };
+  }
+
+  async function heldBody(path, fresh) {
+    if (fresh) return null;
+    await bodies.hydrate([path]);
+    const body = bodyOf(path);
+    return hasAllBytes(body) ? body : null;
+  }
+
+  /** The file over one GET, kept in the cache as paged bytes are. A video
+   *  played from the bridge is not kept. */
+  async function streamedBody(path) {
+    const asset = await readPreviewAsset(deviceId, taskAttachmentAsset(taskId, path));
+    if (!asset || asset.body) return asset;
+    streamed.set(path, pagesOfBytes(asset));
+    try { await completeBody(path, true); } finally { streamed.delete(path); }
+    const { mime, size, bytes } = asset;
+    return { mime, size, body: mediaBodyOfBlob(new Blob([bytes], { type: mime })) };
+  }
+
+  async function wholeFile(path, fresh) {
+    const held = await heldBody(path, fresh);
+    if (held) return loadedMedia(held);
+    return await streamedBody(path) ?? loadedMedia(await completeBody(path, fresh));
   }
 
   let swept;
@@ -193,9 +227,9 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
       if (firstPart) return firstPartOf(path, fresh);
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;
-      const body = await completeBody(path, fresh);
-      await trimNewVideo(deviceId, taskId, path, body);
-      return loadedMedia(body);
+      const file = await wholeFile(path, fresh);
+      await trimNewVideo(deviceId, taskId, path, file);
+      return file;
     },
     forget: (path) => {
       answered.delete(path);

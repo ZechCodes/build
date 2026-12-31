@@ -8,7 +8,7 @@
 
 import { openOnHover } from "./hoverOpen.js";
 import { inboxMotion } from "./inboxMotion.js";
-import { keepMenuFocus } from "./menuButtonFocus.js";
+import { keepFocusOnMenuBackground, keepMenuFocus } from "./menuButtonFocus.js";
 import { claimSurface, releaseSurface, typingIn } from "./openSurface.js";
 
 const EDGE = 8;
@@ -72,6 +72,7 @@ export function createInboxPanel({ button, label, className, focusTarget, focusO
   };
 
   function follow(change) {
+    panel[change]("pointerdown", keepFocusOnMenuBackground);
     panel[change]("mousedown", keepMenuFocus);
     button[change]("mousedown", keepMenuFocus);
     page[change]("pointerdown", onOutsidePress, true);

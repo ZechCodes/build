@@ -4,7 +4,7 @@
 // string is escaped.
 
 import { watchAnchor } from "./anchorWatch.js";
-import { keepMenuFocus } from "./menuButtonFocus.js";
+import { keepFocusOnMenuBackground, keepMenuFocus } from "./menuButtonFocus.js";
 import { abovePhoneBar } from "./phoneBottomBar.js";
 import { hide, reveal } from "./motion.js";
 import { esc } from "./text.js";
@@ -527,6 +527,7 @@ export function mountSplitMenu(container, {
       if (menuIsOpen) closeMenu();
     };
     caret.onkeydown = keys.onCaretKey;
+    menu.addEventListener("pointerdown", keepFocusOnMenuBackground);
     menu.onkeydown = keys.onMenuKey;
     watchFocusLeaving(container, (event) => {
       if (menuIsOpen && !container.contains(event.relatedTarget)) closeMenu();

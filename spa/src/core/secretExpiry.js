@@ -1,5 +1,5 @@
 import { ICON_CLOCK } from "./icons.js";
-import { keepMenuFocus } from "./menuButtonFocus.js";
+import { keepFocusOnMenuBackground, keepMenuFocus } from "./menuButtonFocus.js";
 
 const presets = [
   ["none", "No expiry"], ["3600", "1 hour"], ["86400", "1 day"], ["604800", "7 days"], ["custom", "Custom"],
@@ -183,6 +183,8 @@ export function wireSecretExpiry(row) {
     return true;
   }
 
+  menu.addEventListener("pointerdown", keepFocusOnMenuBackground);
+  panel.addEventListener("pointerdown", keepFocusOnMenuBackground);
   row.addEventListener("mousedown", event => {
     if (opened && inside(event.target)) keepMenuFocus(event);
   });

@@ -370,3 +370,89 @@ it("says so when a video's copy goes during its second read too, and stops", asy
     } finally { release.forEach((go) => go()); }
   });
 });
+
+it("previews and downloads the selected desktop workspace source when two roots share a filename", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    await mountLayout(page, SHELL_HTML, { basePath, styles: SHELL_STYLES });
+    await loadBrowserModules(page, {
+      files: "src/views/files.js", roots: "src/core/filesRoots.js", scope: "src/core/cacheScope.js",
+      desktop: "src/core/httpDesktopEndpoint.js", requests: "src/core/assetRequests.js", contexts: "src/core/deviceContexts.js",
+    }, basePath);
+    const expected = await page.evaluate(() => {
+      const { files, roots, scope, desktop, requests, contexts } = window.__layoutModules;
+      const deviceId = "desktop-workspace";
+      const workspaceRoots = roots.workspaceFilesRoots({
+        entity_id: "workspace-conversation",
+        directories: [{ source_id: "code", is_git: true }, { source_id: "docs", is_git: false }],
+      }, "workspace");
+      const picture = (color) => {
+        const canvas = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+        const context = canvas.getContext("2d");
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        return canvas.toDataURL("image/png").split(",")[1];
+      };
+      const bodies = { code: picture("red"), docs: picture("blue") };
+      const held = new Map();
+      const ok = (value) => ({ ok: true, value });
+      window.desktopLocators = [];
+      const endpoint = desktop.createDesktopHttpEndpoint({ identity: { handle: "native" }, api: {
+        assetStream: 1,
+        assetOpen(_handle, id, locator) {
+          window.desktopLocators.push(locator);
+          const { kind, workspace_id, source_id, path, ...extra } = locator;
+          if (kind !== "file" || workspace_id !== "workspace" || !Object.hasOwn(bodies, source_id)
+              || path !== "photo.png" || Object.keys(extra).length) return { ok: false, error: { code: "invalid_params" } };
+          const bytes = Uint8Array.fromBase64(bodies[source_id]);
+          const etag = source_id === "code" ? "a" : "b";
+          held.set(id, bytes);
+          return ok({ status: 200, length: bytes.length, headers: {
+            "Content-Length": String(bytes.length), "Content-Type": "image/png", ETag: '"' + etag.repeat(64) + '"',
+          } });
+        },
+        assetRead(id) {
+          const bytes = held.get(id);
+          held.delete(id);
+          return ok({ bytes, done: true });
+        },
+        assetClose(id) { held.delete(id); return ok(); },
+        assetSave() { throw new Error("A small download should use the download manager"); },
+      } });
+      const call = async (method, { path }) => {
+        if (method !== "fs.tree") throw new Error(`Unexpected RPC ${method}`);
+        return { path, entries: [{ name: "photo.png", kind: "file" }] };
+      };
+      contexts.adoptDeviceSession({ deviceId, call, close() {}, assets: requests.createAssetStreams({
+        lifetime: new AbortController().signal,
+        fetchAsset: (headers, signal, wanted) => endpoint.fetchAsset({}, headers, signal, wanted),
+      }) });
+      files.renderFilesTab(document.querySelector("#tabbody"), {
+        roots: workspaceRoots, callRpc: call, cacheScope: scope.scopeFor(deviceId), layoutEntityId: "workspace",
+      });
+      return { bodies, scopes: workspaceRoots.map((root) => root.scope) };
+    });
+    expect(expected.scopes).toEqual([
+      { workspace_id: "workspace", source_id: "code", entity_id: "workspace-conversation" },
+      { workspace_id: "workspace", source_id: "docs" },
+    ]);
+    expect(expected.bodies.code).not.toBe(expected.bodies.docs);
+    for (const [source, body] of Object.entries(expected.bodies)) {
+      const row = page.locator(`[data-root="${source}"] .frow[data-path="photo.png"]`);
+      const locator = { kind: "file", workspace_id: "workspace", source_id: source, path: "photo.png" };
+      await row.dblclick();
+      await expect.poll(() => page.evaluate(() => window.desktopLocators.at(-1))).toEqual(locator);
+      await pictureShown(page);
+      await expect.poll(() => page.locator("img.fimg").evaluate(async (image) =>
+        new Uint8Array(await (await fetch(image.currentSrc)).arrayBuffer()).toBase64())).toBe(body);
+
+      const opened = await page.evaluate(() => window.desktopLocators.length);
+      await row.click({ button: "right" });
+      const saving = page.waitForEvent("download");
+      await page.getByRole("menuitem", { name: "Download", exact: true }).click();
+      const saved = await saving;
+      expect(saved.suggestedFilename()).toBe("photo.png");
+      expect((await readFile(await saved.path())).toString("base64")).toBe(body);
+      expect(await page.evaluate((opened) => window.desktopLocators.slice(opened), opened)).toEqual([locator]);
+    }
+  }, { width: 1024, height: 768 });
+});

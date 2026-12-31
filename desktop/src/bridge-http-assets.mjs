@@ -183,11 +183,16 @@ export function createBridgeAssets({ fetch, handleFor, headers, hostedOrigin }) 
     fail("network");
   }
 
-  async function open(owner, handleId, id, locator, options) {
-    identifier(id);
+  function validate(owner, handleId, locator, options) {
     const extra = assetHeaders(locator, options);
     const handle = handleFor(owner, handleId);
     checkOffer(handle.opening, locator.kind);
+    return { handle, extra };
+  }
+
+  async function open(owner, handleId, id, locator, options) {
+    identifier(id);
+    const { handle, extra } = validate(owner, handleId, locator, options);
     if (active.has(id)) fail("duplicate_request");
     if (active.size >= MAX_ACTIVE ||
         [...active.values()].filter((read) => read.handle === handle).length >= MAX_PER_OPENING)
@@ -247,7 +252,7 @@ export function createBridgeAssets({ fetch, handleFor, headers, hostedOrigin }) 
   }
 
   return {
-    open, pull,
+    open, pull, validate,
     close(owner, id) {
       identifier(id);
       const read = active.get(id);

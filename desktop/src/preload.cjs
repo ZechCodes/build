@@ -25,6 +25,7 @@ const facade = {
   close: (handle) => invoke("close", [handle]),
   assetStream: 1,
   assetOpen: (handle, requestId, locator, options) => invoke("assetOpen", [handle, requestId, locator, options]),
+  assetSave: (handle, requestId, locator, options) => invoke("assetSave", [handle, requestId, locator, options]),
   assetRead: (requestId) => invoke("assetRead", [requestId]),
   assetClose: (requestId) => invoke("assetClose", [requestId]),
   terminalOpen: (handle, requestId, body) => invoke("terminalOpen", [handle, requestId, body]),

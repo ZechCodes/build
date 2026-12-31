@@ -13,7 +13,7 @@ const span = (length, headers = {}) => ({
   "Content-Length": String(length), "Content-Type": "video/webm", ETag: tag, ...headers,
 });
 
-async function setup(t, answer, { assets = 1, library = 1, origin = bridgeOrigin } = {}) {
+async function setup(t, answer, { assets = 1, library = 1, origin = bridgeOrigin, chooseDestination } = {}) {
   let invoke;
   const calls = [];
   const contents = new EventEmitter();
@@ -23,6 +23,7 @@ async function setup(t, answer, { assets = 1, library = 1, origin = bridgeOrigin
     ipcMain: { handle: (_channel, handler) => { invoke = handler; } },
     getWebContents: () => contents,
     getAuth: () => auth,
+    chooseAssetDestination: chooseDestination,
     manifest: { version: 1, operations: [] },
     async fetch(url, init) {
       if (url.endsWith("/http-credentials")) return Response.json({
@@ -136,4 +137,68 @@ test("asset reads cancel during a pending pull and fence revoked or replaced own
     if (end === "sign-out") h.auth.generation--;
   }
   assert.equal(canceled, 3);
+});
+
+test("native saves commit exact bytes only to the selected destination", async (t) => {
+  const { mkdtemp, readFile, readdir, rm, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const directory = await mkdtemp(join(process.env.TMPDIR || "/tmp", "desktop-asset-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const destination = join(directory, "saved");
+  await writeFile(destination, "previous");
+  let payload = "abc";
+  let suggested;
+  const h = await setup(t, () => new Response(payload, { headers: span(3) }), {
+    async chooseDestination(name) { suggested = name; return destination; },
+  });
+  assert.equal(await h.get("assetSave", [h.handle, "save", file, { name: "../video.webm", size: 3, etag: tag }]), true);
+  assert.equal(suggested, "video.webm");
+  assert.equal(await readFile(destination, "utf8"), "abc");
+  payload = "xy";
+  assert.equal((await h.call("assetSave", [h.handle, "next", file, { name: "name", size: 3, etag: tag }])).error.code, "asset_incomplete");
+  assert.equal(await readFile(destination, "utf8"), "abc");
+  assert.deepEqual(await readdir(directory), ["saved"]);
+});
+
+test("a dismissed picker or cancellation during selection starts no asset request", async (t) => {
+  const selected = Promise.withResolvers();
+  const h = await setup(t, () => { throw Error("unexpected request"); }, {
+    chooseDestination: () => selected.promise,
+  });
+  const saving = h.call("assetSave", [h.handle, "save", file, { name: "resource", size: 3 }]);
+  await h.get("assetClose", ["save"]);
+  selected.resolve("/unused");
+  assert.equal((await saving).error.code, "canceled");
+  assert.equal(h.calls.length, 0);
+  const canceled = await setup(t, () => { throw Error("unexpected request"); }, {
+    chooseDestination: () => undefined,
+  });
+  assert.equal(await canceled.get("assetSave", [canceled.handle, "save", file, { name: "resource", size: 3 }]), false);
+  assert.equal(canceled.calls.length, 0);
+});
+
+test("replacement during the picker rejects the reopen and removes its temporary file", async (t) => {
+  const { mkdtemp, readFile, readdir, rm, writeFile } = await import("node:fs/promises");
+  const { join } = await import("node:path");
+  const directory = await mkdtemp(join(process.env.TMPDIR || "/tmp", "desktop-asset-test-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const destination = join(directory, "saved");
+  await writeFile(destination, "previous");
+  let version = tag;
+  const h = await setup(t, ({ headers }) => {
+    if (headers["If-Match"] && headers["If-Match"] !== version) return new Response(null, { status: 412 });
+    return new Response("abc", { headers: span(3, { ETag: version }) });
+  }, {
+    async chooseDestination() { version = replacement; return destination; },
+  });
+
+  const probe = await h.get("assetOpen", [h.handle, "probe", file, {}]);
+  await h.get("assetClose", ["probe"]);
+  const save = await h.call("assetSave", [h.handle, "save", file, {
+    name: "saved", etag: probe.headers.ETag, size: probe.length,
+  }]);
+  assert.equal(save.error.code, "asset_changed");
+  assert.equal(h.calls.at(-1).init.headers["If-Match"], tag);
+  assert.equal(await readFile(destination, "utf8"), "previous");
+  assert.deepEqual(await readdir(directory), ["saved"]);
 });

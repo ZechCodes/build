@@ -1,3 +1,4 @@
+import { createBridgeAssetSaves } from "./bridge-http-asset-save.mjs";
 import { createBridgeAssets } from "./bridge-http-assets.mjs";
 import { createWireBudget } from "./bridge-http-budget.mjs";
 import { createBridgeEventStreams } from "./bridge-http-events.mjs";
@@ -43,6 +44,7 @@ export function createBridgeHttp({
   send,
   manifest,
   hostedOrigin = HOSTED_ORIGIN,
+  chooseAssetDestination,
 }) {
   hostedOrigin = canonicalOrigin(hostedOrigin);
   const handles = new Map();
@@ -150,6 +152,7 @@ export function createBridgeHttp({
     ...(handle.opening ? { "X-Build-Session": handle.opening.session_id } : {}),
   });
   const assets = createBridgeAssets({ fetch, handleFor, headers, hostedOrigin });
+  const assetSaves = createBridgeAssetSaves({ assets, handleFor, chooseDestination: chooseAssetDestination });
   const events = createBridgeEventStreams({
     fetch,
     check,
@@ -429,6 +432,7 @@ export function createBridgeHttp({
     clearTimeout(handle.hard);
     clearTimeout(handle.refresh);
     clearTimeout(handle.expiry);
+    assetSaves.clear(handle);
     assets.clear(handle);
     terminals.clear(handle);
     voices.clear(handle);
@@ -484,7 +488,11 @@ export function createBridgeHttp({
     request,
     assetOpen: assets.open,
     assetRead: assets.pull,
-    assetClose: assets.close,
+    assetSave: assetSaves.save,
+    assetClose(owner, id) {
+      assets.close(owner, id);
+      assetSaves.cancel(owner, id);
+    },
     subscribe: events.subscribe,
     ack: events.ack,
     unsubscribe: events.unsubscribe,

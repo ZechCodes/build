@@ -1,3 +1,4 @@
+import { createDesktopAssetAccess } from "./httpDesktopAssets.js";
 import { createDesktopTerminalAccess } from "./httpDesktopTerminal.js";
 import { createDesktopVoiceAccess } from "./httpDesktopVoice.js";
 import { httpFailure } from "./httpEndpoint.js";
@@ -23,6 +24,7 @@ export function createDesktopHttpEndpoint({ api, identity, isCurrent = () => tru
     return result;
   };
   const quiet = (name, ...args) => { try { void Promise.resolve(api[name](...args)).catch(() => {}); } catch { /* Native frame may already be gone. */ } };
+  const assets = createDesktopAssetAccess({ api, identity, current, quiet });
   const terminals = createDesktopTerminalAccess({ api, identity, current });
   const voices = createDesktopVoiceAccess({ api, identity, current });
   const close = () => {
@@ -92,6 +94,7 @@ export function createDesktopHttpEndpoint({ api, identity, isCurrent = () => tru
 
   return {
     identity,
+    ...assets,
     async open(apiRange) {
       const opening = await invoke("open", identity.handle, apiRange).catch((error) => {
         if (error.code === "unauthorized") throw httpFailure("opening_refused");

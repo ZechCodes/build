@@ -11,10 +11,11 @@ const incomplete = () => new Error("The file could not be read completely. Try d
 const changed = () => new Error("The file changed. Try downloading it again.");
 const released = () => new Error("The file is no longer available.");
 
+const saveFailed = () => new Error("The file could not be written to the selected destination.");
 const lost = () => new Error("The connection was lost. Try downloading it again.");
 
 // What the shared client's codes mean to someone saving a file.
-const EXPLAINED = { asset_changed: changed, asset_incomplete: incomplete, network: lost };
+const EXPLAINED = { asset_changed: changed, asset_incomplete: incomplete, network: lost, asset_save_failed: saveFailed };
 
 /** The next bytes of `stream` on each call. The last ones are held back until
  *  the stream has ended cleanly at `size`, so no output is finished before. */
@@ -81,8 +82,14 @@ export async function saveAsset({ open, name, size, signal, current = () => true
     if (size && asset.size !== size) throw changed();
     return asset;
   };
+  const saveNative = async (how) => {
+    request.signal.throwIfAborted();
+    if (!current()) throw released();
+    await open.save({ name, signal: request.signal, ...how });
+  };
   try {
     if (size > ATTACHMENT_BODY_MAX_BYTES) {
+      if (open.save) return await saveNative({ size });
       let reads;
       await streamDownload(name, size, async () => {
         reads ||= checkedReads((await opened()).stream, size, current);
@@ -92,6 +99,10 @@ export async function saveAsset({ open, name, size, signal, current = () => true
     }
     const asset = await opened();
     if (asset.size > ATTACHMENT_BODY_MAX_BYTES) {
+      if (open.save) {
+        await asset.stream.cancel();
+        return await saveNative({ size: asset.size, etag: asset.etag });
+      }
       const reads = checkedReads(asset.stream, asset.size, current);
       await streamDownload(name, asset.size, reads.read, { picker: false, signal: request.signal, current });
       return;

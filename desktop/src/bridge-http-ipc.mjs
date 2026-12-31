@@ -12,6 +12,7 @@ const VOICE_EVENT = "build:bridge-http-voice-event";
 const ASSET_ARITY = new Map([
   ["assetOpen", [4, 4]],
   ["assetRead", [1, 1]],
+  ["assetSave", [4, 4]],
   ["assetClose", [1, 1]],
 ]);
 const MAX_TERMINAL_ARGS = 128 * 1024;
@@ -119,6 +120,7 @@ export function installBridgeHttpIpc({
   fetch,
   manifest,
   settings,
+  chooseAssetDestination,
   getSettingsToken = () => getAuth()?.accessToken,
 }) {
   const owners = new WeakMap();
@@ -134,6 +136,7 @@ export function installBridgeHttpIpc({
     manifest,
     getAuth,
     isOwnerCurrent,
+    chooseAssetDestination,
     send: (owner, event) => {
       if (isOwnerCurrent(owner)) owner.contents.send(EVENT, event);
     },

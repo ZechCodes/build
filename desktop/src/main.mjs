@@ -612,6 +612,10 @@ if (!hasSingleInstanceLock) {
       ipcMain,manifest:resourceManifest,
       getWebContents: getMainWindowContents,
       getAuth: bridgeAuth,
+      chooseAssetDestination: async (name) => {
+        const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, { defaultPath: name });
+        return canceled ? undefined : filePath;
+      },
       settings: createBridgeHttpSettings(app.getPath("userData")),
       getSettingsToken: () => signingOut ? null : accessTokens.current,
     });

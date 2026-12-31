@@ -13,7 +13,7 @@ const sameSize = (size, expected) => {
 export function libraryAssetOpener(place, id, version) {
   const open = assetOpener(place.deviceId, projectAsset(place, id, version.version));
   if (!open) return null;
-  return async (how) => {
+  const checked = async (how) => {
     const asset = await open(how);
     if (asset.size !== version.size) {
       await asset.stream.cancel();
@@ -21,6 +21,8 @@ export function libraryAssetOpener(place, id, version) {
     }
     return asset;
   };
+  if (open.save) checked.save = open.save;
+  return checked;
 }
 
 /** Library cards show a passive image or only the opening bytes of a text. */

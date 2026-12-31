@@ -8,15 +8,18 @@ The docs and privacy pages are Python-rendered bodies in the shared shell.
 
 import asyncio
 import re
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Annotated
 
+from anyio.to_thread import run_sync
 from litestar import Controller, get
+from litestar.background_tasks import BackgroundTask
 from litestar.di import Provide
 from litestar.enums import MediaType
 from litestar.exceptions import NotFoundException
 from litestar.params import HeaderParameter
-from litestar.response import Response
+from litestar.response import Response, Stream
 from litestar.status_codes import (
     HTTP_206_PARTIAL_CONTENT,
     HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
@@ -122,27 +125,50 @@ def _film_range(value: str, size: int) -> tuple[int, int] | None:
     return start, min(int(last), size - 1) if last else size - 1
 
 
+async def _film_chunks(asset: Path, start: int, remaining: int) -> AsyncGenerator[bytes]:
+    # Wait for each disk operation before closing, even if the reader disconnects.
+    with await run_sync(asset.open, "rb") as film:
+        await run_sync(film.seek, start)
+        while remaining:
+            chunk = await run_sync(film.read, min(remaining, 64 * 1024))
+            if not chunk:
+                raise OSError("Film ended before its advertised length")
+            remaining -= len(chunk)
+            yield chunk
+
+
 def _film_response(asset: Path, requested: str) -> Response:
     """Serve a browser's playback probe or seek without reading the entire film."""
     headers = {"Cache-Control": DAY_CACHE_CONTROL, "Accept-Ranges": "bytes"}
     media_type = LANDING_MEDIA_TYPES[".mp4"]
     size = asset.stat().st_size
     offsets = _film_range(requested, size)
-    if offsets is None:
-        return Response(asset.read_bytes(), media_type=media_type, headers=headers)
-    start, end = offsets
-    if start >= size:
+    start, end = offsets or (0, size - 1)
+    if offsets and start >= size:
         headers["Cache-Control"] = "no-store"
         headers["Content-Range"] = f"bytes */{size}"
         return Response(
             b"", media_type=media_type, headers=headers,
             status_code=HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
         )
-    with asset.open("rb") as film:
-        film.seek(start)
-        data = film.read(end - start + 1)
-    headers["Content-Range"] = f"bytes {start}-{end}/{size}"
-    return Response(data, media_type=media_type, headers=headers, status_code=HTTP_206_PARTIAL_CONTENT)
+    length = end - start + 1
+    headers["Content-Length"] = str(length)
+    if offsets:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    chunks = _film_chunks(asset, start, length)
+
+    # Disconnect can interrupt send() while the generator is suspended at yield.
+    # Give Litestar an async function, as it treats the builtin aclose as sync.
+    async def close_stream() -> None:
+        await chunks.aclose()
+
+    return Stream(
+        chunks,
+        media_type=media_type,
+        headers=headers,
+        status_code=HTTP_206_PARTIAL_CONTENT if offsets else None,
+        background=BackgroundTask(close_stream),
+    )
 
 
 class RootController(Controller):

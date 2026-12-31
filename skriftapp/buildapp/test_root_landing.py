@@ -17,7 +17,9 @@ from html import escape
 from pathlib import Path
 
 import pytest
+from litestar import Litestar
 from litestar.exceptions import NotFoundException
+from litestar.testing import TestClient
 from litestar.response import Response
 
 from buildapp import landing_content, releases
@@ -301,8 +303,9 @@ def test_the_build_output_is_served_from_the_same_asset_route(
     asset.parent.mkdir(parents=True, exist_ok=True)
     asset.write_bytes(b"/* built */")
     monkeypatch.setattr("buildapp.root_controller.LANDING_DIR", tmp_path)
-    response = RootController.landing_asset.fn(None, asset_path=asset_path)
-    assert response.media_type == expected_media_type
+    with TestClient(Litestar([RootController])) as client:
+        response = client.get(f"/landing/{asset_path}")
+    assert response.headers["content-type"].split(";")[0] == expected_media_type
     assert response.content == b"/* built */"
 
 

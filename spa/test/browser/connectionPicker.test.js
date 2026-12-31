@@ -139,7 +139,7 @@ it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "
 
 it.each([390, 1440])("keeps the current hosted connection with one click at %s px", async (width) => {
   await session.withPage(async ({ page, basePath }) => {
-    const device = hostedDevice(false);
+    const device = { ...hostedDevice(false), status: "online" };
     await openApp(page, basePath, {
       theme: "dark", hash: "#/device/workstation/settings/connection", devices: [device], desktop: width === 1440, live: true,
     });
@@ -245,6 +245,7 @@ it.each([390, 1440])("reviews the changed tunnel address and requires a fresh co
     await reviewNew.click();
     const review = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
     await review.waitFor();
+    await focused(page, "[data-confirm-cancel]");
     expect(await review.innerText()).toContain(rotated.transport.origin);
     expect(await review.innerText()).not.toContain(device.transport.origin);
     expect(await review.innerText()).toContain("Cloudflare can read or change");

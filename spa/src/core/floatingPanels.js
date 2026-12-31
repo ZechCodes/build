@@ -43,6 +43,7 @@ function createTitle(host, { categories, openId, onChoose }) {
   const menu = createAnchoredMenu(document, {
     title: "Show",
     className: "floating-panels-menu",
+    refocusOnMove: true,
     ownerSelector: "[data-floating-panels-switch]",
     align: "start",
     itemsFor: () => categories().map(({ id, label }) => ({ id, label, description: "", selected: id === openId() })),

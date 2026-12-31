@@ -25,7 +25,7 @@ export const MENU_MOVES = Object.freeze({
  * press on the owner to the owner's own click, which can then shut the menu.
  * `onOpenChange(owner, open)` hears each opening and each shutting.
  */
-export function createPopupMenu(document, { title, className, onChoose, ownerToggles = false, onOpenChange = () => {} }) {
+export function createPopupMenu(document, { title, className, onChoose, ownerToggles = false, refocusOnMove = false, onOpenChange = () => {} }) {
   const window = document.defaultView;
   let popup = null;
   let owner = null;
@@ -90,8 +90,10 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
 
   const inside = (target) => popup.contains(target) || (ownerToggles && owner.contains(target));
   const onOutside = (event) => { if (popup && !inside(event.target)) close(); };
-  const onScroll = (event) => { if (popup && !popup.contains(event.target) && anchor.moved()) close(); };
-  const onResize = () => close();
+  // An anchor can move in a scroll event before the window resize event.
+  // Restore a focused menu to its owner before removing its controls.
+  const onMove = () => close(refocusOnMove && popup?.contains(document.activeElement));
+  const onScroll = (event) => { if (popup && !popup.contains(event.target) && anchor.moved()) onMove(); };
   const onEscape = (event) => {
     if (popup && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); }
   };
@@ -99,7 +101,7 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
   document.addEventListener("click", onOutside, true);
   document.addEventListener("keydown", onEscape, true);
   document.addEventListener("scroll", onScroll, true);
-  window.addEventListener("resize", onResize);
+  window.addEventListener("resize", onMove);
 
   return {
     show,
@@ -117,7 +119,7 @@ export function createPopupMenu(document, { title, className, onChoose, ownerTog
       document.removeEventListener("click", onOutside, true);
       document.removeEventListener("keydown", onEscape, true);
       document.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", onMove);
     },
   };
 }

@@ -300,7 +300,7 @@ it("returns focus when the bar grows wide enough to replace the compact menu", a
     await page.setViewportSize({ width: 1024, height: 840 });
     await settle(page);
     expect(await page.locator(".floating-panels-menu").count()).toBe(0);
-    expect(await pill(page, "subtasks").evaluate(button => document.activeElement === button)).toBe(true);
+    expect(await page.evaluate(() => document.activeElement.dataset.floatingPanel)).toBe("subtasks");
   }, { width: 320, height: 720, hasTouch: true });
 }, 30_000);
 

@@ -31,9 +31,6 @@
     padding-left:0;
   }
   :root[data-window-controls-overlay] body:not(.inbox-collapsed) .toolbar { padding-left:0; }
-  :root[data-window-controls-overlay] body:not(.inbox-collapsed) .inbox-head {
-    padding-left:max(10px, var(--window-controls-inset));
-  }
   /* Fade the list in place under a chat so the view switch never travels left
      through the window buttons. */
   :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"] #inbox-rail {
@@ -41,30 +38,25 @@
   }
   /* The docked row at the window's top. A floating card and a header below a
      banner keep ordinary styling. */
+  :root[data-window-controls-overlay] body:not(.inbox-collapsed):not(:has(> #verbar:not([hidden]))) #side-panel {
+    --corner-inset:max(var(--corner-edge), var(--window-controls-inset));
+    --corner-height:44px;
+  }
   :root[data-window-controls-overlay] body:not(.inbox-collapsed):not(:has(> #verbar:not([hidden]))) .inbox-head {
-    height:44px; min-height:44px;
+    height:var(--corner-height); min-height:var(--corner-height);
     padding-top:0; padding-bottom:0;
   }
-  /* With one panel showing the conversation, its bar is the top-left surface.
-     The bar alone shares the native row. The title starts below that row and
-     keeps the column's width, in line with the messages under it. */
-  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-head-bar, .task-chat-bar) {
-    padding-left:max(0px, calc(var(--window-controls-inset) - var(--chat-head-side)));
+  /* Both faces centre on the native row. Only the top bar moves, so the
+     title and transcript keep their ordinary insets. */
+  :root[data-window-controls-overlay] body[data-layout="one"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-head-bar, .task-chat-bar) {
+    --shift:calc((var(--corner-height) - var(--corner-row)) / 2 - var(--corner-top));
+    margin-block:var(--shift) calc(-1 * var(--shift));
   }
-  /* Back leans into the head's ordinary padding; here that padding is the
-     clearance, and it stands clear with everything else. */
-  :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host :is(.chat-back, .chat-head-back, .task-chat-back) {
-    margin-left:0;
-  }
-  /* The narrowest column has the native controls in its bar as well. The rule,
-     the gaps and the air around the menus' icons give way there, so the
-     project keeps its place. */
+  /* Keep the project readable beside the native controls in a narrow dock. */
   @container chat-header (width < 360px) {
     :root[data-window-controls-overlay] body[data-layout="one"][data-panel-face="detail"]:not(:has(> #verbar:not([hidden]))) #conversation-host .chat-head-bar {
-      gap:2px;
-      & > .chat-head-back { padding-inline:4px; }
+      --chat-action-gap:2px;
       & .chat-head-actions > :is(.rail-remove, .rail-tui) { padding-inline:1px; }
-      & > .chat-head-rule { display:none; }
       & .chat-head-menus { gap:0; }
       & .chat-head-menus :is(.iconbtn, [data-level-unread]) { width:24px; }
     }
@@ -82,7 +74,6 @@
 :root[data-window-controls-overlay] body:has(> #verbar:not([hidden])) #global-controls {
   top:var(--region-gap); left:var(--global-controls-left);
 }
-:root[data-window-controls-overlay] body:has(> #verbar:not([hidden])) .inbox-head { padding-left:10px; }
 :root[data-window-controls-overlay] body.inbox-collapsed:has(> #verbar:not([hidden])) .toolbar {
   padding-left:var(--inbox-open-clear);
 }

@@ -1,0 +1,183 @@
+//! Optional real TURN check with a loopback-only coturn instance.
+use super::*;
+use crate::runtime::{Receiver, timeout};
+use std::time::Duration;
+
+struct Candidates(Sender<RTCIceCandidate>);
+
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for Candidates {
+    async fn on_ice_candidate(&self, event: RTCPeerConnectionIceEvent) {
+        self.0.try_send(event.candidate).unwrap();
+    }
+}
+
+struct Side {
+    peer: Box<dyn PeerConnection>,
+    app: Arc<dyn DataChannel>,
+    candidates: Receiver<RTCIceCandidate>,
+    previous_port: u16,
+}
+
+impl Side {
+    async fn open(config: RTCConfiguration) -> Self {
+        let mut settings = SettingEngine::default();
+        settings.set_turn_renewal(true);
+        settings.set_relay_acceptance_min_wait(Some(Duration::ZERO));
+        let (tx, candidates) = channel(8);
+        let peer = PeerConnectionBuilder::new()
+            .with_configuration(config)
+            .with_setting_engine(settings)
+            .with_handler(Arc::new(Candidates(tx)))
+            .with_udp_addrs(vec!["127.0.0.1:0"])
+            .build()
+            .await
+            .unwrap();
+        let app = peer
+            .create_data_channel(
+                "app",
+                Some(RTCDataChannelInit {
+                    negotiated: Some(0),
+                    ordered: true,
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap();
+        Self {
+            peer: Box::new(peer),
+            app,
+            candidates,
+            previous_port: 0,
+        }
+    }
+    async fn trickle(&mut self, other: &Self) {
+        let fresh = self.candidates.recv().await.unwrap();
+        assert_eq!(fresh.typ, RTCIceCandidateType::Relay);
+        assert_ne!(fresh.port, self.previous_port);
+        self.previous_port = fresh.port;
+        other
+            .peer
+            .add_ice_candidate(fresh.to_json().unwrap())
+            .await
+            .unwrap();
+    }
+    async fn send(&self, other: &Self, content: &str) {
+        self.app.send_text(content).await.unwrap();
+        loop {
+            match other.app.poll().await {
+                Some(DataChannelEvent::OnMessage(msg)) => {
+                    assert_eq!(&msg.data[..], content.as_bytes());
+                    return;
+                }
+                Some(
+                    DataChannelEvent::OnBufferedAmountLow | DataChannelEvent::OnBufferedAmountHigh,
+                ) => {}
+                _ => panic!("channel did not survive ICE restart"),
+            }
+        }
+    }
+    async fn wait_for_nomination(&self) {
+        let rt = default_runtime().unwrap();
+        loop {
+            let report = self
+                .peer
+                .get_stats(Instant::now(), StatsSelector::None)
+                .await;
+            if report.candidate_pairs().any(|pair| pair.nominated) {
+                return;
+            }
+            rt.sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a loopback TURN server and fresh test accounts"]
+fn turn_renewal_keeps_both_sides_sending_across_real_relay_changes() {
+    let port: u16 = std::env::var("TEST_TURN_PORT").unwrap().parse().unwrap();
+    let users = std::fs::read_to_string(std::env::var("TEST_TURN_USERS").unwrap()).unwrap();
+    let mut configurations = users.lines().map(|line| {
+        let (username, password) = line.split_once(':').unwrap();
+        RTCConfigurationBuilder::new()
+            .with_ice_transport_policy(RTCIceTransportPolicy::Relay)
+            .with_ice_servers(vec![RTCIceServer {
+                urls: vec![format!("turn:127.0.0.1:{port}?transport=udp")],
+                username: username.to_owned(),
+                credential: password.to_owned(),
+            }])
+            .build()
+    });
+    let rt = default_runtime().unwrap();
+    rt.block_on(Box::pin(async {
+        let first = configurations.next().unwrap();
+        let mut a = Side::open(first.clone()).await;
+        let mut b = Side::open(first.clone()).await;
+        for (round, config) in std::iter::once(first).chain(configurations).enumerate() {
+            timeout(&*rt, Duration::from_secs(8), async {
+                let restart = round != 0;
+                if restart {
+                    a.peer.set_configuration(config.clone()).await.unwrap();
+                    b.peer.set_configuration(config).await.unwrap();
+                }
+                let offer = a
+                    .peer
+                    .create_offer(Some(RTCOfferOptions {
+                        ice_restart: restart,
+                    }))
+                    .await
+                    .unwrap();
+                a.peer.set_local_description(offer.clone()).await.unwrap();
+                b.peer.set_remote_description(offer).await.unwrap();
+                let answer = b.peer.create_answer(None).await.unwrap();
+                b.peer.set_local_description(answer.clone()).await.unwrap();
+                a.peer.set_remote_description(answer).await.unwrap();
+                if restart {
+                    // No connectivity checks can succeed before either relay has been exchanged.
+                    a.send(&b, "during rotation").await;
+                    b.send(&a, "during rotation reply").await;
+                }
+                a.trickle(&b).await;
+                b.trickle(&a).await;
+                a.wait_for_nomination().await;
+                b.wait_for_nomination().await;
+                if !restart {
+                    for side in [&a, &b] {
+                        assert!(matches!(
+                            side.app.poll().await,
+                            Some(DataChannelEvent::OnOpen)
+                        ));
+                    }
+                }
+                a.send(&b, "on new path").await;
+                b.send(&a, "on new path reply").await;
+                eprintln!("generation {round} carried in both directions");
+            })
+            .await
+            .unwrap_or_else(|_| panic!("rotation {round} timed out"));
+        }
+        a.peer.close().await.unwrap();
+        b.peer.close().await.unwrap();
+    }));
+}
+
+#[test]
+fn turn_renewal_accepts_an_explicitly_empty_server_list() {
+    let config = RTCConfigurationBuilder::new()
+        .with_ice_servers(vec![RTCIceServer {
+            urls: vec!["turn:127.0.0.1:3478".to_owned()],
+            username: "test".into(),
+            credential: "placeholder".into(),
+        }])
+        .build();
+    let mut settings = SettingEngine::default();
+    settings.set_turn_renewal(true);
+    let mut peer = RTCPeerConnectionBuilder::new()
+        .with_setting_engine(settings)
+        .with_configuration(config)
+        .build()
+        .unwrap();
+    peer.set_configuration(RTCConfigurationBuilder::new().build())
+        .unwrap();
+    assert!(peer.get_configuration().ice_servers().is_empty());
+}

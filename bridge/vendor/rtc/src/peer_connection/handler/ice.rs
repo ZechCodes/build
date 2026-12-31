@@ -80,6 +80,11 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
             .agent
             .get_selected_candidate_pair()
             .is_some()
+            || self
+                .ctx
+                .ice_transport
+                .handoff()
+                .is_some_and(|(path, _)| path == msg.transport)
         {
             // only ICE connection is ready and bypass it
             debug!("bypass ice read {:?}", msg.transport.peer_addr);
@@ -114,7 +119,11 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
     }
 
     fn handle_write(&mut self, mut msg: TaggedRTCMessageInternal) -> Result<()> {
-        if let Some((local, remote)) = self.ctx.ice_transport.agent.get_selected_candidate_pair() {
+        let ice = &self.ctx.ice_transport;
+        if let Some(path) = ice
+            .selected_path()
+            .or_else(|| ice.handoff().map(|(path, _)| path))
+        {
             // use ICE selected candidate pair to replace local/peer addr and
             // transport protocol: DTLS/SCTP endpoints run on placeholder
             // transport contexts, so without the protocol rewrite their
@@ -124,9 +133,9 @@ impl<'a> sansio::Protocol<TaggedRTCMessageInternal, TaggedRTCMessageInternal, RT
             // Use the local candidate's base address: for (server/peer-)
             // reflexive candidates the candidate address is the NAT mapping,
             // not a bound local socket (RFC 8445 §5.1.1).
-            msg.transport.local_addr = local.base_addr();
-            msg.transport.peer_addr = remote.addr();
-            msg.transport.transport_protocol = local.network_type().to_protocol();
+            msg.transport.local_addr = path.local_addr;
+            msg.transport.peer_addr = path.peer_addr;
+            msg.transport.transport_protocol = path.transport_protocol;
             debug!("Bypass ice write {:?}", msg.transport.peer_addr);
 
             // Track packets/bytes sent on the selected candidate pair. Look the

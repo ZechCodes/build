@@ -1179,11 +1179,14 @@ where
             self.setting_engine.candidates.password.clone(),
             !self
                 .setting_engine
-                .candidates
-                .discard_local_candidates_during_ice_restart,
+                .discard_local_candidates_during_ice_restart(),
         );
+        let renew = self.setting_engine.turn_renewal;
         self.ice_transport_mut()
-            .restart(local_ufrag, local_pwd, keep_local_candidates)?;
+            .restart(local_ufrag, local_pwd, keep_local_candidates, renew)?;
+        if renew {
+            self.pipeline_context.stats.local_candidates.clear();
+        }
         self.ice_transport_mut().ice_gathering_state = RTCIceGatheringState::Gathering;
 
         // Update stats with new ICE credentials after restart
@@ -1299,6 +1302,7 @@ where
         // Register local candidate with stats accumulator
         let candidate_id = format!("RTCLocalIceCandidate_{}", rtc_candidate.id);
         let (ufrag, _) = self.ice_transport().get_local_user_credentials();
+        let username_fragment = self.setting_engine.turn_renewal.then(|| ufrag.to_string());
         let accumulator = self.candidate_to_accumulator(&rtc_candidate, ufrag, url);
         self.stats_mut()
             .register_local_candidate(candidate_id, accumulator);
@@ -1309,6 +1313,7 @@ where
             .push_back(RTCPeerConnectionEvent::OnIceCandidateEvent(
                 RTCPeerConnectionIceEvent {
                     candidate: rtc_candidate,
+                    username_fragment,
                     url: url.unwrap_or_default().to_string(),
                 },
             ));

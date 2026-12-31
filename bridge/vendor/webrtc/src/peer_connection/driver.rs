@@ -6,7 +6,9 @@ use super::host_sweep::{HostSweep, SweepCredentials, SweepSubnet, binding_indica
 use super::transports::stun_gatherer::{
     RTCStunGatherEventIn, RTCStunGatherEventOut, RTCStunGatherer,
 };
-use super::transports::turn_relayer::{RTCTurnRelayEventIn, RTCTurnRelayEventOut, RTCTurnRelayer};
+use super::transports::turn_relayer::{
+    IceHandoff, RTCTurnRelayEventIn, RTCTurnRelayEventOut, RTCTurnRelayer,
+};
 use crate::data_channel::{DataChannelEvent, DataChannelImpl, RTCDataChannelId};
 use crate::media_stream::track_local::TrackLocalEvent;
 use crate::media_stream::track_remote::static_rtp::TrackRemoteStaticRTP;
@@ -438,7 +440,7 @@ pub(crate) enum PeerConnectionDriverEvent {
         ice_servers: Vec<RTCIceServer>,
         ice_transport_policy: RTCIceTransportPolicy,
     },
-    IceGathering,
+    IceGathering(u64),
     StartHostSweep {
         generation: u64,
         credentials: SweepCredentials,
@@ -466,6 +468,8 @@ where
     inner: Arc<PeerConnectionRef<I>>,
     stun_gatherer: RTCStunGatherer,
     turn_relayer: RTCTurnRelayer,
+    handoff: Option<IceHandoff>,
+    gather_generation: u64,
     tcp_transport: RTCTcpTransport,
     mdns_socket: Option<Arc<dyn AsyncUdpSocket>>,
     udp_sockets: HashMap<SocketAddr, Arc<dyn AsyncUdpSocket>>,
@@ -530,6 +534,12 @@ where
 
         // Drop before binding — see above. Also drops every accepted TCP stream, which is
         // correct: they belong to the generation being replaced.
+        // The selected UDP socket is kept outside the new set. TURN then
+        // gets a distinct five-tuple, even when the server URL is unchanged.
+        if !self.udp_sockets.is_empty() {
+            let selected = self.inner.core.lock().await.pending_ice_handoff();
+            self.handoff = self.turn_relayer.retire(&self.udp_sockets, selected);
+        }
         self.udp_sockets.clear();
         self.mdns_socket = None;
         self.tcp_transport = RTCTcpTransport::new(HashMap::new());
@@ -657,6 +667,8 @@ where
                 ice_gather_policy,
                 Arc::clone(&runtime),
             ),
+            handoff: None,
+            gather_generation: 0,
             turn_relayer: RTCTurnRelayer::new(
                 Vec::new(),
                 ice_servers.clone(),
@@ -718,27 +730,6 @@ where
         }
         let _ = init_tx.try_send(Ok(()));
 
-        // Collect socket info into a vec for indexed access
-        let mut udp_socket_list: Vec<(SocketAddr, Arc<dyn AsyncUdpSocket>)> = self
-            .udp_sockets
-            .iter()
-            .map(|(addr, sock)| (*addr, sock.clone()))
-            .chain(self.mdns_socket.iter().filter_map(|socket| {
-                socket
-                    .local_addr()
-                    .ok()
-                    .map(|local_addr| (local_addr, socket.clone()))
-            }))
-            .collect();
-
-        // Pre-allocate buffers once - one per socket, these will be reused forever.
-        // Sized for the socket's GRO coalescing capacity so a single `poll_recv` can
-        // hold up to `max_gro_segments()` datagrams without truncation.
-        let mut udp_socket_buffers: Vec<Vec<u8>> = udp_socket_list
-            .iter()
-            .map(|(_, socket)| vec![0u8; gro_recv_buf_len(socket.max_gro_segments())])
-            .collect();
-
         // Helper function to create a recv future for a specific socket. Polls
         // `poll_recv` directly rather than boxing a future per receive; one message may
         // hold several GRO-coalesced datagrams, and `stride` carries the per-datagram
@@ -776,16 +767,35 @@ where
             }
         };
 
-        // Create initial set of futures in FuturesUnordered
-        let mut udp_recv_futures: FuturesUnordered<_> = udp_socket_list
-            .iter()
-            .enumerate()
-            .map(|(idx, (local_addr, socket))| {
-                let buf = std::mem::take(&mut udp_socket_buffers[idx]);
-                create_udp_recv_future(idx, *local_addr, socket.clone(), buf).boxed()
-            })
-            .collect();
-        let mut active_socket_count = udp_socket_list.len();
+        // Socket indices and futures must change together on rebind and
+        // when the last reference to the previous UDP socket is released.
+        let receivers = |driver: &Self| {
+            let sockets: Vec<_> = driver
+                .udp_sockets
+                .iter()
+                .map(|(addr, sock)| (*addr, sock.clone()))
+                .chain(driver.mdns_socket.iter().filter_map(|socket| {
+                    socket.local_addr().ok().map(|addr| (addr, socket.clone()))
+                }))
+                .chain(
+                    driver
+                        .handoff
+                        .iter()
+                        .map(|old| (old.local, old.socket.clone())),
+                )
+                .collect();
+            let futures: FuturesUnordered<_> = sockets
+                .iter()
+                .enumerate()
+                .map(|(idx, (addr, socket))| {
+                    let buf = vec![0u8; gro_recv_buf_len(socket.max_gro_segments())];
+                    create_udp_recv_future(idx, *addr, socket.clone(), buf).boxed()
+                })
+                .collect();
+            let count = sockets.len();
+            (sockets, futures, count)
+        };
+        let (mut udp_socket_list, mut udp_recv_futures, mut active_socket_count) = receivers(self);
         // When an already-expired deadline was last handled, so the loop can decline to do it
         // again within the same millisecond. `None` once a deadline lands in the future, so a
         // connection behaving normally never carries state from an earlier stall.
@@ -824,6 +834,12 @@ where
             }
 
             self.poll_pass().await?;
+            if self.handoff.is_some()
+                && self.inner.core.lock().await.pending_ice_handoff().is_none()
+            {
+                self.handoff = None;
+                (udp_socket_list, udp_recv_futures, active_socket_count) = receivers(self);
+            }
             self.poll_host_sweep(Instant::now()).await;
 
             // Wake senders blocked in `DataChannel::writable()`: the poll_* passes above
@@ -912,7 +928,12 @@ where
                         // message that starts a generation gathering, so an ICE restart that
                         // replaces the sockets has to swap them here — gathering over the old
                         // ones would produce candidates for addresses about to disappear.
-                        if matches!(evt, PeerConnectionDriverEvent::IceGathering)
+                        if let PeerConnectionDriverEvent::IceGathering(generation) = &evt
+                            && *generation != self.inner.core.lock().await.ice_generation()
+                        {
+                            continue;
+                        }
+                        if matches!(evt, PeerConnectionDriverEvent::IceGathering(_))
                             && self.inner.ice_restart_rebind_pending.swap(false, Ordering::AcqRel)
                         {
                             // The driver's map is not the only owner. This loop keeps a clone
@@ -924,46 +945,10 @@ where
                             // the connection down with it.
                             udp_recv_futures.clear();
                             udp_socket_list.clear();
-                            udp_socket_buffers.clear();
 
                             match self.bind_transports().await {
                                 Ok(()) => {
-                                    let new_sockets: Vec<(SocketAddr, Arc<dyn AsyncUdpSocket>)> = self
-                                        .udp_sockets
-                                        .iter()
-                                        .map(|(addr, socket)| (*addr, socket.clone()))
-                                        .collect();
-                                    debug!(
-                                        "ICE restart rebound transports; local addrs now {:?}",
-                                        self.udp_sockets.keys().collect::<Vec<_>>()
-                                    );
-                                    // Rebuild everything keyed by socket index. The futures being
-                                    // dropped here own the old buffers and were polling sockets
-                                    // that no longer exist.
-                                    udp_socket_list = new_sockets
-                                        .into_iter()
-                                        .chain(self.mdns_socket.iter().filter_map(|socket| {
-                                            socket
-                                                .local_addr()
-                                                .ok()
-                                                .map(|local_addr| (local_addr, socket.clone()))
-                                        }))
-                                        .collect();
-                                    udp_socket_buffers = udp_socket_list
-                                        .iter()
-                                        .map(|(_, socket)| {
-                                            vec![0u8; gro_recv_buf_len(socket.max_gro_segments())]
-                                        })
-                                        .collect();
-                                    udp_recv_futures = udp_socket_list
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(idx, (local_addr, socket))| {
-                                            let buf = std::mem::take(&mut udp_socket_buffers[idx]);
-                                            create_udp_recv_future(idx, *local_addr, socket.clone(), buf).boxed()
-                                        })
-                                        .collect();
-                                    active_socket_count = udp_socket_list.len();
+                                    (udp_socket_list, udp_recv_futures, active_socket_count) = receivers(self);
                                 }
                                 Err(err) => {
                                     // `bind_transports` drops before it binds, so there is
@@ -1450,6 +1435,11 @@ where
     }
 
     async fn handle_write(&mut self, msg: TaggedBytesMut) -> Result<usize> {
+        if let Some(old) = &mut self.handoff
+            && old.path == msg.transport
+        {
+            return old.send(msg).await;
+        }
         if msg.transport.transport_protocol == TransportProtocol::TCP {
             self.tcp_transport.write(&msg).await
         } else if msg.transport.peer_addr.port() == MDNS_PORT {
@@ -1524,7 +1514,13 @@ where
     }
 
     async fn handle_read(&mut self, msg: TaggedBytesMut) -> Result<()> {
-        if self.turn_relayer.is_turn_message(&msg) {
+        if let Some(old) = &mut self.handoff
+            && old.local == msg.transport.local_addr
+        {
+            if let Some(packet) = old.receive(msg) {
+                self.inner.core.lock().await.handle_read(packet)?;
+            }
+        } else if self.turn_relayer.is_turn_message(&msg) {
             self.turn_relayer.handle_read(msg)?;
         } else if self.stun_gatherer.is_stun_message(&msg) {
             self.stun_gatherer.handle_read(msg)?;
@@ -1541,7 +1537,9 @@ where
             RTCStunGatherEventOut::LocalIceCandidate(candidate) => {
                 trace!("LocalIceCandidate {:?}", candidate);
                 let mut core = self.inner.core.lock().await;
-                if let Err(err) = core.add_local_candidate(candidate) {
+                if core.ice_generation() == self.gather_generation
+                    && let Err(err) = core.add_local_candidate(candidate)
+                {
                     error!("Failed to add local candidate: {}", err);
                 }
             }
@@ -1557,7 +1555,9 @@ where
             RTCTurnRelayEventOut::LocalIceCandidate(candidate) => {
                 trace!("LocalRelayCandidate {:?}", candidate);
                 let mut core = self.inner.core.lock().await;
-                if let Err(err) = core.add_local_candidate(candidate) {
+                if core.ice_generation() == self.gather_generation
+                    && let Err(err) = core.add_local_candidate(candidate)
+                {
                     error!("Failed to add relay local candidate: {}", err);
                 }
             }
@@ -1574,7 +1574,9 @@ where
             self.ice_gathering_active = false;
             let end_of_candidates = RTCIceCandidateInit::default();
             let mut core = self.inner.core.lock().await;
-            if let Err(err) = core.add_local_candidate(end_of_candidates) {
+            if core.ice_generation() == self.gather_generation
+                && let Err(err) = core.add_local_candidate(end_of_candidates)
+            {
                 error!("Failed to add end_of_candidates: {}", err);
             }
         }
@@ -1983,7 +1985,8 @@ where
                 // takes effect when the next gathering phase starts.
                 self.pending_ice_configuration = Some((ice_servers, ice_transport_policy));
             }
-            PeerConnectionDriverEvent::IceGathering => {
+            PeerConnectionDriverEvent::IceGathering(generation) => {
+                self.gather_generation = generation;
                 if let Some((ice_servers, ice_transport_policy)) =
                     self.pending_ice_configuration.take()
                 {
@@ -2406,6 +2409,7 @@ where
             core_timeout,
             stun_timeout,
             turn_timeout,
+            self.handoff.as_ref().map(|old| old.until),
             self.host_sweep.deadline(),
             #[cfg(all(target_os = "linux", feature = "runtime-tokio"))]
             self.host_scouts.deadline(),
@@ -3046,6 +3050,96 @@ mod tests {
             (driver, local)
         }
 
+        #[test]
+        fn turn_renewal_rejects_late_native_candidate_events_after_a_restart() {
+            use rtc::peer_connection::configuration::{
+                RTCOfferOptions, setting_engine::SettingEngine,
+            };
+            let runtime = default_runtime().unwrap();
+            runtime.block_on(Box::pin(async move {
+                let server = Server::bind();
+                let (mut driver, _) = allocated_driver(&server).await;
+                {
+                    let mut settings = SettingEngine::default();
+                    settings.set_turn_renewal(true);
+                    let mut peer = driver.inner.core.lock().await;
+                    *peer = RTCPeerConnectionBuilder::new()
+                        .with_setting_engine(settings)
+                        .build()
+                        .unwrap();
+                    peer.create_data_channel("app", None).unwrap();
+                    peer.create_offer(Some(RTCOfferOptions { ice_restart: true }))
+                        .unwrap();
+                }
+                // The previous gather finishes after applying the new SDP
+                // but before the driver's new IceGathering message arrives.
+                driver
+                    .handle_turn_relay_event(RTCTurnRelayEventOut::LocalIceCandidate(candidate(
+                        RELAY, "relay",
+                    )))
+                    .await;
+                driver
+                    .handle_stun_gather_event(RTCStunGatherEventOut::LocalIceCandidate(candidate(
+                        PEER, "host",
+                    )))
+                    .await;
+                assert!(
+                    driver
+                        .inner
+                        .core
+                        .lock()
+                        .await
+                        .local_ice_candidates()
+                        .is_empty()
+                );
+            }));
+        }
+
+        #[test]
+        fn turn_renewal_releases_unused_allocations_and_authenticates_the_next_allocate() {
+            use rtc::stun::{attributes::ATTR_USERNAME, message::METHOD_REFRESH};
+            let runtime = default_runtime().unwrap();
+            runtime.block_on(Box::pin(async move {
+                let server = Server::bind();
+                let (mut driver, old) = allocated_driver(&server).await;
+                driver.udp_addrs = vec!["127.0.0.1:0".parse().unwrap()];
+                let mut servers = driver.ice_servers.clone();
+                servers[0].username = "next".into();
+                driver
+                    .handle_driver_event(PeerConnectionDriverEvent::UpdateIceConfiguration {
+                        ice_servers: servers,
+                        ice_transport_policy: RTCIceTransportPolicy::Relay,
+                    })
+                    .await;
+                driver.bind_transports().await.unwrap();
+                let retired = server.received();
+                let [release] = retired.as_slice() else {
+                    panic!("expected a deallocation for the superseded relay")
+                };
+                assert!(is(release, METHOD_REFRESH, CLASS_REQUEST));
+                let mut lifetime = Lifetime::default();
+                lifetime.get_from(release).unwrap();
+                assert!(lifetime.0.is_zero());
+
+                let local = *driver.udp_sockets.keys().next().unwrap();
+                assert_ne!(local, old);
+                driver
+                    .handle_driver_event(PeerConnectionDriverEvent::IceGathering(0))
+                    .await;
+                driver.poll_pass().await.unwrap();
+                let challenge = server.received();
+                assert_eq!(challenge.len(), 1);
+                deliver(&mut driver, &server, local, &answer(&challenge[0])).await;
+                driver.poll_pass().await.unwrap();
+                let authenticated = server.received();
+                let [allocate] = authenticated.as_slice() else {
+                    panic!("expected an authenticated allocate")
+                };
+                assert!(is(allocate, METHOD_ALLOCATE, CLASS_REQUEST));
+                assert_eq!(allocate.get(ATTR_USERNAME).unwrap(), b"next");
+            }));
+        }
+
         fn sent_to_peer(msgs: &[StunMessage]) -> Vec<Vec<u8>> {
             msgs.iter()
                 .filter(|msg| is(msg, METHOD_SEND, CLASS_INDICATION))
@@ -3491,6 +3585,97 @@ mod tests {
                 }
             }
             texts
+        }
+
+        #[test]
+        fn turn_renewal_carries_bidirectional_data_while_new_ice_checks_are_pending() {
+            use rtc::peer_connection::RTCPeerConnectionBuilder;
+            use rtc::peer_connection::configuration::{
+                RTCOfferOptions, setting_engine::SettingEngine,
+            };
+            let local = "127.0.0.1:40001".parse().unwrap();
+            let far = "127.0.0.1:40002".parse().unwrap();
+            let mut settings = SettingEngine::default();
+            settings.set_turn_renewal(true);
+            settings.set_relay_acceptance_min_wait(Some(Duration::ZERO));
+            let mut bridge = RTCPeerConnectionBuilder::new()
+                .with_setting_engine(settings.clone())
+                .build()
+                .unwrap();
+            let mut browser = RTCPeerConnectionBuilder::new()
+                .with_setting_engine(settings)
+                .build()
+                .unwrap();
+            let app = negotiated_app(&mut bridge);
+            let client = negotiated_app(&mut browser);
+
+            for round in 0..3 {
+                let offer = browser
+                    .create_offer(Some(RTCOfferOptions {
+                        ice_restart: round != 0,
+                    }))
+                    .unwrap();
+                browser.set_local_description(offer.clone()).unwrap();
+                bridge.set_remote_description(offer).unwrap();
+                let answer = bridge.create_answer(None).unwrap();
+                bridge.set_local_description(answer.clone()).unwrap();
+                browser.set_remote_description(answer).unwrap();
+                if round > 0 {
+                    for peer in [&bridge, &browser] {
+                        assert!(peer.selected_ice_candidates().is_none());
+                        assert!(peer.local_ice_candidates().is_empty());
+                    }
+                    bridge
+                        .data_channel(app)
+                        .unwrap()
+                        .send_text("app".into())
+                        .unwrap();
+                    browser
+                        .data_channel(client)
+                        .unwrap()
+                        .send_text("client".into())
+                        .unwrap();
+                    deliver(&mut browser, written(&mut bridge), far, local);
+                    deliver(&mut bridge, written(&mut browser), local, far);
+                    opened(&mut bridge);
+                    opened(&mut browser);
+                    assert_eq!(texts(&mut browser), ["app"]);
+                    assert_eq!(texts(&mut bridge), ["client"]);
+                }
+                let relay = RTCIceCandidateInit {
+                    candidate: "candidate:1 1 udp 16777215 127.0.0.1 40001 typ relay raddr 127.0.0.1 rport 40000".into(),
+                    ..Default::default()
+                };
+                bridge.add_local_candidate(relay.clone()).unwrap();
+                browser.add_remote_candidate(relay).unwrap();
+                browser.add_local_candidate(candidate(far, "host")).unwrap();
+                bridge.add_remote_candidate(candidate(far, "host")).unwrap();
+                let mut ready = round > 0;
+                let start = Instant::now();
+                loop {
+                    assert!(
+                        start.elapsed() < Duration::from_secs(5),
+                        "generation {round} failed"
+                    );
+                    let now = Instant::now();
+                    for peer in [&mut bridge, &mut browser] {
+                        if peer.poll_timeout().is_some_and(|deadline| deadline <= now) {
+                            peer.handle_timeout(now).unwrap();
+                        }
+                    }
+                    deliver(&mut browser, written(&mut bridge), far, local);
+                    deliver(&mut bridge, written(&mut browser), local, far);
+                    opened(&mut browser);
+                    ready |= opened(&mut bridge);
+                    if ready
+                        && bridge.selected_ice_candidates().is_some()
+                        && browser.selected_ice_candidates().is_some()
+                    {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
         }
 
         #[test]

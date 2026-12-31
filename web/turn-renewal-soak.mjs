@@ -12,7 +12,8 @@ const input = createInterface({ input: process.stdin });
 const [line] = await once(input, "line");
 const bootstrap = JSON.parse(line);
 const duration = Number(process.env.TURN_SOAK_SECONDS ?? 3600);
-const accelerate = process.env.TURN_SOAK_FAST === "1" && duration < 120;
+const legacy = process.env.TURN_SOAK_LEGACY === "1";
+const accelerate = !legacy && process.env.TURN_SOAK_FAST === "1" && duration < 120;
 const config = readFileSync(process.env.TURN_SOAK_CONFIG, "utf8");
 const port = Number(config.match(/^listening-port=(\d+)$/m)[1]);
 const logins = [...config.matchAll(/^user=([^:]+):([^\r\n]+)$/gm)].map(([, username, credential]) =>
@@ -50,7 +51,7 @@ try {
   for (const lib of ["libsodium", "libsodium-wrappers"]) {
     await page.addScriptTag({ path: resolve(`../spa/node_modules/${lib}/dist/modules/${lib}.js`) });
   }
-  const finished = await page.evaluate(soak, { bootstrap, logins, duration, accelerate });
+  const finished = await page.evaluate(soak, { bootstrap, logins, duration, accelerate, legacy });
   const done = once(input, "line");
   process.stdout.write(JSON.stringify({ finished }) + "\n");
   await done;
@@ -59,7 +60,7 @@ try {
   input.close();
 }
 
-async function soak({ bootstrap, logins, duration, accelerate }) {
+async function soak({ bootstrap, logins, duration, accelerate, legacy }) {
   if (accelerate) {
     const timeout = window.setTimeout;
     window.setTimeout = (fn, ms, ...args) => timeout(fn, ms > 350000 && ms < 480000 ? 8000 : ms, ...args);
@@ -81,7 +82,9 @@ async function soak({ bootstrap, logins, duration, accelerate }) {
   const fetchIceServers = async () => {
     if (!logins[login]) throw Error("ran out of local test logins");
     requestedAt = performance.now();
-    return { iceServers: [logins[login++]], turn_ttl_s: 600, rtc_session_id };
+    const iceServers = [logins[login++]];
+    if (legacy && login !== 1) throw Error("legacy login renewed");
+    return legacy ? iceServers : { iceServers, turn_ttl_s: 600, rtc_session_id };
   };
   let seq = 10000;
   const fail = (error) => { failed ??= error; };
@@ -122,10 +125,10 @@ async function soak({ bootstrap, logins, duration, accelerate }) {
   const voice = link.voiceChannel();
   if (voice.readyState !== "open") await new Promise((resolve) => voice.addEventListener("open", resolve, { once: true }));
   const { attempt } = bootstrap;
-  let stream, blocks = 0, voiceSeq = 0;
+  let stream, blocks = 0, written = 0, voiceSeq = 0;
   const sendVoice = (data) => {
     const frame = JSON.stringify({ v: 1, stream, seq: voiceSeq++, ...data });
-    speech({ domain: "voice_frame_v1", attempt, frame }).catch(fail);
+    return speech({ domain: "voice_frame_v1", attempt, frame }).catch(fail);
   };
   const at = () => Math.round(performance.now());
   const speech = channel(openCarrier({ channel: voice }), "app", async (message) => {
@@ -147,10 +150,18 @@ async function soak({ bootstrap, logins, duration, accelerate }) {
   for (let i = 0; !stream && i < 100; i++) await sleep(50);
   if (!stream) throw failed || Error("voice did not start");
   const heartbeat = setInterval(() => sendVoice({ kind: "heartbeat" }), 2000);
+  let lastWrite;
   const timer = setInterval(() => {
     const seq = blocks++;
-    const audio = btoa(String.fromCharCode(seq % 256).repeat(1920));
-    sendVoice({ kind: "input_audio_buffer.append", start: seq * 960, at: at(), audio });
+    // Preserve the marker and embed the absolute ordinal across byte wraps.
+    const pcm = new Uint8Array(1920).fill(seq);
+    new DataView(pcm.buffer).setUint32(0, seq, true);
+    const audio = btoa(String.fromCharCode(...pcm));
+    lastWrite = sendVoice({ kind: "input_audio_buffer.append", start: seq * 960, at: at(), audio }).then(() => {
+      if (failed) return;
+      if (written !== seq) fail(Error("browser write out of order at " + seq));
+      written++;
+    });
   }, 40);
   const start = performance.now();
   const elapsed = () => (performance.now() - start) / 1000;
@@ -183,15 +194,18 @@ async function soak({ bootstrap, logins, duration, accelerate }) {
     await stats();
     if (rounds !== login && performance.now() - requestedAt > 15000) throw Error("missing fresh relay pair");
     if (elapsed() >= report) {
-      console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), login, rounds, blocks, calls, sent, worst }));
+      console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), legacy, login, rounds, blocks, written, calls, sent, worst }));
       report = elapsed() + 60;
     }
     await sleep(100);
   } while (elapsed() < duration || rounds !== login);
   clearInterval(timer);
   clearInterval(heartbeat);
+  await lastWrite;
+  if (written !== blocks) throw failed || Error("missing browser writes");
   if (failed) throw failed;
-  if (rounds < 1 + Math.floor(duration / 460) || rounds !== login) throw Error("missing renewal");
-  console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), login, rounds, blocks, calls, sent, worst }));
+  const minimum = legacy ? 1 : 1 + Math.floor(duration / 460);
+  if (rounds < minimum || rounds !== login) throw Error("missing relay pair");
+  console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), legacy, login, rounds, blocks, written, calls, sent, worst }));
   return blocks;
 }

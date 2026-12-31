@@ -204,7 +204,15 @@ TURN_SOAK_CONFIG=/absolute/path/to/turn.conf CHROMIUM_PATH=/usr/bin/chromium \
   ../scripts/heavy-build.sh cargo test --locked --lib chromium_turn_renewal_soak -- --ignored --nocapture
 ```
 
-Allow an hour. Set `TURN_SOAK_SECONDS=20` for a startup check only, or
+Allow an hour. Run the same test again on a quiet machine with
+`TURN_SOAK_LEGACY=1` for a single-login control. It supplies the old array
+response and fails if the peer requests a second login. Each block embeds its
+absolute ordinal in the first four bytes. Check generated and completed writes
+in the browser metrics against decrypted frames, uplink checks, provider writes
+and provider reads in the test log. A late or rate-limited block reports its
+ordinal and reason and still fails the strict provider check.
+
+Set `TURN_SOAK_SECONDS=20` for a startup check only, or
 `TURN_SOAK_FAST=1 TURN_SOAK_SECONDS=35` for a forced restart every eight
 seconds. The acceleration is disabled for runs of two minutes or more. Every
 renewal uses a different login. The test requires new nominated relay ports

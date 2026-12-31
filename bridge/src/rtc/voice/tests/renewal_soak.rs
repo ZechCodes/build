@@ -10,6 +10,7 @@ use tokio::process::Command;
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires Chromium, web dependencies and a local coturn"]
 async fn chromium_turn_renewal_soak() {
+    let trace = crate::voice::soak_trace::Trace::start();
     let mut bridge = echo_bridge().await;
     let app = bridge.session("soak-app").await;
     let term = bridge.session("soak-term").await;
@@ -68,6 +69,7 @@ async fn chromium_turn_renewal_soak() {
     .unwrap();
     output.write_all(b"{\"done\":true}\n").await.unwrap();
     assert!(child.wait().await.unwrap().success());
+    trace.verify(expected);
     eprintln!("validated {expected} ordered PCM blocks at the provider");
 }
 
@@ -80,7 +82,17 @@ async fn verify_audio(providers: &mut mpsc::Receiver<Provider>, seen: &AtomicU64
         .unwrap();
     for index in 0u64.. {
         let block = next_audio(&mut model).await;
-        assert_eq!(block, json!(STANDARD.encode([index as u8; 1920])));
+        let pcm = STANDARD
+            .decode(block.as_str().expect("missing audio"))
+            .unwrap();
+        let received = u32::from_le_bytes(pcm[..4].try_into().unwrap());
+        assert_eq!(u64::from(received), index, "provider block out of order");
+        let mut expected = [index as u8; 1920];
+        expected[..4].copy_from_slice(&received.to_le_bytes());
+        assert!(pcm == expected, "corrupt PCM at block {index}");
+        if index.is_multiple_of(1500) {
+            eprintln!("voice hop=provider_read count={index} block={received}");
+        }
         seen.store(index + 1, Ordering::Relaxed);
     }
 }

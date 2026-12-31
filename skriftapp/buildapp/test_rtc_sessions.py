@@ -78,7 +78,7 @@ def test_unavailable_attribution_does_not_issue_untracked_short_logins(account, 
 
     monkeypatch.setattr("buildapp.turn_tags.for_mint", missing)
     monkeypatch.setattr(ice_servers, "ice_servers", lambda *a, **k: pytest.fail("untagged short mint"))
-    assert issue(account).status_code == 503
+    check(account, assert_retry(issue(account)), True)
 
 
 @pytest.mark.parametrize("target", ["", "malformed", str(uuid4())])
@@ -200,3 +200,98 @@ def test_explicit_desktop_logout_is_independent_of_turn_queue_availability(accou
         LOGOUT, json={}, headers={**headers, "X-Build-Sign-Out": "1"},
     ).status_code == 204
     check(account, session, False)
+
+
+def assert_retry(response):
+    from datetime import datetime, timezone
+
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+    payload = response.json()
+    session = payload.pop("rtc_session_id")
+    assert session == str(UUID(session))
+    notice = payload.pop("turn_notice")
+    retry = datetime.fromisoformat(notice.pop("retry_at"))
+    assert retry.tzinfo == timezone.utc
+    assert 20 <= (retry - utc_now()).total_seconds() <= 31
+    assert notice == {"decision": "retry", "reset_at": None}
+    assert payload == {"iceServers": ice_servers.STUN_ONLY}
+    return session
+
+
+@pytest.mark.parametrize("stage", ["reserve", "record"])
+@pytest.mark.parametrize("reason", ["slow", "refused"])
+def test_tracking_failure_preserves_direct_access(account, provider, monkeypatch, stage, reason):
+    import asyncio
+    from sqlalchemy import text
+
+    if reason == "slow":
+        async def slow(*args, **kwargs):
+            await asyncio.sleep(2)
+            raise AssertionError("tracking timeout did not fire")
+
+        monkeypatch.setattr("buildapp.rtc_controller.TRACKING_TIMEOUT_SECONDS", 0.1, raising=False)
+        monkeypatch.setattr(f"buildapp.turn_logins.{stage}", slow)
+    else:
+        async def deny(db):
+            action = "INSERT" if stage == "reserve" else "UPDATE OF username"
+            await db.execute(text(f"""
+                CREATE TRIGGER fail_tracking BEFORE {action} ON turn_logins
+                BEGIN SELECT RAISE(ABORT, 'cannot persist'); END
+            """))
+            await db.commit()
+        on_database(account.client, deny)
+    session = assert_retry(issue(account))
+    check(account, session, True)
+
+
+def test_cloudflare_outage_returns_retry_and_preserves_session(account, provider, monkeypatch):
+    session = issue(account).json()["rtc_session_id"]
+
+    def down(*args, **kwargs):
+        raise ice_servers.IceServersUnavailable("unavailable")
+
+    monkeypatch.setattr(ice_servers, "ice_servers", down)
+    assert assert_retry(issue(account)) == session
+    check(account, session, True)
+
+
+def test_successful_renewal_commits_only_before_and_after_provider(account, provider, monkeypatch):
+    from sqlalchemy import select
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from buildapp import turn_logins, turn_tags
+    from buildapp.turn_models import RtcSession, TurnLogin
+
+    transactions = []
+    original_tag = turn_tags._account_tag
+    original_lock = turn_logins.locked_sign_in
+    original_commit = AsyncSession.commit
+    issuer = None
+
+    async def lock(db, *args):
+        nonlocal issuer
+        issuer = db
+        transactions.append("account")
+        return await original_lock(db, *args)
+
+    async def tag(db, user):
+        assert await db.scalar(select(RtcSession.id))
+        assert await db.scalar(select(TurnLogin.id))
+        transactions.append("tag")
+        return await original_tag(db, user)
+
+    async def commit(db):
+        if db is issuer:
+            transactions.append("commit")
+        return await original_commit(db)
+
+    def mint(*args, **kwargs):
+        transactions.append("mint")
+        return servers("fixture")
+
+    monkeypatch.setattr(turn_logins, "locked_sign_in", lock)
+    monkeypatch.setattr(turn_tags, "_account_tag", tag)
+    monkeypatch.setattr(AsyncSession, "commit", commit)
+    monkeypatch.setattr(ice_servers, "ice_servers", mint)
+    assert issue(account).status_code == 201
+    assert transactions == ["account", "tag", "commit", "mint", "commit"]

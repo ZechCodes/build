@@ -550,6 +550,52 @@ describe("putting a file body in the cache", () => {
     });
   });
 
+  describe("a video played from the bridge", () => {
+    const streamed = (over = {}) => ({ path: "clip.webm", mime: "video/webm", size: 9e6, of: '"v1"', truncated: false, editable: false, streamed: true, ...over });
+    const streamHead = (path = "clip.webm") => address("ws-1", "file-stream", path);
+    const keepStream = (file, { path = "clip.webm", openedAt = NOW, written = null } = {}) =>
+      lifetime.cacheFileBody({ deviceId: "dev-1", entityId: "ws-1", path, file, openedAt, written });
+    const readHeld = async () => (await import("../src/core/streamedFiles.js")).readHeldFile(fileHead("clip.webm"));
+
+    it("leaves the file's own record, which an older app reads, as it was", async () => {
+      expect(await keepStream(streamed())).toBe(true);
+      expect(await held(fileHead("clip.webm"))).toBe(false);
+      expect((await readHeld()).value.file).toEqual(streamed());
+
+      await keep("clip.webm", read({ path: "clip.webm", mime: "video/webm" }));
+      const before = await cache.readCached(fileHead("clip.webm"));
+      expect(await keepStream(streamed({ of: '"v2"' }), { written: cache.recordWriteOf(before) })).toBe(true);
+      expect(await cache.readCached(fileHead("clip.webm"))).toEqual(before);
+      expect((await readHeld()).value.file.of).toBe('"v2"');
+    });
+
+    it("gives way to a later write of the file's own record", async () => {
+      await keepStream(streamed());
+      await keep("clip.webm", read({ path: "clip.webm", revision: "older-app" }));
+      expect((await readHeld()).value.file.revision).toBe("older-app");
+      expect(await keepStream(streamed({ of: '"late"' }))).toBe(false);
+      expect((await readHeld()).value.file.revision).toBe("older-app");
+    });
+
+    it("is passed over on a connection that cannot stream", async () => {
+      await keepStream(streamed());
+      const contexts = await import("../src/core/deviceContexts.js");
+      contexts.adoptDeviceSession({ deviceId: "dev-1", call: async () => {}, close() {} });
+      expect((await readHeld()).value).toBeUndefined();
+    });
+
+    it("is held for five files, and goes with the workspace's other data", async () => {
+      for (let index = 0; index < 7; index += 1) await keepStream(streamed(), { path: `${index}.webm`, openedAt: NOW + index });
+      expect((await cache.cachedSubKeys("dev-1", "ws-1", "file-stream")).sort())
+        .toEqual(["2.webm", "3.webm", "4.webm", "5.webm", "6.webm"]);
+      await lifetime.evictWorkspaceData("dev-1", "ws-1");
+      expect(await cache.cachedSubKeys("dev-1", "ws-1", "file-stream")).toEqual([]);
+      await writeAt(streamHead(), { file: streamed(), beside: null }, NOW - 73 * HOUR);
+      await lifetime.expireWorkspacesData("dev-1", ["ws-1"], NOW);
+      expect(await held(streamHead())).toBe(false);
+    });
+  });
+
   it("leaves at most five bodies behind it", async () => {
     for (let index = 0; index < 7; index += 1) {
       await keep(`src/${index}.js`, read({ path: `src/${index}.js` }), NOW + index);

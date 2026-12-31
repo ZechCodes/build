@@ -111,6 +111,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   let unwireKeys = () => {};
   let onStage; // the view showing, to be let go of when it leaves
   let opening; // tells a view still being opened that nobody waits for it
+  let reading; // tells a file still being read the same
   const clearStage = () => {
     opening?.abort();
     onStage?.dispose();
@@ -119,7 +120,10 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   const modal = openModal({
     dialogHtml: lightboxHtml(items.length, { downloadable, removable: Boolean(onRemove) }),
     dialogAxis: "opacity",
-    onClosing: clearStage,
+    onClosing: () => {
+      reading?.abort();
+      clearStage();
+    },
     onClose: () => {
       conversationLightboxes.delete(modal);
       filename.dispose();
@@ -134,6 +138,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
   const dialog = modal.body;
   const stage = dialog.querySelector(".thread-lightbox-stage");
   const retire = () => {
+    reading?.abort();
     clearStage();
     stage.replaceChildren();
     unwireKeys();
@@ -171,6 +176,8 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     const failed = (state = undecodable) => {
       if (!awaited(turn)) return;
       if (!body.failure) return put(item, state);
+      // Reconnected without streams: the file is read by pages instead.
+      if (!body.playable()) return show(current);
       item.lost?.(body.failure);
       refuse(item, turn, mediaFailure(body.failure));
     };
@@ -215,6 +222,9 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     current = (at + items.length) % items.length;
     const item = items[current];
     const turn = ++showing;
+    reading?.abort();
+    reading = new AbortController();
+    const wanted = { ...how, signal: reading.signal };
     const { limit, largest, tooLarge } = attachmentView(item.kind);
     dialog.setAttribute("aria-label", dialogLabel(item));
     download.showing(item);
@@ -226,7 +236,7 @@ export function openAttachmentLightbox(items, index = 0, { onClose, onRemove, do
     }
     put(item, LOADING);
     Promise.resolve()
-      .then(() => item.source(limit && item.size > limit ? { ...how, firstPart: true } : how))
+      .then(() => item.source(limit && item.size > limit ? { ...wanted, firstPart: true } : wanted))
       .then((src) => (src ? land(item, turn, src) : refuse(item, turn, NOT_LOADED)))
       .catch((error) => refuse(item, turn, mediaFailure(error)));
   }

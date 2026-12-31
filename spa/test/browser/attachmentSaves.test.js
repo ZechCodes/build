@@ -18,7 +18,9 @@ const PICTURE = file("/store/picture.png", "picture.png", "image/png",
   await readFile(new URL("../../../design/tasks-dashboard/tasks111-desktop-dark.png", import.meta.url)));
 const QUEUED = ["one", "two", "three"].map((name) => (
   file(`/store/${name}.bin`, `${name}.bin`, "application/octet-stream", pattern(6 * MIB))));
-const FILES = [NOTES, PAGE, ARCHIVE, PICTURE, ...QUEUED];
+const SMALL = ["four", "five", "six"].map((name) => (
+  file(`/store/${name}.bin`, `${name}.bin`, "application/octet-stream", pattern(4096))));
+const FILES = [NOTES, PAGE, ARCHIVE, PICTURE, ...QUEUED, ...SMALL];
 const LOCATORS = {
   thread: { kind: "thread_attachment", entity_id: "run", agent_id: "agent", conversation_id: "conversation", thread_id: "thread" },
   task: { kind: "task_attachment", task_id: "task" },
@@ -194,7 +196,7 @@ it("saves the bridge's bytes in place of a stored task picture its preview shows
   });
 });
 
-it.each(SURFACES.flatMap((surface) => [[surface, "large", QUEUED]]))(
+it.each(SURFACES.flatMap((surface) => [[surface, "large", QUEUED], [surface, "small", SMALL]]))(
   "ends the running saves of a released %s's %s files, and never asks for a queued one", async (surface, _, files) => {
     let answer;
     const held = new Promise((resolve) => { answer = resolve; });

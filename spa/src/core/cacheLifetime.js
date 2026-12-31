@@ -30,6 +30,7 @@ import { base64OfBytes } from "./base64.js";
 import { invalidateEntityData } from "./pushFence.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { fileBodyReading } from "./fileViewer.js";
+import { STREAMED_FILE_KIND, streamedFileAddress } from "./streamedFiles.js";
 
 export const WORKSPACE_DATA_TTL_MS = 72 * 60 * 60 * 1000;
 
@@ -253,7 +254,6 @@ function recordOfBytes(head, { bytes, of, ...file }) {
  *  reader to read it with. */
 async function fileRecordOf(head, file, readPage, guard) {
   if (file.unchanged) return { file: pagedHead(file, { of: file.of }) };
-  if (file.streamed) return { file, drop: bodyPagesDrop(head) };
   if (file.bytes) return recordOfBytes(head, file);
   if (file.paged) return readPage ? readFilePages(head, file, readPage, guard) : { file };
   if (fileBodyFits(file)) return { file, drop: bodyPagesDrop(head) };
@@ -288,7 +288,7 @@ const guardOf = (head, written) => (written === undefined ? null : { address: he
  *  the file is, and a write leaves at most `RECENT_FILES` bodies behind it.
  *  `file` is the `fs.read` answer as it came, one read over the asset GET
  *  (`readFileAsset`), or a record held before. A `streamed` video is kept as
- *  what it is, with no bytes.
+ *  what it is, with no bytes and beside the record (streamedFiles.js).
  *  `readPage(offset, bytes)` reads one page by range (see `pageFromAnswer`)
  *  where the file's bridge can page, and is null where it cannot. Answers
  *  whether the record was written.
@@ -313,7 +313,18 @@ const guardOf = (head, written) => (written === undefined ? null : { address: he
  *  every page put or let go of: a push landing between a `still()` check and
  *  the write would otherwise be written over, or lose its pages (#270). */
 export function cacheFileBody(options) {
-  return cacheFileBodyOfKind({ ...options, kind: options.kind || FILE_RECORD_KIND });
+  const cache = options.file?.streamed ? keepStreamedFile : cacheFileBodyOfKind;
+  return cache({ ...options, kind: options.kind || FILE_RECORD_KIND });
+}
+
+/** Keep a streamed video beside the write its reader started from. */
+async function keepStreamedFile({ deviceId, entityId, path, file, kind, openedAt = Date.now(), still = null, written }) {
+  if (!deviceId || !entityId || !(await stillStands(still))) return false;
+  const head = { deviceId, entityId, kind, sub: path || "" };
+  const address = streamedFileAddress(head);
+  const put = await writeCachedIfStill({ guard: { address: head, written }, puts: [{ address, value: { file, openedAt, beside: written } }] });
+  if (put) await trimRecentFiles(deviceId, entityId, STREAMED_FILE_KIND);
+  return put;
 }
 
 async function cacheFileBodyOfKind({ deviceId, entityId, path, file, kind, openedAt = Date.now(), readPage = null, still = null, written }) {

@@ -12,12 +12,13 @@ const isLargeVideo = ({ mime, size }) => mime.startsWith("video/") && size > ATT
  * `{ mime, size, etag, bytes }`, or `{ mime, size, etag, body, partial }` for a
  * video played from the bridge. Null where the caller should read pages: this
  * device's session has no streams, or `wants` turned the file down before its
- * bytes were read. A refusal is thrown, never retried another way.
+ * bytes were read. A refusal is thrown, never retried another way. `signal`
+ * ends the read, from its wait for a turn to its last byte.
  */
-export async function readPreviewAsset(deviceId, locator, wants = () => true) {
+export async function readPreviewAsset(deviceId, locator, { wants = () => true, signal } = {}) {
   const assets = assetStreams(deviceId);
   if (!assets) return null;
-  const asset = await assets.open(locator);
+  const asset = await assets.open(locator, { signal });
   const { mime, size, etag, stream } = asset;
   if (isLargeVideo(asset) && await canStreamMedia()) {
     await stream.cancel();
@@ -43,12 +44,12 @@ const shownWhole = ({ mime, size }) => fileBodyReading(mime) === "media" && size
  * its pages left as they are where it is still this version. Null where the
  * caller should ask `fs.read`.
  */
-export async function readFileAsset(deviceId, scope, path, held = null) {
+export async function readFileAsset(deviceId, scope, path, { held = null, signal } = {}) {
   let unchanged = false;
-  const asset = await readPreviewAsset(deviceId, fileAsset(scope, path), (opened) => {
+  const asset = await readPreviewAsset(deviceId, fileAsset(scope, path), { signal, wants: (opened) => {
     unchanged = Boolean(held?.paged) && held.of === opened.etag;
     return !unchanged && shownWhole(opened);
-  });
+  } });
   if (unchanged) return { ...held, unchanged };
   if (!asset) return null;
   const { mime, size, etag, bytes } = asset;

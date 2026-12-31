@@ -8,7 +8,6 @@ import { createCachedBodies } from "./cachedBodies.js";
 import { BODY_PAGE_BYTES, bytePagesOf, dropBodyPages } from "./bodyPages.js";
 import { ATTACHMENT_BODY_MAX_BYTES, ATTACHMENT_PAGED_MAX_BYTES, ATTACHMENT_RECORD_KIND } from "./cacheThresholds.js";
 import { cachedAddresses, deleteCached, readCached, readCachedMany, recordWriteOf, writeCached } from "./localCache.js";
-import { mediaBodyOfBlob } from "./mediaBlob.js";
 import { readPreviewAsset } from "./previewAsset.js";
 
 /** Bound the storage of large videos across a device and within each task.
@@ -199,34 +198,32 @@ export function createTaskAttachmentBodies({ deviceId, taskId, call }) {
     return hasAllBytes(body) ? body : null;
   }
 
-  /** The file over one GET, kept in the cache as paged bytes are. A video
-   *  played from the bridge is not kept. */
-  async function streamedBody(path) {
-    const asset = await readPreviewAsset(deviceId, taskAttachmentAsset(taskId, path));
+  /** The file over one GET, kept in the cache as paged bytes are and answered
+   *  as the cache took it. A video played from the bridge is not kept. */
+  async function streamedBody(path, signal) {
+    const asset = await readPreviewAsset(deviceId, taskAttachmentAsset(taskId, path), { signal });
     if (!asset || asset.body) return asset;
     streamed.set(path, pagesOfBytes(asset));
-    try { await completeBody(path, true); } finally { streamed.delete(path); }
-    const { mime, size, bytes } = asset;
-    return { mime, size, body: mediaBodyOfBlob(new Blob([bytes], { type: mime })) };
+    try { return loadedMedia(await completeBody(path, true)); } finally { streamed.delete(path); }
   }
 
   /** `stored` marks a copy the bridge was not asked for. */
-  async function wholeFile(path, fresh) {
+  async function wholeFile(path, fresh, signal) {
     const held = await heldBody(path, fresh);
     if (held) return { ...loadedMedia(held), stored: true };
-    return await streamedBody(path) ?? loadedMedia(await completeBody(path, fresh));
+    return await streamedBody(path, signal) ?? loadedMedia(await completeBody(path, fresh));
   }
 
   let swept;
   return {
     /** `fresh` asks the wire again past a copy already kept, for a Retry.
      *  `firstPart` is enough of a large file to start reading it. */
-    async load(path, { fresh = false, firstPart = false, downloadOffset } = {}) {
+    async load(path, { fresh = false, firstPart = false, downloadOffset, signal } = {}) {
       if (downloadOffset !== undefined) return streamRange(path, downloadOffset);
       if (firstPart) return firstPartOf(path, fresh);
       swept ||= trimDeviceVideos(deviceId, taskId);
       await swept;
-      const file = await wholeFile(path, fresh);
+      const file = await wholeFile(path, fresh, signal);
       await trimNewVideo(deviceId, taskId, path, file);
       return file;
     },

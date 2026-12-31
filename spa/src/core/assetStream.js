@@ -8,6 +8,10 @@ export { assetBytes } from "./assetRequests.js";
  *  an older bridge, the desktop app's native connection, or WebRTC. */
 export const assetStreams = (deviceId) => contextFor(deviceId)?.session?.assets ?? null;
 
+/** Whether a connection is up that cannot stream files. With none up there is
+ *  nothing to tell by yet. */
+export const cannotStream = (deviceId) => Boolean(contextFor(deviceId)?.session) && !assetStreams(deviceId);
+
 /** How to open the file `locator` names, or null without streams. */
 export function assetOpener(deviceId, locator) {
   const assets = assetStreams(deviceId);

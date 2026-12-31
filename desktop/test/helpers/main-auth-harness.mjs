@@ -17,7 +17,7 @@ export const response = (payload, ok = true) => ({ ok, json: async () => payload
 let sequence = 0;
 
 export async function launch(t, { stored = "fixture-refresh-saved", available = true, fetch, userData, openExternal, safeStorage = {}, clearStorageData, clearCache, removeSavedToken, showMessageBox, loadURL, bridgeFetch } = {}) {
-  if (bridgeFetch) t.mock.method(globalThis, "fetch", bridgeFetch);
+  t.mock.method(globalThis, "fetch", bridgeFetch ?? (async () => new Response(null, { status: 204 })));
   const directory = userData || mkdtempSync(join(tmpdir(), "desktop-main-auth-"));
   const path = join(directory, "refresh-token.enc");
   if (stored && !userData) writeFileSync(path, `encrypted:${stored}`, { mode: 0o600 });

@@ -95,6 +95,38 @@ mapping fails, the issuer sends the original TTL-only request. If a tagged
 mint fails, it retries once without the tag. Credentials still last 86,400
 seconds. The original STUN-only and 502 paths remain.
 
+For each configured TURN mint, `turn_logins.py` commits a reservation under
+the account and pairing locks, releases the locks for the provider call,
+then records the opaque username and checks access again before handing out
+the ICE list. A lost race or unavailable tracking returns STUN only. The
+issuer stores no TURN password. The username stays out of diagnostics and
+usage views. Rows survive account deletion and are purged at expiry.
+
+Device removal queues that pairing's logins. Older tabs can omit the device
+ID. A single approved device is inferred, and ambiguous logins are queued on
+any device removal for that owner. The issuer saves the candidate pairings
+to catch missed removals. Membership loss queues the whole account.
+Browser logout queues only that sign-in. For desktop, `turn_sessions.py`
+links verified access token binding digests to the matching refresh family
+on token exchange, falling back to the exact access token for older grants.
+Desktop sends `X-Build-Sign-Out: 1` on explicit logout to end that family.
+Token retirement during reauthentication only ends the old token's logins.
+Only clients that contact the issuer can signal logout. The worker checks
+committed authority at startup and every ten seconds, leases pending work
+in batches and retries failures or abandoned claims after a minute. No
+withdrawal waits for Cloudflare. Logins issued before tracking expire
+naturally within 24 hours.
+
+**A 204 acknowledges the revoke request. It gives no cutoff guarantee.**
+In two dev measurements on 2026-12-31 (#891), active relay connections
+stopped 136 and 143 seconds after revocation. The same login still opened
+new connections ten minutes after revocation, the latest attempt observed.
+Those connections lasted 139–249 seconds. A reconnecting client could
+therefore keep sending bursts until credential expiry. These observations
+are specific to those runs. Shorter lifetimes with renewal and explicit
+live-session refusal are separate work. An issuer or relay outage alone
+must preserve working direct connections.
+
 With [analytics configured](deploy/k8s/dev/README.md#turn-usage),
 `turn_poll.py` runs at startup and every five minutes. It fetches the last
 hour of completed five-minute UTC buckets for the configured key, grouped

@@ -212,6 +212,9 @@ async def revoke_invite(
         return None
     if invite.revoked_at is None:
         invite.revoked_at = now
+        if invite.redeemed_by:
+            from buildapp.turn_logins import queue_loss
+            await queue_loss(db_session, invite.redeemed_by)
         await db_session.commit()
     return invite
 

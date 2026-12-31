@@ -34,8 +34,17 @@ const video = (page) => page.locator("video.fmedia");
 const canShowFrame = (page) => page.waitForFunction(() =>
   document.querySelector("video.fmedia")?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
 const pictureShown = (page) => page.waitForFunction(() => document.querySelector("img.fimg")?.naturalWidth > 0);
-const recordOf = (page, sub) => page.evaluate((address) => window.__layoutModules.cache.readCached(address),
-  { deviceId, entityId, kind: "file", sub });
+const recordOf = (page, sub, kind = "file") => page.evaluate((address) => window.__layoutModules.cache.readCached(address),
+  { deviceId, entityId, kind, sub });
+const streamOf = (page, sub) => recordOf(page, sub, "file-stream");
+const reconnectWithoutStreams = (page) => page.evaluate((deviceId) => {
+  window.__layoutModules.contexts.adoptDeviceSession({ deviceId, call: async () => {}, close() {} });
+}, deviceId);
+const playsFromPages = async (page) => {
+  await page.waitForFunction(() => document.querySelector("video.fmedia")?.src.startsWith("blob:"));
+  await canShowFrame(page);
+  expect(read).toContain("clip.webm");
+};
 
 /** Count in `bodyBytes` what the page reads of the assets it opens. */
 const countBodyBytes = (page) => page.evaluate((deviceId) => {
@@ -92,9 +101,10 @@ it("plays a large video from its first parts and seeks to 70%, keeping none of i
     expect(ranged.length).toBeGreaterThan(0);
     expect(ranged.every(({ ifMatch }) => ifMatch === '"v1"')).toBe(true);
     expect(read).toEqual([]);
-    const { value } = await recordOf(page, "clip.webm");
+    const { value } = await streamOf(page, "clip.webm");
     expect(value.file).toMatchObject({ size: LARGE.length, mime: "video/webm", streamed: true, of: '"v1"' });
     expect(value.file.content_b64).toBeUndefined();
+    expect(await recordOf(page, "clip.webm")).toBeUndefined();
   });
 });
 
@@ -145,7 +155,7 @@ it("reads a replaced video again when asked, and never mixes the two", async () 
     await video(page).evaluate((element) => { element.currentTime = element.duration * 0.7; element.load(); });
     await page.locator(".fpreview .media-card-retry, .media-card-retry").click();
     await canShowFrame(page);
-    expect((await recordOf(page, "clip.webm")).value.file.of).toBe('"v2"');
+    expect((await streamOf(page, "clip.webm")).value.file.of).toBe('"v2"');
   });
 });
 
@@ -187,5 +197,65 @@ it("shows a held video again after the worker is gone", async () => {
     await openFile(page, "clip.webm");
     await page.waitForFunction(() => document.querySelector("video.fmedia")?.src.startsWith("blob:"));
     await canShowFrame(page);
+  });
+});
+
+it("reads a held video by pages once reconnected without streams", async () => {
+  await withFiles({}, async (page) => {
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    await reconnectWithoutStreams(page);
+    await page.evaluate(() => window.mountFiles());
+    await openFile(page, "clip.webm");
+    await playsFromPages(page);
+  });
+});
+
+it("turns an open video to pages when its connection comes back without streams", async () => {
+  await withFiles({}, async (page) => {
+    // Everything past the first part waits, and is lost with the connection.
+    await page.evaluate((deviceId) => {
+      const { assets } = window.__layoutModules.contexts.contextFor(deviceId).session;
+      const { open } = assets;
+      const lost = new Promise((_, reject) => { window.loseConnection = () => reject(new Error("connection lost")); });
+      assets.open = (locator, how) => (how?.range?.start > 0 ? lost : open(locator, how));
+    }, deviceId);
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    await reconnectWithoutStreams(page);
+    await page.evaluate(() => window.loseConnection());
+    await playsFromPages(page);
+  });
+});
+
+it("reads the next file while the reads of two left behind are still held", async () => {
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  for (const name of ["one.png", "two.png"]) server.files.set(name, { bytes: LARGE_PICTURE, etag: `"${name}"`, mime: "image/png", held });
+  await withFiles({}, async (page) => {
+    try {
+      for (const name of ["one.png", "two.png"]) {
+        await page.locator(`.frow[data-path="${name}"]`).dblclick();
+        await expect.poll(() => asked(name).length).toBe(1);
+      }
+      await openFile(page, "photo.png");
+      await pictureShown(page);
+      expect(asked("photo.png")).toHaveLength(1);
+    } finally { release(); }
+  });
+});
+
+it("leaves a video another tab changed since to that tab's copy", async () => {
+  await withFiles({}, async (page) => {
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    // As an app from before streaming keeps a small body it read since.
+    await page.evaluate(({ address, content_b64, size }) => window.__layoutModules.cache.writeCached(address, {
+      openedAt: Date.now(), file: { path: "clip.webm", mime: "video/webm", size, truncated: false, content_b64, revision: "older-app" },
+    }), { address: { deviceId, entityId, kind: "file", sub: "clip.webm" }, content_b64: LARGE.subarray(0, 1000).toString("base64"), size: 1000 });
+    server.files.get("clip.webm").held = new Promise(() => {});
+    await page.evaluate(() => window.mountFiles());
+    await openFile(page, "clip.webm");
+    await page.waitForFunction(() => document.querySelector(".fpsize")?.textContent === "1000 bytes");
   });
 });

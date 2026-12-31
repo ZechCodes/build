@@ -112,15 +112,40 @@ async function soak({ bootstrap, logins, duration, accelerate, legacy }) {
     const reply = await Promise.race([result, sleep(4000).then(() => null)]);
     if (method === "soak.echo" && reply?.ok && reply.result?.data !== params.data) throw Error("corrupt block");
     if (!reply?.ok) throw Error(method + (reply ? " refused" : " stalled"));
-    return true;
+    return reply.result;
   };
   let app;
   link = await openPeerLink({ signal: window.signal, fetchIceServers, onPush(fn) { window.push = fn; return () => {}; },
-    confirmCarried: () => rpc(app), RTCPeerConnectionImpl: RelayPeer });
+    confirmCarried: async () => { await rpc(app); return true; }, RTCPeerConnectionImpl: RelayPeer });
   link.recovery.subscribe(({ recovering }) => { if (recovering) fail(Error("unexpected recovery")); });
   app = channel(link.app, "app");
   const term = channel(link.term, "term");
-  await rpc(app, "session.hello");
+  const { createRtcSessionAssets } = await import("/core/rtcSessionAssets.js");
+  const downloads = createRtcSessionAssets({ transport, sessionKeyB64: bootstrap.app });
+  downloads.carry(link.app);
+  downloads.greeted(await rpc(app, "session.hello"));
+  for (let i = 0; !downloads.assets && i < 120; i++) await sleep(50);
+  if (!downloads.assets) throw Error("asset binding failed");
+  const locator = { kind: "file", project_id: bootstrap.project, path: "transfer.bin" };
+  let reader, offset = 0, completed = 0, crosses = 0, began;
+  const piece = async () => {
+    if (!reader) {
+      const asset = await downloads.assets.open(locator);
+      if (asset.length !== 1600000) throw Error("wrong file size");
+      reader = asset.stream.getReader();
+      offset = 0;
+      began = login;
+    }
+    const { done, value } = await reader.read();
+    if (done) {
+      if (offset !== 1600000) throw Error("short asset");
+      if (began && rounds > began) crosses++;
+      completed++;
+      reader = null;
+      return;
+    }
+    for (const byte of value) if (byte !== offset++ % 251) throw Error("corrupt asset at " + offset);
+  };
   await rpc(term, "session.hello");
   const voice = link.voiceChannel();
   if (voice.readyState !== "open") await new Promise((resolve) => voice.addEventListener("open", resolve, { once: true }));
@@ -187,18 +212,25 @@ async function soak({ bootstrap, logins, duration, accelerate, legacy }) {
     if (failed) throw failed;
     const at = performance.now();
     const size = calls % 4 === 0 ? 24 * 1024 : 256;
-    await Promise.all([rpc(app, "soak.echo", { data: calls + "x".repeat(size) }), rpc(term, "soak.echo", { data: calls + "y".repeat(1024) })]);
+    await Promise.all([piece(), rpc(app, "soak.echo", { data: calls + "x".repeat(size) }), rpc(term, "soak.echo", { data: calls + "y".repeat(1024) })]);
     worst = Math.max(worst, Math.round(performance.now() - at));
     sent += size;
     calls++;
     await stats();
     if (rounds !== login && performance.now() - requestedAt > 15000) throw Error("missing fresh relay pair");
     if (elapsed() >= report) {
-      console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), legacy, login, rounds, blocks, written, calls, sent, worst }));
+      console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), legacy, login, rounds, blocks, written, completed, crosses, calls, sent, worst }));
       report = elapsed() + 60;
     }
     await sleep(100);
   } while (elapsed() < duration || rounds !== login);
+  while (reader) await piece();
+  if (login > 1 && !crosses) throw Error("no file crossed a renewal");
+  if (!legacy) {
+    // Keep this reader alive without granting further credit. Rust will
+    // refuse the sign-in and check that the bridge returns its reader slot.
+    await piece();
+  }
   clearInterval(timer);
   clearInterval(heartbeat);
   await lastWrite;
@@ -206,6 +238,6 @@ async function soak({ bootstrap, logins, duration, accelerate, legacy }) {
   if (failed) throw failed;
   const minimum = legacy ? 1 : 1 + Math.floor(duration / 460);
   if (rounds < minimum || rounds !== login) throw Error("missing relay pair");
-  console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), legacy, login, rounds, blocks, written, calls, sent, worst }));
+  console.log("metrics " + JSON.stringify({ seconds: Math.round(elapsed()), legacy, login, rounds, blocks, written, completed, crosses, calls, sent, worst }));
   return blocks;
 }

@@ -11,7 +11,15 @@ use tokio::process::Command;
 #[ignore = "requires Chromium, web dependencies and a local coturn"]
 async fn chromium_turn_renewal_soak() {
     let trace = crate::voice::soak_trace::Trace::start();
-    let mut bridge = echo_bridge().await;
+    let revoke = Arc::new(Revoke::default());
+    let (mut bridge, project) = echo_bridge(revoke.clone()).await;
+    let available = || {
+        let service = bridge.intake.execution();
+        std::iter::from_fn(|| service.try_asset_read())
+            .collect::<Vec<_>>()
+            .len()
+    };
+    let slots = available();
     let app = bridge.session("soak-app").await;
     let term = bridge.session("soak-term").await;
     let mut child = Command::new("node")
@@ -23,7 +31,8 @@ async fn chromium_turn_renewal_soak() {
         .unwrap();
     let mut output = child.stdin.take().unwrap();
     let mut input = BufReader::new(child.stdout.take().unwrap()).lines();
-    let start = json!({"app": app.key, "term": term.key, "attempt": fresh_token()});
+    let start =
+        json!({"project": project, "app": app.key, "term": term.key, "attempt": fresh_token()});
     output
         .write_all(format!("{start}\n").as_bytes())
         .await
@@ -67,6 +76,20 @@ async fn chromium_turn_renewal_soak() {
     })
     .await
     .unwrap();
+    if std::env::var("TURN_SOAK_LEGACY").as_deref() != Ok("1") {
+        // Chromium left one stream stalled after its first chunk, with
+        // credits exhausted. Refuse the live sign-in without client help.
+        assert_eq!(available(), slots - 1, "expected an active asset reader");
+        revoke.0.notify_one();
+        timeout(Duration::from_secs(4), async {
+            while available() != slots {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("refused peer retained its download");
+        eprintln!("refusal released the active asset reader");
+    }
     output.write_all(b"{\"done\":true}\n").await.unwrap();
     assert!(child.wait().await.unwrap().success());
     trace.verify(expected);
@@ -97,9 +120,20 @@ async fn verify_audio(providers: &mut mpsc::Receiver<Provider>, seen: &AtomicU64
     }
 }
 
-// A byte-for-byte echo in place of file, terminal and chat handlers. All
+#[derive(Default)]
+struct Revoke(Notify);
+
+#[async_trait::async_trait]
+impl crate::device_authority::SessionCheck for Revoke {
+    async fn refused(&self, _: uuid::Uuid) -> bool {
+        self.0.notified().await;
+        true
+    }
+}
+
+// A byte-for-byte echo in place of terminal and chat handlers. All
 // framing, chunking, channel queues and voice admission use production code.
-async fn echo_bridge() -> Bridge {
+async fn echo_bridge(revoke: Arc<Revoke>) -> (Bridge, String) {
     let state = tempfile::tempdir().unwrap();
     let (port, providers) =
         synthetic_provider_sequence(serde_json::from_value(json!([])).unwrap()).await;
@@ -110,8 +144,14 @@ async fn echo_bridge() -> Bridge {
     let app =
         AppState::new_unrooted_configured(state.path().join("worktrees"), "main", false, context)
             .shared();
+    let root = state.path().join("source");
+    std::fs::create_dir(&root).unwrap();
+    let file: Vec<_> = (0..1_600_000).map(|n| (n % 251) as u8).collect();
+    std::fs::write(root.join("transfer.bin"), file).unwrap();
+    let project = app.lock().unwrap().add_project(root, "main".into());
     let handler = AppState::handler(app.clone());
-    let handler =
+    let assets = handler.assets.clone();
+    let mut handler =
         FrameHandler::with_reply_work(handler.clock.clone(), move |sender, frame, timer, after| {
             if frame.payload["method"] == "soak.echo" {
                 return crate::api::reply(
@@ -121,18 +161,24 @@ async fn echo_bridge() -> Bridge {
             }
             handler.dispatch_with_reply_work(sender, frame, timer, after)
         });
+    handler.assets = assets;
     let intake = FrameIntake::new(handler, transport::generate_transport_keypair());
-    app.lock()
-        .unwrap()
-        .set_peer_factory(WebrtcPeerFactory::with_voice(
+    app.lock().unwrap().set_authorized_peer_factory(
+        WebrtcPeerFactory::with_voice(
             intake.clone(),
             IcePolicy::on_one_network(),
             Some(voice.clone()),
-        ));
-    Bridge {
-        intake,
-        voice,
-        providers,
-        state,
-    }
+        ),
+        tokio::runtime::Handle::current(),
+        crate::device_authority::DeviceAuthority::checking(revoke),
+    );
+    (
+        Bridge {
+            intake,
+            voice,
+            providers,
+            state,
+        },
+        project,
+    )
 }

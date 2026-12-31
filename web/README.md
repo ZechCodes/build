@@ -218,5 +218,9 @@ seconds. The acceleration is disabled for runs of two minutes or more. Every
 renewal uses a different login. The test requires new nominated relay ports
 at both ends, the original peer and channels, intact encrypted chat-sized
 and multi-chunk upload echoes, concurrent terminal traffic and ordered PCM
-blocks at a synthetic voice provider. It uses local signaling and fixed
+blocks at a synthetic voice provider. In parallel the production asset client
+downloads a 1.6 MB test file repeatedly. The test checks every byte and
+requires a download to span a renewal. The renewable run also leaves one
+download waiting for credit and checks that a sign-in refusal frees the
+bridge reader without help from the browser. It uses local signaling and fixed
 logins. Test provider expiry and revocation separately on dev.

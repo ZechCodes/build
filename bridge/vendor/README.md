@@ -759,7 +759,9 @@ bridge and every agent under it. `libgit2-sys-no-mmap.patch` makes two changes:
 
 Every read libgit2 makes goes through that one function, so this covers working
 files, packs, their indexes, `packed-refs`, the commit graph and loose objects.
-Pack indexes are now read whole when a repository first needs them.
+Pack indexes and the multi-pack index are now copied whole to the heap when a
+repository first needs them: opening the Build repository (5 MB of indexes)
+took 0.5 ms of CPU instead of 0.3, and one with a 61 MB index 68 ms and 59 MB.
 
 Not carried from the crate: `.cargo_vcs_info.json`, and under `libgit2/`
 the CMake build, CI, editor and packaging files, `src/cli`, and

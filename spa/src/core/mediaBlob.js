@@ -75,8 +75,10 @@ export async function mediaBodyBytes(body) {
   return new Uint8Array(await blobOf(body).arrayBuffer());
 }
 
+/** A streamed body (core/mediaStream.js) names its own URL and holds no bytes. */
 export function createMediaUrl(pagesOrBody, mime) {
   const body = Array.isArray(pagesOrBody) ? createMediaBody(pagesOrBody, mime) : pagesOrBody;
+  if (body.createUrl) return body.createUrl();
   const url = URL.createObjectURL(blobOf(body));
   return { url, revoke: () => URL.revokeObjectURL(url) };
 }

@@ -8,6 +8,12 @@ export { assetBytes } from "./assetRequests.js";
  *  an older bridge, the desktop app's native connection, or WebRTC. */
 export const assetStreams = (deviceId) => contextFor(deviceId)?.session?.assets ?? null;
 
+/** How to open the file `locator` names, or null without streams. */
+export function assetOpener(deviceId, locator) {
+  const assets = assetStreams(deviceId);
+  return assets && ((how) => assets.open(locator, how));
+}
+
 export const fileAsset = (scope, path) => ({ kind: "file", ...scope, path });
 
 export const taskAttachmentAsset = (taskId, path) => ({ kind: "task_attachment", task_id: taskId, path });

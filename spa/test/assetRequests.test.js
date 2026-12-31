@@ -138,9 +138,34 @@ describe("asset streams", () => {
 
   it("gives up after a few unreachable resumes", async () => {
     const down = () => { throw new TypeError("offline"); };
-    const { assets, fetchAsset } = harness({ cutAt: 300 }, down, down, down, down);
+    const { assets, fetchAsset } = harness({ cutAt: 300 }, ...Array(9).fill(down));
     await expect(settle(assets.open(locator).then(assetBytes))).rejects.toMatchObject({ code: "network" });
-    expect(fetchAsset).toHaveBeenCalledTimes(4);
+    expect(fetchAsset).toHaveBeenCalledTimes(6);
+  });
+
+  it("spends one resume budget over a stream that keeps being cut, then lets its slot go", async () => {
+    const { assets, fetchAsset } = harness({ cutAt: 300 }, {}, ...Array(9).fill({ cutAt: 300 }));
+    const cut = assets.open(locator).then(assetBytes);
+    cut.catch(() => {});
+    await assets.open(locator);
+    const third = assets.open(locator);
+    await vi.runAllTimersAsync();
+    await expect(cut).rejects.toMatchObject({ code: "network" });
+    // Two opens, five resumes, and the read that waited for the slot.
+    expect(fetchAsset).toHaveBeenCalledTimes(8);
+    await expect(third).resolves.toBeTruthy();
+  });
+
+  it("closes the answer of a resume whose file changed size", async () => {
+    const cancelled = vi.fn();
+    const larger = (headers) => {
+      const answer = serve(headers, { change: { "Content-Range": "bytes 300-999/2000" } });
+      vi.spyOn(answer.body, "cancel").mockImplementation(async () => cancelled());
+      return answer;
+    };
+    const { assets } = harness({ cutAt: 300 }, larger);
+    await expect(settle(assets.open(locator).then(assetBytes))).rejects.toMatchObject({ code: "asset_changed" });
+    expect(cancelled).toHaveBeenCalledOnce();
   });
 
   it("discards a body that ends short", async () => {

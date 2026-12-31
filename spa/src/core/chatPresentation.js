@@ -126,6 +126,9 @@ const setOnlyText = (element, label) => {
   if (element.textContent !== label) element.firstChild.nodeValue = label;
 };
 
+// Custom expirations can include seconds and fall in a repeated local hour.
+const SECRET_TIME = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long" });
+
 function secretClock(date, fixedStatus, now) {
   const current = new Date(now);
   const status = fixedStatus || (date <= current ? "Expired" : "Expires");
@@ -140,7 +143,7 @@ export function secretTimeHtml(value, fixedStatus = "", now = Date.now()) {
   const date = dateOf(typeof value === "number" ? value * 1000 : value);
   if (!date) return "";
   const { status, label } = secretClock(date, fixedStatus, now);
-  const full = FULL_TIME.format(date);
+  const full = SECRET_TIME.format(date);
   return `<time data-secret-clock="${esc(fixedStatus)}" datetime="${date.toISOString()}" title="${esc(full)}" aria-label="${esc(status + " " + full)}">${esc(label)}</time>`;
 }
 

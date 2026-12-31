@@ -95,7 +95,7 @@ describe("frozen timeline secret references", () => {
   afterEach(() => vi.useRealTimers());
 
   it.each([
-    [localDate(7), "Expires 1:11 PM"],
+    [new Date(2026, 5, 7, 13, 11, 45), "Expires 1:11 PM"],
     [localDate(8), "Expires Jun 8 at 1:11 PM"],
     [localDate(7, 13, 2027), "Expires Jun 7, 2027 at 1:11 PM"],
     [localDate(6), "Expired Jun 6 at 1:11 PM"],
@@ -105,7 +105,7 @@ describe("frozen timeline secret references", () => {
     const time = document.querySelector(".thread-secret-chip time");
     expect(time.dateTime).toBe(date.toISOString());
     expect(time.title).toContain(`Jun ${date.getDate()}, ${date.getFullYear()}`);
-    expect(time.title).toContain("1:11 PM");
+    expect(time.title).toBe(new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long" }).format(date));
     expect(time.getAttribute("aria-label")).toContain(time.title);
   });
 
@@ -114,10 +114,10 @@ describe("frozen timeline secret references", () => {
     labels(threadHtml({ items: [item] }));
     const chip = document.querySelector(".thread-secret-chip");
     refreshThreadTimes(document, localDate(7).getTime());
-    expect(chip.textContent).toBe("TOKEN · Environment · Expired 1:11 PM");
+    expect(chip.textContent.trim()).toBe("TOKEN · Environment · Expired 1:11 PM");
     expect(chip.querySelector("time").getAttribute("aria-label")).toMatch(/^Expired /);
     refreshThreadTimes(document, localDate(8, 0).getTime());
-    expect(chip.textContent).toBe("TOKEN · Environment · Expired Jun 7 at 1:11 PM");
+    expect(chip.textContent.trim()).toBe("TOKEN · Environment · Expired Jun 7 at 1:11 PM");
   });
 
   it("uses the current inventory deadline, server status and revoke time in seconds", () => {
@@ -128,11 +128,11 @@ describe("frozen timeline secret references", () => {
     expect(render({ status: "available" })).toEqual(["TOKEN · Agent · Expires 1:11 PM"]);
     refreshThreadTimes(document, localDate(7, 14).getTime());
     // The inventory ages against its own server time, even if this clock runs fast.
-    expect(document.querySelector(".thread-secret-chip").textContent).toBe("TOKEN · Agent · Expires 1:11 PM");
+    expect(document.querySelector(".thread-secret-chip").textContent.trim()).toBe("TOKEN · Agent · Expires 1:11 PM");
     expect(render({ status: "expired" })).toEqual(["TOKEN · Agent · Expired 1:11 PM"]);
     expect(render({ status: "revoked", revoked_at: localDate(7, 11).getTime() / 1000 }))
       .toEqual(["TOKEN · Agent · Revoked 11:11 AM"]);
-    expect(document.querySelector(".thread-secret-chip time").title).toContain("11:11 AM");
+    expect(document.querySelector(".thread-secret-chip time").title).toContain("11:11:00 AM");
     expect(render({ status: "available", expires_at: null, ttl_seconds: null })).toEqual(["TOKEN · Agent · No expiry"]);
   });
 

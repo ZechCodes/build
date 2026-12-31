@@ -445,7 +445,7 @@ export function wipeUiRecords() {
     scan.onsuccess = () => {
       const cursor = scan.result;
       if (!cursor) return;
-      const settings = retainedHttpSettings(cursor) || retainedHostedNotice(cursor) || retainedVoiceSettings(cursor);
+      const settings = retainedHttpSettings(cursor) || retainedConnectionChoices(cursor) || retainedHostedNotice(cursor) || retainedVoiceSettings(cursor);
       if (settings) cursor.update(settings);
       else cursor.delete();
       cursor.continue();
@@ -454,6 +454,12 @@ export function wipeUiRecords() {
   }).then((wrote) => {
     if (wrote) announce([]);
   });
+}
+
+function retainedConnectionChoices(cursor) {
+  const [device, account, kind, sub] = partsOfKey(cursor.key);
+  if (!device && account && kind === "ui-connection-choices" && sub === "account%3A") return cursor.value;
+  return null;
 }
 
 function retainedHostedNotice(cursor) {

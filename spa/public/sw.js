@@ -22,8 +22,9 @@
 // A push fires only for what adds to the unread counter (#191): an agent's
 // conversation (`agent`) or a watched task (`task`).
 //
-// The only fetch handler serves a single-use, local streamed download. All
-// application resources continue straight to the network.
+// The only fetch handler serves a single-use, local streamed download and the
+// videos the page plays from its bridge. All application resources continue
+// straight to the network, and nothing is cached.
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -416,6 +417,65 @@ function downloadResponse({ port, size, name }) {
     "Cross-Origin-Resource-Policy": "same-origin",
   } });
 }
+
+// A video the page plays from its bridge (src/core/mediaStream.js). The page
+// that asked reads the bytes with its own authority and answers over a port.
+// Nothing is kept here, so a restarted worker carries on where it was.
+const MEDIA_PREFIX = self.registration.scope + ".media/";
+// `bytes=-10` asks for the last ten: its start is counted back from the end.
+const MEDIA_RANGE = /^bytes=(-[1-9]\d*$|\d+(?=-))-?(\d*)$/;
+const MEDIA_MIME = /^(?:audio|video)\/[\w.+-]+$/;
+const PLAYER_DESTINATIONS = new Set(["", "audio", "video"]);
+
+self.addEventListener("message", ({ data, ports }) => {
+  if (data?.type === "media") ports[0]?.postMessage("ready");
+});
+
+const mediaRefusal = (status, headers) => new Response(null, { status, headers });
+
+function askPage(client, wanted, signal) {
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    port1.onmessage = ({ data }) => resolve(data);
+    signal.addEventListener("abort", () => {
+      port1.postMessage("cancel");
+      resolve({ status: 410 });
+    });
+    client.postMessage({ type: "media", ...wanted }, [port2]);
+  }).finally(() => port1.close());
+}
+
+function partResponse({ mime, size, start, bytes }) {
+  if (!(bytes instanceof Uint8Array) || !bytes.length) return mediaRefusal(502);
+  return new Response(bytes, { status: 206, headers: {
+    "Content-Type": MEDIA_MIME.test(mime) ? mime : "application/octet-stream",
+    "Content-Length": String(bytes.length),
+    "Content-Range": `bytes ${start}-${start + bytes.length - 1}/${size}`,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cross-Origin-Resource-Policy": "same-origin",
+  } });
+}
+
+async function mediaResponse({ request, clientId }) {
+  const [, start, last] = MEDIA_RANGE.exec(request.headers.get("Range") || "") || [];
+  const client = clientId && await self.clients.get(clientId);
+  if (!client || start === undefined) return mediaRefusal(410);
+  const answer = await askPage(client, {
+    id: request.url.slice(MEDIA_PREFIX.length), start: Number(start), end: last ? Number(last) + 1 : undefined,
+  }, request.signal);
+  if (answer.status === 416) return mediaRefusal(416, { "Content-Range": `bytes */${answer.size}` });
+  return answer.status === 206 ? partResponse(answer) : mediaRefusal(answer.status);
+}
+
+const isPlayer = ({ method, mode, destination }) => method === "GET" && mode !== "navigate" && PLAYER_DESTINATIONS.has(destination);
+
+self.addEventListener("fetch", (event) => {
+  if (!event.request.url.startsWith(MEDIA_PREFIX)) return;
+  event.respondWith(isPlayer(event.request) ? mediaResponse(event) : mediaRefusal(event.request.mode === "navigate" ? 204 : 410));
+});
 
 self.addEventListener("fetch", (event) => {
   const prefix = self.registration.scope + ".download/";

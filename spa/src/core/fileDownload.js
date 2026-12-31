@@ -1,5 +1,8 @@
 import { bridgeCapabilities } from "./changeEvents.js";
+import { contextFor } from "./deviceContexts.js";
 import { ATTACHMENT_BODY_MAX_BYTES } from "./cacheThresholds.js";
+import { saveAsset } from "./assetSave.js";
+import { assetStreams, fileAsset } from "./assetStream.js";
 import { streamDownload } from "./streamDownload.js";
 import { safeDownloadName, saveMediaBody } from "./attachmentDownload.js";
 import { bytesOfBase64 } from "./bodyPages.js";
@@ -49,11 +52,18 @@ async function smallFile(size, read, mime) {
   return new Blob(pieces, { type: mime });
 }
 
+/** Save a file from one GET where the connection streams files, and in pages
+ *  where it does not. A refused stream is not asked for again. */
+export async function downloadFile({ callRpc, scope = {}, path, deviceId }) {
+  const name = safeDownloadName(path);
+  const assets = assetStreams(deviceId);
+  if (!assets) return downloadPages({ callRpc, params: { ...scope, path }, name, deviceId });
+  return saveAsset({ open: (how) => assets.open(fileAsset(scope, path), how), name });
+}
+
 /** A paged download must start with a range. An unranged fs.read can
  * return a legacy 32 MiB media preview even for a much larger video. */
-export async function downloadFile({ callRpc, scope = {}, path, deviceId }) {
-  const params = { ...scope, path };
-  const name = safeDownloadName(path);
+async function downloadPages({ callRpc, params, name, deviceId }) {
   if (!bridgeCapabilities(deviceId)?.bodies?.pages) {
     const file = await callRpc("fs.read", params);
     if (file.truncated || file.size > ATTACHMENT_BODY_MAX_BYTES) {
@@ -62,9 +72,12 @@ export async function downloadFile({ callRpc, scope = {}, path, deviceId }) {
     const blob = new Blob([bytesOfBase64(file.content_b64)], { type: file.mime });
     return saveMediaBody(mediaBodyOfBlob(blob), name);
   }
+  const context = contextFor(deviceId);
   const first = await readPage(callRpc, params, 0);
   const size = first.span.total;
   const read = pageReader(callRpc, params, first);
-  if (size > ATTACHMENT_BODY_MAX_BYTES) return streamDownload(name, size, read);
+  // A reconnect keeps the device's context. A sign-out drops it.
+  const current = () => contextFor(deviceId) === context;
+  if (size > ATTACHMENT_BODY_MAX_BYTES) return streamDownload(name, size, read, { current });
   saveMediaBody(mediaBodyOfBlob(await smallFile(size, read, first.mime)), name);
 }

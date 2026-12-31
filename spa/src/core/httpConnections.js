@@ -11,7 +11,9 @@ import { openSavedBrowserGrant } from "./httpBrowserRecovery.js";
 import { createDesktopHttpEndpoint, desktopHttpValue } from "./httpDesktopEndpoint.js";
 import { createHttpRoutes } from "./httpRoutes.js";
 import { canonicalBridgeOrigin, httpFailure } from "./httpEndpoint.js";
-import { selectDeviceTransport } from "./deviceTransportSelection.js";
+import { choiceForOption, connectionOptions } from "./deviceTransportSelection.js";
+import { automatic, createConnectionChoices, pairingOf } from "./connectionChoices.js";
+export { onConnectionChoicesChanged } from "./connectionChoices.js";
 
 let runtime = null;
 let routes = null;
@@ -91,19 +93,36 @@ export const onHttpPreferencesChanged = (listener) => { listeners.add(listener);
 export const httpPreferenceFor = (deviceId) =>
   runtime?.current() ? runtime.preferences.forDevice(deviceId) : null;
 
-export function deviceTransportFor(deviceId) {
+function listedDevice(deviceId) {
   const policy = App.deviceTransportPolicy;
-  if (policy && policy.accountId !== writeAccountId()) return selectDeviceTransport(null, null, true);
-  const device = App.devices.find((row) => row.id === deviceId);
-  const policyAware = policy?.policyAware ?? App.devices.some((row) => Object.hasOwn(row, "transport"));
-  return selectDeviceTransport(device, httpPreferenceFor(deviceId), policyAware);
+  if (policy && policy.accountId !== writeAccountId()) return null;
+  return App.devices.find((row) => row.id === deviceId && row.approved !== false);
 }
+
+function optionsFor(device, preference) {
+  if (!device) return connectionOptions(null, null, true, automatic);
+  const policyAware = App.deviceTransportPolicy?.policyAware ?? App.devices.some((row) => Object.hasOwn(row, "transport"));
+  const choice = runtime?.current() ? runtime.choices.forDevice(device) : automatic;
+  return connectionOptions(device, preference, policyAware, choice);
+}
+
+const choiceScope = (device) => JSON.stringify([writeAccountId(), App.accountEpoch, pairingOf(device)]);
+
+export function connectionOptionsFor(deviceId) {
+  const device = listedDevice(deviceId);
+  const model = optionsFor(device, httpPreferenceFor(deviceId));
+  if (!device) return model;
+  const pairing = choiceScope(device);
+  return { ...model, options: model.options.map((option) => ({ ...option, pairing })) };
+}
+
+export const deviceTransportFor = (deviceId) =>
+  optionsFor(listedDevice(deviceId), httpPreferenceFor(deviceId)).selection;
 
 export function cachedTerminalTransport(deviceId, activeKey) {
   const selection = deviceTransportFor(deviceId);
   if (activeKey !== undefined && activeKey !== selection.key) return undefined;
   if (selection.kind !== "http") return undefined;
-  if (!selection.wssOnly) return runtime?.preferences.terminalModeFor(deviceId);
   const cached = runtime?.current() && runtime.terminalModes.get(deviceId);
   return cached?.key === selection.key ? cached.mode : "unknown";
 }
@@ -128,11 +147,12 @@ export async function restoreHttpConnections() {
   const terminalAddress = uiAddress({ entityId: accountId, view: "account", kind: "projected-http-terminal" });
   held = { accountId, epoch, current, preferences, discovery, terminalAddress,
     projected: new Map(), reverify: new WeakSet(), terminalModes: new Map() };
+  held.choices = createConnectionChoices({ accountId, current, preferences, announce });
   runtime = held;
   held.stopTerminalWatch = subscribeUiRecords(terminalAddress, () => {
     void readTerminalModes(held).then(() => { if (current()) announce(); });
   });
-  held.ready = Promise.all([preferences.restore(), readTerminalModes(held)]);
+  held.ready = Promise.all([preferences.restore().then(held.choices.restore), readTerminalModes(held)]);
   await held.ready;
   if (current()) announce();
 }
@@ -188,24 +208,99 @@ export async function rememberHttpTerminalMode(deviceId, mode, current, selectio
   const held = runtime;
   if (!held?.current()) return;
   const active = () => held.current() && current() && deviceTransportFor(deviceId).key === selection.key;
-  if (selection.wssOnly) {
-    if (await rememberProjectedTerminalMode(held, deviceId, selection, mode, active) && active()) announce();
-    return;
-  }
+  if (await rememberProjectedTerminalMode(held, deviceId, selection, mode, active) && active()) announce();
+}
+
+function checkedChoice(device, option, preference) {
+  if (!option) throw httpFailure("binding_mismatch");
+  if (option.id === "automatic") return automatic;
+  const offered = optionsFor(device, preference).options.find((row) => row.id === option.id);
+  if (offered?.state !== "ready" || option.pairing !== choiceScope(device)) throw httpFailure("binding_mismatch");
+  const choice = choiceForOption(offered);
+  if (!choice || JSON.stringify(choice) !== JSON.stringify(choiceForOption(option))) throw httpFailure("binding_mismatch");
+  return choice;
+}
+
+async function saveChoice(held, device, choice) {
+  const active = () => held.current() && listedDevice(device.id) === device;
+  await held.choices.save(device, choice, active);
+}
+
+// Keep is a disclosure acknowledgement for the already selected route.
+// Leave its live session, prepared grant and retry schedule alone.
+export async function keepConnection(deviceId, option) {
+  const held = accountRuntime();
+  const device = listedDevice(deviceId);
   const preference = held.preferences.forDevice(deviceId);
-  if (preference && await held.preferences.rememberTerminalMode(preference, mode, active) && active()) announce();
+  const model = optionsFor(device, preference);
+  if (!model.needsConsent || model.selection.kind !== "http" || model.selectedId !== option.id) {
+    throw httpFailure("binding_mismatch");
+  }
+  checkedChoice(device, option, preference);
+  await held.choices.acknowledge(deviceId, () => held.current() && listedDevice(deviceId) === device);
 }
 
-export async function selectHttpConnection(identity) {
-  if (!await accountRuntime().preferences.selectHttp(identity)) throw httpFailure("busy");
-  announce();
-}
-
-export async function selectWebRtcConnection(deviceId) {
-  if (!await accountRuntime().preferences.selectWebRtc(deviceId)) throw httpFailure("busy");
+export async function selectConnectionOption(deviceId, option, { removeAddress = false } = {}) {
+  const held = accountRuntime();
+  const device = listedDevice(deviceId);
+  if (!device) throw httpFailure("authentication");
+  const previous = held.preferences.forDevice(deviceId);
+  const replace = !removeAddress || connectionOptionsFor(deviceId).selectedId === "manual";
+  const choice = replace && checkedChoice(device, option, previous);
+  // Other windows react to the choice immediately. Finish the address
+  // write first so they read the matching setting, even on desktop.
+  if (removeAddress) await held.preferences.forget(deviceId);
+  else if (previous) await syncLegacyPreference(held.preferences, previous, option);
+  if (choice) await saveChoice(held, device, choice);
   discard(prepared.get(deviceId));
   prepared.delete(deviceId);
   announce();
+}
+
+// Preserve the old desktop and browser setting for Add by URL, including
+// its renewal hint. Current clients always resolve the scoped choice first.
+async function syncLegacyPreference(preferences, previous, option) {
+  if (option.origin === previous.origin && previous.selected !== "http" && !await preferences.selectHttp(previous)) throw httpFailure("busy");
+  if (!option.origin && previous.selected === "http" && !await preferences.selectWebRtc(previous.deviceId)) throw httpFailure("busy");
+}
+
+const disclosures = new WeakMap();
+
+function optionForIdentity(identity) {
+  const device = listedDevice(identity.deviceId);
+  if (!device) throw httpFailure("authentication");
+  if (device.fingerprint && device.fingerprint !== identity.fingerprint) throw httpFailure("wrong_bridge");
+  const preference = { ...identity, selected: "http" };
+  const offered = optionsFor(device, preference).options.find((row) => row.origin === identity.origin && row.state === "ready");
+  if (!offered) throw httpFailure("binding_mismatch");
+  return { ...offered, pairing: choiceScope(device) };
+}
+
+// The verified identity object belongs to one discovery. A fresh listing
+// after confirmation must still match exactly what this sheet disclosed.
+export function captureHttpDisclosure(identity) {
+  const offered = optionForIdentity(identity);
+  disclosures.set(identity, offered);
+  return offered.reader;
+}
+
+export async function selectHttpConnection(identity) {
+  const held = accountRuntime();
+  const offered = disclosures.get(identity) ?? optionForIdentity(identity);
+  const device = listedDevice(identity.deviceId);
+  if (!device) throw httpFailure("authentication");
+  const choice = checkedChoice(device, offered, { ...identity, selected: "http" });
+  if (!await held.preferences.selectHttp(identity)) throw httpFailure("busy");
+  await saveChoice(held, device, choice);
+  const selection = deviceTransportFor(device.id);
+  if (selection.source === offered.id && selection.source !== "manual" && selection.origin === identity.origin) {
+    rememberProjectedGrant(held, selection, identity);
+  }
+}
+
+// Called only for an authenticated complete list, never for cache eviction.
+export async function forgetRetiredChoices(devices, current) {
+  if (runtime?.current()) await runtime.choices.prune(devices, current);
 }
 
 export function retireHttpSelection(deviceId) {
@@ -219,7 +314,8 @@ export function retireHttpSelection(deviceId) {
 
 export async function forgetHttpConnection(deviceId) {
   retireHttpSelection(deviceId);
-  if (runtime?.current()) await runtime.preferences.forget(deviceId);
+  const held = runtime;
+  if (held?.current()) await Promise.all([held.preferences.forget(deviceId), held.choices.forget(deviceId)]);
   announce();
 }
 
@@ -238,10 +334,13 @@ function projectedPreference(held, deviceId, selection) {
 
 export async function httpEndpointFor(deviceId, isCurrent, selection = deviceTransportFor(deviceId)) {
   const held = accountRuntime();
-  if (selection.kind !== "http") throw httpFailure("scope_ended");
-  let preference = selection.wssOnly
+  if (selection.kind !== "http" || !isCurrent() || deviceTransportFor(deviceId).key !== selection.key) {
+    throw httpFailure("scope_ended");
+  }
+  const projected = selection.source !== "manual";
+  let preference = projected
     ? projectedPreference(held, deviceId, selection) : held.preferences.forDevice(deviceId);
-  const activePreference = () => selection.wssOnly
+  const activePreference = () => projected
     ? held.projected.get(deviceId)?.preference : held.preferences.forDevice(deviceId);
   const current = () => held.current() && isCurrent() && deviceTransportFor(deviceId).key === selection.key
     && activePreference() === preference;
@@ -249,7 +348,7 @@ export async function httpEndpointFor(deviceId, isCurrent, selection = deviceTra
     if (!current()) throw httpFailure("scope_ended");
     if (!sameHttpDevice(preference, identity)) throw httpFailure("wrong_bridge");
     if (matchesPreference(identity, preference) && !(identity.fingerprint && !preference.fingerprint)) return;
-    const next = selection.wssOnly ? rememberProjectedGrant(held, selection, identity)
+    const next = projected ? rememberProjectedGrant(held, selection, identity)
       : await held.preferences.rememberAuthority(preference, identity, current);
     if (!next) throw httpFailure("scope_ended");
     preference = next;
@@ -326,6 +425,7 @@ async function browserEndpoint(held, ready, preference, current, remember) {
 
 export function resetHttpConnections() {
   runtime?.stopTerminalWatch();
+  runtime?.choices.close();
   for (const endpoint of [...endpoints]) endpoint.close();
   for (const item of prepared.values()) discard(item);
   prepared.clear();

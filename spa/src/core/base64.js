@@ -15,6 +15,14 @@ export function bytesOfBase64(value) {
   return bytes;
 }
 
+/** Encode bytes, in turns that fit an argument list where there is no native call. */
+export function base64OfBytes(bytes) {
+  if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+  let binary = "";
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
 /** Count valid base64 bytes without allocating the decoded string or array. */
 export function base64ByteLength(value) {
   const text = `${value}`;

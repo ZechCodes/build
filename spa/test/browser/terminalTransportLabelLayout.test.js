@@ -38,12 +38,13 @@ async function mountPane(page, basePath, { width, theme, keys, status }) {
   });
   await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
   await loadBrowserModules(page, {
-    tabs: "src/core/surfaceTabs.js", pane: "src/terminal/pane.js", http: "src/core/httpConnections.js",
+    app: "src/appState.js", tabs: "src/core/surfaceTabs.js", pane: "src/terminal/pane.js", http: "src/core/httpConnections.js",
   }, basePath);
   return page.evaluate(async ({ keys, status }) => {
     const { tabs, pane: terminalPane, http } = window.__layoutModules;
     const pane = document.getElementById("pane");
     document.head.insertAdjacentHTML("beforeend", '<meta name="build-account-id" content="10000000-0000-4000-8000-000000000060">');
+    window.__layoutModules.app.App.devices = [{ id: "dev-http" }];
     await http.restoreHttpConnections();
     await http.selectHttpConnection({ deviceId: "dev-http", origin: "https://127.0.0.1:8443" });
     await http.rememberHttpTerminalMode("dev-http", "webrtc", () => true);

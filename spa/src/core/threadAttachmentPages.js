@@ -1,6 +1,9 @@
 import { attachmentRange } from "./attachmentRange.js";
 import { base64ByteLength } from "./base64.js";
 import { ATTACHMENT_PAGED_MAX_BYTES } from "./cacheThresholds.js";
+import { threadAttachmentAsset } from "./assetStream.js";
+import { mediaBodyOfBlob } from "./mediaBlob.js";
+import { readPreviewAsset } from "./previewAsset.js";
 import { threadGenerationParam } from "./threadSync.js";
 import { requestPriorityFields } from "./readRequests.js";
 
@@ -57,17 +60,28 @@ export async function readThreadAttachment(load, path, canPage, { firstPart = fa
   }
 }
 
-export function fetchThreadAttachment(call, entityId, path, canPage, identity = {}, how = {}) {
+async function streamedAttachment(entityId, path, identity, signal) {
+  const asset = await readPreviewAsset(identity.deviceId, threadAttachmentAsset({ ...identity, entityId }, path), { signal });
+  if (!asset?.bytes) return asset;
+  const { mime, size, bytes } = asset;
+  return { mime, size, body: mediaBodyOfBlob(new Blob([bytes], { type: mime })) };
+}
+
+export async function fetchThreadAttachment(call, entityId, path, canPage, identity = {}, how = {}) {
   const request = (name, offset, length, fields) => call("thread.attachment", {
     ...fields,
     entity_id: entityId, path: name, ...threadGenerationParam(identity.threadId),
     ...(identity.agentId ? { agent_id: identity.agentId, conversation_id: identity.conversationId } : {}),
     ...(offset === undefined ? {} : { offset, length }),
   }, requestPriorityFields("background"));
-  const load = (name, offset, length) => how.downloadOffset !== undefined || how.firstPart
-    ? attachmentRange(identity.deviceId, fields => request(name, offset, length, fields))
-    : request(name, offset, length);
+  const load = (name, offset, length) => {
+    how.signal?.throwIfAborted();
+    return how.downloadOffset !== undefined || how.firstPart
+      ? attachmentRange(identity.deviceId, fields => request(name, offset, length, fields))
+      : request(name, offset, length);
+  };
   if (how.downloadOffset === 0 && !canPage) return load(path);
   if (how.downloadOffset !== undefined) return load(path, how.downloadOffset, THREAD_ATTACHMENT_PAGE_BYTES);
-  return readThreadAttachment(load, path, canPage, how);
+  const streamed = how.firstPart ? null : await streamedAttachment(entityId, path, identity, how.signal);
+  return streamed ?? readThreadAttachment(load, path, canPage, how);
 }

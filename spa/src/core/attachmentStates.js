@@ -36,6 +36,46 @@ export function createAttachmentStates() {
   /// or a remount gives it its place before it is decoded again.
   const shown = new Map();
   let live = true;
+  const owner = new AbortController();
+
+  /// A video played from the bridge is only as good as the connection. One that
+  /// cannot stream asks for the file its own way (#2172).
+  const heldBody = (path) => {
+    const held = bodies.get(path);
+    if (held?.body?.playable?.() === false) bodies.delete(path);
+    return bodies.get(path);
+  };
+
+  const forgetRead = (path, read) => {
+    if (pending.get(path) === read) pending.delete(path);
+  };
+  const beginRead = (path, load) => {
+    const abandoned = new AbortController();
+    const signal = AbortSignal.any([owner.signal, abandoned.signal]);
+    const read = { abandoned, waiting: 0, answer: new Promise((resolve) => { resolve(load(signal)); }) };
+    pending.set(path, read);
+    const done = () => forgetRead(path, read);
+    read.answer.then(done, done);
+    return read;
+  };
+  /// One caller's share of a read. The last one to leave ends it.
+  const waitFor = (path, read, signal) => {
+    read.waiting += 1;
+    if (!signal) return read.answer;
+    return new Promise((resolve, reject) => {
+      const leave = () => {
+        reject(signal.reason);
+        read.waiting -= 1;
+        if (read.waiting) return;
+        forgetRead(path, read);
+        read.abandoned.abort(signal.reason);
+      };
+      signal.addEventListener("abort", leave, { once: true });
+      const stay = () => signal.removeEventListener("abort", leave);
+      read.answer.then(stay, stay);
+      read.answer.then(resolve, reject);
+    });
+  };
 
   const release = (path) => {
     deferred.get(path)?.release();
@@ -50,7 +90,9 @@ export function createAttachmentStates() {
   const settled = (path) => failures.has(path) || deferred.has(path);
 
   return {
-    attachment: (path) => bodies.get(path),
+    /// Aborts once the surface is gone, for work that must not outlive it.
+    attachmentSignal: owner.signal,
+    attachment: heldBody,
     rememberAttachment(path, body) {
       if (!live) return;
       release(path);
@@ -102,22 +144,21 @@ export function createAttachmentStates() {
       return fetchedForItsTile(attachment) ? LOADING : { phase: "ready" };
     },
     /** Whether wiring this tile should fill it now. */
-    wantsBytes: (attachment) => bodies.has(attachment.path) || fetchedForItsTile(attachment),
+    wantsBytes: (attachment) => Boolean(heldBody(attachment.path)) || fetchedForItsTile(attachment),
 
-    loadAttachment(path, load) {
-      if (bodies.has(path)) return Promise.resolve(bodies.get(path));
-      const held = pending.get(path);
-      if (held) return held;
-      const asking = new Promise((resolve) => { resolve(load()); });
-      pending.set(path, asking);
-      const done = () => {
-        if (pending.get(path) === asking) pending.delete(path);
-      };
-      asking.then(done, done);
-      return asking;
+    /** The body of `path`: held, on its way already, or asked for with
+     *  `load(signal)`. A caller whose `signal` aborts stops waiting, and the
+     *  read ends when no caller is left. One with no signal, such as a save,
+     *  waits to the end. */
+    loadAttachment(path, load, signal) {
+      if (signal?.aborted) return Promise.reject(signal.reason);
+      const held = heldBody(path);
+      if (held) return Promise.resolve(held);
+      return waitFor(path, pending.get(path) ?? beginRead(path, load), signal);
     },
     disposeAttachments() {
       live = false;
+      owner.abort();
       [...deferred.keys()].forEach(release);
       [bodies, pending, failures, shown].forEach((held) => held.clear());
     },

@@ -61,7 +61,11 @@ import { mountFileTree } from "../core/fileTree.js";
 import { locateRooted, mountFileRoots, rootedKey } from "../core/fileRoots.js";
 import { mountFileTabs } from "../core/fileTabs.js";
 import { createMediaBody, releaseMediaSource } from "../core/mediaBlob.js";
+import { canStreamMedia } from "../core/mediaStream.js";
 import { LOADING, mediaFailure, WAITING } from "../core/mediaPlaceholder.js";
+import { cannotStream } from "../core/assetStream.js";
+import { readFileAsset, streamedFileBody } from "../core/previewAsset.js";
+import { readHeldFile, watchHeldFile } from "../core/streamedFiles.js";
 import { attachPreviewMedia, isPicturePath, showMediaCard } from "../core/previewMedia.js";
 import { requestPriorityFields } from "../core/readRequests.js";
 import { bridgeAdapter, bridgeCapabilities, onBridgeGreeted } from "../core/changeEvents.js";
@@ -72,6 +76,11 @@ import { trailingRead } from "../core/trailingRead.js";
 const FS_READ_MAX_BYTES = 1_048_576;
 const filesDeviceId = (cacheScope) => cacheScope?.deviceId;
 const fileFromRecord = (record) => record?.value?.stale ? undefined : record?.value?.file;
+const shownFrom = (record) => {
+  const file = fileFromRecord(record);
+  return file ? { file } : { lost: record };
+};
+const READ_NOT_KEPT = "it did not finish loading. Close it and open it again.";
 
 function bindPreviewMedia(host, body, preview) {
   const element = host.querySelector(".fmedia, .fimg");
@@ -337,6 +346,15 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
 
   let unwatchFile = null;
 
+  /** Start a new selection, and end what the one before it was reading. */
+  let selecting = new AbortController();
+  const beginRequest = () => {
+    selecting.abort();
+    selecting = new AbortController();
+    fileRequest += 1;
+    return fileRequest;
+  };
+
   const stillSelected = (request, path) =>
     !disposed && request === fileRequest && selectedPath === path;
 
@@ -382,9 +400,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   };
 
   const rereadSelectedFile = async (path, request) => {
-    const record = await heldRecord(fileAddress(path));
-    takeSelectedFile(path, request, fileFromRecord(record));
-    return record;
+    takeSelectedFile(path, request, fileFromRecord(await readHeldFile(fileAddress(path))));
   };
 
   const watchFile = (path, request) => {
@@ -392,7 +408,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     unwatchFile = null;
     const address = fileAddress(path);
     if (!address) return;
-    unwatchFile = subscribeCache(address, () => void rereadSelectedFile(path, request));
+    unwatchFile = watchHeldFile(address, () => void rereadSelectedFile(path, request));
   };
 
   /** The reader of one page of `path` by range (#95). It asks at each read
@@ -412,20 +428,22 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   /** Store one pulled body — whole, or as pages when it is too large for one
    *  record — and then read the stored record back: the view paints what the
    *  cache holds, never the answer. A mount handed no cache has nowhere to
-   *  store, so it shows the answer as it came. */
-  const storePulledFile = async (path, file, previousWrite, current) => {
+   *  store, so it shows the answer as it came. Where the cache holds no file
+   *  to show, answers what it does hold as `lost`. */
+  const storePulledFile = async (path, file, previousWrite, current, overtaken) => {
     const address = fileAddress(path);
     if (!address) return { file };
-    const before = await heldRecord(address);
+    const before = await readHeldFile(address);
     if (!current()) return {};
-    if (recordWriteOf(before) !== previousWrite) return { file: fileFromRecord(before) };
+    if (before.written !== previousWrite) return shownFrom(before);
+    if (overtaken()) return { lost: before };
     const sameWrite = recordStill(address, previousWrite);
     await cacheFileBody({
       deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file,
       readPage: storePageReader(path, file), still: async () => await sameWrite() && current(), written: previousWrite,
     });
-    const after = await heldRecord(address);
-    return current() ? { file: fileFromRecord(after) } : {};
+    const after = await readHeldFile(address);
+    return current() ? shownFrom(after) : {};
   };
 
   // A paged file is started over from its first page at most once off each
@@ -451,7 +469,18 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     if (stored) restartedTo = `${path}\n${(await heldRecord(address))?.value?.file?.of}`;
   };
 
-  const readFileAnswer = (path) => {
+  /** Media over the asset GET, which answers bytes for the cache and so
+   *  takes a file kept there. */
+  const readMediaAsset = async (path, signal) => {
+    const address = isMediaPath(pathOf(path)) ? fileAddress(path) : null;
+    if (!address) return null;
+    const held = fileFromRecord(await heldRecord(address));
+    return readFileAsset(address.deviceId, scopeOf(path), pathOf(path), { held, signal });
+  };
+
+  const readFileAnswer = async (path, signal) => {
+    const asset = await readMediaAsset(path, signal);
+    if (asset) return asset;
     const raw = bridgeCapabilities(cacheScope?.deviceId)?.bodies?.mediaRawPages === true && isMediaPath(pathOf(path));
     const params = {
       ...scopeOf(path), path: pathOf(path),
@@ -460,16 +489,44 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     return raw ? callRpc("fs.read", params, requestPriorityFields("background")) : callRpc("fs.read", params);
   };
 
-  const pullFile = async (path, request, previousWrite, active = () => true) => {
+  /** Whether a media file not held at `written` has been written since. Its
+   *  write may be evicted again before the read under way answers, and "not
+   *  held" would then look like nothing happened. */
+  const watchForWrite = (path, written) => {
+    const address = written === null && isMediaPath(pathOf(path)) ? fileAddress(path) : null;
+    let seen = false;
+    const stop = address ? subscribeCache(address, () => { seen = true; }) : () => {};
+    return { seen: () => seen, stop };
+  };
+
+  const readAndStore = async (path, request, previousWrite, active) => {
     const current = () => stillSelected(request, path) && active();
     if (!current()) return {};
+    const written = watchForWrite(path, previousWrite);
     try {
-      const file = await readFileAnswer(path);
+      const file = await readFileAnswer(path, selecting.signal);
       if (!current()) return {};
-      return await storePulledFile(path, file, previousWrite, current);
+      return await storePulledFile(path, file, previousWrite, current, written.seen);
     } catch (error) {
       return current() ? { error } : {};
+    } finally {
+      written.stop();
     }
+  };
+
+  /** Whether a file on screen went stale, which its own refresh reads. */
+  const refreshIsDue = (request, record) => Boolean(viewerState && record.value?.stale) && reloadRequest !== request;
+
+  /** Read `path` into the cache and answer the file to show. Where that leaves
+   *  none (its record went, or an overtaken answer was dropped) it is read
+   *  once more, from the record as it is by then, and after that it is an
+   *  error: only a read given up on, or left to a refresh, answers nothing. */
+  const pullFile = async (path, request, previousWrite, active = () => true) => {
+    const first = await readAndStore(path, request, previousWrite, active);
+    if (!first.lost) return first;
+    if (refreshIsDue(request, first.lost)) return {};
+    const second = await readAndStore(path, request, first.lost.written, active);
+    return second.lost ? { error: new Error(READ_NOT_KEPT) } : second;
   };
 
   const setText = (element, value) => {
@@ -529,17 +586,18 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   const showFileLoading = (path) =>
     isPicturePath(pathOf(path)) ? showPictureCard(path, LOADING) : showPlaceholder("loading");
 
-  const takeHeldFile = (path, request, address, record) => {
-    const held = record?.value?.file;
+  const takeHeldFile = (path, request, address, { value, written }) => {
+    const held = value?.file;
     if (!held) return false;
     takeSelectedFile(path, request, held);
-    if (record.value.stale || readsForItself(path)) return false;
+    // Nothing refreshes a streamed video's facts between openings.
+    if (value.stale || held.streamed || readsForItself(path)) return false;
     // Stored again only while the record is still the one shown: a push that
     // landed since the read is newer, and this copy must not write over it.
     if (address) {
       void cacheFileBody({
         deviceId: address.deviceId, entityId: address.entityId, path: address.sub, file: held,
-        still: recordStill(address, recordWriteOf(record)), written: recordWriteOf(record),
+        still: recordStill(address, written), written,
       });
     }
     return true;
@@ -547,23 +605,23 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
 
   const selectFile = async (path) => {
     if (disposed || path === selectedPath) return;
-    const request = ++fileRequest;
+    const request = beginRequest();
     // The tab names the file it is standing in, so the URL can say so too.
     beginFileSelection(path);
     watchFile(path, request);
     const address = fileAddress(path);
-    const record = await heldRecord(address);
+    const held = await readHeldFile(address);
     if (!stillSelected(request, path)) return;
-    if (!record?.value?.file) showFileLoading(path);
-    if (takeHeldFile(path, request, address, record)) return;
-    const result = await pullFile(path, request, recordWriteOf(record));
+    if (!held.value?.file) showFileLoading(path);
+    if (takeHeldFile(path, request, address, held)) return;
+    const result = await pullFile(path, request, held.written);
     showFileResult(path, request, result);
   };
 
   /** A directory moved to a different cache namespace. Keep its loaded viewer
    * and pull afresh: the destination's held body may belong to another root. */
   const rebindSelectedFile = async (path) => {
-    const request = ++fileRequest;
+    const request = beginRequest();
     watchFile(path, request);
     const record = await heldRecord(fileAddress(path));
     if (!stillSelected(request, path)) return;
@@ -595,9 +653,9 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     refreshJobs.delete(path);
     const current = () => active() && refreshSession() === session;
     if (!stillSelected(request, path) || !current()) return;
-    const record = await heldRecord(fileAddress(path));
-    if (onlyStale && !record?.value?.stale) return;
-    const result = await pullFile(path, request, recordWriteOf(record), current);
+    const held = await readHeldFile(fileAddress(path));
+    if (onlyStale && !held.value?.stale) return;
+    const result = await pullFile(path, request, held.written, current);
     if (current()) showFileResult(path, request, result);
   }, { generationOf: refreshSession });
 
@@ -685,7 +743,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     const expectedState = viewerState;
     if (!await discardShownEdits()) return;
     if (!editorIsCurrent(path, expectedState)) return;
-    const request = ++fileRequest;
+    const request = beginRequest();
     // A newer cache result can fulfill a confirmed reload even if its own
     // RPC is overtaken by a file hint. New typing cancels that discard intent.
     reloadRequest = request;
@@ -800,12 +858,35 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     });
   };
 
+  /** Leave a preview its record can no longer show, for what `next` puts there. */
+  const leavePreview = (path, state, next) => {
+    if (!editorIsCurrent(path, state)) return;
+    viewerState = null;
+    next();
+  };
+
+  /** A video kept as its facts alone plays from the bridge, and is read again
+   *  where the connection or the browser cannot play it from there. */
+  const paintStreamedFile = async (host, path, file) => {
+    const state = viewerState;
+    const readAgain = () => leavePreview(path, state, () => void retryPicture(path));
+    const cannotPlay = () => cannotStream(cacheScope.deviceId);
+    host.innerHTML = mediaPreviewHtml("video");
+    if (cannotPlay() || !(await canStreamMedia())) return readAgain();
+    if (!host.isConnected || !editorIsCurrent(path, state)) return;
+    bindPreviewMedia(host, streamedFileBody(cacheScope.deviceId, scopeOf(path), { ...file, path: pathOf(path) }), {
+      ...mediaPreview(path, file),
+      onLost: (error) => (cannotPlay() ? readAgain() : leavePreview(path, state, () => showReadFailure(path, error, "cannot read"))),
+    });
+  };
+
   const paintReadingMode = (path, snapshot) => {
     const host = previewEl.querySelector(".file-reading-layer");
     const file = previewFile(snapshot);
     const mode = previewModeFor(file.mime, file.truncated);
     sourceOverride = snapshot.mode === "source";
     stopPagedView();
+    if (file.streamed) return void paintStreamedFile(host, path, file);
     if (file.paged) return paintPagedFile(host, path, file);
     const dotenv = shouldMaskDotenv(pathOf(path), mode, sourceOverride)
       ? renderDotenvSourceHtml(snapshot.value)
@@ -887,7 +968,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
    *  from before the switch, or while it was away, is warned of again. */
   const resumeDraft = (path, state) => {
     drafts.delete(path);
-    const request = ++fileRequest;
+    const request = beginRequest();
     beginFileSelection(path);
     viewerState = state;
     paintViewer(path);
@@ -896,7 +977,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   };
 
   const showNothing = () => {
-    fileRequest += 1;
+    beginRequest();
     stopPagedView();
     unwatchFile?.();
     unwatchFile = null;
@@ -1004,7 +1085,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     refreshReadOnly: () => uploadView.refreshReadOnly(),
     dispose() {
       disposed = true;
-      fileRequest += 1;
+      beginRequest();
       uploadView.dispose();
       tree.dispose();
       unregisterSyncFile();
@@ -1039,7 +1120,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
       scope = nextScope;
       tree.relist();
       if (selectedPath) {
-        const request = ++fileRequest;
+        const request = beginRequest();
         watchFile(selectedPath, request);
         void rereadSelectedFile(selectedPath, request);
       }

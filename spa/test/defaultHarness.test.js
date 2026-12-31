@@ -329,8 +329,8 @@ describe("the device's settings page", () => {
     const at = (word) => headings.findIndex((heading) => heading.includes(word));
     expect(at("Device label")).toBe(0);
     expect(at("Projects folder")).toBe(1);
-    expect(at("Connection transport")).toBe(2);
-    expect(at("Agent modes")).toBe(at("Connection transport") + 1);
+    expect(at("Connection options")).toBe(2);
+    expect(at("Agent modes")).toBe(at("Connection options") + 1);
     expect(at("Fallback agent")).toBe(at("Agent modes") + 1);
     // The project agent is this machine's too, and it is the fallback's
     // neighbour: both say what an agent nobody configured starts on.

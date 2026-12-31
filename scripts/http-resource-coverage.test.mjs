@@ -463,7 +463,7 @@ const stagedConsumerExclusions = {};
 // project.ensure_conversation and agent.list by their mapped literal names.
 // The Inbox, settings and project page still delegate creation to the wizard.
 const sourceFingerprintParts = {
-  "core/streamDownload.js": ["8b436549", "caefcf0f", "585b5c72", "9664e982", "5e3dc8b0", "f00e0463", "9cadc339", "8b68c80d"],
+  "core/streamDownload.js": ["8107fd08", "69fc73a8", "f6c80403", "9ff59502", "ab67161f", "66e7ca9b", "5886bc3d", "1371af81"],
   "core/fileTransfer.js": ["514ffb00", "b280a7f2", "e6edd866", "a9ad8ba6", "77f4b6ec", "bd997661", "dbf4fb1a", "cf52edbf"],
   "core/attachmentUpload.js": ["281209ff", "14515201", "6cfc80f4", "d6531d6e", "8f3a0f8b", "fc0c625c", "d9a6ca0f", "7c2891c4"],
   // #2060: opt in on models.list and map it to the same bodyless HTTP resource.
@@ -662,7 +662,7 @@ const sourceFingerprintParts = {
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
-  "core/fileDownload.js": ["e713e938", "a5c157a3", "50eac5d5", "50af5595", "ff4cb756", "259e68e9", "9120daaa", "a4f63d98"],
+  "core/fileDownload.js": ["7f76a44f", "cd3f5fa5", "48a60f85", "1d48f48b", "ef11f9a2", "242dc473", "6933b838", "4f9066d4"],
   // #860 routes panel drops into the existing scoped upload queue. Folder
   // creation still calls NEW_ENTRIES[kind].method using the same root scope.
   "core/filesUploadActions.js": ["e4e6d539", "55603a72", "83a9482b", "ee5dd2e9", "f5892820", "7732cb28", "e016ae63", "57e2f0c4"],

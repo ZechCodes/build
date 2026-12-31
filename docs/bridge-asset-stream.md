@@ -107,3 +107,24 @@ buffers and Application SSE. The HTTPS listener enforces the existing
 stalled-write timeout and checks the exact request authority through
 socket flush. Closing the body releases the stream slot once outstanding
 file work and socket output have settled.
+
+## Desktop app
+
+The desktop app uses this endpoint through its trusted Electron IPC. It
+requires preload `assetStream: 1` and the same Opening offers as the browser.
+Without both offers, the existing paged reads serve that asset kind. Main
+validates the selector and uses the discovered HTTPS origin, current bearer
+and exact Opening. Only the trusted top-level document can open, pull from
+or close a read. Main returns passive media or octet-stream metadata and
+at most 256 KiB per pull. It disables HTTP caching and redirects and cancels
+open readers when their document or account authority retires.
+
+The SPA keeps using the account cache for preview rendering and its service
+worker for video ranges. Small saves go through the download manager. For a
+large save, main displays the system Save dialog, writes one verified body
+to a temporary file beside the selected destination and renames it after a
+complete read. For Files downloads without a recorded size, the SPA closes
+the first body after reading its headers. Main uses that ETag on the full
+GET after the destination is selected. Dismissing the picker starts no save
+request. A canceled, incomplete or changed stream discards the temporary
+file.

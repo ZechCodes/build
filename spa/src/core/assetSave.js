@@ -68,8 +68,9 @@ function endWith(request, signal) {
  * queue, waiting for bytes, or before the last write is kept.
  * `size` is the length on record, when there is one. A large file with one has
  * its output chosen before the request, while the press still allows a picker.
- * Without one the answer says how large it is, and a picker would then hold up
- * a body already on its way, so it goes to the browser's own downloads.
+ * When the length comes from the response, the browser can save the open
+ * body using its download manager. Desktop closes that body before showing
+ * its dialog, then reopens the same version after the destination is chosen.
  */
 export async function saveAsset({ open, name, size, signal, current = () => true }) {
   const request = new AbortController();
@@ -97,19 +98,7 @@ export async function saveAsset({ open, name, size, signal, current = () => true
       }, { signal: request.signal, current });
       return;
     }
-    const asset = await opened();
-    if (asset.size > ATTACHMENT_BODY_MAX_BYTES) {
-      if (open.save) {
-        await asset.stream.cancel();
-        return await saveNative({ size: asset.size, etag: asset.etag });
-      }
-      const reads = checkedReads(asset.stream, asset.size, current);
-      await streamDownload(name, asset.size, reads.read, { picker: false, signal: request.signal, current });
-      return;
-    }
-    const blob = await wholeBlob(asset, current);
-    request.signal.throwIfAborted();
-    saveMediaBody(mediaBodyOfBlob(blob), name);
+    await saveOpened(await opened(), { name, current, signal: request.signal, saveNative: open.save && saveNative });
   } catch (error) {
     if (signal?.aborted) throw released();
     throw EXPLAINED[error?.code]?.() ?? error;
@@ -117,4 +106,20 @@ export async function saveAsset({ open, name, size, signal, current = () => true
     // Ends a request still queued or running. One that finished is unaffected.
     request.abort();
   }
+}
+
+async function saveOpened(asset, { name, current, signal, saveNative }) {
+  if (asset.size <= ATTACHMENT_BODY_MAX_BYTES) {
+    const blob = await wholeBlob(asset, current);
+    signal.throwIfAborted();
+    saveMediaBody(mediaBodyOfBlob(blob), name);
+    return;
+  }
+  if (saveNative) {
+    await asset.stream.cancel();
+    await saveNative({ size: asset.size, etag: asset.etag });
+    return;
+  }
+  const reads = checkedReads(asset.stream, asset.size, current);
+  await streamDownload(name, asset.size, reads.read, { picker: false, signal, current });
 }

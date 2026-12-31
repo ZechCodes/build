@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { installBridgeHttpIpc } from "../src/bridge-http-ipc.mjs";
 import { APP_URL } from "../src/security-policy.mjs";
@@ -139,13 +142,16 @@ test("asset reads cancel during a pending pull and fence revoked or replaced own
   assert.equal(canceled, 3);
 });
 
-test("native saves commit exact bytes only to the selected destination", async (t) => {
-  const { mkdtemp, readFile, readdir, rm, writeFile } = await import("node:fs/promises");
-  const { join } = await import("node:path");
-  const directory = await mkdtemp(join(process.env.TMPDIR || "/tmp", "desktop-asset-test-"));
+async function existingDestination(t) {
+  const directory = await mkdtemp(join(tmpdir(), "desktop-asset-test-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const destination = join(directory, "saved");
   await writeFile(destination, "previous");
+  return { directory, destination };
+}
+
+test("native saves commit exact bytes only to the selected destination", async (t) => {
+  const { directory, destination } = await existingDestination(t);
   let payload = "abc";
   let suggested;
   const h = await setup(t, () => new Response(payload, { headers: span(3) }), {
@@ -178,12 +184,7 @@ test("a dismissed picker or cancellation during selection starts no asset reques
 });
 
 test("replacement during the picker rejects the reopen and removes its temporary file", async (t) => {
-  const { mkdtemp, readFile, readdir, rm, writeFile } = await import("node:fs/promises");
-  const { join } = await import("node:path");
-  const directory = await mkdtemp(join(process.env.TMPDIR || "/tmp", "desktop-asset-test-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const destination = join(directory, "saved");
-  await writeFile(destination, "previous");
+  const { directory, destination } = await existingDestination(t);
   let version = tag;
   const h = await setup(t, ({ headers }) => {
     if (headers["If-Match"] && headers["If-Match"] !== version) return new Response(null, { status: 412 });

@@ -221,8 +221,7 @@ function checkedChoice(device, option, preference) {
   return choice;
 }
 
-async function saveChoice(held, device, option) {
-  const choice = checkedChoice(device, option, held.preferences.forDevice(device.id));
+async function saveChoice(held, device, choice) {
   const active = () => held.current() && listedDevice(device.id) === device;
   await held.choices.save(device, choice, active);
 }
@@ -232,33 +231,53 @@ export async function selectConnectionOption(deviceId, option, { removeAddress =
   const device = listedDevice(deviceId);
   if (!device) throw httpFailure("authentication");
   const previous = held.preferences.forDevice(deviceId);
-  if (!removeAddress || connectionOptionsFor(deviceId).selectedId === "manual") {
-    await saveChoice(held, device, option);
-  }
-  discard(prepared.get(deviceId));
-  prepared.delete(deviceId);
+  const replace = !removeAddress || connectionOptionsFor(deviceId).selectedId === "manual";
+  const choice = replace && checkedChoice(device, option, previous);
+  // Other windows react to the choice immediately. Finish the address
+  // write first so they read the matching setting, even on desktop.
   if (removeAddress) await held.preferences.forget(deviceId);
   else if (previous) await syncLegacyPreference(held.preferences, previous, option);
+  if (choice) await saveChoice(held, device, choice);
+  discard(prepared.get(deviceId));
+  prepared.delete(deviceId);
   announce();
 }
 
 // Preserve the old desktop and browser setting for Add by URL, including
 // its renewal hint. Current clients always resolve the scoped choice first.
 async function syncLegacyPreference(preferences, previous, option) {
-  if (option.origin === previous.origin && previous.selected !== "http") await preferences.selectHttp(previous);
-  if (!option.origin && previous.selected === "http") await preferences.selectWebRtc(previous.deviceId);
+  if (option.origin === previous.origin && previous.selected !== "http" && !await preferences.selectHttp(previous)) throw httpFailure("busy");
+  if (!option.origin && previous.selected === "http" && !await preferences.selectWebRtc(previous.deviceId)) throw httpFailure("busy");
 }
 
-export async function selectHttpConnection(identity) {
-  const held = accountRuntime();
+const disclosures = new WeakMap();
+
+function optionForIdentity(identity) {
   const device = listedDevice(identity.deviceId);
   if (!device) throw httpFailure("authentication");
   if (device.fingerprint && device.fingerprint !== identity.fingerprint) throw httpFailure("wrong_bridge");
   const preference = { ...identity, selected: "http" };
   const offered = optionsFor(device, preference).options.find((row) => row.origin === identity.origin && row.state === "ready");
   if (!offered) throw httpFailure("binding_mismatch");
+  return { ...offered, pairing: choiceScope(device) };
+}
+
+// The verified identity object belongs to one discovery. A fresh listing
+// after confirmation must still match exactly what this sheet disclosed.
+export function captureHttpDisclosure(identity) {
+  const offered = optionForIdentity(identity);
+  disclosures.set(identity, offered);
+  return offered.reader;
+}
+
+export async function selectHttpConnection(identity) {
+  const held = accountRuntime();
+  const offered = disclosures.get(identity) ?? optionForIdentity(identity);
+  const device = listedDevice(identity.deviceId);
+  if (!device) throw httpFailure("authentication");
+  const choice = checkedChoice(device, offered, { ...identity, selected: "http" });
   if (!await held.preferences.selectHttp(identity)) throw httpFailure("busy");
-  await saveChoice(held, device, { ...offered, pairing: choiceScope(device) });
+  await saveChoice(held, device, choice);
   const selection = deviceTransportFor(device.id);
   if (selection.source === offered.id && selection.source !== "manual" && selection.origin === identity.origin) {
     rememberProjectedGrant(held, selection, identity);

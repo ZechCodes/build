@@ -29,7 +29,7 @@ const offerTypes = new Map([
   ["personal", { kind: "http", label: "Personal HTTPS", operator: unknownOperator, reader: unknownReader }],
   ["hosted", {
     kind: "http", label: "Build HTTPS tunnel", operator: "Cloudflare",
-    reader: "Cloudflare can read or change your code, prompts, sign-in details and terminal traffic.",
+    reader: "Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.",
   }],
   ["manual", { kind: "http", label: "Saved HTTPS address", operator: unknownOperator, reader: unknownReader }],
 ]);

@@ -1,10 +1,15 @@
-import { beginHttpDiscovery, completeHttpDiscovery, discardHttpDiscovery } from "../core/httpConnections.js";
+import { beginHttpDiscovery, captureHttpDisclosure, completeHttpDiscovery, discardHttpDiscovery } from "../core/httpConnections.js";
 import { httpFailure } from "../core/httpEndpoint.js";
 import { settingsSheetHtml } from "./settingsSheet.js";
 
 const defaultServices = {
   begin: beginHttpDiscovery, complete: completeHttpDiscovery, discard: discardHttpDiscovery,
   navigate(url) { const target = new URL(url); target.hash = location.hash; location.assign(target.href); },
+  async disclose(identity) {
+    const { refreshDevices } = await import("../devices.js");
+    await refreshDevices();
+    return captureHttpDisclosure(identity);
+  },
   async connect(identity) {
     const [{ refreshDevices }, { chooseDeviceTransport }, { App }] = await Promise.all([
       import("../devices.js"), import("../connection.js"), import("../appState.js"),
@@ -18,7 +23,7 @@ const defaultServices = {
 export function openAddByUrl(onDone = () => {}, { challengeId, services = defaultServices } = {}) {
   const sheet = document.querySelector("#sheet");
   const scrim = document.querySelector("#scrim");
-  sheet.innerHTML = settingsSheetHtml({ title: "Add by URL", subtitleHtml: "Connect to an HTTPS endpoint on a device already paired with your account.",
+  sheet.innerHTML = settingsSheetHtml({ title: "Add by URL", subtitleHtml: "Use an HTTPS address for a device already paired with your account.",
     bodyHtml: `<form id="urlform"><label for="bridge-url">Bridge HTTPS address</label>
       <input id="bridge-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://bridge.example:9443" required />
       <p class="dim">Build checks this address against the ones registered to your account. Your browser may ask for local network access.</p>
@@ -47,7 +52,7 @@ export function openAddByUrl(onDone = () => {}, { challengeId, services = defaul
     error.textContent = httpFailure(failure?.code || "network").message;
     sheet.querySelector("#urlverify").disabled = false;
   };
-  const showIdentity = (verified) => {
+  const showIdentity = (verified, reader) => {
     identity = verified;
     form.hidden = true; identityBox.hidden = false; status.textContent = "";
     identityBox.replaceChildren();
@@ -56,7 +61,7 @@ export function openAddByUrl(onDone = () => {}, { challengeId, services = defaul
     details.style.overflowWrap = "anywhere";
     details.textContent = `${verified.origin} · Device ${verified.deviceId}${verified.fingerprint ? ` · ${verified.fingerprint}` : ""}`;
     const note = document.createElement("p"); note.className = "dim";
-    note.textContent = "Anyone who handles HTTPS for this address, including Cloudflare for a Build tunnel, can read or change your code, prompts and terminal traffic. Build can’t verify who handles HTTPS here. This app will use only this address for this device.";
+    note.textContent = `${reader} This app will use only this address for this device.`;
     const connect = document.createElement("button"); connect.id = "urlconnect"; connect.className = "btn primary"; connect.textContent = "Use HTTPS";
     connect.onclick = async () => {
       if (!current() || connect.disabled) return;
@@ -70,14 +75,25 @@ export function openAddByUrl(onDone = () => {}, { challengeId, services = defaul
   };
   const verify = async (operation) => {
     const version = ++revision;
+    const active = () => current() && version === revision;
     error.textContent = ""; status.textContent = "Verifying address…";
     sheet.querySelector("#urlverify").disabled = true;
     try {
       const result = await operation();
-      if (!current() || version !== revision) { if (result.identity) services.discard(result.identity); return; }
+      if (!active()) { if (result.identity) services.discard(result.identity); return; }
       if (result.navigateTo) services.navigate(result.navigateTo);
-      else showIdentity(result.identity);
-    } catch (failure) { if (current() && version === revision) reportError(failure); }
+      else {
+        identity = result.identity;
+        const reader = await services.disclose(identity);
+        if (active()) showIdentity(identity, reader);
+      }
+    } catch (failure) {
+      if (active()) {
+        if (identity) services.discard(identity);
+        identity = null;
+        reportError(failure);
+      }
+    }
   };
   scrim.classList.add("show");
   sheet.querySelector("#urlcancel").onclick = dispose;

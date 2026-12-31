@@ -177,3 +177,61 @@ it("refuses a disclosure opened for the same device under a different account", 
   await expect(selectConnectionOption(id, stale)).rejects.toMatchObject({ code: "binding_mismatch" });
   expect(read().selectedId).toBe("automatic");
 });
+
+it("requires another Add by URL disclosure when the same address has been reassigned", async () => {
+  const { captureHttpDisclosure } = await import("../src/core/httpConnections.js");
+  App.devices = [hosted];
+  await restoreHttpConnections();
+  const identity = { deviceId: id, origin, fingerprint: "pin" };
+  expect(captureHttpDisclosure(identity)).toContain("Cloudflare");
+  App.devices = [{ ...hosted, transport: { ...hosted.transport, assignment_revision: 2 } }];
+  await expect(selectHttpConnection(identity)).rejects.toMatchObject({ code: "binding_mismatch" });
+  expect(read().selection.kind).toBe("blocked");
+});
+
+it("loads a legacy address saved in another tab before reacting to its choice", async () => {
+  const { onConnectionChoicesChanged } = await import("../src/core/httpConnections.js");
+  const { choiceForOption, connectionOptions } = await import("../src/core/deviceTransportSelection.js");
+  const { pairingOf } = await import("../src/core/connectionChoices.js");
+  App.deviceTransportPolicy.policyAware = false;
+  App.devices = [device];
+  await restoreHttpConnections();
+  const preference = { deviceId: id, origin, selected: "http", fingerprint: "pin" };
+  const next = choiceForOption(connectionOptions(device, preference, false, null).selectedOption);
+  const changed = vi.fn(() => deviceTransportFor(id).kind);
+  const stop = onConnectionChoicesChanged(changed);
+  const address = (kind) => uiAddress({ entityId: accountId, view: "account", kind });
+  try {
+    await writeUiRecord(address("http-connections"), { accountId, connections: [preference] });
+    await writeUiRecord(address("connection-choices"), [{ deviceId: id, pairing: pairingOf(device), choice: next, writer: "other" }]);
+    await vi.waitFor(() => expect(changed).toHaveReturnedWith("http"));
+    expect(deviceTransportFor(id)).toMatchObject({ kind: "http", origin, wssOnly: true });
+  } finally { stop(); }
+});
+
+it("does not publish a changed legacy choice if saving the desktop address fails", async () => {
+  App.deviceTransportPolicy.policyAware = false;
+  App.devices = [device];
+  await restoreHttpConnections();
+  await selectHttpConnection({ deviceId: id, origin, fingerprint: "pin" });
+  await selectConnectionOption(id, { id: "automatic" });
+  window.buildBridgeHttp = { settingsWrite: async () => ({ ok: false, error: { code: "busy" } }) };
+  try {
+    await expect(selectConnectionOption(id, offer("manual"))).rejects.toMatchObject({ code: "busy" });
+    expect(read().selectedId).toBe("automatic");
+  } finally { delete window.buildBridgeHttp; }
+});
+
+it("retires the old route on a remote change even if desktop address settings are unavailable", async () => {
+  const { readUiRecord } = await import("../src/core/localUiStore.js");
+  App.devices = [personal];
+  await restoreHttpConnections();
+  await selectConnectionOption(id, offer("personal"));
+  const address = uiAddress({ entityId: accountId, view: "account", kind: "connection-choices" });
+  const [row] = (await readUiRecord(address)).value;
+  window.buildBridgeHttp = { settingsRead: async () => ({ ok: false, error: { code: "busy" } }) };
+  try {
+    await writeUiRecord(address, [{ ...row, writer: "another-tab", choice: { id: "automatic" } }]);
+    await vi.waitFor(() => expect(read().selectedId).toBe("automatic"));
+  } finally { delete window.buildBridgeHttp; }
+});

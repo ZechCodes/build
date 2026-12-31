@@ -47,20 +47,34 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   let stop;
   let generation = 0;
   let latestRead;
+  const settled = async () => {
+    let read;
+    do {
+      read = latestRead;
+      await read;
+    } while (read !== latestRead);
+  };
+  const notifyRemote = (remote) => {
+    for (const row of remote) {
+      for (const listener of listeners) listener(row.deviceId);
+    }
+  };
   const refresh = async (notify = true) => {
     const request = ++generation;
     const value = (await readUiRecord(address))?.value;
     if (!current() || request !== generation) return;
-    const previous = saved;
-    saved = new Map(rows(value).map((row) => [row.deviceId, row]));
-    if (!notify) return;
-    announce();
+    const next = new Map(rows(value).map((row) => [row.deviceId, row]));
     // Local changes are already handled by chooseDeviceTransport, which
     // may be carrying a prepared discovery grant. Never start a second dial.
-    for (const [id, row] of saved) {
-      if (row.writer === writer || JSON.stringify(previous.get(id)) === JSON.stringify(row)) continue;
-      for (const listener of listeners) listener(id);
+    const remote = notify ? [...next.values()].filter((row) =>
+      row.writer !== writer && JSON.stringify(saved.get(row.deviceId)) !== JSON.stringify(row)) : [];
+    if (remote.length) {
+      await preferences.restore(new Set(remote.map((row) => row.deviceId)));
+      if (!current() || request !== generation) return;
     }
+    saved = next;
+    if (notify) announce();
+    notifyRemote(remote);
   };
   async function restore() {
     const stored = await readUiRecord(address);
@@ -79,7 +93,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
     }, active);
     if (!active()) throw httpFailure("binding_mismatch");
     if (!written) throw httpFailure("busy");
-    await latestRead;
+    await settled();
     if (!current()) throw httpFailure("scope_ended");
   }
   return {
@@ -97,7 +111,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
       if ([...saved.values()].every(belongs)) return;
       const active = () => current() && isLatest() && App.devices === devices;
       await updateUiState(address, (previous) => rows(previous).filter(belongs), active);
-      await latestRead;
+      await settled();
     },
     async forget(deviceId) {
       if (saved.has(deviceId)) await change(deviceId, null);

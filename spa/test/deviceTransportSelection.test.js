@@ -149,7 +149,7 @@ describe("selection from the committed device record", () => {
     const option = { ...connectionOptions(record, null, true).selectedOption, providerToken: "secret" };
     const choice = choiceForOption(option);
     expect(choice).toEqual({ id: "hosted", origin: hosted, operator: "Cloudflare", revision: 1, assignmentRevision: 1 });
-    expect(option.reader).toContain("sign-in details");
+    expect(option.reader).toContain("temporary access codes");
     for (const stale of [{ ...choice, revision: 0 }, { ...choice, operator: "Other operator" }]) {
       expect(selectDeviceTransport(record, null, true, stale)).toMatchObject({ kind: "blocked", reason: "route_changed" });
     }

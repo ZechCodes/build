@@ -339,6 +339,8 @@ class DevicesController(Controller):
 
         device.approved = False
         await revoke_device(db_session, device_id, utc_now())
+        from buildapp.turn_logins import queue_loss
+        await queue_loss(db_session, user_id, device_id=device_id)
         await db_session.commit()
         return Response({"device_id": str(device_id), "approved": False})
 

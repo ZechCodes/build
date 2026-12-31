@@ -602,6 +602,8 @@ async def revoke_client(db, user_id, client_binding, now):
         )
         db.add(binding)
     binding.revoked_at = now
+    from buildapp.turn_logins import queue_loss
+    await queue_loss(db, user_id)
     await db.execute(
         update(BridgeHttpChallenge)
         .where(

@@ -85,12 +85,16 @@ async def is_a_members_device(db_session: AsyncSession, device: Device | None) -
     return await is_alpha_member(db_session, device.owner_user_id)
 
 
-def current_alpha_membership(user_id: UUID):
+def current_alpha_members():
     """Check an active user's membership directly in SQL for credential release."""
     administrator = User.roles.any(
         Role.permissions.any(RolePermission.permission == ADMINISTRATOR_PERMISSION)
     )
     return select(User.id).where(
-        User.id == user_id, User.is_active.is_(True),
-        or_(redeemed_invites_for(user_id).exists(), administrator),
-    ).exists()
+        User.is_active.is_(True),
+        or_(redeemed_invites_for(User.id).correlate(User).exists(), administrator),
+    )
+
+
+def current_alpha_membership(user_id: UUID):
+    return current_alpha_members().where(User.id == user_id).exists()

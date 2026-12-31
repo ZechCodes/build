@@ -48,6 +48,10 @@ A WebRTC session goes like this:
    relay is a rendezvous, not a data plane (`bridge/src/carrier.rs`). A device
    using WebRTC is shown as blocked when both direct and TURN paths fail.
 
+Verified app greetings can offer a separate [encrypted asset channel](docs/bridge-rtc-asset-stream.md)
+for preview ranges and file saves. The same negotiated channel works on a
+direct connection or on TURN.
+
 The browser gets its ICE server list from skriftapp (`POST /api/rtc/ice-servers`,
 `skriftapp/buildapp/ice_servers.py`) and hands it to the bridge inside the sealed
 `rtc.offer`. The bridge does use the short-lived, per-user TURN username and

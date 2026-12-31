@@ -1,5 +1,6 @@
 """Short, committed database transactions around provisioner operations."""
 
+import os
 import secrets
 from uuid import UUID
 
@@ -24,6 +25,27 @@ class StaleAssignment(Exception):
     """The operation lost its database fence."""
 
 
+def setup_required() -> bool:
+    return os.environ.get("BUILD_TUNNEL_LIMITS") == "1"
+
+
+def new_generation(row, identity, zone: BridgeZone, wrapping_key: bytes):
+    row.owner_user_id = identity.owner_user_id
+    row.pairing_created_at = identity.pairing_created_at
+    row.authorization_epoch = identity.authorization_epoch
+    # Start in the exactly representable range for JS. A fresh row should
+    # not reuse the revision of a removed row for the same device.
+    row.generation = row.generation + 1 if row.generation else secrets.randbits(52) + 1
+    row.label = secrets.token_hex(16)
+    row.hostname = zone.hostname(row.label)
+    row.tunnel_id = None
+    row.dns_record_id = None
+    row.tunnel_create_started = False
+    row.state = "pending"
+    row.setup_reason = "provisioning"
+    row.encrypted_secret = new_encrypted_secret(row, wrapping_key)
+
+
 class AssignmentStore:
     def __init__(
         self, sessions: async_sessionmaker[AsyncSession], reports: HostedModeSource,
@@ -34,29 +56,14 @@ class AssignmentStore:
         self.zone = zone
         self._wrapping_key = wrapping_key
 
-    def _new_generation(self, row, identity):
-        row.owner_user_id = identity.owner_user_id
-        row.pairing_created_at = identity.pairing_created_at
-        row.authorization_epoch = identity.authorization_epoch
-        # Start in the exactly representable range for JS. A fresh row should
-        # not reuse the revision of a removed row for the same device.
-        row.generation = row.generation + 1 if row.generation else secrets.randbits(52) + 1
-        row.label = secrets.token_hex(16)
-        row.hostname = self.zone.hostname(row.label)
-        row.tunnel_id = None
-        row.dns_record_id = None
-        row.tunnel_create_started = False
-        row.state = "pending"
-        row.setup_reason = "provisioning"
-        row.encrypted_secret = new_encrypted_secret(row, self._wrapping_key)
-
     async def prepare(self) -> list[HostedTunnelAssignment]:
         async with self.sessions() as db:
             reports = await self.reports.hosted_pairings(db)
             registered = set(await db.scalars(select(HostedTunnelAssignment.device_id)))
         requested = {report.device_id: report for report in reports}
         rows = []
-        for device_id in sorted(registered | requested.keys()):
+        candidates = registered if setup_required() else registered | requested.keys()
+        for device_id in sorted(candidates):
             row = await self._prepare_device(device_id, requested.get(device_id))
             if row is not None:
                 rows.append(row)
@@ -69,10 +76,19 @@ class AssignmentStore:
                 # A DB shared during an environment migration must not send
                 # this row to a provider configured for a different zone.
                 return row
+            if setup_required():
+                # A signed mode advertises capability. Only the owner's request
+                # can reserve the slot. Refresh under the device lock in case
+                # that reservation landed after our first mode snapshot.
+                if row is None:
+                    return None
+                identity = PairingIdentity.from_assignment(row)
+                if requested != identity and identity in await self.reports.hosted_pairings(db):
+                    requested = identity
             desired = requested if requested and await eligible_pairing(db, requested) else None
             if row is None and desired is not None:
                 row = HostedTunnelAssignment(device_id=device_id)
-                self._new_generation(row, desired)
+                new_generation(row, desired, self.zone, self._wrapping_key)
                 db.add(row)
             elif row is not None and desired != PairingIdentity.from_assignment(row):
                 await self._retire(db, row)
@@ -97,8 +113,11 @@ class AssignmentStore:
                 return
             reports = await self.reports.hosted_pairings(db)
             for report in reports:
+                # Rotation retains the slot. A new pairing needs fresh consent.
+                if setup_required() and report != PairingIdentity.from_assignment(row):
+                    continue
                 if report.device_id == row.device_id and await eligible_pairing(db, report):
-                    self._new_generation(row, report)
+                    new_generation(row, report, self.zone, self._wrapping_key)
                     await notify_hosted_tunnels_changed(db)
                     return
             await db.delete(row)

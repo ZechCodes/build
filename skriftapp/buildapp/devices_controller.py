@@ -29,7 +29,7 @@ from litestar.status_codes import HTTP_200_OK, HTTP_409_CONFLICT
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp import ephemeral_tokens, pairing_crypto, presence
+from buildapp import ephemeral_tokens, hosted_tunnel_setup, pairing_crypto, presence
 from buildapp.accounts import account_policy
 from buildapp.alpha_membership import is_a_members_device, is_alpha_member
 from buildapp.bridge_http_models import BridgeHttpEndpoint
@@ -325,6 +325,16 @@ class DevicesController(Controller):
             "tunnel_access": policy.tunnel_access,
             "promotion_revision": policy.promotion_revision,
         }})
+
+    @post("/api/devices/{device_id:uuid}/hosted-tunnel/setup", guards=[build_auth_guard])
+    async def setup_hosted_tunnel(
+        self, device_id: UUID, request: Request, db_session: AsyncSession,
+    ) -> Response:
+        owner = require_user(request)
+        body = await read_json_object(request)
+        status = await hosted_tunnel_setup.reserve(db_session, owner, device_id, body.get("revision"))
+        await db_session.commit()
+        return Response({"status": status}, headers={"Cache-Control": "no-store"})
 
     @post("/api/devices/{device_id:uuid}/revoke", guards=[build_auth_guard])
     async def revoke(

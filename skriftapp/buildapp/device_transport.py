@@ -7,7 +7,7 @@ from litestar.exceptions import PermissionDeniedException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from buildapp import hosted_tunnel_source
+from buildapp import hosted_tunnel_setup, hosted_tunnel_source
 from buildapp.accounts import AccountPolicyValues, account_policy
 from buildapp.bridge_http_auth import endpoint_is_current, endpoint_matches_pairing
 from buildapp.bridge_http_models import BridgeHttpEndpoint
@@ -94,10 +94,13 @@ async def transport_projection(
             source, revision = "hosted", assignment.generation
             if assignment.state == "pending":
                 reason = hosted_tunnel_source.setup_reason(assignment)
-    return {
+    transport = {
         "source": source,
         "rtc_allowed": await rtc_allowed(db_session, device, policy=policy),
         "reason": reason,
         "origin": origin,
         "assignment_revision": revision,
     }
+    if source == "webrtc" and (setup := await hosted_tunnel_setup.offer(db_session, device, policy)):
+        transport["tunnel_setup"] = setup
+    return transport

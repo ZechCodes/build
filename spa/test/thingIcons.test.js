@@ -29,6 +29,7 @@ import { projectAgentPanelHtml } from "../src/core/projectAgentSetting.js";
 import { pageTabs } from "../src/core/projectPages/faces.js";
 import { taskAvatarHtml } from "../src/core/taskAvatar.js";
 import { taskReviewSummaryHtml } from "../src/core/taskReviewSummaryRender.js";
+import { COMMENT_MARK, OPEN_MARK, REPLY_MARK, UP_MARK } from "../src/core/textIcons.js";
 import { threadHtml } from "../src/core/thread.js";
 import { actorIdentityHtml } from "../src/core/trackerIdentity.js";
 import { taskNoticeLineHtml } from "../src/core/trackerNotice.js";
@@ -83,6 +84,26 @@ describe("the set", () => {
       .flatMap((file) => importedGlyphs(srcSourceOf(file)).filter((glyph) => Object.values(THINGS).includes(glyph))
         .map((glyph) => `${file}: ${glyph}`));
     expect(strays).toEqual([]);
+  });
+
+  it("keeps emoji-capable marks out of visible labels", () => {
+    const views = [
+      "core/agentSurfacesRender.js", "core/replyQuote.js", "core/markdownFootnotes.js",
+      "core/threadEvents.js", "sheets/browser.js", "commentPop.js", "core/taskRender.js", "core/textIcons.js",
+    ];
+    // Preserve the old text for selection and assistive technology only.
+    const visible = (file) => srcSourceOf(file).replace(/<span class="sr-only">[^<]*<\/span>/g, "");
+    expect(views.filter((file) => /[\p{Emoji}&&[^\x00-\x7f]](?!\ufe0e)/v.test(visible(file)))).toEqual([]);
+  });
+
+  it.each([
+    [COMMENT_MARK, "💬", "message-square"], [OPEN_MARK, "↗", "arrow-up-right"],
+    [REPLY_MARK, "↩", "reply"], [UP_MARK, "⬆", "arrow-up"],
+  ])("keeps the original text behind a decorative SVG (%#)", (markup, text, icon) => {
+    const mark = fragment(markup);
+    expect(mark.textContent).toBe(text);
+    expect(mark.querySelector(".sr-only").textContent).toBe(text);
+    expect(mark.querySelector(`[aria-hidden="true"] > svg.lucide-${icon}`)).not.toBeNull();
   });
 
   it("is not stood in for by an emoji", () => {

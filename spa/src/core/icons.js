@@ -15,6 +15,9 @@
 // place that renders one states its size once, near the rule that styles the
 // control it sits in.
 
+// Keep whitespace between SVG shapes out of text selections.
+export const bareIcon = (icon) => icon.replace(/<!--[\s\S]*?-->/g, "").replace(/>\s+</g, "><").trim();
+
 // ---- Things. One icon each, named for the thing and not for the glyph, and the
 // same one wherever the app lists it, opens it or creates it (core/newIcon.js
 // adds the plus). test/thingIcons.test.js keeps a surface from picking its own.

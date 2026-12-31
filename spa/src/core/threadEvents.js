@@ -1,10 +1,11 @@
 /// `trouble` is what a folded group's line counts the kind as: work that stopped
 /// and may need somebody. A red `tone` alone is not that; a deleted worktree is
 /// drawn red and asks for nothing.
+// Start events already use the play icon in activityIcons.js.
 export const EVENT_META = {
-  session_started: { label: "Agent session started", icon: "▶" },
+  session_started: { label: "Agent session started" },
   session_ended: { label: "Agent session ended", icon: "■" },
-  run_started: { label: "Run started", icon: "▶" },
+  run_started: { label: "Run started" },
   run_failed: { label: "Agent reported failure", icon: "×", tone: "blocked", trouble: "failed" },
   blocked: { label: "Agent reported a blocker", icon: "!", tone: "blocked", trouble: "blocked" },
   review_blocked: { label: "Review blocked", icon: "!", tone: "blocked", trouble: "blocked" },
@@ -13,8 +14,8 @@ export const EVENT_META = {
   revision_created: { label: "Revision created", icon: "↻" },
   approved: { label: "Task ready", icon: "✓", tone: "success" },
   stage_approved: { label: "Stage approved", icon: "✓", tone: "success" },
-  stage_started: { label: "Stage implementation started", icon: "▶" },
-  implementation_started: { label: "Implementation started", icon: "▶" },
+  stage_started: { label: "Stage implementation started" },
+  implementation_started: { label: "Implementation started" },
   worktree_reused: { label: "Implementation worktree reused", icon: "↻", tone: "success" },
   worktree_recreated: { label: "Implementation worktree recreated", icon: "↻", tone: "success" },
   worktree_deleted: { label: "Implementation worktree deleted", icon: "×", tone: "blocked" },

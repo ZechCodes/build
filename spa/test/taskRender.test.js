@@ -31,7 +31,8 @@ describe("stageRowHtml", () => {
     expect(html).toContain('data-stage="s1"');
     expect(html).toContain("01");
     expect(html).toContain("BUILDING");
-    expect(html).toContain("2 💬");
+    expect(html).toContain('class="cbadge">2 ');
+    expect(html).toContain("lucide-message-square");
   });
 
   it("marks the open stage so the list says which one the viewer is showing", () => {

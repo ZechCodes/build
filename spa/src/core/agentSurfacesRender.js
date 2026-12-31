@@ -1,3 +1,4 @@
+import { OPEN_MARK } from "./textIcons.js";
 import { esc } from "./text.js";
 import { taskBlockerLinksHtml } from "./trackerTaskReadinessRender.js";
 import { KEYED_LIST_ATTRIBUTE } from "./domPatch.js";
@@ -127,7 +128,7 @@ const SPAWNING_CALL_TITLE = "Open the call that spawned this";
 
 function spawningCallHtml(row) {
   return `<button type="button" class="${ROW_JUMP_CLASS}" data-call-sequence="${esc(row.callSequence)}"
-    title="${SPAWNING_CALL_TITLE}" aria-label="${SPAWNING_CALL_TITLE}">Open spawning call&nbsp;↗</button>`;
+    title="${SPAWNING_CALL_TITLE}" aria-label="${SPAWNING_CALL_TITLE}">Open spawning call&nbsp;${OPEN_MARK}</button>`;
 }
 
 function spawningCallFactHtml(row) {

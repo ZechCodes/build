@@ -117,8 +117,13 @@ async function checks(page, source) {
   copyFileSync(join(media, "small.png"), join(repo, "video.webm"));
   record("replacement", await page.evaluate(() => rtcAssetChecks.replaced()));
   renameSync(join(isolated, "old.webm"), join(repo, "video.webm"));
-  record("revoked-source", await page.evaluate((path) => rtcAssetChecks.revoke(path), source));
-  assert.equal(digest(join(source, "video.webm")), digest(join(media, "video.webm")));
+  const revoked = await page.evaluate((path) => rtcAssetChecks.revoke(path), source);
+  const sourceDigest = digest(join(source, "video.webm"));
+  assert.equal(sourceDigest, digest(join(media, "video.webm")));
+  const original = readFileSync(join(repo, "video.webm")).subarray(0, 4096);
+  assert.equal(revoked.originalRoot.bytes, original.length);
+  assert.equal(revoked.originalRoot.sha256, createHash("sha256").update(original).digest("hex"));
+  record("revoked-source", { ...revoked, unchanged: true, sourceDigest });
   record("disconnect", await page.evaluate(() => rtcAssetChecks.disconnect()));
 }
 

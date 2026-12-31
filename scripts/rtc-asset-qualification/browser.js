@@ -1,4 +1,5 @@
 import * as transport from "@build/secure-transport";
+import { assetBytes } from "/src/core/assetStream.js";
 import { greetBridge } from "/src/core/changeEvents.js";
 import { adoptBridgeSelection, adoptDeviceSession, greetingInFlight } from "/src/core/deviceContexts.js";
 import { scopeFor } from "/src/core/cacheScope.js";
@@ -172,7 +173,11 @@ async function revokeSource(assets, call, scope, sourcePath) {
   await call("project.remove_source", { ...scope, source_id });
   const ended = await incomplete(read, ["asset_changed", "scope_ended"]);
   const fresh = await refusal(() => assets.open(locator), ["not_found", "invalid_params", "conflict", "unavailable"]);
-  return { ended, fresh };
+  const root = await assets.open({ kind: "file", ...scope, path: VIDEO }, { range: { start: 0, end: 4096 } });
+  const bytes = await assetBytes(root);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const sha256 = Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return { ended, fresh, originalRoot: { bytes: bytes.length, sha256 } };
 }
 
 globalThis.rtcAssetSmoke = async (config) => {

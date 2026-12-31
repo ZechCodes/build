@@ -1,6 +1,7 @@
 use super::*;
+use crate::test_support::private_tempdir;
 use std::fs::{self as disk, Permissions};
-use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{symlink, DirBuilderExt, MetadataExt, PermissionsExt};
 
 use files::{Refused, FILE_LIMIT, NAMES};
 
@@ -12,7 +13,7 @@ fn append(state: &Path, sample: &[u8], limit: u64) -> Result<(), Refused> {
 
 #[test]
 fn generated_records_rotate_into_exactly_three_private_files() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_tempdir();
     let limit = 96;
     let records: Vec<_> = (0..17)
         .map(|id| format!("{{\"i\":{id},\"text\":\"synthetic dictated words\"}}\n"))
@@ -45,7 +46,7 @@ fn rotated_snapshots_keep_only_safe_argument_fields() {
     use super::super::filter;
     use serde_json::json;
 
-    let state = tempfile::tempdir().unwrap();
+    let state = private_tempdir();
     let given = json!({
         "title":"Tune the garden timer",
         "body":"password=credentialmark",
@@ -71,8 +72,8 @@ fn rotated_snapshots_keep_only_safe_argument_fields() {
 
 #[test]
 fn refuses_links_in_each_directory_and_file_position() {
-    let state = tempfile::tempdir().unwrap();
-    let outside = tempfile::tempdir().unwrap();
+    let state = private_tempdir();
+    let outside = private_tempdir();
     let logs = state.path().join(DIRECTORY);
     symlink(outside.path(), &logs).unwrap();
     assert!(append(state.path(), SAMPLE, FILE_LIMIT).is_err());
@@ -82,8 +83,20 @@ fn refuses_links_in_each_directory_and_file_position() {
     let parent_link = state.path().join("linked-parent");
     symlink(outside.path(), &parent_link).unwrap();
     let nested = outside.path().join("state");
-    disk::create_dir(&nested).unwrap();
-    assert!(append(&parent_link.join("state"), SAMPLE, FILE_LIMIT).is_err());
+    disk::DirBuilder::new().mode(0o700).create(&nested).unwrap();
+    let refusal = append(&parent_link.join("state"), SAMPLE, FILE_LIMIT).unwrap_err();
+    let Refused::System {
+        directory: Some(directory),
+        error,
+    } = &refusal
+    else {
+        panic!("expected a system error for the symlink: {refusal:?}");
+    };
+    assert_eq!(directory, &parent_link);
+    assert!(matches!(
+        error.raw_os_error(),
+        Some(libc::ENOTDIR | libc::ELOOP)
+    ));
     assert_eq!(disk::read_dir(&nested).unwrap().count(), 0);
 
     append(state.path(), SAMPLE, FILE_LIMIT).unwrap();
@@ -110,10 +123,24 @@ fn refuses_links_in_each_directory_and_file_position() {
 
 #[test]
 fn disk_errors_refuse_unsafe_storage_and_never_append_to_a_torn_line() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_tempdir();
     let logs = state.path().join(DIRECTORY);
+    disk::set_permissions(state.path(), Permissions::from_mode(0o770)).unwrap();
+    let refusal = append(state.path(), SAMPLE, FILE_LIMIT)
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains(&*state.path().to_string_lossy()));
+    assert!(refusal.contains("remove group and other write"));
+    assert!(!logs.exists());
+    disk::set_permissions(state.path(), Permissions::from_mode(0o700)).unwrap();
+
     disk::write(&logs, b"synthetic unexpected entry\n").unwrap();
-    assert!(append(state.path(), SAMPLE, FILE_LIMIT).is_err());
+    let refusal = append(state.path(), SAMPLE, FILE_LIMIT)
+        .unwrap_err()
+        .to_string();
+    let system_error = std::io::Error::from_raw_os_error(libc::ENOTDIR);
+    assert!(refusal.contains(&format!("{logs:?}")));
+    assert!(refusal.contains(&system_error.to_string()));
     assert_eq!(disk::read(&logs).unwrap(), b"synthetic unexpected entry\n");
     disk::remove_file(&logs).unwrap();
     append(state.path(), SAMPLE, FILE_LIMIT).unwrap();
@@ -132,7 +159,7 @@ fn disk_errors_refuse_unsafe_storage_and_never_append_to_a_torn_line() {
 
 #[tokio::test]
 async fn revocation_discards_queued_and_already_dequeued_records() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_tempdir();
     let queue = Arc::new(Queue::default());
     let session = SessionWriter::new(Some(queue.clone()), Box::new(|| true));
     let fence = session.lifetime.writing.lock().await;
@@ -169,7 +196,7 @@ async fn revocation_discards_queued_and_already_dequeued_records() {
 
 #[test]
 fn a_queued_record_loses_its_registration_authority_before_disk() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_tempdir();
     let queue = Arc::new(Queue::default());
     let current = Arc::new(AtomicBool::new(true));
     let held = current.clone();
@@ -186,7 +213,7 @@ fn a_queued_record_loses_its_registration_authority_before_disk() {
 
 #[test]
 fn opted_out_writer_creates_nothing_and_accepted_records_reach_disk() {
-    let state = tempfile::tempdir().unwrap();
+    let state = private_tempdir();
     let writer = Writer::new(state.path());
     let root = state.path().join(DIRECTORY);
     assert!(!root.exists());

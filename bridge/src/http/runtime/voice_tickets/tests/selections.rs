@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::private_tempdir;
 use serde_json::Value;
 use std::{io::Write, os::unix::fs::DirBuilderExt, path::Path};
 
@@ -7,7 +8,7 @@ const LIST_PATH: &str = "/v1/voice-service-queries";
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[tokio::test]
 async fn debug_location_and_ticket_require_interactive_authority_and_explicit_consent() {
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     set_legacy(root.path(), 1024);
     let bridge = MountedTls::start_with(VoiceService::load(root.path())).await;
     let opening = bridge.open("write").await;
@@ -271,7 +272,7 @@ async fn registry_switches_edgeinstant_services_over_wss_and_fences_takeover() {
     let (b_port, mut b_providers) =
         crate::voice::synthetic_provider_sequence(ToolDefinitions::default()).await;
 
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     let bridge = MountedTls::start_with(VoiceService::load(root.path())).await;
     let opening = bridge.open("write").await;
     assert!(opening["greeting"].get("voice").is_none());
@@ -396,7 +397,7 @@ async fn registry_switches_edgeinstant_services_over_wss_and_fences_takeover() {
 async fn a_ticket_cannot_follow_an_adapter_swap_at_the_same_endpoint() {
     let (port, mut providers) =
         crate::voice::synthetic_provider_sequence(ToolDefinitions::default()).await;
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(root.path().join("voice.d"))
@@ -439,7 +440,7 @@ async fn an_old_desktop_opening_and_ticket_cannot_follow_a_replaced_legacy_offer
         crate::voice::synthetic_provider_sequence(ToolDefinitions::default()).await;
     let (b_port, mut b_providers) =
         crate::voice::synthetic_provider_sequence(ToolDefinitions::default()).await;
-    let root = tempfile::tempdir().unwrap();
+    let root = private_tempdir();
     set_legacy(root.path(), a_port);
     let bridge = MountedTls::start_with(VoiceService::load(root.path())).await;
     let old = bridge.open("write").await;

@@ -75,10 +75,18 @@ def clear_imported(target, relative):
         remove(target)
 
 
+def _create_private_parents(path):
+    """Create missing state ancestors without changing existing directories."""
+    try:
+        path.mkdir(mode=0o700, exist_ok=True)
+    except FileNotFoundError:
+        _create_private_parents(path.parent)
+        path.mkdir(mode=0o700, exist_ok=True)
+
 
 @contextmanager
 def migration_lock(target):
-    target.parent.mkdir(parents=True, exist_ok=True)
+    _create_private_parents(target.parent)
     lock = target.parent / ('.' + target.name + '.migrate.lock')
     if lock.is_symlink():
         raise BuildctlError('migration lock uses a symlink')

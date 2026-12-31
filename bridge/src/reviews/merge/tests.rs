@@ -247,11 +247,19 @@ fn stale_target_is_reported_without_integrating_or_completing() {
 #[test]
 fn real_receive_pack_cannot_advance_ref_between_verification_and_completion() {
     let f = Fixture::new();
-    f.commit("included.txt");
+    let included = f.commit("included.txt");
     f.push();
     f.sync();
     let selected = job(&f);
-    f.commit("later.txt"); // Committed but not received: preserved as later work.
+    let later = f.commit("later.txt"); // Committed but not received: preserved as later work.
+    let binding = &f.opened.review.bindings[0];
+    let received_head = || {
+        git2::Repository::open_bare(&binding.receiving_repository)
+            .unwrap()
+            .refname_to_id(&binding.receiving_ref)
+            .unwrap()
+            .to_string()
+    };
     let attempted = std::cell::Cell::new(false);
     let result = merge_observed(&f.store, &selected, &|| {}, &|phase| {
         if phase == MergeCheckpoint::RefsLocked {
@@ -260,13 +268,10 @@ fn real_receive_pack_cannot_advance_ref_between_verification_and_completion() {
                 .unwrap();
             assert!(
                 !output.status.success(),
-                "receive-pack advanced a fenced ref"
-            );
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains("cannot lock ref"),
-                "{}",
+                "receive-pack accepted a push to a fenced ref: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
+            assert_eq!(received_head(), included);
             attempted.set(true);
         }
         Ok(())
@@ -280,6 +285,7 @@ fn real_receive_pack_cannot_advance_ref_between_verification_and_completion() {
     );
     let history = f.review().snapshots;
     f.push();
+    assert_eq!(received_head(), later);
     f.sync();
     assert_eq!(f.review().snapshots, history);
     assert_eq!(

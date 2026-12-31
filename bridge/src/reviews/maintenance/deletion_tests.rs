@@ -108,7 +108,16 @@ impl GatedGit {
             fixture.receiver.path.clone()
         };
         fs::create_dir_all(&working).unwrap();
-        let child = git_command(&working, &["update-ref", FOREIGN_REF, &fixture.head])
+        let mut command = git_command(&working, &["update-ref", FOREIGN_REF, &fixture.head]);
+        if from_ref_directory {
+            // Keep the commit available to Git even after the receiver moves.
+            // These tests need a successful late write at the old path.
+            command.env(
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+                fixture.source.join(".git/objects"),
+            );
+        }
+        let child = command
             .env("LD_PRELOAD", gate_library())
             .env(
                 "BUILD_RECEIVER_GATE_PHASE",

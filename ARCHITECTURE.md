@@ -1970,6 +1970,14 @@ Recovery after restart requires fresh verification and a new Opening.
 A bridge on either channel mounts one voice registry and one conversation slot.
 It reads the channel state root's private `voice.d/` directory and independently
 accepts the original owner-only `voice.json` for the reserved legacy entry.
+New channel state directories are created with owner-only permissions. Startup
+removes all group and other access from an existing channel state root
+when it is a real directory owned by the bridge user. Parent directories and
+provider-owned paths keep their own permissions. Pairing repeats the state root
+check before saving an identity. A custom identity directory keeps its existing
+permissions and logs a warning if other accounts can write there. Voice debug
+logging identifies the directory that failed its path checks when it cannot
+open its storage.
 The bridge rescans every five seconds and before listing or admitting a service.
 Invalid registrations are reported with a generic warning. Each entry names a
 fixed loopback port or a Unix socket. Before each probe and session the bridge

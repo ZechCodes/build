@@ -387,7 +387,9 @@ install_binary() {
         fail "the installed bridge or provenance path is a directory"
     fi
     publish_runtime_launcher
-    mkdir -p "$HOME/.build" || fail "could not create $(shown "$HOME/.build")" \
+    # The mode applies specifically to the new channel state root.
+    # shellcheck disable=SC2174
+    mkdir -p -m 700 "$HOME/.build" || fail "could not create $(shown "$HOME/.build")" \
         "Make your home directory writable, then run the installer again."
     umask 077
     ib_marker_stage="$(mktemp "$HOME/.build/.installed-bridge.XXXXXX")" \

@@ -207,10 +207,11 @@ impl Queue {
 fn write_records(state_root: &Path, queue: &Queue) {
     let mut last_error: Option<Instant> = None;
     while let Some(record) = queue.take() {
-        if write_record(state_root, record).is_err()
-            && last_error.is_none_or(|at| at.elapsed() >= ERROR_INTERVAL)
-        {
-            eprintln!("voice_log storage_unavailable");
+        let Err(error) = write_record(state_root, record) else {
+            continue;
+        };
+        if last_error.is_none_or(|at| at.elapsed() >= ERROR_INTERVAL) {
+            eprintln!("voice_log storage_unavailable: {error}");
             last_error = Some(Instant::now());
         }
     }

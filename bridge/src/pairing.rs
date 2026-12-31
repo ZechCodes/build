@@ -739,7 +739,7 @@ pub async fn ensure_paired(
     client: &reqwest::Client,
     api_url: &str,
     web_url: &str,
-    identity_path: &Path,
+    identity_file: identity::IdentityFile<'_>,
     mut stored: StoredIdentity,
     polls: impl Into<ApprovalPolls>,
     pairing_code_override: Option<&str>,
@@ -762,7 +762,9 @@ pub async fn ensure_paired(
     poll_until_approved(client, api_url, &stored.device_id, polls).await?;
     stored.approved = true;
     stored.approved_by = Some(api_key(api_url).to_string());
-    identity::save(identity_path, &stored).map_err(|e| PairingError::Identity(e.to_string()))?;
+    identity_file
+        .save(&stored)
+        .map_err(|e| PairingError::Identity(e.to_string()))?;
     // What happens next is the caller's business — `serve` connects to the
     // relay, `pair` exits — so pairing reports only the pairing it did.
     if !crate::service::from_installer() {

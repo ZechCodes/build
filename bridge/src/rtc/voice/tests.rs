@@ -24,6 +24,7 @@ use crate::rtc::testing::{
     browser_peer_with, BrowserChannel, BrowserIce, BrowserPeer, RelaySignaling,
 };
 use crate::rtc::{IcePolicy, WebrtcPeerFactory};
+use crate::test_support::private_tempdir;
 use crate::transport;
 use crate::voice::{synthetic_provider_sequence, synthetic_provider_sequence_with};
 
@@ -53,7 +54,7 @@ impl Bridge {
     }
 
     fn registry() -> Self {
-        let state = tempfile::tempdir().unwrap();
+        let state = private_tempdir();
         let voice_d = state.path().join("voice.d");
         std::fs::DirBuilder::new()
             .mode(0o700)

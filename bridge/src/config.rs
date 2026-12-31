@@ -68,6 +68,34 @@ pub struct BridgeConfig {
 }
 
 impl BridgeConfig {
+    /// Create the channel's state directory and any missing private parents.
+    pub fn create_state_root(&self) -> io::Result<()> {
+        crate::private_dir::create_all(&self.state_root)
+    }
+
+    /// Repair permissions on the managed channel root before voice or identity
+    /// storage uses it. A serving bridge supplies the directory it locked.
+    pub fn repair_state_root(&self, locked: Option<&std::fs::File>) {
+        use crate::private_dir::RepairOutcome;
+        match crate::private_dir::make_owner_only(&self.state_root, locked) {
+            Ok(RepairOutcome::Complete) => {}
+            Ok(RepairOutcome::Symlink) => {
+                static REPORTED: std::sync::Once = std::sync::Once::new();
+                REPORTED.call_once(|| {
+                    eprintln!(
+                        "Bridge state directory {:?} permissions were left as-is because it is a symlink.",
+                        self.state_root,
+                    );
+                });
+            }
+            Err(error) => eprintln!(
+                "Could not make bridge state directory {:?} owner-only ({error}). Use a real \
+                 directory owned by the bridge user with no group or other access.",
+                self.state_root,
+            ),
+        }
+    }
+
     /// The task store and harness share the task directory's parent as state.
     pub fn task_state_root(&self) -> &Path {
         self.tasks_dir

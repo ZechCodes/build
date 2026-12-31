@@ -33,7 +33,9 @@ impl SessionLeaves {
     pub(in crate::app) fn greet(&self, sender: &SessionSender) -> Value {
         let mut greeting = self.greeting.clone();
         greeting["bridge_epoch"] = json!(sender.bridge_epoch());
-        self.peers.get().advertise_voice(sender, &mut greeting);
+        self.peers
+            .get()
+            .advertise_peer_features(sender, &mut greeting);
         if sender.has_events() {
             let runtime = tokio::runtime::Handle::try_current().ok();
             self.pushes

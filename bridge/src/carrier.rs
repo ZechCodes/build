@@ -28,6 +28,7 @@ use crate::timing::WaitTimer;
 use crate::transport::{self, Envelope, Frame, KeyPairB64, OuterFields, SessionInit};
 use crate::transport_ledger::{StderrLedger, TransportEvent, TransportLedger};
 
+pub(crate) mod asset_cipher;
 #[cfg(test)]
 mod epoch_tests;
 #[cfg(test)]

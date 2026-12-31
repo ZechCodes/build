@@ -164,14 +164,36 @@ function validateFrame(frame, expectedSessionId) {
   };
 }
 
-function secretboxEncrypt(sessionKey, payloadBytes, nonceBytes) {
+function sealBytes(sessionKey, payloadBytes, nonceBytes) {
   const sodium = sodiumLib();
   const nonce = nonceBytes ?? sodium.randombytes_buf(NONCE_BYTES);
   const ciphertext = sodium.crypto_secretbox_easy(payloadBytes, nonce, sessionKey);
+  return { nonce, ciphertext };
+}
+
+function secretboxEncrypt(sessionKey, payloadBytes, nonceBytes) {
+  const { nonce, ciphertext } = sealBytes(sessionKey, payloadBytes, nonceBytes);
   return {
     nonce: toBase64(nonce),
     ciphertext: toBase64(ciphertext)
   };
+}
+
+/** The existing session secretbox, with nonce and ciphertext as raw bytes. */
+export async function sealSessionBytes({ sessionKeyB64, bytes }) {
+  await ensureReady();
+  const { nonce, ciphertext } = sealBytes(validateSessionKey(sessionKeyB64), bytes);
+  const sealed = new Uint8Array(nonce.length + ciphertext.length);
+  sealed.set(nonce);
+  sealed.set(ciphertext, nonce.length);
+  return sealed;
+}
+
+export async function openSessionBytes({ sessionKeyB64, bytes }) {
+  await ensureReady();
+  return sodiumLib().crypto_secretbox_open_easy(
+    bytes.subarray(NONCE_BYTES), bytes.subarray(0, NONCE_BYTES), validateSessionKey(sessionKeyB64),
+  );
 }
 
 export async function ready() {

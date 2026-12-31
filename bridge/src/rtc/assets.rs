@@ -1,0 +1,403 @@
+//! One optional encrypted byte lane beside a verified peer's app carrier.
+
+mod transfer;
+mod wire;
+
+use std::{
+    collections::BTreeMap,
+    future::{poll_fn, Future},
+    pin::pin,
+    sync::{Arc, Mutex},
+    task::Poll,
+    time::Duration,
+};
+
+use bytes::BytesMut;
+use serde_json::{json, Value};
+use tokio::{
+    sync::Notify,
+    task::JoinSet,
+    time::{self, Instant},
+};
+use uuid::Uuid;
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
+
+use super::ChannelSend;
+use crate::carrier::{CarrierHandle, FrameIntake, SessionSender};
+use transfer::{Metadata, Part, Reader, Rejection, Transfer};
+use wire::{Control, Open, Wire, FRAME_MAX};
+
+pub(super) const CHANNEL: (&str, u16) = ("assets", 3);
+const OPENING_SLOTS: usize = 2;
+const BACKLOG_MAX: usize = 64 * 1024;
+const BULK_MAX: usize = BACKLOG_MAX - FRAME_MAX;
+const IDLE: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(4);
+const BUSY_PACE: Duration = Duration::from_millis(12);
+
+pub(super) struct PeerAssets {
+    intake: Arc<FrameIntake>,
+    app: CarrierHandle,
+    binding: Uuid,
+    state: Mutex<Offer>,
+    stopped: Notify,
+}
+
+#[derive(Default)]
+struct Offer {
+    retired: bool,
+    app: Option<SessionSender>,
+}
+
+impl PeerAssets {
+    pub(super) fn new(intake: Arc<FrameIntake>, app: CarrierHandle) -> Arc<Self> {
+        Arc::new(Self {
+            intake,
+            app,
+            binding: Uuid::new_v4(),
+            state: Mutex::default(),
+            stopped: Notify::new(),
+        })
+    }
+
+    pub(super) fn advertise(&self, sender: &SessionSender, greeting: &mut Value) {
+        let Some(app) = self.intake.diagnostic_sender(sender, &self.app) else {
+            return;
+        };
+        if sender.read_scope() != app.read_scope() || !app.read_is_live() {
+            return;
+        }
+        let mut state = self.state.lock().unwrap();
+        if !state.retired {
+            state.app = Some(app);
+            greeting["asset_datachannel"] =
+                json!({"version": 1, "binding": self.binding.simple().to_string()});
+        }
+    }
+
+    pub(super) fn retire(&self) {
+        self.state.lock().unwrap().retired = true;
+        self.stopped.notify_waiters();
+    }
+
+    async fn retired(&self) {
+        let wait = self.stopped.notified();
+        if !self.state.lock().unwrap().retired {
+            wait.await;
+        }
+    }
+
+    fn grant(&self) -> Option<(SessionSender, Wire)> {
+        let state = self.state.lock().unwrap();
+        let app = state.app.clone().filter(|_| !state.retired)?;
+        let cipher = self.intake.asset_cipher(&app, &self.app)?;
+        Some((app, Wire::new(cipher, *self.binding.as_bytes())))
+    }
+
+    pub(super) fn serve(
+        self: Arc<Self>,
+        channel: Arc<dyn DataChannel>,
+        app_channel: Arc<dyn DataChannel>,
+        app_send: Arc<ChannelSend>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            tokio::select! {
+                biased;
+                _ = self.retired() => {},
+                _ = serve(&self, &channel, app_channel, app_send) => {},
+            }
+            self.retire();
+            let _ = channel.close().await;
+        })
+    }
+}
+
+async fn serve(
+    peer: &PeerAssets,
+    channel: &Arc<dyn DataChannel>,
+    app_channel: Arc<dyn DataChannel>,
+    app_send: Arc<ChannelSend>,
+) -> Option<()> {
+    let first = next_packet(channel.as_ref()).await?;
+    let (app, mut wire) = peer.grant()?;
+    if !matches!(wire.receive(&first), Some((0, Control::Bind))) {
+        return None;
+    }
+    let mut line = Line {
+        channel: channel.as_ref(),
+        app_channel,
+        app_send,
+        peer,
+        app,
+        wire,
+        last_bulk: None,
+    };
+    line.control(0, json!({"type": "bound"})).await?;
+    let opening = line.app.opening();
+    let mut downloads = Downloads::default();
+    tokio::select! {
+        biased;
+        _ = opening.closed() => None,
+        answer = downloads.run(&mut line) => answer,
+    }
+}
+
+async fn next_packet(channel: &dyn DataChannel) -> Option<BytesMut> {
+    loop {
+        match channel.poll().await? {
+            DataChannelEvent::OnMessage(message) if !message.is_string => {
+                return Some(message.data)
+            }
+            DataChannelEvent::OnMessage(_)
+            | DataChannelEvent::OnClose
+            | DataChannelEvent::OnClosing => return None,
+            _ => (),
+        }
+    }
+}
+
+struct Line<'a> {
+    channel: &'a dyn DataChannel,
+    app_channel: Arc<dyn DataChannel>,
+    app_send: Arc<ChannelSend>,
+    peer: &'a PeerAssets,
+    app: SessionSender,
+    wire: Wire,
+    last_bulk: Option<Instant>,
+}
+
+impl Line<'_> {
+    async fn bulk_room(&self) -> bool {
+        let Ok(outstanding) = self.channel.outstanding_bytes().await else {
+            return false;
+        };
+        if outstanding + FRAME_MAX > BULK_MAX {
+            return false;
+        }
+        let interactive = self
+            .app_send
+            .writing
+            .load(std::sync::atomic::Ordering::Acquire)
+            || self
+                .app_channel
+                .outstanding_bytes()
+                .await
+                .unwrap_or(usize::MAX)
+                > 0;
+        !interactive
+            || (outstanding == 0 && self.last_bulk.is_none_or(|at| at.elapsed() >= BUSY_PACE))
+    }
+
+    async fn control(&mut self, id: u32, value: Value) -> Option<()> {
+        let frame = self.wire.control(id, value)?;
+        self.write(frame).await
+    }
+
+    async fn data(&mut self, id: u32, part: &Part) -> Option<()> {
+        let frame = self.wire.data(id, part.offset, &part.bytes)?;
+        self.write(frame).await?;
+        self.last_bulk = Some(Instant::now());
+        Some(())
+    }
+
+    async fn write(&self, frame: BytesMut) -> Option<()> {
+        if self.channel.outstanding_bytes().await.ok()? + frame.len() > BACKLOG_MAX {
+            return None;
+        }
+        let mut send = pin!(self.channel.try_send(frame));
+        // Polling can park on the native core lock. Check authority on each
+        // poll, including the one that actually enqueues the frame.
+        poll_fn(|cx| {
+            let state = self.peer.state.lock().unwrap();
+            if state.retired {
+                return Poll::Ready(None);
+            }
+            self.app
+                .while_read_live(|| send.as_mut().poll(cx).map(|result| result.ok()))
+                .unwrap_or(Poll::Ready(None))
+        })
+        .await
+    }
+
+    async fn refused(&mut self, id: u32, error: Rejection) -> Option<()> {
+        self.control(
+            id,
+            json!({"type": "error", "code": error.code, "retryable": error.retryable}),
+        )
+        .await
+    }
+}
+
+enum Work {
+    Opened(u32, Result<(Reader, Metadata), Rejection>),
+    Read(u32, Result<Part, Rejection>),
+}
+
+#[derive(Default)]
+struct Downloads {
+    transfers: BTreeMap<u32, Transfer>,
+    jobs: JoinSet<Work>,
+    reading: bool,
+    part: Option<(u32, Part)>,
+    highest: u32,
+    last_read: u32,
+}
+
+impl Downloads {
+    async fn run(&mut self, line: &mut Line<'_>) -> Option<()> {
+        let mut tick = time::interval(POLL);
+        tick.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                packet = next_packet(line.channel) => {
+                    let (id, control) = line.wire.receive(&packet?)?;
+                    self.control(line, id, control).await?;
+                }
+                result = self.jobs.join_next(), if !self.jobs.is_empty() => {
+                    self.settle(line, result?.ok()?).await?;
+                }
+                _ = tick.tick(), if !self.transfers.is_empty() => self.expire(line).await?,
+            }
+            self.pump(line).await?;
+        }
+    }
+
+    async fn control(&mut self, line: &mut Line<'_>, id: u32, control: Control) -> Option<()> {
+        match control {
+            Control::Open(request) if id > self.highest => self.open(line, id, request).await,
+            Control::Credit { count } if id > 0 && id <= self.highest => self
+                .transfers
+                .get_mut(&id)
+                .map_or(Some(()), |transfer| transfer.add_credit(count)),
+            Control::Cancel if id > 0 && id <= self.highest => {
+                self.remove(id);
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
+    async fn open(&mut self, line: &mut Line<'_>, id: u32, request: Open) -> Option<()> {
+        self.highest = id;
+        let transfer = Transfer::new(request.credit)?;
+        let execution = line.peer.intake.execution();
+        if self.transfers.len() >= OPENING_SLOTS || self.jobs.len() >= OPENING_SLOTS {
+            return line.refused(id, Rejection::busy()).await;
+        }
+        let Some(permit) = execution.try_asset_read() else {
+            return line.refused(id, Rejection::busy()).await;
+        };
+        let app = line.app.clone();
+        self.transfers.insert(id, transfer);
+        self.jobs.spawn_blocking(move || {
+            Work::Opened(id, Reader::open(&execution, &app, request, permit))
+        });
+        Some(())
+    }
+
+    async fn settle(&mut self, line: &mut Line<'_>, result: Work) -> Option<()> {
+        match result {
+            Work::Opened(id, opened) if self.transfers.contains_key(&id) => match opened {
+                Ok((reader, metadata)) => {
+                    line.control(id, json!({"type": "opened", "asset": metadata}))
+                        .await?;
+                    self.ready_or_finish(line, id, reader).await
+                }
+                Err(error) => self.fail(line, id, error).await,
+            },
+            Work::Opened(..) => Some(()),
+            Work::Read(id, part) => {
+                self.reading = false;
+                if !self.transfers.contains_key(&id) {
+                    return Some(());
+                }
+                match part {
+                    Ok(part) => {
+                        self.part = Some((id, part));
+                        Some(())
+                    }
+                    Err(error) => self.fail(line, id, error).await,
+                }
+            }
+        }
+    }
+
+    async fn ready_or_finish(
+        &mut self,
+        line: &mut Line<'_>,
+        id: u32,
+        reader: Reader,
+    ) -> Option<()> {
+        if reader.complete() {
+            line.control(id, json!({"type": "finished"})).await?;
+            self.remove(id);
+        } else {
+            self.transfers.get_mut(&id)?.ready(Box::new(reader));
+        }
+        Some(())
+    }
+
+    async fn pump(&mut self, line: &mut Line<'_>) -> Option<()> {
+        if !line.app.read_is_live() {
+            return None;
+        }
+        if self.reading
+            || (self.part.is_none() && self.next_reader().is_none())
+            || !line.bulk_room().await
+        {
+            return Some(());
+        }
+        if let Some((id, part)) = self.part.take() {
+            line.data(id, &part).await?;
+            self.ready_or_finish(line, id, part.reader).await?;
+            tokio::task::yield_now().await;
+        }
+        if let Some(id) = self
+            .next_reader()
+            .filter(|_| self.jobs.len() < OPENING_SLOTS)
+        {
+            if line.bulk_room().await {
+                let reader = self.transfers.get_mut(&id)?.take_reader()?;
+                let app = line.app.clone();
+                self.last_read = id;
+                self.reading = true;
+                self.jobs
+                    .spawn_blocking(move || Work::Read(id, reader.read(&app)));
+            }
+        }
+        Some(())
+    }
+
+    fn next_reader(&self) -> Option<u32> {
+        self.transfers
+            .iter()
+            .filter(|(_, transfer)| transfer.can_read())
+            .min_by_key(|(id, _)| (**id <= self.last_read, **id))
+            .map(|(id, _)| *id)
+    }
+
+    async fn expire(&mut self, line: &mut Line<'_>) -> Option<()> {
+        let expired = self
+            .transfers
+            .iter()
+            .filter(|(_, transfer)| transfer.activity.elapsed() >= IDLE)
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>();
+        for id in expired {
+            self.fail(line, id, Rejection::new("timeout")).await?;
+        }
+        Some(())
+    }
+
+    async fn fail(&mut self, line: &mut Line<'_>, id: u32, error: Rejection) -> Option<()> {
+        self.remove(id);
+        line.refused(id, error).await
+    }
+
+    fn remove(&mut self, id: u32) {
+        self.transfers.remove(&id);
+        if self.part.as_ref().is_some_and(|(held, _)| *held == id) {
+            self.part = None;
+        }
+    }
+}

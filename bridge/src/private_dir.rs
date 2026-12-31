@@ -18,9 +18,14 @@ pub(crate) fn create_all(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-/// Remove write access for other accounts on an owned, real directory. If
-/// startup already locked it, the configured name must still name that inode.
-pub(crate) fn remove_other_writers(path: &Path, locked: Option<&File>) -> io::Result<()> {
+pub(crate) enum RepairOutcome {
+    Complete,
+    Symlink,
+}
+
+/// Make an owned, real directory owner-only. If startup already locked it,
+/// the configured name must still name that inode.
+pub(crate) fn make_owner_only(path: &Path, locked: Option<&File>) -> io::Result<RepairOutcome> {
     if let Some(directory) = locked {
         return repair_directory(path, directory);
     }
@@ -30,19 +35,27 @@ pub(crate) fn remove_other_writers(path: &Path, locked: Option<&File>) -> io::Re
         Mode::empty(),
     ) {
         Ok(directory) => File::from(directory),
-        Err(Errno::NOENT) => return Ok(()), // The identity writer will create it privately.
+        Err(Errno::NOENT) => return Ok(RepairOutcome::Complete), // Identity will create it privately.
+        Err(Errno::LOOP | Errno::NOTDIR)
+            if fs::symlink_metadata(path).is_ok_and(|entry| entry.is_symlink()) =>
+        {
+            return Ok(RepairOutcome::Symlink);
+        }
         Err(error) => return Err(error.into()),
     };
     repair_directory(path, &directory)
 }
 
-fn repair_directory(path: &Path, directory: &File) -> io::Result<()> {
+fn repair_directory(path: &Path, directory: &File) -> io::Result<RepairOutcome> {
     let entry = fs::symlink_metadata(path)?;
+    if entry.is_symlink() {
+        return Ok(RepairOutcome::Symlink);
+    }
     let opened = directory.metadata()?;
     if !entry.is_dir() || (entry.dev(), entry.ino()) != (opened.dev(), opened.ino()) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "the configured path is a symlink or the directory changed",
+            "the configured directory changed",
         ));
     }
     if opened.uid() != rustix::process::geteuid().as_raw() {
@@ -52,10 +65,10 @@ fn repair_directory(path: &Path, directory: &File) -> io::Result<()> {
         ));
     }
     let mode = opened.mode() & 0o7777;
-    if mode & 0o022 != 0 {
-        directory.set_permissions(Permissions::from_mode(mode & !0o022))?;
+    if mode & 0o077 != 0 {
+        directory.set_permissions(Permissions::from_mode(mode & !0o077))?;
     }
-    Ok(())
+    Ok(RepairOutcome::Complete)
 }
 
 #[cfg(test)]
@@ -74,7 +87,7 @@ mod tests {
         fs::create_dir(&original).unwrap();
         fs::set_permissions(&original, Permissions::from_mode(0o775)).unwrap();
 
-        assert!(remove_other_writers(&original, Some(&locked)).is_err());
+        assert!(make_owner_only(&original, Some(&locked)).is_err());
         for path in [original, renamed] {
             assert_eq!(
                 fs::metadata(path).unwrap().permissions().mode() & 0o777,

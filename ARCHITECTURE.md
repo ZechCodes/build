@@ -1957,7 +1957,7 @@ A bridge on either channel mounts one voice registry and one conversation slot.
 It reads the channel state root's private `voice.d/` directory and independently
 accepts the original owner-only `voice.json` for the reserved legacy entry.
 New channel state directories are created with owner-only permissions. Startup
-removes group and other write permission from an existing channel state root
+removes all group and other access from an existing channel state root
 when it is a real directory owned by the bridge user. Parent directories and
 provider-owned paths keep their own permissions. Pairing repeats the state root
 check before saving an identity. A custom identity directory keeps its existing

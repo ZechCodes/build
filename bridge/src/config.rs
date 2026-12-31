@@ -76,12 +76,23 @@ impl BridgeConfig {
     /// Repair permissions on the managed channel root before voice or identity
     /// storage uses it. A serving bridge supplies the directory it locked.
     pub fn repair_state_root(&self, locked: Option<&std::fs::File>) {
-        if let Err(error) = crate::private_dir::remove_other_writers(&self.state_root, locked) {
-            eprintln!(
-                "Voice state directory {:?} was refused: {error}. Use a real directory owned by \
-                 the bridge user and remove group and other write permissions.",
+        use crate::private_dir::RepairOutcome;
+        match crate::private_dir::make_owner_only(&self.state_root, locked) {
+            Ok(RepairOutcome::Complete) => {}
+            Ok(RepairOutcome::Symlink) => {
+                static REPORTED: std::sync::Once = std::sync::Once::new();
+                REPORTED.call_once(|| {
+                    eprintln!(
+                        "Bridge state directory {:?} permissions were left as-is because it is a symlink.",
+                        self.state_root,
+                    );
+                });
+            }
+            Err(error) => eprintln!(
+                "Could not make bridge state directory {:?} owner-only ({error}). Use a real \
+                 directory owned by the bridge user with no group or other access.",
                 self.state_root,
-            );
+            ),
         }
     }
 

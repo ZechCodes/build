@@ -474,28 +474,48 @@ async fn poll_until_approved_ends_on_a_forbidden_device() {
 
 #[tokio::test]
 async fn standalone_pair_repairs_the_default_channel_root() {
-    pair_with_old_channel_permissions(false).await;
+    pair_with_old_channel_permissions(PairingState::Managed).await;
 }
 
 #[tokio::test]
 async fn standalone_pair_warns_and_preserves_a_custom_identity_parent() {
-    pair_with_old_channel_permissions(true).await;
+    pair_with_old_channel_permissions(PairingState::CustomIdentity).await;
 }
 
-async fn pair_with_old_channel_permissions(custom_identity: bool) {
+#[tokio::test]
+async fn standalone_pair_reports_a_symlinked_state_root_once_and_preserves_its_mode() {
+    pair_with_old_channel_permissions(PairingState::Symlink).await;
+}
+
+#[derive(PartialEq, Eq)]
+enum PairingState {
+    Managed,
+    CustomIdentity,
+    Symlink,
+}
+
+async fn pair_with_old_channel_permissions(state: PairingState) {
     let home = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let root = home.path().join(".local/state/build-dev");
+    let channel_root = home.path().join(".local/state/build-dev");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
-        .create(&root)
+        .create(&channel_root)
         .unwrap();
+    let root = if state == PairingState::Symlink {
+        let supplied = home.path().join("linked-state");
+        fs::rename(&channel_root, &supplied).unwrap();
+        std::os::unix::fs::symlink(&supplied, &channel_root).unwrap();
+        supplied
+    } else {
+        channel_root.clone()
+    };
     fs::set_permissions(&root, fs::Permissions::from_mode(0o775)).unwrap();
     let custom = home.path().join("supplied");
-    let identity_path = if custom_identity {
+    let identity_path = if state == PairingState::CustomIdentity {
         fs::create_dir(&custom).unwrap();
         fs::set_permissions(&custom, fs::Permissions::from_mode(0o775)).unwrap();
         custom.join("identity.json")
@@ -513,7 +533,7 @@ async fn pair_with_old_channel_permissions(custom_identity: bool) {
         .env("BRIDGE_DEVICE_NAME", "pairing-fixture")
         .arg("pair")
         .kill_on_drop(true);
-    if custom_identity {
+    if state == PairingState::CustomIdentity {
         command.env("BRIDGE_IDENTITY_FILE", &identity_path);
     }
     let output = tokio::time::timeout(Duration::from_secs(10), command.output())
@@ -536,14 +556,35 @@ async fn pair_with_old_channel_permissions(custom_identity: bool) {
         fs::metadata(identity_path).unwrap().permissions().mode() & 0o7777,
         0o600
     );
-    assert_eq!(
-        fs::metadata(root).unwrap().permissions().mode() & 0o7777,
-        0o755
-    );
-    if custom_identity {
-        assert_custom_identity_warning(&custom, &output.stderr);
-    }
+    assert_paired_state_mode(state, &channel_root, &custom, &output.stderr);
     server.verify().await;
+}
+
+fn assert_paired_state_mode(
+    state: PairingState,
+    root: &std::path::Path,
+    custom: &std::path::Path,
+    stderr: &[u8],
+) {
+    let mode = fs::metadata(root).unwrap().permissions().mode() & 0o7777;
+    if state == PairingState::Symlink {
+        assert!(root.is_symlink());
+        assert_eq!(mode, 0o775);
+        let stderr = String::from_utf8_lossy(stderr);
+        assert!(stderr.contains(&*root.to_string_lossy()), "{stderr}");
+        assert_eq!(
+            stderr
+                .matches("permissions were left as-is because it is a symlink")
+                .count(),
+            1,
+            "{stderr}"
+        );
+    } else {
+        assert_eq!(mode, 0o700);
+    }
+    if state == PairingState::CustomIdentity {
+        assert_custom_identity_warning(custom, stderr);
+    }
 }
 
 async fn approval_with_old_permissions_restored(root: std::path::PathBuf) -> MockServer {

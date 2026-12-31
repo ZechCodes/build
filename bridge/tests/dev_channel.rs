@@ -626,11 +626,11 @@ fn serving_creates_private_channel_state_and_missing_parents() {
 }
 
 #[test]
-fn serving_removes_other_writers_only_from_its_own_real_state_root() {
+fn serving_makes_only_its_own_real_state_root_owner_only() {
     use std::fs;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
-    for use_symlink in [false, true] {
+    for (state_mode, use_symlink) in [(0o755, false), (0o775, false), (0o777, true)] {
         let home = tempfile::Builder::new()
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir()
@@ -645,9 +645,9 @@ fn serving_removes_other_writers_only_from_its_own_real_state_root() {
             channel_root.clone()
         };
         let external_tasks = home.path().join("task-state-override");
-        for directory in [&state, &external_tasks] {
+        for (directory, mode) in [(&state, state_mode), (&external_tasks, 0o777)] {
             fs::create_dir(directory).unwrap();
-            fs::set_permissions(directory, fs::Permissions::from_mode(0o777)).unwrap();
+            fs::set_permissions(directory, fs::Permissions::from_mode(mode)).unwrap();
         }
         if use_symlink {
             symlink(&state, &channel_root).unwrap();
@@ -665,14 +665,19 @@ fn serving_removes_other_writers_only_from_its_own_real_state_root() {
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&parent), 0o775);
         assert_eq!(mode(&external_tasks), 0o777);
-        assert_eq!(mode(&state), if use_symlink { 0o777 } else { 0o755 });
+        assert_eq!(mode(&state), if use_symlink { state_mode } else { 0o700 });
         if use_symlink {
             assert!(channel_root.is_symlink());
             assert!(
                 stderr.contains(&*channel_root.to_string_lossy()),
                 "{stderr}"
             );
-            assert!(stderr.contains("remove group and other write"), "{stderr}");
+            assert_eq!(
+                stderr
+                    .matches("permissions were left as-is because it is a symlink")
+                    .count(),
+                1
+            );
         }
     }
 }

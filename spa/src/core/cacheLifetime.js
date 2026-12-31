@@ -252,6 +252,7 @@ function recordOfBytes(head, { bytes, of, ...file }) {
  *  reopen) is kept as it is, or refreshed from its first page when there is a
  *  reader to read it with. */
 async function fileRecordOf(head, file, readPage, guard) {
+  if (file.unchanged) return { file: pagedHead(file, { of: file.of }) };
   if (file.streamed) return { file, drop: bodyPagesDrop(head) };
   if (file.bytes) return recordOfBytes(head, file);
   if (file.paged) return readPage ? readFilePages(head, file, readPage, guard) : { file };

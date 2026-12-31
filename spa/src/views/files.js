@@ -453,10 +453,16 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     if (stored) restartedTo = `${path}\n${(await heldRecord(address))?.value?.file?.of}`;
   };
 
+  /** Media over the asset GET, which answers bytes for the cache and so
+   *  takes a file kept there. */
+  const readMediaAsset = async (path) => {
+    const address = isMediaPath(pathOf(path)) ? fileAddress(path) : null;
+    if (!address) return null;
+    return readFileAsset(address.deviceId, scopeOf(path), pathOf(path), fileFromRecord(await heldRecord(address)));
+  };
+
   const readFileAnswer = async (path) => {
-    // The asset GET answers bytes for the cache, so it takes a file kept there.
-    const asset = isMediaPath(pathOf(path)) && fileAddress(path)
-      ? await readFileAsset(cacheScope.deviceId, scopeOf(path), pathOf(path)) : null;
+    const asset = await readMediaAsset(path);
     if (asset) return asset;
     const raw = bridgeCapabilities(cacheScope?.deviceId)?.bodies?.mediaRawPages === true && isMediaPath(pathOf(path));
     const params = {

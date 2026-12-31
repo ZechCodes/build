@@ -37,6 +37,18 @@ const pictureShown = (page) => page.waitForFunction(() => document.querySelector
 const recordOf = (page, sub) => page.evaluate((address) => window.__layoutModules.cache.readCached(address),
   { deviceId, entityId, kind: "file", sub });
 
+/** Count in `bodyBytes` what the page reads of the assets it opens. */
+const countBodyBytes = (page) => page.evaluate((deviceId) => {
+  const { assets } = window.__layoutModules.contexts.contextFor(deviceId).session;
+  const open = assets.open;
+  window.bodyBytes = 0;
+  assets.open = async (...asked) => {
+    const asset = await open(...asked);
+    const counted = new TransformStream({ transform(part, out) { window.bodyBytes += part.byteLength; out.enqueue(part); } }, undefined, { highWaterMark: 0 });
+    return { ...asset, stream: asset.stream.pipeThrough(counted) };
+  };
+}, deviceId);
+
 const withFiles = ({ worker = true, streams = true } = {}, check) => session.withPage(async ({ page, basePath }) => {
   page.setDefaultTimeout(10_000);
   await page.exposeFunction("diskRpc", (method, { path, range }) => {
@@ -56,6 +68,7 @@ const withFiles = ({ worker = true, streams = true } = {}, check) => session.wit
   }, basePath);
   if (worker) await useDownloadWorker(page);
   if (streams) await signInDevice(page);
+  if (streams) await countBodyBytes(page);
   await page.evaluate(({ deviceId, scope }) => {
     const { files, scope: { scopeFor } } = window.__layoutModules;
     window.mountFiles = () => {
@@ -95,6 +108,31 @@ it("shows a large picture from one GET, and paints it from the cache after", asy
     await page.evaluate(() => window.mountFiles());
     await openFile(page, "photo.png");
     await pictureShown(page);
+    expect(read).toEqual([]);
+  });
+});
+
+it("downloads a kept picture again only once it has changed", async () => {
+  await withFiles({}, async (page) => {
+    await openFile(page, "photo.png");
+    await pictureShown(page);
+    const sent = () => page.evaluate(() => window.bodyBytes);
+    const reopened = async (reads) => {
+      await page.evaluate(() => window.mountFiles());
+      await openFile(page, "photo.png");
+      await expect.poll(() => asked("photo.png").length).toBe(reads);
+      await pictureShown(page);
+    };
+    const first = await sent();
+    const before = (await recordOf(page, "photo.png")).value;
+    await reopened(2);
+    await expect.poll(async () => (await recordOf(page, "photo.png")).value.openedAt).toBeGreaterThan(before.openedAt);
+    expect((await recordOf(page, "photo.png")).value.file).toEqual(before.file);
+    expect(await sent()).toBe(first);
+    server.files.set("photo.png", { bytes: LARGE_PICTURE, etag: '"p2"', mime: "image/png" });
+    await reopened(3);
+    await expect.poll(async () => (await recordOf(page, "photo.png")).value.file.of).toBe('"p2"');
+    expect(await sent()).toBe(first + LARGE_PICTURE.length);
     expect(read).toEqual([]);
   });
 });

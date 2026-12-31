@@ -39,10 +39,17 @@ const shownWhole = ({ mime, size }) => fileBodyReading(mime) === "media" && size
 /**
  * A picture, sound or video in Files as `cacheFileBody` keeps it: `bytes`, or
  * `streamed` with none for a video played from the bridge, and the version
- * they are `of`. Null where the caller should ask `fs.read`.
+ * they are `of`. `held`, the record kept before, comes back `unchanged` with
+ * its pages left as they are where it is still this version. Null where the
+ * caller should ask `fs.read`.
  */
-export async function readFileAsset(deviceId, scope, path) {
-  const asset = await readPreviewAsset(deviceId, fileAsset(scope, path), shownWhole);
+export async function readFileAsset(deviceId, scope, path, held = null) {
+  let unchanged = false;
+  const asset = await readPreviewAsset(deviceId, fileAsset(scope, path), (opened) => {
+    unchanged = Boolean(held?.paged) && held.of === opened.etag;
+    return !unchanged && shownWhole(opened);
+  });
+  if (unchanged) return { ...held, unchanged };
   if (!asset) return null;
   const { mime, size, etag, bytes } = asset;
   return { path, mime, size, of: etag, truncated: false, editable: false, ...(bytes ? { bytes } : { streamed: true }) };

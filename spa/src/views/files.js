@@ -61,7 +61,9 @@ import { mountFileTree } from "../core/fileTree.js";
 import { locateRooted, mountFileRoots, rootedKey } from "../core/fileRoots.js";
 import { mountFileTabs } from "../core/fileTabs.js";
 import { createMediaBody, releaseMediaSource } from "../core/mediaBlob.js";
+import { canStreamMedia } from "../core/mediaStream.js";
 import { LOADING, mediaFailure, WAITING } from "../core/mediaPlaceholder.js";
+import { readFileAsset, streamedFileBody } from "../core/previewAsset.js";
 import { attachPreviewMedia, isPicturePath, showMediaCard } from "../core/previewMedia.js";
 import { requestPriorityFields } from "../core/readRequests.js";
 import { bridgeAdapter, bridgeCapabilities, onBridgeGreeted } from "../core/changeEvents.js";
@@ -451,7 +453,11 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     if (stored) restartedTo = `${path}\n${(await heldRecord(address))?.value?.file?.of}`;
   };
 
-  const readFileAnswer = (path) => {
+  const readFileAnswer = async (path) => {
+    // The asset GET answers bytes for the cache, so it takes a file kept there.
+    const asset = isMediaPath(pathOf(path)) && fileAddress(path)
+      ? await readFileAsset(cacheScope.deviceId, scopeOf(path), pathOf(path)) : null;
+    if (asset) return asset;
     const raw = bridgeCapabilities(cacheScope?.deviceId)?.bodies?.mediaRawPages === true && isMediaPath(pathOf(path));
     const params = {
       ...scopeOf(path), path: pathOf(path),
@@ -800,12 +806,32 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
     });
   };
 
+  /** Leave a preview its record can no longer show, for what `next` puts there. */
+  const leavePreview = (path, state, next) => {
+    if (!editorIsCurrent(path, state)) return;
+    viewerState = null;
+    next();
+  };
+
+  /** A video kept as its facts alone plays from the bridge. */
+  const paintStreamedFile = async (host, path, file) => {
+    const state = viewerState;
+    host.innerHTML = mediaPreviewHtml("video");
+    if (!(await canStreamMedia())) return leavePreview(path, state, () => void retryPicture(path));
+    if (!host.isConnected || !editorIsCurrent(path, state)) return;
+    bindPreviewMedia(host, streamedFileBody(cacheScope.deviceId, scopeOf(path), { ...file, path: pathOf(path) }), {
+      ...mediaPreview(path, file),
+      onLost: (error) => leavePreview(path, state, () => showReadFailure(path, error, "cannot read")),
+    });
+  };
+
   const paintReadingMode = (path, snapshot) => {
     const host = previewEl.querySelector(".file-reading-layer");
     const file = previewFile(snapshot);
     const mode = previewModeFor(file.mime, file.truncated);
     sourceOverride = snapshot.mode === "source";
     stopPagedView();
+    if (file.streamed) return void paintStreamedFile(host, path, file);
     if (file.paged) return paintPagedFile(host, path, file);
     const dotenv = shouldMaskDotenv(pathOf(path), mode, sourceOverride)
       ? renderDotenvSourceHtml(snapshot.value)

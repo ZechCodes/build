@@ -603,7 +603,8 @@ const sourceFingerprintParts = {
   // all held workers. The request and selector are unchanged. Cache admission
   // fences newer pushes and rechecks project-worker support.
   // #2131: the same agent.list uses the device-gated roster parameters and can clear stale detail.
-  "core/cacheSync.js": ["68fffc34", "ecc5c3ce", "04b886ee", "e1f9e158", "97231b1a", "aff6374b", "3e44397a", "e2bbb1fa"],
+  // #2172: a picture, sound or video is refreshed over one asset GET where the session has it; fs.read is unchanged.
+  "core/cacheSync.js": ["f57b3224", "35c617d5", "7b6d29c8", "6eaff5f0", "e8aa4fa7", "6f9ae736", "9f7ba973", "e1aab1ff"],
   // #997 runtime-board captureDecisionView.js:142: branch choices join cached runtime run bodies; existing RPC and mutation dispatch unchanged.
   "core/captureDecisionView.js": ["57c9ee1d", "7218f452", "6b6f956c", "41b03c1b", "12278a8d", "f9477d76", "1223f4d6", "327bd811"],
   // #997 changeEvents.js:832: pass the accepted greeting version with existing compaction invalidation reads; no new RPC method.
@@ -885,7 +886,7 @@ const sourceFingerprintParts = {
   "core/taskAggregateReads.js": ["18140385", "4b9fb7c0", "caf0d8fc", "6d8751f1", "cd610d19", "de1a848a", "98471fdd", "74668b76"],
   // #461: a failed card's Retry reads tasks.attachment again past the cached copy, with the same method and arguments.
   // #2172: a whole preview comes over one asset GET where the session has it; tasks.attachment pages are unchanged.
-  "core/taskAttachmentBodies.js": ["9386aaa4", "392c03da", "637967b5", "8346d4d4", "0cb0d586", "0836de2e", "3de13675", "43ad4b7e"],
+  "core/taskAttachmentBodies.js": ["572f4f16", "59f27fd0", "d2fe9b33", "8f6234f3", "abe65e77", "76905d6d", "98ffef73", "d1dcbad9"],
   "core/taskBodyWrites.js": ["f957ea76", "1eec90f4", "f6421f21", "60f199a7", "3041eeb8", "6a2061bd", "c4ece2a8", "c5885a52"],
   // #261: the preview strip markup is shared; RPC call sites and params are unchanged.
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
@@ -1134,7 +1135,8 @@ const sourceFingerprintParts = {
   // #1052 retry review: settings-owned results alone authorize totals/empty states; pending pulls hide earlier errors. RPC edges stay unchanged.
   "views/environmentsSettings.js": ["c75f5124", "da3671ff", "f95a1de8", "0e7ac11f", "d253bf81", "6bfcc8d9", "4e21f2bb", "c7fe7bef"],
   // #461: a picture's card repeats the existing file read on Retry, or once the computer is back; methods and params are unchanged.
-  "views/files.js": ["c9d4b253", "8df6b849", "a0904af2", "21d5db46", "35435664", "1955c7b0", "3524320b", "1cc5d647"],
+  // #2172: a picture, sound or video is read over one asset GET where the session has it; fs.read is unchanged.
+  "views/files.js": ["2a1ab38c", "f469587b", "bc0adad5", "11aa9fae", "6e0ce056", "dd4cb50e", "5a53cac8", "6e152d5f"],
   "views/projectChanges.js": ["a026e8d5", "a98c8426", "fcbe395b", "700f1af4", "87ac760b", "0241758c", "11c8e263", "641fb899"],
   // #1316 shares the scoped source dispatch with the routed settings section.
   // #1488: Share the folder dialog shell while keeping the existing scoped source dispatch.

@@ -3,6 +3,7 @@
 // the cache, and — past the cap — kept in page records (#95).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { base64OfBytes } from "../src/core/base64.js";
 import { IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 
 let bodies, localCache, thresholds;
@@ -79,7 +80,7 @@ describe("a task page's attachment bodies", () => {
     const bytes = new Uint8Array(size).fill(65);
     const call = vi.fn(async (_method, params) => {
       const offset = params.offset || 0;
-      return { mime: "video/mp4", size, offset, content_b64: pages.base64Of(bytes.subarray(offset, offset + params.length)) };
+      return { mime: "video/mp4", size, offset, content_b64: base64OfBytes(bytes.subarray(offset, offset + params.length)) };
     });
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     const body = await held.load("/store/large.mp4");
@@ -147,7 +148,7 @@ describe("a task page's attachment bodies", () => {
     const call = vi.fn(async (_method, params) => {
       const offset = params.offset || 0;
       const piece = whole.subarray(offset, offset + 2 * 1_048_576);
-      return { path: params.path, mime: "video/mp4", size, offset, content_b64: pages.base64Of(piece) };
+      return { path: params.path, mime: "video/mp4", size, offset, content_b64: base64OfBytes(piece) };
     });
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     const body = await held.load("/store/long.mp4");
@@ -172,7 +173,7 @@ describe("a task page's attachment bodies", () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = pages.BODY_PAGE_BYTES + 3;
     const whole = new Uint8Array(size).fill(65);
-    const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64: pages.base64Of(whole) }));
+    const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64: base64OfBytes(whole) }));
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     const answer = await held.load("/store/old.mp4");
     expect(call).toHaveBeenCalledTimes(1);
@@ -192,7 +193,7 @@ describe("a task page's attachment bodies", () => {
   it("keeps the newest two large videos per task and evicts their pages with old heads", async () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = thresholds.ATTACHMENT_BODY_MAX_BYTES + 1;
-    const content_b64 = pages.base64Of(new Uint8Array(size).fill(88));
+    const content_b64 = base64OfBytes(new Uint8Array(size).fill(88));
     const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64 }));
     const held = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     for (const name of ["a", "b", "c"]) await held.load(`/store/${name}.mp4`);
@@ -210,7 +211,7 @@ describe("a task page's attachment bodies", () => {
   it("expires large video pages after 72 hours when the task is opened again", async () => {
     const pages = await import("../src/core/bodyPages.js");
     const size = thresholds.ATTACHMENT_BODY_MAX_BYTES + 1;
-    const content_b64 = pages.base64Of(new Uint8Array(size).fill(88));
+    const content_b64 = base64OfBytes(new Uint8Array(size).fill(88));
     const call = vi.fn(async () => ({ mime: "video/mp4", size, content_b64 }));
     const first = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call });
     await first.load("/store/stale.mp4");

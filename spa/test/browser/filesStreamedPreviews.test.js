@@ -1,0 +1,153 @@
+// Pictures and videos in Files over the bridge's authorized asset GET.
+import { readFile } from "node:fs/promises";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { assetServer, signInDevice } from "./assetServer.mjs";
+import { downloadWorker, useDownloadWorker } from "./downloadWorker.mjs";
+import { SHELL_HTML, SHELL_STYLES, openFile } from "./filesExplorerSeed.mjs";
+import { loadBrowserModules, mountLayout, openLayoutSession } from "./layoutHarness.mjs";
+
+const MIB = 1024 * 1024;
+const deviceId = "asset-device";
+const scope = { project_id: "preview-project", source_id: "docs", source_path: "/workspace/docs" };
+const entityId = `project:${JSON.stringify([scope.project_id, scope.source_id, scope.source_path])}`;
+const server = assetServer();
+const recording = await readFile(new URL("../../../design/landing-review/devices-2025/desktop-animatic.webm", import.meta.url));
+const picture = await readFile(new URL("../../../design/tasks-dashboard/tasks111-desktop-dark.png", import.meta.url));
+// Valid media with trailing padding, so no large file is checked in.
+const LARGE = Buffer.concat([recording, Buffer.alloc(12 * MIB)]);
+const LARGE_PICTURE = Buffer.concat([picture, Buffer.alloc(3 * MIB)]);
+
+let session;
+let read;
+beforeAll(async () => { session = await openLayoutSession({ plugins: [downloadWorker, server.plugin] }); });
+afterAll(async () => { await session?.close(); });
+beforeEach(() => {
+  read = [];
+  server.requests.length = 0;
+  server.files.clear();
+  server.files.set("clip.webm", { bytes: LARGE, etag: '"v1"', mime: "video/webm" });
+  server.files.set("photo.png", { bytes: LARGE_PICTURE, etag: '"p1"', mime: "image/png" });
+});
+
+const asked = (path) => server.requests.filter((request) => request.path === path);
+const video = (page) => page.locator("video.fmedia");
+const canShowFrame = (page) => page.waitForFunction(() =>
+  document.querySelector("video.fmedia")?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
+const pictureShown = (page) => page.waitForFunction(() => document.querySelector("img.fimg")?.naturalWidth > 0);
+const recordOf = (page, sub) => page.evaluate((address) => window.__layoutModules.cache.readCached(address),
+  { deviceId, entityId, kind: "file", sub });
+
+const withFiles = ({ worker = true, streams = true } = {}, check) => session.withPage(async ({ page, basePath }) => {
+  page.setDefaultTimeout(10_000);
+  await page.exposeFunction("diskRpc", (method, { path, range }) => {
+    if (method === "fs.tree") return { path, entries: [...server.files.keys()].map((name) => ({ name, kind: "file" })) };
+    if (method !== "fs.read") throw new Error(`Unexpected RPC ${method}`);
+    read.push(path);
+    const { bytes, mime, etag } = server.files.get(path);
+    const { offset = 0, bytes: count = bytes.length } = range || {};
+    const part = bytes.subarray(offset, offset + count);
+    return { path, mime, size: bytes.length, offset, total: bytes.length, next_offset: offset + part.length, of: etag,
+      version: etag, content_b64: part.toString("base64"), truncated: false };
+  });
+  await mountLayout(page, SHELL_HTML, { basePath, styles: SHELL_STYLES });
+  await loadBrowserModules(page, {
+    files: "src/views/files.js", scope: "src/core/cacheScope.js", events: "src/core/changeEvents.js", cache: "src/core/localCache.js",
+    requests: "src/core/assetRequests.js", contexts: "src/core/deviceContexts.js",
+  }, basePath);
+  if (worker) await useDownloadWorker(page);
+  if (streams) await signInDevice(page);
+  await page.evaluate(({ deviceId, scope }) => {
+    const { files, scope: { scopeFor } } = window.__layoutModules;
+    window.mountFiles = () => {
+      window.view?.dispose?.();
+      window.view = files.renderFilesTab(document.querySelector("#tabbody"), { scope, callRpc: window.diskRpc, cacheScope: scopeFor(deviceId) });
+    };
+    window.mountFiles();
+  }, { deviceId, scope });
+  await check(page);
+}, { width: 1024, height: 768 });
+
+it("plays a large video from its first parts and seeks to 70%, keeping none of it", async () => {
+  await withFiles({}, async (page) => {
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    await video(page).evaluate(async (element) => {
+      element.currentTime = element.duration * 0.7;
+      await new Promise((resolve) => element.addEventListener("seeked", resolve, { once: true }));
+    });
+    const ranged = asked("clip.webm").filter(({ range }) => range);
+    expect(ranged.length).toBeGreaterThan(0);
+    expect(ranged.every(({ ifMatch }) => ifMatch === '"v1"')).toBe(true);
+    expect(read).toEqual([]);
+    const { value } = await recordOf(page, "clip.webm");
+    expect(value.file).toMatchObject({ size: LARGE.length, mime: "video/webm", streamed: true, of: '"v1"' });
+    expect(value.file.content_b64).toBeUndefined();
+  });
+});
+
+it("shows a large picture from one GET, and paints it from the cache after", async () => {
+  await withFiles({}, async (page) => {
+    await openFile(page, "photo.png");
+    await pictureShown(page);
+    expect(asked("photo.png")).toHaveLength(1);
+    expect((await recordOf(page, "photo.png")).value.file).toMatchObject({ paged: true, of: '"p1"' });
+    server.files.get("photo.png").held = new Promise(() => {});
+    await page.evaluate(() => window.mountFiles());
+    await openFile(page, "photo.png");
+    await pictureShown(page);
+    expect(read).toEqual([]);
+  });
+});
+
+it("reads a replaced video again when asked, and never mixes the two", async () => {
+  await withFiles({}, async (page) => {
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    server.files.set("clip.webm", { bytes: LARGE, etag: '"v2"', mime: "video/webm" });
+    await video(page).evaluate((element) => { element.currentTime = element.duration * 0.7; element.load(); });
+    await page.locator(".fpreview .media-card-retry, .media-card-retry").click();
+    await canShowFrame(page);
+    expect((await recordOf(page, "clip.webm")).value.file.of).toBe('"v2"');
+  });
+});
+
+it("does not read another way what the bridge refuses", async () => {
+  Object.assign(server.files.get("clip.webm"), { refusal: [403, "access_denied"] });
+  await withFiles({}, async (page) => {
+    await openFile(page, "clip.webm").catch(() => {});
+    await page.locator('.media-card[data-media-phase="failed"]').waitFor();
+    expect(read).toEqual([]);
+  });
+});
+
+it("loads the video whole where no worker can stream it", async () => {
+  await withFiles({ worker: false }, async (page) => {
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    expect(await video(page).getAttribute("src")).toMatch(/^blob:/);
+    expect(asked("clip.webm")).toHaveLength(1);
+  });
+});
+
+it("reads through the bridge's own call where it has no asset GET", async () => {
+  await withFiles({ streams: false }, async (page) => {
+    await openFile(page, "photo.png");
+    await pictureShown(page);
+    expect(read.length).toBeGreaterThan(0);
+    expect(server.requests).toEqual([]);
+  });
+});
+
+it("shows a held video again after the worker is gone", async () => {
+  await withFiles({}, async (page) => {
+    await openFile(page, "clip.webm");
+    await canShowFrame(page);
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: { controller: null } });
+      window.mountFiles();
+    });
+    await openFile(page, "clip.webm");
+    await page.waitForFunction(() => document.querySelector("video.fmedia")?.src.startsWith("blob:"));
+    await canShowFrame(page);
+  });
+});

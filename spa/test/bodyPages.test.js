@@ -2,6 +2,7 @@
 // record, chained by byte offsets, joined only while they are of one body.
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { base64OfBytes } from "../src/core/base64.js";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 
 let pages, cache;
@@ -46,7 +47,7 @@ describe("text pages of a body read whole", () => {
 describe("byte pages of a body read whole", () => {
   it("cut the bytes into pages of at most the page size, base64 each, and join back", () => {
     const bytes = Uint8Array.from({ length: 1000 }, (_, index) => index % 251);
-    const b64 = pages.base64Of(bytes);
+    const b64 = base64OfBytes(bytes);
     const cut = pages.bytePagesOf(b64, { of: "a", bytes: 300 });
     expect(cut.map((page) => [page.offset, page.end])).toEqual([[0, 300], [300, 600], [600, 900], [900, 1000]]);
     expect(pages.joinedBase64(cut)).toBe(b64);

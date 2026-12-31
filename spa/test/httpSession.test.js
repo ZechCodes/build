@@ -619,3 +619,29 @@ describe("dedicated HTTPS voice access", () => {
     session.close();
   });
 });
+
+describe("asset streams", () => {
+  const streaming = (asset_stream) => vi.fn().mockResolvedValue({ ...opening, transport: { ...opening.transport, asset_stream } });
+
+  it("offers them only for the version this client speaks", async () => {
+    const fetchAsset = vi.fn();
+    for (const [offer, extra] of [[undefined, { fetchAsset }], [{ version: 2 }, { fetchAsset }], [{ version: 1 }, {}]]) {
+      const session = await open(make({ open: streaming(offer), ...extra }).endpoint);
+      expect(session.assets).toBeNull();
+      session.close();
+    }
+  });
+
+  it("reads through its opening and stops with the session", async () => {
+    const fetchAsset = vi.fn(async (_opening, _headers, signal) => new Response(new ReadableStream({
+      start(controller) { signal.addEventListener("abort", () => controller.error(signal.reason)); },
+    }), { headers: { ETag: '"one"', "Content-Length": "9", "Content-Type": "image/png" } }));
+    const session = await open(make({ open: streaming({ version: 1 }), fetchAsset }).endpoint);
+    const asset = await session.assets.open({ kind: "file", path: "a.png" });
+    expect(fetchAsset.mock.calls[0][0]).toMatchObject({ session_id: "session" });
+    const reading = asset.stream.getReader().read();
+    session.close();
+    await expect(reading).rejects.toMatchObject({ code: "scope_ended" });
+    await expect(session.assets.open({ kind: "file", path: "a.png" })).rejects.toMatchObject({ code: "scope_ended" });
+  });
+});

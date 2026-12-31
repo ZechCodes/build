@@ -138,6 +138,7 @@ import { readCached, subscribeCache } from "./localCache.js";
 import { scopeFor } from "./cacheScope.js";
 import { replyOrNothing } from "./session.js";
 import { bridgeCapabilities } from "./changeEvents.js";
+import { assetOpener, threadAttachmentAsset } from "./assetStream.js";
 import { fetchThreadAttachment } from "./threadAttachmentPages.js";
 import { refreshFeed, subscribeFeed } from "./taskFeed.js";
 import { subscribeReferenceIndex } from "./referenceIndex.js";
@@ -3997,18 +3998,22 @@ function mountRailOnContext(host, context, swap) {
 
   const wireTimeline = (body) => {
     const controller = controllerInFocus();
+    // The conversation these tiles were drawn from, so that opening another one
+    // does not point a file still being read at it.
+    const drawnFrom = { ...controller.identity, deviceId: context.deviceId };
     wireExpansionReveal(body);
     wireThreadAttachments(
       body,
       (path, how) => fetchThreadAttachment(
         chatRepository.currentCall(),
-        controller.identity.entityId,
+        drawnFrom.entityId,
         path,
         bridgeCapabilities(context.deviceId)?.threads?.attachmentChunks === true,
-        { ...controller.identity, deviceId: context.deviceId },
+        drawnFrom,
         how,
       ),
       controller.threadState,
+      { openerFor: (path) => assetOpener(context.deviceId, threadAttachmentAsset(drawnFrom, path)) },
     );
     wireThreadRevisionLinks(body, (revisionId) =>
       revisionContents(controller.identity.entityId, revisionId, chatRepository.currentCall(), { deviceId: context.deviceId, ...controller.identity }));

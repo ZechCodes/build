@@ -85,3 +85,33 @@ remove an active reader even with zero data credit. A canceled blocking read
 holds its bridge permit until the file operation settles. Streams without
 progress expire after 30 seconds. Session replacement, channel loss and
 revocation fail unfinished transfers, including output waiting for credit.
+
+## Local functional qualification
+
+Use the `download_bench` executable prepared from the bridge revision under
+test with the download-speed benchmark fixture. The smoke runner uses that
+executable, the benchmark's synthetic media and issuer, and its own private
+repository and Chromium profile. Install the SPA and transport JS packages
+with the repository's pinned toolchain first.
+
+Set `RTC_RESULT_DIR` to an existing scratch directory on Projects. Set
+`RTC_BENCH_BINARY` to the example executable, `RTC_BENCH_MEDIA` to the
+generated media directory, `RTC_BENCH_ISSUER` to the benchmark's `http.py`,
+and `RTC_BENCH_PYTHON` to the fixture Python. The TURN case also needs
+`TURN` and `TURN_LIBS` pointing to the local coturn executable and libraries.
+
+```sh
+node scripts/rtc-asset-qualification/run.mjs direct
+node scripts/rtc-asset-qualification/run.mjs turn
+node scripts/rtc-asset-qualification/run.mjs direct client
+node scripts/rtc-asset-qualification/run.mjs turn client
+```
+
+For a new browser against an older bridge, point `RTC_BENCH_BINARY` to the
+paging control executable and pass `bridge` as the last argument. The
+`client` runs use the same browser code without the optional channel. Both
+legacy cases save through paged reads. The streamed cases verify the actual
+selected path, saved SHA-256, progressive playback and seek, active and
+queued cancellation, scope removal, file replacement and disconnection.
+The runner emits a JSON record after each successful check. Its board read
+and synthetic push assertions verify progress during a stalled transfer.

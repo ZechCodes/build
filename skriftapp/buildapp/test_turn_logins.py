@@ -328,3 +328,45 @@ def test_failed_provider_attempt_is_retained_when_key_changes(account, provider,
     assert not provider
     sweep(account, now)
     assert provider == [USERNAME]
+
+
+@pytest.mark.parametrize("event", ["access_revoke", "refresh_family_revoke"])
+def test_oauth_revocation_reconciled_for_one_signin(account, provider, event):
+    tokens = account.exchange_code().json()
+    other = account.exchange_code().json()
+    client = account.client
+    client.cookies.clear()
+    for pair in (tokens, other):
+        assert mint(account, {"Authorization": "Bearer " + pair["access_token"]}).status_code == 201
+    if event == "access_revoke":
+        assert client.post("/oauth/revoke", data={"token": tokens["access_token"]}).status_code == 200
+    else:
+        refresh = tokens["refresh_token"]
+        assert account.refresh(refresh).status_code == 200
+        sweep(account)
+        assert not provider
+        assert account.refresh(refresh).status_code == 400
+    sweep(account)
+    assert provider == [USERNAME]
+
+
+def test_login_is_private_across_usage_and_admin_views(account, provider, monkeypatch):
+    from skrift.auth.services import invalidate_user_permissions_cache
+    from skrift.db.models.role import user_roles
+
+    marker = "private-turn-username"
+    monkeypatch.setattr(ice_servers, "ice_servers", lambda *a, **kw: servers(marker))
+    assert mint(account).json() == {"iceServers": servers(marker)}
+
+    async def grant(db):
+        admin = await add_account(db, "operator@example.com", administrator=True)
+        role = await db.scalar(select(user_roles.c.role_id).where(user_roles.c.user_id == admin))
+        await db.execute(user_roles.insert().values(user_id=account.user, role_id=role))
+        await db.commit()
+        invalidate_user_permissions_cache(account.user)
+
+    on_database(account.client, grant)
+    for path in ("/api/usage", "/api/admin/usage", "/admin/usage", f"/admin/usage/{account.user}"):
+        response = account.client.get(path)
+        assert response.status_code == 200
+        assert marker not in response.text and PASSWORD not in response.text

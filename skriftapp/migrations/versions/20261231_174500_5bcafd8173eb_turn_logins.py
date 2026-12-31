@@ -43,14 +43,6 @@ def upgrade():
 
 # These writes can come from outside Build. Check the final state at commit,
 # including role sync which removes and recreates permissions in one transaction.
-_MEMBERSHIP_TABLES = {
-    "users": "is_active",
-    "user_roles": "role_id, user_id",
-    "role_permissions": "role_id, permission",
-    "invites": "redeemed_by, revoked_at",
-}
-
-
 def _track_membership():
     op.execute("""
         CREATE FUNCTION build_turn_membership_loss() RETURNS trigger
@@ -82,18 +74,34 @@ def _track_membership():
         END;
         $$
     """)
-    for table, columns in _MEMBERSHIP_TABLES.items():
-        op.execute(f"""
-            CREATE CONSTRAINT TRIGGER turn_membership_loss AFTER DELETE OR UPDATE OF {columns}
-            ON {table} DEFERRABLE INITIALLY DEFERRED
-            FOR EACH ROW EXECUTE FUNCTION build_turn_membership_loss()
-        """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER turn_membership_loss AFTER DELETE OR UPDATE OF is_active
+        ON users DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION build_turn_membership_loss()
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER turn_membership_loss AFTER DELETE OR UPDATE OF role_id, user_id
+        ON user_roles DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION build_turn_membership_loss()
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER turn_membership_loss AFTER DELETE OR UPDATE OF role_id, permission
+        ON role_permissions DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION build_turn_membership_loss()
+    """)
+    op.execute("""
+        CREATE CONSTRAINT TRIGGER turn_membership_loss AFTER DELETE OR UPDATE OF redeemed_by, revoked_at
+        ON invites DEFERRABLE INITIALLY DEFERRED
+        FOR EACH ROW EXECUTE FUNCTION build_turn_membership_loss()
+    """)
 
 
 def downgrade():
     if op.get_bind().dialect.name == "postgresql":
-        for table in _MEMBERSHIP_TABLES:
-            op.execute(f"DROP TRIGGER turn_membership_loss ON {table}")
+        op.execute("DROP TRIGGER turn_membership_loss ON users")
+        op.execute("DROP TRIGGER turn_membership_loss ON user_roles")
+        op.execute("DROP TRIGGER turn_membership_loss ON role_permissions")
+        op.execute("DROP TRIGGER turn_membership_loss ON invites")
         op.execute("DROP FUNCTION build_turn_membership_loss()")
     op.drop_table("turn_desktop_sessions")
     op.drop_table("turn_logins")

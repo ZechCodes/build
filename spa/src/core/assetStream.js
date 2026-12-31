@@ -5,7 +5,7 @@ import { contextFor } from "./deviceContexts.js";
 export { assetBytes } from "./assetRequests.js";
 
 /** This device's asset reads, or null where its session cannot stream files:
- *  an older bridge, the desktop app's native connection, or WebRTC. */
+ *  an older bridge or desktop app, or WebRTC. */
 export const assetStreams = (deviceId, locator) => {
   const assets = contextFor(deviceId)?.session?.assets;
   if (locator?.kind === "project_asset" && assets?.library !== true) return null;
@@ -19,7 +19,10 @@ export const cannotStream = (deviceId, locator) => Boolean(contextFor(deviceId)?
 /** How to open the file `locator` names, or null without streams. */
 export function assetOpener(deviceId, locator) {
   const assets = assetStreams(deviceId, locator);
-  return assets && ((how) => assets.open(locator, how));
+  if (!assets) return null;
+  const open = (how) => assets.open(locator, how);
+  if (assets.nativeSave) open.save = (how) => assets.nativeSave(locator, how);
+  return open;
 }
 
 export const fileAsset = (scope, path) => ({ kind: "file", ...scope, path });

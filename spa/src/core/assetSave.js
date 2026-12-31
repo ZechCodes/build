@@ -11,10 +11,11 @@ const incomplete = () => new Error("The file could not be read completely. Try d
 const changed = () => new Error("The file changed. Try downloading it again.");
 const released = () => new Error("The file is no longer available.");
 
+const saveFailed = () => new Error("The file could not be written to the selected destination.");
 const lost = () => new Error("The connection was lost. Try downloading it again.");
 
 // What the shared client's codes mean to someone saving a file.
-const EXPLAINED = { asset_changed: changed, asset_incomplete: incomplete, network: lost };
+const EXPLAINED = { asset_changed: changed, asset_incomplete: incomplete, network: lost, asset_save_failed: saveFailed };
 
 /** The next bytes of `stream` on each call. The last ones are held back until
  *  the stream has ended cleanly at `size`, so no output is finished before. */
@@ -67,8 +68,9 @@ function endWith(request, signal) {
  * queue, waiting for bytes, or before the last write is kept.
  * `size` is the length on record, when there is one. A large file with one has
  * its output chosen before the request, while the press still allows a picker.
- * Without one the answer says how large it is, and a picker would then hold up
- * a body already on its way, so it goes to the browser's own downloads.
+ * When the length comes from the response, the browser can save the open
+ * body using its download manager. Desktop closes that body before showing
+ * its dialog, then reopens the same version after the destination is chosen.
  */
 export async function saveAsset({ open, name, size, signal, current = () => true }) {
   const request = new AbortController();
@@ -81,24 +83,15 @@ export async function saveAsset({ open, name, size, signal, current = () => true
     if (size && asset.size !== size) throw changed();
     return asset;
   };
-  try {
-    if (size > ATTACHMENT_BODY_MAX_BYTES) {
-      let reads;
-      await streamDownload(name, size, async () => {
-        reads ||= checkedReads((await opened()).stream, size, current);
-        return reads.read();
-      }, { signal: request.signal, current });
-      return;
-    }
-    const asset = await opened();
-    if (asset.size > ATTACHMENT_BODY_MAX_BYTES) {
-      const reads = checkedReads(asset.stream, asset.size, current);
-      await streamDownload(name, asset.size, reads.read, { picker: false, signal: request.signal, current });
-      return;
-    }
-    const blob = await wholeBlob(asset, current);
+  const saveNative = async (how) => {
     request.signal.throwIfAborted();
-    saveMediaBody(mediaBodyOfBlob(blob), name);
+    if (!current()) throw released();
+    await open.save({ name, signal: request.signal, ...how });
+  };
+  const target = { name, current, signal: request.signal, saveNative: open.save && saveNative };
+  try {
+    if (size > ATTACHMENT_BODY_MAX_BYTES) await saveLarge(opened, size, target);
+    else await saveOpened(await opened(), target);
   } catch (error) {
     if (signal?.aborted) throw released();
     throw EXPLAINED[error?.code]?.() ?? error;
@@ -106,4 +99,32 @@ export async function saveAsset({ open, name, size, signal, current = () => true
     // Ends a request still queued or running. One that finished is unaffected.
     request.abort();
   }
+}
+
+async function saveLarge(opened, size, { name, current, signal, saveNative }) {
+  if (saveNative) {
+    await saveNative({ size });
+    return;
+  }
+  let reads;
+  await streamDownload(name, size, async () => {
+    reads ||= checkedReads((await opened()).stream, size, current);
+    return reads.read();
+  }, { signal, current });
+}
+
+async function saveOpened(asset, { name, current, signal, saveNative }) {
+  if (asset.size <= ATTACHMENT_BODY_MAX_BYTES) {
+    const blob = await wholeBlob(asset, current);
+    signal.throwIfAborted();
+    saveMediaBody(mediaBodyOfBlob(blob), name);
+    return;
+  }
+  if (saveNative) {
+    await asset.stream.cancel();
+    await saveNative({ size: asset.size, etag: asset.etag });
+    return;
+  }
+  const reads = checkedReads(asset.stream, asset.size, current);
+  await streamDownload(name, asset.size, reads.read, { picker: false, signal, current });
 }

@@ -372,3 +372,47 @@ it.each([
   api.terminalOpen.mockResolvedValueOnce({ ok: false, error: { status, code, retryable: false } });
   await expect(endpoint.openTerminal(opening)).rejects.toMatchObject({ httpStatus: status, code, message, retryable: false });
 });
+
+describe("desktop asset reads", () => {
+  const locator = { kind: "file", project_id: "project", path: "clip.webm" };
+  const etag = '"' + "a".repeat(64) + '"';
+  const headers = { "Content-Length": "2", "Content-Range": "bytes 3-4/6", ETag: etag };
+  const setup = (overrides = {}) => {
+    const ok = (value) => ({ ok: true, value });
+    const api = {
+      assetStream: 1,
+      assetOpen: vi.fn().mockResolvedValue(ok({ status: 206, headers, length: 2 })),
+      assetRead: vi.fn().mockResolvedValue(ok({ done: true, bytes: Uint8Array.of(3, 4) })),
+      assetClose: vi.fn().mockResolvedValue(ok()), assetSave: vi.fn().mockResolvedValue(ok(true)),
+      close: vi.fn().mockResolvedValue(ok()), ...overrides,
+    };
+    const endpoint = createDesktopHttpEndpoint({ api, identity: { handle: "native" } });
+    return { endpoint, api };
+  };
+
+  it("requires the complete versioned preload and sends only a typed selector and range", async () => {
+    expect(setup({ assetStream: 2 }).endpoint.fetchAsset).toBeUndefined();
+    expect(setup({ assetRead: undefined }).endpoint.fetchAsset).toBeUndefined();
+    const { endpoint, api } = setup();
+    const { signal } = new AbortController();
+    const options = { range: { start: 3, end: 5 }, etag };
+    const answer = await endpoint.fetchAsset({}, {}, signal, { locator, ...options });
+    expect(api.assetOpen).toHaveBeenCalledExactlyOnceWith("native", expect.any(String), locator, options);
+    expect(api.assetRead).not.toHaveBeenCalled();
+    expect(answer.headers.get("Content-Range")).toBe(headers["Content-Range"]);
+    expect([...new Uint8Array(await answer.arrayBuffer())]).toEqual([3, 4]);
+    expect(api.assetRead).toHaveBeenCalledOnce();
+  });
+
+  it("cancels the native operation even before its open returns", async () => {
+    const reply = Promise.withResolvers();
+    const { endpoint, api } = setup({ assetOpen: vi.fn(() => reply.promise) });
+    const controller = new AbortController();
+    const pending = endpoint.fetchAsset({}, {}, controller.signal, { locator });
+    controller.abort();
+    reply.resolve({ ok: false, error: { code: "canceled" } });
+    await expect(pending).rejects.toThrow();
+    expect(api.assetClose).toHaveBeenCalledExactlyOnceWith(api.assetOpen.mock.calls[0][1]);
+    expect(api.assetRead).not.toHaveBeenCalled();
+  });
+});

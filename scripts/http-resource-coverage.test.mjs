@@ -665,7 +665,8 @@ const sourceFingerprintParts = {
   // #304: git.diff keeps its params; an answer marked ambiguous is held as no patch.
   "core/fileDiffs.js": ["5ed0d640", "97801137", "ca09160d", "4dab9dfb", "961e0e4d", "02730ef2", "3eeaf549", "613ec5cc"],
   // #353: the finished blob is saved through the shared attachment helper; both fs.read calls and their params are unchanged.
-  "core/fileDownload.js": ["90695265", "11f911c7", "6f8b2f36", "72432bd1", "24001626", "4584a11d", "0b45c4e4", "3373eaa7"],
+  // #2175: Gets the scoped stream and optional desktop saver. The legacy fs.read parameters are unchanged.
+  "core/fileDownload.js": ["e50b93a9", "d7db375f", "69947bcc", "5b820b25", "3f7ca205", "07e95ce1", "73793019", "28936a8a"],
   // #860 routes panel drops into the existing scoped upload queue. Folder
   // creation still calls NEW_ENTRIES[kind].method using the same root scope.
   "core/filesUploadActions.js": ["e4e6d539", "55603a72", "83a9482b", "ee5dd2e9", "f5892820", "7732cb28", "e016ae63", "57e2f0c4"],
@@ -697,7 +698,8 @@ const sourceFingerprintParts = {
   // #557: and the four that install its engine; dispatch is unchanged.
   // #689: Earlier openings can omit the four live transcription methods.
   // #2172: opens the asset reads of one opening; RPC dispatch is unchanged.
-  "core/httpSession.js": ["eac6bb32", "76357d31", "0b074a33", "d0ff1806", "9866ac10", "c53a6156", "47b30b51", "c94ed2ca"],
+  // #2175: Shares Opening lifetime with desktop asset IPC. RPC dispatch and operation IDs are unchanged.
+  "core/httpSession.js": ["1d7809a6", "e6b7989c", "0302f051", "f287ad09", "183aa271", "281c8d21", "edfd8140", "e8d2daf5"],
   "core/httpSse.js": ["c21c373b", "04b13d0a", "d9f61828", "4aaaefc9", "844a4cf6", "7bba7645", "a14eb608", "a3f483a3"],
   // #245: The agent draft leaves local storage while its create runs. The RPC caller and verbs are unchanged.
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.

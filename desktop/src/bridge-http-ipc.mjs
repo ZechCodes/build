@@ -9,6 +9,11 @@ const CHANNEL = "build:bridge-http";
 const EVENT = "build:bridge-http-event";
 const TERMINAL_EVENT = "build:bridge-http-terminal-event";
 const VOICE_EVENT = "build:bridge-http-voice-event";
+const ASSET_ARITY = new Map([
+  ["assetOpen", [4, 4]],
+  ["assetRead", [1, 1]],
+  ["assetClose", [1, 1]],
+]);
 const MAX_TERMINAL_ARGS = 128 * 1024;
 const TERMINAL_ARITY = new Map([
   ["terminalOpen", [3, 3]],
@@ -95,7 +100,14 @@ const TERMINAL = {
 };
 const VOICE = { live: true, describe: voiceError, validate: voiceIpcArguments };
 
+const ASSET = {
+  live: true,
+  describe: terminalError,
+  validate: (method, args) => validateArguments(args, ASSET_ARITY.get(method), 8 * 1024),
+};
+
 function surfaceFor(method) {
+  if (ASSET_ARITY.has(method)) return ASSET;
   if (TERMINAL_ARITY.has(method)) return TERMINAL;
   return isVoiceMethod(method) ? VOICE : REQUESTS;
 }
@@ -129,6 +141,7 @@ export function installBridgeHttpIpc({
   const isPagePresent = (owner) => isOwnerCurrent(owner) && !navigationPending(owner.contents);
   const targets = new Map([
     [REQUESTS, bridge],
+    [ASSET, bridge],
     [TERMINAL, createTerminalIpc({ bridge, getAuth, isOwnerCurrent: isPagePresent })],
     [VOICE, createVoiceIpc({ bridge, isPagePresent })],
   ]);

@@ -1,3 +1,4 @@
+import { createBridgeAssets } from "./bridge-http-assets.mjs";
 import { createWireBudget } from "./bridge-http-budget.mjs";
 import { createBridgeEventStreams } from "./bridge-http-events.mjs";
 import { createBridgeTerminals, terminalMode } from "./bridge-http-terminal.mjs";
@@ -148,6 +149,7 @@ export function createBridgeHttp({
     Authorization: `Bearer ${handle.mint.access_token}`,
     ...(handle.opening ? { "X-Build-Session": handle.opening.session_id } : {}),
   });
+  const assets = createBridgeAssets({ fetch, handleFor, headers, hostedOrigin });
   const events = createBridgeEventStreams({
     fetch,
     check,
@@ -427,6 +429,7 @@ export function createBridgeHttp({
     clearTimeout(handle.hard);
     clearTimeout(handle.refresh);
     clearTimeout(handle.expiry);
+    assets.clear(handle);
     terminals.clear(handle);
     voices.clear(handle);
     events.clear(handle, "credentials_closed");
@@ -479,6 +482,9 @@ export function createBridgeHttp({
     resume,
     open,
     request,
+    assetOpen: assets.open,
+    assetRead: assets.pull,
+    assetClose: assets.close,
     subscribe: events.subscribe,
     ack: events.ack,
     unsubscribe: events.unsubscribe,

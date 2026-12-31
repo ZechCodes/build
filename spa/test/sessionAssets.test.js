@@ -67,6 +67,13 @@ it("keeps the active session when a wake candidate drops its hello", async () =>
   const candidate = await fixture();
   try {
     adoptDeviceSession(active.session);
+    await active.session.peer(active.app);
+    active.session.acceptGreeting({ ...greeting, bridge_epoch: "active-bridge" });
+    await vi.waitFor(() => expect(active.channel.sent).toHaveLength(1));
+    expect(await active.bridge.receive(active.channel.sent[0])).toEqual({ id: 0, control: { type: "bind" } });
+    active.channel.reply(await active.bridge.control(0, { type: "bound" }));
+    await vi.waitFor(() => expect(active.session.assets).not.toBeNull());
+    const activeAssets = active.session.assets;
     await candidate.session.peer(candidate.app);
     const hello = requestSessionHello(candidate.session.call, true);
     await vi.waitFor(() => expect(candidate.app.sent).toHaveLength(1));
@@ -76,6 +83,8 @@ it("keeps the active session when a wake candidate drops its hello", async () =>
     expect(candidate.app.assetChannel).not.toHaveBeenCalled();
     candidate.session.close();
     expect(contextFor(active.session.deviceId).session).toBe(active.session);
+    expect(active.session.assets).toBe(activeAssets);
+    expect(active.channel.readyState).toBe("open");
   } finally {
     candidate.session.close();
     resetDeviceContexts();

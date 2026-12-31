@@ -88,17 +88,10 @@ export async function saveAsset({ open, name, size, signal, current = () => true
     if (!current()) throw released();
     await open.save({ name, signal: request.signal, ...how });
   };
+  const target = { name, current, signal: request.signal, saveNative: open.save && saveNative };
   try {
-    if (size > ATTACHMENT_BODY_MAX_BYTES) {
-      if (open.save) return await saveNative({ size });
-      let reads;
-      await streamDownload(name, size, async () => {
-        reads ||= checkedReads((await opened()).stream, size, current);
-        return reads.read();
-      }, { signal: request.signal, current });
-      return;
-    }
-    await saveOpened(await opened(), { name, current, signal: request.signal, saveNative: open.save && saveNative });
+    if (size > ATTACHMENT_BODY_MAX_BYTES) await saveLarge(opened, size, target);
+    else await saveOpened(await opened(), target);
   } catch (error) {
     if (signal?.aborted) throw released();
     throw EXPLAINED[error?.code]?.() ?? error;
@@ -106,6 +99,18 @@ export async function saveAsset({ open, name, size, signal, current = () => true
     // Ends a request still queued or running. One that finished is unaffected.
     request.abort();
   }
+}
+
+async function saveLarge(opened, size, { name, current, signal, saveNative }) {
+  if (saveNative) {
+    await saveNative({ size });
+    return;
+  }
+  let reads;
+  await streamDownload(name, size, async () => {
+    reads ||= checkedReads((await opened()).stream, size, current);
+    return reads.read();
+  }, { signal, current });
 }
 
 async function saveOpened(asset, { name, current, signal, saveNative }) {

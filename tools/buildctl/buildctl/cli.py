@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from uuid import UUID
 
@@ -17,6 +18,7 @@ from .workspace_location import set_workspace_location
 
 MUTATIONS = {"deploy", "rollback", "pair", "prune", "workspace-location"}
 PROD_KUBE_CONTEXT = "do-nyc1-production-hosting"
+APP_POD = ["deployment/build-app", "--container", "app", "--"]
 
 
 class CommandParser(argparse.ArgumentParser):
@@ -78,6 +80,10 @@ def parser():
     )
     app.add_parser("status")
     add_account_commands(groups.add_parser("account", help="manage hosted account policy"))
+    turn = groups.add_parser("turn", help="inspect dev TURN usage")
+    report = turn.add_subparsers(dest="command", required=True).add_parser("report", allow_abbrev=False)
+    report.add_argument("--context", help="verified dev Kubernetes context (defaults to DEV_CONTEXT)")
+    report.add_argument("--month", type=report_month, metavar="YYYY-MM", help="UTC month (default current)")
     add_secrets_commands(groups.add_parser("secrets"))
     migration = groups.add_parser("migrate", help="copy prod state into dev")
     migration.add_argument("--from", dest="source", choices=["prod"], required=True)
@@ -116,6 +122,12 @@ def add_secrets_commands(parser):
     stage.add_argument("--ttl-seconds")
     status = commands.add_parser("stage-status", allow_abbrev=False)
     status.add_argument("--request-id", required=True)
+
+
+def report_month(value):
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value) or value.startswith("0000"):
+        raise argparse.ArgumentTypeError("expected a UTC month in YYYY-MM format")
+    return value
 
 
 def nonnegative(value):
@@ -160,6 +172,8 @@ def combined_status(bridge, app):
 
 
 def dispatch(args, env, runner, repo, fetch):
+    if args.group == "turn":
+        return turn_report(args, env, runner)
     if args.group == "account":
         return account_command(args, env, runner)
     if getattr(args, "command", None) in MUTATIONS:
@@ -196,10 +210,24 @@ def account_kubectl(args, env):
     if args.command != "set":
         raise BuildctlError("account lookup requires --env prod")
     env.require_mutation()
+    return dev_kubectl(args)
+
+
+def dev_kubectl(args):
     context = args.context or os.environ.get("DEV_CONTEXT")
-    if not context:
-        raise BuildctlError("account set requires an explicit dev Kubernetes context")
+    if not context or not context.strip():
+        raise BuildctlError(f"{args.group} {args.command} requires an explicit dev Kubernetes context")
     return ["kubectl", "--context", context, "--namespace", "build-dev"]
+
+
+def turn_report(args, env, runner):
+    if env.name != "dev":
+        raise BuildctlError("turn report requires --env dev")
+    module = ["python", "-m", "buildapp.turn_usage", "report"]
+    if args.month:
+        module.extend(["--month", args.month])
+    result = runner.run([*dev_kubectl(args), "exec", *APP_POD, *module])
+    return operator_report(result.stdout, "TURN usage")
 
 
 def prod_account_confirmation(args):
@@ -212,19 +240,18 @@ def prod_account_confirmation(args):
 
 def account_command(args, env, runner):
     kubectl = account_kubectl(args, env)
-    pod = ["deployment/build-app", "--container", "app", "--"]
     module = ["python", "-m", "buildapp.account_policy", args.command, "--env", env.name]
     if args.command == "lookup":
-        result = runner.run([*kubectl, "exec", "-i", *pod, *module], input_text=sys.stdin.read(257))
+        result = runner.run([*kubectl, "exec", "-i", *APP_POD, *module], input_text=sys.stdin.read(257))
     else:
         flags = prod_account_confirmation(args) if env.name == "prod" else []
         actor = kubernetes_actor(runner, kubectl)
         changes = account_change_flags(args)
         result = runner.run([
-            *kubectl, "exec", *pod, *module, "--user-id", str(args.user_id), "--actor", actor,
+            *kubectl, "exec", *APP_POD, *module, "--user-id", str(args.user_id), "--actor", actor,
             *flags, *changes,
         ])
-    return account_report(result.stdout)
+    return operator_report(result.stdout, "account policy")
 
 
 def account_change_flags(args):
@@ -238,13 +265,13 @@ def account_change_flags(args):
     return command
 
 
-def account_report(stdout):
+def operator_report(stdout, name):
     try:
         report = json.loads(stdout)
     except ValueError:
-        raise BuildctlError("could not read the account policy result") from None
+        raise BuildctlError(f"could not read the {name} result") from None
     if not isinstance(report, dict):
-        raise BuildctlError("could not read the account policy result")
+        raise BuildctlError(f"could not read the {name} result")
     return report
 
 

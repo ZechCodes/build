@@ -506,6 +506,24 @@ than asserting they are the same revision. Endpoint and workflow failures are
 reported independently, preserving whichever status is available. The combined
 status command includes both local bridge and hosted status.
 
+## Dev TURN usage
+
+From a private operator terminal with permission to exec in the `build-dev`
+app pod, set `DEV_CONTEXT` to the verified Kubernetes context or pass it with
+`--context`. The command reads stored usage from the dev app database. It
+requires no Cloudflare credentials on the operator machine.
+
+```bash
+scripts/buildctl --env dev turn report
+scripts/buildctl --env dev turn report --context "$DEV_CONTEXT" --month 2026-12
+```
+
+The default is the current UTC month. The JSON report identifies accounts by
+UUID and gives their estimated TURN egress in bytes, the median and maximum,
+untagged and unknown usage, and reporting delay. Check when the collector last
+polled before interpreting a low total. Cloudflare data can be sampled or
+late. See the [dev deployment guide](../../deploy/k8s/dev/README.md) for setup.
+
 ## Hosted account policy
 
 `account set` changes account type, tunnel access, or both. It returns the old

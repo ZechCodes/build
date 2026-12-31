@@ -37,7 +37,7 @@ describe("one GiB attachments", () => {
     expect(document.querySelector("video,img")).toBeNull();
     expect(call).not.toHaveBeenCalled();
     document.querySelector("button.thread-attachment").click();
-    expect(streamDownload).toHaveBeenCalledWith(name, size, expect.any(Function));
+    expect(streamDownload).toHaveBeenCalledWith(name, size, expect.any(Function), expect.objectContaining({ current: expect.any(Function) }));
     const read = streamDownload.mock.calls[0][2];
     expect([...await read(0)]).toEqual([97, 98, 99]);
     expect([...await read(3)]).toEqual([97, 98, 99]);
@@ -63,7 +63,7 @@ describe("one GiB attachments", () => {
       : { size, truncated: true });
     await downloadFile({ callRpc, path: name, deviceId: "dev" });
     expect(callRpc.mock.calls[0][1].range).toEqual({ offset: 0, bytes: 1048576 });
-    expect(streamDownload).toHaveBeenCalledWith(name, size, expect.any(Function));
+    expect(streamDownload).toHaveBeenCalledWith(name, size, expect.any(Function), expect.objectContaining({ current: expect.any(Function) }));
     const read = streamDownload.mock.calls[0][2];
     expect([...await read(0)]).toEqual([97, 98, 99]);
     expect(callRpc).toHaveBeenCalledTimes(1);
@@ -87,7 +87,7 @@ it("streams a binary bigger than a cached body even below the legacy agent limit
   const state = createThreadState();
   wireThreadAttachments(document.body, read, state);
   document.querySelector("button.thread-attachment").click();
-  expect(streamDownload).toHaveBeenCalledWith("archive.zip", bytes, expect.any(Function));
+  expect(streamDownload).toHaveBeenCalledWith("archive.zip", bytes, expect.any(Function), expect.objectContaining({ current: expect.any(Function) }));
   expect(read).not.toHaveBeenCalled();
   state.dispose();
 });
@@ -104,7 +104,7 @@ it("previews just the first range of a large document and streams Download indep
   await vi.waitFor(() => expect(document.querySelector(".attachment-document-notice")).toBeTruthy());
   expect(call).toHaveBeenCalledOnce();
   document.querySelector(".thread-lightbox-download").click();
-  expect(streamDownload).toHaveBeenCalledWith(name, size, expect.any(Function));
+  expect(streamDownload).toHaveBeenCalledWith(name, size, expect.any(Function), expect.objectContaining({ current: expect.any(Function) }));
   expect(state.attachment(path)).toBeUndefined();
   document.querySelector(".thread-lightbox-close").click();
   state.dispose();

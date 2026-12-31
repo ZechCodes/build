@@ -175,7 +175,8 @@ describe("an attachment fetch that failed while the path was dead", () => {
     await settle();
     decode(640, 480);
     expect(card()).toBeNull();
-    expect(asked).toEqual([undefined, { fresh: true }]);
+    const signal = expect.any(AbortSignal);
+    expect(asked).toEqual([{ signal }, { fresh: true, signal }]);
   });
 
   it("covers bytes the browser cannot decode, on this paint and the next", async () => {

@@ -26,9 +26,11 @@ import {
   readBodyPages,
   writeBodyPageIfStill,
 } from "./bodyPages.js";
+import { base64OfBytes } from "./base64.js";
 import { invalidateEntityData } from "./pushFence.js";
 import { bridgeCapabilities } from "./changeEvents.js";
 import { fileBodyReading } from "./fileViewer.js";
+import { STREAMED_FILE_KIND, streamedFileAddress } from "./streamedFiles.js";
 
 export const WORKSPACE_DATA_TTL_MS = 72 * 60 * 60 * 1000;
 
@@ -102,7 +104,7 @@ export async function trimRecentFiles(deviceId, entityId, kind = FILE_RECORD_KIN
   let largeMedia = 0;
   const doomed = newestFirst.filter((record, index) => {
     const file = record.value?.file;
-    const large = fileBodyReading(file?.mime) === "media" && Number(file?.size) > LARGE_MEDIA_BYTES;
+    const large = !file?.streamed && fileBodyReading(file?.mime) === "media" && Number(file?.size) > LARGE_MEDIA_BYTES;
     if (large) largeMedia += 1;
     return index >= RECENT_FILES || (large && largeMedia > RECENT_LARGE_MEDIA);
   });
@@ -233,12 +235,26 @@ function splitWholeAnswer(head, file) {
   };
 }
 
+/** A file whose bytes are all here, of the version it names. */
+function recordOfBytes(head, { bytes, of, ...file }) {
+  const drop = bodyPagesDrop(head);
+  if (file.size <= FILE_MAX_BYTES) return { file: { ...file, content_b64: base64OfBytes(bytes) }, drop };
+  const pages = [];
+  for (let offset = 0; offset < file.size; offset += FILE_MAX_BYTES) {
+    const body = bytes.subarray(offset, offset + FILE_MAX_BYTES);
+    pages.push(bodyPagePut(head, { of, offset, end: offset + body.length, total: file.size, body: base64OfBytes(body) }));
+  }
+  return { file: pagedHead(file, { of }), pages, drop };
+}
+
 /** What the file's own record holds — `{ file, pages, drop }`: the pages to
  *  put beside it and those to let go of, both in the record's own write, so a
  *  refused write lets go of nothing (#270). A paged record handed back (a
  *  reopen) is kept as it is, or refreshed from its first page when there is a
  *  reader to read it with. */
 async function fileRecordOf(head, file, readPage, guard) {
+  if (file.unchanged) return { file: pagedHead(file, { of: file.of }) };
+  if (file.bytes) return recordOfBytes(head, file);
   if (file.paged) return readPage ? readFilePages(head, file, readPage, guard) : { file };
   if (fileBodyFits(file)) return { file, drop: bodyPagesDrop(head) };
   return readPage ? readFilePages(head, file, readPage, guard) : splitWholeAnswer(head, file);
@@ -270,7 +286,9 @@ const guardOf = (head, written) => (written === undefined ? null : { address: he
 /** Put one file's body in the cache, under both of the owner's rules for it:
  *  a body over `FILE_MAX_BYTES` is kept as pages beside a record saying what
  *  the file is, and a write leaves at most `RECENT_FILES` bodies behind it.
- *  `file` is the `fs.read` answer as it came, or a paged record held before.
+ *  `file` is the `fs.read` answer as it came, one read over the asset GET
+ *  (`readFileAsset`), or a record held before. A `streamed` video is kept as
+ *  what it is, with no bytes, under its own key (streamedFiles.js).
  *  `readPage(offset, bytes)` reads one page by range (see `pageFromAnswer`)
  *  where the file's bridge can page, and is null where it cannot. Answers
  *  whether the record was written.
@@ -295,7 +313,29 @@ const guardOf = (head, written) => (written === undefined ? null : { address: he
  *  every page put or let go of: a push landing between a `still()` check and
  *  the write would otherwise be written over, or lose its pages (#270). */
 export function cacheFileBody(options) {
-  return cacheFileBodyOfKind({ ...options, kind: options.kind || FILE_RECORD_KIND });
+  const cache = options.file?.streamed ? keepStreamedFile : cacheFileBodyOfKind;
+  return cache({ ...options, kind: options.kind || FILE_RECORD_KIND });
+}
+
+/** Keep a streamed video, and in the same transaction put a marker with no file
+ *  in place of the body and pages held before: an app from before streaming
+ *  reads it as nothing held, and a read that started earlier finds the record
+ *  written since. */
+async function keepStreamedFile({ deviceId, entityId, path, file, kind, openedAt = Date.now(), still = null, written }) {
+  if (!deviceId || !entityId || !(await stillStands(still))) return false;
+  const head = { deviceId, entityId, kind, sub: path || "" };
+  const put = await writeCachedIfStill({
+    guard: guardOf(head, written),
+    puts: [
+      { address: head, value: { streamed: true, openedAt } },
+      { address: streamedFileAddress(head), value: { file, openedAt } },
+    ],
+    drop: bodyPagesDrop(head),
+  });
+  if (!put) return false;
+  await trimRecentFiles(deviceId, entityId, kind);
+  await trimRecentFiles(deviceId, entityId, STREAMED_FILE_KIND);
+  return true;
 }
 
 async function cacheFileBodyOfKind({ deviceId, entityId, path, file, kind, openedAt = Date.now(), readPage = null, still = null, written }) {

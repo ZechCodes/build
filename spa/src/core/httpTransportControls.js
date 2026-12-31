@@ -1,114 +1,270 @@
-import { cachedTerminalTransport, deviceTransportFor, httpPreferenceFor, onHttpPreferencesChanged, restoreHttpConnections } from "./httpConnections.js";
+import {
+  cachedTerminalTransport, connectionOptionsFor, httpPreferenceFor, onHttpPreferencesChanged, restoreHttpConnections,
+} from "./httpConnections.js";
 import { chooseDeviceTransport, connectDevice } from "../connection.js";
-import { App } from "../appState.js";
-import { onDevicesChanged } from "../devices.js";
-import { terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
+import { onDevicesChanged, readPresence } from "../devices.js";
 import { contextFor, onDeviceStateChanged } from "./deviceContexts.js";
-import { httpFailure } from "./httpEndpoint.js";
+import { confirmAction } from "./confirm.js";
+import { terminalCompatibilityText, transportReasonText } from "./deviceTransportSelection.js";
 import { httpNetworkPermission, requestHttpNetworkPermission } from "./httpNetworkPermission.js";
+import { retainMarkup } from "./retainedMarkup.js";
+import { esc } from "./text.js";
+import "../styles/connectionOptions.css";
 
-const transportProblems = new Map([
-  ["http-sign-in", "sign_in"],
-  ["http-wrong-bridge", "wrong_bridge"],
-  ["http-permission", "network_permission"],
-  ["http-permission-denied", "network_permission_denied"],
-  ["http-rate-limited", "rate_limited"],
-  ["http-network", "network"],
-  ["http-auth", "authentication"],
-  ["http-unsupported", "unsupported"],
+const automatic = Object.freeze({
+  id: "automatic", label: "Automatic", state: "ready",
+  reader: "Uses WebRTC when available. Your app and device can read your work. Choose an HTTPS tunnel to use one.",
+});
+
+const connectionProblems = new Map([
+  ["http-sign-in", "Sign in with an account that can access this device."],
+  ["http-wrong-bridge", "This HTTPS address answered as a different device."],
+  ["http-permission", "Allow local network access in your browser to use this address."],
+  ["http-permission-denied", "Allow local network access for this site in your browser settings."],
+  ["http-rate-limited", "Too many connection requests. Wait a moment and try again."],
+  ["http-network", "Couldn’t reach or verify this HTTPS address. Check network access and certificate trust."],
+  ["http-auth", "Your account couldn’t authorize this HTTPS connection."],
+  ["http-unsupported", "Update the Build bridge to use this HTTPS connection."],
+  ["http-desktop-update", "Update the Build desktop app to use this HTTPS connection."],
 ]);
-const showPermission = (problem, origin) => problem === "network_permission"
-  || (problem === "network" && httpNetworkPermission(origin));
 
-// This is saved configuration. Reachability never controls the surrounding
-// settings rendering; a failed HTTPS choice remains explicit and reversible.
+const actionProblems = new Map([
+  ["binding_mismatch", "This connection changed. Review the latest details and choose it again."],
+  ["busy", "Couldn’t save this choice. Try again."],
+  ["rate_limited", connectionProblems.get("http-rate-limited")],
+]);
+
+const terminalHints = new Map([
+  ["update_required", terminalCompatibilityText.get("update_required")],
+  ["protocol_error", terminalCompatibilityText.get("update_required")],
+  ["webrtc", "Terminal traffic uses WebRTC on this device."],
+]);
+
+const pickerHtml = `<h3>Connection options</h3>
+  <div class="connection-recovery" data-connection-recovery hidden>
+    <div role="status">
+      <p class="connection-recovery-title" data-recovery-title></p>
+      <p data-previous-address hidden></p>
+      <p data-recovery-message></p>
+    </div>
+    <div class="connection-actions">
+      <button class="btn" type="button" data-connection-retry>Retry</button>
+      <button class="btn" type="button" data-connection-alternatives>Choose another</button>
+      <button class="btn" type="button" data-connection-automatic>Use Automatic</button>
+    </div>
+  </div>
+  <p class="connection-action-status" role="status" data-connection-status></p>
+  <ul id="device-transport" class="connection-options" aria-label="Connection options" tabindex="-1"></ul>
+  <p class="connection-terminal-note" data-connection-terminal hidden></p>
+  <div class="connection-actions">
+    <button class="btn" type="button" data-http-permission hidden>Allow browser network access</button>
+    <button class="btn" type="button" data-http-remove hidden>Remove saved HTTPS address</button>
+  </div>`;
+
+function optionDetailHtml(option) {
+  return `${option.origin ? `<span class="connection-option-address">${esc(option.origin)}</span>` : ""}
+    <span>${esc(option.reader)}</span>
+    ${option.reason ? `<span class="connection-option-reason">${esc(option.reason)}</span>` : ""}`;
+}
+
+function optionHtml(option, { selected, review, working }) {
+  const id = esc(option.id);
+  const unavailable = option.state !== "ready";
+  const state = unavailable ? "Unavailable" : review || (selected ? "Selected" : "");
+  return `<li data-patch-key="${id}" data-connection-choice="${id}"${selected ? " data-selected" : ""}>
+    <button class="connection-option" type="button" data-connection-pick="${id}"
+      aria-disabled="${working || unavailable || (selected && !review)}"
+      aria-current="${selected}" aria-labelledby="connection-label-${id}"
+      aria-describedby="connection-detail-${id} connection-state-${id}">
+      <span class="connection-option-head">
+        <span class="connection-option-label" id="connection-label-${id}">${esc(option.label)}</span>
+        <span class="connection-option-state" id="connection-state-${id}" ${state ? "" : "hidden"}>${esc(state)}</span>
+      </span>
+      <span class="connection-option-detail" id="connection-detail-${id}">${optionDetailHtml(option)}</span>
+    </button>
+  </li>`;
+}
+
+function connectionFailed(context) {
+  return Boolean(context?.unsupported || (context?.blocked && context.blocked !== "transport-change"));
+}
+
+function consentReminder({ selectedOption, options, selection }, context) {
+  const previous = selectedOption.origin;
+  const stillListed = options.some((option) => option.id === selectedOption.id && option.origin === previous);
+  const migrated = selection.kind === "http";
+  const canRetry = migrated && connectionFailed(context);
+  const introduction = migrated
+    ? `This device is set to use ${selectedOption.label}.`
+    : `The saved ${selectedOption.label} details changed.`;
+  const disclosure = migrated ? selectedOption.reader : "Review who can read traffic at the current address.";
+  const problem = canRetry ? connectionProblems.get(context.blocked) || "This device couldn’t connect." : "";
+  return {
+    title: "Review your saved connection",
+    previous: stillListed ? "" : previous,
+    message: [introduction, disclosure, problem].filter(Boolean).join(" "),
+    canRetry,
+  };
+}
+
+function recoveryFor(model, context) {
+  const { selectedOption, needsConsent } = model;
+  if (!selectedOption) return null;
+  if (needsConsent) return consentReminder(model, context);
+  if (!needsRecovery(selectedOption, context)) return null;
+  const message = selectedOption.reason || connectionProblems.get(context?.blocked)
+    || "This device couldn’t connect using the selected option.";
+  return { title: `Couldn’t connect using ${selectedOption.label}`, message, canRetry: true };
+}
+
+function needsRecovery(option, context) {
+  return option.state !== "ready" || connectionFailed(context) || (option.kind === "webrtc" && context?.accountSaysAway);
+}
+
+function automaticHint({ selectedId, selection }) {
+  return selectedId === automatic.id && selection.kind === "blocked" ? transportReasonText(selection.reason) : "";
+}
+
+function permissionOrigin({ selection }, context) {
+  if (selection.kind !== "http" || !selection.origin || window.buildBridgeHttp) return null;
+  if (!httpNetworkPermission(selection.origin) || context?.blocked === "http-permission-denied") return null;
+  const canAsk = selection.wssOnly || ["http-permission", "http-network"].includes(context?.blocked);
+  return canAsk ? selection.origin : null;
+}
+
+function watchPicker(host, onClose) {
+  const category = host.closest("[data-settings-category]");
+  const isOpen = () => !category?.hidden;
+  const refresh = () => { void readPresence().catch(() => {}); };
+  if (isOpen()) refresh();
+  if (!category) return () => {};
+  let wasOpen = isOpen();
+  const observer = new MutationObserver(() => {
+    const open = isOpen();
+    if (open === wasOpen) return;
+    wasOpen = open;
+    if (open) refresh();
+    else onClose();
+  });
+  observer.observe(category, { attributes: true, attributeFilter: ["hidden"] });
+  return () => observer.disconnect();
+}
+
 export function mountHttpTransportControls(host, deviceId) {
-  host.innerHTML = `<h3>Connection transport</h3>
-    <label for="device-transport">Views and actions</label>
-    <select id="device-transport"><option value="webrtc">WebRTC</option><option value="http">HTTPS and live updates</option></select>
-    <form data-http-address><label for="device-bridge-url">Bridge HTTPS address</label>
-      <div class="projfolder"><input id="device-bridge-url" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-      <button class="btn" type="submit">Save and use HTTPS</button></div></form>
-    <p class="dim" data-http-manual>Terminals also use HTTPS when supported. Older setups may use WebRTC. Transport changes do not resend uncertain actions.</p>
-    <button class="btn" type="button" data-http-remove hidden>Remove HTTPS address</button>
-    <p data-http-policy role="status" hidden></p>
-    <p role="status" aria-live="polite" data-http-status></p>
-    <button class="btn" type="button" data-http-permission hidden>Allow browser network access</button>`;
-  const select = host.querySelector("select");
-  const form = host.querySelector("form");
-  const address = form.querySelector("input");
+  host.classList.add("connection-picker");
+  host.innerHTML = pickerHtml;
+  const list = host.querySelector("#device-transport");
+  const paintOptions = retainMarkup(list);
+  const status = host.querySelector("[data-connection-status]");
+  const recovery = host.querySelector("[data-connection-recovery]");
+  const retry = host.querySelector("[data-connection-retry]");
+  const alternatives = host.querySelector("[data-connection-alternatives]");
+  const useAutomatic = host.querySelector("[data-connection-automatic]");
+  const terminal = host.querySelector("[data-connection-terminal]");
   const remove = host.querySelector("[data-http-remove]");
   const permission = host.querySelector("[data-http-permission]");
-  const status = host.querySelector("[data-http-status]");
-  const policyStatus = host.querySelector("[data-http-policy]");
-  const manualControls = [select, host.querySelector('label[for="device-transport"]'), form, host.querySelector("[data-http-manual]")];
   let active = true;
-  let shownOrigin;
-  const paintStatus = () => {
-    if (!active || !policyStatus.hidden) return;
-    paintLegacyStatus();
+  let model;
+  let action = null;
+  let message = "";
+  let review = null;
+
+  const paintRecovery = (context) => {
+    const problem = recoveryFor(model, context);
+    recovery.hidden = !problem;
+    if (!problem) return;
+    recovery.querySelector("[data-recovery-title]").textContent = problem.title;
+    const address = recovery.querySelector("[data-previous-address]");
+    address.textContent = problem.previous || "";
+    address.hidden = !problem.previous;
+    recovery.querySelector("[data-recovery-message]").textContent = problem.message;
+    retry.hidden = !problem.canRetry;
+    retry.disabled = action?.name === "retry";
+    useAutomatic.disabled = action?.name === automatic.id;
   };
-  const paintLegacyStatus = () => {
-    const context = contextFor(deviceId);
-    const chosen = httpPreferenceFor(deviceId);
-    if (chosen?.selected !== "http") { permission.hidden = true; return; }
-    const problem = transportProblems.get(context?.blocked);
-    if (!context?.session && !context?.blocked) return;
-    status.textContent = problem ? httpFailure(problem).message : "";
-    permission.hidden = !showPermission(problem, chosen.origin);
-  };
-  const paintPolicy = (selection) => {
-    const manual = selection.kind !== "blocked" && !selection.wssOnly;
-    policyStatus.hidden = manual;
-    status.hidden = !manual;
-    for (const control of manualControls) control.hidden = !manual;
-    if (manual) return false;
-    remove.hidden = true;
-    permission.hidden = !selection.origin || !httpNetworkPermission(selection.origin);
-    if (selection.kind === "blocked") policyStatus.textContent = transportReasonText(selection.reason);
-    else {
-      const source = selection.source === "hosted" ? "Hosted HTTPS" : "Personal HTTPS";
-      const terminal = terminalCompatibilityText.get(cachedTerminalTransport(deviceId));
-      policyStatus.textContent = `${source} · ${selection.origin} · ${terminal}`;
-    }
-    return true;
-  };
+
   const paint = () => {
-    if (!active || paintPolicy(deviceTransportFor(deviceId))) return;
-    const preference = httpPreferenceFor(deviceId);
-    select.value = preference?.selected || "webrtc";
-    select.querySelector('[value="http"]').disabled = !preference;
-    remove.hidden = !preference;
-    const origin = preference?.origin || "";
-    if (origin !== shownOrigin) { address.value = origin; shownOrigin = origin; }
-    paintStatus();
+    if (!active) return;
+    model = connectionOptionsFor(deviceId);
+    const context = contextFor(deviceId);
+    paintOptions([automatic, ...model.options].map((option) => optionHtml(option, {
+      selected: model.selectedId === option.id && (!model.needsConsent || option.origin === model.selectedOption?.origin),
+      review: model.selectedId === option.id && model.needsConsent && option.state === "ready" ? "Review needed" : "",
+      working: action?.name === option.id,
+    })).join(""));
+    paintRecovery(context);
+    status.textContent = message || automaticHint(model);
+    terminal.textContent = terminalHints.get(cachedTerminalTransport(deviceId)) || "";
+    terminal.hidden = !terminal.textContent;
+    remove.hidden = !httpPreferenceFor(deviceId);
+    remove.disabled = action?.name === "remove";
+    permission.hidden = !permissionOrigin(model, context);
+    permission.disabled = action?.name === "permission";
   };
-  const stop = onHttpPreferencesChanged(paint);
-  const stopDevices = onDevicesChanged(paint);
-  const stopStatus = onDeviceStateChanged(paintStatus);
+
+  const act = async (name, progress, run) => {
+    if (!active || action?.name === name) return;
+    const current = { name };
+    action = current;
+    message = progress;
+    paint();
+    let result = "";
+    try {
+      await run();
+    } catch (error) {
+      const explained = recoveryFor(model, contextFor(deviceId)) || automaticHint(model);
+      result = actionProblems.get(error?.code) || (explained ? ""
+        : "Couldn’t connect using this option. Try again.");
+    }
+    if (action !== current) return;
+    action = null;
+    message = result;
+    paint();
+  };
+  const choose = (option) => act(option.id, "Connecting…", () => chooseDeviceTransport(deviceId, { option }));
+  const ask = async (option, button) => {
+    review = new AbortController();
+    const confirmed = await confirmAction({
+      title: `Use ${option.label}?`,
+      intro: `${option.origin}\n\n${option.reader}`,
+      confirmLabel: "Use connection",
+      scrollable: true,
+    }, { signal: review.signal });
+    review = null;
+    if (!active) return;
+    if (!button.closest("[hidden]")) button.focus({ preventScroll: true });
+    if (confirmed) await choose(option);
+  };
+  list.onclick = (event) => {
+    const button = event.target.closest("[data-connection-pick]");
+    if (!button || button.getAttribute("aria-disabled") === "true" || review) return;
+    const id = button.dataset.connectionPick;
+    const option = id === automatic.id ? automatic : model.options.find((row) => row.id === id);
+    if (!option) return;
+    return option.kind === "http" ? ask(option, button) : choose(option);
+  };
+  retry.onclick = () => act("retry", "Connecting…", () => connectDevice(deviceId, { reason: "connection-picker-retry" }));
+  alternatives.onclick = () => (list.querySelector('[aria-disabled="false"]') || list).focus();
+  useAutomatic.onclick = () => choose(automatic);
+  remove.onclick = () => act("remove", "Removing saved address…",
+    () => chooseDeviceTransport(deviceId, { option: automatic, removeAddress: true }));
+  permission.onclick = () => {
+    const origin = permissionOrigin(model, contextFor(deviceId));
+    const key = model.selection.key;
+    if (!origin) return;
+    return act("permission", "Checking browser access…", async () => {
+      await requestHttpNetworkPermission(origin);
+      if (active && model.selection.key === key) await connectDevice(deviceId, { reason: "browser-network-permission" });
+    });
+  };
+
+  const stops = [onHttpPreferencesChanged(paint), onDevicesChanged(paint), onDeviceStateChanged(paint)];
   void restoreHttpConnections().then(paint).catch(() => {});
   paint();
-  const change = async (options) => {
-    select.disabled = true; status.textContent = "Changing transport…";
-    try {
-      await chooseDeviceTransport(deviceId, options);
-      if (active) status.textContent = "Selected transport connected.";
-    } catch (error) { if (active) status.textContent = httpFailure(error?.code || "network").message; }
-    finally { if (active) { select.disabled = false; paint(); } }
+  stops.push(watchPicker(host, () => review?.abort()));
+  return () => {
+    active = false;
+    review?.abort();
+    stops.forEach((stop) => stop());
   };
-  select.onchange = () => change({ transport: select.value, identity: httpPreferenceFor(deviceId) });
-  form.onsubmit = (event) => {
-    event.preventDefault();
-    const device = App.devices.find((item) => item.id === deviceId);
-    const identity = { deviceId, origin: address.value, fingerprint: device?.fingerprint };
-    return change({ transport: "http", identity });
-  };
-  remove.onclick = () => change({ transport: "webrtc", removeAddress: true });
-  permission.onclick = async () => {
-    const selection = deviceTransportFor(deviceId);
-    if (selection.kind !== "http") return;
-    await requestHttpNetworkPermission(selection.origin);
-    if (active) void connectDevice(deviceId, { reason: "browser-network-permission" }).catch(() => {});
-  };
-  return () => { active = false; stop(); stopStatus(); stopDevices(); };
 }

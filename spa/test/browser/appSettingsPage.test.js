@@ -377,11 +377,12 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
   await session.withPage(async ({ page, basePath }) => {
     const accountId = "00000000-0000-4000-8000-000000000001";
     const [workstation, laptop] = DEVICES;
-    const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false };
+    const transport = { source: "hosted", origin: "https://voice.example.test", rtc_allowed: false, assignment_revision: 1 };
     await openApp(page, basePath, {
       hash: "#/device/workstation/settings", accountId, devices: [{ ...workstation, transport }, laptop],
       modules: {
         controller: "src/core/voiceAgent/controller.js", runtime: "src/core/voiceAgent/runtime.js",
+        connections: "src/core/httpConnections.js",
         support: "src/core/voiceAgent/support.js",
       },
     });
@@ -390,7 +391,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
     await hashIs(page, "#/account/settings/voice-agent");
     await heading(page, "Voice agent").waitFor();
     await page.evaluate(async () => {
-      const { cache, runtime, support } = window.__layoutModules;
+      const { cache, connections, runtime, support } = window.__layoutModules;
       const model = "EdgeIn-Omni-2B-INT8";
       await cache.writeCached({ deviceId: "workstation", entityId: "", kind: "voice-provider" }, { adapter: "edgeinstant", model });
       await cache.writeCached(support.voiceControlsAddress("workstation"), { model });
@@ -398,6 +399,7 @@ it.each([1280, 375])("edits Voice agent settings from the cache at %s px", async
       Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
         value: async () => { globalThis.requestedMicrophones++; },
       });
+      await connections.restoreHttpConnections();
       runtime.mountVoiceRuntime();
     });
     const voice = page.getByLabel("Enable experimental voice");

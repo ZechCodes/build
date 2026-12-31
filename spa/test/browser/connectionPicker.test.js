@@ -1,0 +1,239 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { captureLayout, loadBrowserModules, mountLayout, useLayoutSession } from "./layoutHarness.mjs";
+
+const body = readFileSync(new URL("../../index.html", import.meta.url), "utf8")
+  .match(/<body>([\s\S]*)<\/body>/)[1].replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "");
+const workstation = { id: "workstation", name: "Workstation", fingerprint: "AABBCCDD", status: "offline" };
+const hashIs = (page, hash) => page.waitForFunction((wanted) => location.hash === wanted, hash);
+const focused = (page, selector) => page.waitForFunction((wanted) => document.activeElement?.matches(wanted), selector);
+
+const connectionAccount = "00000000-0000-4000-8000-000000000879";
+const connectionModules = {
+  connections: "src/core/httpConnections.js", contexts: "src/core/deviceContexts.js", devices: "src/devices.js",
+  ui: "src/core/localUiState.js",
+};
+const modules = {
+  app: "src/app.js", cache: "src/core/localCache.js", ring: "src/connectionStatus.js",
+  rail: "src/core/inboxShell.js", toolbar: "src/core/toolbar.js",
+  ...connectionModules,
+};
+const session = await useLayoutSession([], [Object.values(modules)]);
+
+async function openApp(page, basePath, { devices, theme = "light", hash, savedAddress, desktop = false, fresh = false } = {}) {
+  page.setDefaultTimeout(10_000);
+  await page.route("https://**", (route) => route.abort("internetdisconnected"));
+  await page.route("**/api/devices", (route) => route.fulfill({ json: { devices } }));
+  await mountLayout(page, body, { basePath });
+  await loadBrowserModules(page, modules, basePath);
+  await page.evaluate(async ({ devices, theme, hash, accountId, savedAddress, desktop, fresh }) => {
+    const { app, cache, connections, ring, rail, toolbar, ui } = window.__layoutModules;
+    document.documentElement.dataset.theme = theme;
+    const meta = document.createElement("meta");
+    meta.name = "build-account-id";
+    meta.content = accountId;
+    document.head.append(meta);
+    if (savedAddress) {
+      const address = ui.uiAddress({ entityId: accountId, view: "account", kind: "http-connections" });
+      await ui.updateUiState(address, () => ({ accountId, connections: [savedAddress] }));
+    }
+    if (desktop) window.buildBridgeHttp = {
+      discoverSaved: async () => ({ ok: false, error: { code: "desktop_update_required" } }),
+    };
+    if (fresh) await connections.restoreHttpConnections();
+    history.replaceState(null, "", hash);
+    await cache.writeCached(cache.DEVICES_ADDRESS, devices);
+    app.App.devices = devices;
+    app.App.gated = false;
+    ring.mountConnectionStatus();
+    app.initRouter();
+    rail.initInboxRail();
+    toolbar.initToolbar();
+    app.render();
+  }, { devices, theme, hash, accountId: connectionAccount, savedAddress, desktop, fresh });
+}
+
+async function expectNoSidewaysScroll(page) {
+  const wide = await page.evaluate(() => [
+    document.documentElement, ...document.querySelectorAll(".app-settings-detail, .connection-picker, .confirm-preview"),
+  ].filter((element) => element.clientWidth && element.scrollWidth > element.clientWidth + 1)
+    .map((element) => `${element.className || element.tagName} ${element.scrollWidth} > ${element.clientWidth}`));
+  expect(wide).toEqual([]);
+}
+
+const hostedDevice = (rtcAllowed, revision = 1, origin = "https://workstation.example.test") => ({
+  ...workstation,
+  transport_public_key_b64: "/JQqwhhKLp8sMMlkrOxFTzPh7PPXM9idAliRfyFPcUE=",
+  transport: { source: "hosted", origin, rtc_allowed: rtcAllowed, reason: null, assignment_revision: revision },
+});
+const picker = (page) => page.locator("#device-http-transport");
+const routeOption = (page, id) => picker(page).locator(`[data-connection-choice="${id}"]`);
+const savedOption = (page) => picker(page).locator('[data-connection-choice][data-selected]');
+
+it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"]])(
+  "shows cached connection options and requests an update on open at %s px in %s", async (width, theme) => {
+    await session.withPage(async ({ page, basePath }) => {
+      const desktop = width === 1440;
+      const surface = desktop ? "desktop" : "web";
+      await openApp(page, basePath, { theme, desktop, hash: "#/account/settings/devices", devices: [hostedDevice(false)] });
+      await page.getByRole("button", { name: "Add by URL…" }).waitFor();
+      await page.getByRole("link", { name: "Settings for Workstation" }).click();
+      await page.locator('[data-settings-section="connection"]').waitFor();
+      let reads = 0;
+      await page.route("**/api/devices", (route) => { reads += 1; return route.abort("internetdisconnected"); });
+      await page.locator('[data-settings-section="connection"]').click();
+      await hashIs(page, "#/device/workstation/settings/connection");
+      await expect.poll(() => reads).toBe(1);
+      await routeOption(page, "automatic").waitFor();
+      const webrtc = routeOption(page, "webrtc").getByRole("button");
+      expect(await webrtc.isDisabled()).toBe(true);
+      expect(await webrtc.evaluate((button) => getComputedStyle(button).opacity)).toBe("1");
+      expect(await routeOption(page, "webrtc").innerText()).toMatch(/WebRTC[\s\S]*Unavailable[\s\S]*TURN/i);
+      expect(await routeOption(page, "hosted").innerText()).toContain("Cloudflare");
+      await picker(page).locator("[data-connection-recovery]").getByText(/Cloudflare can read or change/).waitFor();
+      await routeOption(page, "hosted").getByText("Review needed").waitFor();
+      expect(await routeOption(page, "hosted").getByRole("button").isEnabled()).toBe(true);
+      expect(await page.locator(".device-settings-notice").isVisible()).toBe(false);
+      await expectNoSidewaysScroll(page);
+      await captureLayout(page, `connection-migration-${width}-${theme}-${surface}.png`);
+      await picker(page).locator("#device-transport").scrollIntoViewIfNeeded();
+      await captureLayout(page, `connection-options-${width}-${theme}-${surface}.png`);
+
+      await routeOption(page, "hosted").getByRole("button").click();
+      const review = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
+      await review.waitFor();
+      expect(await review.innerText()).toMatch(/workstation\.example\.test[\s\S]*Cloudflare can read/);
+      await focused(page, "[data-confirm-cancel]");
+      await expectNoSidewaysScroll(page);
+      await captureLayout(page, `connection-disclosure-${width}-${theme}-${surface}.png`);
+      await page.keyboard.press("Escape");
+      await review.waitFor({ state: "hidden" });
+      await focused(page, '[data-connection-choice="hosted"] button');
+      if (width === 320) {
+        await picker(page).getByRole("button", { name: "Use Automatic" }).click();
+        await picker(page).getByText("Choose an HTTPS connection for this device.", { exact: true }).waitFor();
+        await captureLayout(page, "connection-automatic-needs-choice-320-light-web.png");
+      }
+      if (desktop) {
+        await routeOption(page, "hosted").getByRole("button").click();
+        await review.getByRole("button", { name: "Use connection" }).click();
+        await picker(page).getByText("Update the Build desktop app to use this HTTPS connection.", { exact: true }).waitFor();
+        await captureLayout(page, "connection-desktop-update-1440-dark.png");
+      }
+    }, { width, height: 800, hasTouch: width <= 760 });
+  }, 30_000);
+
+it("keeps a failed connection pinned until another choice is saved", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = hostedDevice(true);
+    await openApp(page, basePath, { hash: "#/device/workstation/settings/connection", devices: [device] });
+    await routeOption(page, "hosted").getByRole("button").click();
+    await page.getByRole("button", { name: "Use connection", exact: true }).click();
+    await picker(page).getByText("Review your saved connection", { exact: true }).waitFor({ state: "hidden" });
+    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("hosted");
+    const retry = picker(page).getByRole("button", { name: "Retry", exact: true });
+    await retry.waitFor();
+    await captureLayout(page, "connection-failed-pin-1440-light.png");
+    await retry.click();
+    const another = picker(page).getByRole("button", { name: "Choose another", exact: true });
+    await another.click();
+    await focused(page, '[data-connection-choice="automatic"] button');
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("hosted");
+    await picker(page).getByRole("button", { name: "Use Automatic", exact: true }).click();
+    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
+    expect(await routeOption(page, "hosted").getByRole("button").isEnabled()).toBe(true);
+    await captureLayout(page, "connection-automatic-1440-light.png");
+  }, { width: 1440, height: 800 });
+}, 30_000);
+
+it("keeps Automatic on a new client as the device starts offering a tunnel", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = { ...hostedDevice(true), transport: { source: "webrtc", rtc_allowed: true } };
+    const assigned = hostedDevice(false);
+    const tunnelRequests = [];
+    page.on("request", (request) => {
+      if (request.url().startsWith(assigned.transport.origin)) tunnelRequests.push(request.method());
+    });
+    await openApp(page, basePath, { hash: "#/device/workstation/settings/connection", devices: [device], fresh: true });
+    await routeOption(page, "webrtc").waitFor();
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
+    expect(await routeOption(page, "webrtc").getByRole("button").isEnabled()).toBe(true);
+    expect(await routeOption(page, "hosted").count()).toBe(0);
+    await captureLayout(page, "connection-webrtc-only-390-light-web.png");
+
+    await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [assigned] } }));
+    await page.evaluate(() => window.__layoutModules.devices.readPresence());
+    await routeOption(page, "hosted").getByText(assigned.transport.origin).waitFor();
+    await picker(page).getByText("Choose an HTTPS connection for this device.", { exact: true }).waitFor();
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
+    expect(tunnelRequests).toEqual([]);
+    await picker(page).locator("#device-transport").scrollIntoViewIfNeeded();
+    await captureLayout(page, "connection-fresh-tunnel-offer-390-light-web.png");
+  }, { width: 390, height: 800, hasTouch: true });
+}, 30_000);
+
+it("renders a changed tunnel address and requires a fresh confirmation", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = hostedDevice(true);
+    const rotated = hostedDevice(true, 2, "https://replacement.example.test");
+    await openApp(page, basePath, { theme: "dark", hash: "#/device/workstation/settings/connection", devices: [device] });
+    await routeOption(page, "hosted").getByRole("button").click();
+    await page.getByRole("button", { name: "Use connection", exact: true }).click();
+    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("hosted");
+    await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [rotated] } }));
+    await page.evaluate(() => window.__layoutModules.devices.readPresence());
+    await routeOption(page, "hosted").getByText(rotated.transport.origin).waitFor();
+    await picker(page).getByText(device.transport.origin, { exact: true }).waitFor();
+    await picker(page).getByText("Review your saved connection", { exact: true }).waitFor();
+    await captureLayout(page, "connection-changed-pin-390-dark.png");
+    await routeOption(page, "hosted").scrollIntoViewIfNeeded();
+    await captureLayout(page, "connection-changed-options-390-dark.png");
+    await routeOption(page, "hosted").getByRole("button").click();
+    const review = page.getByRole("dialog", { name: "Use Build HTTPS tunnel?" });
+    await review.waitFor();
+    expect(await review.innerText()).toContain(rotated.transport.origin);
+    await captureLayout(page, "connection-changed-disclosure-390-dark.png");
+    await page.getByRole("button", { name: "Use connection", exact: true }).click();
+    await expect.poll(() => savedOption(page).getAttribute("data-connection-choice")).toBe("hosted");
+    await expect.poll(() => picker(page).getByText(device.transport.origin, { exact: true }).count()).toBe(0);
+  }, { width: 390, height: 800, hasTouch: true });
+}, 30_000);
+
+it("offers the personal address, asks for local access and removes a different saved address", async () => {
+  await session.withPage(async ({ page, basePath }) => {
+    const origin = "https://192.168.1.20:9443";
+    const device = { ...hostedDevice(true), transport: { source: "personal", rtc_allowed: true, origin, reason: null } };
+    const savedAddress = { deviceId: device.id, fingerprint: device.fingerprint, origin: "https://old.example.test", selected: "webrtc" };
+    await openApp(page, basePath, { hash: "#/device/workstation/settings/connection", devices: [device], savedAddress });
+    const manual = routeOption(page, "manual");
+    await manual.waitFor();
+    expect(await manual.innerText()).toContain(savedAddress.origin);
+    expect(await manual.getByRole("button").isDisabled()).toBe(true);
+    expect(await routeOption(page, "webrtc").getByRole("button").isEnabled()).toBe(true);
+    await captureLayout(page, "connection-personal-and-saved-1440-light.png");
+
+    await routeOption(page, "personal").getByRole("button").click();
+    const dialog = page.getByRole("dialog", { name: "Use Personal HTTPS?" });
+    expect(await dialog.innerText()).toContain("Build can’t verify who handles HTTPS here");
+    await captureLayout(page, "connection-personal-disclosure-1440-light.png");
+    await dialog.getByRole("button", { name: "Use connection" }).click();
+    const permission = picker(page).getByRole("button", { name: "Allow browser network access" });
+    await permission.waitFor();
+    await page.evaluate((url) => {
+      const fetchFromBrowser = window.fetch;
+      window.connectionPermissionRequests = [];
+      window.fetch = (input, options) => {
+        if (input !== url) return fetchFromBrowser(input, options);
+        window.connectionPermissionRequests.push(options.credentials);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      };
+    }, `${origin}/.well-known/build-bridge`);
+    await permission.click();
+    await expect.poll(() => page.evaluate(() => window.connectionPermissionRequests)).toEqual(["omit"]);
+    await captureLayout(page, "connection-browser-permission-1440-light.png");
+
+    await picker(page).getByRole("button", { name: "Remove saved HTTPS address" }).click();
+    await manual.waitFor({ state: "detached" });
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("personal");
+  }, { width: 1440, height: 900 });
+}, 30_000);

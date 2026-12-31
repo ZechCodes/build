@@ -9,7 +9,9 @@ import Capture from "../components/Capture.astro";
 import claude from "../../../spa/src/assets/harnesses/claude.svg?raw";
 import codex from "../../../spa/src/assets/harnesses/codex.svg?raw";
 import pi from "../../../spa/src/assets/harnesses/pi.svg?raw";
+import opencode from "../../../spa/src/assets/harnesses/opencode.svg?raw";
 
+const agents = [[claude, "Claude Code"], [codex, "Codex"], [pi, "Pi"], [opencode, "OpenCode"]];
 const title = "Build — Build software from anywhere";
 const description = "Run coding agents on your own machines. Assign tasks, answer questions and review code from your laptop or phone.";
 const socialImage = "https://getbuild.ing/landing/assets/build-anywhere.png";
@@ -61,8 +63,8 @@ const repositoryTitle = "Build’s source code on GitHub";
           <p>{description}</p>
           <a class="cta" href="#waitlist">Join the waitlist <span aria-hidden="true">→</span></a>
           <ul class="tools" aria-label="Supported coding agents">
-            {[[claude, "Claude Code"], [codex, "Codex"], [pi, "Pi"]].map(([mark, name]) =>
-              <li><span aria-hidden="true" set:html={mark} />{name}</li>
+            {agents.map(([mark, name]) =>
+              <li><span class:list={{ pi: name === "Pi" }} aria-hidden="true" set:html={mark} />{name}</li>
             )}
           </ul>
         </div>

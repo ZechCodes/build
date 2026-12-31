@@ -44,6 +44,18 @@ it("shows a responsive still before opting into silent playback", () => {
   assert.doesNotMatch(html, /<canvas|hero-boot|film-boot|data-stage|data-hero-field/);
 });
 
+it("pairs each supported agent with its app mark", () => {
+  const tools = html.match(/<ul[^>]*aria-label="Supported coding agents"[^>]*>(.*?)<\/ul>/s)?.[1];
+  assert.ok(tools, "supported coding agents");
+  const items = [...tools.matchAll(/<li\b[^>]*>(.*?)<\/li>/gs)].map(match => match[1]);
+  const marks = { "Claude Code": "claude", Codex: "codex", Pi: "pi", OpenCode: "opencode" };
+  assert.equal(items.length, Object.keys(marks).length);
+  for (const [name, file] of Object.entries(marks)) {
+    const mark = readFileSync(new URL(`../spa/src/assets/harnesses/${file}.svg`, project), "utf8").trim();
+    assert.ok(items.some(item => item.includes(mark) && item.includes(`</span>${name}`)), name);
+  }
+});
+
 it("shows shipped features and identifies the experimental voice agent", () => {
   for (const name of ["project", "dashboard", "alerts", "voice", "editor", "devices", "terminal", "review"]) {
     assert.ok(html.includes(`/${name}.webp`), name);

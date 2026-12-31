@@ -593,7 +593,7 @@ async def introspect(db, raw, assertion, issuer, now):
     }
 
 
-async def revoke_client(db, user_id, client_binding, now):
+async def revoke_client(db, user_id, client_binding, now, *, sign_out=False):
     await db.scalar(select(User).where(User.id == user_id).with_for_update())
     binding = await _client(db, user_id, client_binding)
     if binding is None:
@@ -603,7 +603,7 @@ async def revoke_client(db, user_id, client_binding, now):
         db.add(binding)
     binding.revoked_at = now
     from buildapp.turn_logins import queue_loss
-    await queue_loss(db, user_id)
+    await queue_loss(db, user_id, signed_out_binding=client_binding if sign_out else None)
     await db.execute(
         update(BridgeHttpChallenge)
         .where(

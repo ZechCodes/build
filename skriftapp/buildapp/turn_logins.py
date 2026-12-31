@@ -46,7 +46,7 @@ def _lost_access():
     family_logout = select(TurnDesktopSession.binding_hash).where(
         TurnDesktopSession.user_id == TurnLogin.user_id,
         TurnDesktopSession.family_id == TurnLogin.family_id,
-        TurnDesktopSession.binding_hash.in_(logout),
+        TurnDesktopSession.signed_out_at.is_not(None),
     ).exists()
     return or_(
         TurnLogin.user_id.not_in(current_alpha_members()),
@@ -66,7 +66,7 @@ def _queue(now, *filters):
     ).values(retry_at=now).execution_options(synchronize_session=False)
 
 
-async def _enqueue(db, user_id, *filters, lock_account=False):
+async def _enqueue(db, user_id, *filters, lock_account=False, signed_out_binding=None):
     """Never roll back an access change if the optional queue is unavailable."""
     try:
         postgres = db.get_bind().dialect.name == "postgresql"
@@ -83,6 +83,13 @@ async def _enqueue(db, user_id, *filters, lock_account=False):
                 await db.execute(text("SET LOCAL lock_timeout = '100ms'"))
             if lock_account:
                 await db.scalar(select(User.id).where(User.id == user_id).with_for_update())
+            # Desktop also retires individual access tokens on replacement.
+            # Only an explicit sign-out ends the whole refresh family.
+            if signed_out_binding:
+                await db.execute(update(TurnDesktopSession).where(
+                    TurnDesktopSession.user_id == user_id,
+                    TurnDesktopSession.binding_hash == token_hash(signed_out_binding),
+                ).values(signed_out_at=utc_now()))
             await db.execute(_queue(utc_now(), TurnLogin.user_id == user_id, *filters))
             if postgres:
                 await db.execute(text("SELECT set_config('lock_timeout', :value, true)"), {"value": previous})
@@ -104,9 +111,13 @@ async def revoke_device(db, user_id: UUID, device_id: UUID):
     )
 
 
-async def queue_loss(db, user_id):
+async def queue_loss(db, user_id, *, signed_out_binding=None):
     """A sweep repairs missed enqueues against committed authority."""
-    return await _enqueue(db, user_id, _lost_access())
+    return await _enqueue(db, user_id, _lost_access(), signed_out_binding=signed_out_binding)
+
+
+def _pairing_stamp(device):
+    return f"{device.id}:{device.created_at.isoformat()}:{device.authorization_epoch}"
 
 
 async def _pairings(db, user_id, target):
@@ -145,6 +156,8 @@ async def _reserve(db, user_id, binding, target, key):
         row.device_id = device.id
         row.pairing_created_at = device.created_at
         row.device_epoch = device.authorization_epoch
+    else:
+        row.legacy_pairings = [_pairing_stamp(device) for device in devices]
     db.add(row)
     await db.flush()
     if await db.scalar(select(TurnLogin.id).where(TurnLogin.id == row.id, _lost_access())):
@@ -195,11 +208,34 @@ async def record(db, login_id, servers):
         return False
 
 
+async def _reconcile_legacy(db, now):
+    # Older clients did not specify a device. Keep the candidate set so a
+    # missed removal still revokes the login after a purge or re-pair.
+    legacy = (await db.execute(select(
+        TurnLogin.id, TurnLogin.user_id, TurnLogin.legacy_pairings,
+    ).where(
+        TurnLogin.environment == provide_build_channel(), TurnLogin.legacy_pairings.is_not(None),
+        TurnLogin.retry_at.is_(None), TurnLogin.revoked_at.is_(None),
+    ))).all()
+    if not legacy:
+        return
+    devices = await db.scalars(select(Device).where(
+        Device.owner_user_id.in_({row.user_id for row in legacy}), Device.approved.is_(True),
+    ))
+    current = {(device.owner_user_id, _pairing_stamp(device)) for device in devices}
+    lost = [row.id for row in legacy if any(
+        (row.user_id, stamp) not in current for stamp in row.legacy_pairings
+    )]
+    if lost:
+        await db.execute(_queue(now, TurnLogin.id.in_(lost)))
+
+
 async def _claim(sessions, now, key):
     async with sessions.begin() as db:
         await db.execute(delete(TurnLogin).where(TurnLogin.expires_at <= now))
         await db.execute(delete(TurnDesktopSession).where(TurnDesktopSession.expires_at <= now))
         await db.execute(_queue(now, _lost_access()))
+        await _reconcile_legacy(db, now)
         if not key:
             return []
         due = select(TurnLogin.id).where(

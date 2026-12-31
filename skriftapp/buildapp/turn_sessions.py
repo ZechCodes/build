@@ -1,5 +1,6 @@
 """Bind TURN to the authenticated sign-in, including desktop token rotation."""
 
+import asyncio
 import gzip
 import json
 import logging
@@ -64,7 +65,7 @@ async def record_exchange(request, body):
         ):
             return
         binding = _desktop_binding(access["jti"], access["exp"])
-        async with auth_session_maker(request)() as db:
+        async with asyncio.timeout(0.5), auth_session_maker(request)() as db:
             db.add(TurnDesktopSession(
                 user_id=user, binding_hash=token_hash(binding), family_id=refresh["family_id"],
                 expires_at=datetime.fromtimestamp(access["exp"], timezone.utc) + timedelta(seconds=TTL_SECONDS),

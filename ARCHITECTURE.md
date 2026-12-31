@@ -104,10 +104,13 @@ usage views. Rows survive account deletion and are purged at expiry.
 
 Device removal queues that pairing's logins. Older tabs can omit the device
 ID. A single approved device is inferred, and ambiguous logins are queued on
-any device removal for that owner. Membership loss queues the whole account.
+any device removal for that owner. The issuer saves the candidate pairings
+to catch missed removals. Membership loss queues the whole account.
 Browser logout queues only that sign-in. For desktop, `turn_sessions.py`
 links verified access token binding digests to the matching refresh family
 on token exchange, falling back to the exact access token for older grants.
+Desktop sends `X-Build-Sign-Out: 1` on explicit logout to end that family.
+Token retirement during reauthentication only ends the old token's logins.
 Only clients that contact the issuer can signal logout. The worker checks
 committed authority at startup and every ten seconds, leases pending work
 in batches and retries failures or abandoned claims after a minute. No

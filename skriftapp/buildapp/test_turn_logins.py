@@ -16,9 +16,11 @@ from buildapp.db_test_support import add_account, add_member
 from buildapp.models import Device, Invite
 from buildapp.skrift_app_test_support import on_database
 from buildapp.test_disabled_account_access import account as account, skrift_app as skrift_app
+from buildapp import test_usage_admin
 from buildapp.turn_models import TurnLogin
 from buildapp.db_test_support import session_maker_for
 
+admin_client = test_usage_admin.client
 ICE = "/api/rtc/ice-servers"
 LOGOUT = "/api/bridge-http/logout"
 PASSWORD = "private-turn-password"
@@ -150,7 +152,9 @@ def test_desktop_logout_across_refresh_leaves_other_signins_live(account, provid
     assert mint(account, headers(refreshed)).status_code == 201
     sweep(account)
     assert not provider
-    assert account.client.post(LOGOUT, json={}, headers=headers(refreshed)).status_code == 204
+    assert account.client.post(
+        LOGOUT, json={}, headers={**headers(refreshed), "X-Build-Sign-Out": "1"},
+    ).status_code == 204
     sweep(account)
     assert sorted(provider) == sorted([USERNAME, "third"])
     assert mint(account, headers(first)).json() == {"iceServers": ice_servers.STUN_ONLY}
@@ -289,7 +293,8 @@ def test_legacy_cookie_uses_separate_logout_binding(account, provider):
     assert mint(account).json() == {"iceServers": ice_servers.STUN_ONLY}
 
 
-def test_ambiguous_legacy_mints_revoked_with_either_device(account, provider):
+@pytest.mark.parametrize("via_route", [True, False])
+def test_ambiguous_legacy_mints_revoked_with_either_device(account, provider, via_route):
     async def pair(db):
         db.add(Device(name="other", owner_user_id=account.user, approved=True,
                       identity_public_key_b64="public", transport_public_key_b64="public"))
@@ -298,7 +303,10 @@ def test_ambiguous_legacy_mints_revoked_with_either_device(account, provider):
     on_database(account.client, pair)
     assert account.client.post(ICE).json() == {"iceServers": servers(USERNAME)}
     assert rows(account)[0].device_id is None
-    assert account.client.post(f"/api/devices/{account.device}/revoke").status_code == 201
+    if via_route:
+        assert account.client.post(f"/api/devices/{account.device}/revoke").status_code == 201
+    else:
+        account.revoke_device()  # Bypass the handler, as if enqueueing failed.
     sweep(account)
     assert provider == [USERNAME]
 
@@ -350,23 +358,37 @@ def test_oauth_revocation_reconciled_for_one_signin(account, provider, event):
     assert provider == [USERNAME]
 
 
-def test_login_is_private_across_usage_and_admin_views(account, provider, monkeypatch):
-    from skrift.auth.services import invalidate_user_permissions_cache
-    from skrift.db.models.role import user_roles
+def test_login_is_private_across_usage_and_admin_views(account, provider, monkeypatch, admin_client):
+    from buildapp.db_test_support import sign_in
+    from sqlalchemy.orm import make_transient
 
     marker = "private-turn-username"
     monkeypatch.setattr(ice_servers, "ice_servers", lambda *a, **kw: servers(marker))
     assert mint(account).json() == {"iceServers": servers(marker)}
+    usage = account.client.get("/api/usage")
+    assert usage.status_code == 200 and marker not in usage.text and PASSWORD not in usage.text
 
-    async def grant(db):
-        admin = await add_account(db, "operator@example.com", administrator=True)
-        role = await db.scalar(select(user_roles.c.role_id).where(user_roles.c.user_id == admin))
-        await db.execute(user_roles.insert().values(user_id=account.user, role_id=role))
-        await db.commit()
-        invalidate_user_permissions_cache(account.user)
-
-    on_database(account.client, grant)
-    for path in ("/api/usage", "/api/admin/usage", "/admin/usage", f"/admin/usage/{account.user}"):
-        response = account.client.get(path)
+    # Skrift's administrator guard requires the fixed session maker key used
+    # by the admin fixture. Exercise all three views with a real login record.
+    user = sign_in(admin_client, "operator@example.com", administrator=True)
+    login, = rows(account)
+    make_transient(login)
+    login.user_id = user
+    test_usage_admin.persist(admin_client, login)
+    for path in ("/api/admin/usage", "/admin/usage", f"/admin/usage/{user}"):
+        response = admin_client.get(path)
         assert response.status_code == 200
         assert marker not in response.text and PASSWORD not in response.text
+
+
+def test_retiring_old_token_preserves_refreshed_signin(account, provider):
+    first = account.exchange_code().json()
+    current = account.refresh(first["refresh_token"]).json()
+    account.client.cookies.clear()
+    prior = {"Authorization": "Bearer " + first["access_token"]}
+    assert mint(account, prior).status_code == 201
+    assert account.client.post(LOGOUT, json={}, headers=prior).status_code == 204
+    headers = {"Authorization": "Bearer " + current["access_token"]}
+    assert mint(account, headers).json() == {"iceServers": servers("second")}
+    sweep(account)
+    assert provider == [USERNAME]

@@ -20,6 +20,7 @@ def upgrade():
         sa.Column("device_id", GUID(length=16)),
         sa.Column("pairing_created_at", DateTimeUTC(timezone=True)),
         sa.Column("device_epoch", sa.Integer()),
+        sa.Column("legacy_pairings", sa.JSON()),
         sa.Column("binding_hash", sa.String(64), nullable=False),
         sa.Column("desktop_jti", sa.String(64)),
         sa.Column("family_id", sa.String(32)),
@@ -34,6 +35,7 @@ def upgrade():
         sa.Column("binding_hash", sa.String(64), primary_key=True),
         sa.Column("user_id", GUID(length=16), nullable=False),
         sa.Column("family_id", sa.String(32), nullable=False, index=True),
+        sa.Column("signed_out_at", DateTimeUTC(timezone=True)),
         sa.Column("expires_at", DateTimeUTC(timezone=True), nullable=False, index=True),
     )
 

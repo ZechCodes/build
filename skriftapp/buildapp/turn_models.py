@@ -5,7 +5,7 @@ from uuid import UUID
 
 from advanced_alchemy.types import DateTimeUTC, GUID
 from skrift.db.base import Base
-from sqlalchemy import BigInteger, ForeignKey, Integer, String, TypeDecorator
+from sqlalchemy import JSON, BigInteger, ForeignKey, Integer, String, TypeDecorator
 from sqlalchemy.orm import Mapped, mapped_column
 
 
@@ -71,6 +71,7 @@ class TurnLogin:
     device_id: Mapped[UUID | None] = mapped_column(GUID(length=16))
     pairing_created_at: Mapped[datetime | None] = mapped_column(DateTimeUTC(timezone=True))
     device_epoch: Mapped[int | None] = mapped_column(Integer)
+    legacy_pairings: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
     binding_hash: Mapped[str] = mapped_column(String(64))
     desktop_jti: Mapped[str | None] = mapped_column(String(64))
     family_id: Mapped[str | None] = mapped_column(String(32))
@@ -91,4 +92,5 @@ class TurnDesktopSession:
     binding_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[UUID] = mapped_column(GUID(length=16))
     family_id: Mapped[str] = mapped_column(String(32), index=True)
+    signed_out_at: Mapped[datetime | None] = mapped_column(DateTimeUTC(timezone=True))
     expires_at: Mapped[datetime] = mapped_column(DateTimeUTC(timezone=True), index=True)

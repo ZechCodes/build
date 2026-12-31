@@ -126,7 +126,10 @@ export function createBridgeHttp({
       method: "POST",
       maxBytes: 1024,
       ...options,
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        ...(options.signingOut ? { "X-Build-Sign-Out": "1" } : {}),
+      },
     });
   const hosted = (path, body, binding, { accessToken, timeoutMs }) =>
     tracked(binding, (signal) => {
@@ -453,6 +456,7 @@ export function createBridgeHttp({
     const results = await Promise.allSettled(
       accessTokens.map((accessToken) =>
         hostedAs(accessToken, "/api/bridge-http/logout", {
+          signingOut,
           body: {},
           timeoutMs: 2000,
         }),

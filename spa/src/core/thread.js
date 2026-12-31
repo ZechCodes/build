@@ -1055,8 +1055,8 @@ function compactMessagePreview(message, { agentLabels, agentModels, place }) {
   const other = message.sent_to || message.from_agent;
   const direction = message.sent_to ? "To" : "From";
   const name = agentName(other) || agentLabels[other.id] || topicLabel(other, agentModels[other.id]);
-  const preview = message.body || message.attachments?.length
-    ? replyExcerpt(firstLine(message.body), message.attachments, place)
+  const preview = message.body || message.attachments?.length || message.secrets?.length
+    ? replyExcerpt(firstLine(message.body), message.attachments, place, undefined, message.secrets)
     : "";
   return `${direction} ${name}${preview ? ` · ${preview}` : ""}`;
 }

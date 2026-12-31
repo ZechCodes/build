@@ -1,24 +1,32 @@
 """Best-effort opaque TURN attribution, after the RTC eligibility check."""
 
 import asyncio
-from contextlib import suppress
+import logging
+from dataclasses import dataclass, field
 from secrets import token_hex
 from uuid import UUID
 
-from sqlalchemy import insert, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from buildapp.build_channel import provide_build_channel
 from buildapp.turn_models import TurnTag
 
-TAG_TIMEOUT_SECONDS = 0.5
+logger = logging.getLogger(__name__)
+# Includes the shared commit. Allow a cold write, leaving time for provider
+# requests (2s tagged + 10s fallback) within the 15s client deadline.
+TAG_TIMEOUT_SECONDS = 1.5
+
+
+@dataclass
+class Mint:
+    tag: str | None = field(default=None, repr=False)
 
 
 async def _insert_tag(db, statement):
     if db.get_bind().dialect.name != "sqlite":
-        await db.execute(statement)
-        return
+        return await db.scalar(statement)
 
     # Local aiosqlite waits out a native busy handler even on cancellation.
     # Limit the insert's lock wait, restoring the pooled connection's setting.
@@ -26,7 +34,7 @@ async def _insert_tag(db, statement):
     previous = (await connection.exec_driver_sql("PRAGMA busy_timeout")).scalar_one()
     try:
         await connection.exec_driver_sql("PRAGMA busy_timeout=200")
-        await db.execute(statement)
+        return await db.scalar(statement)
     finally:
         await connection.exec_driver_sql(f"PRAGMA busy_timeout={int(previous)}")
 
@@ -40,28 +48,25 @@ async def _account_tag(db: AsyncSession, user_id: UUID) -> str | None:
     if existing is not None:
         return existing
 
-    tag = token_hex(16)
-    try:
-        await _insert_tag(db, insert(TurnTag).values(environment=environment, user_id=user_id, tag=tag))
-    except IntegrityError:
-        # Another worker may have won the first mint. Never send the losing tag.
-        await db.rollback()
-        return await db.scalar(lookup)
-    return tag
+    # A concurrent first insert must never roll back the login reservation.
+    dialect = sqlite if db.get_bind().dialect.name == "sqlite" else postgresql
+    statement = dialect.insert(TurnTag).values(
+        environment=environment, user_id=user_id, tag=token_hex(16),
+    ).on_conflict_do_nothing(index_elements=["environment", "user_id"]).returning(TurnTag.tag)
+    return await _insert_tag(db, statement) or await db.scalar(lookup)
 
 
 async def for_mint(db: AsyncSession, user_id: UUID) -> str | None:
-    """Use the route's read-only eligibility session without borrowing another slot."""
+    """Commit the mapping and login together, or discard both before retry."""
     try:
         async with asyncio.timeout(TAG_TIMEOUT_SECONDS):
             tag = await _account_tag(db, user_id)
-            # Persist before handing the tag to Cloudflare and release the
-            # pooled slot before a potentially slow network request.
+            if not tag:
+                raise ValueError("missing mapping")
             await db.commit()
             return tag
-    except Exception:
-        # A missing migration, blocked write or unavailable mapping must not
-        # change whether this request can obtain TURN credentials.
-        with suppress(Exception):
-            await db.rollback()
+    except Exception as exc:
+        reason = "timeout" if isinstance(exc, TimeoutError) else "storage unavailable"
+        logger.warning("TURN tag skipped (%s)", reason)
+        await db.rollback()
         return None

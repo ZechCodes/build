@@ -68,12 +68,18 @@ Cloudflare-CDN-Cache-Control: no-store
 Each successful response has an opaque quoted ETag for its opened file
 version. A full request or first range can omit `If-Match`. When combining
 ranges, reuse the exact ETag as `If-Match` for each later request. A mismatch
-returns `412 asset_changed`. The bridge compares the open file and its
-current name before and after reads. If the file, owner binding or request
-authority changes after headers, the bridge terminates the body. Discard a
-failed body or one shorter than its declared length. File versions have the
-precision of the underlying filesystem's change timestamps and inode
-metadata. Clients must restart from a fresh response after a version change.
+returns `412 asset_changed`. The bridge checks the source or owner binding,
+the open file, and its current name before and after each read. A change
+detected through the final post-read check ends the body before the affected
+bytes are sent. Once the final requested bytes pass that check, a later file
+replacement can leave the response complete with the checked version. Reusing
+its ETag in `If-Match` against the replacement returns `412 asset_changed`.
+
+Request authority remains in force through the final socket flush and can
+end output even after the final read. Discard a failed body or one shorter
+than its declared length. File versions have the precision of the underlying
+filesystem's change timestamps and inode metadata. Clients must restart
+from a fresh response after a version change.
 
 Missing credentials or Opening authority return `401`. A bearer without
 read scope or a refused browser Origin returns `403`. A missing asset or

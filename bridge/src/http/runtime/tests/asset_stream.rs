@@ -613,3 +613,144 @@ async fn asset_stream_http_replacement_revocation_and_cancel_release_stalled_rea
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     f.stop().await;
 }
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn asset_stream_http_reads_through_search_only_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if rustix::process::geteuid().is_root() {
+        // A privileged process cannot exercise the missing listing permission.
+        return;
+    }
+
+    let f = AssetFixture::start(false).await;
+    let directory = f.repo.join("search-only");
+    std::fs::create_dir_all(directory.join("nested")).unwrap();
+    let path = "search-only/nested/example.bin";
+    let bytes = b"known name";
+    std::fs::write(f.repo.join(path), bytes).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o100)).unwrap();
+    assert_eq!(
+        std::fs::read_dir(&directory).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+
+    let legacy = f
+        .authenticated(f.client.post(f.url("/v1/files/content-queries")))
+        .json(&json!({"project_id":f.project,"path":path}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(legacy.status(), StatusCode::OK);
+    let legacy = legacy.json::<Value>().await.unwrap();
+    assert_eq!(
+        legacy["result"]["content_b64"],
+        crate::encoding::b64encode(bytes)
+    );
+
+    let streamed = f.asset(f.file(path)).send().await.unwrap();
+    assert_eq!(streamed.status(), StatusCode::OK);
+    let version = streamed.headers()[ETAG].clone();
+    assert_eq!(&streamed.bytes().await.unwrap()[..], bytes);
+    let range = f
+        .asset(f.file(path))
+        .header("range", "bytes=1-3")
+        .header("if-match", version)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(range.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(range.headers()[CONTENT_RANGE], "bytes 1-3/10");
+    assert_eq!(&range.bytes().await.unwrap()[..], b"now");
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn asset_stream_final_checked_read_survives_replacement_but_output_requires_authority() {
+    use crate::http::listener::{BoundedIo, OutputAuthority};
+    use futures_util::StreamExt;
+
+    let f = AssetFixture::start(false).await;
+    let path = f.repo.join("version.bin");
+    let original = vec![42; 256 * 1024 + 1];
+    std::fs::write(&path, &original).unwrap();
+
+    // Drive the real response body separately from the socket so a rename
+    // lands exactly after the checked final read and before output.
+    let read = || async {
+        let output = OutputAuthority::default();
+        let mut request = Request::get("/v1/assets")
+            .header(AUTHORIZATION, "Bearer account-bound-token")
+            .header("x-build-session", &f.session)
+            .header("x-build-asset", encode(f.file("version.bin")))
+            .body(Body::empty())
+            .unwrap();
+        request.extensions_mut().insert(output.clone());
+        let response = f.runtime.router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        (response, output)
+    };
+    let replacement = f.repo.join("replacement.bin");
+    let (response, _) = read().await;
+    let mut body = response.into_body().into_data_stream();
+    let first_chunk = body.next().await.unwrap().unwrap();
+    assert!(first_chunk.len() < original.len());
+    assert_eq!(&first_chunk[..], &original[..first_chunk.len()]);
+    std::fs::write(&replacement, b"old version").unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert!(body.next().await.unwrap().is_err());
+    drop(body);
+
+    let (response, output) = read().await;
+    let version = response.headers()[ETAG].clone();
+    let length = response.headers()[CONTENT_LENGTH]
+        .to_str()
+        .unwrap()
+        .parse::<usize>()
+        .unwrap();
+    let mut body = response.into_body().into_data_stream();
+    let final_chunk = body.next().await.unwrap().unwrap();
+    assert_eq!(final_chunk.len(), length);
+
+    std::fs::write(&replacement, b"new version").unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert!(body.next().await.is_none());
+    drop(body);
+    let (socket, peer) = tokio::io::duplex(length);
+    write_and_flush_duplex(BoundedIo::new(socket, output), final_chunk.to_vec())
+        .await
+        .unwrap();
+    assert_eq!(drain_duplex(peer).await, b"old version");
+
+    let stale = f
+        .asset(f.file("version.bin"))
+        .header("range", "bytes=0-2")
+        .header("if-match", version)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::PRECONDITION_FAILED);
+    assert_eq!(
+        stale.json::<Value>().await.unwrap()["error_code"],
+        "asset_changed"
+    );
+
+    let (response, output) = read().await;
+    let final_chunk = response
+        .into_body()
+        .into_data_stream()
+        .next()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&final_chunk[..], b"new version");
+    f.live.store(false, Ordering::SeqCst);
+    let mut socket = BoundedIo::new(tokio::io::sink(), output);
+    assert_eq!(
+        socket.write_all(&final_chunk).await.unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    f.stop().await;
+}

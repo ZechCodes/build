@@ -297,7 +297,15 @@ fn open_regular(root: &Path, relative: &Path) -> io::Result<File> {
     use rustix::fs::{open, openat, Mode, OFlags};
     use std::path::Component;
 
-    let directory_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    // Each directory descriptor is used for lookup. Traversing an ancestor
+    // requires search permission even when the caller cannot list its entries.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let search = OFlags::PATH;
+    #[cfg(target_vendor = "apple")]
+    let search = OFlags::from_bits_retain(libc::O_SEARCH as u32);
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    let search = OFlags::RDONLY;
+    let directory_flags = search | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut parent = open("/", directory_flags, Mode::empty())?;
     let names = root.join(relative);
     let mut components = Path::new(&names).components();

@@ -280,6 +280,9 @@ paths:
       description: >-
         Available when transport.asset_stream.version is 1. See the HTTPS
         asset stream wire contract for locator objects and byte semantics.
+        A replacement after the final post-read check can leave the response
+        complete with the checked version.
+        Request authority is checked through socket flush.
         All responses have private, no-store, no-transform Cache-Control and
         no-store on both CDN cache-control headers.
       security:

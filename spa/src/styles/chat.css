@@ -56,7 +56,7 @@
 /* Narrow headers keep the action buttons compact, so that the bell (#575)
    takes its room from them and not from the names. */
 @container chat-header (width < 360px) {
-  .chat-head-bar:has(.rail-remove) { gap:4px; }
+  .chat-head-bar:has(.rail-remove) { --chat-action-gap:4px; }
   .chat-head-bar > .chat-head-actions { gap:2px; }
   .chat-head-bar > .chat-head-crumbs { gap:4px; }
   .chat-head-actions > :is(.rail-remove, .rail-tui) { padding-inline:3px; }

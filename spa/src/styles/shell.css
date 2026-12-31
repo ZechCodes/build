@@ -68,6 +68,32 @@
   background-color:var(--bg); }
 #verbar:not([hidden]) ~ #shell #status-edge { display:none; }
 
+/* The list and the conversation replace one another inside the side panel.
+   Both centre their first icon in the same slot. The line stands 20px from
+   its centre, even when touch enlarges the slot. */
+:root {
+  --corner-edge:10px;
+  --corner-inset:calc(var(--corner-edge) + env(safe-area-inset-left, 0px));
+  --corner-top:10px;
+  --corner-row:28px;
+  --corner-target:30px;
+  --corner-slot:var(--corner-target);
+  --corner-icon:16px;
+  --corner-line:1px;
+  --corner-gap:6px;
+  --corner-distance:20px;
+}
+@media (pointer:coarse) {
+  :root { --corner-target:40px; }
+}
+/* The narrow two-column list can shorten its slot without moving the menu. */
+:is(.inbox-views, .chat-head-bar, .task-chat-bar) {
+  --corner-before:calc(var(--corner-distance) - var(--corner-slot) / 2); }
+.inbox-view-rule, .chat-head-bar > .chat-head-rule, .task-chat-bar > .task-chat-rule {
+  margin-inline:var(--corner-before) var(--corner-gap); }
+:is(.inbox-view-rule, .chat-head-rule, .task-chat-rule) {
+  flex:none; width:var(--corner-line); height:var(--corner-icon); background:var(--line); }
+
 /* Inside the shell's band of page, on the toolbar's own row: the toolbar
    starts one --region-gap in from the frame, and so does the toggle over it. */
 #global-controls { position:absolute; z-index:48;
@@ -92,9 +118,9 @@
 /* Docked, this is the left end of the view toolbar: one height, one fill and no
    seam at the column edge. */
 .inbox-head { flex:none; display:flex; align-items:center; gap:4px;
-  /* 10px above the controls, and the list's own 10px below them: the same
-     room on both sides, rather than a fixed head that centred them short. */
-  padding:10px 10px 0 calc(10px + env(safe-area-inset-left, 0px));
+  /* Centre the taller list targets on the chat row without moving the list. */
+  --corner-extra:calc((var(--corner-target) - var(--corner-row)) / 2);
+  padding:calc(var(--corner-top) - var(--corner-extra)) 10px var(--corner-extra) var(--corner-inset);
   margin:0; background:inherit; border-radius:inherit; }
 .inbox-head[hidden] { display:none; }
 /* The global controls centre the opener's box in --inbox-open-slot. */

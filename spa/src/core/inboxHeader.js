@@ -23,8 +23,8 @@ const GROUPINGS = {
 const VIEWS = `<div class="inbox-views">
   <div class="splitbtn">
     <button type="button" class="inbox-view-toggle"></button>
-    <h2><button type="button" class="inbox-view-button caret" aria-haspopup="menu" aria-expanded="false"><span
-      class="inbox-title"><span class="inbox-title-word"></span></span>${ICON_CHEVRON_DOWN}</button></h2>
+    <h2><button type="button" class="inbox-view-button caret" aria-haspopup="menu" aria-expanded="false">
+      <span class="inbox-view-rule" aria-hidden="true"></span><span class="inbox-title"><span class="inbox-title-word"></span></span>${ICON_CHEVRON_DOWN}</button></h2>
     <div class="splitmenu" role="menu" aria-label="Inbox view" hidden>
       <div class="mi" role="menuitemradio" aria-checked="true" tabindex="-1"></div>
       <div class="mi" role="menuitemradio" aria-checked="false" tabindex="-1"></div>

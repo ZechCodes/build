@@ -1,7 +1,8 @@
 /* The chat's Back control (core/backBadge.js). The chevron's arms turn level
    and grow into one pill when a count arrives. They share a fixed
    16px icon box so the button and the header around it keep their size. */
-.back-badge { position:relative; flex:none; display:grid; grid-template:16px / 16px; place-items:center; width:16px; height:16px;
+.back-badge { position:relative; flex:none; display:grid; grid-template:var(--corner-icon) / var(--corner-icon); place-items:center;
+  width:var(--corner-icon); height:var(--corner-icon);
   --badge-ease:var(--motion-panel) var(--motion-ease); }
 .back-badge > .back-badge-arm { position:absolute; top:50%; left:50%; width:6.99px; height:1.334px;
   border-radius:9px; background:currentColor; transform:translate(-50%, calc(-50% + 2px)) rotate(45deg);

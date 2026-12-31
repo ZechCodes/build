@@ -372,7 +372,7 @@ it.each([
       return { samples, moving, rowHeight, last: read() };
     }, choices);
     const docked = { height: 44, paddingTop: "0px" };
-    const floating = { height: result.rowHeight + 10, paddingTop: "10px" };
+    const floating = { height: result.rowHeight + 10, paddingTop: "9px" };
     expect(result.samples.length).toBeGreaterThan(6);
     expect(result.samples.filter(({ layout, ...worn }) =>
       JSON.stringify(worn) !== JSON.stringify(layout === "one" ? docked : floating))).toEqual([]);
@@ -418,7 +418,7 @@ it("switches directly to ordinary card styling with reduced motion", async () =>
       item.click();
       return changed;
     });
-    expect(firstFrame).toEqual({ height: 10, paddingTop: "10px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
+    expect(firstFrame).toEqual({ height: 10, paddingTop: "9px", panel: "hidden", toolbarPadding: "122px", transitions: [] });
   }, { width: 1280, height: 800 });
 }, 30_000);
 

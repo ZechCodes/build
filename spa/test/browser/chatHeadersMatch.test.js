@@ -2,7 +2,7 @@
 // design (#548): a switch between the two moves nothing the eye rests on. The
 // real app stands both, from cached records only.
 import { expect, it } from "vitest";
-import { inboxTaskSelector } from "./inboxGrouping.mjs";
+import { groupInboxBy, inboxTaskSelector } from "./inboxGrouping.mjs";
 import { captureLayout, useLayoutSession } from "./layoutHarness.mjs";
 import { clickInboxChatTitle, mountSidePanel, SIDE_PANEL_AGENTS, SIDE_PANEL_DEVICE, SIDE_PANEL_PROJECT,
   sidePanelModuleGroups } from "./sidePanelSeed.mjs";
@@ -122,21 +122,30 @@ it.each([
   await session.withPage(async ({ page, basePath }) => {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { left, top } });
-    if (overlay) await page.evaluate(() => {
-      document.documentElement.dataset.windowControlsOverlay = "";
-      document.documentElement.style.setProperty("--window-controls-x", "84px");
-    });
     const chatCorner = head => corner(head, {
       icon: ".back-badge", rule: ".chat-head-rule, .task-chat-rule", next: ".chat-head-project",
     });
     const { list, agent, task } = await openBoth(page, basePath, { preferred, theme,
       onList: async head => {
+        if (overlay) await page.evaluate(() => {
+          document.documentElement.dataset.windowControlsOverlay = "";
+          document.documentElement.style.setProperty("--window-controls-x", "84px");
+        });
+        // Production bundles the shared split-button rules after the list's.
+        await page.addStyleTag({ url: basePath + "src/styles.css" });
         await settle(page);
         expect(await head.locator(".inbox-view-button").evaluate(el => getComputedStyle(el).borderLeftWidth)).toBe("0px");
-        return corner(head, { icon: ".inbox-view-toggle svg", rule: ".inbox-view-rule", next: ".inbox-title" });
+        const measure = () => corner(head, { icon: ".inbox-view-toggle svg", rule: ".inbox-view-rule", next: ".inbox-title" });
+        const inbox = await measure();
+        await groupInboxBy(page, "projects");
+        await settle(page);
+        expect(await measure()).toEqual(inbox);
+        await groupInboxBy(page, "inbox");
+        return inbox;
       },
       onAgent: chatCorner, onTask: chatCorner });
     expect(list).toMatchObject({ size: [16, 16], before: 20, after: 6, line: [1, 16, 0], nextY: 0 });
+    if (overlay) expect(list).toMatchObject({ x: 99, y: 22 });
     expect(agent).toEqual(list);
     expect(task).toEqual(list);
   }, { width, height: 844, hasTouch });

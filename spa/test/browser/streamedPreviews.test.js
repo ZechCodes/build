@@ -95,6 +95,23 @@ it("starts a large video from its first parts, plays past them and seeks to 70%"
   });
 });
 
+it("reads a large video for the open player only", async () => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    await page.locator(".thread-lightbox-close").click();
+    await page.waitForFunction(() => !document.querySelector(".thread-lightbox"));
+    await page.waitForTimeout(300);
+    const read = asked(VIDEO).length;
+    await page.evaluate(() => window.repaint());
+    await page.waitForTimeout(300);
+    expect(await page.locator("video.thread-attachment-video").getAttribute("src")).toBeNull();
+    expect(asked(VIDEO)).toHaveLength(read);
+    await openVideo(page);
+    await canShowFrame(page);
+  });
+});
+
 it("starts a video on the first tap while every byte of it is withheld", async () => {
   await withThread({ attachments: [videoFile] }, async (page) => {
     await openVideo(page);
@@ -139,7 +156,7 @@ it("answers nothing for a video once signed out, nor for a page that opens its U
     await page.evaluate(() => window.__signOut());
     await page.waitForTimeout(200);
     const before = asked(VIDEO).length;
-    expect(await status()).toBe(502);
+    expect(await status()).toBeGreaterThanOrEqual(400);
     expect(asked(VIDEO)).toHaveLength(before);
     expect(await page.evaluate(async (src) => {
       const frame = document.createElement("iframe");

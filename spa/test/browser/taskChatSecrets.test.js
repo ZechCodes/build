@@ -21,7 +21,10 @@ const PUBLIC_KEY = `CQ${"A".repeat(41)}`;
 const CHIP = "[data-task-composer] .secret-chip";
 const PENDING = "[data-pending-task-comment]";
 
-const task = wireTask({ id: taskId, project_id: projectId, number: 367, title: "Attach secrets in task chat", status: "in_progress" });
+const task = wireTask({
+  id: taskId, project_id: projectId, number: 367, title: "Attach secrets in task chat", status: "in_progress",
+  body: "", secrets: [{ secret_id: "sec_old", name: "OLD_TOKEN", scope: "project", ttl_seconds: 3600, expires_at: "2020-01-01T00:00:00Z" }],
+});
 const timeline = [wireComment({ id: "tc-first", task_id: taskId, body: "Which token should I use?" })];
 
 let session;
@@ -113,7 +116,10 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
 
     await page.locator("[data-task-chat-send]").click();
     await page.locator(PENDING).waitFor();
-    expect(await page.locator(PENDING).innerText()).toContain(NAME);
+    const pending = page.locator(PENDING);
+    expect(await pending.innerText()).toContain(NAME);
+    expect(await pending.locator(".secret-chip-icon svg").isVisible()).toBe(true);
+    expect(await pending.locator("[data-secret-remove]").count()).toBe(0);
     expect(await page.locator("[data-task-composer] textarea").evaluate((field) => field.readOnly)).toBe(true);
     await page.waitForFunction(() => window.__fileComment);
     await expectFits(page);
@@ -133,6 +139,15 @@ it.each(SURFACES)("attaches a secret to a reply and sends it alone (%s)", async 
     await page.locator(PENDING).waitFor({ state: "detached" });
     await page.locator(CHIP).waitFor({ state: "detached" });
     await expectFits(page);
+    const filed = page.locator('[data-task-chat-rows="tc-filed"]');
+    expect(await filed.locator(".secret-chip-icon svg").isVisible()).toBe(true);
+    expect(await filed.innerText()).toContain(NAME);
+    expect(await filed.innerText()).not.toContain("Staged");
+    expect(await filed.locator("[data-secret-remove]").count()).toBe(0);
+    const description = page.locator("[data-task-chat-message-content]");
+    expect(await description.locator(".secret-chip-icon svg").isVisible()).toBe(true);
+    expect(await description.innerText()).toContain("OLD_TOKEN");
+    expect(await description.innerText()).toContain("Expired");
     await captureLayout(page, `task-chat-secret-sent-${surface}.png`);
     expect(await browserSinkContains(page, VALUE)).toBe(false);
     // The sweep can see a value that was kept.

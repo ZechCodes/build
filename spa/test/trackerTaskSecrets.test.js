@@ -111,10 +111,24 @@ function mount(callRpc, commentId) {
 const chip = id => host.querySelector(`[data-task-secret-id="${id}"]`);
 const hold = () => new Promise(() => {});
 
+it("shows a frozen task chip before the metadata read, only in its account", async () => {
+  const { mountTaskSecrets } = await import("../src/core/taskSecretPage.js");
+  const { taskSecretChipsHtml } = await import("../src/core/taskSecretRender.js");
+  page = mountTaskSecrets(host, { deviceId, projectId, callRpc: vi.fn(hold), onChange: vi.fn() });
+  const render = () => taskSecretChipsHtml([other], page.model());
+  expect(render()).toContain("secret-chip-icon");
+  expect(render()).not.toContain("<button");
+  switchAccount();
+  expect(render()).toBe("");
+});
+
 it("paints an offline body and anchored secret-only comment by exact ID, with escaped names", async () => {
   mount(vi.fn(hold), "old");
   await vi.waitFor(() => expect(chip(secret.secret_id)?.textContent).toContain(secret.name));
   expect(chip(secret.secret_id).textContent).toContain("Available");
+  expect(chip(secret.secret_id).querySelector(".secret-chip-icon svg")).not.toBeNull();
+  expect(chip(other.secret_id).querySelector(".secret-chip-icon svg")).not.toBeNull();
+  expect(host.querySelector("[data-task-secret-id] [data-secret-remove]")).toBeNull();
   expect(host.querySelector("#comment-old").contains(chip(other.secret_id))).toBe(true);
   expect(chip(other.secret_id).textContent).toContain(other.name);
   expect(chip(other.secret_id).textContent).toContain("Unknown");

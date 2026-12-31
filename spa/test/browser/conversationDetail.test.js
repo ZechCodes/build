@@ -99,6 +99,8 @@ it.each(layouts)("shows the four detail settings at $width px in $theme", async 
     expect(await summary(page, 5).innerText()).toContain("To Review agent");
     expect(await incoming.getByRole("link", { name: "the retry notes" }).isVisible()).toBe(false);
     await press(incomingLine);
+    expect(await incoming.evaluate((row) => row.querySelector(".thread-speaker").getBoundingClientRect().top
+      - row.querySelector("summary").getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
     expect(await incoming.getByRole("link", { name: "the retry notes" }).getAttribute("href")).toBe("https://example.com/retry");
     expect(await incoming.getByTitle("Open retry.log").isVisible()).toBe(true);
     expect(await incoming.getByRole("button", { name: "Copy message" }).getAttribute("data-copy-text")).toContain(report);

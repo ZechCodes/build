@@ -83,7 +83,7 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
 .tools { list-style: none; color: #515853; margin-top: clamp(32px, 3.8vw, 64px); gap: 25px; }
 .tools li { gap: 7px; font-size: 14px; letter-spacing: -.02em; font-weight: 500; }
 .tools svg { width: 19px; height: 19px; }
-.tools li:last-child svg { width: 27px; height: 27px; margin: 0 -4px; }
+.tools .pi svg { width: 27px; height: 27px; margin: 0 -4px; }
 .day { position: relative; width: 75%; justify-self: end; aspect-ratio: 16 / 9; }
 .frames, .day picture, .day video {
   position: absolute;
@@ -253,7 +253,6 @@ footer .brand { font-size: 22px; }
   .hero .wrap { margin-left: var(--edge); }
   .hero p { max-width: 43vw; }
   .day { width: 82%; }
-  .tools { gap: 16px; }
   .steps label { padding-inline: 12px; font-size: 14px; }
   .bench { grid-template-columns: 37% minmax(0, 1fr); }
   .review-intro h2 { font-size: 4.95vw; }
@@ -271,7 +270,7 @@ footer .brand { font-size: 22px; }
   h1 { font-size: min(12vw, 74px); }
   .hero p { max-width: 26em; margin: 20px 0 24px; }
   .cta { min-height: 50px; padding-inline: 22px; font-size: 15px; }
-  .tools { margin-top: 22px; gap: 20px; }
+  .tools { margin-top: 22px; gap: clamp(12px, 3.5vw, 20px); }
   .tools li { font-size: 13px; }
   .day { width: 100%; aspect-ratio: 6 / 7; }
   .frames { mask-image: none; }
@@ -301,8 +300,11 @@ footer .brand { font-size: 22px; }
   .waitlist-form { flex-direction: column; max-width: 360px; }
   .waitlist-input { width: 100%; }
 }
+/* Keep all four names on the light side of the film at tablet widths. */
+@media (width < 390px), (760px < width < 1280px) {
+  .tools { display: grid; grid-template-columns: max-content max-content; gap: 8px 24px; }
+}
 @media (max-width: 370px) {
   nav { gap: 12px; }
   .signin { padding-inline: 9px; }
-  .tools { gap: 14px; }
 }

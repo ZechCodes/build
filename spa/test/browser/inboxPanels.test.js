@@ -69,6 +69,60 @@ const ONE_ROW = [["project", "kind", "device"]];
 describe("WebKit button focus", () => {
   const touch = { width: 390, height: 844, hasTouch: true };
 
+  it("keeps filters open after tapping the count or panel padding", async () => {
+    await onInbox(async (page) => {
+      await opener(page).tap();
+      await panel(page).locator("[data-inbox-filter-count]").tap();
+      expect(await panel(page).isVisible()).toBe(true);
+      await panel(page).tap({ position: { x: 5, y: 5 } });
+      expect(await panel(page).isVisible()).toBe(true);
+      await page.locator("#inbox-rail").focus();
+      expect(await panel(page).isVisible()).toBe(false);
+    }, touch);
+  }, 40_000);
+
+  it.each(["project", "device"])("keeps the %s search caret on a disabled Clear tap", async (name) => {
+    await onInbox(async (page) => {
+      await useWebKitButtonFocus(page);
+      await opener(page).tap();
+      await inboxFilterPress(page, name).tap();
+      const menu = panel(page).locator(`[data-filter-menu="${name}"]`);
+      const input = menu.locator(".fmenu-search");
+      await input.fill("xyz");
+      await input.evaluate((field) => field.setSelectionRange(1, 1));
+      const clear = menu.getByRole("button", { name: "Clear" });
+      expect(await clear.isDisabled()).toBe(true);
+      // A finger can land on a disabled control even though Playwright won't tap it.
+      const rect = await box(clear);
+      await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      expect(await panel(page).isVisible()).toBe(true);
+      expect(await input.evaluate((field) => field === document.activeElement)).toBe(true);
+      await page.keyboard.type("a");
+      expect(await input.inputValue()).toBe("xayz");
+    }, touch);
+  }, 40_000);
+
+  it("keeps Inbox Search focused after tapping panel padding", async () => {
+    await onInbox(async (page) => {
+      await useWebKitButtonFocus(page);
+      await page.locator("[data-inbox-search]").tap();
+      const search = page.locator(".inbox-search-panel");
+      await search.tap({ position: { x: 5, y: 5 } });
+      expect(await search.isVisible()).toBe(true);
+      expect(await search.locator("input:focus").count()).toBe(1);
+    }, touch);
+  }, 40_000);
+
+  it("keeps a split menu open after tapping its padding", async () => {
+    await onInbox(async (page) => {
+      const caret = page.locator("#inbox-add .caret");
+      await caret.focus();
+      await page.keyboard.press("ArrowDown");
+      await page.locator("#inbox-add .splitmenu").tap({ position: { x: 3, y: 30 } });
+      expect(await caret.getAttribute("aria-expanded")).toBe("true");
+    }, touch);
+  }, 40_000);
+
   it.each(["project", "device"])("opens the %s list on the first tap and accepts a choice", async (name) => {
     await onInbox(async (page) => {
       await useWebKitButtonFocus(page);

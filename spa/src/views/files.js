@@ -458,7 +458,7 @@ export function renderFilesTab(body, { scope, roots, readOnly, layoutEntityId, c
   const readMediaAsset = async (path) => {
     const address = isMediaPath(pathOf(path)) ? fileAddress(path) : null;
     if (!address) return null;
-    return readFileAsset(address.deviceId, scopeOf(path), pathOf(path), fileFromRecord(await heldRecord(address)));
+    return readFileAsset(address.deviceId, scopeOf(path), pathOf(path), { held: fileFromRecord(await heldRecord(address)) });
   };
 
   const readFileAnswer = async (path) => {

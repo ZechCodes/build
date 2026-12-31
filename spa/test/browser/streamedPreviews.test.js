@@ -26,36 +26,63 @@ beforeEach(() => {
 const player = (page) => page.locator(".thread-lightbox-stage video");
 const asked = (path) => server.requests.filter((request) => request.path === path);
 
-/** One conversation's tiles, wired the way the rail wires them. */
-async function mountThread(page, basePath, { worker = true, attachments }) {
+/** One page of a file, as a bridge answers `thread.attachment` and
+ *  `tasks.attachment`. */
+const pageOf = ({ path, offset = 0, length }) => {
+  const { bytes, mime } = server.files.get(path);
+  return { path, offset, size: bytes.length, mime, content_b64: bytes.subarray(offset, offset + length).toString("base64") };
+};
+
+/** One conversation's or one task's tiles, wired the way the app wires them. */
+async function mountTiles(page, basePath, { worker = true, attachments, surface = "thread" }) {
   await mountLayout(page, '<main id="thread"></main>', { basePath, styles: "body{display:block}" });
   await loadBrowserModules(page, {
     thread: "src/core/thread.js", pages: "src/core/threadAttachmentPages.js",
+    tasks: "src/core/taskAttachmentTiles.js", tiles: "src/core/attachmentTiles.js",
     requests: "src/core/assetRequests.js", contexts: "src/core/deviceContexts.js",
   }, basePath);
   if (worker) await useDownloadWorker(page);
   await signInDevice(page);
-  await page.evaluate((attachments) => {
-    const { thread, pages } = window.__layoutModules;
+  await page.exposeFunction("bridgePage", pageOf);
+  await page.evaluate(({ attachments, surface }) => {
+    const { thread, pages, tasks, tiles } = window.__layoutModules;
     const state = thread.createThreadState({ ownerId: "run" });
     const root = document.querySelector("#thread");
     window.paged = [];
-    const call = async (method, params) => { window.paged.push(params.path); throw new Error("No pages in this fixture"); };
+    const call = async (method, params) => { window.paged.push(params.path); return window.bridgePage(params); };
+    if (surface === "task") {
+      const owner = tasks.createTaskAttachmentTiles({ deviceId: "asset-device", taskId: "task-1", call, root: () => root });
+      root.innerHTML = tiles.attachmentListHtml(attachments, { stateOf: owner.stateOf, className: "task-page-attachments" });
+      return owner.wire();
+    }
     window.repaint = (shown = attachments) => {
       root.innerHTML = thread.threadHtml({ items: [{ type: "message", data: { id: "m", sequence: 1, role: "agent", body: "Files", created_at: "2026-01-01T00:00:00Z", attachments: shown } }] }, { threadState: state });
       thread.wireThreadAttachments(root, (path, how) => pages.fetchThreadAttachment(
         call, "run", path, true, { deviceId: "asset-device", threadId: "thread" }, how), state);
     };
     window.repaint();
-  }, attachments);
+  }, { attachments, surface });
 }
 const videoFile = { path: VIDEO, name: "large.webm", mime: "video/webm", size: LARGE.length };
 const imageFile = { path: IMAGE, name: "picture.png", mime: "image/png", size: picture.length };
 const withThread = (options, check) => session.withPage(async ({ page, basePath }) => {
   page.setDefaultTimeout(10_000);
-  await mountThread(page, basePath, options);
+  await mountTiles(page, basePath, options);
   await check(page);
 }, { width: 1000, height: 760 });
+const closePreview = async (page) => {
+  await page.locator(".thread-lightbox-close").click();
+  await page.waitForFunction(() => !document.querySelector(".thread-lightbox"));
+};
+/** The device comes back on a connection that cannot stream files. */
+const reconnectWithoutStreams = (page) => page.evaluate(() => {
+  window.__layoutModules.contexts.adoptDeviceSession({ deviceId: "asset-device", call: async () => {}, close() {} });
+});
+const playsFromPages = async (page) => {
+  await page.waitForFunction(() => document.querySelector(".thread-lightbox-stage video")?.src.startsWith("blob:"));
+  await canShowFrame(page);
+  expect(await page.evaluate(() => window.paged.length)).toBe(Math.ceil(LARGE.length / MIB));
+};
 const openVideo = (page) => page.getByRole("button", { name: "Play large.webm" }).click();
 const canShowFrame = (page) => page.waitForFunction(() =>
   document.querySelector(".thread-lightbox-stage video")?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA);
@@ -173,8 +200,9 @@ it.each([
     await page.locator(".thread-lightbox-close").click();
     change(server.files.get(VIDEO));
     await openVideo(page);
-    await page.locator(".thread-lightbox-stage .media-card").waitFor();
-    expect(await page.locator(".thread-lightbox-stage").innerText()).not.toContain("can't be played");
+    await page.locator('.thread-lightbox-stage .media-card[data-media-phase="failed"]').waitFor();
+    expect(await page.locator(".thread-lightbox-stage").innerText()).not.toContain("can’t be played");
+    expect(asked(VIDEO).at(-1).ifMatch).toBe('"v1"');
     expect(await page.evaluate(() => window.paged)).toEqual([]);
   });
 });
@@ -238,5 +266,65 @@ it("does not run a page that is stored under a video's name", async () => {
     await openVideo(page);
     await page.locator(".thread-lightbox-stage .media-card").waitFor();
     expect(await page.evaluate(() => window.ran)).toBeUndefined();
+  });
+});
+
+for (const surface of ["thread", "task"]) {
+  it(`reads a ${surface} video by pages once reconnected without streams`, async () => {
+    await withThread({ attachments: [videoFile], surface }, async (page) => {
+      await openVideo(page);
+      await canShowFrame(page);
+      await closePreview(page);
+      await reconnectWithoutStreams(page);
+      await openVideo(page);
+      await playsFromPages(page);
+    });
+  });
+
+  it(`turns an open ${surface} video to pages when its connection comes back without streams`, async () => {
+    await withThread({ attachments: [videoFile], surface }, async (page) => {
+      // Everything past the first part waits, and is lost with the connection.
+      await page.evaluate(() => {
+        const { assets } = window.__layoutModules.contexts.contextFor("asset-device").session;
+        const { open } = assets;
+        const lost = new Promise((_, reject) => { window.loseConnection = () => reject(new Error("connection lost")); });
+        assets.open = (locator, how) => (how?.range?.start > 0 ? lost : open(locator, how));
+      });
+      await openVideo(page);
+      await canShowFrame(page);
+      await reconnectWithoutStreams(page);
+      await page.evaluate(() => window.loseConnection());
+      await playsFromPages(page);
+    });
+  });
+
+  it(`ends a ${surface} video's read when it is closed before its first headers`, async () => {
+    let answer;
+    server.files.get(VIDEO).held = new Promise((resolve) => { answer = resolve; });
+    await withThread({ attachments: [videoFile], surface }, async (page) => {
+      try {
+        await openVideo(page);
+        await expect.poll(() => asked(VIDEO).length).toBe(1);
+        await closePreview(page);
+        expect(await page.evaluate(() => window.dispatched[0].aborted)).toBe(true);
+      } finally { answer(); }
+    });
+  });
+}
+
+it("delivers an exact range, refuses one past the end, and retires a closed video's URL", async () => {
+  await withThread({ attachments: [videoFile] }, async (page) => {
+    await openVideo(page);
+    await canShowFrame(page);
+    const source = await player(page).getAttribute("src");
+    const get = (range) => page.evaluate(async ([url, range]) => {
+      const answer = await fetch(url, { headers: { Range: range } });
+      return [answer.status, answer.headers.get("Content-Range"), [...new Uint8Array(await answer.arrayBuffer())]];
+    }, [source, range]);
+    expect(await get("bytes=16-29")).toEqual([206, `bytes 16-29/${LARGE.length}`, [...LARGE.subarray(16, 30)]]);
+    expect(await get("bytes=-10")).toEqual([206, `bytes ${LARGE.length - 10}-${LARGE.length - 1}/${LARGE.length}`, [...LARGE.subarray(-10)]]);
+    expect(await get(`bytes=${LARGE.length}-`)).toEqual([416, `bytes */${LARGE.length}`, []]);
+    await closePreview(page);
+    expect((await get("bytes=16-29"))[0]).toBe(410);
   });
 });

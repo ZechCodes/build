@@ -422,7 +422,8 @@ function downloadResponse({ port, size, name }) {
 // that asked reads the bytes with its own authority and answers over a port.
 // Nothing is kept here, so a restarted worker carries on where it was.
 const MEDIA_PREFIX = self.registration.scope + ".media/";
-const MEDIA_RANGE = /^bytes=(\d+)-(\d*)$/;
+// `bytes=-10` asks for the last ten: its start is counted back from the end.
+const MEDIA_RANGE = /^bytes=(-[1-9]\d*$|\d+(?=-))-?(\d*)$/;
 const MEDIA_MIME = /^(?:audio|video)\/[\w.+-]+$/;
 const PLAYER_DESTINATIONS = new Set(["", "audio", "video"]);
 

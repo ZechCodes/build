@@ -3,7 +3,7 @@
 // to the page that made it (public/sw.js), and the page answers with bytes it
 // read and verified itself. Every read names the version first opened.
 
-import { assetBytes, assetStreams } from "./assetStream.js";
+import { assetBytes, assetStreams, cannotStream } from "./assetStream.js";
 import { deviceContextIdentity } from "./deviceContexts.js";
 import { httpFailure } from "./httpEndpoint.js";
 
@@ -57,13 +57,19 @@ export async function canStreamMedia(container = globalThis.navigator?.serviceWo
 /**
  * The body of a video that stays on the bridge. It has a URL and no bytes.
  * `failure` says why the last read of it failed, which the player cannot.
+ * `playable()` is false on a connection that cannot stream, where the file is
+ * to be read by pages instead.
  */
 export function streamedMediaBody({ deviceId, locator, size, etag, mime }) {
   const account = deviceContextIdentity(deviceId);
-  const body = { mime, failure: null };
+  const sameAccount = () => deviceContextIdentity(deviceId) === account;
+  const body = { mime, failure: null, playable: () => !(sameAccount() && cannotStream(deviceId)) };
 
-  const readPart = async ({ start, end }, signal) => {
-    const assets = deviceContextIdentity(deviceId) === account ? assetStreams(deviceId) : null;
+  const fromStart = (start) => (start < 0 ? Math.max(0, size + start) : start);
+
+  const readPart = async ({ start: asked, end }, signal) => {
+    const start = fromStart(asked);
+    const assets = sameAccount() ? assetStreams(deviceId) : null;
     if (!assets) throw httpFailure("scope_ended", true);
     const range = { start, end: Math.min(end ?? size, start + PART_BYTES, size) };
     const asset = await assets.open(locator, { range, etag, signal });

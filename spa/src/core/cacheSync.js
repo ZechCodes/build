@@ -2899,7 +2899,7 @@ function backgroundPageReader(context, scope, path, mime = "") {
  *  read whole, as it was opened. Unlike ask(), the refusal is kept, so
  *  recovery can tell a missing file apart. */
 const freshFileAnswer = async (context, scope, path, heldFile, readPage) => {
-  const asset = isMediaPath(path) ? await readFileAsset(context.deviceId, scope, path, heldFile) : null;
+  const asset = isMediaPath(path) ? await readFileAsset(context.deviceId, scope, path, { held: heldFile }) : null;
   return asset ?? pagedOrWholeAnswer(context, scope, path, heldFile, readPage);
 };
 

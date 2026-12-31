@@ -280,3 +280,26 @@ it("refuses to assemble or cache oversized attachments even if the descriptor wa
   expect(await localCache.readCached(address("/store/huge.jpg"))).toBeUndefined();
   held.dispose();
 });
+
+it("answers the copy the cache kept when another write won", async () => {
+  const path = "/store/test.png";
+  const winner = { size: 6, mime: "image/png", content_b64: b64("winner") };
+  const merge = localCache.mergeCachedRecordsTogether;
+  vi.spyOn(localCache, "mergeCachedRecordsTogether").mockImplementationOnce(async (...args) => {
+    await localCache.writeCached(address(path), winner);
+    return merge(...args);
+  });
+  const preview = await import("../src/core/previewAsset.js");
+  vi.spyOn(preview, "readPreviewAsset").mockResolvedValue({ mime: "image/png", size: 3, bytes: new TextEncoder().encode("old") });
+  const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call: vi.fn() });
+  expect(await loader.load(path)).toEqual({ mime: "image/png", size: 6, pages: [b64("winner")] });
+  expect((await localCache.readCached(address(path))).value).toMatchObject(winner);
+});
+
+it("answers a streamed file the cache could not keep", async () => {
+  globalThis.indexedDB = undefined;
+  const preview = await import("../src/core/previewAsset.js");
+  vi.spyOn(preview, "readPreviewAsset").mockResolvedValue({ mime: "image/png", size: 3, bytes: new TextEncoder().encode("abc") });
+  const loader = bodies.createTaskAttachmentBodies({ deviceId: "dev-1", taskId: "task-1", call: vi.fn() });
+  expect(await loader.load("/store/test.png")).toEqual({ mime: "image/png", size: 3, pages: [b64("abc")] });
+});

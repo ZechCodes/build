@@ -48,13 +48,13 @@ async function bodyFrom(answer) {
 }
 
 /** The attachment body for a path: held, on its way already, or asked for. */
-const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async () => {
-  const answer = await load(path, how);
+const reading = (states, load) => (path, how) => states.loadAttachment(heldAs(path, how), async (signal) => {
+  const answer = await load(path, { ...how, signal });
   const body = await bodyFrom(answer);
   const value = { mime: answer.mime, size: answer.size, body, partial: Boolean(answer.partial) };
   states.rememberAttachment(heldAs(path, how), value);
   return value;
-});
+}, how?.signal);
 
 /**
  * Fill every tile under `root`, and make each one open. `load(path, how)`
@@ -141,7 +141,7 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
 
   const fetchInto = (element, path, how) => attachmentFor(path, how).then(
     (attachment) => attach(element, attachment),
-    (error) => failed(path, error),
+    (error) => { if (!states.attachmentSignal.aborted) failed(path, error); },
   );
 
   const fill = (element) => {
@@ -200,7 +200,8 @@ export function wireAttachmentTiles(root, load, states, { keepPlace = keepPlaceA
           if (figure) attach(mediaIn(figure), attachment);
           return attachment;
         } catch (error) {
-          failed(path, error);
+          // A preview closed before its file came has not failed.
+          if (!how?.signal?.aborted) failed(path, error);
           throw error;
         }
       },

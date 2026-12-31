@@ -228,8 +228,8 @@ describe("Download in a posted attachment's preview", () => {
     await vi.waitFor(() => expect(saved).toHaveLength(1));
 
     card().querySelector(".media-card-retry").click();
-    expect(source).toHaveBeenLastCalledWith(undefined);
-    await vi.waitFor(() => expect(source).toHaveBeenLastCalledWith({ fresh: true }));
+    expect(source).toHaveBeenLastCalledWith({ signal: expect.any(AbortSignal) });
+    await vi.waitFor(() => expect(source).toHaveBeenLastCalledWith({ fresh: true, signal: expect.any(AbortSignal) }));
     expect(document.activeElement).toBe(lightbox().querySelector(".thread-lightbox-close"));
   });
 

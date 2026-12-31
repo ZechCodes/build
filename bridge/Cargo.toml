@@ -60,6 +60,10 @@ aws-lc-rs = "=1.17.0"
 # reqwest brings aws-lc-rs, webrtc's rtc brings ring — so rustls 0.23 cannot
 # pick one on its own and the daemon installs this one at startup.
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
+# Offline personal HTTPS trust validation and certificate metadata.
+rustls-native-certs = "=0.8.4"
+rustls-webpki = { version = "=0.103.13", default-features = false }
+x509-parser = { version = "=0.18.1", default-features = false }
 rcgen = "0.13"
 # passwd lookup for the user's login shell (terminal + PATH resolution).
 libc = "0.2"

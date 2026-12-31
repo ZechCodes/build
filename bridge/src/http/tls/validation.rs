@@ -1,0 +1,224 @@
+//! Offline validation for a personal HTTPS identity and its advertised origin.
+
+use std::cell::Cell;
+use std::net::IpAddr;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rustls::crypto::CryptoProvider;
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::RootCertStore;
+use sha2::{Digest, Sha256};
+use webpki::{EndEntityCert, KeyUsage, VerifiedPath};
+use x509_parser::{certificate::X509Certificate, parse_x509_certificate};
+
+use crate::http::discovery::CanonicalOrigin;
+
+use super::{build_identity, parse_certificates, read_pem, LoadedTls};
+
+pub struct ValidatedTls {
+    pub identity: LoadedTls,
+    /// Earliest expiration among the leaf and intermediates that verified.
+    pub expires: SystemTime,
+    /// Digest of the ordered DER chain served by this identity.
+    pub chain_digest: [u8; 32],
+}
+
+pub fn validate(
+    cert_path: &Path,
+    key_path: &Path,
+    origin: &str,
+    ca_path: Option<&Path>,
+) -> Result<ValidatedTls, String> {
+    let validated = validate_at(cert_path, key_path, origin, ca_path, SystemTime::now())?;
+    if validated.expires <= SystemTime::now() {
+        return Err("HTTP TLS certificate chain has expired".into());
+    }
+    Ok(validated)
+}
+
+pub(super) fn validate_at(
+    cert_path: &Path,
+    key_path: &Path,
+    origin: &str,
+    ca_path: Option<&Path>,
+    now: SystemTime,
+) -> Result<ValidatedTls, String> {
+    let server_name = server_name(origin)?;
+    let certificates = parse_certificates(&read_pem(cert_path, false)?)?;
+    let key_bytes = read_pem(key_path, true)?;
+    let roots = load_roots(ca_path)?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let expires = verify_chain(&certificates, &server_name, &roots, &provider, now)?;
+    let chain_digest = chain_digest(&certificates);
+    let identity = build_identity(certificates, &key_bytes, provider)?;
+    Ok(ValidatedTls {
+        identity,
+        expires,
+        chain_digest,
+    })
+}
+
+fn server_name(origin: &str) -> Result<ServerName<'static>, String> {
+    let invalid_origin = "invalid HTTPS origin for HTTP TLS";
+    let origin = CanonicalOrigin::parse(origin).map_err(|_| invalid_origin)?;
+    let url = reqwest::Url::parse(origin.as_str()).map_err(|_| invalid_origin)?;
+    let host = url.host_str().ok_or(invalid_origin)?;
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return Ok(ServerName::from(ip));
+    }
+    ServerName::try_from(host.to_owned()).map_err(|_| invalid_origin.into())
+}
+
+fn load_roots(ca_path: Option<&Path>) -> Result<RootCertStore, String> {
+    let mut roots = RootCertStore::empty();
+    // Native stores can contain entries unusable by rustls. Trust comes only
+    // from the entries it could import and any explicitly configured CA PEM.
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    if let Some(path) = ca_path {
+        let pem = read_pem(path, false)?;
+        for certificate in parse_certificates(&pem)? {
+            let invalid_ca = "invalid HTTP TLS private CA certificate";
+            let ca = parse_one_certificate(&certificate).map_err(|_| invalid_ca)?;
+            if !ca.is_ca() {
+                return Err(invalid_ca.into());
+            }
+            check_key_usage(&ca, true).map_err(|_| invalid_ca)?;
+            roots.add(certificate).map_err(|_| invalid_ca)?;
+        }
+    }
+    if roots.is_empty() {
+        return Err("no HTTP TLS trust anchors available".into());
+    }
+    Ok(roots)
+}
+
+fn verify_chain(
+    certificates: &[CertificateDer<'static>],
+    server_name: &ServerName<'_>,
+    roots: &RootCertStore,
+    provider: &CryptoProvider,
+    now: SystemTime,
+) -> Result<SystemTime, String> {
+    let now = UnixTime::since_unix_epoch(
+        now.duration_since(UNIX_EPOCH)
+            .map_err(|_| "system clock precedes Unix epoch")?,
+    );
+    let (leaf, intermediates) = certificates
+        .split_first()
+        .ok_or("HTTP TLS certificate chain is empty")?;
+    // Some clients may inspect extra entries even when a shorter path works.
+    for certificate in certificates {
+        parse_one_certificate(certificate).map_err(chain_error)?;
+    }
+    let leaf = EndEntityCert::try_from(leaf).map_err(chain_error)?;
+    leaf.verify_is_valid_for_subject_name(server_name)
+        .map_err(|_| "HTTP TLS certificate SAN does not match the HTTPS origin")?;
+
+    // Reject invalid candidate paths without discarding other valid paths
+    // (for example, when several cross-signed intermediates were supplied).
+    let verified_expiry = Cell::new(None);
+    let check_path = |path: &VerifiedPath<'_>| {
+        let expires = path_expiry(path, now)?;
+        verified_expiry.set(Some(expires));
+        Ok(())
+    };
+    leaf.verify_for_usage(
+        provider.signature_verification_algorithms.all,
+        &roots.roots,
+        intermediates,
+        now,
+        KeyUsage::server_auth(),
+        None,
+        Some(&check_path),
+    )
+    .map_err(chain_error)?;
+    verified_expiry
+        .get()
+        .and_then(|expires: UnixTime| {
+            UNIX_EPOCH.checked_add(Duration::from_secs(expires.as_secs()))
+        })
+        .ok_or_else(|| "invalid HTTP TLS certificate expiry".into())
+}
+
+fn path_expiry(path: &VerifiedPath<'_>, now: UnixTime) -> Result<UnixTime, webpki::Error> {
+    let leaf = certificate_expiry(&path.end_entity().der(), now, false)?;
+    path.intermediate_certificates()
+        .try_fold(leaf, |expires, intermediate| {
+            certificate_expiry(&intermediate.der(), now, true).map(|time| time.min(expires))
+        })
+}
+
+fn certificate_expiry(
+    der: &CertificateDer<'_>,
+    now: UnixTime,
+    ca: bool,
+) -> Result<UnixTime, webpki::Error> {
+    let certificate = parse_one_certificate(der)?;
+    check_key_usage(&certificate, ca)?;
+
+    let seconds = u64::try_from(certificate.validity().not_after.timestamp())
+        .map_err(|_| webpki::Error::InvalidCertValidity)?;
+    let not_after = UnixTime::since_unix_epoch(Duration::from_secs(seconds));
+    // WebPKI accepts the certificate at equality. The listener stops at
+    // the deadline, so a candidate must still be valid strictly after now.
+    if now >= not_after {
+        return Err(webpki::Error::CertExpired {
+            time: now,
+            not_after,
+        });
+    }
+    Ok(not_after)
+}
+
+fn check_key_usage(certificate: &X509Certificate<'_>, ca: bool) -> Result<(), webpki::Error> {
+    // WebPKI verifies extended key usage. Enforce the separate KeyUsage
+    // extension when present for TLS signing and certificate signing.
+    if let Some(usage) = certificate
+        .key_usage()
+        .map_err(|_| webpki::Error::ExtensionValueInvalid)?
+    {
+        let allowed = if ca {
+            usage.value.key_cert_sign()
+        } else {
+            usage.value.digital_signature()
+        };
+        if !allowed {
+            return Err(webpki::Error::ExtensionValueInvalid);
+        }
+    }
+    Ok(())
+}
+
+fn parse_one_certificate<'a>(
+    der: &'a CertificateDer<'_>,
+) -> Result<X509Certificate<'a>, webpki::Error> {
+    match parse_x509_certificate(der.as_ref()) {
+        Ok(([], certificate)) => Ok(certificate),
+        _ => Err(webpki::Error::BadDer),
+    }
+}
+
+fn chain_error(error: webpki::Error) -> &'static str {
+    match error {
+        webpki::Error::CertExpired { .. } => "HTTP TLS certificate chain has expired",
+        webpki::Error::CertNotValidYet { .. } => "HTTP TLS certificate chain is not yet valid",
+        webpki::Error::UnknownIssuer => "HTTP TLS chain does not reach a trusted CA",
+        webpki::Error::RequiredEkuNotFoundContext(_) | webpki::Error::ExtensionValueInvalid => {
+            "HTTP TLS certificate chain has invalid key usage or extensions"
+        }
+        _ => "HTTP TLS certificate chain failed verification",
+    }
+}
+
+fn chain_digest(certificates: &[CertificateDer<'_>]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    for certificate in certificates {
+        let der = certificate.as_ref();
+        hash.update((der.len() as u64).to_be_bytes());
+        hash.update(der);
+    }
+    hash.finalize().into()
+}

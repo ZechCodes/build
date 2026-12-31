@@ -85,7 +85,7 @@ and `chmod 600 key.pem`. The bridge user must own the key.
 ## Save the address on the bridge
 
 Run these commands on the bridge machine as the bridge user. Replace the
-name and IP with yours. The first command checks the local configuration.
+name and IP with yours. The test checks the local configuration.
 It cannot establish whether a phone can reach the address.
 
 ```bash
@@ -127,8 +127,8 @@ environment, including the old enabled flag.
 3. Check the computer and fingerprint against the one you paired. If they match, press **Use HTTPS**. Open a task and look for the hostname next to your computer in the ring menu.
 
 If verification fails, check the full name, port and certificate. If the
-bridge started before Tailscale connected, restart the bridge once the
-address is available.
+bridge started before Tailscale connected, it retries when the address
+becomes available.
 
 ## Renew the certificate
 
@@ -137,8 +137,17 @@ need manual renewal. In the certificate folder, run
 `openssl x509 -in cert.pem -noout -enddate` to see the expiry date.
 With less than 30 days left, repeat the certificate command with
 `--min-validity=720h` before the hostname. Check the key permissions and
-new expiry date. Restart the service on Linux. On a Mac, repeat the full
-`install-service` command with all five settings.
+new expiry date. The bridge watches both files and checks again every
+minute. To request a check immediately, run `build-bridge connections reload`
+after replacing both files. An ACME client can run that command as a local
+deploy hook. The bridge does not issue certificates.
+
+A renewed leaf closes the old HTTPS sessions. Reconnect after registration
+completes. If a replacement fails verification, the bridge warns in its log
+and can keep serving the previous valid chain until it expires. Run
+`build-bridge connections test` to check the files. For a private CA, use
+`--ca /absolute/path/to/ca.pem` on add or edit and configure trust on
+each client separately.
 
 ## Switch back to WebRTC
 

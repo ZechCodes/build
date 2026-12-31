@@ -14,7 +14,7 @@ from datetime import datetime
 from uuid import UUID
 
 from advanced_alchemy.types import GUID, DateTimeUTC
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, JSON, String, UniqueConstraint, false
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, Integer, JSON, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from skrift.db.base import Base
@@ -184,12 +184,17 @@ class AccountPolicy(Base):
 
     __tablename__ = "account_policies"
     __table_args__ = (
-        CheckConstraint("account_type IN ('free', 'admin')", name="account_policy_type"),
+        CheckConstraint("account_type IN ('member', 'admin')", name="account_policy_type"),
         CheckConstraint("promotion_revision >= 0", name="account_policy_revision"),
+        CheckConstraint("turn_limit_bytes >= 0", name="turn_limit_nonnegative"),
+        CheckConstraint("tunnel_limit >= 0", name="tunnel_limit_nonnegative"),
     )
 
     id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
-    account_type: Mapped[str] = mapped_column(String(5), default="free", server_default="free")
+    account_type: Mapped[str] = mapped_column(String(6), default="member", server_default="member")
+    plan_id: Mapped[str | None] = mapped_column(String(64))
+    turn_limit_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    tunnel_limit: Mapped[int | None] = mapped_column(Integer)
     tunnel_access: Mapped[bool] = mapped_column(
         Boolean(create_constraint=True, name="account_policy_tunnel_access"),
         default=False, server_default=false(),

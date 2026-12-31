@@ -19,16 +19,20 @@ from buildapp.models import AccountPolicy
 
 @dataclass(frozen=True)
 class AccountPolicyValues:
-    account_type: str = "free"
+    account_type: str = "member"
     tunnel_access: bool = False
     promotion_revision: int = 0
+    plan_id: str | None = None
+    turn_limit_bytes: int | None = None
+    tunnel_limit: int | None = None
 
 
 async def account_policy(db_session: AsyncSession, user_id: UUID) -> AccountPolicyValues:
     """A missing policy row has the same defaults for old and newly created users."""
     result = await db_session.execute(
         select(
-            AccountPolicy.account_type, AccountPolicy.tunnel_access, AccountPolicy.promotion_revision
+            AccountPolicy.account_type, AccountPolicy.tunnel_access, AccountPolicy.promotion_revision,
+            AccountPolicy.plan_id, AccountPolicy.turn_limit_bytes, AccountPolicy.tunnel_limit,
         ).where(AccountPolicy.id == user_id)
     )
     row = result.one_or_none()

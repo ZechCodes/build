@@ -45,8 +45,8 @@ class CommandParser(argparse.ArgumentParser):
     def validate_account_args(self, args):
         if args.command != "set":
             return
-        if args.account_type is None and args.tunnel_access is None:
-            self.error("account set requires --type or --tunnel-access")
+        if not account_changes(args):
+            self.error("account set requires an account type, access change, plan or limit")
         if args.env != "prod" and (args.authorize_prod or args.confirm_user_id is not None):
             self.error("production confirmation flags require --env prod")
 
@@ -99,7 +99,10 @@ def add_account_commands(parser):
     commands = parser.add_subparsers(dest="command", required=True)
     change = commands.add_parser("set", allow_abbrev=False)
     change.add_argument("--user-id", required=True, type=UUID)
-    change.add_argument("--type", dest="account_type", choices=("free", "admin"))
+    change.add_argument("--type", dest="account_type", choices=("member", "admin"))
+    change.add_argument("--plan", help="plan ID or default")
+    change.add_argument("--turn-limit-bytes", help="monthly TURN allowance in bytes or default")
+    change.add_argument("--tunnel-limit", help="tunnel allowance or default")
     change.add_argument("--tunnel-access", choices=("on", "off"))
     change.add_argument("--dry-run", action="store_true")
     change.add_argument("--context", help="verified Kubernetes context (dev can use DEV_CONTEXT)")
@@ -254,12 +257,20 @@ def account_command(args, env, runner):
     return operator_report(result.stdout, "account policy")
 
 
+def account_changes(args):
+    # Only the hosted operator module knows the deployed plan catalog and limits.
+    options = {
+        "--type": args.account_type,
+        "--tunnel-access": args.tunnel_access,
+        "--plan": args.plan,
+        "--turn-limit-bytes": args.turn_limit_bytes,
+        "--tunnel-limit": args.tunnel_limit,
+    }
+    return [item for flag, value in options.items() if value is not None for item in (flag, value)]
+
+
 def account_change_flags(args):
-    command = []
-    if args.account_type is not None:
-        command.extend(["--type", args.account_type])
-    if args.tunnel_access is not None:
-        command.extend(["--tunnel-access", args.tunnel_access])
+    command = account_changes(args)
     if args.dry_run:
         command.append("--dry-run")
     return command

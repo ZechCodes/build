@@ -83,6 +83,7 @@ use build_bridge::voice::VoiceService;
 use build_bridge::{identity, pairing, service, transport};
 
 fn main() {
+    build_bridge::allocator::cap_glibc_arenas();
     build_bridge::core_dump::protect_credentials().unwrap_or_else(|error| exit_startup(error));
     match std::env::args().nth(1).as_deref() {
         Some(build_bridge::harness::opencode::supervisor::COMMAND) => {
@@ -119,6 +120,10 @@ fn run_main_runtime(work: impl std::future::Future<Output = ()>) {
 }
 
 async fn dispatch(command: &str) {
+    #[cfg(feature = "testing")]
+    if build_bridge::allocator::run_arena_probe(command) {
+        return;
+    }
     if command == "--vault-format" {
         println!(
             "build-bridge vault-format {}",

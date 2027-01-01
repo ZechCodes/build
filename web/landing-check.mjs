@@ -76,7 +76,7 @@ async function checkLayout(page, width) {
   assert.deepEqual(await page.locator(".frames img").boundingBox(), frame, "poster fills the frame");
   assert.deepEqual(await page.locator(".frames video").boundingBox(), frame, "film fills the same frame");
   assert.ok((await page.locator(".hero .cta").boundingBox()).y < viewport(width).height);
-  for (const pane of ["dashboard", "dashboard-review", "editor", "terminal", "review", "commented", "merged"]) {
+  for (const pane of ["dashboard", "feedback", "editor", "terminal", "review", "commented", "merged"]) {
     const src = await page.locator(`.${pane} img`).evaluate(img => img.currentSrc);
     assert.ok(src.endsWith(`/${pane}${phone ? "-phone" : ""}.webp`), src);
   }
@@ -175,7 +175,7 @@ async function checkOutputStability(page) {
     const entries = [];
     const observer = new PerformanceObserver(list => entries.push(...list.getEntries()));
     observer.observe({ type: "layout-shift" });
-    for (const [start, end] of [[5.99, 6.58], [8.25, 9.32]]) {
+    for (const [start, end] of [[7.49, 8.08], [9.75, 10.82]]) {
       for (let p = start; p < end; p += .025) {
         scrollTo(0, top + (2.1 + p) * height);
         await new Promise(requestAnimationFrame);
@@ -193,9 +193,9 @@ async function checkJourney(page, width) {
   if (width === 390 || width === 1440) await checkOutputStability(page);
   const height = viewport(width).height;
   for (const [at, name] of [
-    [0, "dashboard"], [1.3, "alerts"], [2.15, "selected"], [2.67, "answered"],
-    [4.4, "voice"], [5.6, "editor"], [6.6, "terminal"], [7.16, "devices"],
-    [9.4, "review"], [10, "commented"], [10.8, "merged"], [2.15, "selected"],
+    [0, "dashboard"], [.64, "feedback"], [2.3, "alerts"], [3.15, "selected"], [3.54, "answered"],
+    [3.94, "resumed"], [5.9, "voice"], [7.1, "editor"], [8.1, "terminal"], [8.66, "devices"],
+    [10.9, "review"], [11.5, "commented"], [12.3, "merged"], [3.15, "selected"],
   ]) {
     await visit(page, at);
     const link = page.locator(".capture." + name);
@@ -203,15 +203,17 @@ async function checkJourney(page, width) {
     const box = await link.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height,
       name + " fits the reading position at " + width);
+    if (name === "dashboard") {
+      const heading = await page.locator(".overview h2").boundingBox();
+      const controls = await page.locator(".tasks .steps").boundingBox();
+      assert.ok(heading.y + heading.height <= controls.y, "task controls clear the heading");
+    }
     if (name === "dashboard" && width === 1440) {
-      for (const image of await page.locator(".tasks img").all()) {
-        const bounds = await image.boundingBox();
-        // The source has 12px titles at 1290px. Keep them at least 15px
-        // while retaining the #208 review row through source y=536.
-        const scale = bounds.width / 1290;
-        assert.ok(12 * scale >= 15, "readable task titles on desktop");
-        assert.ok(bounds.y + 536 * scale <= box.y + box.height + 1);
-      }
+      const bounds = await page.locator(".dashboard img").boundingBox();
+      // Keep 12px task titles legible and retain all four working rows.
+      const scale = bounds.width / 1290;
+      assert.ok(12 * scale >= 15, "readable task titles on desktop");
+      assert.ok(bounds.y + 495 * scale <= box.y + box.height + 1);
     }
     if (name === "editor" && width > 760) {
       const copy = await page.locator(".work-intro").boundingBox();
@@ -227,7 +229,7 @@ async function checkJourney(page, width) {
   }
   assert.equal(await page.locator("[data-current]").count(), 1, "no previous chapter behind the question");
   await page.locator(".answer input:checked").press("ArrowLeft");
-  await visit(page, 2.65);
+  await visit(page, 3.94);
   assert.ok(await page.locator(".answer input").first().isChecked(), "keep a manual selection");
 }
 
@@ -272,7 +274,7 @@ async function checkFilm(width) {
     await page.screenshot({ path: path.join(output, `build-${width}.png`), fullPage: width !== 1920 });
   }
   if ([390, 1440].includes(width)) {
-    for (const [at, name] of [[4.5, "voice"], [10, "review"]]) {
+    for (const [at, name] of [[6, "voice"], [11.5, "review"]]) {
       await visit(page, at);
       await page.screenshot({ path: path.join(output, `${name}-${width}.png`) });
     }
@@ -298,7 +300,9 @@ async function checkPoster(mode) {
     assert.ok(await page.locator(".answer input").first().isChecked(), mode);
     await checkStory(page);
   }
-  await page.locator("#privacy-summary summary").press("Enter");
+  await page.locator('a[href="#privacy-summary"]').click();
+  await page.waitForURL("**/#privacy-summary");
+  if (mode === "static") await page.locator("#privacy-summary summary").press("Enter");
   assert.ok(await page.locator("#privacy-summary p").first().isVisible());
   await page.locator(".morning-control").waitFor({ state: "hidden" });
   assert.equal(await page.locator(".dispatch[data-playing]").count(), 0);
@@ -317,6 +321,15 @@ async function checkPoster(mode) {
     assert.ok(await page.locator("video").evaluate(v => v.hidden && !v.hasAttribute("src")));
     assert.ok(!media.includes("day.mp4"));
   }
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+async function checkShortWindow() {
+  const { page, errors } = await open(1280);
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.locator(".dispatch[data-motion]").waitFor({ state: "detached" });
+  await checkStory(page);
   assert.deepEqual(errors, []);
   await page.close();
 }
@@ -378,6 +391,7 @@ try {
     console.log(`Checking ${mode} mode`);
     await checkPoster(mode);
   }
+  await checkShortWindow();
   await checkPreferences();
   await checkSignup();
   console.log(`Landing checks passed at ${widths.join(", ")} px. Captures in ${output}`);

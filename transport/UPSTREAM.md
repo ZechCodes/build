@@ -12,11 +12,10 @@ Working-tree bytes, symlinks and directories are never copied from the sibling.
 
 ## Explicit import allowlist and SHA-256
 
-Each upstream path maps to `transport/<path>`. Source SHA is the unmodified
-pinned blob; current SHA records separately reviewed metadata/doc amendments.
-Crypto/runtime sources, LICENSE.md and the language READMEs must keep the
-source digest at this migration baseline. Explicit harness and root README
-amendments retain the original digest and record their current digest.
+Each upstream path maps to `transport/<path>`. Source SHA records the original
+pinned blob. Current SHA includes the reviewed Build amendments below.
+The checker pins both versions of `js/src/index.js` explicitly. Python runtime
+sources, LICENSE.md and the language READMEs retain their original bytes.
 `js/README.md` and `python/README.md` are imported, do not edit here; current
 ownership/setup is in [README.md](README.md).
 
@@ -24,12 +23,12 @@ ownership/setup is in [README.md](README.md).
 | --- | --- | --- |
 | `E2E-MVP.md` | `984ddc9c7582a6340b073274602d03f3e50a889d2ae8deb42de9f3b7d4e35c38` | `c606c628deff57f5b357292f157e9e5559a84b490838c0522e57e7b285a22574` |
 | `LICENSE.md` | `964cd7fcc4be51375162c2bbcf1b814e264d6477a24469530e73e1b113e616f2` | `964cd7fcc4be51375162c2bbcf1b814e264d6477a24469530e73e1b113e616f2` |
-| `README.md` | `4794e30bbf5b744b5b05f1186cdd804185cc6fc673f6ec3d8fd4804f39e6d54e` | `7626d70b9acc6f414622774d9c199545c9a719ee57493ccbe28b82118554a4df` |
+| `README.md` | `4794e30bbf5b744b5b05f1186cdd804185cc6fc673f6ec3d8fd4804f39e6d54e` | `d4a05b0ab95167329cee73067e5f5e0a13a13818a6fc54605174c48513fb46d4` |
 | `js/README.md` | `5cc959b5d8fe9a31cb273a18eca62840debb441b4294680c0a878c955e0a75b1` | `5cc959b5d8fe9a31cb273a18eca62840debb441b4294680c0a878c955e0a75b1` |
 | `js/package-lock.json` | `fe06ddb52117f0767fba5e613167a446a13879ff07bfd5417a4c317dd3ebba5f` | `709c8ce1b4e4b13507a87cb8df4c5dba046f15122a530adaed73eda1bb074b21` |
 | `js/package.json` | `17ad3fb3cf0874c4c640295620113ad167741ce1d9a910f5d7519492c85a4208` | `1127b2e9fbcf1314c5908b9ce6d82c0f0394044c73d5dc9646926226b3984dd1` |
-| `js/src/index.js` | `55f85d864691aa4915a32876ff1511af2d24083adeba744d9935a834b64dc443` | `55f85d864691aa4915a32876ff1511af2d24083adeba744d9935a834b64dc443` |
-| `js/test/index.test.js` | `5dfd2c9fbe0a6eec6edb625821a2c350513e0e940d6c5177d2bb6404b8954ef4` | `36f81390638dd83b5afd48d016332a8c7df382cfd6055b5a45169f683d004cbc` |
+| `js/src/index.js` | `55f85d864691aa4915a32876ff1511af2d24083adeba744d9935a834b64dc443` | `42ff0c80c8432853a364af2188452e87e3665404da1a419387206053edc23a1b` |
+| `js/test/index.test.js` | `5dfd2c9fbe0a6eec6edb625821a2c350513e0e940d6c5177d2bb6404b8954ef4` | `0f58e2b842f4a6fbb727107c1c9bb28ba53a911dba0c5210514551060fc2836f` |
 | `python/README.md` | `d7f6e12fd9feb8e7472c1cd013c91eedbe3a894401309eee407689ece0d9e8fd` | `d7f6e12fd9feb8e7472c1cd013c91eedbe3a894401309eee407689ece0d9e8fd` |
 | `python/pyproject.toml` | `e7ad92d3d1bcf82ee7176b9d9a23568be303fdb5d1fa9e68ae26f70082e888a6` | `25066f60497ba6f2c889199c9cfa8d3c15931609e4cc7da981ccbc39b40e3202` |
 | `python/src/build_secure_transport/__init__.py` | `0cc488cf4f82833d6fe7547773eed70f3f9b1281b73f155b70141ac7817c3a19` | `0cc488cf4f82833d6fe7547773eed70f3f9b1281b73f155b70141ac7817c3a19` |
@@ -139,18 +138,16 @@ digest is preserved; only its current digest records this documentation change.
 
 `js/package.json` routes its root export through the Build-owned `src/build.js`
 wrapper, which re-exports every original transport API and adds `sealSecretUpload`.
-The original `js/src/index.js` remains byte-identical to the import pin; its
-source/current digests are unchanged. The wrapper preserves the Node libsodium
+At #1003, `js/src/index.js` still matched the import pin. Later changes are
+recorded under #982 below. The wrapper preserves the Node libsodium
 loader fallback without changing the imported protocol or dependency resolution.
 The package manifest keeps its original source digest and records only the
 reviewed current digest for this entry-point amendment.
 
-The import checker permits exactly four additional Build-owned files:
+At #1003 the import checker added four Build-owned files:
 `js/src/build.js`, `js/src/secretsUpload.js`, `js/test/secretsUpload.test.js` and
 `js/testing/secrets-upload.mjs`. The package archive check requires both new
-runtime files byte-for-byte alongside the unchanged imported source and notices.
-No imported crypto source, language README, license, source digest or immutable
-amendment policy is repinned or broadened.
+runtime files byte-for-byte alongside the recorded source and notices.
 
 ## #1099 environment secret grant amendment
 
@@ -176,12 +173,31 @@ runtime sources alongside the original transport entry point.
 
 | Build-owned path | Current SHA-256 |
 | --- | --- |
-| `js/src/build.js` | `1bc838ce0db00fc03011a2e56858578e89bc128c5445b1567a989dbf337ad9fc` |
+| `js/src/build.js` | `7484725ecdefe334918b74c488f55c85a7732520721c509bf2823ec5666caa86` |
 | `js/src/secretEdit.js` | `87ce8e82f55520f7ab3b685aae5844abefadc819425bf82cd0e2d9206fa8eac9` |
 | `js/src/secretsUpload.js` | `6a9d9636f019b31357a9b1d8335c205aef26453bc8d81fd0ee614f6a9d99a82d` |
+| `js/test/connectionSetup.test.js` | `0249a8d53b686c0dea061fc46ac9ac683446e5b6eda39ae3a17cd258d57d4b2f` |
 | `js/test/secretsUpload.test.js` | `64545e3110c9c46aee90607f37799ee414b51ae8ab3c78c7497dbc7c8bdb64fe` |
 | `js/testing/secret-edit-context.json` | `3dc22c7e2213a8374ab16e441c262a2eb8a2b13d3cf76fe945cca3c4ac926a69` |
 | `js/testing/secret-edit.mjs` | `4592986bf0fc80ab671b6a0dfc30404b9dad5115f4f3d89c7830b68d6771219f` |
+
+## #982 JS transport and compatibility amendments
+
+Three commits account for the difference between the imported and current
+`js/src/index.js` blobs.
+
+- `ba0d9f755` added raw session sealing and opening for WebRTC assets. The
+  packet carries the nonce followed by the ciphertext. The new cross-language
+  test in `js/test/index.test.js` checks both directions against Python.
+- `ea97de6b4` added per-operation owner proof and sealed Direct HTTPS setup.
+  The Build-owned `js/test/connectionSetup.test.js` checks the commitment,
+  signature and binding of the reply to the request and bridge.
+- `efe44ffef` exposed TURN renewal only for a sealed boolean true. Its
+  `js/test/index.test.js` cases cover absent, string, false and true values.
+  The captured session accept still yields the original result.
+
+The current hashes also record the corrected description in `README.md` and
+the comment in `js/src/build.js`. The original fixture bytes are unchanged.
 
 ## Maintenance and future imports
 

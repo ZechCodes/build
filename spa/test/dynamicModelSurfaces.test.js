@@ -36,7 +36,7 @@ it("keeps exact model and effort in the shared creation and dispatch choice", ()
   document.body.innerHTML = agentChoicePanelHtml(offered, choice, { open: true });
   expect(document.querySelector("[data-model-issue]").textContent).toContain("could not be confirmed");
   expect([...document.querySelector("#agent-choice-provider").options].map(({ text }) => text))
-    .toEqual(["Claude Code", "Codex", "Pi TUI", "OpenCode", "Pi"]);
+    .toEqual(["Claude Code", expect.stringMatching(/Codex.*unavailable/), "OpenCode", "Pi"]);
   expect(agentChoiceParams(offered, readAgentChoice(document.body))).toEqual({ provider: "opencode", model: absentModel });
   const options = assigneeOptions([]);
   const draft = { optionId: "new_workspace", choice: selection };
@@ -133,8 +133,7 @@ it("keeps the saved Pi model visible when only OpenCode remains offered", async 
   const picker = document.querySelector("#agent-choice-provider");
   expect(picker.selectedOptions[0]).toMatchObject({ value: "pi_rpc", disabled: true });
   expect([...picker.options].filter((option) => !option.disabled).map(({ text }) => text))
-    .toEqual(["Claude Code", "Codex", "Pi TUI", "OpenCode"]);
-  expect(agentChoiceParams(disabled, readAgentChoice(document.body)))
-    .toMatchObject({ provider: "pi_rpc", model: piModel });
+    .toEqual(["Claude Code", "OpenCode"]);
+  expect(() => agentChoiceParams(disabled, readAgentChoice(document.body))).toThrow(/Pi.*unavailable/);
   expect(harnessDefaultsFor(loadHarnessDefaults(), "pi_rpc")).toEqual({ model: piModel, effort: "low" });
 });

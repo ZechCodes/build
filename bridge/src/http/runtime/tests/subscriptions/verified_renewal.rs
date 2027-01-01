@@ -9,6 +9,7 @@ use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 mod established_admission;
+mod outage;
 
 const WINDOW: Duration = Duration::from_secs(6);
 const OPENING_BEARER: &str = "account-bound-token";
@@ -16,11 +17,15 @@ const OTHER_BEARER: &str = "other-family-token";
 const INTROSPECT: &str = "/api/bridge-http/introspect";
 
 fn active(family: &str) -> ResponseTemplate {
+    active_for(family, 300)
+}
+
+fn active_for(family: &str, seconds: u64) -> ResponseTemplate {
     let exp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs()
-        + 300;
+        + seconds;
     ResponseTemplate::new(200).set_body_json(json!({
         "active": true, "issuer": "https://getbuild.ing", "account_id": "account-a",
         "device_id": "device-a", "origin": "https://bridge.example", "endpoint_epoch": "epoch-a",
@@ -73,12 +78,20 @@ async fn hosted_opening_on_ingress(
     renewal: ResponseTemplate,
     ingress: MountedIngress,
 ) -> HostedOpening {
+    opening_with_window(renewal, ingress, WINDOW).await
+}
+
+async fn opening_with_window(
+    renewal: ResponseTemplate,
+    ingress: MountedIngress,
+    window: Duration,
+) -> HostedOpening {
     let hosted = MockServer::start().await;
     hosted_answers(&hosted, OPENING_BEARER, active("family-a"), Some(1)).await;
     hosted_answers(&hosted, OPENING_BEARER, renewal, None).await;
     let verifier = crate::http::auth::HttpAuthVerifier::hosted_for_tests(
         format!("{}{INTROSPECT}", hosted.uri()),
-        WINDOW,
+        window,
     );
     let runtime = crate::http::runtime::mount(pushing_execution(), verifier);
     let mounted = mounted_tls_on_ingress(runtime, ingress).await;
@@ -151,8 +164,15 @@ impl HostedOpening {
     }
 
     async fn push(&self) -> StatusCode {
+        self.push_as(OPENING_BEARER).await
+    }
+
+    async fn push_as(&self, bearer: &str) -> StatusCode {
         self.mounted
-            .request(reqwest::Method::POST, "/v1/session-greetings")
+            .client
+            .post(format!("{}/v1/session-greetings", self.mounted.base))
+            .header("origin", "https://app.example")
+            .bearer_auth(bearer)
             .header("X-Build-Session", &self.session_id)
             .header("X-Build-Subscription", &self.subscription)
             .json(&json!({}))
@@ -163,7 +183,11 @@ impl HostedOpening {
     }
 
     async fn assert_delivers(&mut self, why: &str) {
-        assert_eq!(self.push().await, StatusCode::OK, "{why}");
+        self.assert_delivers_as(OPENING_BEARER, why).await;
+    }
+
+    async fn assert_delivers_as(&mut self, bearer: &str, why: &str) {
+        assert_eq!(self.push_as(bearer).await, StatusCode::OK, "{why}");
         let (name, pushed) = self.events.next().await.unwrap_or_else(|| panic!("{why}"));
         assert_eq!(
             (name.as_str(), &pushed["type"]),
@@ -249,9 +273,10 @@ async fn hosted_inactive_at_renewal_ends_the_tls_stream_at_once() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn hosted_unavailable_at_renewal_leaves_only_the_first_deadline() {
+async fn malformed_renewal_leaves_only_the_first_deadline() {
     with_manual_time(async {
-        let mut opening = hosted_opening(ResponseTemplate::new(503)).await;
+        let mut opening =
+            hosted_opening(ResponseTemplate::new(200).set_body_string("invalid")).await;
         opening.advance_to_age(WINDOW * 2 / 3).await;
 
         let (status, refused) = opening.renew_as(OPENING_BEARER).await;

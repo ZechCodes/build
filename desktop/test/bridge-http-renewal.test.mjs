@@ -55,6 +55,82 @@ function app(t, options) {
 }
 const closed = { code: "invalid_handle" };
 
+test("a 503 then 404 keeps a live Opening usable past bearer expiry until the issuer recovers", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(performance, "now", () => now);
+  const outage = [503, 404, 404];
+  const h = app(t, { intercept(request, answer) {
+    if (isMove(request) && outage.length) return new Response(null, { status: outage.shift() });
+    return answer();
+  } });
+  const connection = await h.connect();
+  const unopened = await h.discover();
+  const [original] = h.server.credentials();
+  h.refreshToken();
+  let renew = connection.renew;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    now += 20_000;
+    await renew();
+    await settled();
+    assert.ok(await connection.use());
+    assert.equal(h.server.sent(CREDENTIALS).length, attempt);
+    if (attempt < 4) renew = await connection.renewed();
+  }
+  await assert.rejects(h.open(unopened), { code: "unauthorized" });
+  const [, , rotated] = h.server.credentials();
+  assert.ok(rotated);
+  assert.deepEqual(h.server.requests.filter(({ method }) => method === "PATCH")
+    .map(({ token }) => token), [original, original, original, rotated]);
+  assert.equal(connection.family.token, T2);
+  assert.equal(connection.family.revoked, false);
+});
+
+test("only the rotation PATCH sees the candidate until the bridge verifies it", async (t) => {
+  const pending = Promise.withResolvers();
+  let first = true;
+  const h = app(t, { intercept(request, answer) {
+    if (request.method === "PATCH" && first) {
+      first = false;
+      return pending.promise;
+    }
+    return answer();
+  } });
+  const connection = await h.connect();
+  await connection.renew();
+  const [original, candidate] = h.server.credentials();
+  assert.ok(await connection.use());
+  assert.equal(h.server.requests.at(-1).token, original);
+  pending.resolve(Response.json({ error: "unavailable", error_code: "unavailable", retryable: true }, { status: 503 }));
+  await settled();
+  assert.deepEqual(h.server.requests.filter(({ method }) => method === "PATCH")
+    .map(({ token }) => token), [candidate, original]);
+  assert.ok(await connection.use());
+  assert.equal(h.server.requests.at(-1).token, original);
+});
+
+test("a refused rotation PATCH ends the Opening without retrying the previous token", async (t) => {
+  const h = app(t, { intercept(request, answer) {
+    return request.method === "PATCH" ? new Response(null, { status: 401 }) : answer();
+  } });
+  const connection = await h.connect();
+  await connection.renew();
+  await assert.rejects(connection.use(), closed);
+  assert.equal(h.server.requests.filter(({ method }) => method === "PATCH").length, 1);
+});
+
+test("an outage on the retry cannot undo an explicit credential refusal", async (t) => {
+  const statuses = [401, 503];
+  const h = app(t, { intercept(request, answer) {
+    return isMove(request) ? new Response(null, { status: statuses.shift() }) : answer();
+  } });
+  const connection = await h.connect();
+  h.refreshToken();
+  await connection.renew();
+  await assert.rejects(connection.use(), closed);
+  assert.equal(connection.family.revoked, true);
+});
+
 test("a refresh moves the connection to the new token and it stays usable", async (t) => {
   const h = app(t);
   const connection = await h.connect();

@@ -171,7 +171,7 @@ impl PendingAgentTurn {
     /// human emptied: this is Build about to run something, and something Build
     /// runs must be heard by somebody.
     pub(in crate::app) fn for_run(owner: &str, active: &mut ActiveRun, turn: AgentTurn) -> Self {
-        let choice = active.model_choice.clone();
+        let choice = active.model_choice.clone().for_new_agent();
         let agent_id = active
             .agents
             .ensure_primary(owner, choice, &now_rfc3339())

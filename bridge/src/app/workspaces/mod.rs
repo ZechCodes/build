@@ -516,7 +516,7 @@ impl AppState {
             .to_lowercase());
         }
         self.refuse_conversation_in_removing_checkout(&workspace.root)?;
-        let model_choice = model_choice_from(params, self.default_harness)?;
+        let model_choice = model_choice_from(params, self.default_harness.for_new_agent())?;
         self.cli_readings.admit_choice(&model_choice)?;
         let run_id = format!("run-{}", uuid::Uuid::new_v4());
         let level = crate::app::asked_level(params);

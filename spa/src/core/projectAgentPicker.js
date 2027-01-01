@@ -2,7 +2,7 @@ import { NO_AGENT_CHOICE, activeModelLabel, chosenProviderId, reconcileAgentChoi
 import { harnessIconHtml } from "./harnessIcon.js";
 import { ICON_CHEVRON_DOWN } from "./icons.js";
 import { effortLevels, effortOptionsHtml, effortSupported, matchCatalogModel, modelParams } from "./modelPicker.js";
-import { STARTABLE_PROVIDERS, catalogForProvider, creatableCatalog, providerInSameFamily, providerLabel } from "./providerCatalog.js";
+import { creationChoice, catalogForProvider, creatableCatalog, providerInSameFamily, providerLabel } from "./providerCatalog.js";
 import { scrollWithin } from "./scrollWithin.js";
 import { esc } from "./text.js";
 import "../styles/projectAgentPicker.css";
@@ -11,23 +11,14 @@ import { dynamicModelPickerHtml, replaceModelPickerContents } from "./dynamicMod
 
 const PROVIDER_BUTTON = "[data-agent-picker-provider]";
 const MODEL_BUTTON = "[data-agent-picker-model]";
-const NAMED_HARNESSES = new Set(["pi", "pi_rpc"]);
+const NAMED_HARNESSES = new Set(["pi_rpc"]);
 const mountedPickers = new WeakMap();
 let pickerCount = 0;
 
 function installedCatalog(catalog) {
   const offered = creatableCatalog(catalog);
   const installed = new Set((catalog?.providers || []).filter(provider => provider.installed !== false).map(provider => provider.id));
-  return { ...offered, providers: offered.providers.filter(provider => installed.has(provider.id)) };
-}
-
-// A device may use a different carrier for its project agent than it
-// uses for workspaces. Keep each installed carrier with its own models.
-function projectCatalog(catalog) {
-  const providers = (catalog?.providers || [])
-    .filter(row => row.installed !== false && (row.dynamic || STARTABLE_PROVIDERS.some(({ id }) => id === row.id)))
-    .map(row => ({ ...row, label: providerLabel(row.id), models: row.models || [], efforts: row.efforts || [] }));
-  return { ...catalog, providers };
+  return { ...offered, providers: offered.providers.filter(provider => installed.has(provider.id) || provider.unavailableReason) };
 }
 
 function missingHarness(catalog, choice) {
@@ -57,14 +48,19 @@ function clampChoice(catalog, choice, defaultChoice) {
   return { provider, model: model?.id || "", effort };
 }
 
+function selectedChoice(catalog, selected, defaultChoice) {
+  const provider = selected?.provider || defaultChoice.provider || catalog?.default_provider || "claude_adk";
+  return creationChoice({ provider, model: selected?.model, effort: selected?.effort });
+}
+
 // New project submits exactly the displayed choice. A refresh may invalidate
 // the draft, but must never turn it into an override for a different agent.
 export function newProjectAgent(catalog, selected, defaultChoice) {
-  const offered = projectCatalog(catalog);
-  const provider = selected.provider || defaultChoice.provider;
-  const choice = { provider, model: selected.model, effort: selected.effort };
-  const issue = catalog && unavailableChoice(offered, choice)
-    ? "This Project Builder choice is no longer available. Choose another harness or model." : "";
+  const offered = installedCatalog(catalog);
+  const choice = selectedChoice(catalog, selected, defaultChoice);
+  const reason = catalogForProvider(offered, choice.provider).unavailableReason;
+  const issue = reason || (catalog && unavailableChoice(offered, choice)
+    ? "This Project Builder choice is no longer available. Choose another harness or model." : "");
   const params = Object.fromEntries(Object.entries(choice).filter(([, value]) => value));
   return { choice, issue, params };
 }
@@ -86,24 +82,16 @@ function unavailableChoice(catalog, choice) {
   return !model || Boolean(choice.effort && !supportedEfforts(provider, model).includes(choice.effort));
 }
 
-/** The selected override; omitted fields let the device supply its defaults. */
-export function projectAgentParams(catalog, choice, defaultChoice) {
-  if (!choice) return {};
-  if (!catalog) {
-    const harness = dynamicOverrideHarness(choice, defaultChoice?.provider);
-    return harness ? modelParams([], choice.model, choice.effort, harness) : {};
-  }
+/** Send the selected provider explicitly. An older device may otherwise
+ *  resolve the same default to a terminal session. */
+export function projectAgentParams(catalog, choice, defaultChoice = NO_AGENT_CHOICE) {
   const offered = installedCatalog(catalog);
-  const selected = clampChoice(offered, choice, defaultChoice);
+  const requested = selectedChoice(catalog, choice, defaultChoice);
+  if (!catalog) return modelParams([], requested.model, requested.effort, requested.provider);
+  const selected = clampChoice(offered, requested, defaultChoice);
   const provider = providerFor(offered, selected.provider, defaultChoice);
-  const harness = selected.provider || dynamicOverrideHarness(selected, provider.id);
-  return modelParams(provider.models || [], selected.model, selected.effort, harness);
-}
-
-function dynamicOverrideHarness(choice, fallback) {
-  const harness = choice.provider || fallback;
-  if (isDynamicHarness(harness) && (choice.provider || choice.model || choice.effort)) return harness;
-  return "";
+  if (provider.unavailableReason) throw new Error(provider.unavailableReason);
+  return modelParams(provider.models || [], selected.model, selected.effort, selected.provider || provider.id || "claude_adk");
 }
 
 function pickerHtml(id, projectOnly) {
@@ -117,10 +105,10 @@ function pickerHtml(id, projectOnly) {
   </div>`;
 }
 
-function providerButton({ id, label }, chosen, named) {
+function providerButton({ id, label, unavailableReason }, chosen, named) {
   const name = named || NAMED_HARNESSES.has(id) ? `<span class="project-agent-picker-harness-name">${esc(label)}</span>` : "";
   return `<button type="button" data-agent-picker-provider="${esc(id)}" aria-pressed="${id === chosen}"
-    aria-label="${esc(label)}" title="${esc(label)}">${harnessIconHtml(id)}${name}</button>`;
+    aria-label="${esc(label)}" title="${esc(unavailableReason || label)}"${unavailableReason ? " disabled" : ""}>${harnessIconHtml(id)}${name}</button>`;
 }
 
 function modelButton({ id, label }, chosen) {
@@ -139,6 +127,8 @@ function effortHtml(provider, choice) {
 
 function popupHtml(catalog, choice, defaultChoice, id, projectOnly) {
   const provider = projectOnly && missingHarness(catalog, choice) ? null : providerFor(catalog, choice.provider, defaultChoice);
+  const reason = catalog.providers.find(row => row.unavailableReason)?.unavailableReason;
+  const note = reason ? `<p class="model-update-note">${esc(reason)}</p>` : "";
   const providers = projectOnly && catalog.providers.length ? catalog.providers : [defaultOption, ...catalog.providers];
   return `<div class="project-agent-picker-columns">
     <div class="project-agent-picker-harnesses" role="group" aria-label="Harness">
@@ -147,7 +137,7 @@ function popupHtml(catalog, choice, defaultChoice, id, projectOnly) {
     <div class="project-agent-picker-models" role="group" aria-label="Model">
       ${modelChoices(provider, choice, id, projectOnly)}
     </div>
-  </div>${provider ? effortHtml(provider, choice) : ""}`;
+  </div>${note}${provider ? effortHtml(provider, choice) : ""}`;
 }
 
 function modelChoices(provider, choice, id, projectOnly) {
@@ -159,6 +149,7 @@ function modelChoices(provider, choice, id, projectOnly) {
 }
 
 function legacyModelChoices(provider, model) {
+  if (provider.unavailableReason) return provider.id === "pi_rpc" ? `<p class="model-update-note">${esc(provider.unavailableReason)}</p>` : "";
   if (isDynamicHarness(provider.id)) return `<p class="model-update-note">${esc(DYNAMIC_MODEL_UPDATE)}</p>`;
   return [defaultOption, ...(provider.models || [])].map((option) => modelButton(option, model)).join("");
 }
@@ -174,11 +165,11 @@ function changedInputs(previous, next) {
 }
 
 function focusButton(container, selector) {
-  (container.querySelector(`${selector}[aria-pressed="true"]`) || container.querySelector(selector))?.focus();
+  (container.querySelector(`${selector}[aria-pressed="true"]`) || container.querySelector(`${selector}:enabled`))?.focus();
 }
 
 function moveInColumn(button, direction) {
-  const buttons = [...button.parentElement.querySelectorAll("button")];
+  const buttons = [...button.parentElement.querySelectorAll("button:enabled")];
   buttons[(buttons.indexOf(button) + direction + buttons.length) % buttons.length]?.focus();
 }
 
@@ -244,9 +235,9 @@ export function mountProjectAgentPicker(host, options = {}) {
     inputs = next;
     if (!refresh) return;
     const hadFocus = popup.contains(document.activeElement);
-    catalog = next.projectOnly ? projectCatalog(next.catalog) : installedCatalog(next.catalog);
-    defaultChoice = next.defaultChoice || NO_AGENT_CHOICE;
-    const initial = next.choice || defaultChoice;
+    catalog = installedCatalog(next.catalog);
+    defaultChoice = creationChoice(next.defaultChoice || NO_AGENT_CHOICE);
+    const initial = creationChoice(next.choice || defaultChoice);
     choice = next.projectOnly ? initial : clampChoice(catalog, initial, defaultChoice);
     trigger.disabled = Boolean(next.disabled);
     if (keepOpen && providerFor(catalog, browsing.provider, defaultChoice).dynamic) paintPopup();

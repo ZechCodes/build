@@ -167,8 +167,8 @@ export function mountAgentForm(host, {
     const page = location.hash;
     say("");
     setBusy(true);
-    const submitted = { ...draft, agentParams: models.params() };
     try {
+      const submitted = { ...draft, agentParams: models.params() };
       const workspaceRequest = await onSubmit();
       const made = await createInboxAgent({
         call, project, draft: submitted, capabilities: capabilities(), creationId: creationId(), workspaceRequest,
@@ -229,7 +229,7 @@ function mountAgentModelChoice(form, deviceId, draft, onChange) {
   let open = false;
   let disposed = false;
   const paint = () => {
-    const visible = draft.agentChoice || catalog?.providers.some(({ dynamic }) => dynamic);
+    const visible = draft.agentChoice || catalog?.providers.length;
     slot.hidden = !visible;
     if (visible) replaceModelPickerContents(slot, agentChoicePanelHtml(catalog, draft.agentChoice || NO_AGENT_CHOICE, { prefix: CHOICE_PREFIX, open }));
   };
@@ -257,7 +257,7 @@ function mountAgentModelChoice(form, deviceId, draft, onChange) {
     paint();
   };
   return {
-    params: () => draft.agentChoice ? agentChoiceParams(catalog, draft.agentChoice) : {},
+    params: () => agentChoiceParams(catalog, draft.agentChoice || NO_AGENT_CHOICE),
     dispose() { disposed = true; stop(); },
   };
 }

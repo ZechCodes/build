@@ -384,7 +384,7 @@ def test_plan_lookup_is_independent_of_role_and_entitlement(monkeypatch):
     from buildapp.accounts import AccountPolicyValues
     from buildapp.plans import PLANS, Plan, plan_for
 
-    preview = Plan("invite_preview", "Invite preview", True, 10_000_000_000, 3)
+    preview = Plan("invite_preview", "Invite-only alpha", True, 10_000_000_000, 3)
     assert plan_for(None) == preview
     assert plan_for(AccountPolicyValues(account_type="admin", tunnel_access=True)) == preview
     another = Plan("another", "Another plan", False, 30_000_000_000, 8)
@@ -411,7 +411,7 @@ def test_allowances_are_independently_overridden_reset_and_audited(policy_db, ca
         async with maker() as db:
             return plan_for(await db.get(AccountPolicy, user))
 
-    assert asyncio.run(resolved()) == Plan("invite_preview", "Invite preview", True, 25_000_000_000, 0)
+    assert asyncio.run(resolved()) == Plan("invite_preview", "Invite-only alpha", True, 25_000_000_000, 0)
     assert run_set(user, "--turn-limit-bytes", "default") == 0
     assert asyncio.run(resolved()).turn_limit_bytes == 10_000_000_000
     assert asyncio.run(resolved()).tunnel_limit == 0

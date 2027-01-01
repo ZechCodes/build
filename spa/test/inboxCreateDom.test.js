@@ -197,7 +197,7 @@ describe("making an agent", () => {
     await flush();
     expect(mocks.call.mock.calls).toEqual([
       ["project.ensure_conversation", { project_id: "proj-1" }],
-      ["agent.add", expect.objectContaining({ entity_id: "run-p", project_role: "worker", name: "Rail" })],
+      ["agent.add", expect.objectContaining({ entity_id: "run-p", project_role: "worker", name: "Rail", provider: "claude_adk" })],
     ]);
     expect(mocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ projectId: "proj-1", deviceId: "dev-1", agent: "agent-9" }));
     expect(dialog()).toBeNull();

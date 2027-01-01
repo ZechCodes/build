@@ -96,3 +96,13 @@ describe("the panel", () => {
     expect(rows()[0].querySelector('[data-role="executor"]').checked).toBe(false);
   });
 });
+
+it("names a saved Pi role and explains a missing native offer without saving over it", async () => {
+  document.body.innerHTML = agentRolesPanelHtml();
+  const original = { ...DECLARED[0], provider: "pi" };
+  const callRpc = vi.fn(async () => ({ role_models: [original] }));
+  await mountAgentRoles(document.body, { callRpc });
+  expect(rows()[0].textContent).toMatch(/Pi.*unavailable/);
+  expect(callRpc).not.toHaveBeenCalledWith("settings.set", expect.anything());
+  expect(original.provider).toBe("pi");
+});

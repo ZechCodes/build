@@ -186,7 +186,7 @@ async function seedFlow({ supported, greeting, theme, accountId, agentIdentities
       return childReply(held, method);
     }
     if (method === "session.hello") return { api_version: "3.24.0", capabilities: supportFor(held.supported), push_events: false };
-    if (method === "models.list") return { default_provider: "codex", providers: [{ id: "codex", label: "Codex", models: [], efforts: [] }] };
+    if (method === "models.list") return { default_provider: "codex_app_server", providers: [{ id: "codex_app_server", label: "Codex", models: [], efforts: [] }] };
     if (method === "agent.list") {
       if (params.entity_id === "child-owner") return { entity_id: "child-owner", agents: [agent("child-agent", "Isolated editor", null)] };
       if (params.include_project_workers) return held.roster;

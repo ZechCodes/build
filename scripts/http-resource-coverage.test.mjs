@@ -547,11 +547,11 @@ const sourceFingerprintParts = {
   // #879: Selection guards fence attempts and greetings. Peer signaling and settings forwarding use the same session and context calls.
   // #897: app and terminal peers select renewal on the issuer ICE fetch. Both RPC forwarders keep their existing method sources.
   // #968: Automatic can defer adoption after the same checked greeting. No RPC or signaling change.
-  "connection.js": ["8f25c9ee", "49a20fee", "fba93541", "49157cb6", "394d4c27", "1b70ec63", "b0dd0651", "a2b590f1"],
+  // #963: A lost peer listed offline can dial again on the next online poll. Both RPC forwarders are unchanged.
+  "connection.js": ["5a0671e6", "64558c21", "10b6f730", "555a958c", "453d61bd", "fc9451ac", "2985fe27", "015aaa33"],
   "core/activityRuns.js": ["f29d1759", "89faa737", "a957beb5", "f978a958", "9f1ee44b", "50de0387", "bd1066b4", "94714023"],
   "core/adoption.js": ["350b90d5", "9e535f4b", "15adf2ef", "7eacd8c0", "fb946020", "b6130cb8", "ce729fed", "bb90597e"],
-  "core/agentDefaults.js": ["f856d23d", "2c446c14", "c6e4d78e", "e11e737d", "75e1fbc1", "fa79564d", "2ef20a2b", "1cdbbcb0"],
-  "core/agentModes.js": ["f8f2e4e4", "5e3d36a1", "d4671f63", "55b60266", "69a7a6e1", "d987ba1a", "72af0aaf", "b393c4aa"],
+  "core/agentDefaults.js": ["90e586c3", "74d84d7d", "b0ba3029", "95d594a7", "0b83ef67", "7c5f41ab", "6f8e048d", "99107fcd"],
   // #1006 secret draft service forwards only secrets.create/secrets.revoke;
   // cached capability rendering does not widen the transport contract.
   // #1099: Cache-only environment scope and composer preselection; existing create/revoke/post dispatch remains in its services.
@@ -592,11 +592,11 @@ const sourceFingerprintParts = {
   // #889: secret status and reply excerpts use cached metadata. No RPC or producer changes.
   // #896: detail switches share the existing local UI record. Compact jumps reveal cached rows. RPCs are unchanged.
   // #2200: the focused agent's two task lists register with the existing scoped sync; no RPC edge changes here.
-  "core/agentRail.js": ["bf6dc186", "b62f650d", "72a14afa", "f5a64194", "ce8d62d5", "167bf8d3", "379bd706", "3c18f822"],
+  "core/agentRail.js": ["3d86d752", "eff09443", "d66de3a6", "f3ca07b4", "3623e52f", "2aff15ed", "60ae0a4a", "178cb50d"],
   // #368: a page that found nothing earlier also records its floor in the cache; thread.page and its params are unchanged.
   // #462: olderPage takes an optional page limit; thread.page is unchanged.
   "core/agentRailContext.js": ["17c72509", "85487d33", "90534ec7", "2141701e", "c9982d44", "122c1d36", "e9f13f5d", "95c2eb51"],
-  "core/agentRolesPanel.js": ["1ab764a6", "f8df1410", "dd8c6ca5", "8be206a1", "cdd11efa", "3e1cc3ff", "733129cb", "cbb5070b"],
+  "core/agentRolesPanel.js": ["98b787da", "e36500e8", "e7b81703", "fb69fd36", "d8047c72", "db6be7a1", "849b6d3a", "d6e7f6aa"],
   // #261: category order and the Todos label only; the storage producer is unchanged.
   "core/agentSurfacesModel.js": ["555c2aef", "fa2a3f77", "8f26a8b3", "d77a88a3", "802f5e9d", "ae4585ab", "a9a0623b", "413bb4ec"],
   // #205: Validate the harness_default value and refuse it locally on older bridges; the gated methods are unchanged.
@@ -667,7 +667,7 @@ const sourceFingerprintParts = {
   // #997 runtime-board compose.js:236: branch options join scoped cached runs; producer method maps and RPC arguments unchanged.
   "core/compose.js": ["04ba4233", "c03d8a65", "2fb7e1a0", "33dd7876", "b9eebdbe", "8f295ce8", "d3407278", "65247a74"],
   // #997 runtime-board composeView.js:274: branch choices use cached runtime runs; RPC and mutation dispatch unchanged.
-  "core/composeView.js": ["fd29ecaa", "47bf0725", "8bc752d4", "dc8fda43", "f2943b7c", "2f3c18f4", "a0c28c30", "21dcf970"],
+  "core/composeView.js": ["3b5db587", "91b7594f", "7358ad31", "14193435", "dfcb825f", "be1e785c", "de39f1be", "a131c07b"],
   // #275: Paints cached readings; device.metrics appears only as the name asked of cached support.
   // 609270510 dropped the overview link's title attribute; markup only.
   // #958: Display the connection hostname on the label. No change to device.metrics or RPC dispatch.
@@ -675,11 +675,11 @@ const sourceFingerprintParts = {
   "core/consoleModel.js": ["4feba529", "663ba471", "6fe6e2a1", "3eb66e5c", "815545f8", "f70a5b48", "a6248d75", "94d9ed20"],
   // #205: The harness-default row writes through the existing conversation.settings call.
   "core/conversationCompaction.js": ["b124dd35", "eff51835", "4b8fe74c", "689ec466", "66f9c128", "58770a4a", "ee1b42a7", "a5ab4294"],
-  "core/defaultHarness.js": ["f4834450", "eed968f6", "0d743dc6", "a9fbc03f", "b1bfd023", "b92cbc52", "0cc67283", "0c364584"],
+  "core/defaultHarness.js": ["2ae52fbb", "a5e2274a", "60b84418", "38991f94", "b2db95b2", "e637e9e3", "d1790b70", "9660e70f"],
   // #1006 held secret posts use the current session safely because thread.post
   // deduplicates the preserved operation_id; the dispatch methods are unchanged.
   // #1026 greeted epoch projection changes no RPC/producer aliases or assignment edges.
-  "core/deviceContexts.js": ["e6a0e5ff", "db720653", "463914a9", "e6facd12", "40dbc43a", "59b79963", "1318d717", "ece146b1"],
+  "core/deviceContexts.js": ["51e264b3", "83e86193", "4d7db36e", "f795462f", "2b489991", "6a498d2e", "98ef412a", "d2784ead"],
   "core/diffSort.js": ["9ef743b8", "16f0a5ae", "1d9ec36a", "455f0e76", "c04a0902", "8deca6c7", "70acd150", "dbe96ac6"],
   // #929: The dialog passes owner actions to the setup callback.
   // #967: Only the privacy message changed. Setup actions and payloads are unchanged.
@@ -709,7 +709,8 @@ const sourceFingerprintParts = {
   // #1169: existing opening and stream routes retain their bindings during bounded teardown and resume.
   // #1550 Renewal retries PATCH on the same session before its existing grant expires.
   // #2172: adds the authorized asset GET, which carries no RPC.
-  "core/httpBrowserEndpoint.js": ["2dd71793", "5ffe02bb", "02e6104d", "0ab0ceb4", "8c2395a1", "71b84947", "64ad9ab2", "25fedc99"],
+  // #963 keeps the existing session PATCH and resource routes through issuer outages.
+  "core/httpBrowserEndpoint.js": ["f245380e", "2de5eb3a", "8b119c0f", "a4c4022b", "1b51f3bd", "4d973b8d", "34765a94", "c589968f"],
   "core/httpDesktopTerminal.js": ["277a35a7", "2bdcd770", "0e5542b3", "72b60d3d", "ef6ada3b", "02b9d77e", "44ca1e00", "adab6cfc"],
   // #1180: HTTPS-only terminal compatibility gates carrier selection.
   // #1286: Admit old openings and dispatch detail only when the named resource is mounted.
@@ -739,7 +740,7 @@ const sourceFingerprintParts = {
   // #272: The modal claims each create and its destination in local storage before sending it. Its draft slot and Start over change local storage only. creationCall still binds the selected device.
   // #283: other-draft list and local draft store wiring only; no request changed.
   // #952: Picker rendering only. Creation still uses the selected device.
-  "core/inboxCreate.js": ["7759d38a", "066eb1a1", "c8e32a0d", "2b61a084", "c6f0c23d", "4d925bbf", "f084dd57", "2636b599"],
+  "core/inboxCreate.js": ["6510cd20", "b65d291c", "24c060de", "6ba27764", "5eea0dad", "945e2e43", "8e3bb520", "da1923ca"],
   // #272: workspace.create moved to inboxCreateWorkspace.js; both ensure verbs and agent.add are unchanged. An agent.add answer without an id counts as uncertain.
   // #296: keeps agent.add's answer in memory; the request is unchanged.
   // #425: adds level to agent.add; dispatch is unchanged.
@@ -798,7 +799,7 @@ const sourceFingerprintParts = {
   "core/projectAgentsCache.js": ["df092d26", "8fdabdd1", "668840f8", "93c32b41", "b6767aca", "8a31e047", "37a5ab43", "22b0a7b9"],
   // #568: the heading draws the robot again; its reads and writes are unchanged.
   // #960 also reads settings.get on first use of New project, on its selected device.
-  "core/projectAgentSetting.js": ["0a14c425", "83aa532a", "884b2f74", "c8ebc832", "c36773d9", "cdd0342d", "02f36986", "2f082e22"],
+  "core/projectAgentSetting.js": ["7515f1f5", "af4f4862", "9d4ced16", "308f89f4", "f242ad37", "bca14698", "9aec51b7", "253b9601"],
   "core/projectChangesRpc.js": ["020abec6", "697edb8d", "592efe8d", "48bfb254", "3a8b2d07", "d7bcbac4", "31dcfd9f", "d107f0c1"],
   // #832: fold changes stay local. Removal filters the captured source roster only when it contains the closing shell.
   "core/projectConsole.js": ["0754e223", "744db589", "a3cf25c5", "7aabc0c7", "4548d072", "a65455bf", "9d1db39e", "0a5e842d"],
@@ -832,7 +833,7 @@ const sourceFingerprintParts = {
   "core/rtcTerminalLink.js": ["ac1ced87", "69f12fee", "8d817dba", "b749a032", "c4c07aa1", "2f68575d", "10bd5f6d", "1ef730e2"],
   // #1065: project replies share the atomic identity-preserving writer; dispatch and acceptance fences are unchanged.
   // #205: The harness-default button writes through settings.set, project.set_compaction or workspace.set_compaction, as before.
-  "core/scopedCompactionEditor.js": ["bf7d15d4", "57dfdeff", "11d0d1bd", "c1a7a674", "3dd6e05b", "fb3f64f1", "01b53fb2", "ee18629a"],
+  "core/scopedCompactionEditor.js": ["31fad180", "f1c72e3d", "81a06f05", "c00c7aca", "46d05eaa", "7f62ab70", "eddd83e0", "ac8b119d"],
   "core/scopedProjectColumns.js": ["050be4f1", "7bc93888", "92cfb0a6", "eec46373", "f5b4c3f8", "22bbd079", "a8a0081b", "cf9db94a"],
   // #997 scopedSyncDiagnostics.js:4: device is a closed diagnostic label, never a resource selector.
   "core/scopedSyncDiagnostics.js": ["6cc8fdb6", "b09c4e34", "fe7d1304", "b21f55d1", "28d9740b", "71c566cd", "db179dcd", "ef3bd1bf"],
@@ -939,7 +940,7 @@ const sourceFingerprintParts = {
   // #410: a form can open on given words with a draft of its own; tasks.create and tasks.attach are unchanged.
   // #425: adds level to the filing parameters; dispatch is unchanged.
   // #638: the description can be dictated through core/voiceMessage.js; tasks.create and tasks.attach are unchanged.
-  "core/taskComposer.js": ["404909ab", "12cd3bf3", "23bacdfb", "225c34f5", "5cb1e821", "3be2f892", "d0a6da1e", "fc5b7f47"],
+  "core/taskComposer.js": ["37d239f9", "69698f7a", "cd5cb075", "108ce684", "43f01cbb", "82cb2723", "4eb64ef9", "015045f8"],
   "core/taskCountReaderRuntime.js": ["dc823412", "765c408d", "09a4bd9d", "959b3450", "116e39aa", "fb67622c", "6afd9df6", "ce9e3eff"],
   "core/taskFilterChoices.js": ["6e7fca24", "b96c853f", "5baa71d1", "9e8c17fc", "9a8ad6ff", "14e53667", "9d583cd0", "032ce3ee"],
   "core/taskApprovalWaits.js": ["8dbf9385", "7840a10e", "9c3fde4e", "eafa936e", "c1e9ac4b", "cf2228e4", "8882e539", "19d388bd"],
@@ -1109,7 +1110,7 @@ const sourceFingerprintParts = {
   "core/watchToggle.js": ["0c994a20", "9e96598d", "45a92ac1", "3e8a83f5", "95ceaa15", "a98a3720", "f3cad429", "79b9fc50"],
   "core/webhookPanel.js": ["f385188e", "b87a1135", "d0cad001", "9aa3a6ae", "38a03f47", "e100d57f", "f4ef19e8", "af192b1c"],
   "core/webhookRotateDialog.js": ["230faf4f", "06037327", "033c01ba", "44d410b7", "3d244b50", "98c6ed36", "1dbc74bd", "2d8da8d1"],
-  "core/workspaceDefaults.js": ["26caf0ff", "77dcee98", "234785f1", "a7858438", "d1599850", "87f6f3f6", "90d71240", "2d106714"],
+  "core/workspaceDefaults.js": ["7be9f0b8", "a7575aa4", "d7e91b35", "7fd62fde", "73a8c9a9", "2eb68f0f", "84e97df3", "64b3da0c"],
   "core/workspaceGitInitialization.js": ["2b018fe5", "248c6586", "27051b5b", "6a7f6f9e", "daebd529", "68ef1bc8", "af4ea4be", "ae2c1581"],
   "core/workspaceLifecycleSetting.js": ["62281265", "2d1043e7", "df6c32d4", "16ea0636", "d59e8b1c", "7060a311", "8ee8abd9", "dc23bfaa"],
   // #345: the lock toggle is exported for the Inbox menu; its call and pending check are unchanged.
@@ -1295,9 +1296,6 @@ const dynamicSites = {
     "call ( method )",
     "runCall ( method )"
   ],
-  "core/agentModes.js": [
-    "producer `settings.agent_modes.${family} is missing or malformed`"
-  ],
   "core/agentRail.js": [
     // Secret draft dispatch expands only to secrets.create and secrets.revoke.
     ". currentCall ( ) ( ... args )",
@@ -1359,7 +1357,9 @@ const dynamicSites = {
   ],
   "core/deviceContexts.js": [
     "? transport ( ) ( ... asked )",
-    "call ( ... asked )",
+    // #979: native keeps project.ensure_conversation or workspace.ensure_conversation.
+    // Project defaults can require a separate literal settings.get on a cache miss.
+    "call ( ... native )",
     // Guarded task-secret and management dispatch reuse the current device caller.
     "call ( method )",
     "call ( method )",

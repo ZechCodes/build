@@ -229,7 +229,7 @@ fn assert_dev_catalog(bridge: &Bridge) {
     let static_ids = legacy["providers"].as_array().unwrap();
     assert!(static_ids
         .iter()
-        .any(|row| row["id"] == "pi" && row["label"] == "Pi TUI"));
+        .any(|row| row["id"] == "pi" && row["label"] == "Pi"));
     assert!(static_ids.iter().all(|row| row["id"] != "pi_rpc"));
 }
 

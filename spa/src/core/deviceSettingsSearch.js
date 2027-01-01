@@ -9,7 +9,6 @@ const SETTINGS = [
   setting("connection", "Connection options", "#device-transport", "automatic webrtc https transport relay direct"),
   setting("connection", "Bridge address", '[data-connection-choice] .connection-option:has(.connection-option-address)', "url https personal tunnel remove"),
   setting("connection", "Browser network permission", "[data-http-permission]", "local network access allow"),
-  setting("agents", "Agent modes", "[data-agent-mode]", "terminal tui headless harness"),
   setting("agents", "Fallback agent", "#defaultharness", "default harness provider"),
   setting("project-agent", "Project Builder", "#projectagentharness", "project agent coordinator harness model effort reasoning"),
   setting("models", "Agent roles", "[data-role]", "models implementation review planning effort"),

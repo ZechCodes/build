@@ -674,14 +674,14 @@ async function submitManual() {
   box.error = "";
   box.gitOffer = null;
   paintBox({ focus: false });
-  const { method, params } = manualRoute({
-    kind: box.kind,
-    projectId: box.projectId,
-    text,
-    branch: box.branch,
-    agentParams: agentChoiceParams(box.catalog, box.choice),
-  });
   try {
+    const { method, params } = manualRoute({
+      kind: box.kind,
+      projectId: box.projectId,
+      text,
+      branch: box.branch,
+      agentParams: agentChoiceParams(box.catalog, box.choice),
+    });
     const created = await replyOrNothing(homeCall(method, params));
     settleManualRoute(manualRouteDestination(box.kind, created, box.projectId));
   } catch (error) {

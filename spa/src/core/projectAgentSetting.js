@@ -11,6 +11,7 @@
 // from whatever the bridge answers: the controls show what the device actually
 // holds, never what was merely attempted.
 
+import { creatableCatalog, creationChoice } from "./providerCatalog.js";
 import { ICON_AGENT } from "./icons.js";
 import {
   catalogForProvider,
@@ -29,7 +30,7 @@ import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from 
 const word = (value) => (typeof value === "string" ? value : "");
 
 /** What a new project agent starts on, as a settings payload states it: the
- *  device's own words, with its fallback harness standing where they name no
+ *  native equivalent, with its fallback harness standing where they name no
  *  harness. An empty model or effort is "whatever the harness's own config
  *  says" — the same "no preference" the bridge means by leaving it out.
  *
@@ -37,11 +38,11 @@ const word = (value) => (typeof value === "string" ? value : "");
  *  preference as far as the reader is concerned. */
 export function projectAgentChoiceOf(settings) {
   const chosen = settings?.project_agent || {};
-  return {
+  return creationChoice({
     provider: word(chosen.provider) || word(settings?.default_harness),
     model: word(chosen.model),
     effort: word(chosen.effort),
-  };
+  });
 }
 
 // New project can be the first surface to need settings on this device.
@@ -140,8 +141,8 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       modelInCatalog(models, choice.model),
     );
     for (const control of controls) control.disabled = false;
-    model.disabled = isDynamicHarness(choice.provider);
-    effort.disabled = !takesEffort;
+    model.disabled = isDynamicHarness(choice.provider) || !!offered.unavailableReason;
+    effort.disabled = !takesEffort || !!offered.unavailableReason;
   };
   const settingsRecord = watchSettingsRecord(deviceSettingsAddress(deviceId), (settings) => {
     cachedSettings = settings;
@@ -154,7 +155,7 @@ export async function mountProjectAgentSetting(host, { callRpc, deviceId = "", o
       error.textContent = "models.list.providers is missing, malformed, or empty";
       return;
     }
-    providers = normalizeModelCatalog(catalog, deviceId).providers;
+    providers = creatableCatalog(normalizeModelCatalog(catalog, deviceId)).providers;
     try { renderConfirmedSettings(); } catch (failure) { clearUnconfirmedSelection(); error.textContent = failure.message; }
   }, { owner: harness });
 

@@ -114,5 +114,4 @@
 .create-project-form .project-agent-picker-models { min-width: 0; }
 .create-project-form .project-agent-picker button[aria-pressed="true"] {
   font-weight: 600;
-  box-shadow: inset 3px 0 var(--accent);
 }

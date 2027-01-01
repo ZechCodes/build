@@ -206,7 +206,11 @@ impl AppState {
     /// spend: the setting, with the default harness standing where it names no
     /// harness of its own.
     pub(in crate::app) fn project_agent_choice(&self) -> ModelChoice {
-        self.runnable_default(self.project_agent.resolved(self.default_harness))
+        self.runnable_default(
+            self.project_agent
+                .resolved(self.default_harness)
+                .for_new_agent(),
+        )
     }
 
     /// Reading the runnable catalog can inspect the installed CLI. Capture
@@ -222,7 +226,14 @@ impl AppState {
             .filter(|(_, params)| has_agent_choice(params))
             .map(|(_, params)| self.asked_project_agent_choice(params))
             .transpose()?;
-        let default = self.project_agent.resolved(self.default_harness);
+        let default = self
+            .project_agent
+            .resolved(self.default_harness)
+            .for_new_agent();
+        if requested.is_none() {
+            self.cli_readings.admit_choice(&default)?;
+            default.validate()?;
+        }
         let readings = self.cli_readings.clone();
         Ok(move |scratch| {
             let choice = requested.unwrap_or_else(|| {
@@ -234,7 +245,10 @@ impl AppState {
 
     /// The harness a project agent falls back to when the caller names none.
     fn project_agent_harness(&self) -> AgentProvider {
-        self.project_agent.provider.unwrap_or(self.default_harness)
+        self.project_agent
+            .provider
+            .unwrap_or(self.default_harness)
+            .for_new_agent()
     }
 
     /// What `project.ensure_conversation` mints on: the device's answer, and
@@ -248,6 +262,7 @@ impl AppState {
         if !has_agent_choice(params) {
             let choice = self.project_agent_choice();
             self.cli_readings.admit_choice(&choice)?;
+            choice.validate()?;
             return Ok(choice);
         }
         let choice = self.explicit_project_agent_choice(params)?;
@@ -293,6 +308,7 @@ impl AppState {
             return Ok(self.project_agent_choice());
         }
         self.entity_model_choice(entity_id)
+            .map(ModelChoice::for_new_agent)
     }
 
     /// Which kind of agent an owner mints, read off the owner itself: a

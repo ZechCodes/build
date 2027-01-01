@@ -464,6 +464,7 @@ async fn exhausted_waiting_and_cache_capacity_refuse_without_a_network_request()
             cache.insert(
                 Sha256::digest(format!("token-{index}").as_bytes()).into(),
                 CacheEntry {
+                    retain_until: None,
                     state: evidence.token_state.clone(),
                     evidence: Some(evidence.clone()),
                     expected_binding: None,
@@ -813,4 +814,37 @@ async fn revalidation_refused_by_hosted_revokes_grants_from_that_token() {
         Some(AuthError::InvalidCredential)
     );
     assert_eq!(first.check(), Err(AuthError::InvalidCredential));
+}
+
+#[tokio::test]
+async fn interrupted_introspection_body_is_an_outage_for_an_opening_renewal() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/api/bridge-http/introspect",
+        listener.local_addr().unwrap()
+    );
+    let verifier = HttpAuthVerifier::hosted_for_tests(url, FRESHNESS);
+    let serve = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"}") {
+            assert!(socket.read_buf(&mut request).await.unwrap() > 0);
+        }
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n{\"active\":")
+            .await
+            .unwrap();
+    };
+    let permit = Arc::new(tokio::sync::Semaphore::new(1))
+        .try_acquire_owned()
+        .unwrap();
+    let check = verifier.verify_from(
+        "device-token",
+        None,
+        VerificationMode::OpeningRenewal(Arc::new(permit)),
+    );
+    let ((), result) = tokio::join!(serve, check);
+    assert_eq!(result.err(), Some(AuthError::IssuerOutage));
 }

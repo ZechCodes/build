@@ -19,7 +19,7 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, si
     const response = await fetchImpl(issuer + path, {
       method, credentials: "same-origin", redirect: "error", referrerPolicy: "no-referrer", signal,
       headers: jsonHeaders, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    }).catch(() => { throw httpFailure("network"); });
     if (response.status === 429) throw httpFailure("rate_limited");
     if (response.status === 408 || response.status >= 500) throw httpFailure("network");
     if (!response.ok) {
@@ -104,7 +104,9 @@ export function createBridgeDiscovery({ issuer, accountId, fetchImpl = fetch, si
       token() { check(); return mint.access_token; },
       expiresAt: () => mint.expires_at * 1000,
       renew() {
-        check();
+        // Renewal authenticates with the current sign-in and family. The
+        // previous bearer can have expired while the issuer was unavailable.
+        if (!active()) throw httpFailure("scope_ended");
         renewing ||= renew(identity).then((next) => {
           if (!active()) throw httpFailure("scope_ended");
           mint = next;

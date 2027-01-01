@@ -702,6 +702,57 @@ fn suspension_round_trips_all_project_workspaces_with_simulated_low_space() {
 }
 
 #[test]
+fn suspending_a_clone_with_many_branches_keeps_devices_syncing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (_source_home, source) = init_repo();
+    let head = git_answer(&source, &["rev-parse", "HEAD"]);
+    let packed: String = (0..900)
+        .map(|index| format!("{head} refs/heads/inherited-branch-{index}\n"))
+        .collect();
+    std::fs::write(source.join(".git/packed-refs"), packed).unwrap();
+    let mut app = rooted(tmp.path());
+    let store = crate::store::Store::new(tmp.path().join("device-store")).unwrap();
+    app.store = Some(store.clone());
+    let project = added_project(&mut app, &source);
+    let id = workspace(&mut app, &project, "many-branches");
+    let checkout = app.workspaces.get(&id).unwrap().directories[0].path.clone();
+    git_in(&source, &["worktree", "remove", checkout.to_str().unwrap()]);
+    git_in(
+        &source,
+        &[
+            "clone",
+            "--mirror",
+            source.to_str().unwrap(),
+            checkout.join(".git").to_str().unwrap(),
+        ],
+    );
+    git_in(&checkout, &["config", "core.bare", "false"]);
+    git_in(&checkout, &["reset", "--hard"]);
+
+    let suspended = app.handle(req("workspace.suspend", json!({ "workspace_id": id })));
+
+    assert_eq!(suspended["ok"], true, "{suspended}");
+    let saved = serde_json::to_string(app.workspaces.get(&id).unwrap()).unwrap();
+    assert!(saved.len() > 65_536, "the journal must exceed a sync row");
+    app.reconcile_device_lifecycle().unwrap();
+    let writer = store.writer_for_test();
+    let row: String = writer
+        .query_row(
+            "SELECT record FROM sync_projection WHERE kind='workspace' AND key=?1 AND deleted=0",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let row: Value = serde_json::from_str(&row).unwrap();
+    assert_eq!(row["name"], "many-branches");
+    assert!(row.get("suspension").is_none(), "{row}");
+    let unsettled: i64 = writer
+        .query_row("SELECT COUNT(*) FROM sync_dirty", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(unsettled, 0, "devices can sync again");
+}
+
+#[test]
 fn suspension_saves_unique_private_branches_and_preserves_clone_config() {
     let tmp = tempfile::tempdir().unwrap();
     let (_source_home, source) = init_repo();

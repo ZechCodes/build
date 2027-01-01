@@ -6423,6 +6423,9 @@ resume before handing a turn to the existing recipient. The regular delivery
 queue releases earlier notices in that conversation after resume. Managed
 manifests use a locked recovery state that older bridges can read. The new
 bridge projects the suspension-specific status and space fields to clients.
+The journal itself stays on the machine. It names every branch of a private
+clone, so device sync leaves it out of the workspace row, which is limited to
+64 KiB; a refused row would stop the whole registry from syncing.
 
 **Sizes** (#273). A sweep sizes only a quiet workspace, so the Workspaces
 section of Project settings asks for the rest: opening it calls `workspace.measure_sizes`, which queues a

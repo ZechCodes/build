@@ -11,7 +11,7 @@ const hold = (reason) => ({ kind: "blocked", key: "blocked", reason });
  * @property {"webrtc"|"personal"|"hosted"|"manual"|"direct"} source Which existing route supplied the offer.
  * @property {"webrtc"|"http"} kind The transport implementation.
  * @property {string} label
- * @property {string} reader Who can read work and terminal traffic.
+ * @property {string} reader How this connection works and who may read traffic.
  * @property {string} operator
  * @property {string} [origin] Exact canonical HTTPS origin.
  * @property {number} revision The client’s traffic disclosure revision.
@@ -22,23 +22,35 @@ const hold = (reason) => ({ kind: "blocked", key: "blocked", reason });
  */
 
 const unknownOperator = "Unknown HTTPS provider";
-const unknownReader = "Build can’t verify who handles HTTPS here. That provider can read or change your code, prompts and terminal traffic.";
+export const httpsPrivacy = "Build can’t check who else can read traffic sent to it.";
 const offerTypes = new Map([
+  ["automatic", {
+    label: "Automatic",
+    reader: "Tries the last working Direct HTTPS or WebRTC connection first. It never picks a tunnel.",
+  }],
   ["webrtc", {
     kind: "webrtc", label: "Build WebRTC", operator: "Build and Cloudflare TURN",
-    reader: "Your app and bridge can read your code, prompts and terminal traffic. TURN can see connection details and encrypted traffic.",
+    reader: "Encrypted between your app and the bridge. If a direct path isn’t possible, Cloudflare TURN passes along the encrypted traffic.",
   }],
   ["direct", {
     kind: "http", label: "Direct HTTPS", operator: "Bridge",
-    reader: "HTTPS ends on the bridge. Only your app and bridge can read code, prompts and terminal traffic.",
+    reader: `Connects to an HTTPS address set up on this device’s bridge. ${httpsPrivacy}`,
   }],
-  ["personal", { kind: "http", label: "Personal HTTPS", operator: unknownOperator, reader: unknownReader }],
+  ["personal", {
+    kind: "http", label: "Personal HTTPS", operator: unknownOperator,
+    reader: `Connects to a personal HTTPS address registered for this device. ${httpsPrivacy}`,
+  }],
   ["hosted", {
     kind: "http", label: "Build HTTPS tunnel", operator: "Cloudflare",
-    reader: "Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.",
+    reader: "Goes through Build’s Cloudflare tunnel. Cloudflare can read or change your code, prompts, temporary access codes and terminal traffic.",
   }],
-  ["manual", { kind: "http", label: "Saved HTTPS address", operator: unknownOperator, reader: unknownReader }],
+  ["manual", {
+    kind: "http", label: "Saved HTTPS address", operator: unknownOperator,
+    reader: `Connects to an HTTPS address you saved for this device. ${httpsPrivacy}`,
+  }],
 ]);
+
+export const automaticOption = Object.freeze({ id: "automatic", state: "ready", ...offerTypes.get("automatic") });
 
 // Change this when the meaning of the traffic disclosure changes.
 const disclosureRevision = 1;

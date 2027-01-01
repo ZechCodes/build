@@ -713,8 +713,8 @@ describe("the advanced panel", () => {
     $("#compose-manual-go").click();
     await vi.waitFor(() => expect(document.body.textContent).toMatch(/Pi is unavailable/));
     expect(bridge.call.mock.calls.some(([method]) => method === "branch.dispatch")).toBe(false);
-    agent.value = "claude_adk";
-    agent.dispatchEvent(new Event("change", { bubbles: true }));
+    $("#compose-choice-provider").value = "claude_adk";
+    $("#compose-choice-provider").dispatchEvent(new Event("change", { bubbles: true }));
     expect($("#compose-choice-provider").value).toBe("claude_adk");
     $("#compose-manual-go").click();
     await vi.waitFor(() => expect(location.hash).toBe("#/device/dev-1/project/p1/branch/build%2Flogin/changes"));

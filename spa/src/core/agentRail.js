@@ -1817,7 +1817,8 @@ function mountRailOnContext(host, context, swap) {
 
   const seedNewAgentDefaults = () => {
     if (!catalog || provisionalController().choice().provider) return;
-    writeNewAgentChoice(clampStoredAgentChoice(catalog, newAgentDefaults(catalog)));
+    // A late catalog seeds the new-agent form, never an open conversation reset.
+    provisionalController().setProvisionalChoice(clampStoredAgentChoice(catalog, newAgentDefaults(catalog)));
   };
 
   /** That choice as `agent.add` params: empties omitted, so the harness's own

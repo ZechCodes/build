@@ -14,6 +14,16 @@ use std::path::Path;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
 use std::time::Duration;
 
+pub(super) const WORKSPACE_NOT_QUIET: &str = "workspace_not_quiet";
+
+fn no_longer_quiet() -> String {
+    crate::api::v1::reviews::errors::encode(
+        "conflict",
+        "The workspace has new activity.",
+        json!({ "reason": WORKSPACE_NOT_QUIET }),
+    )
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Action {
     Preview,
@@ -110,6 +120,15 @@ impl DeferredGitWork for Probe {
             .unwrap()
             .take()
             .expect("probe completed");
+        if self.automatic.as_ref().is_some_and(|automatic| {
+            app.conversation_activity_of(&self.claim.row)
+                .is_some_and(|activity| {
+                    automatic.now_ms.saturating_sub(activity) < automatic.policy.idle_after_ms()
+                })
+        }) {
+            self.claim.release(app);
+            return Err(no_longer_quiet());
+        }
         blockers.extend(self.final_blockers(app));
         if let Err(error) = &prepared {
             blockers.push(Blocker::workspace(error));
@@ -147,16 +166,6 @@ impl Probe {
             if app.terminal_open_within(self.claim.boundary.expected_root()) {
                 blockers.push(Blocker::workspace(
                     "A terminal is open. Close it to allow automatic suspension.",
-                ));
-            }
-            if app
-                .conversation_activity_of(&self.claim.row)
-                .is_some_and(|activity| {
-                    automatic.now_ms.saturating_sub(activity) < automatic.policy.idle_after_ms()
-                })
-            {
-                blockers.push(Blocker::workspace(
-                    "There is new activity in the workspace conversation.",
                 ));
             }
             if app.reclaim_policy_now() != automatic.live_policy
@@ -266,10 +275,12 @@ impl Change {
                 .subject
                 .measure(automatic.now_ms, &automatic.policy, &budget);
             if !fresh.idle {
-                return Err(
-                    "The workspace is no longer quiet or its activity could not be verified."
-                        .into(),
-                );
+                if fresh.last_activity_ms.is_some_and(|activity| {
+                    automatic.now_ms.saturating_sub(activity) < automatic.policy.idle_after_ms()
+                }) {
+                    return Err(no_longer_quiet());
+                }
+                return Err("The workspace's quiet status could not be verified.".into());
             }
             prepared.mark_automatic(automatic.day.clone());
         }

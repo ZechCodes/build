@@ -33,6 +33,7 @@
 mod automatic;
 #[cfg(test)]
 pub(in crate::app) use automatic::before_auto_suspend_inspection;
+use automatic::AutomaticOutcomes;
 mod capture;
 mod digest;
 mod explicit;
@@ -334,11 +335,11 @@ impl AppState {
         now_ms: i64,
         policy: &ReclaimPolicy,
     ) {
-        let failures = Self::auto_suspend_quiet(state, now_ms, policy);
+        let outcomes = Self::auto_suspend_quiet(state, now_ms, policy);
         LoggedAppLock::lock_planned(state, "workspace.reclaim.digest", |app| {
-            app.idle_digest_claims(now_ms, policy)
+            app.idle_digest_claims(now_ms, policy, &outcomes)
         })
-        .publish_idle_digests(now_ms, policy, &failures);
+        .publish_idle_digests(now_ms, policy, &outcomes);
     }
 
     /// Drop a quiet workspace's build output, under a reservation, and answer
@@ -920,7 +921,7 @@ impl AppState {
         policy: &ReclaimPolicy,
     ) {
         self.settle_measured(measured, now_ms, policy);
-        self.publish_idle_digests(now_ms, policy, &HashMap::new());
+        self.publish_idle_digests(now_ms, policy, &AutomaticOutcomes::new());
     }
 
     /// Keep what was measured and record each prune on its linked tasks.
@@ -978,9 +979,9 @@ impl AppState {
         &mut self,
         now_ms: i64,
         policy: &ReclaimPolicy,
-        failures: &HashMap<String, String>,
+        outcomes: &AutomaticOutcomes,
     ) {
-        if self.send_idle_digests(now_ms, policy, failures) {
+        if self.send_idle_digests(now_ms, policy, outcomes) {
             self.persist_workspace_lifecycle();
             self.publish_workspace_lifecycle();
         }

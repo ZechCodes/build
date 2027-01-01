@@ -2,46 +2,73 @@
 //! verb. The workspace lease is held between stages, with I/O outside the app lock.
 
 use super::{subject_from_workspace, AppMutex, AppState, LoggedAppLock, ReclaimPolicy};
-use crate::app::workspaces::suspension::{Action, Automatic};
+use crate::app::workspaces::suspension::{Action, Automatic, WORKSPACE_NOT_QUIET};
 use crate::app::DeferredNext;
+use crate::reclaim::LifecycleRecord;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+
+pub(super) enum AutomaticOutcome {
+    Active,
+    Failed {
+        reason: String,
+        last_quiet: Box<LifecycleRecord>,
+    },
+}
+
+pub(super) type AutomaticOutcomes = HashMap<String, AutomaticOutcome>;
 
 impl AppState {
     pub(super) fn auto_suspend_quiet(
         state: &Arc<AppMutex>,
         now_ms: i64,
         policy: &ReclaimPolicy,
-    ) -> HashMap<String, String> {
+    ) -> AutomaticOutcomes {
         if !policy.auto_suspend {
             return HashMap::new();
         }
         let (day, candidates, live_policy) = {
             let app = LoggedAppLock::lock_device_read(state, "workspace.auto_suspend.candidates");
-            let Some((day, owed)) = app.owed_idle_digests(now_ms, policy) else {
+            let Some((day, owed)) =
+                app.owed_idle_digests(now_ms, policy, &AutomaticOutcomes::new())
+            else {
                 return HashMap::new();
             };
             let candidates: Vec<_> = owed
                 .into_iter()
                 .flat_map(|(_, workspaces)| workspaces)
                 .filter(|item| item.suspended.is_none() && !item.opted_out)
-                .map(|item| item.subject.workspace_id)
+                .map(|item| (item.subject.workspace_id, item.record))
                 .collect();
             (day.to_string(), candidates, app.reclaim_policy_now())
         };
-        let mut failures = HashMap::new();
+        let mut outcomes = AutomaticOutcomes::new();
         let attempted = !candidates.is_empty();
-        for id in candidates {
-            let outcome = Self::auto_suspend_one(state, &id, now_ms, policy, &day, &live_policy);
-            if let Err(error) = outcome {
-                failures.insert(id, explain(error));
+        for (id, record) in candidates {
+            if let Err(error) =
+                Self::auto_suspend_one(state, &id, now_ms, policy, &day, &live_policy)
+            {
+                let outcome =
+                    if crate::api::v1::reviews::errors::decode(&error).is_some_and(|error| {
+                        error
+                            .details()
+                            .is_some_and(|details| details["reason"] == WORKSPACE_NOT_QUIET)
+                    }) {
+                        AutomaticOutcome::Active
+                    } else {
+                        AutomaticOutcome::Failed {
+                            reason: explain(error),
+                            last_quiet: Box::new(record),
+                        }
+                    };
+                outcomes.insert(id, outcome);
             }
         }
         if attempted {
             Self::deliver_after_sweep(state);
         }
-        failures
+        outcomes
     }
 
     fn auto_suspend_one(

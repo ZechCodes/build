@@ -9,6 +9,7 @@
 //! each project was sent is kept in the store, so a restart never sends it
 //! twice.
 
+use super::automatic::{AutomaticOutcome, AutomaticOutcomes};
 use super::{
     link_workspace_tasks, notice, subject_from_workspace, tasks_of, Quiet, ReportedSuspension,
 };
@@ -18,7 +19,7 @@ use crate::reclaim::{LifecycleRecord, ReclaimPolicy};
 use crate::tracker::TaskEventKind;
 use jiff::civil::Date;
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// A project still owed today's digest, with the quiet workspaces it lists.
 pub(super) type OwedDigest = (String, Vec<Quiet>);
@@ -31,15 +32,15 @@ impl AppState {
         &mut self,
         now_ms: i64,
         policy: &ReclaimPolicy,
-        failures: &HashMap<String, String>,
+        outcomes: &AutomaticOutcomes,
     ) -> bool {
-        let Some((day, owed)) = self.owed_idle_digests(now_ms, policy) else {
+        let Some((day, owed)) = self.owed_idle_digests(now_ms, policy, outcomes) else {
             return false;
         };
         let mut landed = false;
         for (project_id, workspaces) in owed {
             let sent = !workspaces.is_empty()
-                && self.send_idle_digest(&project_id, &workspaces, now_ms, policy, (day, failures));
+                && self.send_idle_digest(&project_id, &workspaces, now_ms, policy, (day, outcomes));
             if workspaces.is_empty() || sent {
                 self.idle_digest_sent.insert(project_id, day.to_string());
             }
@@ -59,6 +60,7 @@ impl AppState {
         &self,
         now_ms: i64,
         policy: &ReclaimPolicy,
+        outcomes: &AutomaticOutcomes,
     ) -> Option<(Date, Vec<OwedDigest>)> {
         let day = policy.digest.due_day(now_ms)?;
         let owed: Vec<String> = self
@@ -75,7 +77,7 @@ impl AppState {
         if owed.is_empty() {
             return None;
         }
-        let mut quiet = self.quiet_workspaces_by_project(day);
+        let mut quiet = self.quiet_workspaces_by_project(day, now_ms, policy, outcomes);
         let owed = owed
             .into_iter()
             .map(|project_id| {
@@ -88,7 +90,13 @@ impl AppState {
 
     /// Every quiet workspace the service measures, by project, as its last
     /// verdict stands.
-    fn quiet_workspaces_by_project(&self, day: Date) -> BTreeMap<String, Vec<Quiet>> {
+    fn quiet_workspaces_by_project(
+        &self,
+        day: Date,
+        now_ms: i64,
+        policy: &ReclaimPolicy,
+        outcomes: &AutomaticOutcomes,
+    ) -> BTreeMap<String, Vec<Quiet>> {
         let workspaces: Vec<_> = self
             .measured_workspaces(None)
             .filter(|workspace| self.refuse_archived_project(&workspace.project_id).is_ok())
@@ -97,12 +105,28 @@ impl AppState {
                 if let Some(reported) = automatic_report(workspace, day, last.map(String::as_str)) {
                     return Some((workspace, LifecycleRecord::default(), Some(reported)));
                 }
-                if workspace.suspension.is_some() {
-                    return None;
-                }
+                let last_quiet = match outcomes.get(&workspace.id) {
+                    Some(AutomaticOutcome::Active) => return None,
+                    Some(AutomaticOutcome::Failed { last_quiet, .. }) => {
+                        if self
+                            .conversation_activity_of(workspace)
+                            .is_some_and(|activity| {
+                                now_ms.saturating_sub(activity) < policy.idle_after_ms()
+                            })
+                        {
+                            return None;
+                        }
+                        Some(last_quiet.as_ref())
+                    }
+                    None if workspace.suspension.is_some() => return None,
+                    None => None,
+                };
+                // A checkout change can invalidate its lifecycle cache even
+                // when the transaction rolls back. Keep that attempt in this report.
                 let record = self
                     .workspace_lifecycle
                     .get(&workspace.id)
+                    .or(last_quiet)
                     .filter(|record| record.idle)?;
                 Some((workspace, record.clone(), None))
             })
@@ -157,9 +181,9 @@ impl AppState {
         workspaces: &[Quiet],
         now_ms: i64,
         policy: &ReclaimPolicy,
-        (day, failures): (Date, &HashMap<String, String>),
+        (day, outcomes): (Date, &AutomaticOutcomes),
     ) -> bool {
-        let body = notice::digest_with_outcomes(workspaces, policy, failures);
+        let body = notice::digest_with_outcomes(workspaces, policy, outcomes);
         if let Err(error) = self.tell_project_agent(project_id, body, day) {
             eprintln!(
                 "workspace reclaim: tell project {project_id} about quiet workspaces: {error}"
@@ -182,11 +206,25 @@ impl AppState {
             .collect();
         self.note_workspace_events(&events);
         for quiet in workspaces {
-            if let Some(record) = self
-                .workspace_lifecycle
-                .get_mut(&quiet.subject.workspace_id)
-            {
+            let id = &quiet.subject.workspace_id;
+            if let Some(record) = self.workspace_lifecycle.get_mut(id) {
                 record.noticed_at_ms = Some(now_ms);
+            } else if quiet.suspended.is_none()
+                && matches!(outcomes.get(id), Some(AutomaticOutcome::Failed { .. }))
+                && self
+                    .workspaces
+                    .get(id)
+                    .is_some_and(|workspace| workspace.suspension.is_none())
+            {
+                // Keep quiet-period notice history without reviving a stale
+                // checkout measurement after a rollback.
+                self.workspace_lifecycle.insert(
+                    id.clone(),
+                    LifecycleRecord {
+                        noticed_at_ms: Some(now_ms),
+                        ..LifecycleRecord::default()
+                    },
+                );
             }
         }
         true
@@ -284,7 +322,11 @@ fn automatic_report(
                 .as_ref()?
                 .last_automatic_suspension
                 .as_ref()?;
-            (report.day.as_str(), report.space, true)
+            (
+                report.day.as_str(),
+                report.space,
+                workspace.suspension.is_none(),
+            )
         }
     };
     let suspended_on = day_text.parse::<Date>().ok()?;

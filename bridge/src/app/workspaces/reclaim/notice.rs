@@ -1,6 +1,7 @@
 //! What the project agent is told, once a day, about its quiet workspaces
 //! (#958).
 
+use super::automatic::{AutomaticOutcome, AutomaticOutcomes};
 use super::Quiet;
 use crate::reclaim::{LifecycleRecord, LinkedTask, ReclaimPolicy, Subject, HOLD_LOCKED};
 use crate::templates::{
@@ -11,7 +12,6 @@ use crate::templates::{
     MESSAGE_WORKSPACE_QUIET_PRUNED, MESSAGE_WORKSPACE_QUIET_RECLAIMABLE,
     MESSAGE_WORKSPACE_QUIET_TASK,
 };
-use std::collections::HashMap;
 
 /// The phase a quiet-workspace digest's turn is queued under.
 pub(super) const PHASE: &str = "workspace_idle";
@@ -23,7 +23,7 @@ pub(super) const PHASE: &str = "workspace_idle";
 pub(super) fn digest_with_outcomes(
     workspaces: &[Quiet],
     policy: &ReclaimPolicy,
-    failures: &HashMap<String, String>,
+    outcomes: &AutomaticOutcomes,
 ) -> String {
     let hours = (policy.idle_after.as_secs() / 3600).to_string();
     let count = workspaces.len().to_string();
@@ -60,12 +60,12 @@ pub(super) fn digest_with_outcomes(
         groups.push(format!("Suspended automatically\n{}\nMessage or assign its agent, or resume it, to bring it back.", suspended.join("\n")));
     }
     if !unlocked.is_empty() {
-        groups.push(lines(&unlocked, failures));
+        groups.push(lines(&unlocked, outcomes));
     }
     if !locked.is_empty() {
         groups.push(format!(
             "{MESSAGE_WORKSPACES_QUIET_LOCKED}\n{}",
-            lines(&locked, failures)
+            lines(&locked, outcomes)
         ));
     }
     let digest = fill(
@@ -85,17 +85,19 @@ pub(super) fn digest_with_outcomes(
 
 #[cfg(test)]
 fn quiet_workspaces(workspaces: &[Quiet], policy: &ReclaimPolicy) -> String {
-    digest_with_outcomes(workspaces, policy, &HashMap::new())
+    digest_with_outcomes(workspaces, policy, &AutomaticOutcomes::new())
 }
 
-fn lines(workspaces: &[&Quiet], failures: &HashMap<String, String>) -> String {
+fn lines(workspaces: &[&Quiet], outcomes: &AutomaticOutcomes) -> String {
     workspaces
         .iter()
         .map(|quiet| {
             let line = quiet_workspace_line(&quiet.subject, &quiet.record);
             if quiet.opted_out {
                 format!("{line} This workspace opted out of automatic suspension.")
-            } else if let Some(reason) = failures.get(&quiet.subject.workspace_id) {
+            } else if let Some(AutomaticOutcome::Failed { reason, .. }) =
+                outcomes.get(&quiet.subject.workspace_id)
+            {
                 format!("{line} Build couldn't suspend automatically: {reason}")
             } else {
                 line

@@ -98,7 +98,7 @@ fn workspace_reclaim_auto_suspension_reports_dirty_git_without_holding_back_anot
 
 #[test]
 fn workspace_reclaim_auto_suspension_reports_a_failure_after_the_final_move() {
-    let (_tmp, state, project, ws, _task) = linked_workspace();
+    let (_tmp, state, project, ws, task) = linked_workspace();
     let checkout = workspace_row(&state, &ws).directories[0].path.clone();
     let due = quiet_day() + 9 * HOUR_MS;
     crate::workspace::suspension::after_retained_move_for_test(|discard| {
@@ -122,6 +122,13 @@ fn workspace_reclaim_auto_suspension_reports_a_failure_after_the_final_move() {
     assert!(notice.contains("changed after the final move"), "{notice}");
     AppState::sweep_workspaces(&state, &automatic(), due + HOUR_MS);
     assert_eq!(project_agent_notices(&state, &project), notices);
+    AppState::sweep_workspaces(&state, &automatic(), due + DAY_MS);
+    assert_eq!(project_agent_notices(&state, &project).len(), 2);
+    let notices_on_the_task = timeline_kinds(&state, &task)
+        .iter()
+        .filter(|entry| entry["kind"] == "workspace_idle")
+        .count();
+    assert_eq!(notices_on_the_task, 1);
 }
 
 #[test]

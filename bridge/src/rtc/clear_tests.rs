@@ -1,0 +1,254 @@
+//! What an in-process channel shows that a real one cannot cheaply: the clock,
+//! and sessions that came from somewhere other than this peer's rendezvous.
+
+use super::backpressure_tests::TestChannel;
+use super::binding::{fresh_token, BindProof, ClearCodec, Transcript};
+use super::*;
+use crate::carrier::testing::session_init;
+use crate::carrier::FrameHandler;
+use crate::relay::testing::RelayWire;
+use crate::timing::FrameClock;
+use crate::transport;
+
+const APP: &str = "app-session";
+
+fn sdp(byte: &str) -> String {
+    let certificate = vec![byte; 32].join(":");
+    format!("v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=fingerprint:sha-256 {certificate}\r\n")
+}
+
+fn first_offer() -> OfferBinding {
+    OfferBinding {
+        negotiation: 1,
+        peer_nonce: fresh_token(),
+        peer_token: None,
+    }
+}
+
+struct Page {
+    intake: Arc<FrameIntake>,
+    relay: RelayWire<'static>,
+    peer: Arc<ClearPeer>,
+    transcript: Transcript,
+}
+
+fn intake() -> Arc<FrameIntake> {
+    let handler = FrameHandler::new(
+        FrameClock::new(),
+        |_, frame, _| json!({ "id": frame.payload["id"], "ok": true }),
+    );
+    FrameIntake::new(handler, transport::generate_transport_keypair())
+}
+
+fn open_on(relay: &mut RelayWire<'_>, intake: &FrameIntake, session_id: &str) -> String {
+    let key = transport::generate_session_key();
+    assert!(relay.open(
+        session_id,
+        &session_init(session_id, intake.transport_public_key(), &key),
+    ));
+    key
+}
+
+/// An app session on a verified rendezvous, and the clear peer it negotiated.
+fn page() -> (Page, String) {
+    let intake = intake();
+    let mut relay = RelayWire::new(Box::leak(Box::new(intake.clone())));
+    relay.authenticate();
+    let key = open_on(&mut relay, &intake, APP);
+    let offer = first_offer();
+    let peer = ClearPeer::first(&offer, &intake.sender_of(APP)).expect("the relay vouched for it");
+    let (offered, answered) = (sdp("AA"), sdp("BB"));
+    peer.answered(&offer, &offered, &answered).unwrap();
+    let token = peer.tag().peer_token;
+    let transcript = Transcript::new(&offered, &answered, &offer.peer_nonce, &token).unwrap();
+    let page = Page {
+        intake,
+        relay,
+        peer: Arc::new(peer),
+        transcript,
+    };
+    (page, key)
+}
+
+impl Page {
+    fn ride(&self, role: ChannelRole) -> Riding {
+        let (carrier, outbound) = CarrierHandle::open_clear_channel();
+        let riding = RidingChannel {
+            intake: self.intake.clone(),
+            carrier,
+        };
+        Riding {
+            reader: ClearChannel::new(riding, self.peer.clone(), role),
+            outbound,
+            text: ChannelText::of(true),
+        }
+    }
+
+    fn begin(&self, session_id: &str) -> Value {
+        json!({
+            "type": "channel_bind_begin_v1",
+            "session_id": session_id,
+            "peer_token": self.transcript.peer_token,
+        })
+    }
+}
+
+struct Riding {
+    reader: ClearChannel,
+    outbound: mpsc::UnboundedReceiver<OutboundEnvelope>,
+    text: ChannelText,
+}
+
+impl Riding {
+    async fn say(&mut self, message: &Value) -> Result<(), &'static str> {
+        self.reader
+            .accept(
+                &mut chunk::Reassembler::default(),
+                message.to_string().as_bytes(),
+            )
+            .await
+    }
+
+    fn heard(&mut self) -> Value {
+        let outbound = self.outbound.try_recv().expect("the device said something");
+        serde_json::from_str(&self.text.write(outbound).unwrap()).unwrap()
+    }
+
+    async fn bind(
+        &mut self,
+        session_id: &str,
+        key: &str,
+        transcript: &Transcript,
+        role: ChannelRole,
+    ) -> ClearCodec {
+        let challenge = self.heard()["challenge"].as_str().unwrap().to_string();
+        let proof = BindProof::new(session_id, transcript, role, &challenge).unwrap();
+        let envelope = proof.seal(key, false, None).unwrap();
+        self.say(&json!({
+            "type": "channel_bind_v1",
+            "session_id": session_id,
+            "envelope": envelope,
+        }))
+        .await
+        .unwrap();
+        let acknowledgment = loop {
+            let said = self.heard();
+            if said["type"] == "channel_bound_v1" {
+                break said;
+            }
+        };
+        let acknowledged = serde_json::from_value(acknowledgment["envelope"].clone()).unwrap();
+        let binding_id = proof.verify(key, &acknowledged, true).unwrap().unwrap();
+        ClearCodec::new(&binding_id).unwrap()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_that_never_answers_the_challenge_loses_the_channel() {
+    let (page, _key) = page();
+    let channel = TestChannel::new();
+    channel.report(DataChannelEvent::OnOpen);
+    let started = tokio::time::Instant::now();
+    pump_channel_events(
+        channel.clone(),
+        Box::new(page.ride(ChannelRole::App).reader),
+        APP.into(),
+        "app",
+        Arc::default(),
+    )
+    .await;
+    assert!(channel.is_closed());
+    assert_eq!(started.elapsed(), Duration::from_secs(10));
+}
+
+#[test]
+fn a_session_no_rendezvous_vouched_for_is_answered_sealed() {
+    let unverified = SessionSender::detached("unverified");
+    assert!(ClearPeer::first(&first_offer(), &unverified).is_none());
+    assert!(claimed(Some(first_offer()), &unverified).unwrap().is_none());
+}
+
+/// The account behind the peer is the one its rendezvous verified: a session
+/// from anywhere else holds a good key and still may not ride here.
+#[tokio::test]
+async fn a_terminal_session_from_an_unverified_wire_is_refused() {
+    let (page, _key) = page();
+    let (elsewhere, _outbound) = CarrierHandle::open_channel();
+    let key = transport::generate_session_key();
+    page.intake
+        .open(
+            "stranger",
+            &session_init("stranger", page.intake.transport_public_key(), &key),
+            &elsewhere,
+        )
+        .unwrap();
+    let mut term = page.ride(ChannelRole::Term);
+    assert_eq!(
+        term.say(&page.begin("stranger")).await,
+        Err("bind_begin_refused")
+    );
+}
+
+/// A terminal that reattaches: the old binding carries until the new one is
+/// acknowledged, and nothing written for it can follow the acknowledgment.
+#[tokio::test]
+async fn a_replacement_binding_takes_over_at_its_acknowledgment() {
+    let (mut page, _key) = page();
+    let key = open_on(&mut page.relay, &page.intake.clone(), "term-session");
+    let transcript = page.transcript.clone();
+    let mut term = page.ride(ChannelRole::Term);
+    let begin = page.begin("term-session");
+    term.say(&begin).await.unwrap();
+    let mut first = term
+        .bind("term-session", &key, &transcript, ChannelRole::Term)
+        .await;
+
+    term.say(&begin).await.unwrap();
+    let request = json!({ "id": 1, "method": "ping" });
+    let between = first.encode("data", request.clone()).unwrap();
+    term.say(&between).await.unwrap();
+    let mut second = term
+        .bind("term-session", &key, &transcript, ChannelRole::Term)
+        .await;
+    let late = first.encode("data", request.clone()).unwrap();
+    let fresh = second.encode("data", request).unwrap();
+    term.say(&fresh).await.unwrap();
+    assert_eq!(term.say(&late).await, Err("payload_out_of_order"));
+
+    let stale = OutboundEnvelope::Clear {
+        session_id: "term-session".into(),
+        binding_id: first.binding_id().into(),
+        payload: json!({}),
+    };
+    assert!(term.text.write(stale).is_none());
+}
+
+#[tokio::test]
+async fn a_restart_continues_only_the_same_client_and_only_forwards() {
+    let (page, _key) = page();
+    let restart = |change: fn(&mut OfferBinding)| {
+        let mut offer = OfferBinding {
+            negotiation: 2,
+            peer_nonce: page.transcript.peer_nonce.clone(),
+            peer_token: Some(page.transcript.peer_token.clone()),
+        };
+        change(&mut offer);
+        offer
+    };
+    let continued = |offer: &OfferBinding, sdp: &str| page.peer.continued_by(offer, sdp);
+    assert!(continued(&restart(|_| {}), &sdp("AA")));
+    assert!(!continued(&restart(|_| {}), &sdp("CC")));
+    assert!(!continued(&restart(|o| o.negotiation = 1), &sdp("AA")));
+    assert!(!continued(&restart(|o| o.peer_token = None), &sdp("AA")));
+    assert!(!continued(
+        &restart(|o| o.peer_token = Some(fresh_token())),
+        &sdp("AA")
+    ));
+    assert!(!continued(
+        &restart(|o| o.peer_nonce = fresh_token()),
+        &sdp("AA")
+    ));
+
+    let changed = page.peer.answered(&restart(|_| {}), &sdp("AA"), &sdp("DD"));
+    assert!(matches!(changed, Err(RtcError::Refused(_))));
+}

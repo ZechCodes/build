@@ -29,6 +29,7 @@ use crate::transport::{self, Envelope, Frame, KeyPairB64, OuterFields, SessionIn
 use crate::transport_ledger::{StderrLedger, TransportEvent, TransportLedger};
 
 pub(crate) mod asset_cipher;
+pub(crate) mod clear;
 #[cfg(test)]
 mod epoch_tests;
 #[cfg(test)]
@@ -55,9 +56,10 @@ use crate::execution::sql;
 /// DataChannel sends the envelope JSON directly, and both send an accept as
 /// `session_accept_message`.
 ///
-/// Two variants and no third: everything else a client asks for is a frame,
-/// and everything a wire needs to say for itself is that wire's own business
-/// (the relay's heartbeat never reaches here).
+/// A clear channel's two are its own: frames DTLS alone encrypts, and the
+/// controls that bind them to a session. No other wire takes either. Everything
+/// else a wire needs to say for itself is that wire's own business (the relay's
+/// heartbeat never reaches here).
 #[derive(Debug, Clone)]
 pub enum OutboundEnvelope {
     /// An encrypted frame. The session it is bound for is the envelope's own —
@@ -71,6 +73,21 @@ pub enum OutboundEnvelope {
         session_id: String,
         envelope: Envelope,
     },
+    /// One payload for a clear channel, under the binding its sender was built
+    /// for. The channel's writer numbers it, and drops it once another binding
+    /// has replaced that one.
+    Clear {
+        session_id: String,
+        binding_id: Arc<str>,
+        payload: Value,
+    },
+    /// A challenge or acknowledgment for a clear channel. `binds` names the
+    /// binding everything after an acknowledgment belongs to.
+    Control {
+        session_id: String,
+        message: Value,
+        binds: Option<Arc<str>>,
+    },
 }
 
 impl OutboundEnvelope {
@@ -81,17 +98,22 @@ impl OutboundEnvelope {
     pub fn session_id(&self) -> &str {
         match self {
             OutboundEnvelope::Frame(envelope) => &envelope.session_id,
-            OutboundEnvelope::SessionAccept { session_id, .. } => session_id,
+            OutboundEnvelope::SessionAccept { session_id, .. }
+            | OutboundEnvelope::Clear { session_id, .. }
+            | OutboundEnvelope::Control { session_id, .. } => session_id,
         }
     }
 
-    /// The envelope either variant carries. Test-only: a writer matches on the
+    /// The envelope a sealed variant carries. Test-only: a writer matches on the
     /// variant, because what it does with the envelope depends on which it is.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn envelope(&self) -> &Envelope {
         match self {
             OutboundEnvelope::Frame(envelope) => envelope,
             OutboundEnvelope::SessionAccept { envelope, .. } => envelope,
+            OutboundEnvelope::Clear { .. } | OutboundEnvelope::Control { .. } => {
+                panic!("a clear channel carries no envelope")
+            }
         }
     }
 }
@@ -214,6 +236,8 @@ pub enum CarrierError {
     KeyMismatch(String),
     #[error("session opening does not match the authenticated relay identity")]
     OpeningAuthorityMismatch,
+    #[error("a clear channel carries no sealed frames")]
+    SealedOnClearChannel,
     #[error("transport error: {0}")]
     Transport(#[from] transport::TransportError),
 }
@@ -337,6 +361,8 @@ enum CarrierKind {
 pub(crate) struct CarrierHandle {
     id: CarrierId,
     kind: CarrierKind,
+    /// Whether this wire carries clear frames, and so no sealed ones.
+    clear: bool,
     out: mpsc::UnboundedSender<OutboundEnvelope>,
     released: Arc<AtomicBool>,
 }
@@ -354,6 +380,13 @@ impl CarrierHandle {
         Self::open_as(CarrierKind::Channel)
     }
 
+    fn takes_sealed(&self) -> Result<(), CarrierError> {
+        if self.clear {
+            return Err(CarrierError::SealedOnClearChannel);
+        }
+        Ok(())
+    }
+
     fn open_as(kind: CarrierKind) -> (Self, mpsc::UnboundedReceiver<OutboundEnvelope>) {
         static NEXT_CARRIER_ID: AtomicU64 = AtomicU64::new(1);
         let (out, envelopes) = mpsc::unbounded_channel();
@@ -361,6 +394,7 @@ impl CarrierHandle {
             CarrierHandle {
                 id: CarrierId(NEXT_CARRIER_ID.fetch_add(1, Ordering::Relaxed)),
                 kind,
+                clear: false,
                 out,
                 released: Arc::new(AtomicBool::new(false)),
             },
@@ -386,6 +420,8 @@ struct OpenSession {
 
 struct CarrierBinding {
     kind: CarrierKind,
+    /// The proven binding that carries this session on a clear channel.
+    clear: Option<Arc<str>>,
     open: Arc<AtomicBool>,
     reply_gate: Arc<Mutex<()>>,
 }
@@ -394,6 +430,7 @@ impl CarrierBinding {
     fn new(kind: CarrierKind) -> Self {
         Self {
             kind,
+            clear: None,
             open: Arc::new(AtomicBool::new(true)),
             reply_gate: Arc::new(Mutex::new(())),
         }
@@ -412,12 +449,11 @@ impl OpenSession {
         carrier: &CarrierHandle,
         binding: &CarrierBinding,
     ) -> SessionSender {
-        SessionSender::keyed(
-            session_id,
-            self.key.clone(),
-            carrier.out.clone(),
-            self.still_open.clone(),
-        )
+        let (out, opening) = (carrier.out.clone(), self.still_open.clone());
+        match &binding.clear {
+            Some(bound) => SessionSender::clear(session_id, bound.clone(), out, opening),
+            None => SessionSender::keyed(session_id, self.key.clone(), out, opening),
+        }
         .with_verified_relay_device(self.verified_device.clone())
         .on_carrier(carrier, binding)
     }
@@ -527,6 +563,7 @@ impl SessionRegistry {
         carrier: &CarrierHandle,
         verified_device: Option<&str>,
     ) -> Result<(), CarrierError> {
+        carrier.takes_sealed()?;
         let mut sessions = self.sessions.lock().unwrap();
         if carrier.released.load(Ordering::SeqCst) {
             return Err(CarrierError::UnknownSession(session_id.to_string()));
@@ -587,6 +624,7 @@ impl SessionRegistry {
         envelope: &Envelope,
         carrier: &CarrierHandle,
     ) -> Result<(Frame, SessionSender, bool), CarrierError> {
+        carrier.takes_sealed()?;
         let mut sessions = self.sessions.lock().unwrap();
         if carrier.released.load(Ordering::SeqCst) {
             return Err(CarrierError::UnknownSession(envelope.session_id.clone()));
@@ -949,6 +987,20 @@ impl FrameIntake {
     ) -> Result<(), CarrierError> {
         let arrived = WaitTimer::start();
         let (frame, sender, oversized) = self.registry.admit(&envelope, carrier)?;
+        self.accept_admitted(frame, sender, oversized, carrier, arrived)
+            .await
+    }
+
+    /// Everything after a frame's sender is known, whichever way its wire
+    /// proved that.
+    async fn accept_admitted(
+        &self,
+        frame: Frame,
+        sender: SessionSender,
+        oversized: bool,
+        carrier: &CarrierHandle,
+        arrived: WaitTimer,
+    ) -> Result<(), CarrierError> {
         #[cfg(test)]
         {
             let clock = &self.dispatcher.handler().clock;
@@ -960,8 +1012,8 @@ impl FrameIntake {
             return Ok(());
         }
         if frame.frame_type == transport::CLOSE_FRAME_TYPE {
-            crate::rtc::diagnostic(&envelope.session_id, "client_close_frame");
-            self.close_ended(self.registry.end(&envelope.session_id));
+            crate::rtc::diagnostic(sender.session_id(), "client_close_frame");
+            self.close_ended(self.registry.end(sender.session_id()));
             return Ok(());
         }
         if carrier.kind == CarrierKind::Relay && !is_signaling(&frame) {
@@ -970,7 +1022,7 @@ impl FrameIntake {
         }
         if let Some(pong) = pong_for(&frame) {
             sender.push(pong);
-            self.registry.ledger.pinged(&envelope.session_id);
+            self.registry.ledger.pinged(sender.session_id());
             return Ok(());
         }
         if let Err(error) = self
@@ -1822,7 +1874,7 @@ mod intake_tests {
                 session_id,
                 envelope,
             } => (session_id, envelope),
-            OutboundEnvelope::Frame(_) => panic!("the carrier was handed a frame, not an accept"),
+            other => panic!("the carrier was handed {other:?}, not an accept"),
         }
     }
 

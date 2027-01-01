@@ -7,14 +7,22 @@ use bytes::BytesMut;
 use webrtc::data_channel::{RTCDataChannelId, RTCDataChannelMessage, RTCDataChannelState};
 use webrtc::error::Result;
 
-struct TestChannel {
+pub(super) struct TestChannel {
     closed: AtomicBool,
     events: mpsc::UnboundedSender<DataChannelEvent>,
     incoming: tokio::sync::Mutex<mpsc::UnboundedReceiver<DataChannelEvent>>,
 }
 
 impl TestChannel {
-    fn new() -> Arc<Self> {
+    pub(super) fn report(&self, event: DataChannelEvent) {
+        self.events.send(event).unwrap();
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn new() -> Arc<Self> {
         let (events, incoming) = mpsc::unbounded_channel();
         Arc::new(Self {
             closed: AtomicBool::new(false),
@@ -132,8 +140,10 @@ async fn channel_close_releases_an_intake_parked_behind_sql_backlog() {
         .unwrap();
     let mut reader = tokio::spawn(pump_channel_events(
         channel.clone(),
-        intake.clone(),
-        carrier.clone(),
+        Box::new(RidingChannel {
+            intake: intake.clone(),
+            carrier: carrier.clone(),
+        }),
         "blocked".into(),
         "app",
         Arc::new(ChannelSend::default()),

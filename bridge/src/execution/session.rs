@@ -36,6 +36,9 @@ struct OpeningState {
     closed: Notify,
     output_gate: Mutex<()>,
     terminal_snapshot_timed_out: AtomicBool,
+    /// The newest peer negotiation this opening began. It outlives every native
+    /// peer, so a replayed offer cannot reopen an earlier one.
+    negotiation: AtomicU64,
 }
 
 impl Opening {
@@ -50,7 +53,24 @@ impl Opening {
             closed: Notify::new(),
             output_gate: Mutex::new(()),
             terminal_snapshot_timed_out: AtomicBool::new(false),
+            negotiation: AtomicU64::new(0),
         }))
+    }
+
+    /// Claim a peer negotiation. Refused unless it is newer than every one
+    /// this opening has begun.
+    pub(crate) fn begin_negotiation(&self, negotiation: u64) -> bool {
+        self.0.negotiation.fetch_max(negotiation, Ordering::SeqCst) < negotiation
+    }
+
+    /// Whether no later negotiation has begun since this one.
+    pub(crate) fn is_latest_negotiation(&self, negotiation: u64) -> bool {
+        self.0.negotiation.load(Ordering::SeqCst) == negotiation
+    }
+
+    /// Whether this opening has ever negotiated unsealed payloads.
+    pub(crate) fn has_negotiated(&self) -> bool {
+        self.0.negotiation.load(Ordering::SeqCst) > 0
     }
 
     #[cfg(any(test, feature = "testing"))]

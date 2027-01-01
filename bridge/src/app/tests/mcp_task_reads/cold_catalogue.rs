@@ -31,11 +31,8 @@ async fn mcp_cold_catalogue_existing_listener_follows_only_committed_settings() 
     assert!(initial_view.get_shared("settings.get", "").is_none());
     let addresses = app.read_service().mcp_addresses();
     let original_default = app.default_harness;
-    let selected_default = if original_default == crate::models::AgentProvider::Pi {
-        crate::models::AgentProvider::ClaudeAdk
-    } else {
-        crate::models::AgentProvider::Pi
-    };
+    let selected_default = crate::models::AgentProvider::Codex;
+    assert_ne!(original_default, selected_default);
     let clock = app.frame_clock.clone();
     let state = Arc::new(AppMutex::new(app));
     // Keep this same listener/service across every successful and failed save.
@@ -108,7 +105,7 @@ async fn mcp_cold_catalogue_existing_listener_follows_only_committed_settings() 
     // intended RED; a stale bootstrap must not hide failure controls.
     assert_eq!(
         expected[1]["result"]["default_harness"],
-        json!(selected_default)
+        json!("codex_app_server")
     );
     assert_eq!(expected[2]["result"]["role_models"], roles);
     assert_eq!(

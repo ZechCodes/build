@@ -3,13 +3,14 @@
 // pickers send their displayed provider and override it.
 // The bridge's provider catalog supplies this selector's choices and labels.
 
+import { creatableCatalog, creationProviderId } from "./providerCatalog.js";
 import { ICON_AGENT } from "./icons.js";
 import { normalizeModelCatalog, providerOptionsHtml } from "./modelPicker.js";
 import { isDynamicHarness } from "./dynamicModelCatalog.js";
 import { deviceModelsAddress, deviceSettingsAddress, watchSettingsRecord } from "./settingsRecords.js";
 
 export function defaultHarnessOf(settings, providers) {
-  const defaultHarness = settings?.default_harness;
+  const defaultHarness = creationProviderId(settings?.default_harness);
   if (isDynamicHarness(defaultHarness)) return defaultHarness;
   if (typeof defaultHarness !== "string" || !providers.some((provider) => provider.id === defaultHarness)) {
     throw new Error("settings.default_harness is missing, malformed, or absent from models.list.providers");
@@ -69,7 +70,7 @@ export async function mountDefaultHarness(host, { callRpc, deviceId = "", onSave
       error.textContent = "models.list.providers is missing, malformed, or empty";
       return;
     }
-    catalogProviders = normalizeModelCatalog(catalog, deviceId).providers;
+    catalogProviders = creatableCatalog(normalizeModelCatalog(catalog, deviceId)).providers;
     try { renderConfirmedSettings(); } catch (failure) { clearUnconfirmedSelection(); error.textContent = failure.message; }
   }, { owner: select });
   select.onchange = async () => {

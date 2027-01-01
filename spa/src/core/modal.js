@@ -1,3 +1,4 @@
+import { keyboardInset } from "../terminal/touchKeys.js";
 import { hide, reveal, settleHidden } from "./motion.js";
 import { revealWithin } from "./scrollWithin.js";
 import { esc } from "./text.js";
@@ -31,8 +32,29 @@ function wrapTab(dialog, event) {
   if (next) revealWithin(dialog, next);
 }
 
+// A tablet keyboard can shrink and pan the visual viewport without changing
+// the layout viewport. Leave pinch zoom under the reader's control.
+function followKeyboard(scrim, enabled) {
+  if (!enabled) return;
+  scrim.classList.add("modal-fit-keyboard");
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const fit = () => {
+    const zoomed = viewport.scale > 1;
+    scrim.style.setProperty("--modal-top", `${zoomed ? 0 : viewport.offsetTop}px`);
+    scrim.style.setProperty("--modal-bottom", `${zoomed ? 0 : keyboardInset(window)}px`);
+  };
+  fit();
+  viewport.addEventListener("resize", fit);
+  viewport.addEventListener("scroll", fit);
+  return () => {
+    viewport.removeEventListener("resize", fit);
+    viewport.removeEventListener("scroll", fit);
+  };
+}
+
 export function openModal({
-  dialogHtml, scrimId, onClosing, onClose, canDismiss = () => true, dismissOnBackdrop,
+  dialogHtml, scrimId, fitKeyboard, onClosing, onClose, canDismiss = () => true, dismissOnBackdrop,
   host = document.body, initialFocus = "button", dialogAxis = "height", trap = false, restoreFocus, isCovered = () => false,
 }) {
   const scrim = newScrim(host, scrimId, dialogHtml);
@@ -41,6 +63,7 @@ export function openModal({
   dialog.hidden = true;
   host.appendChild(scrim);
   openScrims.add(scrim);
+  const stopFitting = followKeyboard(scrim, fitKeyboard);
   if (trap) dialog.tabIndex = -1;
 
   const onScreen = Promise.all([reveal(scrim, { axis: "opacity" }), reveal(dialog, { axis: dialogAxis })]);
@@ -50,6 +73,7 @@ export function openModal({
   let interrupted = false;
   const close = () => {
     if (closing) return closing;
+    stopFitting?.();
     document.removeEventListener("keydown", onKeydown, { capture: true });
     closing = Promise.all([hide(dialog, { axis: dialogAxis }), hide(scrim, { axis: "opacity" })]).then(() => {
       scrim.remove();

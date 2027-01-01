@@ -113,3 +113,9 @@ describe("editing the list", () => {
     );
   });
 });
+
+it("resolves an old role provider for creation without changing the settings record", () => {
+  const rows = declared();
+  expect(modelForRole(rows, "executor")).toMatchObject({ provider: "codex_app_server", model: "gpt-5" });
+  expect(rows[2].provider).toBe("codex");
+});

@@ -212,13 +212,16 @@ function watchReplica() {
 // ─── Records ─────────────────────────────────────────────────────────────────
 
 /** Read one record: `{ at, value, … }`, or undefined. */
-export async function readUiRecord(address, { strict = false } = {}) {
+export async function readUiRecord(address, { strict = false, waitForRecovery = false } = {}) {
   await watchReplica();
   const get = (store) => store.get(recordKey(address));
   if (!strict) return database.read("readonly", get);
-  const outcome = await database.transact("readonly", get, false);
-  if (!outcome.committed) throw new Error("Local settings could not be read.");
-  return outcome.result;
+  const outcome = await database.transact("readonly", get, waitForRecovery);
+  if (outcome.committed) return outcome.result;
+  const error = new Error("Local settings could not be read.");
+  // Exhausting one round of retries still leaves the database recoverable.
+  if (outcome.unavailable && !outcome.exhausted) error.code = "storage_unavailable";
+  throw error;
 }
 
 /** Read related settings in one snapshot, with the same failure semantics as a strict read. */

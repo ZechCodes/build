@@ -8,7 +8,10 @@ import { DEVICES_ADDRESS, readCachedMany } from "./localCache.js";
 import { readUiRecord, subscribeUiRecords } from "./localUiStore.js";
 import { uiAddress, updateUiState } from "./localUiState.js";
 
+const encryptedFallback = Object.freeze(choiceForOption({ id: "automatic", encryptedOnly: true }));
 export const automatic = Object.freeze({ id: "automatic" });
+// Never authorize an unmarked route while the account's saved choice is unknown.
+export const restoringChoice = Object.freeze({ id: "unavailable" });
 export function pairingOf(device) {
   const keys = [device.fingerprint, device.transport_public_key_b64];
   // Keep the old key on older issuers. Never carry it to a new generation.
@@ -16,6 +19,7 @@ export function pairingOf(device) {
   return JSON.stringify(keys);
 }
 const rows = (value) => Array.isArray(value) ? value.filter(Boolean) : [];
+const choiceMap = (stored) => new Map(rows(stored?.value).map((row) => [row.deviceId, row]));
 // Acknowledging a disclosure repaints the picker in every window. It
 // neither changes the route nor requires a fresh read of desktop settings.
 const routeOf = (row) => row && JSON.stringify([row.pairing, row.writer, { ...row.choice, consentPending: undefined }]);
@@ -26,8 +30,8 @@ export const onConnectionChoicesChanged = (listener) => {
 };
 
 // Upgrade only routes this client already had before boot. An empty record
-// marks the migration complete even on a new client. A later listing (e.g.
-// first hosted readiness) can never silently promote Automatic to HTTPS.
+// marks the migration complete even on a new client. Later listings can change
+// eligibility but never turn Automatic into a pin.
 async function previousListing(accountId, initial) {
   const [listing, policy] = await readCachedMany([DEVICES_ADDRESS, { ...DEVICES_ADDRESS, kind: "device-transport-policy" }]);
   if (policy?.value?.accountId === accountId) return rows(listing?.value);
@@ -52,6 +56,7 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   const initial = App.deviceTransportPolicy && App.deviceTransportPolicy.accountId !== accountId ? [] : App.devices;
   const writer = randomToken();
   let saved = new Map();
+  let state = "loading";
   let stop;
   let generation = 0;
   let latestRead;
@@ -61,17 +66,40 @@ export function createConnectionChoices({ accountId, current, preferences, annou
       read = latestRead;
       await read;
     } while (read !== latestRead);
+    if (state !== "ready") throw httpFailure("busy");
   };
   const notifyRemote = (remote) => {
     for (const row of remote) {
       for (const listener of listeners) listener(row.deviceId);
     }
   };
-  const refresh = async (notify = true) => {
+  const readChoices = async (request, notify) => {
+    try {
+      const stored = await readUiRecord(address, { strict: true, waitForRecovery: true });
+      return { stored };
+    } catch (error) {
+      if (!current() || request !== generation) return;
+      // Missing IndexedDB and a store that stood down for this page cannot
+      // answer on retry. Never migrate or persist a guess over an unread pin.
+      if (error?.code === "storage_unavailable") {
+        state = "unavailable";
+        stop?.();
+      } else {
+        if (!notify) throw error;
+        state = "failed";
+      }
+      if (notify) {
+        announce();
+        notifyRemote(App.devices.map(({ id }) => ({ deviceId: id })));
+      }
+    }
+  };
+  const refresh = async (notify) => {
     const request = ++generation;
-    const value = (await readUiRecord(address))?.value;
-    if (!current() || request !== generation) return;
-    const next = new Map(rows(value).map((row) => [row.deviceId, row]));
+    if (state === "ready") state = "refreshing";
+    const read = await readChoices(request, notify);
+    if (!read || !current() || request !== generation) return;
+    const next = choiceMap(read.stored);
     // Local changes are already handled by chooseDeviceTransport, which
     // may be carrying a prepared discovery grant. Never start a second dial.
     const remote = notify ? [...next.values()].filter((row) =>
@@ -81,17 +109,19 @@ export function createConnectionChoices({ accountId, current, preferences, annou
       if (!current() || request !== generation) return;
     }
     saved = next;
+    state = "ready";
     if (notify) announce();
     notifyRemote(remote);
   };
   async function restore() {
-    const stored = await readUiRecord(address);
-    if (!stored && current()) {
+    const read = await readChoices(generation, false);
+    if (!read || !current()) return;
+    if (!read.stored) {
       const migrated = await migrate(accountId, preferences, initial);
       await updateUiState(address, (value) => value ?? migrated, current);
     }
     if (!current()) return;
-    stop = subscribeUiRecords(address, () => { latestRead = refresh(); });
+    stop = subscribeUiRecords(address, () => { latestRead = refresh(true); });
     await refresh(false);
   }
   async function change(deviceId, replacement, active = current, expected = null) {
@@ -111,9 +141,13 @@ export function createConnectionChoices({ accountId, current, preferences, annou
   }
   return {
     restore, close: () => stop?.(),
-    forDevice(device) {
+    get failed() { return state === "failed"; },
+    get unavailable() { return state === "unavailable"; },
+    forDevice(device, existing) {
+      if (state === "unavailable") return encryptedFallback;
+      if (state !== "ready" && !(existing && state === "refreshing")) return restoringChoice;
       const row = saved.get(device.id);
-      return row?.pairing === pairingOf(device) ? row.choice ?? automatic : automatic;
+      return row?.pairing === pairingOf(device) ? row.choice ?? restoringChoice : automatic;
     },
     save(device, choice, active) {
       return change(device.id, { deviceId: device.id, pairing: pairingOf(device), choice, writer }, active);

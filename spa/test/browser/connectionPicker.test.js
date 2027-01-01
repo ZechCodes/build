@@ -131,12 +131,15 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
         ...Array.from(row.querySelectorAll(".connection-option-detail > span"), (span) => span.textContent),
       ]));
       expect(cards).toEqual([
-        ["Automatic", "Tries the last working Direct HTTPS or WebRTC connection first. It never picks a tunnel."],
-        ["Build WebRTC", "Encrypted between your app and the bridge. If a direct path isn’t possible, Cloudflare TURN passes along the encrypted traffic."],
-        ["Tailscale", origin, direct],
-        ["Direct HTTPS", office.origin, direct],
-        ["Build HTTPS tunnel", hosted.transport.origin, tunnel],
+        ["Automatic", "Tries Direct HTTPS first, then an existing Build tunnel, then WebRTC. Never creates a tunnel. Cloudflare can read or change traffic sent through the tunnel."],
+        ["Build WebRTC", "End-to-end encrypted", "Encrypted between your app and the bridge. If a direct path isn’t possible, Cloudflare TURN passes along the encrypted traffic."],
+        ["Tailscale", origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
+        ["Direct HTTPS", office.origin, "Not marked as end-to-end encrypted by the bridge owner", direct],
+        ["Build HTTPS tunnel", hosted.transport.origin, "Not end-to-end encrypted", tunnel],
       ]);
+      const toggle = list.getByRole("switch", { name: "Only use end-to-end encrypted connections", exact: true });
+      expect(await toggle.innerText()).toContain("For now, only WebRTC qualifies. This excludes Direct HTTPS (including Tailscale) and tunnels.");
+      expect(await toggle.getAttribute("aria-describedby")).toContain("connection-encryption-note");
       await list.scrollIntoViewIfNeeded();
       await expectNoSidewaysScroll(page);
       await captureLayout(page, `tailscale-picker-${width}-${theme}.png`);
@@ -192,8 +195,8 @@ it.each([[320, "light"], [390, "dark"], [760, "light"], [1440, "dark"], [1440, "
       await focused(page, '[data-connection-choice="hosted"] button');
       if (width === 320) {
         await picker(page).getByRole("button", { name: "Use Automatic" }).click();
-        await picker(page).getByText("Choose an HTTPS connection for this device.", { exact: true }).waitFor();
-        await captureLayout(page, "connection-automatic-needs-choice-320-light-web.png");
+        await routeOption(page, "automatic").getByText("Selected").waitFor();
+        await captureLayout(page, "connection-automatic-tunnel-320-light-web.png");
       }
       if (desktop) {
         await routeOption(page, "hosted").getByRole("button").click();
@@ -266,7 +269,7 @@ it("keeps a failed connection pinned until another choice is saved", async () =>
   }, { width: 1440, height: 800 });
 }, 30_000);
 
-it("keeps Automatic on a new client as the device starts offering a tunnel", async () => {
+it("switches Automatic to encrypted only before a new tunnel arrives and never probes it", async () => {
   await session.withPage(async ({ page, basePath }) => {
     const device = { ...hostedDevice(true), transport: { source: "webrtc", rtc_allowed: true } };
     const assigned = hostedDevice(false);
@@ -279,16 +282,26 @@ it("keeps Automatic on a new client as the device starts offering a tunnel", asy
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
     expect(await routeOption(page, "webrtc").getByRole("button").isEnabled()).toBe(true);
     expect(await routeOption(page, "hosted").count()).toBe(0);
-    await captureLayout(page, "connection-webrtc-only-390-light-web.png");
+    const toggle = picker(page).getByRole("switch", { name: "Only use end-to-end encrypted connections" });
+    expect(await toggle.getAttribute("aria-checked")).toBe("false");
+    // Settle an unsuccessful RTC dial before the new listing arrives. Its
+    // generic error must not cover the updated reason for being blocked.
+    await page.evaluate(() => { window.RTCPeerConnection = undefined; });
+    await toggle.press("Space");
+    await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
 
+    await picker(page).getByText("Couldn’t connect using this option. Try again.", { exact: true }).waitFor();
     await page.route("**/api/devices", (route) => route.fulfill({ json: { devices: [assigned] } }));
     await page.evaluate(() => window.__layoutModules.devices.readPresence());
     await routeOption(page, "hosted").getByText(assigned.transport.origin).waitFor();
-    await picker(page).getByText("Choose an HTTPS connection for this device.", { exact: true }).waitFor();
+    await picker(page).getByText("No end-to-end encrypted connection is available for this device.", { exact: true }).waitFor();
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
     expect(tunnelRequests).toEqual([]);
-    await picker(page).locator("#device-transport").scrollIntoViewIfNeeded();
-    await captureLayout(page, "connection-fresh-tunnel-offer-390-light-web.png");
+    await picker(page).locator("[data-connection-status]").scrollIntoViewIfNeeded();
+    await captureLayout(page, "connection-encrypted-only-390-light-web.png");
+    await toggle.click();
+    await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("false");
+    await expect.poll(() => page.evaluate(() => window.__layoutModules.connections.deviceTransportFor("workstation").source)).toBe("hosted");
   }, { width: 390, height: 800, hasTouch: true });
 }, 30_000);
 
@@ -381,7 +394,7 @@ it("reserves a tunnel only after confirmation and keeps Automatic selected", asy
     const setup = picker(page).getByRole("button", { name: "Set up Build HTTPS tunnel" });
     await setup.click();
     const dialog = page.getByRole("dialog", { name: "Set up Build HTTPS tunnel?" });
-    expect(await dialog.innerText()).toContain("Cloudflare");
+    expect(await dialog.innerText()).toContain("Unless you require end-to-end encryption, Automatic can use this device’s tunnel. Cloudflare can read or change traffic sent through the tunnel.");
     expect(await dialog.innerText()).not.toContain("WebRTC may be disabled");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -465,5 +478,32 @@ it.each([false, true])("offers WebRTC alongside a working tunnel (desktop %s)", 
     expect(await dialog.innerText()).toContain("Cloudflare can read");
     await page.keyboard.press("Escape");
     expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("webrtc");
+    const toggle = picker(page).getByRole("switch", { name: "Only use end-to-end encrypted connections" });
+    expect(await toggle.isEnabled()).toBe(true);
+    await toggle.click();
+    await expect.poll(() => toggle.getAttribute("aria-checked")).toBe("true");
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
   }, { width: 760, height: 900 });
+}, 30_000);
+
+it.each(["switch", "pick"])("reports a failed %s without dialing when storage is unavailable", async (action) => {
+  await session.withPage(async ({ page, basePath }) => {
+    const device = hostedDevice(false);
+    const requests = [];
+    page.on("request", request => {
+      if (request.url().startsWith(device.transport.origin)) requests.push(request.method());
+    });
+    await page.evaluate(() => { Object.defineProperty(window, "indexedDB", { value: undefined }); });
+    await openApp(page, basePath, { hash: "#/device/workstation/settings/connection", devices: [device], fresh: true });
+    const toggle = picker(page).getByRole("switch");
+    if (action === "switch") await toggle.click();
+    else {
+      await routeOption(page, "hosted").getByRole("button").click();
+      await page.getByRole("button", { name: "Use connection", exact: true }).click();
+    }
+    await picker(page).getByText(/Couldn’t save this choice. Browser storage is unavailable/).waitFor();
+    expect(await toggle.getAttribute("aria-checked")).toBe("true");
+    expect(await savedOption(page).getAttribute("data-connection-choice")).toBe("automatic");
+    expect(requests).toEqual([]);
+  }, { width: 390, height: 800 });
 }, 30_000);

@@ -1,4 +1,4 @@
-//! Private Linux transport for Pi's native RPC and MCP.
+//! Native transport for Pi's native RPC and MCP.
 
 mod catalog;
 mod dialogs;
@@ -27,6 +27,7 @@ use tokio::process::{Child, Command};
 use crate::provider_recovery::RecoveryScope;
 
 use super::dynamic_catalog::{Auth, DynamicModelId};
+use super::installation::Program;
 use super::{HarnessContext, SpawnOptions};
 
 pub use catalog::Catalog;
@@ -58,7 +59,9 @@ const MODEL_SELECTION_UNAVAILABLE: &str =
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
-    #[error("An absolute native Pi executable is required.")]
+    #[error(
+        "Install Pi or check its executable and Node.js version (22.19.0 or newer for npm Pi)."
+    )]
     Unavailable,
     #[error("Pi 1.4.0 or a compatible newer 1.x release is required.")]
     Unsupported,
@@ -97,30 +100,38 @@ pub enum Error {
 }
 
 pub struct PiBinary {
-    path: PathBuf,
+    program: Program,
     version: semver::Version,
 }
 
 impl PiBinary {
     pub async fn probe(path: &Path) -> Result<Self, Error> {
-        let path = native_executable(path)?;
+        Self::probe_program(&Program::Native(native_executable(path)?)).await
+    }
+
+    pub(super) async fn probe_program(program: &Program) -> Result<Self, Error> {
+        validate(program)?;
         let home = tempfile::tempdir().map_err(|_| Error::Startup)?;
-        let mut command = Command::from(crate::core_dump::command(&path));
+        let mut command = Command::from(crate::core_dump::command(program.path()));
         command
             .env_clear()
             .env("HOME", home.path())
             .env("PI_OFFLINE", "1")
             .current_dir(home.path())
+            .args(program.entry())
             .arg("--version")
             .kill_on_drop(true);
         let (text, status) = probe_output(command, false).await?;
         let version = std::str::from_utf8(&text)
             .ok()
             .and_then(|value| semver::Version::parse(value.trim()).ok())
-            .filter(supports_version)
+            .filter(|v| supports_version(v) && program.matches_version(v))
             .filter(|_| status.success())
             .ok_or(Error::Unsupported)?;
-        Ok(Self { path, version })
+        Ok(Self {
+            program: program.clone(),
+            version,
+        })
     }
 
     pub fn version(&self) -> &semver::Version {
@@ -165,11 +176,10 @@ impl PiBinary {
         let offer_private_pi_rpc = session.is_some()
             && super::pi_rpc_harness::PiRpcHarness::fixture_configured(context).is_some();
         let binding = mcp::Binding::for_spawn(context, options, offer_private_pi_rpc)?;
-        let root = tempfile::Builder::new()
-            .prefix("build-pi-rpc-")
-            .tempdir()
-            .map_err(|_| Error::Startup)?;
-        let listener = UnixListener::bind(root.path().join("mcp")).map_err(|_| Error::Mcp)?;
+        let (root, listener) = launch_socket()?;
+        #[cfg(target_os = "macos")]
+        let peer_files = mcp::PeerFiles::pin(&listener, &context.bridge_exe, self.program.path())
+            .ok_or(Error::Mcp)?;
         let extension = root.path().join("launch.ts");
         std::fs::write(&extension, LAUNCH_EXTENSION).map_err(|_| Error::Startup)?;
 
@@ -177,7 +187,7 @@ impl PiBinary {
         let (notices, mut signals) = mcp::StartupNotices::new(notice.clone());
         let bridge = context.bridge_exe.clone();
         let cwd = options.cwd.clone();
-        let binary = self.path.clone();
+        let binary = self.program.clone();
         let launch_root = root.path().to_owned();
         let mut rpc = tokio::task::spawn_blocking(move || {
             spawn_placed(
@@ -198,6 +208,8 @@ impl PiBinary {
             binding,
             pid,
             context.bridge_exe.clone(),
+            #[cfg(target_os = "macos")]
+            peer_files,
         ));
         rpc.root = Some(root);
         let probe = tokio::time::timeout(STARTUP_TIMEOUT, rpc.probe(&mut signals))
@@ -260,20 +272,48 @@ impl PiBinary {
     }
 
     fn supervised(&self, bridge: &Path, cwd: &Path) -> Result<Command, Error> {
-        super::child_process::check_native_elf(&self.path).map_err(|_| Error::Unavailable)?;
+        validate(&self.program)?;
         if !bridge.is_absolute() || !cwd.is_absolute() {
             return Err(Error::Startup);
         }
         let mut command = crate::core_dump::command(bridge);
         configure_supervisor(&mut command, cwd);
-        command.arg(supervisor::COMMAND).arg(&self.path);
+        command
+            .arg(supervisor::COMMAND)
+            .arg(self.program.path())
+            .args(self.program.entry());
         Ok(Command::from(command))
     }
 }
 
+fn launch_socket() -> Result<(tempfile::TempDir, UnixListener), Error> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::Builder::new()
+        .prefix("build-pi-rpc-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|_| Error::Startup)?;
+    let path = root.path().join("mcp");
+    let listener = UnixListener::bind(&path).map_err(|_| Error::Mcp)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|_| Error::Mcp)?;
+    Ok((root, listener))
+}
+
+#[tokio::test]
+async fn launch_socket_is_private_and_unique_to_each_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, _listener) = launch_socket().unwrap();
+    let (other, _other_listener) = launch_socket().unwrap();
+    assert_ne!(root.path(), other.path());
+    let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(root.path()), 0o700);
+    assert_eq!(mode(&root.path().join("mcp")), 0o600);
+}
+
 fn spawn_placed(
     bridge: &Path,
-    binary: &Path,
+    binary: &Program,
     cwd: &Path,
     root: &Path,
     notice: &str,
@@ -282,16 +322,18 @@ fn spawn_placed(
 ) -> Result<PiRpc, Error> {
     use crate::priority::{ChildKind, ChildPlacement, Launch};
 
-    super::child_process::check_native_elf(binary).map_err(|_| Error::Unavailable)?;
+    validate(binary)?;
     let command_path = |path: &Path| path.to_str().map(str::to_owned).ok_or(Error::Startup);
-    let mut arguments = vec![
-        supervisor::COMMAND.to_owned(),
-        command_path(binary)?,
+    let mut arguments = vec![supervisor::COMMAND.to_owned(), command_path(binary.path())?];
+    if let Some(entry) = binary.entry() {
+        arguments.push(command_path(entry)?);
+    }
+    arguments.extend([
         "--mode".to_owned(),
         "rpc".to_owned(),
         "--extension".to_owned(),
         command_path(&root.join("launch.ts"))?,
-    ];
+    ]);
     if let Some(session) = &session {
         let file = session.file();
         let directory = file.parent().ok_or(Error::SessionIdentity)?;
@@ -338,6 +380,9 @@ fn configure_supervisor(command: &mut std::process::Command, cwd: &Path) {
     super::child_process::strip_bridge_authority(command);
     command
         .current_dir(cwd)
+        .env("PI_SKIP_VERSION_CHECK", "1")
+        .env_remove("NODE_OPTIONS")
+        .env_remove("NODE_PATH")
         .env_remove(supervisor::LAUNCH_DIR_ENV)
         .env_remove(supervisor::SESSION_DIR_ENV)
         .env_remove("BUILD_PI_RPC_PROXY")
@@ -350,20 +395,16 @@ pub(super) fn native_executable(path: &Path) -> Result<PathBuf, Error> {
         return Err(Error::Unavailable);
     }
     let path = path.canonicalize().map_err(|_| Error::Unavailable)?;
-    super::child_process::check_native_elf(&path).map_err(|_| Error::Unavailable)?;
+    super::child_process::check_native_binary(&path).map_err(|_| Error::Unavailable)?;
     Ok(path)
 }
 
-fn supports_version(version: &semver::Version) -> bool {
+pub(super) fn supports_version(version: &semver::Version) -> bool {
     version.major == 1 && version.minor >= 4 && version.pre.is_empty()
 }
 
-pub(super) fn qualify_native(path: &Path) -> Result<PathBuf, Error> {
-    let binary = native_executable(path)?;
-    let home = tempfile::tempdir().map_err(|_| Error::Startup)?;
-    let version = super::installed::probe::pi_rpc_version(&binary, home.path());
-    version.filter(supports_version).ok_or(Error::Unsupported)?;
-    Ok(binary)
+fn validate(binary: &Program) -> Result<(), Error> {
+    binary.valid().then_some(()).ok_or(Error::Unavailable)
 }
 
 async fn probe_output(

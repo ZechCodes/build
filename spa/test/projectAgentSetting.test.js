@@ -26,7 +26,8 @@ const CATALOG = {
   default_provider: "claude_adk",
   providers: [
     { id: "claude_adk", label: "Claude Code", models: CLAUDE_MODELS, efforts: ["low", "medium", "high"] },
-    { id: "codex", label: "Codex TUI", models: CODEX_MODELS, efforts: ["medium", "high"] },
+    { id: "codex", label: "Codex TUI" },
+    { id: "codex_app_server", label: "Codex", models: CODEX_MODELS, efforts: ["medium", "high"] },
   ],
 };
 
@@ -73,13 +74,13 @@ beforeEach(async () => {
 });
 
 describe("what a project agent starts on, as the bridge states it", () => {
-  it("is the device's own words", () => {
+  it("preserves the model and effort of a legacy project choice", () => {
     expect(
       projectAgentChoiceOf({
         default_harness: "claude_adk",
         project_agent: { provider: "codex", model: "gpt-5.6-sol", effort: "high" },
       }),
-    ).toEqual({ provider: "codex", model: "gpt-5.6-sol", effort: "high" });
+    ).toEqual({ provider: "codex_app_server", model: "gpt-5.6-sol", effort: "high" });
   });
 
   it("falls back to the device's default harness where it names none", () => {
@@ -114,8 +115,8 @@ describe("the project-agent panel", () => {
     await mountProjectAgentSetting(panel(), { callRpc: bridge.call });
     await flush();
 
-    expect(harness().value).toBe("codex");
-    expect(values(harness())).toEqual(["claude_adk", "codex"]);
+    expect(harness().value).toBe("codex_app_server");
+    expect(values(harness())).toEqual(["claude_adk", "codex_app_server"]);
     // The model list is that harness's catalog and no other's.
     expect(values(model())).toEqual(["", "gpt-5.6-sol"]);
     expect(model().value).toBe("gpt-5.6-sol");
@@ -212,7 +213,7 @@ describe("the project-agent panel", () => {
     await vi.waitFor(() => {
       expect(document.getElementById("projectagenterr").textContent).toContain("cannot write the config file");
       expect(document.getElementById("projectagentsaved").textContent).toBe("");
-      expect(harness().value).toBe("codex");
+      expect(harness().value).toBe("codex_app_server");
       expect(harness().disabled).toBe(false);
     });
   });

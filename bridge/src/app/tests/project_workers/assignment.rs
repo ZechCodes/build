@@ -215,7 +215,10 @@ fn a_worker_assigns_a_task_to_a_new_project_worker() {
         .clone();
     assert_eq!(agent.created_by.as_deref(), Some(worker.as_str()));
     assert!(!agent.watched, "an agent's new worker is unwatched");
-    assert_eq!(agent.choice.provider, crate::models::AgentProvider::Codex);
+    assert_eq!(
+        agent.choice.provider,
+        crate::models::AgentProvider::CodexAppServer
+    );
     assert_eq!(notices(&mut project.state, &owner, &made), 1);
 }
 

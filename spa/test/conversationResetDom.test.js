@@ -35,7 +35,7 @@ vi.mock("../src/core/agentCanvas.js", () => ({
 }));
 
 const { resetApplication } = await import("../src/app.js");
-const { adoptDeviceSession, contextFor } = await import("../src/core/deviceContexts.js");
+const { adoptBridgeSelection, adoptDeviceSession, contextFor } = await import("../src/core/deviceContexts.js");
 const { mountAgentRail, resetAgentRailMemory } = await import("../src/core/agentRail.js");
 const { uiAddress } = await import("../src/core/localUiState.js");
 const { resetChangeEvents } = await import("../src/core/changeEvents.js");
@@ -51,7 +51,8 @@ const PROJECT_OWNER = "run-project";
 
 const CATALOG = {
   default_provider: "claude_adk",
-  providers: [{ id: "claude_adk", label: "Claude Code", models: [{ id: "saved-model", label: "Saved model", supports_effort: true }], efforts: ["low", "high"] }],
+  providers: [{ id: "claude_adk", label: "Claude Code", models: [{ id: "saved-model", label: "Saved model", supports_effort: true }], efforts: ["low", "high"] },
+    { id: "codex_app_server", label: "Codex", models: [], efforts: [] }],
 };
 
 const CONVERSATION = [{ type: "message", data: { id: "old-message", sequence: 1, role: "agent", body: "the retry is fixed" } }];
@@ -192,6 +193,7 @@ beforeEach(async () => {
       return {};
     },
   });
+  adoptBridgeSelection(contextFor(DEVICE_ID), { version: "3.24.0" }, null);
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
 });
 
@@ -300,13 +302,13 @@ it("chooses another harness before issuing exactly one reset", async () => {
   expect(calls.find((call) => call.method === "conversation.reset").params.provider).toBe(provider);
 });
 
-it.each(["pi", "claude", "codex"])("retains exact previous %s harness when the device defaults differ", async (provider) => {
+it.each([["claude", "claude_adk"], ["codex", "codex_app_server"]])("resets a legacy %s agent on its matching headless harness", async (provider, next) => {
   currentProvider = provider;
   await writeCached({ deviceId: DEVICE_ID, entityId: "", kind: "conversation-reset-support", sub: "" }, { supported: true });
   await mountWorkspaceRail(); await beginReset();
-  expect(panel().querySelector(".rail-harness-choice.chosen").dataset.provider).toBe(provider);
+  expect(panel().querySelector(".rail-harness-choice.chosen").dataset.provider).toBe(next);
   panel().querySelector("[data-clear-start]").click(); await flush();
-  expect(calls.find((call) => call.method === "conversation.reset").params).toMatchObject({ provider, model: "saved-model", effort: "high" });
+  expect(calls.find((call) => call.method === "conversation.reset").params).toMatchObject({ provider: next, model: "saved-model", effort: "high" });
 });
 
 it("addresses an interrupt to the captured transcript generation", async () => {
@@ -330,15 +332,17 @@ it("clears the device cache when the accepted reset finishes after leaving the r
   expect((await readCached({ deviceId: DEVICE_ID, entityId: "run-workspace", kind: "thread", sub: "conversation-wa-1" })).value.items).toEqual([]);
 });
 
-it("keeps the old harness choices when the model catalog arrives after opening the picker", async () => {
+it("does not reintroduce terminal Pi when the model catalog arrives after opening the picker", async () => {
   let finish;
   modelsWait = new Promise((resolve) => { finish = resolve; });
   currentProvider = "pi";
   await writeCached({ deviceId: DEVICE_ID, entityId: "", kind: "conversation-reset-support", sub: "" }, { supported: true });
   await mountWorkspaceRail(); await beginReset();
-  expect(panel().querySelector(".rail-harness-choice.chosen").dataset.provider).toBe("pi");
+  expect(panel().querySelector(".rail-harness-choice.chosen").dataset.provider).toBe("pi_rpc");
   finish(); await flush();
-  expect(panel().querySelector(".rail-harness-choice.chosen").dataset.provider).toBe("pi");
+  expect(panel().querySelector(".rail-harness-choice.chosen").dataset.provider).toBe("pi_rpc");
+  expect(panel().querySelector('[data-provider="pi"]')).toBeNull();
+  expect(panel().querySelector("[data-clear-start]").disabled).toBe(true);
   panel().querySelector("[data-clear-start]").click(); await flush();
-  expect(calls.find((call) => call.method === "conversation.reset").params).toMatchObject({ provider: "pi", model: "saved-model", effort: "high" });
+  expect(calls.some((call) => call.method === "conversation.reset")).toBe(false);
 });

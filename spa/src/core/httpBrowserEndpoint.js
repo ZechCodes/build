@@ -14,6 +14,7 @@ const RENEWAL_ATTEMPT_MS = 5000;
 const RENEWAL_RETRY_MS = 1000;
 const RENEWAL_MIN_ATTEMPT_MS = 1000;
 const RENEWAL_JITTER = 0.2;
+const renewalDelay = (wait) => Math.min(20_000 - Math.random() * 1000, wait * 2 / 3);
 const segment = (value) => encodeURIComponent(value);
 const sameOpening = (held, current) => held?.session_id === current?.session_id && held?.opening_generation === current?.opening_generation;
 const withBody = (encoded) => encoded === undefined ? {} : { body: encoded };
@@ -27,20 +28,25 @@ export function createBrowserHttpEndpoint({
   const lifetime = new AbortController();
   let closed = false;
   let opening = null;
+  // The issuer can mint a candidate before the bridge verifies it. Only
+  // this Opening keeps using its last verified credential across an outage.
+  let verified = null;
+  const credential = () => ({ token: grant.token(), expiresAt: grant.expiresAt() });
   let stream = null;
   let terminal = null;
   let onLost = () => {};
   let hardTimer;
   let refreshTimer;
   let hardDeadline = Infinity;
+  let wallDeadline = Infinity;
   const active = () => !closed && isCurrent() && monotonic() < hardDeadline;
   const check = () => {
     if (!active()) throw httpFailure("scope_ended");
-    if (grant.expiresAt() <= now()) endOpening();
+    if (now() >= (opening ? wallDeadline : grant.expiresAt())) endOpening();
   };
 
   const headers = (extra = {}, hasBody = true) => {
-    const value = { ...jsonHeaders, Authorization: `Bearer ${grant.token()}`, ...extra };
+    const value = { ...jsonHeaders, Authorization: `Bearer ${verified?.token ?? grant.token()}`, ...extra };
     if (!hasBody) delete value["Content-Type"];
     return value;
   };
@@ -63,6 +69,7 @@ export function createBrowserHttpEndpoint({
     const bindingClosed = stream?.close();
     const openingClosed = opening && deleteQuietly(`/v1/sessions/${segment(opening.session_id)}`, {});
     lifetime.abort(httpFailure("scope_ended"));
+    verified = null;
     grant.close();
     return Promise.all([bindingClosed, openingClosed]);
   };
@@ -118,13 +125,14 @@ export function createBrowserHttpEndpoint({
 
   const armGrant = (value, started) => {
     const serverDeadline = Date.parse(value.grant_expires_at);
-    const wait = Math.min(30000 - (monotonic() - started), serverDeadline - now(), grant.expiresAt() - now());
+    const wait = Math.min(30000 - (monotonic() - started), serverDeadline - now());
     if (!Number.isFinite(wait)) throw httpFailure("protocol");
     if (wait <= 0) endOpening();
     hardDeadline = monotonic() + wait;
+    wallDeadline = now() + wait;
     clearTimeout(hardTimer); clearTimeout(refreshTimer);
     hardTimer = setTimeout(() => lose(atStage(httpFailure("scope_ended"), "deadline")), wait);
-    refreshTimer = setTimeout(() => { void renewBeforeDeadline().catch((error) => lose(atStage(error, "renewal"))); }, Math.min(20000, wait * 2 / 3));
+    refreshTimer = setTimeout(() => { void renewBeforeDeadline().catch((error) => lose(atStage(error, "renewal"))); }, renewalDelay(wait));
   };
   const remaining = () => hardDeadline - monotonic();
   const pause = (delay) => new Promise((resolve) => { refreshTimer = setTimeout(resolve, delay); });
@@ -142,21 +150,45 @@ export function createBrowserHttpEndpoint({
       }
     }
   };
-  const refresh = async () => {
-    check();
-    if (grant.expiresAt() - now() < 60000) {
-      const previous = grant.token();
+  const rotation = async () => {
+    if (verified.expiresAt - now() >= 60_000) return null;
+    try {
       await grant.renew();
-      if (grant.token() !== previous) terminal?.retire(rotatedTerminalCredentials());
+      return credential();
+    } catch (error) {
+      // A missing issuer route during a restart is different from a
+      // missing bridge session. A refused sign-in or binding still ends it.
+      if (error.status === 404 || error.code === "network" || error.code === "timeout") return null;
+      throw error;
     }
+  };
+  const patch = async (candidate) => {
     check();
     const started = monotonic();
     const timeoutMs = Math.max(1, Math.min(RENEWAL_ATTEMPT_MS, remaining()));
-    const renewed = await json(`/v1/sessions/${segment(opening.session_id)}`, "PATCH", undefined, { timeoutMs });
+    const extra = candidate ? { Authorization: `Bearer ${candidate.token}` } : {};
+    const renewed = await json(`/v1/sessions/${segment(opening.session_id)}`, "PATCH", undefined, { timeoutMs, extra });
     assertLifecycle(renewed);
     if (renewed.session_id !== opening.session_id || renewed.opening_generation !== opening.opening_generation) throw httpFailure("protocol");
+    if (candidate) {
+      const rotated = verified.token !== candidate.token;
+      verified = candidate;
+      if (rotated) terminal?.retire(rotatedTerminalCredentials());
+    }
     voice.renew(renewed);
     armGrant(renewed, started);
+  };
+  const refresh = async () => {
+    check();
+    const candidate = await rotation();
+    try {
+      await patch(candidate);
+    } catch (error) {
+      // The issuer can disappear between mint and verification. Only the
+      // bridge can decide to continue this Opening on its previous bearer.
+      if (!candidate || error.code !== "unavailable") throw error;
+      await patch(null);
+    }
   };
 
   const subscribe = async (heldOpening, consume) => {
@@ -253,6 +285,7 @@ export function createBrowserHttpEndpoint({
       const started = monotonic();
       opening = await json("/v1/sessions", "POST", { api_range: apiRange }, { timeoutMs: OPEN_TIMEOUT_MS });
       assertLifecycle(opening);
+      verified = credential();
       armGrant(opening, started);
       return opening;
     },

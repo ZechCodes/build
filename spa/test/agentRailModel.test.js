@@ -46,7 +46,7 @@ const agent = (over = {}) => ({
   ...over,
 });
 
-it("keeps Pi RPC in chat and preserves Pi TUI for provider-only cached rows", () => {
+it("keeps Pi RPC in chat and preserves terminal Pi for provider-only cached rows", () => {
   expect(agentHasTerminal(agent({ provider: "pi_rpc" }))).toBe(false);
   expect(agentHasTerminal(agent({ provider: "pi" }))).toBe(true);
 });
@@ -116,9 +116,9 @@ describe("who an agent is", () => {
   it("names the harness", () => {
     expect(providerLabel("claude_adk")).toBe("Claude Code");
     expect(providerLabel("codex_app_server")).toBe("Codex");
-    expect(providerLabel("codex")).toBe("Codex TUI");
+    expect(providerLabel("codex")).toBe("Codex");
     // An agent is locked to its harness, so the bubble says which one it is.
-    expect(providerLabel("claude")).toBe("Claude Code TUI");
+    expect(providerLabel("claude")).toBe("Claude Code");
   });
 
   it("keeps a stable header name and calls an unnamed project pin Project agent", () => {
@@ -181,7 +181,7 @@ describe("who an agent is", () => {
     expect(bubbleTip(agent())).toBe("Starting · Claude Code");
     expect(bubbleTip(agent({ working: true }))).toBe("Starting · Claude Code — working");
     expect(bubbleTip(agent({ provider: "codex", unread_count: 2, unread_reason: "blocked" })))
-      .toBe("Starting · Codex TUI — Blocked — the agent needs you");
+      .toBe("Starting · Codex — Blocked — the agent needs you");
   });
 });
 

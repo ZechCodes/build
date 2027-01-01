@@ -73,10 +73,9 @@ export function createBridgeHttp({
     if (!currentAuthority(binding)) fail("stale_owner");
     if (binding.controller?.signal.aborted) fail("canceled");
     const handle = binding.handle || binding;
-    if (
-      performance.now() >=
-      Math.min(handle.deadline ?? Infinity, handle.tokenDeadline ?? Infinity)
-    ) {
+    // Before opening, the bearer must be live. Only the bridge can keep an
+    // established Opening alive past that expiry with successive short grants.
+    if (performance.now() >= (handle.deadline ?? handle.tokenDeadline ?? Infinity)) {
       retire(handle);
       fail("unauthorized");
     }
@@ -85,7 +84,7 @@ export function createBridgeHttp({
     const handle = handles.get(id);
     if (!handle || handle.owner !== owner) fail("invalid_handle");
     check(handle);
-    if (handle.mint.expires_at * 1000 <= Date.now()) {
+    if (!handle.opening && handle.mint.expires_at * 1000 <= Date.now()) {
       retire(handle);
       fail("unauthorized");
     }
@@ -335,11 +334,12 @@ export function createBridgeHttp({
       fail("binding_mismatch");
     const deadline = Math.min(
       Date.parse(opening.grant_expires_at),
-      handle.mint.expires_at * 1000,
+      previous ? Infinity : handle.mint.expires_at * 1000,
       Date.now() + Math.max(0, 30000 - (performance.now() - start)),
     );
     if (!Number.isFinite(deadline) || deadline <= Date.now())
       fail("invalid_response");
+    clearTimeout(handle.expiry);
     clearTimeout(handle.hard);
     clearTimeout(handle.refresh);
     handle.opening = opening;
@@ -352,7 +352,7 @@ export function createBridgeHttp({
     handle.hard.unref?.();
     handle.refresh = setTimeout(
       () => void renew(handle).catch(() => retire(handle)),
-      Math.max(0, deadline - Date.now() - 10000),
+      Math.max(0, deadline - Date.now() - 10000 - Math.random() * 2000),
     );
     handle.refresh.unref?.();
     return opening;
@@ -377,35 +377,34 @@ export function createBridgeHttp({
       handle.openingPending = false;
     }
   }
-  async function renew(handle) {
-    check(handle);
-    if (handle.mint.expires_at * 1000 - Date.now() < 60000) {
-      const mint = handle.mint;
-      handle.mint = await renewCredential(handle);
-      if (handle.mint.access_token !== mint.access_token) {
-        handle.terminalRenewing = true;
-        // Voice keeps the socket it opened; only the terminal starts over.
-        terminals.clear(handle, "terminal_credentials_rotated", true);
-      }
-      handle.tokenDeadline =
-        performance.now() + handle.mint.expires_at * 1000 - Date.now();
-      clearTimeout(handle.expiry);
-      handle.expiry = setTimeout(
-        () => retire(handle),
-        handle.mint.expires_at * 1000 - Date.now(),
-      );
-      handle.expiry.unref?.();
-    }
+  async function patchOpening(handle, mint) {
     const previous = handle.opening;
     const start = performance.now();
-    installOpening(
-      handle,
-      await device(handle, `/v1/sessions/${segment(previous.session_id)}`, {
-        method: "PATCH",
-      }),
-      start,
-      previous,
-    );
+    const opening = await device(handle, `/v1/sessions/${segment(previous.session_id)}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${mint.access_token}` },
+      preserveErrorCode: true,
+    });
+    installOpening(handle, opening, start, previous);
+  }
+  async function renew(handle) {
+    check(handle);
+    const current = handle.mint;
+    const next = current.expires_at * 1000 - Date.now() < 60000
+      ? await renewCredential(handle) : current;
+    const rotating = next.access_token !== current.access_token;
+    handle.terminalRenewing = rotating;
+    try {
+      await patchOpening(handle, next);
+    } catch (error) {
+      // The issuer may go away between mint and verification. Only the
+      // predecessor has already been verified on this exact Opening.
+      if (rotating && error.status === 503 && error.code === "unavailable")
+        return patchOpening(handle, current);
+      throw error;
+    }
+    handle.mint = next;
+    if (rotating) terminals.clear(handle, "terminal_credentials_rotated", true);
   }
   async function request(owner, id, operationId, params = {}, options = {}) {
     const handle = handleFor(owner, id);

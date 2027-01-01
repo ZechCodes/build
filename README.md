@@ -1,7 +1,7 @@
 # Build
 
 > [!WARNING]
-> **Build is currently in an invite preview.** Build currently prioritizes validating
+> **Build is currently in an invite-only alpha.** Build currently prioritizes validating
 > features over code quality. Much of the codebase is AI generated and has received
 > minimal review.
 > Reviews and improvements are welcome; please read
@@ -10,9 +10,9 @@
 > Join the waitlist at [getbuild.ing](https://getbuild.ing).
 > What works today: the bridge on macOS
 > and Linux (Intel and ARM), the web client and the desktop app, several paired
-> machines at once, Claude Code, Codex CLI and Pi agents, and git worktree or
-> Rift copy-on-write isolation. What does not yet: a native Windows bridge,
-> OpenCode, and self-updates for a bridge you built yourself. For WebRTC,
+> machines at once, Claude Code and Codex CLI, Pi and OpenCode on Linux and macOS, and git worktree or
+> Rift copy-on-write isolation. What does not yet: a native Windows bridge
+> and self-updates for a bridge you built yourself. For WebRTC,
 > the app shows a device as blocked when both the direct and TURN paths fail.
 
 **Your agents. Your machine. Your call.**
@@ -86,9 +86,16 @@ To build either one from source, see
 
 ## Supported agents
 
-**Claude Code**, **Codex CLI** and **Pi**, chosen for each agent you start,
-with each provider's model and reasoning-effort options; the CLI must already
-be installed and signed in on the machine running `build-bridge`.
+Choose **Claude Code** or **Codex CLI** for each agent. On **Linux and macOS** you can
+also choose **Pi** (stable 1.x from 1.4.0, RPC mode) or **OpenCode** (stable
+2.x from 2.6.7, server mode). Install the CLI on the machine running the
+bridge and sign in there if your provider requires it.
+
+The bridge looks for Pi and OpenCode each time it starts. After an
+install or upgrade, restart the bridge to refresh the selection. If an
+installation needs attention, the model picker explains what to check.
+See [Pi and OpenCode setup](docs/using.md#pi-and-opencode-on-linux-and-macos) for install
+locations, Node requirements and individual opt-outs.
 
 ## How it works
 

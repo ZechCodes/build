@@ -20,9 +20,12 @@ fn harness_catalogue_keeps_hidden_role_startability_and_wire_order() {
         reviewer("gpt-6-sol", AgentCapability::Generalist),
     ]);
     let table = state.harness_table();
-    assert_eq!(table["default_harness"], "codex");
+    assert_eq!(table["default_harness"], "codex_app_server");
     assert_eq!(table["role_models"], json!(state.role_models));
-    assert_eq!(table["roles_in_effect"]["reviewer"]["provider"], "codex");
+    assert_eq!(
+        table["roles_in_effect"]["reviewer"]["provider"],
+        "codex_app_server"
+    );
     assert_eq!(table["roles_in_effect"]["reviewer"]["model"], "gpt-reserve");
     assert_eq!(table["roles_in_effect"]["reviewer"]["capability"], "scoped");
     assert_eq!(
@@ -36,7 +39,7 @@ fn harness_catalogue_keeps_hidden_role_startability_and_wire_order() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|row| row["id"] == "codex")
+        .find(|row| row["id"] == "codex_app_server")
         .unwrap();
     assert_eq!(
         model_ids(codex),
@@ -50,7 +53,7 @@ fn harness_catalogue_keeps_hidden_role_startability_and_wire_order() {
             .iter()
             .map(|row| row["id"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        AgentProvider::ALL.map(AgentProvider::wire_id)
+        ["claude_adk", "codex_app_server"]
     );
     assert_eq!(
         table["roles"]

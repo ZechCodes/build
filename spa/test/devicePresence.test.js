@@ -7,8 +7,8 @@
 // Three things follow every read: a machine this client holds that the account
 // no longer has at all is retired, a machine that is online and has no live
 // session is opened (that is how a late device joins, and how one that came
-// back is taken up again), and a machine this client holds that the account no
-// longer lists online is marked away.
+// back is taken up again), and a disconnected machine the account no longer
+// lists online is marked away.
 
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
@@ -48,7 +48,7 @@ vi.mock("../src/connection.js", () => ({
 
 const { App } = await import("../src/app.js");
 const { refreshDevices, watchPresence, stopWatchingPresence } = await import("../src/devices.js");
-const { adoptDeviceSession, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
+const { adoptDeviceSession, knownDeviceContext, resetDeviceContexts } = await import("../src/core/deviceContexts.js");
 const { fakeSession } = await import("./deviceSessionFixture.js");
 const { clearMemoryCacheRecords } = await import("./memoryCache.js");
 const { notePairingApproved, pairingsConnecting, resetPendingPairing } = await import("../src/core/pendingPairing.js");
@@ -237,13 +237,10 @@ describe("the presence poll", () => {
     expect(connection.deviceWentAway).not.toHaveBeenCalled();
   });
 
-  // The other half of rule 6: the bridge stopped posting its heartbeat, so the
-  // api stopped calling it online, so the machine this client is holding is
-  // away. That is the slow signal — a live connection failing is the fast one.
-  it("marks a machine away when the account stops calling it online", async () => {
+  it("marks only disconnected machines away when the account stops calling them online", async () => {
     adoptDeviceSession(fakeSession("dev-a"));
-    adoptDeviceSession(fakeSession("dev-b"));
-    listed = [online("dev-a"), away("dev-b")];
+    knownDeviceContext("dev-b");
+    listed = [away("dev-a"), away("dev-b")];
     watchPresence();
 
     await vi.advanceTimersByTimeAsync(15000);

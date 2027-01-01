@@ -1,7 +1,9 @@
 /* Only the first page of New project sizes itself to its contents. */
-.modal.create-workspace-wizard.create-project[data-create-page="1"] {
+.modal.create-workspace-wizard.create-project[data-create-page="1"]:not([hidden]) {
   height: auto;
-  max-height: calc(100dvh - 32px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
   max-width: min(560px, calc(100vw - 24px));
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -10,7 +12,6 @@
 
 .create-project[data-create-page="1"] .create-workspace-page {
   height: auto;
-  max-height: calc(100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
 }
 
 .create-project[data-create-page="1"] .create-workspace-scroll {
@@ -35,6 +36,9 @@
 
 .create-project-form .project-field,
 .project-folder-add { display: grid; gap: 4px; min-width: 0; }
+.project-folder-add { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 8px; }
+.project-folder-add > span { grid-column: 1 / -1; }
+.project-folder-add .btn { min-height: 44px; padding-inline: 6px; overflow-wrap: anywhere; }
 .create-project-form p { margin: 0; overflow-wrap: anywhere; }
 .create-project-form [data-folder-drafts]:empty { display: none; }
 .project-folder-card {
@@ -110,5 +114,4 @@
 .create-project-form .project-agent-picker-models { min-width: 0; }
 .create-project-form .project-agent-picker button[aria-pressed="true"] {
   font-weight: 600;
-  box-shadow: inset 3px 0 var(--accent);
 }

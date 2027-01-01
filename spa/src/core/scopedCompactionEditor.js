@@ -8,11 +8,8 @@ import { compactionSupportAddress } from "./compactionSupport.js";
 import { captureCachedRecord, mergeCachedRecordsTogether, recordWriteOf } from "./localCache.js";
 import { pushFence, pushedSince } from "./pushFence.js";
 import { deviceSettingsAddress, projectSettingsAddress, workspaceSettingsAddress, watchSettingsRecord, writeProjectSetting } from "./settingsRecords.js";
+import { STARTABLE_PROVIDERS } from "./providerCatalog.js";
 
-const harnesses = [
-  ["claude", "Claude Code TUI"], ["claude_adk", "Claude Code"],
-  ["codex", "Codex TUI"], ["codex_app_server", "Codex app-server"], ["pi", "Pi"],
-];
 const scopes = {
   device: { heading: "Compaction defaults on this device", address: deviceSettingsAddress, method: "settings.set" },
   project: { heading: "Compaction defaults for this project", address: projectSettingsAddress, method: "project.set_compaction" },
@@ -23,7 +20,7 @@ const INVALID_TOKENS = "Enter a positive whole number of tokens up to 9,007,199,
 const inheritedLabel = (policy) => inheritedCompactionLabel(policy).replace("Use inherited setting", "Inherit");
 const thresholdText = (value) => positiveCompactionTokens(value) ? String(value) : value?.tokens_decimal || "";
 
-function rowHtml([provider, label], prefix) {
+function rowHtml({ id: provider, label }, prefix) {
   const id = `${prefix}-${provider}`;
   return `<div class="scoped-compaction-row" data-patch-key="${provider}" data-compaction-provider="${provider}" data-compaction-harness="${provider}">
     <h4>${label}</h4>
@@ -48,11 +45,11 @@ export function scopedCompactionEditorHtml({ scope, prefix = `compaction-${scope
     <${heading} id="${esc(prefix)}-heading">${scopes[scope].heading}</${heading}>
     <p class="sub">${COMPACTION_TIMING}</p>
     <p class="sub" data-compaction-support role="status" hidden></p>
-    ${harnesses.map((harness) => rowHtml(harness, prefix)).join("")}
+    ${STARTABLE_PROVIDERS.map((harness) => rowHtml(harness, prefix)).join("")}
   </section>`;
 }
 
-function rowControls(section, [provider]) {
+function rowControls(section, { id: provider }) {
   const root = section.querySelector(`[data-compaction-provider="${provider}"]`);
   return { provider, root, input: root.querySelector("input"), save: root.querySelector("[data-compaction-save]"),
     inherit: root.querySelector("[data-compaction-inherit]"), harness: root.querySelector("[data-compaction-harness-default]"), effective: root.querySelector("[data-compaction-effective]"),
@@ -141,7 +138,7 @@ export function mountScopedCompactionEditor(root, { scope, ownerId, deviceId, ca
   const section = [...root.querySelectorAll("[data-compaction-editor]")].find((node) => node.dataset.compactionEditor === prefix);
   const address = scopes[scope].address(deviceId, ownerId);
   const state = { scope, active: true, value: null, supported: false, harnessDefault: false, pending: null };
-  const rows = harnesses.map((harness) => rowControls(section, harness));
+  const rows = STARTABLE_PROVIDERS.map((harness) => rowControls(section, harness));
   const paint = () => rows.forEach((row) => paintRow(row, state));
   const record = watchSettingsRecord(address, (value) => { state.value = value; paint(); }, { owner: section });
   const support = watchSettingsRecord(compactionSupportAddress(deviceId), (value) => {

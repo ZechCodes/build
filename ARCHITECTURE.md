@@ -91,7 +91,7 @@ reads `AccountPolicy.build_webrtc` (default true within those gates) and
 service. A null tunnel override inherits legacy `tunnel_access` or the
 [invite rollout](skriftapp/README.md#independent-grants-rollout). The
 migration leaves existing false policies denied for operator review. Neither
-the Build role nor the preview plan enables a service. Grant revisions are
+the Build role nor the alpha plan enables a service. Grant revisions are
 audited independently. The heartbeat combines revisions into a change hint
 that prompts another claim.
 
@@ -122,8 +122,8 @@ previous provisioning policy.
 
 ### Connection usage
 
-The issuer reports the **Invite preview** allowances of 10 GB of TURN egress
-per UTC month and three hosted tunnels. These preview limits may change.
+The issuer reports the **Invite-only alpha** allowances of 10 GB of TURN egress
+per UTC month and three hosted tunnels. These alpha limits may change.
 `skriftapp/buildapp/plans.py` resolves the plan and any per-account overrides
 from `AccountPolicy`. The Build role (member or admin), Skrift permissions,
 alpha membership, tunnel access and promotion revision are independent.
@@ -1996,11 +1996,25 @@ device bearer over HTTPS. The bridge verifies it with its approving issuer
 and uses the verified family and endpoint epochs to fence admission and
 output (`http/discovery.rs`, `http/auth.rs` under `bridge/src/`).
 
-`POST /v1/sessions` negotiates the wire version and returns an Opening,
-greeting and mounted operation IDs. `PATCH /v1/sessions/{session_id}`
-forces fresh verification of the bearer for the same binding, extends the
-live Opening when authorized and leaves its generation in place. An expired
-Opening stays ended. `DELETE` retires it. Explicit REST resources use
+`POST /v1/sessions` requires a successful issuer check, negotiates the wire
+version and returns an Opening, greeting and mounted operation IDs. Browser
+and desktop clients send `PATCH /v1/sessions/{session_id}` roughly every
+20 seconds with jitter. Each PATCH checks with the issuer, keeping the same
+Opening and generation. A new bearer replaces the previous one only after
+verification. An expired Opening stays ended. `DELETE` retires it.
+
+During an issuer outage (#963), a timely PATCH with the exact credential
+already verified for this live Opening can continue it for another 30 seconds.
+Both tunnel and Direct HTTPS keep serving requests and streams, even across
+bearer expiry. Only that Opening can use this authority. The client keeps
+trying to rotate the bearer, and every renewal still contacts the issuer.
+This trades prompt revocation during an outage for availability. A signed-out
+client, removed device or blocked account can retain an existing session
+until the issuer answers. An explicit refusal fences access immediately.
+Local shutdown, endpoint replacement and missed renewal deadlines still end
+access. Neither an outage nor a saved address authorizes a new session.
+
+Explicit REST resources use
 `X-Build-Session` and the shared reply frame, including for journaled writes.
 The catalogue and generated resource contract live under
 [`http/routes/`](bridge/src/http/routes/README.md).
@@ -2045,10 +2059,10 @@ The HTTP verifier caches bearer digests and short-lived hosted evidence. It
 reserves 16 of 64 waiter and lookup-job slots and three of eight concurrent
 issuer lookups for established credentials and live-Opening renewals. A
 previously verified digest can qualify while its exact verified binding has a
-live Opening. Expired evidence still requires fresh issuer verification.
-An Opening can have two renewal attempts in flight, including issuer work
-that outlives its request. Renewal requires fresh issuer evidence, read scope
-and the exact Opening binding before it extends authority.
+live Opening. An Opening can have two renewal attempts in flight, including
+issuer work that outlives its request. The outage exception above keeps
+the same binding, scopes and local revocation checks. It never extends the
+verifier's reusable cached evidence or authorizes a rotated bearer.
 
 A resource call refused with 429 `overloaded`, by its buffer admission or by
 the verifier's, writes one bridge log line
@@ -2988,8 +3002,8 @@ of the originating conversation. See [secret wire](docs/secret-wire.md).
   3.84.0 adds optional `snooze` on alerts and the paired `alerts.snooze`
   and `alerts.unsnooze` operations (#748). The HTTPS opening can omit both.
   3.82.0 defines the opt-in [dynamic model catalog](#dynamic-model-catalog-2059).
-  A qualified Linux dev bridge advertises `models.dynamicCatalog` when
-  OpenCode (#2065) or Pi RPC (#2141, #2070) is explicitly enabled.
+  Linux and macOS bridges advertise `models.dynamicCatalog` during startup discovery
+  and when Pi RPC or OpenCode has a catalog or an installation error.
   3.81.0 adds `voice.services.list` and `voice.services.v1` to authorized
   HTTPS Openings and greeted peers (#2042). The optional
   `voice_services_list` HTTP operation reads the local registry. Clients
@@ -7641,8 +7655,8 @@ agent settings or migrates explicit pins. Any future automatic migration of
 pins needs its own policy for opting in, session continuity, and effort.
 The model menu does not verify account quota, access on a paid turn, or
 worktree-specific overrides. Codex already uses `model/list` for both
-carriers. Pi still exposes the installed version without discovering its
-configured providers' models.
+carriers. On Linux and macOS, Pi RPC probes the installed Pi version. Asking the
+legacy carrier by name could execute a wrapper on PATH.
 A spawn is refused on a model the CLI cannot run, before anything is written
 or started: `AgentSpawnPlan::probe_and_scaffold` (`bridge/src/delivery.rs`)
 asks `refuse_unrunnable` with the `AppState`'s readings, which asks the CLI
@@ -7829,8 +7843,13 @@ An explicit saved ID stays visible through discovery changes. Only a
 complete, ready, fresh list confirms a missing model. Optional
 `dropped_models` (zero when omitted) leaves a missing choice unconfirmed.
 Matched models still offer their own effort levels. Known sign-out,
-unavailability and catalog overflow have their own messages. The app displays
-`pi_rpc` as Pi and `pi` as Pi TUI.
+unavailability and catalog overflow have their own messages. The app calls both Pi carriers Pi. New work uses
+`claude_adk` for Claude Code and `codex_app_server` for Codex. Pi (`pi_rpc`)
+and OpenCode (`opencode`) follow the device's dynamic offer. The app resolves
+old choices when it reads them, keeping the stored settings intact. A saved
+Pi choice without a native offer and a Codex installation without a supported
+app server show as unavailable. Existing conversations keep their original
+carrier and open in chat, including panels once saved in terminal mode.
 
 | Client and bridge combination | Catalog and saved selections |
 | --- | --- |
@@ -7838,37 +7857,69 @@ unavailability and catalog overflow have their own messages. The app displays
 | Legacy client reads from a current bridge | Omitted or false opt-in keeps the legacy catalog shape and static Pi TUI entry. |
 | Current client connects to an older bridge without `models.dynamicCatalog` | The app requests the legacy catalog and withdraws cached dynamic choices. Saved model and harness IDs remain available to display. |
 | Current bridge withdraws just one harness | After refresh the other eligible harness stays offered. A saved selection on the disabled harness keeps its identity and cannot start until enabled. |
-| Production bridge | The installed Pi RPC opt-in is unavailable. Existing Pi TUI agents retain `pi` and their terminal. |
+| Linux and macOS, production or dev | Both channels use the same installation and version checks. |
 
-#### OpenCode on the dev bridge (#2065)
+#### Installed Pi RPC and OpenCode on Linux and macOS (#984, #985)
 
-On Linux dev, `buildctl` reads `opencode.toml` from the environment's state
-directory and passes its `binary` selection as `BRIDGE_OPENCODE_BIN`. An
-absolute path selects that executable. Set `binary = "auto"` to opt in to
-discovery at startup. Build checks absolute `PATH` entries and their npm
-installations, the native OpenCode user install, `~/.local/bin`, and mise's
-`opencode/latest` installation. It resolves files directly and skips wrapper
-scripts and version-manager shims, including hard links to known managers in
-the candidate's directory or on `PATH`. An explicit path is authoritative.
-Startup checks the first native candidate's stable version before advertising the device
-capability. The version probe is bounded and its output stays private. Build
-uses the same resolved path directly for the version probe, catalog and
-sessions. Restarting with `auto` picks up a changed installation target.
-Each native server verifies authentication and version. Discovery
-checks the MCP and model API before publishing selectable models. The supported
-version range is stable 2.x starting at 2.6.7.
+The [installation table](docs/using.md#pi-and-opencode-on-linux-and-macos) lists the
+supported layouts. `harness/installed/discovery.rs` runs one qualification
+job per enabled harness, off the app lock. The greeting can advertise the
+catalog protocol immediately. An empty search or `off` publishes no row.
+An unusable install publishes an existing typed discovery error and no
+models. A qualified launch target is installed once in the device readings
+before starting its independent catalog producer. Saved choices survive
+disablement. Session admission and authenticated creation consult the same
+readings. There is no change to the wire version.
 
-Moving `opencode.toml` aside and deploying the same dev SHA withdraws the
-capability and offer after the bridge restarts. Saved defaults, role rows and
-agent selections retain their harness identity. An OpenCode session refuses
-to start while the harness is unavailable.
-Changing the device default applies to new work. A role selects the first
-declared model that the device catalog can confirm. Both HTTP and MCP use the
-completeness-aware offer. The Pi RPC opt-in is independent.
+`harness/installation.rs` checks up to 64 absolute PATH entries, fixed
+service locations and bounded mise release candidates. Linux package paths
+are in `installation/linux.rs`. It skips scripts and manager aliases, including
+hard links. An explicit `BRIDGE_PI_BIN` or `BRIDGE_OPENCODE_BIN` path is
+authoritative. Missing settings and `auto` select discovery. Dev buildctl
+maps the respective `pi.toml` and `opencode.toml` files to these variables.
+Removing a dev override restores discovery. Production service installations
+preserve explicit settings and support systemd drop-ins.
+
+Build bypasses the Arch launchers. OpenCode's native executable must report
+stable 2.x from 2.6.7. Its server subsequently verifies authentication,
+version, MCP configuration and model API. Pi accepts native releases or a
+verified npm entry with its own absolute Node runtime. Build checks the
+package identity, declared bin, version, Node requirement and file identities.
+The startup probes use separate temporary homes, a cleared environment and
+a three-second limit each. Each search has ten seconds in total, including
+Node checks. Automatic discovery probes distinct launch targets in order
+until one qualifies. Otherwise the newest identified release determines
+the failure. An explicit path gets one attempt. Each carrier retains the resolved launch target
+until restart. The bridge never asks an installer or shim to resolve it.
+
+#### Mac harness lifetime and local trust (#985)
+
+The LaunchAgent preserves the installing PATH and explicit harness settings.
+`installation/darwin.rs` also searches both Homebrew prefixes. Each native
+program, including Node, must be a thin or universal Mach-O executable
+with a slice for the bridge architecture. The Homebrew Pi wrapper leads to
+the package in the Cellar. Build launches Node with the checked entry file.
+
+A supervisor starts the agent in its own process group. It watches for pipe
+EOF with kqueue even when data remains unread. When the bridge dies or the
+agent exits, it enumerates reachable descendants, checks their PID, kernel
+identity and start time before signalling them, then ends the group before
+reaping its leader. The scoped MCP server watches its parent for exit.
+As with Claude Code and Codex, a child that left the group and lost its
+parent before observation may survive. Linux keeps its child subreaper.
+
+On 1 January 2027 the user accepted the Mac account as the trust boundary.
+Build does not isolate programs running as the same user from each other.
+Pi receives a fresh 0600 Unix socket in a 0700 directory for each launch.
+Build checks the connecting UID with `getpeereid`, the socket identity,
+the proxy and Pi executables and their ancestry up to the pinned supervisor.
+These checks guard against accidental cross-session connections. The owner,
+tool surface and token stay bound to the scoped server. OpenCode uses a
+separate loopback password and checks session ownership on each tool call.
 
 #### Private OpenCode transport (#2061)
 
-The Linux transport takes an absolute path to an installed native OpenCode
+The transport takes an absolute path to an installed native OpenCode
 binary. The bridge starts one supervised `serve --stdio` process per agent
 with an ephemeral IPv4 loopback port and a unique environment password.
 OpenCode removes that password before spawning tools. The bridge validates
@@ -7882,7 +7933,7 @@ The supervisor lives in the bridge’s child placement, holds an stdin lease
 from the bridge, and reaps the OpenCode tree. It observes the lease while
 waiting for the placement release, so a bridge crash can end startup
 before OpenCode runs. Lease closure also ends the live server on abrupt
-bridge death. The supervisor adopts orphaned descendants and cleans up
+bridge death. On Linux the supervisor adopts orphaned descendants and cleans up
 processes that started another process group. OpenCode stderr is discarded
 and stdout after startup is drained to a sink.
 
@@ -7909,14 +7960,14 @@ model-specific variants and typed states. An empty initial snapshot and a
 timed-out discovery have separate outcomes. Providers can add models after
 initial activation, so absence is unresolved in the private catalog, even
 when the sanitizer discarded no rows. Publishing this distinction is part
-of the public catalog rollout. The catalog remains withheld from public clients.
+of the public catalog rollout. The picker publishes only sanitized observations.
 
 #### Private OpenCode sessions (#2062)
 
-The Linux session adapter starts the supervised transport and confirms an
+The session adapter starts the supervised transport and confirms an
 exact provider, model and variant through the private catalog and the session
 read-back. Model changes are frozen into queued turns and applied at native
-idle boundaries. OpenCode is offered only on qualified Linux dev devices.
+idle boundaries. Both channels use the same qualification.
 On a bridge binary built with the testing feature, the internal fixture can
 submit the provider through the normal agent and thread RPCs by setting
 `BUILD_TEST_ENABLE_OPENCODE=1` and `BUILD_TEST_OPENCODE` to an absolute
@@ -7965,12 +8016,12 @@ times when present.
 
 #### Private Pi RPC transport (#2066)
 
-The Linux adapter qualifies an absolute native Pi executable with an isolated
+The adapter qualifies the resolved Pi command with an isolated
 version check. Pi 1.4.0 or a newer stable 1.x release must answer the commands
 for state, models, thinking levels and native MCP. The bridge places the
 ephemeral `--mode rpc` process in the agents slice where systemd is available.
-Its supervisor inherits the RPC stdin pipe as a lease, then reaps Pi and its
-detached descendants when the bridge closes the pipe or dies. A bounded reader
+Its supervisor inherits the RPC stdin pipe as a lease. When it closes, Linux
+reaps Pi and its detached descendants. macOS uses the group policy above. A bounded reader
 splits stdout at LF and correlates command replies by ID. Streaming events have
 a separate bounded queue. Pi stderr and native error strings stay private.
 
@@ -7995,26 +8046,26 @@ The native list can omit models, so an absent ID stays unresolved. Live
 selection checks the model's levels at an idle boundary and confirms the
 native result. The RPC setters keep global defaults intact.
 
-#### Pi RPC sessions on the dev bridge (#2067, #2141, #2070)
+#### Pi RPC sessions (#2067, #2141, #2070, #984)
 
-Build registers `pi_rpc` as Pi alongside `pi` as Pi TUI. On Linux dev,
-`buildctl` reads the absolute `binary` path in `pi.toml` under the dev state
-root and passes it as `BRIDGE_PI_BIN` to the installed service (#2141). The
-bridge checks the native ELF and requires stable Pi 1.x starting at 1.4.0.
-The version check uses an empty temporary home. The catalog and sessions use
-Pi's normal provider configuration. Removing the file and deploying the same
-verified SHA withdraws Pi RPC from the device after restart. OpenCode uses its
-own opt-in.
+Build registers `pi_rpc` as Pi. Existing terminal sessions keep their
+original `pi` carrier. For a new agent, a saved `pi` preference selects
+`pi_rpc` only when the device offers it. Otherwise Pi appears unavailable
+with a reason. Build never falls back to a terminal for this choice.
 
-The Linux test bridge can offer Pi RPC. The local fixture opts in with the `testing`
-feature, `BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute
-`BUILD_TEST_PI` executable and a temporary home containing the bridge state.
-It uses the Dev channel configuration with isolated state and services. The
-production channel offers neither Pi RPC route. In testing mode, the
-special `pi_rpc` choice in agent creation schemas is confined to the
-isolated Pi session's scoped MCP server. On the installed Linux dev route,
-authenticated Coding and Project sessions discover Pi RPC when the device
-opts in. A child created through those tools is a Build
+The supervisor spawns the checked native file directly or invokes the
+checked Node executable with Pi's absolute entry file as its first argument.
+The same pair is used for version checks, catalog, auth and sessions.
+No shell sits between supervisor and Pi. For either launch, the proxy
+executable must match Build and the proxy's grandparent must be this
+session's supervisor.
+
+The isolated Pi test route still requires the testing feature,
+`BUILD_TEST_ENABLE_PI_RPC=1`, `PI_OFFLINE=1`, an absolute `BUILD_TEST_PI`
+and a temporary Dev home containing bridge state. Its special schema is
+confined to that Pi session's scoped MCP server. Installed Linux and macOS bridges
+offer qualified Pi RPC to authenticated Coding and Project sessions.
+A child created through those tools is a Build
 roster agent with a `created_by` link. Pi's supported RPC stream describes
 the current session and its tool calls, so it supplies no native child rows.
 
@@ -8482,17 +8533,17 @@ Router sessions have no task-secret capability.
 
 The workspace and project agent creation tools negotiate OpenCode and Pi RPC
 independently through `agents.create.opencode` and `agents.create.pi_rpc` on
-the same authenticated discovery path. An opted-in installed Linux dev bridge
+the same authenticated discovery path. An installed Linux or macOS bridge
 advertises each eligible harness while its catalog
 is loading. When either is offered, both creation schemas accept string
 effort values. Use `list_harnesses` to get the exact provider/model IDs and
 their OpenCode variants or Pi thinking levels.
 
-| Installed Linux dev opt-ins | Dynamic choices in each creation schema | Effort field |
+| Qualified installations | Dynamic choices in each creation schema | Effort field |
 | --- | --- | --- |
 | Neither | None | Legacy enumerated values |
-| `opencode.toml` only | OpenCode (`opencode`) | String |
-| `pi.toml` only | Pi (`pi_rpc`) | String |
+| OpenCode only | OpenCode (`opencode`) | String |
+| Pi only | Pi (`pi_rpc`) | String |
 | Both | OpenCode and Pi | String |
 
 Before either tool creates a conversation or changes a roster, the daemon
@@ -8502,7 +8553,9 @@ schemas cannot authorize a disabled harness or an effort for the wrong
 model or harness. Listed available models in a partial catalog are usable.
 An absent model stays unconfirmed until a complete catalog can settle it.
 The saved worker uses the admitted choice, and a newly created coordinator
-uses its own project setting. Pi TUI retains the static `pi` entry.
+uses its own project setting. The legacy catalog retains `pi`, `claude` and
+`codex` for compatibility. Creation tools and `list_harnesses` offer the
+native providers.
 
 A protected action requires fresh discovery before the adapter sends it. The
 receiving daemon checks the current session and its allowed surface under the
@@ -11700,6 +11753,10 @@ on a relay path goes through normal reconnect, which can dial with STUN
 alone. Losing account access closes the peer. The independent bridge
 check covers an app that has gone offline.
 
+A relay restart leaves established HTTPS and WebRTC traffic alone. Presence
+can still say offline until a heartbeat reaches the recovered issuer. That
+hint does not retire a working peer. Removal from the account still does.
+
 After both a minute away and a minute without peer traffic, a visible
 WebRTC return checks the old carrier with a 1.5 s ping and starts a fresh
 dial alongside it. An iframe taking focus inside the document counts as
@@ -11728,7 +11785,8 @@ terminals, wake and voice use the resulting selection. The app renders the
 list from disk before refreshing. The [pairing decision](#independent-connection-grants)
 `transport.build_webrtc` takes precedence when present. If absent, the picker
 uses `transport.rtc_allowed`. A saved choice remains pinned. A new independent
-listing alone never imports a tunnel as the default.
+listing can make an already assigned Build HTTPS tunnel eligible for Automatic.
+It never pins that tunnel or reserves a slot.
 The device listing also includes per-address HTTPS registrations. Only an
 explicit direct termination declaration on a current registration can create
 a Direct HTTPS option. Unknown termination still requires tunnel consent.
@@ -11764,19 +11822,57 @@ ask for confirmation and warn about losing the last route.
 
 | Saved choice or first launch | Client behavior |
 | --- | --- |
-| Automatic | Try only registrations marked Direct and policy-allowed WebRTC. If neither is available, offer the picker. Tunnels, added URLs and unknown termination always require a choice. |
+| Automatic | Try ready Direct HTTPS addresses first, then an existing ready Build HTTPS tunnel, then policy-allowed WebRTC. Personal HTTPS, manually added URLs and unknown termination still require a specific choice. |
 | Explicit choice | Only try that option. If it disappears, fails or becomes restricted, keep the selection and offer recovery. A changed address, operator, disclosure revision or hosted assignment needs fresh confirmation. |
 | Upgrade with a working HTTPS selection | The original migration imports a choice from the cached listing and URL setting. That choice lasts only while the pairing identity matches. |
 | First listing with a pairing generation | Return to Automatic once, even if the device ID and keys have not changed. Choices saved before this update have no generation to verify. Choose a preferred route again to pin it for this pairing. |
-| New client, new pairing or later tunnel assignment | Start on Automatic. A promotion or newly available tunnel never moves Automatic onto a tunnel. |
+| New client, new pairing or later tunnel assignment | Default to Automatic on a new pairing. A later assignment can join a future dial without replacing a live eligible winner. |
 
-Automatic remembers the last successful eligible option for each account, device
-and pairing generation. Otherwise the first Direct address goes first. After
-100 ms, start WebRTC if available, then stagger remaining Direct addresses by
-100 ms. Advance immediately after failure. Each attempt owns provisional
-resources until a supported, authenticated `session.hello` wins. Cancel the
-other dials before adoption. An origin excluded by the current document policy
-is skipped without navigation. Run the controlled first and repeat timing
+**Only use end-to-end encrypted connections** is off by default. The switch
+chooses restricted Automatic in one write, including from a pin. Its distinct
+stored ID `automatic-e2ee` makes the preceding reader block an unknown choice.
+The switch applies to this account and device pairing on this client. Explicit
+pins replace Automatic. While a choice read can still succeed, the app
+withholds new dials, including delayed candidates in an Automatic race.
+If IndexedDB is absent or the local UI store stops retrying for this page,
+the app uses encrypted-only Automatic in memory, without overwriting any
+saved choice. The same rule applies when a change notice arrives in another
+tab. An eligible live WebRTC session keeps serving the same pairing and
+the app closes a live HTTPS session. The picker reports failed saves.
+
+`automaticEligible` filters the authenticated offers before looking up
+history, scheduling attempts or probing a route. Turning on the switch
+retires an active session that no longer qualifies. Reconnect, wake and
+HTTP recovery use the same selection. An empty restricted plan blocks with a message in the picker.
+
+WebRTC qualifies even when TURN relays the traffic. The Cloudflare tunnel
+never qualifies. Today's Direct registrations declare termination but do not
+carry a separate owner assurance bound to the current address and key. The
+app treats them as unmarked, including Tailscale names. No URL, certificate
+name or local hint supplies that assurance.
+
+**Open before production (#968).** The dev picker and setup dialog explain
+that Cloudflare can read or change tunnel traffic. Older setup promised a
+separate choice and some account grants required no setup at all. Decide how
+existing users learn of the change before their first Automatic tunnel dial,
+including a losing race. A ready assignment and a promotion notice prove no
+consent. Add any required gate to `automaticEligible` before release.
+
+On a fresh dial, history can move a Direct address ahead of other Direct
+addresses only. A live WebRTC session can survive a new or withdrawn tunnel.
+A wake must not start a speculative WebRTC replacement ahead of a ready tunnel.
+On withdrawal the live HTTP endpoint must still match the current selection,
+even if a retry retained an earlier WebRTC dial key.
+
+`automaticRoutes.js` staggers starts by 100 ms and advances immediately on
+ordinary failure. WebRTC can authenticate in parallel with the tunnel. If
+WebRTC passes its greeting first, hold it until the tunnel succeeds, fails
+or reaches 1,500 ms from its own start. On failure or expiry, a ready WebRTC
+candidate can take over immediately. A slow tunnel can still win if no other
+candidate is ready. Recheck authority and link health before adoption.
+Cancel losing attempts before publishing the authenticated `session.hello`.
+An origin excluded by the current document policy is skipped without
+navigation. Run the controlled first and repeat timing
 fixture from `spa` with `BUILD_ROUTE_TIMINGS=1 ../scripts/heavy-build.sh --short-test test/connectionOffline.test.js`.
 
 `connectionChoices.js` saves a local choice under the authenticated account,
@@ -11943,7 +12039,10 @@ and clears its renderer storage on sign-out. An issuer-verified fingerprint
 fills an unpinned desktop setting only if its address and selection still
 match. Retiring a device frees its saved address slot.
 
-An expired bearer, closed stream, or old-opening 401 retires the exact opening.
+A missed Opening deadline, closed stream or old-opening 401 retires the
+exact opening. A temporary issuer failure during credential rotation leaves
+the last verified bearer available only to the live endpoint. The bridge's
+renewal response sets the next deadline.
 Recovery first resumes the saved grant family. If hosted refuses the family, or
 the bridge refuses a freshly minted bearer at opening, recovery uses Add by
 URL's one-use challenge, bound to the saved device before hosted can mint a

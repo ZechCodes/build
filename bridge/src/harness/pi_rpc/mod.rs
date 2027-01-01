@@ -198,6 +198,8 @@ impl PiBinary {
             binding,
             pid,
             context.bridge_exe.clone(),
+            #[cfg(target_os = "macos")]
+            &self.path,
         ));
         rpc.root = Some(root);
         let probe = tokio::time::timeout(STARTUP_TIMEOUT, rpc.probe(&mut signals))

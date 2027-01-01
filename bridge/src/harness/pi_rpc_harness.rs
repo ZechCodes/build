@@ -18,11 +18,11 @@ const UNAVAILABLE: &str = "Pi RPC is unavailable on this device.";
 pub(crate) struct PiRpcHarness {
     binary: Option<PathBuf>,
     offer_mcp_creation: bool,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     home: Option<PathBuf>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone)]
 pub(crate) struct Launch {
     pub binary: PathBuf,
@@ -34,11 +34,11 @@ impl PiRpcHarness {
     pub(super) const DISABLED: Self = Self {
         binary: None,
         offer_mcp_creation: false,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         home: None,
     };
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) fn admission_fixture(home: &Path) -> Self {
         Self {
             binary: Some(home.join("unused-fixture-pi")),
@@ -47,7 +47,7 @@ impl PiRpcHarness {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn configured(context: &HarnessContext) -> Option<Self> {
         if context.channel != crate::config::Channel::Dev {
             return None;
@@ -68,7 +68,7 @@ impl PiRpcHarness {
         })
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn fixture_configured(context: &HarnessContext) -> Option<Self> {
         if !test_route_requested()
             || std::env::var_os("PI_OFFLINE").is_none_or(|value| value != "1")
@@ -100,19 +100,19 @@ impl PiRpcHarness {
         self.offer_mcp_creation
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn discovery(&self) -> Option<(&Path, &Path)> {
         Some((self.binary.as_deref()?, self.home.as_deref()?))
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn test_route_requested() -> bool {
     cfg!(feature = "testing")
         && std::env::var_os("BUILD_TEST_ENABLE_PI_RPC").is_some_and(|value| value == "1")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn pi_paths_within(home: &Path) -> bool {
     [
         "XDG_CONFIG_HOME",
@@ -244,7 +244,7 @@ impl Harness for PiRpcHarness {
         true
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn spec(
         &self,
         choice: &ModelChoice,
@@ -265,7 +265,7 @@ impl Harness for PiRpcHarness {
         Ok(spec)
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn spec(
         &self,
         _choice: &ModelChoice,
@@ -276,11 +276,11 @@ impl Harness for PiRpcHarness {
     }
 
     fn open_session(&self, request: SessionOpenRequest) -> Result<OpenedSession, HarnessError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             super::pi_rpc::open_session(request)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = request;
             Err(HarnessError::Unsupported("Pi RPC requires Linux.".into()))

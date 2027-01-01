@@ -25,7 +25,7 @@ impl OpenCodeHarness {
         unavailable_reason: None,
     };
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(super) fn fixture(home: &Path) -> Self {
         Self {
             binary: Some(home.join("synthetic-opencode")),
@@ -34,7 +34,7 @@ impl OpenCodeHarness {
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn configured(context: &HarnessContext) -> Option<Self> {
         if internal_route() {
             let binary = std::env::var_os("BUILD_TEST_OPENCODE")?;
@@ -57,7 +57,7 @@ impl OpenCodeHarness {
         }))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn qualified(
         context: &HarnessContext,
         setting: &std::ffi::OsStr,
@@ -83,7 +83,7 @@ impl OpenCodeHarness {
         self.picker_home.is_some()
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub(super) fn discovery(&self) -> Option<(&Path, &Path)> {
         Some((self.binary.as_deref()?, self.picker_home.as_deref()?))
     }
@@ -97,12 +97,14 @@ pub(crate) struct Launch {
 }
 
 pub(crate) fn internal_route() -> bool {
-    cfg!(all(target_os = "linux", feature = "testing"))
-        && std::env::var_os("BUILD_TEST_ENABLE_OPENCODE").is_some_and(|value| value == "1")
+    cfg!(all(
+        any(target_os = "linux", target_os = "macos"),
+        feature = "testing"
+    )) && std::env::var_os("BUILD_TEST_ENABLE_OPENCODE").is_some_and(|value| value == "1")
         && std::env::var_os("BUILD_TEST_OPENCODE").is_some()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn picker_requested() -> bool {
     internal_route()
         && std::env::var_os("BUILD_TEST_ENABLE_OPENCODE_PICKER").is_some_and(|value| value == "1")
@@ -111,7 +113,7 @@ fn picker_requested() -> bool {
 
 /// The picker is an isolated test surface. A normal dev or prod process
 /// cannot acquire it from the session fixture's flags alone.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn picker_home(context: &HarnessContext) -> Option<PathBuf> {
     if !picker_requested() || context.channel != crate::config::Channel::Dev {
         return None;
@@ -132,7 +134,7 @@ fn picker_home(context: &HarnessContext) -> Option<PathBuf> {
     Some(home)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn picker_paths_within(home: &Path) -> bool {
     [
         "XDG_CONFIG_HOME",
@@ -170,7 +172,7 @@ impl Harness for OpenCodeHarness {
     }
 
     fn reports_running_version(&self) -> bool {
-        cfg!(target_os = "linux")
+        cfg!(any(target_os = "linux", target_os = "macos"))
     }
 
     fn models(&self) -> Vec<ModelOption> {
@@ -293,7 +295,7 @@ impl Harness for OpenCodeHarness {
         options: &SpawnOptions,
         context: &HarnessContext,
     ) -> Result<HarnessSpec, HarnessError> {
-        if !cfg!(target_os = "linux") {
+        if !cfg!(any(target_os = "linux", target_os = "macos")) {
             return Err(platform());
         }
         choice.validate().map_err(HarnessError::Setup)?;
@@ -309,11 +311,11 @@ impl Harness for OpenCodeHarness {
     }
 
     fn open_session(&self, request: SessionOpenRequest) -> Result<OpenedSession, HarnessError> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             super::opencode::open_session(request)
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             let _ = request;
             Err(platform())

@@ -1,8 +1,18 @@
 //! Shared ownership and daemon environment rules for native harness children.
 
 use std::ffi::OsString;
+#[cfg(target_os = "macos")]
+mod macho;
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
+#[cfg(target_os = "macos")]
+pub(super) use macos::bind_parent;
+
+#[cfg(target_os = "linux")]
 use std::io;
+#[cfg(target_os = "linux")]
 use std::process::Child;
+#[cfg(target_os = "linux")]
 use std::time::Duration;
 
 use super::{DAEMON_IDENTITY_VARS, INHERITED_AGENT_MARKERS};
@@ -25,6 +35,7 @@ pub(super) fn strip_bridge_authority(command: &mut std::process::Command) {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn reap_tree(server: &mut Child) -> io::Result<()> {
     use rustix::process::{kill_process, wait, Pid, Signal, WaitOptions};
 
@@ -56,6 +67,7 @@ pub(super) fn reap_tree(server: &mut Child) -> io::Result<()> {
 }
 
 /// Bind a stdio server to the process that provided its scoped authority.
+#[cfg(target_os = "linux")]
 pub(super) fn bind_parent(parent_env: &str) -> io::Result<()> {
     use rustix::process::{getppid, set_parent_process_death_signal, Pid, Signal};
 
@@ -78,6 +90,7 @@ pub(super) enum NativeBinaryError {
 }
 
 pub(super) fn check_native_binary(binary: &std::path::Path) -> Result<(), NativeBinaryError> {
+    #[cfg(target_os = "linux")]
     use std::io::Read;
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
@@ -95,11 +108,18 @@ pub(super) fn check_native_binary(binary: &std::path::Path) -> Result<(), Native
     if !mode.is_file() || mode.permissions().mode() & 0o111 == 0 {
         return Err(NativeBinaryError::Unavailable);
     }
-    let mut magic = [0; 4];
-    file.read_exact(&mut magic)
-        .map_err(|_| NativeBinaryError::Unavailable)?;
-    if magic != *b"\x7fELF" {
+    #[cfg(target_os = "macos")]
+    if !macho::check(&mut file) {
         return Err(NativeBinaryError::NotNative);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut magic = [0; 4];
+        file.read_exact(&mut magic)
+            .map_err(|_| NativeBinaryError::Unavailable)?;
+        if magic != *b"\x7fELF" {
+            return Err(NativeBinaryError::NotNative);
+        }
     }
     Ok(())
 }

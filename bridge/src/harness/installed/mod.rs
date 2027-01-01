@@ -468,7 +468,7 @@ impl Readings {
         self.dynamic_catalog.load_full()
     }
 
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     pub(crate) fn with_creation_fixtures(
         home: &std::path::Path,
         opencode: bool,
@@ -776,7 +776,7 @@ pub fn readings() -> &'static Arc<Readings> {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {
     let opencode = super::opencode_harness::OpenCodeHarness::configured(context);
     let pi_rpc = super::pi_rpc_harness::PiRpcHarness::configured(context);
@@ -806,7 +806,7 @@ pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readi
     readings
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn readings_for_context(context: &super::HarnessContext) -> Arc<Readings> {
     let _ = context;
     Arc::clone(readings())

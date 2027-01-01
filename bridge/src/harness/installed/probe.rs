@@ -79,7 +79,7 @@ fn run_version_flag_within(binary: &str, deadline: std::time::Duration) -> std::
 
 /// An already verified native OpenCode file, with a bounded, silent version
 /// probe that inherits no provider or Build environment.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn opencode_version(binary: &str, home: &std::path::Path) -> Option<Version> {
     let mut command = child::command(binary, &["--version"], false);
     command
@@ -93,7 +93,7 @@ pub(crate) fn opencode_version(binary: &str, home: &std::path::Path) -> Option<V
 }
 
 /// Test Pi's native version under an empty home with no provider environment.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn pi_rpc_version(binary: &std::path::Path, home: &std::path::Path) -> Option<Version> {
     let mut command = child::command(binary.to_str()?, &["--version"], false);
     command

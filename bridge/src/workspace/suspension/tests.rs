@@ -139,7 +139,7 @@ fn suspension_recovers_before_and_after_discard_commit() {
 
 #[test]
 fn suspension_recovers_resume_before_and_after_publishing_checkout() {
-    for commit in [false, true] {
+    for (commit, rolled_back) in [(false, false), (false, true), (true, false)] {
         let fixture = Fixture::new();
         let boundary = fixture.boundary();
         let guard = boundary.validate().unwrap();
@@ -155,6 +155,13 @@ fn suspension_recovers_resume_before_and_after_publishing_checkout() {
         if commit {
             set_phase(&mut row, Phase::Resumed);
             publish(&guard, &row).unwrap();
+        } else if rolled_back {
+            row.suspension
+                .clone()
+                .unwrap()
+                .rollback_resume(&guard, &mut row, &budget(stop()))
+                .unwrap();
+            assert!(!path.exists());
         }
 
         let recovered = fixture.read_after_restart();
@@ -170,6 +177,79 @@ fn suspension_recovers_resume_before_and_after_publishing_checkout() {
         }
         assert_eq!(fs::read(path.join(".env")).unwrap(), b"protected");
         assert_eq!(fixture.read_after_restart().status, WorkspaceStatus::Ready);
+    }
+}
+
+#[test]
+fn suspension_restart_rolls_back_a_private_branch_create_and_fast_forward() {
+    let fixture = Fixture::new();
+    let source = &fixture.row.directories[0].source_path;
+    let checkout = &fixture.row.directories[0].path;
+    let source_git = git2::Repository::open(source).unwrap();
+    let original = source_git.refname_to_id("refs/heads/crash").unwrap();
+    git_in(source, &["worktree", "remove", checkout.to_str().unwrap()]);
+    git_in(
+        source,
+        &[
+            "clone",
+            "--branch",
+            "crash",
+            source.to_str().unwrap(),
+            checkout.to_str().unwrap(),
+        ],
+    );
+    git_in(
+        checkout,
+        &["commit", "--allow-empty", "-m", "Private commit"],
+    );
+    git_in(checkout, &["branch", "private-side"]);
+    let new_tip = git2::Repository::open(checkout)
+        .unwrap()
+        .refname_to_id("refs/heads/crash")
+        .unwrap();
+
+    let Prepared {
+        mut record,
+        inventories,
+    } = fixture.prepare();
+    let boundary = fixture.boundary();
+    let guard = boundary.validate().unwrap();
+    let mut row = fixture.row.clone();
+    row.locked = true;
+    row.status = WorkspaceStatus::RecoveryBlocked;
+    row.suspension = Some(record.clone());
+    publish(&guard, &row).unwrap();
+    record.create_area(&guard).unwrap();
+    row.suspension = Some(record.clone());
+    publish(&guard, &row).unwrap();
+    record
+        .apply_suspend(&guard, &inventories, &budget(stop()))
+        .unwrap();
+    for branch in ["crash", "private-side"] {
+        assert!(git::branch_protected(source, branch));
+        assert_eq!(
+            source_git
+                .refname_to_id(&format!("refs/heads/{branch}"))
+                .unwrap(),
+            new_tip
+        );
+    }
+
+    assert_eq!(fixture.read_after_restart().status, WorkspaceStatus::Ready);
+    assert_eq!(
+        source_git.refname_to_id("refs/heads/crash").unwrap(),
+        original
+    );
+    assert!(source_git.refname_to_id("refs/heads/private-side").is_err());
+    let local_git = git2::Repository::open(checkout).unwrap();
+    for branch in ["crash", "private-side"] {
+        assert!(!git::branch_protected(source, branch));
+        assert_eq!(
+            local_git
+                .refname_to_id(&format!("refs/heads/{branch}"))
+                .unwrap(),
+            new_tip
+        );
     }
 }
 

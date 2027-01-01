@@ -87,6 +87,11 @@ const openTask = async page => {
   await page.locator(".task-compose-body textarea").waitFor();
 };
 
+const openPdf = page => page.evaluate(data => {
+  const source = async () => ({ body: { pages: [data], mime: "application/pdf", onBuilt() {} } });
+  window.views.openAttachmentLightbox([{ trigger: document.body, kind: "pdf", name: "notes.pdf", source }], 0);
+}, reportPdf(1).toString("base64"));
+
 it("opens the editors, diagrams, terminal and PDF for the first time after a release", async () => {
   await session.withPage(async ({ page }) => {
     const { requests, swap } = await boot(page);
@@ -131,10 +136,7 @@ it("opens the editors, diagrams, terminal and PDF for the first time after a rel
       pane.dispose();
       host.remove();
     });
-    await page.evaluate(data => {
-      const source = async () => ({ body: { pages: [data], mime: "application/pdf", onBuilt() {} } });
-      window.views.openAttachmentLightbox([{ trigger: document.body, kind: "pdf", name: "notes.pdf", source }], 0);
-    }, reportPdf(1).toString("base64"));
+    await openPdf(page);
     await page.locator(".pdf-page canvas").waitFor();
     expect(requests.slice(start).filter(name => !second.has(name))).toEqual([]);
     expect(await page.getByText(updated).count()).toBe(0);
@@ -186,4 +188,30 @@ it.each([390, 1280])("keeps the draft through the reload offer and explicit relo
     await openTask(page);
     await expect.poll(() => draft.inputValue()).toBe("Keep this last edit too.");
   }, { width, height: 844 });
+});
+
+it.each([true, false])("waits for retried PDF styles (recovered=%s)", async recovered => {
+  await session.withPage(async ({ page }) => {
+    await boot(page);
+    let count = 0;
+    await page.route(/pdfPreview-.*\.css/, route => {
+      count++;
+      if (recovered && count === 2) return route.fallback();
+      return route.fulfill({ status: 503, body: "" });
+    });
+    await openPdf(page);
+    await page.locator(".pdf-page canvas, .thread-lightbox .media-card-state").first().waitFor();
+    await expect.poll(() => count).toBe(2);
+    if (recovered) {
+      await page.locator(".pdf-page canvas").waitFor();
+      expect(await page.getByText(updated).count()).toBe(0);
+      return;
+    }
+    await page.getByText(updated, { exact: true }).waitFor();
+    expect(await page.locator(".pdf-page").count()).toBe(0);
+    const close = page.locator(".thread-lightbox-close");
+    const banner = await page.locator("#verbar").boundingBox();
+    expect((await close.boundingBox()).y).toBeGreaterThanOrEqual(banner.y + banner.height);
+    await close.click();
+  }, { width: 390 });
 });

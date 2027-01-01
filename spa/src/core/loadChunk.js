@@ -10,15 +10,33 @@ export class ChunkUnavailable extends Error {
   }
 }
 
-// Vite skips styles already linked from the head, even if they failed. Remove
-// only the failed link so the next call waits for the replacement again.
-function forgetFailedStyle(error) {
-  const prefix = "Unable to preload CSS for ";
-  if (!error?.message?.startsWith(prefix)) return false;
-  const href = error.message.slice(prefix.length);
-  const links = document.head.querySelectorAll('link[rel="stylesheet"]');
-  for (const link of links) if (link.href === href) link.remove();
-  return true;
+// Vite remembers even failed stylesheet URLs. Repeating the import alone
+// would let the viewer open unstyled. Retain the failure across attempts
+// until a replacement link actually finishes loading.
+const styleFailure = "Unable to preload CSS for ";
+function withStyles(load) {
+  let missing;
+  return async () => {
+    if (missing) {
+      const link = missing.cloneNode();
+      await new Promise((resolve, reject) => {
+        link.onload = resolve;
+        link.onerror = () => reject(new Error(styleFailure + link.href));
+        missing.replaceWith(link);
+        missing = link;
+      });
+      missing = null;
+    }
+    try {
+      return await load();
+    } catch (error) {
+      if (error?.message?.startsWith(styleFailure)) {
+        const links = document.head.querySelectorAll('link[rel="stylesheet"]');
+        missing = [...links].find(link => error.message === styleFailure + link.href);
+      }
+      throw error;
+    }
+  };
 }
 
 // Safari caches failed imports but omits the URL from its error. Use Vite's
@@ -38,12 +56,11 @@ async function loadChunk(name, load, loadFrom) {
   try {
     return await load();
   } catch (error) {
-    const address = forgetFailedStyle(error) ? null : retryAddress(name, error);
+    const address = error?.message?.startsWith(styleFailure) ? null : retryAddress(name, error);
     await new Promise(resolve => setTimeout(resolve, 500));
     try {
       return await (address ? loadFrom(`${address}?again=${++attempt}`) : load());
     } catch (failure) {
-      forgetFailedStyle(failure);
       throw new ChunkUnavailable(failure);
     }
   }
@@ -63,7 +80,8 @@ function offerReload(error) {
  * background attempt is silent unless a caller joined it. */
 export function defineChunk(name, load, { onDemand = false, loadFrom = importFrom } = {}) {
   let pending;
-  const get = () => pending ??= loadChunk(name, load, loadFrom).catch(error => {
+  const styled = withStyles(load);
+  const get = () => pending ??= loadChunk(name, styled, loadFrom).catch(error => {
     pending = null;
     throw error;
   });
@@ -73,7 +91,9 @@ export function defineChunk(name, load, { onDemand = false, loadFrom = importFro
 
 /** Called once after boot, never on focus or reconnect. */
 export function warmChunksWhenIdle() {
-  const run = () => Promise.allSettled(warm.splice(0).map(get => get()));
+  if (!warm.length) return;
+  const features = warm.splice(0);
+  const run = () => Promise.allSettled(features.map(get => get()));
   if (typeof requestIdleCallback === "function") requestIdleCallback(run, { timeout: 5000 });
   else setTimeout(run, 1500);
 }

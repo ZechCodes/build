@@ -53,13 +53,25 @@ it("does not import a foreign URL from a failure message or pin the failure", as
   expect(await get()).toBe("part");
 });
 
-it("removes a failed stylesheet so Vite can ask for it again before opening", async () => {
-  const style = link("stylesheet", CHUNK.replace(".js", ".css"));
-  const load = vi.fn().mockRejectedValueOnce(new Error(`Unable to preload CSS for ${style.href}`))
-    .mockImplementation(() => { expect(style.isConnected).toBe(false); return "part"; });
+it("waits for a failed style and keeps trying on the next request", async () => {
+  vi.useFakeTimers();
+  const failed = link("stylesheet", CHUNK.replace(".js", ".css"));
+  const styles = () => document.head.querySelector('link[rel="stylesheet"]');
+  const load = vi.fn().mockRejectedValueOnce(new Error(`Unable to preload CSS for ${failed.href}`)).mockResolvedValue("part");
   const get = defineChunk("pdfPreview", load, { onDemand: true });
-  expect(await get()).toBe("part");
-  expect(load).toHaveBeenCalledTimes(2);
+  const result = get();
+  await vi.advanceTimersByTimeAsync(500);
+  expect(styles()).not.toBe(failed);
+  expect(load).toHaveBeenCalledOnce();
+  styles().dispatchEvent(new Event("error"));
+  await expect(result).rejects.toThrow("Reload");
+  const recovered = get();
+  await vi.advanceTimersByTimeAsync(0);
+  const arrived = styles();
+  arrived.dispatchEvent(new Event("load"));
+  expect(await recovered).toBe("part");
+  expect(styles()).toBe(arrived);
+  expect(document.head.querySelectorAll("link")).toHaveLength(1);
 });
 
 it("keeps failures during idle quiet and leaves a fresh attempt for the user", async () => {
@@ -70,6 +82,8 @@ it("keeps failures during idle quiet and leaves a fresh attempt for the user", a
   const load = vi.fn(refused(SAFARI));
   const get = defineChunk("small", load);
   warmChunksWhenIdle();
+  warmChunksWhenIdle();
+  expect(requestIdleCallback).toHaveBeenCalledOnce();
   expect(load).not.toHaveBeenCalled();
   requestIdleCallback.mock.calls[0][0]();
   await vi.runAllTimersAsync();

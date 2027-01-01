@@ -698,6 +698,13 @@ impl AppState {
         self.board.diff_mut().sync_workspace_summaries(memberships);
     }
 
+    pub(in crate::app) fn workspace_may_refresh_summary(&self, id: &str) -> bool {
+        self.workspaces.get(id).is_none_or(|workspace| {
+            workspace.suspension.is_none()
+                && !self.workspace_claims.suspension_contains(&workspace.root)
+        })
+    }
+
     pub(in crate::app) fn workspace_summary_refresh(
         &self,
         workspace_id: &str,
@@ -832,6 +839,11 @@ impl AppState {
         refresh: DiffCacheRefresh,
         reuse: Reuse,
     ) -> Option<DiffRefreshJob> {
+        if let DiffCacheRefresh::WorkspaceSummary { workspace_id, .. } = &refresh {
+            if !self.workspace_may_refresh_summary(workspace_id) {
+                return None;
+            }
+        }
         let claim = self.board.diff_mut().claim_refresh(refresh.key())?;
         Some(DiffRefreshJob {
             refresh,

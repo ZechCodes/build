@@ -32,6 +32,8 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
     let owner = app.handle(req("workspace.ensure_conversation", params.clone()));
     assert_eq!(owner["ok"], true, "{owner}");
     assert!(app.worktree_roots().values().any(|root| root == checkout));
+    let repositories = vec![checkout.clone()];
+    let cached_summary = seed_workspace_summary(&mut app, &id, &repositories);
     let suspended = app.handle(req("workspace.suspend", params.clone()));
     assert_eq!(suspended["ok"], true, "{suspended}");
     let result = &suspended["result"];
@@ -54,9 +56,14 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
         owner["result"]["run_id"]
     );
 
+    assert_workspace_summary_paused(&mut app, &id, &repositories, &cached_summary);
+
     let deletion = app.handle(req("workspace.delete", params.clone()));
     assert_eq!(deletion["error"]["code"], "locked", "{deletion}");
-    assert_eq!(deletion["error"]["message"], "Resume the workspace before deleting it.");
+    assert_eq!(
+        deletion["error"]["message"],
+        "Resume the workspace before deleting it."
+    );
 
     let resumed = app.handle(req("workspace.resume", params.clone()));
     assert_eq!(resumed["ok"], true, "{resumed}");
@@ -72,6 +79,46 @@ fn suspension_round_trip_keeps_path_conversation_and_unknown_ignored_files() {
         app.handle(req("workspace.ensure_conversation", params))["result"]["run_id"],
         owner["result"]["run_id"]
     );
+}
+
+fn seed_workspace_summary(app: &mut AppState, id: &str, repositories: &[PathBuf]) -> Value {
+    use crate::app::board::cache::DiffCacheEntry;
+
+    app.sync_workspace_summaries(&app.workspace_summary_memberships());
+    let summary = json!({ "clean": true });
+    app.store_diff_entry(DiffCacheEntry::WorkspaceSummary {
+        workspace_id: id.to_string(),
+        repositories: repositories.to_vec(),
+        summary: summary.clone(),
+    });
+    assert_eq!(
+        app.workspace_summary_of(id, repositories).unwrap().1,
+        &summary
+    );
+    summary
+}
+
+fn assert_workspace_summary_paused(
+    app: &mut AppState,
+    id: &str,
+    repositories: &[PathBuf],
+    cached: &Value,
+) {
+    use crate::app::board::cache::DiffCacheRefresh;
+    use crate::app::checkout_counts::Reuse;
+
+    let refresh = app.workspace_summary_refresh(id, repositories.to_vec());
+    assert!(app.claim_diff_refresh(refresh, Reuse::Never).is_none());
+    app.capture_snapshot_board_warmup();
+    assert_eq!(
+        app.workspace_summary_of(id, repositories).unwrap().1,
+        cached
+    );
+    // An empty cache on a fresh bridge must skip the same suspended checkout.
+    app.sync_workspace_summaries(&[]);
+    assert!(app.capture_snapshot_board_warmup().iter().all(|job| {
+        !matches!(job, DiffCacheRefresh::WorkspaceSummary { workspace_id, .. } if workspace_id == id)
+    }));
 }
 
 #[test]

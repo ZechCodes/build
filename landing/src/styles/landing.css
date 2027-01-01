@@ -97,7 +97,8 @@ p { color: var(--copy); line-height: 1.55; font-size: clamp(16px, 1.24vw, 19px);
   .day {
     --film-height: clamp(420px, 100svh - var(--header-height), var(--hero-width) * 9 / 16);
     height: var(--film-height);
-    width: min(70%, var(--film-height) * 16 / 9);
+    --film-width: min(var(--hero-width) * .7, var(--film-height) * 16 / 9);
+    width: var(--film-width);
   }
   .day img, .day video { object-position: 95% center; }
 }
@@ -399,7 +400,14 @@ footer .brand { font-size: 22px; }
   .day button { background: #14191fe8; }
   .day button:hover { background: var(--surface); }
   .frames {
-    mask-image: linear-gradient(90deg, transparent, #0000000d 14%, #0003 22%, #0009 33%, #000e 46%, black 58%);
+    /* Reveal the task titles by 27.5% of the film. On wide screens the
+       headline moves toward the centre, so let the fade follow it. */
+    mask-image: linear-gradient(90deg,
+      transparent 5%, #0000000a 11%, #00000028 16%, #0000005c 19%,
+      #000000bf 23%, #000000e6 25%, #000000fa 27.5%, black 30%
+    );
+    mask-position: max(0px, var(--film-width) - var(--hero-width) * .5 - 300px) 0;
+    mask-repeat: no-repeat;
   }
   .capture {
     background: var(--chat);

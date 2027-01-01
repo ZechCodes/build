@@ -757,18 +757,16 @@ function loseEstablishedConnection(deviceId, lifetime, retryAfterMs = 0) {
   if (!connectionAttempts.isConnecting(deviceId)) closeRendezvous(deviceId);
   const { context, changed } = loseDeviceConnection(deviceId, lifetime);
   if (!changed) return false;
-  // The peer outlived an offline listing, then actually died. Recovery
-  // has already stood down, so leave it eligible for the next online poll.
-  if (context.accountSaysAway && !usesHttp(deviceId) && !connectionAttempts.isConnecting(deviceId)) {
-    deviceWentAway(deviceId);
-    return true;
-  }
   syncHome(context);
   // Before connectOnce hands the lifetime off, its own rejection is the failed
   // fresh attempt and owns the backoff. Starting recovery here would supersede
   // that epoch and turn repeated greeting-time drops into a silent tight loop.
   if (!connectionAttempts.isConnecting(deviceId) && !context.unsupported) {
-    if (retryAfterMs) {
+    // A peer that outlived an offline listing has no recovery timer.
+    // Leave it eligible for the first online poll after it actually dies.
+    if (context.accountSaysAway && !usesHttp(deviceId)) {
+      deviceWentAway(deviceId);
+    } else if (retryAfterMs) {
       const epoch = deviceRecovery.beginAttempt(deviceId, { resetFailures: true });
       deviceRecovery.failed(deviceId, { epoch, retryAfterMs });
     } else {

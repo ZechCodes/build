@@ -6,7 +6,7 @@
 | Authority is specific to the existing Build owner, channel, surface and protected Unix socket. OpenCode receives no Build MCP token. An owned session ID is required on every forwarded tool call, and startup refuses configured servers with a conflicting namespace. | 20/20 | `forwards_only_the_owned_call_to_the_same_mcp_child`, `detects_names_that_collide_after_normalization`, `live_permission_and_scoped_mcp_round_trip` and `live_refuses_a_disabled_configured_build_mcp`. |
 | Native deny rules run first. Build uses a one-time reply on the exact session endpoint. Permission polling is scoped to owned sessions, reports unexpected forms separately and stops on interrupt. | 20/20 | `live_permission_and_scoped_mcp_round_trip` exercises the default ask, owned read, pending ordinary session and explicit project denial. |
 | Server and MCP lifetimes follow their Build owner. Startup failure and close drop the lease. On Linux the supervisor reaps descendants even if they changed process group. The Build MCP child has its own parent-death signal. | 20/20 | `shutdown_after_repeated_failed_health_checks_keeps_exit_status`, `an_expired_readiness_budget_closes_the_lease`, `live_bridge_death_before_gate_release`, `live_delayed_gate_release_starts_one_server`, `live_abrupt_owner_death_closes_server_and_mcp` and `live_four_servers_share_storage_with_ordinary_opencode`. |
-| The private catalog passes only validated display metadata, IDs and variants. Empty, timed-out and failed discovery remain distinct. A missing saved ID remains unresolved during provider discovery. An initial snapshot is withheld from public clients. | 20/20 | `catalog_admits_only_display_metadata_and_keeps_absent_models_unresolved`, `discovery_distinguishes_settled_empty_failed_and_unsettled` and `live_slow_catalog_preserves_saved_id_across_refresh`. |
+| The private catalog passes only validated display metadata, IDs and variants. Empty, timed-out and failed discovery remain distinct. A missing saved ID remains unresolved during provider discovery. Only sanitized snapshots reach the picker. | 20/20 | `catalog_admits_only_display_metadata_and_keeps_absent_models_unresolved`, `discovery_distinguishes_settled_empty_failed_and_unsettled` and `live_slow_catalog_preserves_saved_id_across_refresh`. |
 
 **Total 100/100 for the private Linux slice.**
 
@@ -45,7 +45,7 @@ cargo test --test opencode_sessions -- --ignored --nocapture
 
 | Control | Score | Evidence |
 | --- | --- | --- |
-| The Linux `testing` feature, dev channel and explicit opt-in must agree. Build state and OpenCode's home and configuration paths are scoped to scratch. The existing session fixture and ordinary greetings withhold the offer. | 20/20 | `isolated_picker_discovers_the_native_catalog`, `privately_registered_opencode_handles_build_chat` and the HTTPS qualification controls. |
+| The Linux `testing` feature, dev channel and explicit opt-in must agree. Build state and OpenCode's home and configuration paths are scoped to scratch. The session-only fixture withholds the picker. | 20/20 | `isolated_picker_discovers_the_native_catalog`, `privately_registered_opencode_handles_build_chat` and the HTTPS qualification controls. |
 | Discovery uses an authenticated supervised native server and publishes only sanitized catalog observations. No Build MCP binding is installed for discovery. Native auto-update and external model catalog fetching are disabled in the isolated path. | 20/20 | `isolated_picker_discovers_the_native_catalog` and the private transport lifecycle tests above. |
 | Completeness and omitted row counts are independent. Only a complete ready offer with no omissions can confirm removal. Older HTTP and MCP consumers only see the legacy field. | 20/20 | `dynamic_catalog_partial_offer_keeps_saved_choices_unresolved_until_a_complete_read`, `mounted_models_resource_honors_only_the_explicit_dynamic_catalog_accept_value` and the guarded MCP catalog test. |
 | The SPA withdraws both offer fields on downgrade and retains explicit IDs. A listed choice remains usable while the native registry adds a second provider. | 20/20 | `modelCatalogAuthority.test.js`, `isolated_picker_discovers_the_native_catalog` and `live_slow_catalog_preserves_saved_id_across_refresh`. |
@@ -53,28 +53,22 @@ cargo test --test opencode_sessions -- --ignored --nocapture
 
 **Total 100/100 for the isolated picker.**
 
-## Linux dev enablement (#2065)
+## Installed Linux production and dev (#2065, #984)
 
 | Control | Score | Evidence |
-|---|---:|---|
-| The dev bridge opts in with an absolute native path or the `auto` selection in `BRIDGE_OPENCODE_BIN`. Discovery and sessions use the same resolved file. The isolated version probe inherits no Build or provider environment. The stable minimum version is 2.6.7, and native servers verify their reported version and required API. | 25/25 | `dev_offer_launches_without_private_route_flags`, `dev_discovery_uses_the_native_install_without_running_the_wrapper`, and `stable_version_gate_starts_at_the_verified_release`. |
-| A wrapper on PATH is never invoked. An invalid explicit path withholds the offer even when discovery could find a native binary. Missing configuration, unsupported versions and the production channel also withhold the offer. | 25/25 | The markers and negative-startup cases in both native dev fixtures and the filesystem discovery tests. |
-| The opted-in RPC, HTTPS and MCP projections preserve completeness. Opted-in clients that only read the legacy array cannot see the partial OpenCode offer. Legacy requests keep their usual response. A ready partial listing keeps saved choices unresolved until they appear. Roles use confirmed models. | 25/25 | `mounted_models_resource_honors_only_the_explicit_dynamic_catalog_accept_value`, `mcp_roles_follow_confirmed_open_code_models_on_refresh`, `modelCatalogAuthority.test.js` and the native dev fixture. |
-| `buildctl` validates the dev device setting before stopping the bridge. Deploying the same SHA after removing the file rewrites the service environment. After restart, the app withdraws the capability and picker choices. Existing OpenCode agents keep their identity and refuse delivery while unavailable. | 25/25 | The buildctl same-SHA deploy fixture, `dev_offer_launches_without_private_route_flags`, `adapterGreeting.test.js` and `browser/dynamicHarnessSurfaces.test.js`. |
+| --- | --- | --- |
+| Discover installed executables off the bridge thread on both channels. Probe the resolved native file with an empty home and cleared environment. Require stable 2.x from 2.6.7. Verify authentication, server version and required APIs on launch. | 25/25 | `stable_version_gate_starts_at_the_verified_release`, `dev_offer_launches_without_private_route_flags`, `production_discovers_opencode_and_resumes_chat`. |
+| Never run a shell wrapper or manager shim. Check the npm package and native bin. An invalid override never falls through to another installation. Failed qualification gives a typed unavailable row without creation authority. | 25/25 | `opencode_npm_requires_its_own_manifest_and_declared_bin`, `dev_discovery_uses_the_native_install_without_running_the_wrapper`, path and hard-link tests. |
+| Preserve completeness across RPC, HTTPS and MCP. Authorize each creation request using the session and current device admission. Confirm the exact selection, interrupt a held request and resume the same chat with its history. | 25/25 | `mounted_models_resource_honors_only_the_explicit_dynamic_catalog_accept_value`, `mcp_roles_follow_confirmed_open_code_models_on_refresh`, production fake-provider fixture and MCP creation matrix. |
+| Keep independent overrides and disabled saved agents. An absent setting restores discovery. An explicit `off` withdraws the offer and refuses delivery. The isolated test picker remains Dev-only. | 25/25 | Same-SHA buildctl rollback and configuration tests, `release_install_preserves_harness_overrides`, `production_unit_keeps_auto_discovery_and_explicit_overrides` and `isolated_picker_discovers_the_native_catalog`. |
 
-**Total 100/100 for dev enablement.**
+**Total 100/100 for Linux production and dev.**
 
-Build Bot owns the dev rollout. Set `binary` in the dev environment's
-`opencode.toml` to the absolute native executable path, then verify the greeting, the
-completeness-aware offer and a short prompt with the harness lead. Use the
-existing dev sign-in. Stop the turn and verify resume. If the offer needs to
-be disabled, move `opencode.toml` aside and redeploy the same dev SHA with
-`buildctl`.
-
-For the Rust fixture, set `BUILD_TEST_OPENCODE` to the native OpenCode 2.6.7
-ELF executable. The fixture re-execs itself with a temporary home, scratch
-configuration and the explicit test flags. Build with the documented Cargo
-gate, then run the ignored fixture in a loopback-only network namespace.
+Set `BUILD_TEST_OPENCODE` to the native 2.6.7 executable. Run ignored
+`opencode_sessions` tests serially under the documented Cargo gate in a
+loopback-only network namespace. The production-channel case discovers the
+installed package with a short PATH. Every conversation uses its own home,
+state and local fake provider. Never supply a signed-in home.
 
 For the app, use the HTTPS qualification launcher attached to #2098 from the
 reviewed checkout. Build the SPA for `dev` with the launcher's loopback relay

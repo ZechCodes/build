@@ -266,47 +266,28 @@ and an `http.error` naming `connections.json`. The fields describe the
 configuration. Check the bridge logs for listener health. Status is read-only
 and exposes no TLS paths or contents.
 
-## Optional dev OpenCode harness
+## Linux agent overrides
 
-To opt a dev device in, create `~/.local/state/build-dev/opencode.toml` as a
-mode `0600` file owned by the bridge service user. Give it one key, `binary`.
-Use the absolute path to select a specific native Linux OpenCode executable,
-or use `binary = "auto"` to discover an existing installation. The bridge
-checks absolute `PATH` directories and their npm installations, the native
-OpenCode user install, `~/.local/bin`, and mise's `opencode/latest` install.
-An absolute selection always takes precedence. Build skips shims and wrapper
-scripts, then checks the first native candidate for stable OpenCode 2.x
-starting at 2.6.7. Use an absolute path to select a different installation.
-Discovery runs once per bridge startup. Keep the device-specific file out of Git.
+Pi RPC and OpenCode are discovered on both Linux channels at startup. See
+[Linux agent setup](../../docs/using.md#pi-and-opencode-on-linux) for versions
+and installation paths.
 
-The next authorized dev `bridge deploy` sets `BRIDGE_OPENCODE_BIN` in the
-installed service. buildctl refuses malformed settings before deployment work
-and ignores any inherited value of the variable. To disable the offer, move
-`opencode.toml` aside and deploy the current verified SHA again. A same-SHA
-deploy reuses the staged bridge binary, rewrites the service without the
-setting and restarts it. Use the deployment procedure in `AGENTS.md` from a
-separate local or SSH terminal because this restarts the dev agent sessions.
-
-## Optional dev Pi RPC harness
-
-To offer Pi in the Linux dev app and through authenticated Build MCP, create `~/.local/state/build-dev/pi.toml`
-as a mode `0600` file owned by the bridge service user. Set its only key,
-`binary`, to the absolute path of the installed native Linux ELF executable.
-Build requires stable Pi 1.x starting at 1.4.0. Pi uses its normal provider
-configuration. Select **Pi** for the RPC harness. Existing **Pi TUI** agents
-keep their terminal and saved identity.
+For a dev override create `~/.local/state/build-dev/pi.toml` or
+`~/.local/state/build-dev/opencode.toml` as a regular mode `0600` file owned
+by the bridge service user. Its only key is `binary`. Give it an absolute
+executable path to select that installation or use the following to disable
+that harness.
 
 ```toml
-binary = "/absolute/path/to/pi"
+binary = "off"
 ```
 
-The next authorized dev `bridge deploy` applies the setting. Invalid settings
-stop the deployment before service changes. To withdraw Pi RPC, move `pi.toml`
-aside and deploy the current verified SHA again. The dev service is rewritten
-and restarted on a same-SHA deploy. Pi TUI remains available and OpenCode uses
-its own setting. The next catalog refresh and MCP discovery omit Pi RPC.
-Saved Pi RPC agents keep their selection and refuse to start while disabled.
-Follow the bridge restart procedure in `AGENTS.md`.
+Removing the file or using `binary = "auto"` restores discovery. The next
+authorized dev deployment validates the settings before stopping the bridge
+and rewrites the service, including on a same-SHA deployment. The files
+control `BRIDGE_PI_BIN` and `BRIDGE_OPENCODE_BIN` independently. buildctl
+ignores inherited values. Keep these files outside Git and follow the restart
+procedure in `AGENTS.md` from a separate terminal.
 
 ## Prod to dev state cutover
 

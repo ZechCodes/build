@@ -102,6 +102,7 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       await page.locator(".connection-status").click();
       const row = page.locator('.connection-menu [data-device="workstation"]');
       const label = row.locator(".md");
+      await label.waitFor();
       expect(await label.innerText()).toBe("Tailscale");
       expect(await label.getAttribute("aria-description")).toBe(hostname);
       expect(await label.evaluate((node) => {
@@ -113,9 +114,11 @@ it.each([[1280, "light"], [1280, "dark"], [390, "light"], [390, "dark"]])(
       const overview = page.locator("[data-device-connection]");
       expect(await overview.innerText()).toBe("Tailscale");
       expect(await overview.getAttribute("title")).toBe(hostname);
+      expect(await overview.getAttribute("aria-description")).toBe(hostname);
       await page.locator("#device-dashboard-settings").click();
       await page.locator('[data-settings-section="connection"]').click();
       const option = routeOption(page, "direct-" + endpoint.option_id);
+      await option.waitFor();
       expect(await option.locator(".connection-option-label").innerText()).toBe("Tailscale");
       expect(await option.locator(".connection-option-address").innerText()).toBe(origin);
       await option.scrollIntoViewIfNeeded();
